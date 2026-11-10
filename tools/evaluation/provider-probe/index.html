@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Anbieter-Probe (T-61 Teil 8)</title>
+    <style>
+      body { font: 15px/1.45 system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; }
+      fieldset { margin: 0 0 1.25rem; border: 1px solid #bbb; border-radius: 6px; }
+      label { display: block; margin: 0.35rem 0; }
+      input[type="text"], input[type="password"] { width: 100%; box-sizing: border-box; font: inherit; }
+      table { border-collapse: collapse; margin: 0.5rem 0; }
+      td, th { border: 1px solid #ccc; padding: 0.2rem 0.5rem; text-align: left; vertical-align: top; }
+      pre { white-space: pre-wrap; word-break: break-all; background: #f4f4f4; padding: 0.5rem; max-height: 20rem; overflow: auto; }
+      .warn { background: #fff4d6; padding: 0.5rem 0.75rem; border-radius: 6px; }
+    </style>
+  </head>
+  <body>
+    <h1>Anbieter-Probe</h1>
+    <p class="warn">
+      Der Schlüssel bleibt in diesem Tab. Er wird nicht gespeichert und geht nur an den gewählten
+      Anbieter. Jeder Knopf löst <strong>genau einen</strong> Aufruf aus. Im Ergebnis ist der
+      Schlüssel geschwärzt.
+    </p>
+    <div id="probes"></div>
+    <h2>Ergebnis zum Zurückschicken</h2>
+    <p>Diesen Block kopieren. Er enthält keinen Schlüssel.</p>
+    <pre id="summary">(noch kein Aufruf)</pre>
+    <script type="module" src="./probe.js"></script>
+  </body>
+</html>

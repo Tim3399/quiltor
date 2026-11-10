@@ -65,6 +65,9 @@ extend-exclude = [
   "tools/evaluation/browser-inference/index.html",
   "tools/evaluation/browser-inference/prompt.js",
   "tools/evaluation/browser-inference/prompt.json",
+  # The provider probe (T-61 part 8) is German interface text for the author who runs it.
+  "tools/evaluation/provider-probe/index.html",
+  "tools/evaluation/provider-probe/probe.js",
 ]
 
 [default]
