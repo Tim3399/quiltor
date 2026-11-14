@@ -507,7 +507,11 @@ describe("TextWorkspace layout and panels", () => {
     expect(details.getByRole("radio", { name: "Kapitel" })).toBeChecked();
     expect(details.getByLabelText("Kapitelnotiz")).toBeTruthy();
     expect(details.getByText("Handlungszeit")).toBeTruthy();
-    expect(details.getByRole("button", { name: "Kapitel löschen" })).toBeTruthy();
+    // Deleting the chapter is the shared detail-panel delete button, last in the inspector.
+    const deleteChapter = details.getByRole("button", { name: "Kapitel löschen" });
+    expect(deleteChapter).toHaveAttribute("data-delete-scope", "element");
+    expect(deleteChapter).toHaveClass("detail-panel__delete");
+    expect(deleteChapter.parentElement?.lastElementChild).toBe(deleteChapter);
     expect(details.queryByRole("tab", { name: "Nachschlagen" })).toBeNull();
 
     fireEvent.click(details.getByRole("radio", { name: "Schreibhilfe" }));

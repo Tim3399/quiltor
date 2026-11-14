@@ -299,6 +299,26 @@ describe("CloudDialog", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("removes the project's own target in place, as part of the form, without a confirmation", async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByText("Ziel ändern"));
+    const remove = screen.getByRole("button", { name: "Ziel entfernen" });
+
+    // A target is a setting, not an element: no red delete button, no element delete scope.
+    expect(remove).not.toHaveAttribute("data-delete-scope");
+    expect(remove).not.toHaveAttribute("data-tone", "danger");
+    expect(remove.closest("form")).toHaveClass("cloud-sync__target");
+
+    // Re-entering the address undoes it, so it applies at once instead of asking first.
+    vi.mocked(quiltorClient.application.synchronization.target).mockResolvedValue(NO_TARGET);
+    fireEvent.click(remove);
+    expect(screen.queryByRole("dialog", { name: /entfernen/ })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(quiltorClient.application.synchronization.setTarget).toHaveBeenCalledWith(""),
+    );
+    expect(await screen.findByText(/Ziel entfernt/)).toBeVisible();
+  });
+
   it("returns a project that overrides the operator to the operator default", async () => {
     vi.mocked(quiltorClient.application.synchronization.target).mockResolvedValue(
       syncTarget({ operatorUrl: "https://operator.example" }),

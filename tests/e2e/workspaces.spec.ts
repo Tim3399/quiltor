@@ -1445,6 +1445,22 @@ test("Nested chapter folders survive drag-and-drop and a reload", async ({ page 
   expect(folderRowLayout.toggleWidth).toBeGreaterThan(80);
   expect(folderRowLayout.nameWidth).toBeGreaterThan(30);
   expect(folderRowLayout.actionRowOffsets.every((offset) => offset <= 1)).toBe(true);
+  // A folder is deleted from its menu only; the row itself carries no delete icon.
+  await expect(folderA.getByRole("button", { name: /Ordner löschen/ })).toHaveCount(0);
+  await folderA.getByRole("button", { name: "Aktionen: Teil A", exact: true }).click();
+  const folderMenu = page.getByRole("menu", { name: "Aktionen: Teil A", exact: true });
+  await expect(
+    folderMenu.getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" }),
+  ).toBeVisible();
+  await folderMenu.press("Escape");
+  // The chapter is deleted with the shared detail-panel delete button, last in its inspector.
+  const deleteChapter = page
+    .getByRole("complementary", { name: "Details" })
+    .getByRole("button", { name: "Kapitel löschen", exact: true });
+  await expect(deleteChapter).toHaveAttribute("data-delete-scope", "element");
+  expect(
+    await deleteChapter.evaluate((button) => button.parentElement?.lastElementChild === button),
+  ).toBe(true);
   const folderBHandle = folderB.locator('.binder-drag-handle[draggable="true"]');
   await folderB.hover();
   await expect
@@ -1807,6 +1823,14 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
   expect(geometry[1].nameWidth).toBeGreaterThanOrEqual(72);
   expect(geometry[2].nameWidth).toBeGreaterThanOrEqual(64);
   expect(geometry[2].nameEllipses).toBe(true);
+  // With the row's delete icon gone, the menu is the way to delete a folder on touch too.
+  await rootRow.getByRole("button", { name: /^Aktionen: / }).click();
+  await expect(
+    page
+      .getByRole("menu", { name: /^Aktionen: / })
+      .getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" }),
+  ).toBeVisible();
+  await page.getByRole("menu", { name: /^Aktionen: / }).press("Escape");
 
   const nestedChapter = binder
     .locator(".binder-chapter-row")
