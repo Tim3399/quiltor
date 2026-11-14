@@ -11,6 +11,9 @@ from quiltor.infrastructure.inference.runtimes import (
 )
 from quiltor.infrastructure.platform import system
 
+# Environment variables llama-server reads as its own switches (common/arg.cpp: set_env).
+LLAMA_ENV_PREFIXES = ("LLAMA_ARG_",)
+
 
 def binary_name() -> str:
     return system.executable_name("llama-server")
@@ -64,8 +67,19 @@ def start(
         "-c",
         "8192",
         "--jinja",
+        # Only requests from the sidecar's own loopback origin are let through. From b12359 on
+        # this also turns on llama-server's DNS-rebinding and Origin checks, which stay off
+        # while the list is the default "*" (tools/server/server-http.cpp). The Python client
+        # sends no Origin and Host 127.0.0.1:<port>, so it passes (T-273, D-204 F1).
+        "--cors-origins",
+        f"http://127.0.0.1:{port}",
     ]
-    # The key goes into the environment, which llama-server reads as --api-key (b10218,
+    # The key goes into the environment, which llama-server reads as --api-key (b12359,
     # common/arg.cpp: set_env("LLAMA_API_KEY")). Never into argv (T-58 P4).
     env = {"LLAMA_API_KEY": key} if key else None
-    return spawn_logged(argv, data, "llama-server.log", env=env)
+    # llama-server takes every LLAMA_ARG_* variable as a command-line switch, LLAMA_ARG_CONNECT
+    # among them, which opens an outbound tunnel. None of the user's may reach the sidecar
+    # (T-273, D-204 F2).
+    return spawn_logged(
+        argv, data, "llama-server.log", env=env, drop_env_prefixes=LLAMA_ENV_PREFIXES
+    )

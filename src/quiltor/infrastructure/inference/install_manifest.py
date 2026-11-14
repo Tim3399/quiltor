@@ -18,7 +18,7 @@ REPOSITORY_RE = re.compile(
 # Runtime updates are deliberate code changes, not whatever happened to be the
 # newest executable when a user clicked the button.  Bump this together with the
 # installer tests after checking the upstream release metadata on GitHub.
-LLAMA_CPP_RELEASE = "b10218"
+LLAMA_CPP_RELEASE = "b12359"
 LLAMA_CPP_REPOSITORY = "ggml-org/llama.cpp"
 
 # The SHA-256 of every asset the installer may pick, recorded from the release
@@ -26,12 +26,12 @@ LLAMA_CPP_REPOSITORY = "ggml-org/llama.cpp"
 # time is only compared against this table, never trusted on its own: whoever can
 # replace an asset can also replace the digest next to it.
 LLAMA_CPP_ASSET_SHA256: dict[str, str] = {
-    "llama-b10218-bin-win-cpu-x64.zip": "678d67405b12abd8ea3541ec6f501c10c9c15ba3cd0767bf090f79eb51168a17",
-    "llama-b10218-bin-win-cpu-arm64.zip": "8407f05d4cc6e614eb8391de4c39af549428a6341603f1023355f5bd326611ba",
-    "llama-b10218-bin-macos-arm64.tar.gz": "f3e87f1664c09183a861f16758c55a5adc925672705cd3a47e3dc4444504c914",
-    "llama-b10218-bin-macos-x64.tar.gz": "3cfdcb4c0a2071b470577cf26e182baf9a51edff09a8c89d9252d2d5c7d4b849",
-    "llama-b10218-bin-ubuntu-x64.tar.gz": "78ec7a1964710918030e85c132a0995b10b07e4f43001bdf54fe0fd48d1eb85b",
-    "llama-b10218-bin-ubuntu-arm64.tar.gz": "9692bd7147325654b69c62fb7780118c0a2579945a014dda53ca909b3bc7829e",
+    "llama-b12359-bin-win-cpu-x64.zip": "837c1655e87df3b66989f4be33a792a1399c785bf259038dc75c900096683e69",
+    "llama-b12359-bin-win-cpu-arm64.zip": "d27564c754478d2832789dfcebfc5ace018e36a224c41d810b7cbc1ba8243ec0",
+    "llama-b12359-bin-macos-arm64.tar.gz": "82b00abc740160e1b9980e6cc79c117345fa34af058c80e6c0a69aa8ddccde75",
+    "llama-b12359-bin-macos-x64.tar.gz": "25320d529077ef5a3d16e7b5da26438f221d88c8c0930a32b0c79457f5eede56",
+    "llama-b12359-bin-ubuntu-x64.tar.gz": "0bc1f091e8916102b6d8f2cf944233a620e90a0f856c72d0ce41150c65c2e72e",
+    "llama-b12359-bin-ubuntu-arm64.tar.gz": "dc7aa17a67884619b7223870aca9fd6addbc01717713b04a714add1c31137359",
 }
 
 
