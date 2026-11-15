@@ -174,6 +174,9 @@ For frontend work, read `docs/design/FRONTEND_STYLEGUIDE.md`: its entry section,
 section 1 and Definition of Done first, then the task-relevant sections. Use
 `DESIGN.md` for product identity, `packages/client/src/design/README.md` for the
 system contract, and the existing token files and comparable components for implementation.
+An own dialog, menu, overlay, portal or styled surface outside `design/` needs an entry
+with reason and decision in `contracts/design-exceptions.json`; `npm run check:design-system`
+fails otherwise, and on stale entries too.
 Preserve the approved scope and existing identity. A review alone does not authorize edits;
 an implementation request does. Check proposals against current code and report actual
 verification and remaining gaps.
