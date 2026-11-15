@@ -160,6 +160,14 @@ step. Bumping `SCHEMA_VERSION` without adding the step there fails the backend s
 A migration step runs against databases that carry only `meta` — ask
 `sqlite_master` whether a table exists before reading it, the way every existing step does.
 
+## Platform branches are registered
+
+Every branch on operating system, CPU, webview engine or desktop-versus-browser stands in
+`contracts/platform-branches.json` with a reason. `npm run check:platform` fails on a branch
+that is not there, on an entry whose branch is gone, and on a count or per-kind baseline that
+differs in either direction. Before adding one, look for an adapter capability that answers
+the question instead. What counts and how an entry is keyed: `docs/quality/platform-branches.md`.
+
 ## Frontend design
 
 For frontend work, read `docs/design/FRONTEND_STYLEGUIDE.md`: its entry section,

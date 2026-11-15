@@ -3,30 +3,535 @@
   "scope": {
     "extensions": [".py", ".ts", ".tsx", ".mjs", ".js", ".rs", ".sh", ".ps1", ".cmd"],
     "exempt": [
-      { "path": "tests/", "reason": "Test suites set up platform conditions on purpose." },
-      { "path": "**/*.test.*", "reason": "Unit tests set up platform conditions on purpose." },
+      {
+        "path": "tests/",
+        "reason": "Test suites set up platform conditions on purpose."
+      },
+      {
+        "path": "**/*.test.*",
+        "reason": "Unit tests set up platform conditions on purpose."
+      },
       {
         "path": "**/*.spec.*",
         "reason": "Playwright specs set up platform conditions on purpose."
       },
-      { "path": "packages/client/src/test/", "reason": "Client test support, not shipped." },
+      {
+        "path": "packages/client/src/test/",
+        "reason": "Client test support, not shipped."
+      },
       {
         "path": "distribution/",
         "reason": "Packaging is platform-specific by definition; each target has its own tree."
       },
-      { "path": ".github/", "reason": "CI workflows select runners per platform by design." },
+      {
+        "path": ".github/",
+        "reason": "CI workflows select runners per platform by design."
+      },
       {
         "path": "tools/evaluation/",
         "reason": "Evaluation harness, not shipped (T-281 answer 3)."
       },
-      { "path": "docs/", "reason": "Documentation examples, not code that runs." },
+      {
+        "path": "docs/",
+        "reason": "Documentation examples, not code that runs."
+      },
       {
         "path": "dist/",
         "reason": "Build output of packages/client; its sources are scanned instead."
       }
     ]
   },
-  "baseline": { "os": 0, "cpu-arch": 0, "webview-engine": 0, "desktop-vs-browser": 0 },
-  "kindOverrides": [],
-  "entries": []
+  "baseline": {
+    "os": 40,
+    "cpu-arch": 11,
+    "webview-engine": 1,
+    "desktop-vs-browser": 4
+  },
+  "kindOverrides": [
+    {
+      "file": "src/quiltor/infrastructure/pdf/__init__.py",
+      "symbol": "desktop_renderer_name",
+      "kind": "webview-engine"
+    }
+  ],
+  "entries": [
+    {
+      "file": "packages/client/src/modules/manuscript/shortcuts.ts",
+      "symbol": "IS_APPLE_OS",
+      "kind": "os",
+      "pattern": "navigator.platform",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols; this is the second copy of the check in shared/shortcut.ts.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/shortcuts.ts",
+      "symbol": "IS_APPLE_OS",
+      "kind": "os",
+      "pattern": "navigator.userAgent",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols; this is the second copy of the check in shared/shortcut.ts.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/shortcuts.ts",
+      "symbol": "manuscriptShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Writes the shortcut label in Apple or Windows/Linux notation.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/shortcutLabels.ts",
+      "symbol": "isApplePlatform",
+      "kind": "os",
+      "pattern": "navigator.platform",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols; the third copy of the check in shared/shortcut.ts.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/shortcutLabels.ts",
+      "symbol": "isApplePlatform",
+      "kind": "os",
+      "pattern": "navigator.userAgent",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols; the third copy of the check in shared/shortcut.ts.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/shortcutLabels.ts",
+      "symbol": "storyShortcutLabel",
+      "kind": "os",
+      "pattern": "ref:isApplePlatform",
+      "count": 1,
+      "reason": "Writes the shortcut label in Apple or Windows/Linux notation.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/platform/desktop/desktopFileGateway.ts",
+      "symbol": "bridge",
+      "kind": "desktop-vs-browser",
+      "pattern": "pywebview",
+      "count": 1,
+      "reason": "The desktop window exposes the native bridge as window.pywebview; the browser has none. Only the platform gateway may ask."
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "IS_APPLE_OS",
+      "kind": "os",
+      "pattern": "navigator.platform",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols, others spell the modifiers out; the browser only tells through navigator.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "IS_APPLE_OS",
+      "kind": "os",
+      "pattern": "navigator.userAgent",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols, others spell the modifiers out; the browser only tells through navigator.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "shortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Writes the shortcut label in Apple or Windows/Linux notation.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "services/backup-server/server.py",
+      "symbol": "_storage_process_lock",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "File locking differs: msvcrt on Windows, fcntl elsewhere; the backup server runs without the platform package."
+    },
+    {
+      "file": "src/quiltor/bootstrap/web.py",
+      "symbol": "build_web_application",
+      "kind": "desktop-vs-browser",
+      "pattern": "ProcessRole comparison",
+      "count": 1,
+      "reason": "Desktop and CLI open the app with a one-time code, so loopback alone no longer proves the owner (S269-4)."
+    },
+    {
+      "file": "src/quiltor/bootstrap/web.py",
+      "symbol": "operation_profile_for",
+      "kind": "desktop-vs-browser",
+      "pattern": "ProcessRole comparison",
+      "count": 1,
+      "reason": "The desktop process gets the desktop operation profile; everything else single-user is local."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "_runtime_payload_files",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "The llama.cpp release ships different library names per OS (.dll, .dylib, .so)."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "_venv_python",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "A venv puts its interpreter in Scripts/ on Windows and bin/ elsewhere; venv layout, not an OS behaviour."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "install_mlx_runtime",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "MLX runs on Apple Silicon only; refuses to install elsewhere with a clear message."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "install_runtime",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "Windows has no executable bit; elsewhere the downloaded server must be made executable."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "platform_asset_pattern",
+      "kind": "cpu-arch",
+      "pattern": "machine_arch()",
+      "count": 1,
+      "reason": "The llama.cpp release asset is named by OS and architecture, .zip on Windows and .tar.gz elsewhere."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "platform_asset_pattern",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "The llama.cpp release asset is named by OS and architecture, .zip on Windows and .tar.gz elsewhere."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "resolve_runtime",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "MLX is the faster runtime on Apple Silicon; everything else uses llama.cpp."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/select.py",
+      "symbol": "_preference_order",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "Prefers MLX on Apple Silicon outside the store build, llama.cpp everywhere else."
+    },
+    {
+      "file": "src/quiltor/infrastructure/pdf/__init__.py",
+      "symbol": "desktop_renderer_name",
+      "kind": "webview-engine",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "Each OS has its own native PDF renderer behind the webview; unknown systems fall back to the system browser."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/credentials.py",
+      "symbol": "WindowsDpapiCredentialVault._protect",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "DPAPI exists on Windows only; the guard also narrows ctypes.windll for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/credentials.py",
+      "symbol": "WindowsDpapiCredentialVault._unprotect",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "DPAPI exists on Windows only; the guard also narrows ctypes.windll for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/linux.py",
+      "symbol": "machine_arch",
+      "kind": "cpu-arch",
+      "pattern": "platform.machine()",
+      "count": 1,
+      "reason": "The adapter's answer to which CPU this is; the one place Linux asks the interpreter."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/macos.py",
+      "symbol": "is_apple_silicon",
+      "kind": "cpu-arch",
+      "pattern": "platform.machine()",
+      "count": 1,
+      "reason": "The adapter's answer to Apple Silicon, including under Rosetta; the one place macOS asks."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "bind_child_lifetime",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "Job Objects exist on Windows only; the guard narrows the Windows-only API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "in_os_app_package",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "MSIX package identity exists on Windows only; the guard narrows the Windows-only API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "machine_arch",
+      "kind": "cpu-arch",
+      "pattern": "platform.machine()",
+      "count": 1,
+      "reason": "The adapter's answer to which CPU this is; the one place Windows asks the interpreter."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "reveal_in_file_manager",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "os.startfile exists on Windows only; the guard narrows it for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/feature_availability.py",
+      "symbol": "HostCapabilitySource.availability",
+      "kind": "desktop-vs-browser",
+      "pattern": "ProcessRole table",
+      "count": 1,
+      "reason": "Which features each process role may offer: MCP, web and server roles get no arbitrary file access."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "_machine_architecture",
+      "kind": "cpu-arch",
+      "pattern": "machine_arch()",
+      "count": 1,
+      "reason": "The runtime target records the CPU so the build profile can be checked against the machine."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "_machine_platform",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 2,
+      "reason": "The runtime target records the OS so the build profile can be checked against the machine."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/system.py",
+      "symbol": "_select",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 2,
+      "reason": "Selects the OS adapter once at import; by design the only production branch on sys.platform."
+    },
+    {
+      "file": "team/bootstrap.mjs",
+      "symbol": "openDeepLink",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 2,
+      "reason": "Each OS opens a URL with its own command (rundll32, open, xdg-open)."
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "measure",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Windows needs a shell to find .cmd wrappers such as npx.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "RUNTIMES",
+      "kind": "cpu-arch",
+      "pattern": "process.arch",
+      "count": 1,
+      "reason": "How to ask for each pinned toolchain and the install line for it differ per OS and CPU.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "RUNTIMES",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 4,
+      "reason": "How to ask for each pinned toolchain and the install line for it differ per OS and CPU.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Dev tooling: the Python launcher, shells and installers differ on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "ARM",
+      "kind": "cpu-arch",
+      "pattern": "process.arch",
+      "count": 1,
+      "reason": "Release assets of the pinned linters are built per CPU architecture.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "installHint",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 2,
+      "reason": "The install line names the Python launcher of the OS (py -3.12 or python3.12).",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "onPath",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Executables carry .exe on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "PYTHONS",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "releaseAsset",
+      "kind": "cpu-arch",
+      "pattern": "ref:ARM",
+      "count": 5,
+      "reason": "Linter release assets are named by OS and CPU, .zip on Windows and .tar.gz elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "releaseAsset",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Linter release assets are named by OS and CPU, .zip on Windows and .tar.gz elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "releaseAsset",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 6,
+      "reason": "Linter release assets are named by OS and CPU, .zip on Windows and .tar.gz elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Dev tooling: release assets, executables and the Python launcher differ on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/mutate.mjs",
+      "symbol": "runCommand",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Windows has to resolve .cmd wrappers itself because the command runs without a shell.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/probe.mjs",
+      "symbol": "run",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 2,
+      "reason": "npx is npx.cmd on Windows and needs a shell there.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/python.mjs",
+      "symbol": "CANDIDATES",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/python.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "<module>",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "npx is npx.cmd on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "findPython",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "shutDown",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Windows has no process groups for SIGTERM; taskkill /T ends the whole tree so the port frees up.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "start",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Windows needs a shell to start the .cmd wrappers.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Dev tooling: the Python launcher, npx and process-tree shutdown differ on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    }
+  ]
 }

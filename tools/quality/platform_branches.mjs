@@ -46,6 +46,9 @@ const NODE_OS_QUERIES = new Map([
 const SCRIPT_TRIGGER =
   /process\.(?:platform|arch)\b|navigator\.(?:platform|userAgent)|\bpywebview\b|["'](?:node:)?os["']/;
 
+// A barrel that re-exports everything does not name the constant it passes on.
+const STAR_EXPORT = /export\s*\*\s*from\s*["']\./;
+
 const TYPE_CONTEXT = new Set([
   SyntaxKind.PropertySignature,
   SyntaxKind.TypeLiteral,
@@ -327,7 +330,7 @@ function importedConstants(file, sourceFile, exportedByFile) {
   return { constants, namespaces };
 }
 
-/** Re-exports (`export { X } from "./a"`) pass a constant on, one level. */
+/** Re-exports (`export { X } from "./a"`, `export * from "./a"`) pass a constant on. */
 function reExportedConstants(file, sourceFile, exportedByFile) {
   const passed = new Map();
   for (const statement of sourceFile.statements) {
@@ -335,7 +338,12 @@ function reExportedConstants(file, sourceFile, exportedByFile) {
     const specifier = statement.moduleSpecifier.text;
     if (!specifier.startsWith(".")) continue;
     const target = relativeTargets(file, specifier).find((path) => exportedByFile.has(path));
-    if (!target || statement.exportClause?.kind !== SyntaxKind.NamedExports) continue;
+    if (!target) continue;
+    if (!statement.exportClause) {
+      for (const [name, kind] of exportedByFile.get(target)) passed.set(name, kind);
+      continue;
+    }
+    if (statement.exportClause.kind !== SyntaxKind.NamedExports) continue;
     for (const element of statement.exportClause.elements) {
       const imported = (element.propertyName ?? element.name).text;
       const kind = exportedByFile.get(target).get(imported);
@@ -381,22 +389,25 @@ export function scanScripts(root, files, timings = {}) {
       const own = moduleConstantsOf(sourceFile, direct);
       if (own.size) exportedByFile.set(file, own);
     }
-    for (const [file, sourceFile] of sources) {
-      const passed = reExportedConstants(file, sourceFile, exportedByFile);
-      if (passed.size)
-        exportedByFile.set(file, new Map([...(exportedByFile.get(file) ?? []), ...passed]));
-    }
-
     // Pass 2: files that only import a constant match by its name.
     const names = [...new Set([...exportedByFile.values()].flatMap((map) => [...map.keys()]))];
     if (names.length) {
       const byName = new RegExp(`\\b(?:${names.join("|")})\\b`);
-      const more = files.filter((file) => !sources.has(file) && byName.test(texts.get(file)));
+      const more = files.filter(
+        (file) =>
+          !sources.has(file) && (byName.test(texts.get(file)) || STAR_EXPORT.test(texts.get(file))),
+      );
       if (more.length) {
         const extra = openSources(compiler, root, [...sources.keys(), ...more]);
         snapshots.push(extra.snapshot);
         for (const file of more) sources.set(file, extra.sources.get(file));
       }
+    }
+    // Barrels found in pass 2 pass a constant on, so their importers count too.
+    for (const [file, sourceFile] of sources) {
+      const passed = reExportedConstants(file, sourceFile, exportedByFile);
+      if (passed.size)
+        exportedByFile.set(file, new Map([...(exportedByFile.get(file) ?? []), ...passed]));
     }
     timings.typescriptParse = performance.now() - parseStarted;
 
