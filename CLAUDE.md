@@ -139,6 +139,9 @@ Read `docs/design/FRONTEND_STYLEGUIDE.md` first: its entry section, section 1 an
 Definition of Done, then the sections for the task. `DESIGN.md` holds the product identity,
 `packages/client/src/design/README.md` the system contract. A review alone does not
 authorize edits; an implementation request does.
+An own dialog, menu, overlay, portal or styled surface outside `design/` needs an entry
+with reason and decision in `contracts/design-exceptions.json`; `npm run check:design-system`
+fails otherwise, and on stale entries too.
 
 ## Gates
 

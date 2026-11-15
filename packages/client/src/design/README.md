@@ -377,7 +377,13 @@ Eine öffentliche Komponente ist fertig, wenn:
 - exakt fünf chromatische Familien, Theme-Parität und verbindliche semantische Rollenzuordnung;
 - vier semantische Spacing-Rhythmen und ausschließlich deklarationsgenaue, begründete
   Zwischenwert-Ausnahmen statt anonymer Budgets;
-- Biome über den gesamten Ordner `packages/client/src/design`.
+- Biome über den gesamten Ordner `packages/client/src/design`;
+- das Register `contracts/design-exceptions.json`: jede eigene Dialog-, Menü-, Listbox- oder
+  Tooltip-Rolle, jedes `<a>` als Button, jeder Inline-Style mit fester Farbe, festem Abstand oder
+  berechneter Farbe, jedes `createPortal` und jedes `position: fixed` außerhalb von `design/`
+  steht dort mit Grund und Entscheidung (`use-existing-later`, `new-shared-component`,
+  `custom-by-design`). Neue, entfallene oder anders gezählte Stellen machen die Prüfung rot, in
+  beide Richtungen.
 
 Die lokalen Einstiegspunkte sind:
 
