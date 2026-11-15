@@ -538,6 +538,41 @@ function validateDeclaration(state, start, end) {
   if (!property || skipTriviaAt(state, property.end, colon) !== colon) {
     scannerError(state, "invalid declaration property", start);
   }
+  if (state.visitor?.declaration) {
+    state.visitor.declaration({
+      property: property.value,
+      value: state.source.slice(colon + 1, end).trim(),
+      selectorChain: state.selectors.at(-1) ?? "",
+      line: lineAt(state, start),
+    });
+  }
+}
+
+function lineAt(state, index) {
+  let line = 1;
+  for (let cursor = state.source.indexOf("\n"); cursor >= 0 && cursor < index; ) {
+    line += 1;
+    cursor = state.source.indexOf("\n", cursor + 1);
+  }
+  return line;
+}
+
+/** The selector chain of a nested rule: `&` takes the parent, otherwise a descendant. */
+function enterSelector(state, start, end) {
+  if (!state.visitor) return;
+  const own = state.source
+    .slice(start, end)
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const parent = state.selectors.at(-1);
+  let chain = own;
+  if (parent) chain = own.includes("&") ? own.replaceAll("&", parent) : `${parent} ${own}`;
+  state.selectors.push(chain);
+}
+
+function leaveSelector(state) {
+  if (state.visitor) state.selectors.pop();
 }
 
 function customPropertyBeforeBlock(state, start, end) {
@@ -580,7 +615,9 @@ function parseAtRule(state, context) {
     if (context !== "style")
       scannerError(state, "@nest is only valid inside a style rule", atIndex);
     analyzeSelectorList(state, prelude.start, prelude.end, state.debt);
+    enterSelector(state, prelude.start, prelude.end);
     parseStyleBlock(state);
+    leaveSelector(state);
     return;
   }
   if (groupingAtRules.has(name)) {
@@ -602,7 +639,9 @@ function parseQualifiedRule(state) {
   }
   analyzeSelectorList(state, selector.start, selector.end, state.debt);
   state.index += 1;
+  enterSelector(state, selector.start, selector.end);
   parseStyleBlock(state);
+  leaveSelector(state);
 }
 
 function parseStyleBlock(state) {
@@ -635,7 +674,9 @@ function parseStyleBlock(state) {
       skipRawBlock(state);
     } else {
       analyzeSelectorList(state, statement.start, statement.end, state.debt);
+      enterSelector(state, statement.start, statement.end);
       parseStyleBlock(state);
+      leaveSelector(state);
     }
   }
 }
@@ -661,9 +702,11 @@ function parseRuleList(state, expectClosingBrace) {
  * Count selector-list branches that directly reference native controls or design-owner classes.
  * A target is counted at most once per comma-separated selector branch.
  */
-export function analyzeCssDesignDebtSource({ file, source }) {
+export function analyzeCssDesignDebtSource({ file, source, visitor }) {
   const debt = ratchet.emptyDebt();
-  const state = { file, source, index: 0, debt };
+  // `visitor.declaration({property, value, selectorChain, line})` is optional (T-283); the
+  // counted debt is the same with or without it.
+  const state = { file, source, index: 0, debt, visitor, selectors: [] };
   parseRuleList(state, false);
   return ratchet.compactDebt(debt);
 }

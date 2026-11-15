@@ -144,8 +144,10 @@ function classTokensFromAttribute(attribute) {
 }
 
 /** Count raw intrinsic JSX controls and direct legacy class/className tokens in one source file. */
-export function analyzeDesignSystemDebtSource({ file, source }) {
+export function analyzeDesignSystemDebtSource({ file, source, onSourceFile }) {
   const sourceFile = parser.parse(file, source);
+  // Optional (T-283): a second analysis on the same tree, so the file is parsed once.
+  onSourceFile?.(sourceFile);
   const debt = ratchet.emptyDebt();
 
   function visit(node) {
@@ -184,13 +186,17 @@ export function isDesignSystemDebtSourceFile(file) {
 export const discoverDesignSystemDebtFiles = ratchet.discover;
 export const createDesignSystemDebtManifest = ratchet.createManifest;
 
-export function scanDesignSystemDebt(repositoryRoot) {
+export function scanDesignSystemDebt(repositoryRoot, { onSourceFile } = {}) {
   const files = {};
   const sources = ratchet.discover(repositoryRoot);
   parser.withRunSnapshot(sources, () => {
     for (const file of sources) {
       const path = normalizedPath(relative(repositoryRoot, file));
-      const debt = analyzeDesignSystemDebtSource({ file, source: readFileSync(file, "utf8") });
+      const debt = analyzeDesignSystemDebtSource({
+        file,
+        source: readFileSync(file, "utf8"),
+        onSourceFile: onSourceFile && ((sourceFile) => onSourceFile(path, sourceFile)),
+      });
       if (ratchet.hasDebt(debt)) files[path] = debt;
     }
   });
