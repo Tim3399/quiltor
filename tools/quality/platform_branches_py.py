@@ -12,6 +12,7 @@ import ast
 import json
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 # Calls of the platform adapter's OS answers. A finding wherever they are called outside the
@@ -152,7 +153,7 @@ def _module_constants(tree: ast.Module, file: str) -> dict[str, str]:
     """Module-level names whose initialiser holds a platform finding, with its kind."""
     found: dict[str, str] = {}
     for statement in tree.body:
-        targets: list[ast.expr] = []
+        targets: Sequence[ast.expr] = ()
         value = None
         if isinstance(statement, ast.Assign):
             targets, value = statement.targets, statement.value
