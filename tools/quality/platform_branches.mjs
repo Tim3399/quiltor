@@ -36,6 +36,10 @@ const PROPERTY_QUERIES = new Map([
   ["navigator.userAgentData", "os"],
 ]);
 const NODE_OS_MODULES = new Set(["node:os", "os"]);
+// `import { platform } from "node:process"` binds process.platform to a bare name.
+const NODE_PROCESS_MODULES = new Set(["node:process", "process"]);
+// Objects whose properties PROPERTY_QUERIES reads, for `const { platform } = process`.
+const QUERY_OBJECTS = new Set(["process", "navigator"]);
 const NODE_OS_QUERIES = new Map([
   ["platform", "os"],
   ["type", "os"],
@@ -43,8 +47,18 @@ const NODE_OS_QUERIES = new Map([
 ]);
 // A cheap textual superset; the AST decides. Files that only import a constant are added in
 // a second pass, by the constant's name.
-const SCRIPT_TRIGGER =
-  /process\.(?:platform|arch)\b|navigator\.(?:platform|userAgent)|\bpywebview\b|["'](?:node:)?os["']/;
+const SCRIPT_TRIGGER = new RegExp(
+  [
+    /process\s*\??\.\s*(?:platform|arch)\b/,
+    /navigator\s*\??\.\s*(?:platform|userAgent)/,
+    /\bpywebview\b/,
+    /["'](?:node:)?(?:os|process)["']/,
+    // Destructuring: `const { platform } = process`, `= globalThis.navigator`.
+    /\b(?:platform|arch|userAgent)\b[^}]*\}\s*=\s*(?:[\w$]+\s*\??\.\s*)*(?:process|navigator)\b/,
+  ]
+    .map((part) => part.source)
+    .join("|"),
+);
 
 // A barrel that re-exports everything does not name the constant it passes on.
 const STAR_EXPORT = /export\s*\*\s*from\s*["']\./;
@@ -93,6 +107,74 @@ function wrapsFunction(node) {
     return wrapsFunction(node.expression);
   }
   return false;
+}
+
+/** The module a `require("…")` call names, or null. */
+function requiredModule(node) {
+  if (
+    node?.kind === SyntaxKind.CallExpression &&
+    node.expression.kind === SyntaxKind.Identifier &&
+    node.expression.text === "require" &&
+    node.arguments.length === 1 &&
+    node.arguments[0].kind === SyntaxKind.StringLiteral
+  ) {
+    return node.arguments[0].text;
+  }
+  return null;
+}
+
+/** `process` or `navigator` when a destructuring reads from one (also through globalThis). */
+function queryObject(node) {
+  const chain = node ? propertyChain(node) : null;
+  if (chain === null) return null;
+  const last = chain.slice(chain.lastIndexOf(".") + 1);
+  return QUERY_OBJECTS.has(last) ? last : null;
+}
+
+/** Local names bound from Node's os and process modules, by import or by require. */
+function nodeModuleBindings(sourceFile) {
+  const nodeOs = { namespaces: new Set(), functions: new Map() };
+  const nodeProcess = { namespaces: new Set(), names: new Map() };
+  const bind = (module, local, imported) => {
+    if (NODE_OS_MODULES.has(module)) {
+      if (imported === null) nodeOs.namespaces.add(local);
+      else if (NODE_OS_QUERIES.has(imported)) nodeOs.functions.set(local, imported);
+    } else if (NODE_PROCESS_MODULES.has(module)) {
+      if (imported === null) nodeProcess.namespaces.add(local);
+      else if (PROPERTY_QUERIES.has(`process.${imported}`)) {
+        nodeProcess.names.set(local, `process.${imported}`);
+      }
+    }
+  };
+  for (const statement of sourceFile.statements) {
+    if (statement.kind === SyntaxKind.ImportDeclaration) {
+      const module = statement.moduleSpecifier.text;
+      const clause = statement.importClause;
+      if (!clause) continue;
+      if (clause.name) bind(module, clause.name.text, null);
+      const bindings = clause.namedBindings;
+      if (bindings?.kind === SyntaxKind.NamespaceImport) bind(module, bindings.name.text, null);
+      if (bindings?.kind === SyntaxKind.NamedImports) {
+        for (const element of bindings.elements) {
+          bind(module, element.name.text, (element.propertyName ?? element.name).text);
+        }
+      }
+    } else if (statement.kind === SyntaxKind.VariableStatement) {
+      for (const declaration of statement.declarationList.declarations) {
+        const module = requiredModule(declaration.initializer);
+        if (module === null) continue;
+        if (declaration.name.kind === SyntaxKind.Identifier) {
+          bind(module, declaration.name.text, null);
+        } else if (declaration.name.kind === SyntaxKind.ObjectBindingPattern) {
+          for (const element of declaration.name.elements) {
+            if (element.name.kind !== SyntaxKind.Identifier) continue;
+            bind(module, element.name.text, (element.propertyName ?? element.name).text);
+          }
+        }
+      }
+    }
+  }
+  return { nodeOs, nodeProcess };
 }
 
 function relativeTargets(file, specifier) {
@@ -161,26 +243,7 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
   const findings = [];
   const scope = [];
   let defining = null;
-  const nodeOs = { namespaces: new Set(), functions: new Map() };
-  for (const statement of sourceFile.statements) {
-    if (
-      statement.kind !== SyntaxKind.ImportDeclaration ||
-      !NODE_OS_MODULES.has(statement.moduleSpecifier.text)
-    ) {
-      continue;
-    }
-    const clause = statement.importClause;
-    if (!clause) continue;
-    if (clause.name) nodeOs.namespaces.add(clause.name.text);
-    const bindings = clause.namedBindings;
-    if (bindings?.kind === SyntaxKind.NamespaceImport) nodeOs.namespaces.add(bindings.name.text);
-    if (bindings?.kind === SyntaxKind.NamedImports) {
-      for (const element of bindings.elements) {
-        const imported = (element.propertyName ?? element.name).text;
-        if (NODE_OS_QUERIES.has(imported)) nodeOs.functions.set(element.name.text, imported);
-      }
-    }
-  }
+  const { nodeOs, nodeProcess } = nodeModuleBindings(sourceFile);
 
   const symbol = () => (scope.length ? scope.join(".") : (defining ?? "<module>"));
   const add = (node, kind, pattern) => {
@@ -216,6 +279,18 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
         if (!scope.length) return nested("default", node);
         break;
       case SyntaxKind.VariableDeclaration:
+        if (node.name.kind === SyntaxKind.ObjectBindingPattern) {
+          // `const { platform } = process`: the read happens here, once per property.
+          const object = queryObject(node.initializer);
+          if (object) {
+            for (const element of node.name.elements) {
+              const property = element.propertyName ?? element.name;
+              if (property.kind !== SyntaxKind.Identifier) continue;
+              const query = `${object}.${property.text}`;
+              if (PROPERTY_QUERIES.has(query)) add(element, PROPERTY_QUERIES.get(query), query);
+            }
+          }
+        }
         if (node.name.kind === SyntaxKind.Identifier) {
           if (!scope.length && node.parent.parent.parent?.kind === SyntaxKind.SourceFile) {
             defining = node.name.text;
@@ -237,6 +312,15 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
           }
           if (node.name.text === "pywebview" && !inTypeContext(node)) {
             add(node, "desktop-vs-browser", "pywebview");
+            return;
+          }
+          if (
+            node.expression.kind === SyntaxKind.Identifier &&
+            nodeProcess.namespaces.has(node.expression.text) &&
+            PROPERTY_QUERIES.has(`process.${node.name.text}`)
+          ) {
+            const query = `process.${node.name.text}`;
+            add(node, PROPERTY_QUERIES.get(query), query);
             return;
           }
           if (node.expression.kind === SyntaxKind.Identifier) {
@@ -267,6 +351,9 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
       case SyntaxKind.Identifier:
         if (node.text === "pywebview" && !inTypeContext(node) && isValueIdentifier(node)) {
           add(node, "desktop-vs-browser", "pywebview");
+        } else if (nodeProcess.names.has(node.text) && isValueIdentifier(node)) {
+          const query = nodeProcess.names.get(node.text);
+          add(node, PROPERTY_QUERIES.get(query), query);
         } else if (constants.has(node.text) && node.text !== defining && isValueIdentifier(node)) {
           const { kind, name } = constants.get(node.text);
           add(node, kind, `ref:${name}`);
