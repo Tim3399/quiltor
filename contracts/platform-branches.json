@@ -19,7 +19,11 @@
         "path": "tools/evaluation/",
         "reason": "Evaluation harness, not shipped (T-281 answer 3)."
       },
-      { "path": "docs/", "reason": "Documentation examples, not code that runs." }
+      { "path": "docs/", "reason": "Documentation examples, not code that runs." },
+      {
+        "path": "dist/",
+        "reason": "Build output of packages/client; its sources are scanned instead."
+      }
     ]
   },
   "baseline": { "os": 0, "cpu-arch": 0, "webview-engine": 0, "desktop-vs-browser": 0 },
