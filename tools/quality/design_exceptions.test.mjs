@@ -127,6 +127,30 @@ export const Box = memo(function BoxInner({ tint }: { tint: string }) {
   );
 });
 
+test("position fixed in an inline style is an own overlay, other positions are not", () => {
+  assert.deepEqual(
+    analyze(`
+const sheet = { position: "fixed", inset: 0 } as const;
+export function Probe({ open }: { open: boolean }) {
+  return (
+    <>
+      <div style={{ position: "fixed", inset: 0, zIndex: 999 }} />
+      <div style={{ position: open ? "fixed" : "static" }} />
+      <div style={sheet} />
+      <div style={{ position: "absolute" }} />
+      <div style={{ position: "sticky", top: 0 }} />
+    </>
+  );
+}
+`),
+    [
+      "Probe fixed-overlay position: fixed",
+      "Probe fixed-overlay position: fixed",
+      "Probe fixed-overlay position: fixed",
+    ],
+  );
+});
+
 test("createPortal counts in the component that calls it", () => {
   assert.deepEqual(
     analyze(`
