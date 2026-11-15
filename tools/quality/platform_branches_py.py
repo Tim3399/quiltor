@@ -33,32 +33,64 @@ RAW_CALLS = {
     ("platform", "machine"): "cpu-arch",
 }
 RAW_NAMES = {"IS_MAC", "IS_WINDOWS", "IS_LINUX"}
-PROCESS_ROLE = "ProcessRole"
+# Enums whose members name a platform answer. Comparing with a member, keying a table by one or
+# matching on one is a branch; constructing or passing a member is not.
+ENUM_KINDS = {"ProcessRole": "desktop-vs-browser", "PlatformKind": "os"}
+# The runtime target's process role, read as a value: comparing it is a desktop-vs-browser
+# branch even when the members it is compared with sit in a constant.
+ROLE_VALUE = "process_role"
 
 
-def _is_role_member(node: ast.AST) -> bool:
-    return (
+def _enum_member(node: ast.AST) -> str | None:
+    if (
         isinstance(node, ast.Attribute)
         and isinstance(node.value, ast.Name)
-        and node.value.id == PROCESS_ROLE
+        and node.value.id in ENUM_KINDS
+    ):
+        return node.value.id
+    return None
+
+
+def _held_enum(node: ast.AST) -> str | None:
+    member = _enum_member(node)
+    if member:
+        return member
+    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
+        for item in node.elts:
+            member = _enum_member(item)
+            if member:
+                return member
+    return None
+
+
+def _reads_role(node: ast.AST) -> bool:
+    return any(
+        (isinstance(part, ast.Name) and part.id == ROLE_VALUE)
+        or (isinstance(part, ast.Attribute) and part.attr == ROLE_VALUE)
+        for part in ast.walk(node)
     )
 
 
-def _holds_role_member(node: ast.AST) -> bool:
-    if _is_role_member(node):
-        return True
-    if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
-        return any(_is_role_member(item) for item in node.elts)
-    return False
+def _is_none(node: ast.AST) -> bool:
+    return isinstance(node, ast.Constant) and node.value is None
 
 
 class Scanner(ast.NodeVisitor):
-    def __init__(self, file: str, constants: dict[str, str]) -> None:
+    def __init__(
+        self,
+        file: str,
+        constants: dict[str, tuple[str, str]],
+        raw_names: dict[str, tuple[str, str]] | None = None,
+        raw_calls: dict[str, tuple[str, str]] | None = None,
+    ) -> None:
         self.file = file
+        # Local names bound by `from sys import platform` and friends -> (kind, pattern).
+        self.raw_names = raw_names or {}
+        self.raw_calls = raw_calls or {}
         self.in_adapter = file.startswith(ADAPTER_PACKAGE)
         self.scope: list[str] = []
         self.findings: list[dict] = []
-        # Module constants (own or imported one level from a relative module) -> kind.
+        # Module constants (own, or imported from a scanned module) -> (kind, defined name).
         self.constants = constants
         self.defining: str | None = None
 
@@ -112,6 +144,11 @@ class Scanner(ast.NodeVisitor):
         name = None
         if isinstance(func, ast.Name):
             name = func.id
+            raw_call = self.raw_calls.get(name)
+            if raw_call:
+                self.add(node, *raw_call)
+                self.generic_visit(node)
+                return
         elif isinstance(func, ast.Attribute):
             name = func.attr
             if isinstance(func.value, ast.Name):
@@ -135,17 +172,42 @@ class Scanner(ast.NodeVisitor):
         if isinstance(node.ctx, ast.Load):
             if node.id in RAW_NAMES:
                 self.add(node, "os", node.id)
+            elif node.id in self.raw_names:
+                self.add(node, *self.raw_names[node.id])
             elif node.id in self.constants and node.id != self.defining:
-                self.add(node, self.constants[node.id], f"ref:{node.id}")
+                kind, name = self.constants[node.id]
+                self.add(node, kind, f"ref:{name}")
 
     def visit_Compare(self, node: ast.Compare) -> None:
-        if any(_holds_role_member(part) for part in [node.left, *node.comparators]):
-            self.add(node, "desktop-vs-browser", "ProcessRole comparison")
+        parts = [node.left, *node.comparators]
+        enum = next((held for held in map(_held_enum, parts) if held), None)
+        # `role is not None` asks whether a role was given, not which one.
+        if enum is None and any(map(_reads_role, parts)) and not any(map(_is_none, parts)):
+            enum = "ProcessRole"
+        if enum:
+            self.add(node, ENUM_KINDS[enum], f"{enum} comparison")
         self.generic_visit(node)
 
     def visit_Dict(self, node: ast.Dict) -> None:
-        if any(key is not None and _is_role_member(key) for key in node.keys):
-            self.add(node, "desktop-vs-browser", "ProcessRole table")
+        enum = next((_enum_member(key) for key in node.keys if key and _enum_member(key)), None)
+        if enum:
+            self.add(node, ENUM_KINDS[enum], f"{enum} table")
+        self.generic_visit(node)
+
+    def visit_Match(self, node: ast.Match) -> None:
+        enum = next(
+            (
+                _enum_member(pattern.value)
+                for case in node.cases
+                for pattern in ast.walk(case.pattern)
+                if isinstance(pattern, ast.MatchValue) and _enum_member(pattern.value)
+            ),
+            None,
+        )
+        if enum is None and _reads_role(node.subject):
+            enum = "ProcessRole"
+        if enum:
+            self.add(node, ENUM_KINDS[enum], f"{enum} match")
         self.generic_visit(node)
 
 
@@ -172,8 +234,48 @@ def _module_constants(tree: ast.Module, file: str) -> dict[str, str]:
 # then decides, so a match in a comment or string still produces no finding.
 TRIGGER = re.compile(
     r"os_name|machine_arch|is_apple_silicon|sys\.platform|\bos\.name\b"
-    r"|\bplatform\.(?:system|mac_ver|win32_ver|machine)\b|\bIS_(?:MAC|WINDOWS|LINUX)\b|ProcessRole"
+    r"|\bplatform\.(?:system|mac_ver|win32_ver|machine)\b|\bIS_(?:MAC|WINDOWS|LINUX)\b"
+    r"|ProcessRole|PlatformKind|process_role|\bfrom\s+(?:sys|os|platform)\s+import\b"
 )
+
+
+def _module_candidates(file: str, node: ast.ImportFrom) -> list[str]:
+    """Scanned files an import can name: relative to the file, or absolute from src/ or root."""
+    parts = node.module.split(".") if node.module else []
+    if node.level:
+        base = Path(file).parent
+        for _ in range(node.level - 1):
+            base = base.parent
+        bases = [base.joinpath(*parts)]
+    elif parts:
+        bases = [Path("src").joinpath(*parts), Path(*parts)]
+    else:
+        return []
+    return [
+        candidate
+        for module in bases
+        for candidate in (module.with_suffix(".py").as_posix(), f"{module.as_posix()}/__init__.py")
+    ]
+
+
+RawImports = dict[str, tuple[str, str]]
+
+
+def _raw_imports(tree: ast.Module) -> tuple[RawImports, RawImports]:
+    """`from sys import platform` binds the raw query to a bare name; so do the call forms."""
+    names: RawImports = {}
+    calls: RawImports = {}
+    for node in tree.body:
+        if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
+            continue
+        for alias in node.names:
+            key = (node.module, alias.name)
+            local = alias.asname or alias.name
+            if key in RAW_ATTRIBUTES:
+                names[local] = (RAW_ATTRIBUTES[key], f"{node.module}.{alias.name}")
+            elif key in RAW_CALLS:
+                calls[local] = (RAW_CALLS[key], f"{node.module}.{alias.name}()")
+    return names, calls
 
 
 def scan(root: Path, files: list[str]) -> list[dict]:
@@ -194,26 +296,19 @@ def scan(root: Path, files: list[str]) -> list[dict]:
                 own[file] = {}
     findings: list[dict] = []
     for file, tree in trees.items():
-        constants = dict(own[file])
+        constants = {name: (kind, name) for name, kind in own[file].items()}
         for node in tree.body:
-            if not isinstance(node, ast.ImportFrom) or not node.level:
+            if not isinstance(node, ast.ImportFrom):
                 continue
-            base = Path(file).parent
-            for _ in range(node.level - 1):
-                base = base.parent
-            module = base.joinpath(*(node.module.split(".") if node.module else []))
-            for candidate in (
-                module.with_suffix(".py").as_posix(),
-                f"{module.as_posix()}/__init__.py",
-            ):
+            for candidate in _module_candidates(file, node):
                 exported = own.get(candidate)
                 if exported is None:
                     continue
                 for alias in node.names:
                     if alias.name in exported:
-                        constants[alias.asname or alias.name] = exported[alias.name]
+                        constants[alias.asname or alias.name] = (exported[alias.name], alias.name)
                 break
-        scanner = Scanner(file, constants)
+        scanner = Scanner(file, constants, *_raw_imports(tree))
         scanner.visit(tree)
         findings.extend(scanner.findings)
     return findings

@@ -42,7 +42,7 @@
     ]
   },
   "baseline": {
-    "os": 40,
+    "os": 42,
     "cpu-arch": 11,
     "webview-engine": 1,
     "desktop-vs-browser": 4
@@ -313,6 +313,14 @@
       "reason": "Which features each process role may offer: MCP, web and server roles get no arbitrary file access."
     },
     {
+      "file": "src/quiltor/infrastructure/platform/feature_availability.py",
+      "symbol": "PlatformCapabilitySource.availability",
+      "kind": "os",
+      "pattern": "PlatformKind table",
+      "count": 1,
+      "reason": "Which features each build platform may offer: iOS, Android and web get no external processes, local inference or self-update."
+    },
+    {
       "file": "src/quiltor/infrastructure/platform/runtime_target.py",
       "symbol": "_machine_architecture",
       "kind": "cpu-arch",
@@ -327,6 +335,14 @@
       "pattern": "os_name()",
       "count": 2,
       "reason": "The runtime target records the OS so the build profile can be checked against the machine."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "target_for_profile",
+      "kind": "os",
+      "pattern": "PlatformKind comparison",
+      "count": 1,
+      "reason": "A platform-independent build profile (PlatformKind.ANY) takes the machine's OS; every other profile names its own."
     },
     {
       "file": "src/quiltor/infrastructure/platform/system.py",
