@@ -48,7 +48,7 @@
     "check:readme-screenshots": "node --test tools/quality/readme_screenshots.test.mjs && node tools/quality/check_readme_screenshots.mjs",
     "check:i18n": "node --test tools/quality/locale_registry.test.mjs tools/quality/term_spelling.test.mjs tools/quality/locale_dead_keys.test.mjs && node tools/quality/check_i18n.mjs",
     "check:types": "tsc -b",
-    "check:platform": "node --test tools/quality/platform_boundaries.test.mjs tools/quality/register.test.mjs tools/quality/platform_branches.test.mjs && node tools/quality/check_platform_boundaries.mjs",
+    "check:platform": "node --test tools/quality/platform_boundaries.test.mjs tools/quality/register.test.mjs tools/quality/platform_branches.test.mjs && node tools/quality/check_platform_boundaries.mjs && node tools/quality/check_platform_branches.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:tools": "node --test tools/audit/*.test.mjs tools/dev/*.test.mjs tools/documentation/*.test.mjs tests/world/*.test.mjs",

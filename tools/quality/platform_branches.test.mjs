@@ -96,6 +96,15 @@ export const IS_APPLE_OS =
   typeof navigator !== "undefined" && /Mac/i.test(\`\${navigator.platform || ""}\`);
 export const selector = '[data-platform="mac"]';
 `,
+  "packages/client/src/shared/index.ts": `
+export * from "./apple";
+`,
+  "packages/client/src/modules/c/Barrel.tsx": `
+import { IS_APPLE_OS } from "../../shared";
+export function Barrel() {
+  return IS_APPLE_OS ? "mac" : "pc";
+}
+`,
   "packages/client/src/modules/a/Label.tsx": `
 import { IS_APPLE_OS as apple } from "../../shared/apple";
 export const Label = memo(function LabelInner() {
@@ -229,12 +238,13 @@ test("uses of a module constant count in the symbol that uses it", () => {
   ]);
 });
 
-test("a constant imported from a relative module counts, renamed or through a namespace", () => {
+test("a constant imported from a relative module counts, renamed, through a namespace or a barrel", () => {
   assert.deepEqual(of("packages/client/src/shared/apple.ts"), [
     "IS_APPLE_OS os navigator.platform",
   ]);
   assert.deepEqual(of("packages/client/src/modules/a/Label.tsx"), ["Label os ref:IS_APPLE_OS"]);
   assert.deepEqual(of("packages/client/src/modules/b/space.ts"), ["modifier os ref:IS_APPLE_OS"]);
+  assert.deepEqual(of("packages/client/src/modules/c/Barrel.tsx"), ["Barrel os ref:IS_APPLE_OS"]);
 });
 
 test("the client bridge counts as an expression, not as a type or in a comment", () => {

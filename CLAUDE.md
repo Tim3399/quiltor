@@ -125,6 +125,14 @@ name ids through `world.ids`. After any change run `npm run world:update`.
 A migration step runs against databases that carry only `meta`: ask `sqlite_master` whether
 a table exists before reading it.
 
+## Platform branches are registered
+
+Every branch on operating system, CPU, webview engine or desktop-versus-browser stands in
+`contracts/platform-branches.json` with a reason. `npm run check:platform` fails on a branch
+that is not there, on an entry whose branch is gone, and on a count or per-kind baseline that
+differs in either direction. Before adding one, look for an adapter capability that answers
+the question instead. What counts and how an entry is keyed: `docs/quality/platform-branches.md`.
+
 ## Frontend design
 
 Read `docs/design/FRONTEND_STYLEGUIDE.md` first: its entry section, section 1 and
