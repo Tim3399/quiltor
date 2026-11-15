@@ -153,6 +153,15 @@ function objectLiteralViolations(object, sourceFile) {
   return found;
 }
 
+function positionsFixed(object, sourceFile) {
+  return object.properties.some(
+    (property) =>
+      property.kind === SyntaxKind.PropertyAssignment &&
+      propertyName(property, sourceFile) === "position" &&
+      literalOptions(property.initializer).includes("fixed"),
+  );
+}
+
 function moduleObjectLiterals(sourceFile) {
   // `const style = {...}` anywhere in the module, by name; the first binding wins.
   const objects = new Map();
@@ -222,13 +231,16 @@ export function analyzeDesignExceptionsSource({ file, sourceFile }) {
           if (OWNED_ROLES.has(role)) add(attribute, "role", `role="${role}"`);
         }
       } else if (name === "style" && value) {
+        const styles = styleObjectsOf(value, objects);
         const violations = new Set(
-          styleObjectsOf(value, objects).flatMap((object) =>
-            objectLiteralViolations(object, sourceFile),
-          ),
+          styles.flatMap((object) => objectLiteralViolations(object, sourceFile)),
         );
         if (violations.size)
           add(attribute, "inline-style", `style:${[...violations].sort().join(",")}`);
+        // An own overlay placed inline is the same deviation as `position: fixed` in CSS.
+        if (styles.some((object) => positionsFixed(object, sourceFile))) {
+          add(attribute, "fixed-overlay", "position: fixed");
+        }
       } else if (tag === "a" && name === "onClick") {
         anchorButton = true;
       } else if (tag === "a" && (name === "className" || name === "class")) {
