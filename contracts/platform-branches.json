@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "scope": {
+    "extensions": [".py", ".ts", ".tsx", ".mjs", ".js", ".rs", ".sh", ".ps1", ".cmd"],
+    "exempt": [
+      { "path": "tests/", "reason": "Test suites set up platform conditions on purpose." },
+      { "path": "**/*.test.*", "reason": "Unit tests set up platform conditions on purpose." },
+      {
+        "path": "**/*.spec.*",
+        "reason": "Playwright specs set up platform conditions on purpose."
+      },
+      { "path": "packages/client/src/test/", "reason": "Client test support, not shipped." },
+      {
+        "path": "distribution/",
+        "reason": "Packaging is platform-specific by definition; each target has its own tree."
+      },
+      { "path": ".github/", "reason": "CI workflows select runners per platform by design." },
+      {
+        "path": "tools/evaluation/",
+        "reason": "Evaluation harness, not shipped (T-281 answer 3)."
+      },
+      { "path": "docs/", "reason": "Documentation examples, not code that runs." }
+    ]
+  },
+  "baseline": { "os": 0, "cpu-arch": 0, "webview-engine": 0, "desktop-vs-browser": 0 },
+  "kindOverrides": [],
+  "entries": []
+}
