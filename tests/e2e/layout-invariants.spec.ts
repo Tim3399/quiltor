@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { toolbarRowFindings } from "../audit/support/toolbar-row";
-import { mockExampleWorld } from "./support/example-world";
+import { fulfillStoryWorld } from "./support/application-api";
+import { exampleWorldDocuments, mockExampleWorld } from "./support/example-world";
 import {
   closePlaceSheet,
   mockExpandedMapWorld,
@@ -455,6 +456,41 @@ for (const workspace of workspaces) {
     expect(messages).toEqual([]);
   });
 }
+
+/*
+ * T-148 without a calendar (T-302): the test below carries the world's own calendar, whose
+ * long name fills the toolbar differently from the label of relative time. The toolbar is
+ * also measured without one, which is what a fresh world opens with. The calendar is taken
+ * out of the mocked world document only; the world itself stays as it is.
+ */
+test("Timeline: the toolbar without a calendar stays one row with a wider font", async ({
+  page,
+}) => {
+  await openWorld(page);
+  const { storyWorld } = exampleWorldDocuments();
+  await page.route("**/api/state*", (route) =>
+    route.request().method() === "GET"
+      ? fulfillStoryWorld(route, { ...storyWorld, timeSystem: undefined })
+      : route.fallback(),
+  );
+  await page.reload();
+  await expect(page.getByRole("contentinfo", { name: "Arbeitsstand" })).toBeVisible();
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  await expect(page.locator(".timeline-toolbar")).toBeVisible();
+  await expect(page.locator(".timeline-toolbar")).not.toContainText("Gezeitenrechnung");
+  // Test-only: roughly 15 percent wider text than Segoe UI, more than the macOS difference.
+  await page.addStyleTag({ content: WIDER_FONT });
+  const start = page.viewportSize() ?? { width: 1440, height: 900 };
+  const messages: string[] = [];
+  for (const width of TOOLBAR_WIDTHS.filter((candidate) => candidate <= start.width)) {
+    await page.setViewportSize({ width, height: start.height });
+    await waitForSettledLayout(page);
+    for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
+      messages.push(`${width}px: ${finding.message}`);
+    }
+  }
+  expect(messages).toEqual([]);
+});
 
 /*
  * T-148: the timeline toolbar was one row at 768px on Windows and Linux and two on macOS,
