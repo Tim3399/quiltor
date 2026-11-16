@@ -39,7 +39,7 @@ export {
 export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
-export { saveTextFile } from "./fileSave";
+export { FileSaveError, saveFailureMessage, saveTextFile } from "./fileSave";
 export {
   configureQuiltorClient,
   createQuiltorClient,

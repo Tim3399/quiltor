@@ -82,13 +82,29 @@ describe("host file save", () => {
           version: 1,
           id: request.id,
           ok: false,
-          error: { code: "file.write_failed", retryable: true },
+          error: { code: "file.unheard_of", retryable: true },
         }),
       ),
     );
     await expect(
       saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed"),
     ).rejects.toThrow("Export failed");
+  });
+
+  it("names a failed write instead of the generic fallback", async () => {
+    installBridge(
+      vi.fn().mockImplementation((request) =>
+        Promise.resolve({
+          version: 1,
+          id: request.id,
+          ok: false,
+          error: { code: "file.write_failed", retryable: true },
+        }),
+      ),
+    );
+    await expect(
+      saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed"),
+    ).rejects.toThrow("Die Datei konnte nicht geschrieben werden.");
   });
 
   it("reports a bridge failure without a verdict too", async () => {
