@@ -2,13 +2,15 @@
 
 import ast
 import base64
+import errno
+import io
 import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from quiltor.hosts.desktop import app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
@@ -196,6 +198,43 @@ class NativeBridgeTests(unittest.TestCase):
         response = self._save("Kapitel.md", b"Text", fixture["id"])
 
         self.assertEqual(response, fixture)
+
+    def test_a_write_failing_midway_leaves_the_previous_export_intact(self):
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous complete export")
+        self._answer(target)
+        real_open = io.open
+
+        class FullDisk(io.RawIOBase):
+            # Takes half of the first write, then reports a full disk.
+            def __init__(self, raw):
+                self._raw = raw
+
+            def writable(self):
+                return True
+
+            def write(self, data):
+                self._raw.write(bytes(data[: len(data) // 2]))
+                self._raw.flush()
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def fileno(self):
+                return self._raw.fileno()
+
+            def close(self):
+                self._raw.close()
+                super().close()
+
+        def failing_open(file, mode="r", *args, **kwargs):
+            stream = real_open(file, mode, *args, **kwargs)
+            return FullDisk(stream) if "w" in mode else stream
+
+        with patch("io.open", failing_open):
+            response = self._save("Buch.pdf", b"new export " * 64, "disk-full")
+
+        self.assertEqual(response["error"]["code"], "file.write_failed")
+        self.assertEqual(target.read_bytes(), b"previous complete export")
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
 
     def test_broken_base64_is_rejected(self):
         target = self.home / "Buch.pdf"
