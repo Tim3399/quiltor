@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from quiltor.infrastructure.inference import engine as engine_module
 from quiltor.infrastructure.inference import select
@@ -38,6 +38,47 @@ class RuntimeLaunchContractTests(unittest.TestCase):
         argv = spawn.call_args.args[0]
         self.assertEqual(argv[argv.index("-c") + 1], "8192")
         self.assertIn("--jinja", argv)
+
+    def _start_llamacpp(self, key=None):
+        """Run llamacpp.start up to the point of spawning; return argv and the child env."""
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            binary = base / "runtime" / llamacpp.binary_name()
+            model = base / "models" / "model.gguf"
+            binary.parent.mkdir(parents=True)
+            model.parent.mkdir(parents=True)
+            (base / "data").mkdir()
+            binary.touch()
+            model.touch()
+            supervisor = MagicMock()
+            with patch(
+                "quiltor.infrastructure.inference.runtimes.process_supervisor",
+                return_value=supervisor,
+            ):
+                result = llamacpp.start(
+                    base, base / "data", "http://127.0.0.1:8123", None, None, key
+                )
+                assert result is not None
+            call = supervisor.spawn.call_args
+            stdout = call.kwargs["stdout"]
+            stdout.close()
+            return call.args[0], call.kwargs["env"]
+
+    def test_llamacpp_allows_only_its_own_loopback_origin(self):
+        argv, _env = self._start_llamacpp()
+        self.assertEqual(argv[argv.index("--cors-origins") + 1], "http://127.0.0.1:8123")
+
+    def test_llamacpp_never_inherits_llama_arg_variables(self):
+        os.environ["LLAMA_ARG_CONNECT"] = "1"
+        os.environ["QUILTOR_UNRELATED"] = "kept"
+        for key in ("sidecar-key", None):
+            with self.subTest(key=key):
+                _argv, env = self._start_llamacpp(key)
+                self.assertIsNotNone(env, "the child must get a filtered environment")
+                leaked = [name for name in env if name.startswith("LLAMA_ARG_")]
+                self.assertEqual(leaked, [])
+                self.assertEqual(env.get("QUILTOR_UNRELATED"), "kept")
+                self.assertEqual(env.get("LLAMA_API_KEY"), key)
 
     def test_mlx_starts_with_the_shared_8192_token_context(self):
         with tempfile.TemporaryDirectory() as folder:

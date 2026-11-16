@@ -381,6 +381,25 @@ class InstallerLogTests(unittest.TestCase):
 
 
 class InstallManifestTests(unittest.TestCase):
+    def test_every_platform_pattern_has_exactly_one_pinned_asset_of_the_current_release(self):
+        patterns = [
+            r"win-cpu-x64\.zip$",
+            r"win-cpu-arm64\.zip$",
+            r"macos-arm64\.tar\.gz$",
+            r"macos-x64\.tar\.gz$",
+            r"ubuntu-x64\.tar\.gz$",
+            r"ubuntu-arm64\.tar\.gz$",
+        ]
+        for pattern in patterns:
+            with self.subTest(pattern=pattern):
+                hits = [name for name in LLAMA_CPP_ASSET_SHA256 if re.search(pattern, name)]
+                self.assertEqual(len(hits), 1, hits)
+        self.assertEqual(len(LLAMA_CPP_ASSET_SHA256), len(patterns))
+        for name, digest in LLAMA_CPP_ASSET_SHA256.items():
+            with self.subTest(name=name):
+                self.assertTrue(name.startswith(f"llama-{LLAMA_CPP_RELEASE}-bin-"), name)
+                self.assertRegex(digest, r"^[0-9a-f]{64}$")
+
     def test_pinned_runtime_asset_requires_the_published_digest_and_size(self):
         pinned = LLAMA_CPP_ASSET_SHA256[f"llama-{LLAMA_CPP_RELEASE}-bin-win-cpu-x64.zip"]
         release = {
