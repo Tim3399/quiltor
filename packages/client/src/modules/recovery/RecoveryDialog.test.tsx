@@ -94,6 +94,16 @@ describe("failed-save recovery", () => {
     });
   });
 
+  it("names a desktop save failure by its code", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.write_failed",
+    });
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Manuskripttext herunterladen" }));
+    expect(await screen.findByText(/Die Datei konnte nicht geschrieben werden/)).toBeVisible();
+  });
+
   it("keeps the latest text available after clipboard and file failures", async () => {
     const copy = vi
       .spyOn(quiltorClient.platform.clipboard, "writeText")

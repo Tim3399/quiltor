@@ -35,6 +35,11 @@ export const common = {
     "Diese Daten stammen aus einer neueren Quiltor-Version. Aktualisiere Quiltor und versuche es erneut. Dein aktueller Stand bleibt unverändert.",
   errorPdfRenderBusy:
     "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
+  fileSaveDialogFailed: "Der Speichern-Dialog ließ sich nicht öffnen. Versuche es erneut.",
+  fileSaveWriteFailed:
+    "Die Datei konnte nicht geschrieben werden. Prüfe Speicherplatz und Schreibrechte und versuche es erneut.",
+  fileSaveNotReady: "Die Desktop-App ist noch nicht bereit. Versuche es gleich erneut.",
+  fileSaveUnavailable: "Speichern ist in dieser Fassung der Desktop-App nicht verfügbar.",
   errorBackupPreviewFailed:
     "Die Sicherung konnte nicht für die Vorschau geöffnet werden. Sie wurde möglicherweise beschädigt.",
   errorBackupContentIntegrity:
