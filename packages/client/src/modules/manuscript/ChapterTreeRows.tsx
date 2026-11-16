@@ -231,14 +231,6 @@ function FolderRowActions({
           label={`${t("renameFolder")}: ${title}`}
           onClick={onRename}
         />
-        <IconButton
-          className="binder-folder-action chapter-action-delete"
-          icon={<Trash2 />}
-          label={`${t("deleteFolder")}: ${title}`}
-          tone="danger"
-          onClick={onDelete}
-          title={t("deleteFolderKeepsContents")}
-        />
       </div>
       <DropdownMenu
         label={menuLabel}

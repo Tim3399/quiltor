@@ -205,6 +205,8 @@ describe("ChapterBinder folders", () => {
     );
     const trigger = within(partRow).getByRole("button", { name: "Aktionen: Teil I" });
 
+    // The menu is the only place a folder is deleted; the row carries no delete icon.
+    expect(within(partRow).queryByRole("button", { name: /Ordner löschen/ })).toBeNull();
     expect(trigger).toHaveAttribute("aria-haspopup", "menu");
     expect(trigger).toHaveAttribute("aria-expanded", "false");
     fireEvent.keyDown(trigger, { key: "ArrowDown" });
@@ -602,8 +604,10 @@ describe("ChapterBinder folders", () => {
     expect(css).not.toMatch(/\.binder-folder-action\s*\{[^}]*(?:width|height):/s);
     expect(css).toMatch(/\.binder-folder-direct-actions\s*\{[^}]*display:\s*none;/s);
     expect(css).toMatch(
-      /@media \(max-width: 719px\), \(pointer: coarse\)[\s\S]*?\.binder-folder-direct-actions\s*\{[^}]*display:\s*flex;[\s\S]*?\.binder-folder-more\s*\{[^}]*display:\s*none;/s,
+      /@media \(max-width: 719px\), \(pointer: coarse\)[\s\S]*?\.binder-folder-direct-actions\s*\{[^}]*display:\s*flex;/s,
     );
+    // Deleting a folder lives only in its menu, so the menu stays reachable at every width.
+    expect(css).not.toMatch(/\.binder-folder-more\s*\{[^}]*display:\s*none;/s);
   });
 
   it("uses recursive list indentation plus connected guides for every nested hierarchy", () => {

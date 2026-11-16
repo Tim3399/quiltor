@@ -203,6 +203,21 @@ test("The sync tab sets up a target and then shows it as set up", async ({ page 
   ).toBeVisible();
   const target = await (await page.request.get(`/api/sync/target?world=${world.id}`)).json();
   expect(target).toMatchObject({ backupUrl: endpoint, source: "world" });
+
+  // Removing the target is part of the form: it applies at once, with no confirmation,
+  // because entering the address again undoes it.
+  setUp = false;
+  await dialog.getByText("Ziel ändern", { exact: true }).click();
+  const removed = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sync/target") && response.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "Ziel entfernen", exact: true }).click();
+  expect((await removed).ok()).toBeTruthy();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(dialog).toContainText("Ziel entfernt.");
+  const cleared = await (await page.request.get(`/api/sync/target?world=${world.id}`)).json();
+  expect(cleared).toMatchObject({ source: "none" });
 });
 
 test("Palette entries open their tab and the shortcut lands in the note field", async ({
