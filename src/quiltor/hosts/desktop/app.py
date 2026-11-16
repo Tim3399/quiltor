@@ -21,6 +21,7 @@ import threading
 import time
 import urllib.parse
 from pathlib import Path
+from typing import Any
 
 # Run as a script -- `python src/quiltor/hosts/desktop/app.py` -- Python puts
 # the module directory on sys.path, not the src root, so ``quiltor`` would not be
@@ -196,9 +197,19 @@ def main() -> None:
 
     webview.start()  # blocks until the window closes
 
+    shut_down(tray, web_application)
+
+
+def shut_down(tray: Any, web_application: Any) -> None:
+    """Stop the tray and close every service the web application holds.
+
+    The server runs in a daemon thread here, so the web host's own `finally` never
+    runs; this is the desktop's one place to do it, whether the window or the tray
+    ended the session (the tray quits by destroying the window).
+    """
     if tray is not None:
         tray.stop()
-    web_application.assistant.close()
+    web_application.close()
 
 
 if __name__ == "__main__":

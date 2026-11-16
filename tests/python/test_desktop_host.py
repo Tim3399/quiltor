@@ -271,3 +271,38 @@ class NativeBridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DesktopShutdownTests(unittest.TestCase):
+    def _application(self):
+        return SimpleNamespace(
+            assistant=MagicMock(),
+            assistant_jobs=MagicMock(),
+            writing_assistance=MagicMock(),
+        )
+
+    def _close_through_application(self, application):
+        def close():
+            application.assistant_jobs.close()
+            application.assistant.close()
+            application.writing_assistance.close()
+
+        application.close = MagicMock(side_effect=close)
+
+    def test_quitting_closes_every_service_once(self):
+        application = self._application()
+        self._close_through_application(application)
+        tray = MagicMock()
+        app.shut_down(tray, application)
+        tray.stop.assert_called_once_with()
+        application.close.assert_called_once_with()
+        application.assistant_jobs.close.assert_called_once_with()
+        application.assistant.close.assert_called_once_with()
+        application.writing_assistance.close.assert_called_once_with()
+
+    def test_without_a_tray_the_services_still_close(self):
+        application = self._application()
+        self._close_through_application(application)
+        app.shut_down(None, application)
+        application.close.assert_called_once_with()
+        application.writing_assistance.close.assert_called_once_with()
