@@ -119,7 +119,7 @@ describe("name completion, one edit per five characters", () => {
     expect(suggest("Ubermann", ["Übermann"])).toBe("Übermann");
   });
 
-  it("allows one edit for every five folded characters", () => {
+  it("allows one edit for every five folded characters, at most two", () => {
     expect(suggest("Winterhalter", ["Wintarhaltar"])).toBe("Wintarhaltar");
     expect(suggest("Wintarhaltar", ["Winterhelter"])).toBeNull();
     expect(suggest("Kastalen", ["Kastellan"])).toBeNull(); // eight characters, two edits
@@ -128,9 +128,12 @@ describe("name completion, one edit per five characters", () => {
     const name = Array.from(typed);
     name[4] = "x";
     name[9] = "y";
+    const twoEdits = name.join("");
     name[14] = "z";
     const threeEdits = name.join("");
-    expect(suggest(typed, [threeEdits])).toBe(threeEdits);
+    expect(suggest(typed, [twoEdits])).toBe(twoEdits);
+    // Fifteen characters would buy three edits; the cap keeps the server's two (T-297).
+    expect(suggest(typed, [threeEdits])).toBeNull();
   });
 });
 

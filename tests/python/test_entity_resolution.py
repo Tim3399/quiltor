@@ -6,6 +6,7 @@ from pathlib import Path
 
 from quiltor.application.story_world import StoryWorldUseCases
 from quiltor.domain.story_world.entity_resolution import (
+    edit_budget,
     name_distance,
     normalize_entity_name,
     resolve_entity,
@@ -46,6 +47,13 @@ class EntityResolverTest(unittest.TestCase):
                 ),
                 case["expected"],
             )
+
+    def test_shared_typo_budget_vectors_cap_long_names(self):
+        for case in FIXTURE["typoBudget"]:
+            mention = normalize_entity_name(case["mention"])
+            budget = edit_budget(len(mention))
+            distance = name_distance(mention, normalize_entity_name(case["candidate"]), budget)
+            self.assertEqual(distance <= budget, case["matches"], case["mention"])
 
     def test_exact_name_id_alias_and_folded_spelling_resolve(self):
         figures = FIXTURE["figures"]

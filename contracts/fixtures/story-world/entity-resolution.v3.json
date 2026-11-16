@@ -12,6 +12,11 @@
     { "mention": "Taerk", "candidate": "Tarek", "budget": 1, "expected": 1 },
     { "mention": "Tarrek", "candidate": "Tarek", "budget": 1, "expected": 1 }
   ],
+  "typoBudget": [
+    { "mention": "Sturmwalkenburg", "candidate": "Sturmwolkenburg", "matches": true },
+    { "mention": "Sturmwalkenbuxg", "candidate": "Sturmwolkenburg", "matches": true },
+    { "mention": "Stormwalkenbuxg", "candidate": "Sturmwolkenburg", "matches": false }
+  ],
   "figures": {
     "nodes": [
       {

@@ -47,9 +47,12 @@ function completionSpellings(value: string): readonly [string, string] {
  * characters the budget is zero and nothing is guessed at all. That matters, because at two or
  * three letters almost every name is one edit from almost every other beginning, and a wrong
  * suggestion accepted with a single Tab silently replaces a correctly typed word.
+ *
+ * The budget stops at two edits, the same cap as the server's `edit_budget`, so a long name
+ * the server refuses to resolve is not suggested here either.
  */
-function editBudget(length: number): number {
-  return Math.floor(length / 5);
+export function editBudget(length: number): number {
+  return Math.min(2, Math.floor(length / 5));
 }
 
 /**
