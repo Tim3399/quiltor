@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/transient-network";
-import { mockWorkshop } from "./support/application-api";
+import { mockExampleWorld } from "./support/example-world";
 
 const auditViewports = [
   { name: "desktop", width: 1440, height: 900 },
@@ -13,56 +13,9 @@ const auditViewports = [
 const auditThemes = ["light", "dark"] as const;
 const axeTags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
-const manuscript = {
-  chapters: [
-    {
-      id: "audit-chapter",
-      title: "Der Audit beginnt",
-      body: "Mara betritt den Hafen und sucht das Gezeitenarchiv.",
-      note: "Ein deterministisches Kapitel für den Produktvertrag.",
-    },
-  ],
-  words: [],
-  activeSymbols: ["„", "“", "…"],
-};
-
-const storyWorld = {
-  nodes: [
-    {
-      id: "mara",
-      x: 120,
-      y: 120,
-      type: "person" as const,
-      name: "Mara Venn",
-      label: "Kartographin",
-      sub: "Liest lebende Karten.",
-    },
-    {
-      id: "archiv",
-      x: 480,
-      y: 260,
-      type: "ort" as const,
-      name: "Gezeitenarchiv",
-      label: "Ort",
-      sub: "Ein gläserner Bau am Hafen.",
-      mapX: 35,
-      mapY: 45,
-    },
-  ],
-  edges: [{ id: "audit-edge", from: "mara", to: "archiv", label: "sucht", directed: true }],
-  timeline: [
-    {
-      id: "audit-moment",
-      title: "Ankunft",
-      date: "1847-09-03",
-      note: "Mara erreicht den Hafen.",
-    },
-  ],
-  presence: [],
-};
-
+/** The test world under the audit's own world id, so the matrix keeps one address for it. */
 async function mockAuditWorld(page: Page) {
-  await mockWorkshop(page, {
+  await mockExampleWorld(page, {
     version: "design-product-matrix",
     world: {
       id: "design-product-matrix",
@@ -70,7 +23,6 @@ async function mockAuditWorld(page: Page) {
       backupUrl: "",
       updated: "2026-08-26T10:00:00Z",
     },
-    documents: { manuscript, storyWorld },
     assistant: { reason: "Design-Produktmatrix", chunks: 3 },
   });
 }
@@ -88,7 +40,10 @@ async function expectNoDocumentOverflow(page: Page, label: string) {
   );
 }
 
-async function expectTouchTargets(page: Page, label: string) {
+/** The size a finger or pointer can hit: the control's box joined with an absolutely positioned
+ * `::after` laid over it (T-219 widens the place-card commands that way without moving the
+ * layout). 44px on the 390px touch viewport, 24px elsewhere (WCAG 2.2 AA 2.5.8). */
+async function expectTouchTargets(page: Page, label: string, minimum: number) {
   const selector = [
     "a[href]:visible",
     "button:visible",
@@ -100,31 +55,61 @@ async function expectTouchTargets(page: Page, label: string) {
     '[role="link"]:visible',
     '[role="radio"]:visible',
   ].join(", ");
-  const undersized = await page.locator(selector).evaluateAll((controls) =>
-    [...new Set(controls)].flatMap((control) => {
-      if (
-        control.closest('[aria-hidden="true"], [inert]') ||
-        control.getAttribute("aria-disabled") === "true" ||
-        (control instanceof HTMLButtonElement && control.disabled) ||
-        (control instanceof HTMLInputElement && control.disabled) ||
-        (control instanceof HTMLSelectElement && control.disabled) ||
-        (control instanceof HTMLTextAreaElement && control.disabled)
-      ) {
-        return [];
-      }
-      const wrappingLabel =
-        control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)
-          ? control.closest("label")
-          : null;
-      const hitTarget = wrappingLabel ?? control;
-      const box = hitTarget.getBoundingClientRect();
-      if (box.width + 0.5 >= 44 && box.height + 0.5 >= 44) return [];
-      return [
-        `${control.tagName.toLowerCase()}[${control.getAttribute("aria-label") ?? control.textContent?.trim() ?? ""}] ${Math.round(box.width)}x${Math.round(box.height)}`,
-      ];
-    }),
+  const undersized = await page.locator(selector).evaluateAll(
+    (controls, minimum) =>
+      [...new Set(controls)].flatMap((control) => {
+        if (
+          control.closest('[aria-hidden="true"], [inert]') ||
+          control.getAttribute("aria-disabled") === "true" ||
+          (control instanceof HTMLButtonElement && control.disabled) ||
+          (control instanceof HTMLInputElement && control.disabled) ||
+          (control instanceof HTMLSelectElement && control.disabled) ||
+          (control instanceof HTMLTextAreaElement && control.disabled)
+        ) {
+          return [];
+        }
+        const wrappingLabel =
+          control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)
+            ? control.closest("label")
+            : null;
+        const hitTarget = wrappingLabel ?? control;
+        const box = hitTarget.getBoundingClientRect();
+        let { left, top, right, bottom } = box;
+        const after = getComputedStyle(hitTarget, "::after");
+        if (
+          hitTarget instanceof HTMLElement &&
+          after.content !== "none" &&
+          after.position === "absolute" &&
+          getComputedStyle(hitTarget).position !== "static" &&
+          hitTarget.offsetWidth > 0
+        ) {
+          // The pseudo-element's resolved values are in the control's own CSS px; a zoomed
+          // canvas scales them on screen by the same factor as the control's box.
+          const scale = box.width / hitTarget.offsetWidth;
+          const matrix = new DOMMatrixReadOnly(after.transform === "none" ? "" : after.transform);
+          const width = parseFloat(after.width);
+          const height = parseFloat(after.height);
+          const afterLeft =
+            box.left + (hitTarget.clientLeft + parseFloat(after.left) + matrix.e) * scale;
+          const afterTop =
+            box.top + (hitTarget.clientTop + parseFloat(after.top) + matrix.f) * scale;
+          if ([width, height, afterLeft, afterTop].every(Number.isFinite)) {
+            left = Math.min(left, afterLeft);
+            top = Math.min(top, afterTop);
+            right = Math.max(right, afterLeft + width * scale);
+            bottom = Math.max(bottom, afterTop + height * scale);
+          }
+        }
+        const width = right - left;
+        const height = bottom - top;
+        if (width + 0.5 >= minimum && height + 0.5 >= minimum) return [];
+        return [
+          `${control.tagName.toLowerCase()}[${control.getAttribute("aria-label") ?? control.textContent?.trim() ?? ""}] ${Math.round(width)}x${Math.round(height)}`,
+        ];
+      }),
+    minimum,
   );
-  expect(undersized, `${label} contains visible touch targets smaller than 44px`).toEqual([]);
+  expect(undersized, `${label} contains visible hit areas smaller than ${minimum}px`).toEqual([]);
 }
 
 async function expectWorkspaceContract(
@@ -132,7 +117,7 @@ async function expectWorkspaceContract(
   marker: Locator,
   label: string,
   pageErrors: Error[],
-  touch: boolean,
+  minimumTarget: number,
 ) {
   await expect(marker, `${label}: core content is not visible`).toBeVisible();
   await expect(
@@ -142,7 +127,7 @@ async function expectWorkspaceContract(
   await expectNoDocumentOverflow(page, label);
   const results = await new AxeBuilder({ page }).withTags(axeTags).analyze();
   expect(results.violations, `${label}: Axe A/AA`).toEqual([]);
-  if (touch) await expectTouchTargets(page, label);
+  await expectTouchTargets(page, label, minimumTarget);
   expect(
     pageErrors.splice(0).map((error) => error.stack ?? error.message),
     `${label}: unerwarteter pageerror`,
@@ -175,14 +160,14 @@ test("The product matrix holds the theme, viewport, layout, touch and a11y contr
         await page.goto("/?world=design-product-matrix");
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
 
-        const touch = viewport.name === "touch";
+        const minimumTarget = viewport.name === "touch" ? 44 : 24;
         await test.step("Manuscript", async () => {
           await expectWorkspaceContract(
             page,
             page.getByLabel("Kapiteltext"),
             `${scenario} / Manuscript`,
             pageErrors,
-            touch,
+            minimumTarget,
           );
         });
 
@@ -193,7 +178,7 @@ test("The product matrix holds the theme, viewport, layout, touch and a11y contr
             page.getByLabel("Figuren und Beziehungen"),
             `${scenario} / Figures`,
             pageErrors,
-            touch,
+            minimumTarget,
           );
         });
 
@@ -204,7 +189,7 @@ test("The product matrix holds the theme, viewport, layout, touch and a11y contr
             page.getByRole("region", { name: "Timeline" }),
             `${scenario} / Timeline`,
             pageErrors,
-            touch,
+            minimumTarget,
           );
         });
 
@@ -215,7 +200,7 @@ test("The product matrix holds the theme, viewport, layout, touch and a11y contr
             page.locator(".places-workspace"),
             `${scenario} / Places`,
             pageErrors,
-            touch,
+            minimumTarget,
           );
         });
       });
