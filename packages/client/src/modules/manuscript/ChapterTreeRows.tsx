@@ -160,6 +160,7 @@ export function ChapterTreeChapterRow({
       <Button
         appearance="ghost"
         size="touch"
+        labelOverflow="wrap"
         draggable
         data-binder-item
         aria-current={selected ? "page" : undefined}
