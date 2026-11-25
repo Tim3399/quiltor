@@ -10,6 +10,7 @@ import {
   raisedReason,
   reportRun,
   billed,
+  ownJobs,
 } from "./ci-budget.mjs";
 
 /*
@@ -171,4 +172,26 @@ test("the attempt's jobs are read page by page and the quota from the plan's ann
   assert.equal(jobs[0].started, at(0));
   const entries = await quotaEntries("o/r", 30, get);
   assert.deepEqual(entries, [{ run: 7, reason: "native-paths" }]);
+});
+
+test("a rerun counts only the jobs it ran itself", async () => {
+  const plan = {
+    id: 1,
+    name: "Plan the matrix",
+    labels: [],
+    started_at: at(0),
+    completed_at: at(1),
+  };
+  const slot = { id: 2, name: "Browser on macos-15 / slot 1 of 3", labels: ["macos-15"] };
+  const answers = {
+    1: [plan, { ...slot, conclusion: "failure", started_at: at(1), completed_at: at(15) }],
+    2: [plan, { ...slot, id: 3, started_at: at(20), completed_at: at(30) }],
+  };
+  const get = async (path) => ({ jobs: answers[/attempts\/(\d+)/.exec(path)[1]] });
+  const jobs = await ownJobs("o/r", "9", 2, get);
+  assert.deepEqual(
+    jobs.map((job) => job.name),
+    ["Browser on macos-15 / slot 1 of 3"],
+  );
+  assert.equal(reportRun(jobs, { profile: "full", raised: "none" }).total, 100);
 });

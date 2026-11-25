@@ -14,7 +14,7 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { billedMinutes, jobKey, MULTIPLIER, osOf } from "./ci-minutes.mjs";
+import { billedMinutes, jobKey, MULTIPLIER, osOf, withoutCarriedOver } from "./ci-minutes.mjs";
 
 /** L-min one run may cost before the watcher warns (plan of T-341, §7.3; a starting value). */
 export const BUDGET = { integration: 200, full: 900 };
@@ -211,6 +211,19 @@ export async function attemptJobs(repo, runId, attempt, get = api) {
   }));
 }
 
+/**
+ * The jobs this attempt ran itself. A rerun's listing repeats the jobs it carried over from
+ * earlier attempts (F-341-11); withoutCarriedOver keeps each at the attempt that ran it.
+ */
+export async function ownJobs(repo, runId, attempt, get = api) {
+  const all = [];
+  for (let earlier = 1; earlier <= Number(attempt); earlier += 1) {
+    const jobs = await attemptJobs(repo, runId, earlier, get);
+    all.push(...jobs.map((job) => ({ ...job, run: runId, attempt: earlier })));
+  }
+  return withoutCarriedOver(all).filter((job) => job.attempt === Number(attempt));
+}
+
 /** The quota entries of the manual Test runs in the last `days` days. */
 export async function quotaEntries(repo, days, get = api) {
   const since = new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
@@ -249,7 +262,7 @@ async function main() {
       .toString()
       .trim();
   if (positionals[0] === "run") {
-    const jobs = await attemptJobs(repo, values["run-id"], values.attempt);
+    const jobs = await ownJobs(repo, values["run-id"], values.attempt);
     const report = reportRun(jobs, { profile: values.profile, raised: values.raised });
     process.stdout.write(`${report.annotations.join("\n")}\n`);
     if (values.summary) appendFileSync(values.summary, report.summary);
