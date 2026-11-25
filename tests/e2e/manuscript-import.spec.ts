@@ -248,7 +248,7 @@ test("a multi-page file saved by Word previews with its eight chapters and no wa
 test("a Word file with inserted symbols previews them and counts the lost one", async ({
   page,
 }) => {
-  const { preview } = await previewWordFile(page, wordFixtures.symbol, "Symbole.docx");
+  const { preview } = await previewWordFile(page, wordFixtures.symbol, "Symbols.docx");
   expect(preview.chapters).toHaveLength(8);
   expect(preview.chapters[0].body).toContain("Kompassrose \ufffd und Windrichtung ⊥");
   expect(preview.warnings).toContainEqual({ code: "formatting", count: 1 });
