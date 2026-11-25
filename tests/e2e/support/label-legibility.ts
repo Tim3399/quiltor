@@ -11,6 +11,9 @@ import type { Page } from "@playwright/test";
  * - `cut` -- the text's own box reaches past an ancestor that clips it (`overflow` hidden or
  *   clip). A scroll container and the canvas pane are viewports, not clips: a label that
  *   half leaves them has been scrolled or panned there, so it is skipped rather than counted.
+ * - A `truncated` or `cut` label whose whole text is its own tooltip (`title`) is a shortening
+ *   by intent, as T-373 allows it: the text stays a pointer away, and in the page for a screen
+ *   reader. It is not counted.
  * - `overlap` -- two labels' text boxes intersect and, at the middle of the intersection,
  *   the page shows one of them: the other lies underneath. When neither is on top, something
  *   else (a dialog, a menu) covers both, and that is not a fault of the labels.
@@ -104,9 +107,11 @@ export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise
       }
       return null;
     };
+    const intended = (element: Element, text: string) =>
+      (element.getAttribute("title") ?? "").replace(/\s+/g, " ").trim() === text;
     const quote = (text: string) => `"${text.length > 40 ? `${text.slice(0, 39)}…` : text}"`;
     for (const { element, text } of labels) {
-      if (!(element instanceof HTMLElement)) continue;
+      if (!(element instanceof HTMLElement) || intended(element, text)) continue;
       const style = getComputedStyle(element);
       const hidesX = style.overflowX !== "visible";
       const hidesY = style.overflowY !== "visible";
@@ -119,6 +124,7 @@ export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise
     }
 
     for (const { element, text, box } of labels) {
+      if (intended(element, text)) continue;
       let viewport = false;
       for (
         let node = element.parentElement;
