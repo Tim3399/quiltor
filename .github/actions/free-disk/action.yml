@@ -1,0 +1,21 @@
+# T-338, T-341 part C: the one place a Linux job frees root disk. Runners on image
+# 20261116.376.1 ran out of root disk ("Free space left: 0 MB") six to seven minutes into the
+# design shard, while 20261116.133.1 runners on the same SHA stayed green. Every Linux browser
+# job of test.yml calls this action before anything is installed; workflow_contract.py holds that
+# and refuses a second way (D-208). Linux only: T-338 never happened on Windows or macOS.
+name: Free runner disk space
+description: Drop the preinstalled toolsets a Quiltor test job never uses, with df before and after.
+runs:
+  using: composite
+  steps:
+    - name: Free runner disk space
+      shell: bash
+      run: |
+        if [ "$RUNNER_OS" != "Linux" ]; then
+          echo "::error::free-disk is for Linux runners only (T-338)"
+          exit 1
+        fi
+        df -h /
+        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+          /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+        df -h /

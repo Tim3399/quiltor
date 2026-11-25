@@ -235,7 +235,7 @@ test("the workflow names a slot shape for every system", () => {
     [
       ["linux", 6, Infinity],
       ["windows", 10, 100],
-      ["macos", 4, Infinity],
+      ["macos", 3, Infinity],
     ],
   );
 });

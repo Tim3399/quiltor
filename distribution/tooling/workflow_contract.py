@@ -708,7 +708,7 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     }
     if len(entries) != len(expected) or set(entries) != expected:
         raise WorkflowContractError(
-            "the full cross-platform matrix must run slots 1..4 on macOS and 1..9 on Windows, "
+            "the full cross-platform matrix must run slots 1..3 on macOS and 1..10 on Windows, "
             "each with both suites, one entry per slot, with unique diagnostics"
         )
     if "--shard=" in browser:
@@ -987,7 +987,7 @@ SLOT_RUN_EVIDENCE = (
     "path: test-results/reports/*.json",
 )
 # (runner, the system name tools/dev/test-shards.mjs takes, slots)
-CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 10))
+CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 3), ("windows-2025", "windows", 10))
 LINUX_BROWSER_GUARD = "    if: needs.plan.outputs.run_browser == 'true'"
 FULL_MATRIX_GUARD = (
     "if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'"
@@ -1041,6 +1041,7 @@ RAISE_STEP = (
     "          BRANCH: ${{ github.ref_name }}\n"
     "        run: |\n"
     '          echo "full_matrix=true" >> "$GITHUB_OUTPUT"\n'
+    "          reason=failed\n"
     '          head="$RUNNER_TEMP/profile-head"\n'
     '          base="$RUNNER_TEMP/profile-base"\n'
     '          mkdir -p "$head/.github" "$head/distribution/tooling" "$base/.github"'
@@ -1053,17 +1054,40 @@ RAISE_STEP = (
     '            git show "$commit:.github/test-paths.json" > "$base/.github/test-paths.json" &&\n'
     '            git show "$commit:distribution/tooling/path_filter.py"'
     ' > "$base/distribution/tooling/path_filter.py"; then\n'
-    '            python "$base/distribution/tooling/path_filter.py" profile --repository .'
-    ' --head HEAD --branch "$BRANCH" --expect-base "$commit" --output "$GITHUB_OUTPUT"'
-    ' --summary "$GITHUB_STEP_SUMMARY" ||\n'
+    '            if notes=$(python "$base/distribution/tooling/path_filter.py" profile'
+    ' --repository . --head HEAD --branch "$BRANCH" --expect-base "$commit"'
+    ' --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"); then\n'
+    '              echo "$notes"\n'
+    "              # The base's copy may predate the reason, so it is read from the lines it"
+    " prints.\n"
+    '              case "$notes" in\n'
+    '                *"full_matrix=false"*) reason=none ;;\n'
+    '                *"::notice::profile raised to full by native paths:"*)'
+    " reason=native-paths ;;\n"
+    '                *"no integration base found"* | *"the base has no profile rules"*)'
+    " reason=no-base ;;\n"
+    "                *) reason=base-rules ;;\n"
+    "              esac\n"
+    "            else\n"
+    '              echo "$notes"\n'
     '              echo "::warning::the base\'s profile rules failed, running the full matrix"\n'
+    "            fi\n"
     "          else\n"
+    "            reason=no-base\n"
     '            echo "::warning::no integration base with readable profile rules,'
     ' running the full matrix"\n'
     '            echo "- Profile raised to full: no integration base with readable profile rules"'
     ' >> "$GITHUB_STEP_SUMMARY"\n'
     "          fi\n"
+    '          echo "raised_reason=$reason" >> "$GITHUB_OUTPUT"\n'
+    '          echo "::notice::raised_reason=$reason"\n'
 )
+# T-341 part C (D-250): why a run was raised, as a plan output, in verdict.json and as the notice
+# the budget watcher (tools/dev/ci-budget.mjs) counts. Its values are RAISED_REASONS there.
+PLAN_RAISED_REASON_OUTPUT = (
+    "      raised_reason: ${{ steps.raise.outputs.raised_reason || 'none' }}\n"
+)
+RAISED_REASONS = ("none", "native-paths", "base-rules", "no-base", "failed")
 # The branches a run may be measured from (D-236, D-241, F-341-8): the working branch, main,
 # the release lines and every version line int/v*. Task branches (int/T-...) never count.
 INTEGRATION_BASES = ["agent-team-einrichtung", "main", "release/*", "int/v*"]
@@ -1235,6 +1259,9 @@ CLIENT_STEPS = ("Unit tests", "Type-check and build", "dist/ matches the sources
 #   "plan"  -- the plan job decides; "decision" is the line in plan that turns the input into an
 #              output, "condition" the job's only `if:`. Such a job needs plan alone, reads the
 #              repository and nothing else, uses no cache and keeps its artifact only briefly.
+# Jobs that only report on the run after the gate and test nothing: the budget watcher (T-341
+# part C). validate_ci_budget holds it outside the verdict, with no permission and never red.
+REPORT_JOBS = frozenset({"ci-budget"})
 OPTIONAL_JOBS = {
     "llama-conformance": {
         "input": "llama_conformance",
@@ -1518,7 +1545,8 @@ def validate_path_filter(sources: dict[Path, str], tracked: list[str] | None = N
         )
 
     jobs = dict(_job_blocks(workflow))
-    unplaced = set(jobs) - set(FILTERED_JOBS) - set(OPTIONAL_JOBS) - {"plan", "browser-e2e"}
+    unplaced = set(jobs) - set(FILTERED_JOBS) - set(OPTIONAL_JOBS) - set(REPORT_JOBS)
+    unplaced -= {"plan", "browser-e2e"}
     if unplaced:
         raise WorkflowContractError(
             "test.yml jobs without a path-filter group: " + ", ".join(sorted(unplaced))
@@ -1701,22 +1729,174 @@ def validate_frontend_gates_once(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the frontend job must not run the check gates twice")
 
 
+PLAYWRIGHT_CACHE_STEPS = (
+    "      - name: Read the Playwright version\n"
+    "        id: playwright\n"
+    "        shell: bash\n"
+    "        run: echo \"version=$(node -p \"require('./package-lock.json')"
+    '.packages[\'node_modules/playwright-core\'].version")" >> "$GITHUB_OUTPUT"\n'
+    "      - name: Cache the Playwright browsers\n"
+    "        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6\n"
+    "        with:\n"
+    "          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' "
+    "|| runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}\n"
+    "          key: playwright-${{ runner.os }}-${{ runner.arch }}-"
+    "${{ steps.playwright.outputs.version }}\n"
+)
+PIP_CACHE = "          cache: pip\n          cache-dependency-path: pyproject.toml\n"
+# The jobs that install Chromium; each restores the browsers from the cache, after npm ci.
+PLAYWRIGHT_CACHE_JOBS = (*BROWSER_JOBS, "browser-e2e-oidc")
+
+
 def validate_test_caches(sources: dict[Path, str]) -> None:
     """
-    test.yml caches npm and nothing else.
+    test.yml caches npm, pip and the Playwright browsers, each keyed by what it holds.
 
-    A browser cache would save at most the 7-27 s Chromium download per job, a pip cache less
-    than half a minute (docs/quality/ci.md, "Caches"). Neither is worth the cache-poisoning
-    surface a restored cache adds, so a new one needs a measurement and a change here first.
+    T-341 part C (P5): every browser job restores Chromium under the exact Playwright version
+    of package-lock.json, so a new Playwright is a new key and never an old browser. pip caches
+    downloads only, keyed by pyproject.toml and the Python version setup-python adds; pip still
+    resolves and checks every install. No other cache: one more needs a measurement and a change
+    here first (docs/quality/ci.md, "Caches"). Release Build builds without any (C-11).
     """
 
     workflow = sources[WORKFLOW_ROOT / "test.yml"]
-    if re.search(r"uses:\s+actions/cache(?:/[a-z]+)?@", workflow):
-        raise WorkflowContractError("test.yml may not use actions/cache; it caches npm only")
     caches = set(re.findall(r"^\s+cache:\s*([^\s#]+)", workflow, re.MULTILINE))
-    if caches - {"npm"}:
+    if caches - {"npm", "pip"}:
         raise WorkflowContractError(
-            "test.yml caches npm only; found cache: " + ", ".join(sorted(caches - {"npm"}))
+            "test.yml caches npm and pip only; found cache: "
+            + ", ".join(sorted(caches - {"npm", "pip"}))
+        )
+    if workflow.count("cache: pip\n") != workflow.count(PIP_CACHE):
+        raise WorkflowContractError("a pip cache in test.yml must be keyed by pyproject.toml")
+    uses = re.findall(r"uses:\s+actions/cache(?:/[a-z]+)?@", workflow)
+    if len(uses) != len(PLAYWRIGHT_CACHE_JOBS) or workflow.count(PLAYWRIGHT_CACHE_STEPS) != len(
+        PLAYWRIGHT_CACHE_JOBS
+    ):
+        raise WorkflowContractError(
+            "test.yml may use actions/cache only for the Playwright browsers, keyed by the "
+            "version in package-lock.json, once in each of " + ", ".join(PLAYWRIGHT_CACHE_JOBS)
+        )
+    for name in PLAYWRIGHT_CACHE_JOBS:
+        body = _job_body(workflow, name)
+        if body.count(PLAYWRIGHT_CACHE_STEPS) != 1:
+            raise WorkflowContractError(f"test.yml:{name} must cache the Playwright browsers once")
+        if body.index(PLAYWRIGHT_CACHE_STEPS) < body.index("      - run: npm ci\n"):
+            raise WorkflowContractError(
+                f"test.yml:{name} reads the Playwright version after npm ci only"
+            )
+        install = min(
+            i
+            for i in (body.find("run: npx playwright install"), body.find(PLAYWRIGHT_LINUX))
+            if i >= 0
+        )
+        if body.index(PLAYWRIGHT_CACHE_STEPS) > install:
+            raise WorkflowContractError(
+                f"test.yml:{name} must restore the browsers before it installs them"
+            )
+
+
+FREE_DISK_ACTION = REPO_ROOT / ".github" / "actions" / "free-disk" / "action.yml"
+FREE_DISK_USE = "      - name: Free runner disk space\n        uses: ./.github/actions/free-disk\n"
+FREE_DISK_EVIDENCE = (
+    "  using: composite\n",
+    '        if [ "$RUNNER_OS" != "Linux" ]; then\n',
+    "        df -h /\n"
+    "        sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \\\n"
+    "          /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell\n"
+    "        df -h /\n",
+)
+# What only the action may do: a step of its own that frees disk is a second way (D-208).
+FREE_DISK_MARKERS = (
+    re.compile(r"rm -rf[^\n]*/usr/share/dotnet"),
+    re.compile(r"rm -rf[^\n]*/usr/local/lib/android"),
+    re.compile(r"name: Free runner disk space\n(?!\s+uses: \./\.github/actions/free-disk\n)"),
+)
+
+
+def validate_free_disk(sources: dict[Path, str], action: str | None = None) -> None:
+    """
+    T-338, T-341 part C: the root disk is freed in one place, the composite action free-disk.
+
+    Every Linux job of test.yml that installs Chromium calls it before npm ci, with df before
+    and after; no workflow frees disk any other way. Windows and macOS never call it.
+    """
+
+    text = action if action is not None else FREE_DISK_ACTION.read_text(encoding="utf-8")
+    for evidence in FREE_DISK_EVIDENCE:
+        if evidence not in text:
+            raise WorkflowContractError(
+                "the free-disk action is missing: " + evidence.strip().splitlines()[0]
+            )
+    for path, source in sources.items():
+        for marker in FREE_DISK_MARKERS:
+            if marker.search(source):
+                raise WorkflowContractError(
+                    f"{path.name} frees runner disk outside .github/actions/free-disk"
+                )
+    workflow = sources[WORKFLOW_ROOT / "test.yml"]
+    for name, job in _job_blocks(workflow):
+        steps = _linux_steps(job)
+        installs = "playwright install" in job or PLAYWRIGHT_LINUX in job
+        uses = job.count("uses: ./.github/actions/free-disk")
+        if steps is None or "matrix.os" in job:
+            if uses:
+                raise WorkflowContractError(f"test.yml:{name} is not Linux-only and frees disk")
+            continue
+        if installs and (job.count(FREE_DISK_USE) != 1 or uses != 1):
+            raise WorkflowContractError(
+                f"test.yml:{name} installs Chromium on Linux and must call free-disk once"
+            )
+        if installs and job.index(FREE_DISK_USE) > job.index("      - run: npm ci\n"):
+            raise WorkflowContractError(f"test.yml:{name} must free disk before npm ci")
+
+
+CI_BUDGET_SCRIPT = "tools/dev/ci-budget.mjs"
+CI_BUDGET_RUN = (
+    "        run: |\n"
+    '          node tools/dev/ci-budget.mjs run --repo "$REPOSITORY" --run-id "$RUN_ID"'
+    ' --attempt "$RUN_ATTEMPT" \\\n'
+    '            --profile "$PROFILE" --raised "${RAISED_REASON:-none}"'
+    ' --summary "$GITHUB_STEP_SUMMARY" ||\n'
+    "            echo \"::warning::the budget watcher could not read this run's jobs;"
+    ' no minutes reported"\n'
+)
+CI_BUDGET_EVIDENCE = (
+    "    needs: [plan, browser-e2e]\n",
+    "    if: always()\n",
+    "    runs-on: ubuntu-24.04\n",
+    "    permissions: {}\n",
+    "          RUN_ID: ${{ github.run_id }}\n",
+    "          RUN_ATTEMPT: ${{ github.run_attempt }}\n",
+    "          PROFILE: ${{ needs.plan.outputs.full_matrix == 'true' && 'full' || 'integration' }}\n",
+    "          RAISED_REASON: ${{ needs.plan.outputs.raised_reason }}\n",
+    CI_BUDGET_RUN,
+)
+
+
+def validate_ci_budget(sources: dict[Path, str]) -> None:
+    """
+    T-341 part C (P7): the budget watcher runs after the gate, reads only, and is never red.
+
+    It needs no permission -- Release Build calls test.yml with contents: read only, and a job
+    asking for more would stop the call -- and it is no need of browser-e2e, so it is outside
+    the verdict. A failed read is a warning; budget and outliers are warnings too.
+    """
+
+    workflow = sources[WORKFLOW_ROOT / "test.yml"]
+    body = _job_body(workflow, "ci-budget")
+    for evidence in CI_BUDGET_EVIDENCE:
+        if evidence not in body:
+            raise WorkflowContractError(
+                "the budget watcher is missing: " + evidence.strip().splitlines()[0]
+            )
+    if "ci-budget" in _needs(_job_body(workflow, "browser-e2e")):
+        raise WorkflowContractError("the budget watcher is outside the verdict")
+    if "continue-on-error" in body or "exit 1" in body:
+        raise WorkflowContractError("the budget watcher reports; it never decides a run")
+    script = (REPO_ROOT / CI_BUDGET_SCRIPT).read_text(encoding="utf-8")
+    if 'from "./ci-minutes.mjs"' not in script or "::error::" in script:
+        raise WorkflowContractError(
+            f"{CI_BUDGET_SCRIPT} bills like ci-minutes.mjs and warns, never errors"
         )
 
 
@@ -1737,6 +1917,9 @@ FULL_MATRIX_EXPANSIONS = {
 # The free plan runs five macOS jobs at once (T-160). In full mode test.yml starts Core on
 # macos-15 and every macOS browser slot together; Release Build's macos-direct needs the tests.
 MACOS_CONCURRENT_LIMIT = 5
+# T-321, T-341 part C: with all five taken, macOS jobs of four runs on 16 November ended 15 minutes
+# in without a step. Full mode leaves one free: Core plus three browser slots.
+MACOS_JOBS_PER_RUN = MACOS_CONCURRENT_LIMIT - 1
 TEST_TRIGGERS = ("pull_request", "workflow_dispatch", "workflow_call")
 # T-345: the three verdicts. Only FULL_SUCCESS is release evidence. TREE_REUSED is reserved for a
 # run that ends early because a run on the same tree already tested it (T-341 part D); it tested
@@ -1813,9 +1996,10 @@ GATE_TAIL = (
     "            verdict=reduced-success\n"
     "            profile=integration\n"
     "          fi\n"
-    '          printf \'{"schemaVersion":1,"verdict":"%s","profile":"%s","sourceRevision":"%s",'
-    '"runId":%s,"runAttempt":%s}\\n\' \\\n'
-    '            "$verdict" "$profile" "$SOURCE_REVISION" "$TEST_RUN_ID" "$TEST_RUN_ATTEMPT" > verdict.json\n'
+    '          printf \'{"schemaVersion":1,"verdict":"%s","profile":"%s","raisedReason":"%s",'
+    '"sourceRevision":"%s","runId":%s,"runAttempt":%s}\\n\' \\\n'
+    '            "$verdict" "$profile" "${RAISED_REASON:-none}" "$SOURCE_REVISION" "$TEST_RUN_ID"'
+    ' "$TEST_RUN_ATTEMPT" > verdict.json\n'
     "          {\n"
     '            echo "verdict=$verdict"\n'
     '            echo "profile=$profile"\n'
@@ -1878,8 +2062,13 @@ def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
     if not set(FILTERED_JOBS) >= REDUCED_ONLY:
         raise WorkflowContractError("every reduced-only job must be a filtered job")
     # An optional job is never part of a caller's run: workflow_call cannot request it
-    # (validate_optional_jobs), so full mode skips it and the verdict does not cover it.
-    jobs = {name: body for name, body in _job_blocks(workflow) if name not in OPTIONAL_JOBS}
+    # (validate_optional_jobs), so full mode skips it and the verdict does not cover it. A
+    # report job tests nothing, so there is nothing for the verdict to cover.
+    jobs = {
+        name: body
+        for name, body in _job_blocks(workflow)
+        if name not in OPTIONAL_JOBS and name not in REPORT_JOBS
+    }
     if set(jobs) != {"plan", "browser-e2e", *FILTERED_JOBS}:
         raise WorkflowContractError(
             "test.yml must consist of plan, browser-e2e and the filtered jobs browser-e2e gates; "
@@ -1896,10 +2085,10 @@ def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
                 f"{expected}"
             )
     macos_jobs = 1 + sum(count for os, _, count in CROSS_PLATFORM_SLOTS if os == "macos-15")
-    if macos_jobs > MACOS_CONCURRENT_LIMIT:
+    if macos_jobs > MACOS_JOBS_PER_RUN:
         raise WorkflowContractError(
             f"test.yml starts {macos_jobs} macOS jobs at once in full mode; the free plan runs "
-            f"{MACOS_CONCURRENT_LIMIT} (Core on macos-15 plus the browser slots)"
+            f"{MACOS_CONCURRENT_LIMIT} and one stays free (T-321), so at most {MACOS_JOBS_PER_RUN}"
         )
 
 
@@ -1918,7 +2107,8 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
         "    permissions: {}\n",
         GATE_OUTPUTS,
         "        id: gate\n",
-        "          FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}\n",
+        "          FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}\n"
+        "          RAISED_REASON: ${{ needs.plan.outputs.raised_reason }}\n",
         GATE_RUN_ENV,
         FULL_MODE_CHECK,
         VERDICT_ARTIFACT_STEP,
@@ -1964,12 +2154,32 @@ def validate_profile_raise(sources: dict[Path, str]) -> None:
 
     workflow = sources[WORKFLOW_ROOT / "test.yml"]
     plan = _job_body(workflow, "plan")
-    for evidence in (PLAN_FULL_MATRIX_OUTPUT, PLAN_NATIVE_MACOS_OUTPUT, RAISE_STEP):
+    for evidence in (
+        PLAN_FULL_MATRIX_OUTPUT,
+        PLAN_NATIVE_MACOS_OUTPUT,
+        PLAN_RAISED_REASON_OUTPUT,
+        RAISE_STEP,
+    ):
         if evidence not in plan:
             raise WorkflowContractError(f"the plan job is missing its profile raise: {evidence}")
     if plan.count("steps.raise.outputs.full_matrix") != 3:
         raise WorkflowContractError(
             "only full_matrix, native_macos and the probe may read the raise step's output"
+        )
+    if plan.count("steps.raise.outputs.raised_reason") != 1:
+        raise WorkflowContractError("only the plan output raised_reason may read the reason")
+    # Every reason the step can write is one the watcher knows, and the other way round.
+    step = plan.partition(RAISE_STEP)[1]
+    written = set(re.findall(r"reason=([a-z-]+)", step))
+    if written != set(RAISED_REASONS):
+        raise WorkflowContractError(
+            "the raise step must write exactly the reasons " + ", ".join(RAISED_REASONS)
+        )
+    watcher = (REPO_ROOT / CI_BUDGET_SCRIPT).read_text(encoding="utf-8")
+    known = re.search(r"export const RAISED_REASONS = \[([^\]]*)\]", watcher)
+    if known is None or re.findall(r'"([a-z-]+)"', known.group(1)) != list(RAISED_REASONS):
+        raise WorkflowContractError(
+            f"{CI_BUDGET_SCRIPT} must know exactly the reasons " + ", ".join(RAISED_REASONS)
         )
     if plan.index("      - id: raise\n") < plan.index("      - name: Check out the path filter\n"):
         raise WorkflowContractError("the raise step needs the checkout before it")
@@ -3154,6 +3364,8 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_frontend_gates_once(sources)
         validate_preflight_coverage(sources)
         validate_test_caches(sources)
+        validate_free_disk(sources)
+        validate_ci_budget(sources)
         validate_full_matrix_coverage(sources)
         validate_full_matrix_verdict(sources)
         validate_test_triggers(sources)

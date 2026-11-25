@@ -42,6 +42,51 @@ node tools/dev/ci-minutes.mjs --from-file jobs.json --json    # recount without 
   (F-341-1).
 - `tools/dev/ci-minutes.test.mjs` holds the arithmetic against fixed API answers.
 
+### Budget watcher (T-341 part C)
+
+The last job of every Test run, `ci-budget`, sums the billed minutes of its own attempt with the
+billing of `ci-minutes.mjs` and writes one line to the log and the step summary, with a table
+per job below it:
+
+```text
+CI cost: 816 L-min (lin 78 / win 198 / mac 540), profile full, raised none
+```
+
+- **Budget:** `integration` 200, `full` 900 L-min, the starting values of the T-341 plan. Above
+  them the job writes a `::warning::`. The values are set again after part F has measured both
+  profiles.
+- **Outliers**, also warnings: a matrix leg at 1.5 times the median of its legs and at least five
+  minutes above it, or any job of 25 minutes or more. Across the last twelve green full runs no
+  leg went past 1.43 times its median (macOS 10 → 13, Windows 7 → 10, Linux 9 → 12 minutes),
+  and the longest job, Core on windows-2025, took 18. A leg past the line has stalled or waited,
+  not tested more: the 15-minute macOS aborts of T-321 sit at 1.5 against a median of 10.
+- **Never red, no permission.** Release Build calls test.yml with `contents: read` only, and a
+  called job that asks for more stops the call. The jobs API of a public repository needs none;
+  when the token is refused the watcher asks once more without it, and when that fails too it
+  writes a warning and nothing else. It is no need of `browser-e2e`, so it is outside the verdict.
+- Its own job is still running and is not in the sum (about one L-min).
+
+The **share of raised runs** comes from the plan job: its raise step writes
+`::notice::raised_reason=<reason>`, the same value as the plan output `raised_reason` and the
+field `raisedReason` in `verdict.json`. The quota reads those notices for every manual run in a
+window (runs from before part C fall back to part B's notice about native paths):
+
+```bash
+node tools/dev/ci-budget.mjs quota --days 30
+```
+
+| Reason         | Meaning                                                                 |
+| -------------- | ----------------------------------------------------------------------- |
+| `none`         | not raised: the run stayed `integration`, or the raise step did not run |
+| `native-paths` | a native path changed since the base                                    |
+| `no-base`      | no integration base, or a base without profile rules                    |
+| `base-rules`   | the base's rules chose another base, or could not decide                |
+| `failed`       | the base's copy of the filter failed                                    |
+
+`workflow_contract.py` holds that the raise step writes exactly these and that the watcher knows
+exactly these. The Implementer runs `quota` weekly with `ci-minutes.mjs` and writes both numbers
+here.
+
 **Docs-only runs (plan P6), measured 2026-11-23:** of the 173 manual Test runs from 23 October to
 22 November, 1 changed nothing but `docs/` or `knowledgebase/` against its base (the base rule of
 D-241); counting any `*.md` except a README as documentation gives the same 1. A docs-only path
@@ -195,21 +240,38 @@ The portable release gate is 21 of the 24 minutes; the artifact jobs after it ta
 
 ## Caches
 
-Test caches npm and nothing else: `setup-node` with `cache: npm`, keyed on the system and
-`package-lock.json`, in the jobs that run `npm ci`. That cache predates this measurement and stays.
+Test caches three things, each keyed by what it holds (T-341 part C, plan P5):
 
-Two more caches were built and taken out again, because the numbers above do not carry them:
+| Cache               | Where                                                                                                        | Key                                                                                   |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------- |
+| npm                 | `setup-node` with `cache: npm`, every job that runs `npm ci`                                                 | system and `package-lock.json`                                                        |
+| pip                 | `setup-python` with `cache: pip`, every job that installs the project                                        | system, the Python version of `distribution/toolchains.json`, `pyproject.toml`        |
+| Playwright browsers | `actions/cache` after `npm ci` in the four browser jobs (Linux slots, OIDC, the full matrix, the smoke test) | system, architecture and the exact `playwright-core` version from `package-lock.json` |
 
-| Candidate           | Most it can save per job                                         | Why it is not used                                                                                              |
-| ------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Playwright browsers | the 7–27 s browser download, minus restoring ~180 MiB from cache | `--with-deps` still installs the system half on every run (15–65 s on Linux, 125–250 s on Windows), hit or miss |
-| pip                 | part of the 0.1–0.5 min the pip steps take                       | the installs are small wheels from PyPI; there is little left to save                                           |
+The gain is small and was measured before: the browser download is 7–27 s per job, and
+`--with-deps` still installs the system half on every run, hit or miss (15–65 s on Linux); the
+pip steps take 0.1–0.5 min. Two caches were built and taken out again for that reason. The plan
+of T-341 takes them anyway, at ≈ 0.3 min per browser job and 0.1 min per pip job, because they
+add up over fifteen browser jobs a full run. Part F measures it; if it does not hold, they go
+again.
 
-Each restored cache is also a way into the job: whatever a cache entry holds runs or is imported
-there. GitHub scopes entries by ref, so a pull request cannot write what main restores, but fewer
-caches still mean less to keep that way. `workflow_contract.py` fails if test.yml uses
-`actions/cache` or any `cache:` other than npm; adding one means measuring it first and changing
-that rule with it.
+Each restored cache is also a way into the job: whatever an entry holds runs or is imported
+there. GitHub scopes entries by ref, so a pull request cannot write what main restores. The
+browser key is the exact version, so a new Playwright is a new entry and never an old browser;
+pip still resolves and checks every install against the index. Release Build builds its
+artifacts without any cache (C-11). `workflow_contract.py` fails on any other cache, on a pip
+cache without its key and on a browser cache in another shape, place or job.
+
+### Free runner disk space (T-338)
+
+Runners on image 20261116.376.1 ran out of root disk six to seven minutes into the design shard
+("Free space left: 0 MB"), while 20261116.133.1 runners on the same SHA stayed green. The
+composite action `.github/actions/free-disk` drops the preinstalled toolsets no Quiltor job uses
+(.NET, Android, GHC, CodeQL, Swift, PowerShell) and prints `df -h /` before and after, so a run
+shows how much room it had. Every Linux job of test.yml that installs Chromium calls it before
+`npm ci` -- today the six Linux slots and the OIDC job. It is the one way (D-208):
+`workflow_contract.py` fails on any other step that frees disk, in any workflow, and on a call
+from a job that may run on Windows or macOS, where the action itself fails.
 
 ### Windows without `--with-deps`
 
@@ -338,8 +400,9 @@ no `integration` for a run the plan raised.
   while the repository is public (D-229); a private repository needs `contents: read` with a token
   for the fetch, and until then the fetch fails and the run is `full`.
 - **Step summary:** base branch, fork point, commits since then (all and first-parent), and the
-  native paths that raised the run. `::notice::profile raised to full by native paths: …` is the
-  line the budget guard (T-341 part C) counts for its monthly share of raised runs. Two warnings
+  native paths that raised the run. `::notice::profile raised to full by native paths: …` names
+  them; `::notice::raised_reason=<reason>` and the plan output `raised_reason` say why, and the
+  budget watcher counts those ("Budget watcher" above). Two warnings
   point at a line that does not fit the rule: an int branch outside `int/v<x.y.z>` (no other run
   takes it as its base), and a native hit when the base is further away than the run's own
   first-parent commits (the native change may come from a merged branch). A branch name cannot be
@@ -411,8 +474,14 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
 - **Windows** keeps its cap: at most 100 product tests per slot (the network buffers ran out
   above 115). Eight slots hold at most 800 and the product suite reached 803 tests with T-220's drag spec, so Windows got nine slots. Nine hold at most 900 and the suites reached 917 tests with T-61, so
   Windows has ten slots since T-266 (D-188); the cap stays at 100, because it is measured, not
-  chosen. macOS has no cap and stays at four. With eight slots the busiest slot got 78.
-- **macOS** runs four slots (T-160); with two, slot 1 took 13.5 minutes, with three 9 to 10.7.
+  chosen. macOS has no cap. With eight slots the busiest slot got 78.
+- **macOS** runs three slots (T-321, T-341 part C). With four (T-160), Core on macos-15 and the
+  slots took all five macOS jobs the free plan runs at once, and in four runs of 16 November
+  (43875336209, 43895655339, 43914114243, 43922822580) macOS jobs ended exactly 15 minutes in
+  without a step (BlobNotFound). Three slots leave one free; with three a slot took 9 to 10.7
+  minutes, with four 10 to 13. `workflow_contract.py` holds full mode to at most four macOS jobs.
+  `max-parallel` is not used: the macOS and Windows slots share one matrix, and it would hold the
+  ten Windows slots back as well.
 
 Contracts: `tools/dev/test-shards.test.mjs` (in `npm run check` through `test:tools`)
 reads the slot shapes from test.yml, lists the current suites and checks for every system that
@@ -756,7 +825,9 @@ that a full-mode run skips nothing.
 ### Verdict, profile and attempt (T-345)
 
 The gate writes four values, as `browser-e2e` outputs, as `workflow_call` outputs and in the
-artifact `test-verdict` (`verdict.json`, with the source revision beside them):
+artifact `test-verdict` (`verdict.json`, with the source revision beside them). `verdict.json`
+also carries `raisedReason`, the plan's `raised_reason` (T-341 part C, D-250); the field is new
+beside the others, so `schemaVersion` stays 1:
 
 | Value         | Meaning                                                                                                                                                                                                                                                          |
 | ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

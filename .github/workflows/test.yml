@@ -112,6 +112,9 @@ jobs:
       desktop_csp_probe: ${{ steps.probe.outputs.desktop_csp_probe }}
       # The systems Core runs on: macOS only in the full profile (T-341 part B).
       native_macos: ${{ (steps.raise.outputs.full_matrix == 'true' || steps.decide.outputs.full_matrix == 'true') && 'true' || 'false' }}
+      # Why a manual integration run became full (T-341 part C, D-250): native-paths, base-rules,
+      # no-base or failed; none when it stayed integration or the raise step did not run.
+      raised_reason: ${{ steps.raise.outputs.raised_reason || 'none' }}
       # One run_<group> per group of .github/test-paths.json. Full mode is true without asking
       # the filter; otherwise only a literal 'false' from a finished filter switches a group off.
       run_checks: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_checks == 'false' && 'false' || 'true') }}
@@ -177,6 +180,7 @@ jobs:
       # chooses again by its own rules and decides, so a run cannot narrow the rules it is judged
       # by. Full is written first and the decision after it; a later line wins, so anything that
       # fails on the way -- no base, a base before T-341 part B, a crash -- leaves the run full.
+      # Part C: the step names why in raised_reason, also as a notice the budget watcher counts.
       - id: raise
         name: Raise the profile on a native change
         if: steps.decide.outputs.full_matrix != 'true' && github.event_name == 'workflow_dispatch' && inputs.profile == 'integration'
@@ -184,6 +188,7 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           echo "full_matrix=true" >> "$GITHUB_OUTPUT"
+          reason=failed
           head="$RUNNER_TEMP/profile-head"
           base="$RUNNER_TEMP/profile-base"
           mkdir -p "$head/.github" "$head/distribution/tooling" "$base/.github" "$base/distribution/tooling"
@@ -192,15 +197,29 @@ jobs:
             commit=$(python "$head/distribution/tooling/path_filter.py" base --repository . --head HEAD --branch "$BRANCH") &&
             git show "$commit:.github/test-paths.json" > "$base/.github/test-paths.json" &&
             git show "$commit:distribution/tooling/path_filter.py" > "$base/distribution/tooling/path_filter.py"; then
-            python "$base/distribution/tooling/path_filter.py" profile --repository . --head HEAD --branch "$BRANCH" --expect-base "$commit" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY" ||
+            if notes=$(python "$base/distribution/tooling/path_filter.py" profile --repository . --head HEAD --branch "$BRANCH" --expect-base "$commit" --output "$GITHUB_OUTPUT" --summary "$GITHUB_STEP_SUMMARY"); then
+              echo "$notes"
+              # The base's copy may predate the reason, so it is read from the lines it prints.
+              case "$notes" in
+                *"full_matrix=false"*) reason=none ;;
+                *"::notice::profile raised to full by native paths:"*) reason=native-paths ;;
+                *"no integration base found"* | *"the base has no profile rules"*) reason=no-base ;;
+                *) reason=base-rules ;;
+              esac
+            else
+              echo "$notes"
               echo "::warning::the base's profile rules failed, running the full matrix"
+            fi
           else
+            reason=no-base
             echo "::warning::no integration base with readable profile rules, running the full matrix"
             echo "- Profile raised to full: no integration base with readable profile rules" >> "$GITHUB_STEP_SUMMARY"
           fi
+          echo "raised_reason=$reason" >> "$GITHUB_OUTPUT"
+          echo "::notice::raised_reason=$reason"
 
       # Only a workflow_dispatch declares the input; a call or a pull request reads it as
-      # null, which is not true. Never beside the full matrix: that already holds the five
+      # null, which is not true. Never beside the full matrix: that already holds the four
       # macOS jobs the plan allows, so it runs only in the integration profile, and only when
       # the raise step left it there.
       - id: probe
@@ -227,6 +246,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10" # last 3.12 patch with setup-python builds for all three systems
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       # Install the declared core dependencies. OIDC signature verification is
       # a supported web/desktop path and must never be skipped accidentally.
@@ -300,6 +321,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
@@ -439,16 +462,23 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
-      # T-338: runners on image 20261116.376.1 ran out of root disk ("Free space left: 0 MB")
-      # six to seven minutes into the design shard, while 20261116.133.1 runners on the same SHA
-      # stayed green. Drop preinstalled toolsets this job never uses before anything is installed.
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # T-338: Free the root disk before anything is installed (.github/actions/free-disk).
       - name: Free runner disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
-          df -h /
+        uses: ./.github/actions/free-disk
       - run: npm ci
+      # T-341 part C (P5): the browser download, keyed by the exact Playwright version of
+      # package-lock.json. The Chromium install below skips what the cache restored.
+      - name: Read the Playwright version
+        id: playwright
+        shell: bash
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       # apt with a time limit and one mirror switch; red if both attempts fail.
       - name: Install Chromium
         run: bash tools/dev/playwright-linux.sh
@@ -554,7 +584,23 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      # T-338: Free the root disk before anything is installed (.github/actions/free-disk).
+      - name: Free runner disk space
+        uses: ./.github/actions/free-disk
       - run: npm ci
+      # T-341 part C (P5): the browser download, keyed by the exact Playwright version of
+      # package-lock.json. The Chromium install below skips what the cache restored.
+      - name: Read the Playwright version
+        id: playwright
+        shell: bash
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
       # apt with a time limit and one mirror switch; red if both attempts fail.
       - name: Install Chromium
         run: bash tools/dev/playwright-linux.sh
@@ -608,6 +654,7 @@ jobs:
         id: gate
         env:
           FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}
+          RAISED_REASON: ${{ needs.plan.outputs.raised_reason }}
           SOURCE_REVISION: ${{ github.sha }}
           TEST_RUN_ID: ${{ github.run_id }}
           TEST_RUN_ATTEMPT: ${{ github.run_attempt }}
@@ -684,8 +731,8 @@ jobs:
             verdict=reduced-success
             profile=integration
           fi
-          printf '{"schemaVersion":1,"verdict":"%s","profile":"%s","sourceRevision":"%s","runId":%s,"runAttempt":%s}\n' \
-            "$verdict" "$profile" "$SOURCE_REVISION" "$TEST_RUN_ID" "$TEST_RUN_ATTEMPT" > verdict.json
+          printf '{"schemaVersion":1,"verdict":"%s","profile":"%s","raisedReason":"%s","sourceRevision":"%s","runId":%s,"runAttempt":%s}\n' \
+            "$verdict" "$profile" "${RAISED_REASON:-none}" "$SOURCE_REVISION" "$TEST_RUN_ID" "$TEST_RUN_ATTEMPT" > verdict.json
           {
             echo "verdict=$verdict"
             echo "profile=$profile"
@@ -701,6 +748,40 @@ jobs:
           path: verdict.json
           if-no-files-found: error
           overwrite: true
+
+  # T-341 part C (P7): the budget watcher. It sums this attempt's billed minutes per system in
+  # Linux-equivalent minutes (tools/dev/ci-budget.mjs, the billing of ci-minutes.mjs), names
+  # outliers and warns above the profile's budget -- integration 200, full 900 L-min. It never
+  # turns a run red and is not part of the verdict. No permission: Release Build calls this
+  # workflow with contents: read only, and the jobs of a public repository need none.
+  ci-budget:
+    name: CI budget
+    needs: [plan, browser-e2e]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/dev
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          package-manager-cache: false # runs a script out of tools/, never npm ci
+          node-version: "22.23.2"
+      - name: Report the run's minutes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          PROFILE: ${{ needs.plan.outputs.full_matrix == 'true' && 'full' || 'integration' }}
+          RAISED_REASON: ${{ needs.plan.outputs.raised_reason }}
+        run: |
+          node tools/dev/ci-budget.mjs run --repo "$REPOSITORY" --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" \
+            --profile "$PROFILE" --raised "${RAISED_REASON:-none}" --summary "$GITHUB_STEP_SUMMARY" ||
+            echo "::warning::the budget watcher could not read this run's jobs; no minutes reported"
 
   # When a platform has no baseline set, visual-baseline.spec.ts skips itself there -- and
   # the suite reports green while comparing not a single pixel. This check names the gap
@@ -746,6 +827,8 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       # The components belong to the action, not to rustup. Without them the first `cargo`
       # call installs the toolchain, then reads rust-toolchain.toml and adds clippy after the
@@ -779,8 +862,10 @@ jobs:
   # Windows runs nine slots and at most 100 product tests per slot (eight slots hold at most 800 tests, and
   # the suite reached 803 with T-220's drag spec): Chromium exhausted the
   # runner's network buffers after more than 115 product tests even with serialized browser
-  # contexts. macOS runs four slots, the most the free plan's five concurrent macOS jobs allow next to
-  # Core on macos-15 (T-160); with two its first slot took 13.5 minutes, with three 9 to 10.7.
+  # contexts. macOS runs three slots (T-321, T-341 part C): with four, Core on macos-15 and the
+  # slots took all five concurrent macOS jobs of the free plan, and in four runs of 16 November
+  # macOS jobs ended exactly 15 minutes in without a step (BlobNotFound). Three leave one free;
+  # with three a slot took 9 to 10.7 minutes (T-160), with four 10 to 13.
   cross-platform-browser:
     name: Browser on ${{ matrix.label }}
     needs: plan
@@ -792,28 +877,22 @@ jobs:
         include:
           - os: macos-15
             system: macos
-            label: macos-15 / slot 1 of 4
+            label: macos-15 / slot 1 of 3
             slot: 1
-            slots: 4
-            diagnostics: macos-15-1-of-4
+            slots: 3
+            diagnostics: macos-15-1-of-3
           - os: macos-15
             system: macos
-            label: macos-15 / slot 2 of 4
+            label: macos-15 / slot 2 of 3
             slot: 2
-            slots: 4
-            diagnostics: macos-15-2-of-4
+            slots: 3
+            diagnostics: macos-15-2-of-3
           - os: macos-15
             system: macos
-            label: macos-15 / slot 3 of 4
+            label: macos-15 / slot 3 of 3
             slot: 3
-            slots: 4
-            diagnostics: macos-15-3-of-4
-          - os: macos-15
-            system: macos
-            label: macos-15 / slot 4 of 4
-            slot: 4
-            slots: 4
-            diagnostics: macos-15-4-of-4
+            slots: 3
+            diagnostics: macos-15-3-of-3
           - os: windows-2025
             system: windows
             label: windows-2025 / slot 1 of 10
@@ -902,8 +981,22 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - run: npm ci
+
+      # T-341 part C (P5): the browser download, keyed by the exact Playwright version of
+      # package-lock.json. The Chromium install below skips what the cache restored.
+      - name: Read the Playwright version
+        id: playwright
+        shell: bash
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
         if: runner.os != 'Windows'
@@ -1044,8 +1137,22 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
 
       - run: npm ci
+
+      # T-341 part C (P5): the browser download, keyed by the exact Playwright version of
+      # package-lock.json. The Chromium install below skips what the cache restored.
+      - name: Read the Playwright version
+        id: playwright
+        shell: bash
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
 
       - name: Install Chromium
         if: runner.os != 'Windows'

@@ -1764,8 +1764,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "macOS back to two slots",
-                "label: macos-15 / slot 4 of 4\n            slot: 4\n            slots: 4",
-                "label: macos-15 / slot 4 of 4\n            slot: 4\n            slots: 3",
+                "label: macos-15 / slot 3 of 3\n            slot: 3\n            slots: 3",
+                "label: macos-15 / slot 3 of 3\n            slot: 3\n            slots: 2",
                 "one entry per slot",
             ),
             (
@@ -2057,23 +2057,36 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 self.assertIn(gate, runner_links)
         self.assertNotIn("build", runner_links)
 
-    def test_test_workflow_caches_npm_only(self):
+    def test_test_workflow_caches_npm_pip_and_the_browsers(self):
+        """T-341 part C (P5): three caches, each keyed by what it holds, and no other."""
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_test_caches(sources)
-        install = "      - name: Install Chromium\n"
+        key = "${{ steps.playwright.outputs.version }}\n"
         mutations = (
             (
-                "pip cache",
-                '          python-version: "3.12.10"\n',
-                '          python-version: "3.12.10"\n          cache: pip\n',
-                "caches npm only; found cache: pip",
+                "a pip cache without its key",
+                "          cache: pip\n          cache-dependency-path: pyproject.toml\n",
+                "          cache: pip\n",
+                "keyed by pyproject.toml",
             ),
             (
-                "browser cache",
-                install,
-                "      - uses: actions/cache/restore@0000000000000000000000000000000000000000\n"
-                + install,
-                "may not use actions/cache",
+                "a cache of another kind",
+                "          cache: pip\n",
+                "          cache: poetry\n",
+                "caches npm and pip only; found cache: poetry",
+            ),
+            (
+                "the browsers keyed by the lockfile's hash",
+                key,
+                "${{ hashFiles('package-lock.json') }}\n",
+                "only for the Playwright browsers",
+            ),
+            (
+                "a second actions/cache",
+                "      - name: Install the application\n",
+                "      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9\n"
+                "      - name: Install the application\n",
+                "only for the Playwright browsers",
             ),
         )
         for name, original, replacement, error in mutations:
@@ -2083,6 +2096,218 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_test_caches(mutated)
+        # The browser cache sits after npm ci (it reads the lockfile) and before the install.
+        workflow = sources[TEST_WORKFLOW]
+        oidc = workflow_contract._job_body(workflow, "browser-e2e-oidc")
+        steps = workflow_contract.PLAYWRIGHT_CACHE_STEPS
+        moved = oidc.replace(steps, "").replace(
+            "      - name: Install the application\n",
+            steps + "      - name: Install the application\n",
+        )
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = workflow.replace(oidc, moved)
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "before it installs"):
+            workflow_contract.validate_test_caches(mutated)
+
+    def test_t341c_free_disk_is_the_one_way(self):
+        """Every Linux browser job frees disk through the action, nothing else does (T-338)."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_free_disk(sources)
+        use = workflow_contract.FREE_DISK_USE
+        inline = (
+            "      - name: Free runner disk space\n"
+            "        run: |\n"
+            "          sudo rm -rf /usr/share/dotnet /usr/local/lib/android\n"
+        )
+        workflow = sources[TEST_WORKFLOW]
+        oidc = workflow_contract._job_body(workflow, "browser-e2e-oidc")
+        for name, mutated_text, error in (
+            (
+                "the OIDC job without it",
+                workflow.replace(oidc, oidc.replace(use, "")),
+                "browser-e2e-oidc installs Chromium",
+            ),
+            ("a step of its own", workflow.replace(use, inline, 1), "frees runner disk outside"),
+            (
+                "after npm ci",
+                workflow.replace(
+                    oidc,
+                    oidc.replace(use, "").replace(
+                        "      - run: npm ci\n", "      - run: npm ci\n" + use
+                    ),
+                ),
+                "before npm ci",
+            ),
+            (
+                "called where Windows runs",
+                workflow.replace(
+                    "      - name: Widen the dynamic TCP port range\n",
+                    use + "      - name: Widen the dynamic TCP port range\n",
+                    1,
+                ),
+                "is not Linux-only",
+            ),
+        ):
+            with self.subTest(name=name):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_text
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_free_disk(mutated)
+        release = REPO_ROOT / ".github/workflows/release.yml"
+        mutated = dict(sources)
+        mutated[release] = sources[release] + "\n# sudo rm -rf /usr/share/dotnet\n"
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "release.yml frees"):
+            workflow_contract.validate_free_disk(mutated)
+        action = workflow_contract.FREE_DISK_ACTION.read_text(encoding="utf-8")
+        for name, original in (
+            ("no df before and after", "        df -h /\n"),
+            ("runs on any system", '        if [ "$RUNNER_OS" != "Linux" ]; then\n'),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, action)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "free-disk action"
+                ):
+                    workflow_contract.validate_free_disk(sources, action.replace(original, "", 1))
+
+    def test_t341c_the_budget_watcher_reports_and_never_decides(self):
+        """P7: after the gate, no permission, outside the verdict, a warning when it fails."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_ci_budget(sources)
+        workflow = sources[TEST_WORKFLOW]
+        for name, original, replacement, error in (
+            (
+                "asks for a permission",
+                "    permissions: {}\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n        with:\n          persist-credentials: false\n          sparse-checkout: |\n            tools/dev\n",
+                "    permissions:\n      actions: read\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7\n        with:\n          persist-credentials: false\n          sparse-checkout: |\n            tools/dev\n",
+                "permissions: {}",
+            ),
+            (
+                "a failed read turns red",
+                '            echo "::warning::the budget watcher could not read',
+                '            exit 1 && echo "::warning::the budget watcher could not read',
+                "budget watcher is missing",
+            ),
+            (
+                "only after a green gate",
+                "    needs: [plan, browser-e2e]\n    if: always()\n",
+                "    needs: [plan, browser-e2e]\n",
+                "if: always()",
+            ),
+            (
+                "not told the reason",
+                "          RAISED_REASON: ${{ needs.plan.outputs.raised_reason }}\n        run: |\n          node",
+                "        run: |\n          node",
+                "RAISED_REASON",
+            ),
+            (
+                "part of the verdict",
+                "      - browser-e2e-oidc\n    if: always()\n",
+                "      - browser-e2e-oidc\n      - ci-budget\n    if: always()\n",
+                "outside the verdict",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = workflow.replace(original, replacement, 1)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_ci_budget(mutated)
+
+    def test_t341c_the_raise_names_its_reason(self):
+        """D-250: the reason is read from the base copy's lines, and every outcome has one."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_profile_raise(sources)
+        plan = workflow_contract._job_body(sources[TEST_WORKFLOW], "plan")
+        block = re.search(r'^( +)case "\$notes" in\n(?:.*\n)*?\1esac\n', plan, re.M)
+        assert block is not None, "the raise step reads the reason with a case block"
+        script = "".join(line.strip() + "\n" for line in block.group(0).splitlines())
+        bash = find_bash()
+        if bash is None:
+            raise unittest.SkipTest("needs bash (Git Bash on Windows)")
+        for notes, expected in (
+            (
+                "Base: int/v3.27.0\nProfile: integration, no native change\nfull_matrix=false",
+                "none",
+            ),
+            (
+                "::notice::profile raised to full by native paths: src/x.rs\nfull_matrix=true",
+                "native-paths",
+            ),
+            ("::warning::no integration base found, raised to full\nfull_matrix=true", "no-base"),
+            (
+                "::warning::the base has no profile rules, raised to full\nfull_matrix=true",
+                "no-base",
+            ),
+            (
+                "::warning::the head's rules chose a, the base's rules b; raised to full\nfull_matrix=true",
+                "base-rules",
+            ),
+            (
+                "::warning::cannot decide the profile, raised to full: x\nfull_matrix=true",
+                "base-rules",
+            ),
+        ):
+            with self.subTest(expected=expected, notes=notes.splitlines()[0]):
+                program = f'notes={shlex.quote(notes)}\nreason=failed\n{script}echo "$reason"\n'
+                completed = subprocess.run(
+                    [bash, "-s"], input=program.encode(), capture_output=True, check=False
+                )
+                self.assertEqual(completed.stdout.decode().strip(), expected, completed.stderr)
+        workflow = sources[TEST_WORKFLOW]
+        for name, original, replacement, error in (
+            (
+                "a reason the watcher does not know",
+                "reason=no-base ;;",
+                "reason=no-rules ;;",
+                "exactly the reasons",
+            ),
+            (
+                "the output reads the step twice",
+                "      raised_reason: ${{ steps.raise.outputs.raised_reason || 'none' }}\n",
+                "      raised_reason: ${{ steps.raise.outputs.raised_reason || steps.raise.outputs.raised_reason }}\n",
+                "missing its profile raise",
+            ),
+            (
+                "no notice for the watcher",
+                '          echo "::notice::raised_reason=$reason"\n',
+                "",
+                "missing its profile raise",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = workflow.replace(original, replacement, 1)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_profile_raise(mutated)
+
+    def test_t321_macos_leaves_one_job_free(self):
+        """Full mode starts Core and three macOS slots, one below the free plan's five."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_full_matrix_coverage(sources)
+        self.assertEqual(workflow_contract.MACOS_JOBS_PER_RUN, 4)
+        four = dict(workflow_contract.FULL_MATRIX_EXPANSIONS)
+        four["cross-platform-browser"] += 1
+        with (
+            patch.object(
+                workflow_contract,
+                "CROSS_PLATFORM_SLOTS",
+                (("macos-15", "macos", 4), ("windows-2025", "windows", 10)),
+            ),
+            patch.object(workflow_contract, "FULL_MATRIX_EXPANSIONS", four),
+        ):
+            mutated = dict(sources)
+            mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
+                "          - os: windows-2025\n",
+                "          - os: macos-15\n            system: macos\n"
+                "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
+                "            slots: 4\n            diagnostics: macos-15-4-of-4\n"
+                "          - os: windows-2025\n",
+                1,
+            )
+            with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "one stays free"):
+                workflow_contract.validate_full_matrix_coverage(mutated)
 
     def test_type_check_extras_follow_pyproject(self):
         sources = workflow_contract._workflow_sources()
@@ -3171,8 +3396,8 @@ class PathFilterContractTests(unittest.TestCase):
         for name, original, replacement, error in (
             (
                 "the step no longer writes full first",
-                '          echo "full_matrix=true" >> "$GITHUB_OUTPUT"\n          head=',
-                "          head=",
+                '          echo "full_matrix=true" >> "$GITHUB_OUTPUT"\n          reason=failed\n',
+                "          reason=failed\n",
                 "missing its profile raise",
             ),
             (
@@ -4040,10 +4265,10 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             (
                 "an include row of the cross-platform matrix dropped",
                 "          - os: macos-15\n            system: macos\n"
-                "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
-                "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
+                "            label: macos-15 / slot 3 of 3\n            slot: 3\n"
+                "            slots: 3\n            diagnostics: macos-15-3-of-3\n",
                 "",
-                "cross-platform-browser expands to 13 jobs",
+                "cross-platform-browser expands to 12 jobs",
             ),
             (
                 "a matrix the contract cannot count",
@@ -4179,6 +4404,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "schemaVersion": 1,
                 "verdict": "full-success",
                 "profile": "full",
+                "raisedReason": "none",
                 "sourceRevision": "b" * 40,
                 "runId": 4711,
                 "runAttempt": 3,
