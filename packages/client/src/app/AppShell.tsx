@@ -277,6 +277,7 @@ export function AppShell({
           </DropdownMenu>
           <SaveStatus
             className="app-save-status"
+            labelVisibility="responsive"
             phase={phase}
             label={saveLabel}
             error={signInRequired ? t("saveSessionEnded") : error || warning}

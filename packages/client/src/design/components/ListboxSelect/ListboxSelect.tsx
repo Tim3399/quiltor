@@ -123,7 +123,11 @@ export function ListboxSelect<T extends string>({
       >
         <span className="ui-select-option__content">
           {selected?.leading}
-          <span className="ui-select-option__label">{selected?.label ?? value}</span>
+          {/* A narrow control may end the value in "...": the whole of it stays a pointer away
+              (T-373). */}
+          <span className="ui-select-option__label" title={selected?.label ?? value}>
+            {selected?.label ?? value}
+          </span>
         </span>
         <ChevronDown aria-hidden="true" />
       </button>

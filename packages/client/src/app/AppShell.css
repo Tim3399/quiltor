@@ -228,16 +228,6 @@
   .app-bar:not(.app-bar--save-error) .app-save-status {
     padding-inline: 0;
   }
-  /* There the icon is the status. Its word is kept for screen readers rather than shown cut
-     off at the window's edge (T-373); a failed save keeps its words in view. */
-  .app-bar:not(.app-bar--save-error) .app-save-status .save-status-component__state > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
   .app-save-recovery__label {
     display: none;
   }

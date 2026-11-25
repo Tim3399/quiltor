@@ -8,7 +8,12 @@ export type SaveStatusPhase = "idle" | "dirty" | "saving" | "saved" | "error";
 export interface SaveStatusProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
   phase: SaveStatusPhase;
   label: string;
-  labelVisibility?: "always" | "attention";
+  /**
+   * `always` shows the word, `attention` only while saving or failing. `responsive` is
+   * `always` on a wide window and below 720px leaves the icon alone in view, the word kept
+   * for screen readers rather than cut off at the window's edge (T-373).
+   */
+  labelVisibility?: "always" | "attention" | "responsive";
   error?: string;
   /** Server request id of the failure. Shown only in the error phase, selectable as a whole. */
   errorId?: string;

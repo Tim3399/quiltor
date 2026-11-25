@@ -45,6 +45,19 @@
   display: inline;
 }
 
+@media (max-width: 719px) {
+  .save-status-component[data-label-visibility="responsive"]:not([data-phase="error"])
+    .save-status-component__state
+    > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 .save-status-component--dirty,
 .save-status-component--saving {
   color: var(--gold-text);
