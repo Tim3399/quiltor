@@ -1,4 +1,5 @@
 import AxeBuilder from "@axe-core/playwright";
+import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { createTestWorld, expect, registerTestWorld, test } from "./support/world-fixture";
 
@@ -199,4 +200,90 @@ test("DOCX import retries a lost committed response without creating a second pr
   registerTestWorld(page, returnedId);
   expect(returnedId).toBe(publishedId);
   await expect(page.getByLabel("Kapiteltext")).toContainText("😀 Der Morgen");
+});
+
+const wordFixtures = {
+  multipage: new URL("../fixtures/manuscript-import/word-multipage.docx", import.meta.url),
+  symbol: new URL("../fixtures/manuscript-import/word-symbol.docx", import.meta.url),
+  largeNovel: new URL("../fixtures/manuscript-import/large-novel.de.docx", import.meta.url),
+};
+
+/** Opens the import dialog, hands it a file saved by Word and returns the preview the server made. */
+async function previewWordFile(page: Page, file: URL, name: string) {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Importieren", exact: true }).click();
+  await page.getByRole("button", { name: "Manuskript", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Manuskript importieren", exact: true });
+  const previewResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/api/manuscript-import/v2/preview"),
+  );
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name,
+    mimeType,
+    buffer: await readFile(file),
+  });
+  const response = await previewResponse;
+  expect(response.status()).toBe(200);
+  return { dialog, preview: (await response.json()).preview };
+}
+
+test("a multi-page file saved by Word previews with its eight chapters and no warning", async ({
+  page,
+}) => {
+  const { dialog, preview } = await previewWordFile(page, wordFixtures.multipage, "Hafen.docx");
+  expect(preview.chapters.map((chapter: { title: string }) => chapter.title)).toEqual([
+    "Die Ankunft",
+    "Das Archiv",
+    "Das letzte Blatt",
+    "Gerüchte am Salzmarkt",
+    "Vor dem Sturm",
+    "Bruch mit der Gilde",
+    "Die Überfahrt",
+    "Die offene Küste",
+  ]);
+  expect(preview.warnings).toEqual([]);
+  await expect(dialog.getByLabel("Projekttitel", { exact: true })).toBeVisible();
+});
+
+test("a Word file with inserted symbols previews them and counts the lost one", async ({
+  page,
+}) => {
+  const { preview } = await previewWordFile(page, wordFixtures.symbol, "Symbole.docx");
+  expect(preview.chapters).toHaveLength(8);
+  expect(preview.chapters[0].body).toContain("Kompassrose \ufffd und Windrichtung ⊥");
+  expect(preview.warnings).toContainEqual({ code: "formatting", count: 1 });
+});
+
+test("an 80,000-word novel saved by Word previews with all 28 chapters and imports", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The large file is imported once, at desktop width.");
+  test.setTimeout(120_000);
+  const { dialog, preview } = await previewWordFile(
+    page,
+    wordFixtures.largeNovel,
+    "Grosser Roman.docx",
+  );
+  expect(preview.chapters).toHaveLength(28);
+  expect(preview.chapters[0].title).toBe("Ankunft im Grau");
+  expect(preview.counts.sourceWords).toBeGreaterThan(79_000);
+  expect(preview.counts.sourceWords).toBeLessThan(81_000);
+  expect(preview.warnings).toEqual([]);
+  const confirm = dialog.getByRole("button", {
+    name: "Als neues Projekt importieren",
+    exact: true,
+  });
+  await expect(confirm).toBeEnabled();
+  const importedResponse = page.waitForResponse((response) =>
+    response.url().endsWith("/api/manuscript-import/v2/import"),
+  );
+  await confirm.click();
+  const response = await importedResponse;
+  expect(response.status()).toBe(201);
+  const imported = await response.json();
+  registerTestWorld(page, imported.world.id);
+  const persisted = (
+    await (await page.request.get(`/api/manuscript?world=${imported.world.id}`)).json()
+  ).payload;
+  expect(persisted.chapters).toHaveLength(28);
 });

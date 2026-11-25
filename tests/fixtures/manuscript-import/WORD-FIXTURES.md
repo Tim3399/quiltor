@@ -26,3 +26,24 @@ note has been inserted, and then keeps its separator entries even after the note
 F2 was made the same way on 2026-11-22 (Word 16.0, build 16.0.20625), from chapter 1 of
 `tests/world/texts/base.de.mjs`, then the bookmark, language and proofing settings above
 were applied over COM before `Repaginate()` and `SaveAs2(…, 16)`.
+
+## large-novel.de.docx (T-339)
+
+A 28-chapter novel of about 80,000 words (155 pages, 162 KB), for the import at the size of a
+real book. At this length Word writes `w:lastRenderedPageBreak` into every run that began a
+page, which the T-334 defect could not survive.
+
+- **Text:** `l-novel`, the large part of the test world (`tests/world/parts/large.mjs`), German.
+  Its Markdown form is `node tests/world/export.mjs --include base,large --lang de --folder l-novel --format md`;
+  the sha256 of that output, first 16 hex digits, is **`e0621c40b0770797`**.
+  `LargeNovelImportTests` compares it with the text the world generates today and fails when
+  the generator has changed, which is the signal to make the file again.
+- **Made by:** `powershell -NoProfile -File tools/fixtures/make-word-fixture.ps1`, on a
+  Windows machine with Word. It exports the Markdown above and saves it through Word over COM
+  the way the section above describes: "Heading 1" for each `# title`, "Normal" for every other
+  paragraph (a scene break is the paragraph `***`), a manual page break in a paragraph of its
+  own before every chapter after the first, `Repaginate()`, `SaveAs2(…, 16)`. It is not a CI
+  step; without Word it stops and downloads nothing.
+- **Word:** 16.0, build 16.0.20625 (Microsoft 365, Windows), 2026-11-25.
+- **Markdown and text** of the same size are not committed; the tests export them from the
+  same world.

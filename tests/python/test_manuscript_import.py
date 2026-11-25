@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import re
+import shutil
+import subprocess
 import tempfile
 import unittest
 import uuid
@@ -387,6 +391,140 @@ class MarkdownSceneBreakTests(unittest.TestCase):
                 parsed = parse_markdown_units("kapitel.md", source)
                 self.assertEqual([unit.text for unit in parsed.units], [before, "* * *", after])
                 self.assertEqual(parsed.warnings, ())
+
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+
+
+def exported_novel(form: str) -> bytes:
+    """The large test world's novel as a file, made by the world's own exporter (T-339)."""
+
+    return subprocess.run(
+        [
+            "node",
+            str(REPOSITORY_ROOT / "tests" / "world" / "export.mjs"),
+            "--include",
+            "base,large",
+            "--lang",
+            "de",
+            "--folder",
+            "l-novel",
+            "--format",
+            form,
+        ],
+        check=True,
+        capture_output=True,
+        cwd=REPOSITORY_ROOT,
+    ).stdout
+
+
+@unittest.skipUnless(shutil.which("node"), "The large novel is exported by Node.")
+class LargeNovelImportTests(unittest.TestCase):
+    """The same 80,000-word novel (`l-novel`, 28 chapters) as DOCX, Markdown and text.
+
+    The DOCX is saved by Word (tools/fixtures/make-word-fixture.ps1) and committed; Markdown
+    and text are deterministic and made here. At this size Word writes a page break into
+    every run that began a page, which is what T-334 broke on."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temporary = tempfile.TemporaryDirectory()
+        cls.repository = SQLiteManuscriptImportRepository(
+            SQLitePaths.from_data_directory(Path(cls.temporary.name))
+        )
+        cls.markdown = exported_novel("md")
+        cls.text = exported_novel("txt")
+        cls.docx = (WORD_FIXTURES / "large-novel.de.docx").read_bytes()
+        source = cls.markdown.decode("utf-8")
+        cls.titles = re.findall(r"^# (.+)$", source, re.MULTILINE)
+        blocks = source.strip().split("\n\n")
+        # The generator counts a scene break as one word, as every counter that splits at spaces.
+        cls.generated_words = sum(
+            len(block.split()) for block in blocks if not block.startswith("# ")
+        )
+        cls.scene_breaks = sum(block == "***" for block in blocks)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temporary.cleanup()
+
+    def preview(self, file_name: str, payload: bytes) -> dict:
+        return self.repository.preview_v2(file_name, payload)
+
+    def assertWordsWithinOnePercent(self, preview: dict) -> None:
+        # `sourceWords` counts \w+, so the scene breaks and the titles differ from the generator.
+        self.assertAlmostEqual(
+            preview["counts"]["sourceWords"] / self.generated_words, 1, delta=0.01
+        )
+
+    def test_the_novel_has_the_size_the_plan_names(self):
+        self.assertEqual(len(self.titles), 28)
+        self.assertAlmostEqual(self.generated_words / 80_000, 1, delta=0.01)
+        self.assertGreater(self.scene_breaks, 100)
+        self.assertLess(len(self.docx), 8 * 1024 * 1024)
+
+    def test_the_committed_docx_belongs_to_the_text_the_world_generates_today(self):
+        """A changed generator needs a new DOCX: the digest in WORD-FIXTURES.md says so."""
+
+        digest = hashlib.sha256(self.markdown).hexdigest()[:16]
+        documented = (WORD_FIXTURES / "WORD-FIXTURES.md").read_text(encoding="utf-8")
+        self.assertIn(
+            digest,
+            documented,
+            "The l-novel text changed: run tools/fixtures/make-word-fixture.ps1 and put the"
+            f" new digest {digest} into WORD-FIXTURES.md.",
+        )
+
+    def test_the_docx_is_what_word_writes(self):
+        with zipfile.ZipFile(io.BytesIO(self.docx)) as archive:
+            application = archive.read("docProps/app.xml")
+            document_xml = archive.read("word/document.xml")
+        self.assertIn(b"Microsoft Office Word", application)
+        self.assertGreaterEqual(document_xml.count(b"<w:lastRenderedPageBreak/>"), 100)
+        self.assertEqual(document_xml.count(b'<w:br w:type="page"/>'), 27)
+
+    def test_the_docx_imports_with_all_chapters_scene_breaks_and_no_warning(self):
+        preview = self.preview("large-novel.de.docx", self.docx)
+        self.assertEqual([chapter["title"] for chapter in preview["chapters"]], self.titles)
+        self.assertWordsWithinOnePercent(preview)
+        self.assertEqual(
+            sum(chapter["body"].count("\n\n***\n\n") for chapter in preview["chapters"]),
+            self.scene_breaks,
+        )
+        self.assertEqual(preview["warnings"], [])
+
+    def test_the_markdown_imports_with_all_chapters_scene_breaks_and_no_warning(self):
+        preview = self.preview("large-novel.de.md", self.markdown)
+        self.assertEqual([chapter["title"] for chapter in preview["chapters"]], self.titles)
+        self.assertWordsWithinOnePercent(preview)
+        # A rule comes through as the one spelling the book layout recognises (T-335, T-337).
+        self.assertEqual(
+            sum(chapter["body"].count("\n\n* * *\n\n") for chapter in preview["chapters"]),
+            self.scene_breaks,
+        )
+        self.assertEqual(preview["warnings"], [])
+
+    def test_the_text_imports_as_one_chapter_with_every_scene_break_and_no_warning(self):
+        """A text file carries no heading, so it is one chapter; the titles stay in its body."""
+
+        preview = self.preview("large-novel.de.txt", self.text)
+        self.assertEqual(len(preview["chapters"]), 1)
+        body = preview["chapters"][0]["body"]
+        self.assertTrue(all(title in body for title in self.titles))
+        self.assertEqual(body.count("\n\n***\n\n"), self.scene_breaks)
+        self.assertWordsWithinOnePercent(preview)
+        self.assertEqual(preview["warnings"], [])
+
+    def test_the_three_formats_count_the_same_words(self):
+        counts = {
+            name: self.preview(name, payload)["counts"]["sourceWords"]
+            for name, payload in (
+                ("large-novel.de.docx", self.docx),
+                ("large-novel.de.md", self.markdown),
+                ("large-novel.de.txt", self.text),
+            )
+        }
+        self.assertEqual(len(set(counts.values())), 1, counts)
 
 
 class ManuscriptImportRepositoryTests(unittest.TestCase):
