@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { mockExampleWorld } from "./support/example-world";
+import { mockExampleWorld, seedExampleWorld } from "./support/example-world";
 import { labelFindings } from "./support/label-legibility";
 import { waitForSettledLayout } from "./support/layout-settled";
 import { expect, test } from "./support/transient-network";
@@ -34,32 +34,30 @@ const SHRINK = "";
 
 /** Known findings: `<project> <case>` -> finding ids in the inventory (dev/D-T-373-1.md). */
 const KNOWN: Record<string, string> = {
-  "wide Storyboard max dark": "F-373-4, F-373-5",
-  "wide Storyboard max light": "F-373-4, F-373-5",
-  "wide Storyboard min dark": "F-373-4, F-373-5",
-  "wide Storyboard min light": "F-373-4, F-373-5",
-  "wide Storyboard standard dark": "F-373-4, F-373-5",
-  "wide Storyboard standard light": "F-373-4, F-373-5",
+  "wide Storyboard max dark": "F-373-5",
+  "wide Storyboard max light": "F-373-5",
+  "wide Storyboard min dark": "F-373-5",
+  "wide Storyboard min light": "F-373-5",
+  "wide Storyboard standard dark": "F-373-5",
+  "wide Storyboard standard light": "F-373-5",
   "wide Timeline standard dark": "F-373-6",
   "wide Timeline standard light": "F-373-6",
   "regular Figuren max dark": "F-373-10",
   "regular Figuren max light": "F-373-10",
   "regular Figuren standard dark": "F-373-7, F-373-8",
   "regular Figuren standard light": "F-373-7, F-373-8",
-  "regular Storyboard max dark": "F-373-4, F-373-5, F-373-9",
-  "regular Storyboard max light": "F-373-4, F-373-5, F-373-9",
-  "regular Storyboard min dark": "F-373-4, F-373-5",
-  "regular Storyboard min light": "F-373-4, F-373-5",
-  "regular Storyboard standard dark": "F-373-4, F-373-5",
-  "regular Storyboard standard light": "F-373-4, F-373-5",
+  "regular Storyboard max dark": "F-373-5, F-373-9",
+  "regular Storyboard max light": "F-373-5, F-373-9",
+  "regular Storyboard min dark": "F-373-5",
+  "regular Storyboard min light": "F-373-5",
+  "regular Storyboard standard dark": "F-373-5",
+  "regular Storyboard standard light": "F-373-5",
   "regular Timeline standard dark": "F-373-6",
   "regular Timeline standard light": "F-373-6",
   "compact Orte standard dark": "F-373-7",
   "compact Orte standard light": "F-373-7",
-  "compact Storyboard standard dark": "F-373-4, F-373-5",
-  "compact Storyboard standard light": "F-373-4, F-373-5",
-  "compact Timeline standard dark": "F-373-4",
-  "compact Timeline standard light": "F-373-4",
+  "compact Storyboard standard dark": "F-373-5",
+  "compact Storyboard standard light": "F-373-5",
 };
 
 async function openWorld(page: Page, theme: Theme) {
@@ -156,3 +154,83 @@ for (const { workspace, menu } of VIEWS) {
     }
   });
 }
+
+/**
+ * The dialogs the example world opens (T-373 part 2): export, versions and backups, import,
+ * the assistant. They run against a seeded world, since export and versions ask the server.
+ * Quiltor has no settings dialog of its own.
+ */
+const DIALOGS: { name: string; open: (page: Page) => Promise<void> }[] = [
+  {
+    name: "Export",
+    open: async (page) => {
+      await page.getByRole("button", { name: "Weitere Aktionen" }).click();
+      await page.getByRole("menuitem", { name: "DOCX fürs Lektorat", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "DOCX-Inhalt prüfen" })).toBeVisible();
+    },
+  },
+  {
+    name: "Versionen",
+    open: async (page) => {
+      await page.getByRole("button", { name: "Mehr", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Versionen & Sicherungen" })).toBeVisible();
+    },
+  },
+  {
+    name: "Import",
+    open: async (page) => {
+      await page.goto("/");
+      await page.getByRole("button", { name: "Importieren", exact: true }).click();
+      await page.getByRole("button", { name: "Manuskript", exact: true }).click();
+      await expect(page.getByRole("dialog", { name: "Manuskript importieren" })).toBeVisible();
+    },
+  },
+  {
+    name: "Assistent",
+    open: async (page) => {
+      await page
+        .getByRole("button", { name: /Assistent/ })
+        .first()
+        .click();
+      await expect(page.getByRole("dialog", { name: /Assistent/ })).toBeVisible();
+    },
+  },
+];
+
+test("Dialogs: every label can be read in full, in both themes", async ({ browser }, testInfo) => {
+  test.setTimeout(240_000);
+  for (const theme of ["light", "dark"] as const) {
+    for (const dialog of DIALOGS) {
+      const id = `Dialog ${dialog.name} standard ${theme}`;
+      const context = await browser.newContext(testInfo.project.use);
+      const page = await context.newPage();
+      try {
+        await page.addInitScript((chosen) => {
+          localStorage.setItem("quiltor-theme", chosen);
+          localStorage.setItem("quiltor-interface-language", "de");
+        }, theme);
+        await seedExampleWorld(page);
+        await dialog.open(page);
+        await waitForSettledLayout(page);
+        const found = await labelFindings(page);
+        const target = process.env.LABEL_INVENTORY;
+        if (target) {
+          const dir = join(target, testInfo.project.name);
+          mkdirSync(dir, { recursive: true });
+          const file = id.replaceAll(" ", "_");
+          await page.screenshot({ path: join(dir, `${file}.png`) });
+          writeFileSync(join(dir, `${file}.json`), JSON.stringify(found, null, 2));
+        }
+        const known = KNOWN[`${testInfo.project.name} ${id}`];
+        if (known) {
+          expect.soft(found, `${id}: known ${known} fixed? delete its KNOWN entry`).not.toEqual([]);
+        } else {
+          expect.soft(found, id).toEqual([]);
+        }
+      } finally {
+        await context.close();
+      }
+    }
+  }
+});
