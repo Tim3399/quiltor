@@ -80,6 +80,14 @@ export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise
       if (!text) continue;
       const box = textBox(element);
       if (!box || !shown(element)) continue;
+      // Under a dialog or drawer that lies over the page -- a full-screen sheet on a phone,
+      // the assistant beside the work -- it is not in view. Only those count: a label under
+      // anything else is a fault this reports.
+      const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
+      const cover = hit?.closest(
+        "[role='dialog'], [role='alertdialog'], [role='complementary'], aside",
+      );
+      if (cover && !cover.contains(element)) continue;
       // Off the window entirely: nobody sees it, so nobody misreads it.
       if (box.right <= 0 || box.bottom <= 0 || box.left >= innerWidth || box.top >= innerHeight) {
         continue;
