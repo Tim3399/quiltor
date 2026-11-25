@@ -89,14 +89,15 @@
   font-feature-settings: "onum";
   text-align: right;
 }
+/* Name and metadata wrap instead of ending in "...": the binder is where an author finds a
+   chapter by its title, and a cut title reads as another chapter (T-373). */
 .chapter-name {
+  min-width: 0;
   grid-area: name;
-  overflow: hidden;
   font-family: var(--prose);
   font-size: var(--font-size-body);
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .chapter-words {
   flex: none;
@@ -105,11 +106,10 @@
   min-width: 0;
   display: flex;
   grid-area: meta;
+  flex-wrap: wrap;
   align-items: baseline;
-  overflow: hidden;
   color: var(--muted);
   font-size: var(--font-size-metadata-legacy-compact);
-  white-space: nowrap;
 }
 .chapter-meta > :not(:first-child) {
   min-width: 0;
@@ -123,8 +123,7 @@
   color: var(--muted);
 }
 .chapter-story-time-summary {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 719px), (pointer: coarse) {
   .binder-chapter-row {
@@ -186,12 +185,11 @@
   letter-spacing: var(--tracking-section-label);
 }
 .binder-story-time-value {
-  overflow: hidden;
+  min-width: 0;
   color: var(--soft);
   font-size: var(--font-size-numeric-legacy-compact);
   text-align: right;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .binder-story-time-value.is-warning {
   color: var(--danger);
