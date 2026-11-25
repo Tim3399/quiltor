@@ -72,7 +72,15 @@
 }
 
 @media (max-width: 719px), (pointer: coarse) {
+  /* Three tabs on a phone leave each a third of the width: a label wraps rather than ending
+     in "...", so "Mit anderen Geräten abgleichen" stays readable (T-373). */
   .design-tabs__tab {
     min-height: var(--control-touch);
+    padding-block: var(--spacing-optical-wide);
+    overflow: visible;
+    line-height: 1.2;
+    text-overflow: clip;
+    text-wrap: balance;
+    white-space: normal;
   }
 }
