@@ -1082,25 +1082,25 @@
     "nodes": [
       {
         "boardId": "main-storyboard",
-        "height": 620,
+        "height": 1000,
         "id": "group-act-one",
         "kind": "group",
         "label": "I · North Harbour",
         "text": "From the first clue to leaving together.",
-        "width": 760,
+        "width": 860,
         "x": 30,
         "y": 30,
         "zIndex": 0
       },
       {
         "boardId": "main-storyboard",
-        "height": 620,
+        "height": 1000,
         "id": "group-act-two",
         "kind": "group",
         "label": "II · Map Fog",
         "text": "Out across the water, where the maps end.",
         "width": 650,
-        "x": 830,
+        "x": 930,
         "y": 30,
         "zIndex": 0
       },
@@ -1148,7 +1148,7 @@
           "id": "mara",
           "kind": "entity"
         },
-        "width": 260,
+        "width": 380,
         "x": 460,
         "y": 190,
         "zIndex": 1
@@ -1177,7 +1177,7 @@
         },
         "width": 260,
         "x": 460,
-        "y": 430,
+        "y": 790,
         "zIndex": 1
       },
       {
@@ -1188,7 +1188,7 @@
         "label": "Turning point",
         "text": "The Guild closes the harbour.\n\nA search for answers becomes the decision to leave together.",
         "width": 330,
-        "x": 870,
+        "x": 970,
         "y": 190,
         "zIndex": 1
       },
@@ -1203,7 +1203,7 @@
           "kind": "chapter"
         },
         "width": 240,
-        "x": 870,
+        "x": 970,
         "y": 430,
         "zIndex": 1
       },
@@ -1219,7 +1219,7 @@
         },
         "text": "Setting out into the unknown.",
         "width": 250,
-        "x": 1190,
+        "x": 1290,
         "y": 430,
         "zIndex": 1
       },

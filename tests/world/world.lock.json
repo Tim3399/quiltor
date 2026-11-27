@@ -10830,7 +10830,7 @@
       },
       "text": "⟦card.crossing.link.text⟧",
       "width": 250,
-      "x": 1190,
+      "x": 1290,
       "y": 430,
       "zIndex": 1
     },
@@ -10852,25 +10852,25 @@
     },
     "world.storyboards.nodes[group-act-one]": {
       "boardId": "main-storyboard",
-      "height": 620,
+      "height": 1000,
       "id": "group-act-one",
       "kind": "group",
       "label": "⟦card.group1.label⟧",
       "text": "⟦card.group1.text⟧",
-      "width": 760,
+      "width": 860,
       "x": 30,
       "y": 30,
       "zIndex": 0
     },
     "world.storyboards.nodes[group-act-two]": {
       "boardId": "main-storyboard",
-      "height": 620,
+      "height": 1000,
       "id": "group-act-two",
       "kind": "group",
       "label": "⟦card.group2.label⟧",
       "text": "⟦card.group2.text⟧",
       "width": 650,
-      "x": 830,
+      "x": 930,
       "y": 30,
       "zIndex": 0
     },
@@ -14936,7 +14936,7 @@
       "label": "⟦card.turn.label⟧",
       "text": "⟦card.turn.text⟧",
       "width": 330,
-      "x": 870,
+      "x": 970,
       "y": 190,
       "zIndex": 1
     },
@@ -14952,7 +14952,7 @@
       },
       "width": 260,
       "x": 460,
-      "y": 430,
+      "y": 790,
       "zIndex": 1
     },
     "world.storyboards.nodes[reference-atlas]": {
@@ -14981,7 +14981,7 @@
         "kind": "chapter"
       },
       "width": 240,
-      "x": 870,
+      "x": 970,
       "y": 430,
       "zIndex": 1
     },
@@ -14995,7 +14995,7 @@
         "id": "mara",
         "kind": "entity"
       },
-      "width": 260,
+      "width": 380,
       "x": 460,
       "y": 190,
       "zIndex": 1
