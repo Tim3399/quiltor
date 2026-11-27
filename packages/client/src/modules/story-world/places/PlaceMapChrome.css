@@ -55,7 +55,8 @@
    "...", and the header, which the overlay measures, grows with them (T-373). */
 .place-map-chrome__name,
 .place-map-chrome__context {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
 
 .place-map-chrome__name {
