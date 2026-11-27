@@ -525,7 +525,7 @@ function StoryboardWorkspaceInner({
   const measuredHeights = useCallback(
     () =>
       new Map(latestFlowNodesRef.current.map((node) => [node.id, node.measured?.height] as const)),
-    [latestFlowNodesRef],
+    [],
   );
 
   const previewGroupMove = useCallback(
