@@ -166,7 +166,10 @@ describe("TimelineStrip", () => {
         <TimelineStrip {...props} activeId="betrayal" playing={false} />
       </I18nProvider>,
     );
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    // A chosen moment does not center the track; only its details are brought into view,
+    // which at hand width sit under the capped strip's edge otherwise (F-328-7).
+    expect(scrollIntoView).not.toHaveBeenCalledWith(expect.objectContaining({ inline: "center" }));
+    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
 
     rerender(
       <I18nProvider>
