@@ -7,6 +7,12 @@
  * inside the world database that every backup copies whole.
  */
 
+import {
+  orientationTransform,
+  readExifOrientation,
+  withUprightOrientation,
+} from "./imageOrientation";
+
 /** Beyond this the extra pixels are invisible on any canvas the app draws. */
 const MAX_STORED_EDGE = 4096;
 
@@ -63,21 +69,38 @@ export async function prepareMapImage(file: Blob): Promise<Blob> {
   if (typeof createImageBitmap !== "function" || typeof OffscreenCanvas !== "function") {
     return file;
   }
+  // A picture with an EXIF turn is turned here and stored without EXIF, so it
+  // looks the same in every browser (T-414). Its decoded copy says upright,
+  // so a browser that applies the tag anyway cannot turn it a second time.
+  let source: Blob = file;
+  let orientation = 1;
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const found = readExifOrientation(bytes);
+    if (found && found.value !== 1) {
+      orientation = found.value;
+      source = new Blob([withUprightOrientation(bytes, found)], { type: file.type });
+    }
+  } catch {
+    return file;
+  }
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(file);
+    bitmap = await createImageBitmap(source, { imageOrientation: "none" });
   } catch {
     return file;
   }
   try {
     const longest = Math.max(bitmap.width, bitmap.height);
-    if (longest <= MAX_STORED_EDGE) return file;
-    const ratio = MAX_STORED_EDGE / longest;
+    if (longest <= MAX_STORED_EDGE && orientation === 1) return file;
+    const ratio = Math.min(1, MAX_STORED_EDGE / longest);
     const width = Math.max(1, Math.round(bitmap.width * ratio));
     const height = Math.max(1, Math.round(bitmap.height * ratio));
-    const canvas = new OffscreenCanvas(width, height);
+    const upright = orientationTransform(orientation, width, height);
+    const canvas = new OffscreenCanvas(upright.width, upright.height);
     const context = canvas.getContext("2d");
     if (!context) return file;
+    context.setTransform(...upright.matrix);
     context.drawImage(bitmap, 0, 0, width, height);
     return await canvas.convertToBlob({ type: "image/webp", quality: RECODE_QUALITY });
   } catch {
