@@ -103,6 +103,60 @@ def drop_repeated_strings(value: Any, schema: dict[str, Any], depth: int = 0) ->
     return value
 
 
+def drop_unknown_fields(value: Any, schema: dict[str, Any], depth: int = 0) -> Any:
+    """``value`` without the fields an ``additionalProperties: false`` object does not name.
+
+    WebLLM's grammar let a model add ``tempId`` to every create_relationship of a part, and the
+    whole job was lost to one extra key (T-414). A field the schema does not know carries
+    nothing the server reads, so it is dropped before the check. Branches of an ``anyOf`` are
+    only entered through their discriminator; a value that names none stays as it is.
+    """
+
+    if depth > MAX_DEPTH or not isinstance(schema, dict):
+        return value
+    for branch in schema.get("anyOf") or []:
+        if _discriminator_matches(value, branch):
+            return drop_unknown_fields(value, branch, depth + 1)
+    if isinstance(value, list):
+        items = schema.get("items")
+        if isinstance(items, dict):
+            return [drop_unknown_fields(item, items, depth + 1) for item in value]
+        return value
+    if isinstance(value, dict):
+        properties = schema.get("properties") or {}
+        closed = schema.get("additionalProperties") is False
+        return {
+            name: drop_unknown_fields(item, properties[name], depth + 1)
+            if name in properties
+            else item
+            for name, item in value.items()
+            if name in properties or not closed
+        }
+    return value
+
+
+_PROPOSAL_PATH = re.compile(r"^\$\.proposals\[(\d+)\]")
+
+
+def drop_invalid_proposals(value: Any, violations: list[Violation]) -> tuple[Any, list[Violation]]:
+    """Drop only the proposals that broke the schema, when nothing else did (T-414).
+
+    Returns the reply without those proposals and the violations that were dropped with them.
+    A violation outside ``$.proposals[i]`` keeps the reply unchanged, and the caller fails it.
+    """
+
+    if not isinstance(value, dict) or not isinstance(value.get("proposals"), list):
+        return value, []
+    indices: set[int] = set()
+    for violation in violations:
+        match = _PROPOSAL_PATH.match(violation.path)
+        if match is None:
+            return value, []
+        indices.add(int(match.group(1)))
+    kept = [item for index, item in enumerate(value["proposals"]) if index not in indices]
+    return {**value, "proposals": kept}, list(violations)
+
+
 def _check_schema(schema: Any, where: str, depth: int) -> None:
     if depth > MAX_DEPTH:
         raise UnsupportedSchemaKeyword(f"{where}: schema nested deeper than {MAX_DEPTH}")

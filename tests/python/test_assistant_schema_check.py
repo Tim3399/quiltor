@@ -265,6 +265,48 @@ class _Progress:
         return None
 
 
+def _siegel_relationship(source, target, label, suffix):
+    return {
+        "kind": "create_relationship",
+        "tempId": f"new:relationship:seal{suffix}",
+        "relationship": {
+            "from": source,
+            "to": target,
+            "label": label,
+            "directed": True,
+            "lineStyle": "solid",
+            "relationshipKind": "general",
+            "color": "auto",
+        },
+    }
+
+
+SIEGEL_PART_7 = {
+    "proposals": [
+        {
+            "kind": "create_element",
+            "tempId": "new:seal",
+            "element": {"type": "objekt", "name": "Das Siegel am Archiv"},
+        },
+        _siegel_relationship("gilde", "seal", "versiegelt", ""),
+        _siegel_relationship("oda", "seal", "bricht", "-2"),
+        _siegel_relationship("thea", "seal", "protokolliert", "-3"),
+        _siegel_relationship("oda", "seal", "bricht", "-4"),
+        _siegel_relationship("seal", "archive", "versiegelt", "-5"),
+        _siegel_relationship("seal", "gilde", "versiegelt", "-6"),
+        _siegel_relationship("seal", "oda", "bricht", "-7"),
+    ],
+    "citations": [
+        "chapter:x-siegel:0",
+        "chapter:x-siegel:1",
+        "chapter:x-siegel:2",
+        "chapter-note:x-siegel",
+    ],
+    "message": "Das Weltmodell wurde aktualisiert, um die Beziehungen und Ereignisse aus dem "
+    "Kapitel 'Das Siegel am Archiv' hinzuzufügen.",
+}
+
+
 class InvokeIntegrationTests(unittest.TestCase):
     def runtime(self, *replies):
         return AssistantRuntime(
@@ -290,6 +332,27 @@ class InvokeIntegrationTests(unittest.TestCase):
         payload = {"messages": [], "response_format": json_schema_format(reply_schema())}
         self.assertEqual(runtime._invoke(payload), reply())
         self.assertEqual(runtime._invoke({"messages": []}), {"anything": 1})
+
+    def test_an_unknown_field_in_every_relationship_is_dropped_instead_of_failing_the_part(self):
+        # T-414: WebLLM's answer to part 7 of x-siegel (2c on 258f23cc, run 2). It gave the same
+        # tempId to its relationships in all six attempts, and the job was lost to that key.
+        runtime = self.runtime(SIEGEL_PART_7)
+        payload = {"messages": [], "response_format": json_schema_format(reply_schema())}
+        result = runtime._invoke(payload)
+        self.assertEqual(len(result["proposals"]), 8)
+        self.assertEqual(result["proposals"][0]["tempId"], "new:seal")
+        self.assertTrue(all("tempId" not in item for item in result["proposals"][1:]))
+
+    def test_a_proposal_that_stays_invalid_costs_only_itself(self):
+        broken = {**SIEGEL_PART_7["proposals"][1]}
+        broken["relationship"] = {**broken["relationship"], "lineStyle": "wavy"}
+        answer = {**SIEGEL_PART_7, "proposals": [SIEGEL_PART_7["proposals"][0], broken]}
+        runtime = self.runtime(answer)
+        payload = {"messages": [], "response_format": json_schema_format(reply_schema())}
+        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING") as logged:
+            result = runtime._invoke(payload)
+        self.assertEqual([item["kind"] for item in result["proposals"]], ["create_element"])
+        self.assertIn("$.proposals[1].relationship.lineStyle enum", logged.output[0])
 
     def test_a_complete_request_with_too_many_proposals_fails_as_validation_error(self):
         figures = {
