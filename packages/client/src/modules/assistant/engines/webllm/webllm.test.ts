@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createModelStore } from "./modelStore";
 import { probeWebGpu } from "./webgpu";
 import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
@@ -10,6 +10,10 @@ import type {
   WebllmPackage,
   WebllmRuntime,
 } from "./webllmTypes";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const SCHEMA = { type: "object", properties: { step: { type: "object" } }, required: ["step"] };
 const PAYLOAD = {
@@ -356,26 +360,97 @@ describe("webllm executor", () => {
     expect(runtime.load).toHaveBeenCalledTimes(2);
   });
 
-  it("loads anew after a load that failed on the GPU instead of returning that failure", async () => {
+  // T-408 r2 (F-408-1): web-llm compiles all kernels while it loads, so the GPUPipelineError of
+  // the version stage came from the reload after an engine was dropped. The order of the logs:
+  // engine dropped, the reload rejects on the GPU, a later load succeeds.
+  function runtimeReloadingOnceOnTheGpu(first: WebllmEngine, failures = 1) {
     const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
-    const load = vi
-      .fn<WebllmRuntime["load"]>()
-      .mockRejectedValueOnce(GPU_FAILURES[0][1]())
-      .mockResolvedValue(fresh);
+    let loads = 0;
     const runtime: WebllmRuntime = {
-      load,
+      load: vi.fn(async () => {
+        loads += 1;
+        if (loads === 1) return first;
+        if (loads <= 1 + failures) throw GPU_FAILURES[1][1]();
+        return fresh;
+      }),
       isCached: vi.fn(async () => true),
       remove: vi.fn(async () => {}),
     };
-    const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
-    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
-      error: { code: "engine_unavailable" },
+    return runtime;
+  }
+
+  it("loads once more when the reload after a dropped engine fails on the GPU", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const runtime = runtimeReloadingOnceOnTheGpu(engineDyingAfter(0));
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), {
+      grammar: true,
+      reloadPauseMs: 0,
     });
     await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
       content: '{"fresh":true}',
       finishReason: "stop",
     });
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(runtime.load).toHaveBeenCalledTimes(3);
+    // Why the engine went and why the load failed are in the console for the next run.
+    const lines = warn.mock.calls.map((call) => call.join(" "));
+    expect(
+      lines.some((line) => line.includes("engine dropped") && line.includes("BindingError")),
+    ).toBe(true);
+    expect(
+      lines.some((line) => line.includes("load failed") && line.includes("GPUPipelineError")),
+    ).toBe(true);
+  });
+
+  it("loads once more when the next ticket's reload after a context overflow fails on the GPU", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const overflowing = engineAnswering(async () => {
+      throw named("ContextWindowSizeExceededError", "Prompt tokens exceed context window size");
+    });
+    const runtime = runtimeReloadingOnceOnTheGpu(overflowing);
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), {
+      grammar: true,
+      reloadPauseMs: 0,
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
+      error: { code: "context_too_large" },
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      content: '{"fresh":true}',
+      finishReason: "stop",
+    });
+    expect(runtime.load).toHaveBeenCalledTimes(3);
+  });
+
+  it("reports a load that fails on the GPU twice instead of loading on", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const runtime = runtimeReloadingOnceOnTheGpu(engineDyingAfter(0), Number.POSITIVE_INFINITY);
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), {
+      grammar: true,
+      reloadPauseMs: 0,
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
+      error: { code: "engine_unavailable", detail: expect.stringContaining("GPUPipelineError") },
+    });
+    // The first load, the reload after the drop, and its one repetition.
+    expect(runtime.load).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not repeat a load that failed for another reason than the GPU", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const load = vi.fn<WebllmRuntime["load"]>().mockRejectedValue(new Error("Failed to fetch"));
+    const runtime: WebllmRuntime = {
+      load,
+      isCached: vi.fn(async () => true),
+      remove: vi.fn(async () => {}),
+    };
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), {
+      grammar: true,
+      reloadPauseMs: 0,
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
+      error: { code: "engine_unavailable" },
+    });
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   // T-362: web-llm starts the grammar matcher for a call alongside its prefill and awaits it only

@@ -52,13 +52,14 @@ function webllmFailure(error: unknown): ClientEngineResult {
  * object as a pointer of type GrammarMatcher". The worker proxy may hand the error over with
  * its name folded into the message, so both are read.
  *
- * The WebGPU errors mean the same (T-408). web-llm compiles a kernel's pipeline the first time a
- * call needs it (`createComputePipelineAsync`); one that fails validation rejects with a
- * `GPUPipelineError`, and the shader module it came from stays invalid -- every later call on
- * that engine fails with "[Invalid ShaderModule] is invalid due to a previous error". The other
- * GPU error kinds (`GPUValidationError`, `GPUOutOfMemoryError`, `GPUInternalError`) leave
- * invalid objects behind the same way, and a buffer read on a lost or destroyed device rejects
- * with an `OperationError`. None of them is about the request.
+ * The WebGPU errors mean the same (T-408). web-llm compiles all of a model's kernels while it
+ * loads (`reload` -> `asyncLoadWebGPUPipelines` -> `createComputePipelineAsync`); one that fails
+ * validation rejects with a `GPUPipelineError`, and the shader module it came from stays
+ * invalid: "[Invalid ShaderModule] is invalid due to a previous error". The other GPU error
+ * kinds (`GPUValidationError`, `GPUOutOfMemoryError`, `GPUInternalError`) leave invalid objects
+ * behind the same way, and a buffer read on a lost or destroyed device rejects with an
+ * `OperationError`. None of them is about the request -- whether a generation or a load meets
+ * them.
  */
 const BROKEN_ENGINE =
   /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost|GPU(?:Pipeline|Validation|OutOfMemory|Internal)Error|OperationError|is invalid due to a previous error|\[Invalid [A-Z]\w*/i;
@@ -73,9 +74,22 @@ function engineBroken(error: unknown): boolean {
  * a job never starts a download of gigabytes, the user does that in the panel. An abort stops
  * the generation and rejects; the relay loop answers `cancelled` itself.
  */
+/**
+ * How long to wait before loading again after a load failed on the GPU (T-408). In the version
+ * stage a reload right after a dropped engine failed with a GPUPipelineError, and the next one,
+ * nine seconds later, succeeded: the GPU had not yet let go of the engine before it.
+ */
+const RELOAD_PAUSE_MS = 3_000;
+
+/** What made an engine go, for whoever reads the console after a run (T-408). */
+function note(event: string, error: unknown) {
+  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  console.warn(`webllm: ${event}:`, text);
+}
+
 export function createWebllmExecutor(
   store: ModelStore,
-  { grammar }: { grammar: boolean },
+  { grammar, reloadPauseMs = RELOAD_PAUSE_MS }: { grammar: boolean; reloadPauseMs?: number },
 ): ClientEngineExecutor {
   return {
     async execute(payload, signal) {
@@ -98,7 +112,17 @@ export function createWebllmExecutor(
     try {
       engine = await store.engine();
     } catch (error) {
-      return webllmFailure(error);
+      note("load failed", error);
+      if (!engineBroken(error)) return webllmFailure(error);
+      // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
+      // that fails again is reported (T-408). The store does not keep a failed load.
+      await pause(reloadPauseMs, signal);
+      try {
+        engine = await store.engine();
+      } catch (again) {
+        note("load failed again", again);
+        return webllmFailure(again);
+      }
     }
     if (!engine) return { error: { code: "engine_unavailable", detail: "model not loaded" } };
     // One generation at a time on an engine (T-349): web-llm disposes its grammar matcher
@@ -154,12 +178,16 @@ export function createWebllmExecutor(
     } catch (error) {
       if (signal.aborted) throw signal.reason ?? error;
       const result = webllmFailure(error);
-      if (engineBroken(error)) return { broken: engine, result };
+      if (engineBroken(error)) {
+        note("engine dropped", error);
+        return { broken: engine, result };
+      }
       // web-llm starts the call's grammar matcher alongside the prefill and awaits it only after
       // it. A prompt over the context window throws in the prefill and leaves that start running;
       // it later overwrites the matcher of whatever call runs by then (T-362). The engine is
       // dropped so the next call starts on a fresh one; this ticket keeps its own answer.
       if ("error" in result && result.error.code === "context_too_large") {
+        note("engine dropped after a context overflow", error);
         await store.discard(engine);
       }
       return result;
@@ -167,4 +195,19 @@ export function createWebllmExecutor(
       signal.removeEventListener("abort", stop);
     }
   }
+}
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    }, ms);
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", stop, { once: true });
+  });
 }
