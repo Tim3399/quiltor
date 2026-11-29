@@ -51,10 +51,21 @@ function webllmFailure(error: unknown): ClientEngineResult {
  * keeps the engine object; every later generation on it then fails with "Cannot pass deleted
  * object as a pointer of type GrammarMatcher". The worker proxy may hand the error over with
  * its name folded into the message, so both are read.
+ *
+ * The WebGPU errors mean the same (T-408). web-llm compiles a kernel's pipeline the first time a
+ * call needs it (`createComputePipelineAsync`); one that fails validation rejects with a
+ * `GPUPipelineError`, and the shader module it came from stays invalid -- every later call on
+ * that engine fails with "[Invalid ShaderModule] is invalid due to a previous error". The other
+ * GPU error kinds (`GPUValidationError`, `GPUOutOfMemoryError`, `GPUInternalError`) leave
+ * invalid objects behind the same way, and a buffer read on a lost or destroyed device rejects
+ * with an `OperationError`. None of them is about the request.
  */
+const BROKEN_ENGINE =
+  /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost|GPU(?:Pipeline|Validation|OutOfMemory|Internal)Error|OperationError|is invalid due to a previous error|\[Invalid [A-Z]\w*/i;
+
 function engineBroken(error: unknown): boolean {
   const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  return /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost/i.test(text);
+  return BROKEN_ENGINE.test(text);
 }
 
 /**

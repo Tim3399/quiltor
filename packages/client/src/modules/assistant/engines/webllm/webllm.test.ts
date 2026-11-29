@@ -235,15 +235,16 @@ describe("webllm executor", () => {
   // device does that on its own) but keeps the engine object. Every later generation on that
   // engine then fails with the BindingError, while the store kept handing it out for the rest
   // of the tab: from part 2 on every part of a job failed, and so did the next job.
-  function engineDyingAfter(answers: number) {
+  function engineDyingAfter(
+    answers: number,
+    failure: () => Error = () =>
+      named("BindingError", "Cannot pass deleted object as a pointer of type GrammarMatcher"),
+  ) {
     let calls = 0;
     return engineAnswering(async () => {
       calls += 1;
       if (calls > answers) {
-        throw named(
-          "BindingError",
-          "Cannot pass deleted object as a pointer of type GrammarMatcher",
-        );
+        throw failure();
       }
       return { choices: [{ message: { content: `{"call":${calls}}` } }] };
     });
@@ -286,6 +287,95 @@ describe("webllm executor", () => {
       },
     });
     expect(runtime.load).toHaveBeenCalledTimes(2);
+  });
+
+  // T-408: web-llm compiles a kernel's pipeline the first time a call needs it
+  // (createComputePipelineAsync). One that fails WebGPU validation stays invalid, and every
+  // later call on that engine fails the same way -- in the version stage from part 9 on, and
+  // the next job too, because the store kept the engine. These are the forms such a failure
+  // takes once it reaches the executor through the worker.
+  const GPU_FAILURES: [string, () => Error][] = [
+    [
+      "GPUPipelineError",
+      () =>
+        named(
+          "GPUPipelineError",
+          '[Invalid ShaderModule (unlabeled)] is invalid due to a previous error. - While validating compute stage ([Invalid ShaderModule (unlabeled)], entryPoint: "index_kernel").',
+        ),
+    ],
+    [
+      "the same, with its name folded into the message",
+      () =>
+        new Error(
+          "GPUPipelineError: [Invalid ShaderModule (unlabeled)] is invalid due to a previous error.",
+        ),
+    ],
+    ["GPUValidationError", () => named("GPUValidationError", "[Buffer] is invalid.")],
+    ["GPUOutOfMemoryError", () => named("GPUOutOfMemoryError", "Out of memory.")],
+    ["GPUInternalError", () => named("GPUInternalError", "Internal error.")],
+    [
+      "OperationError",
+      () => named("OperationError", "Failed to execute 'mapAsync' on 'GPUBuffer'."),
+    ],
+  ];
+
+  for (const [form, failure] of GPU_FAILURES) {
+    it(`drops an engine after ${form} and runs the part and the next job on a fresh one`, async () => {
+      const dying = engineDyingAfter(1, failure);
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      const engines = [dying, fresh];
+      const runtime: WebllmRuntime = {
+        load: vi.fn(async () => engines.shift() ?? fresh),
+        isCached: vi.fn(async () => true),
+        remove: vi.fn(async () => {}),
+      };
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+      const parts = [];
+      for (let part = 0; part < 3; part += 1) {
+        parts.push(await executor.execute(PAYLOAD, new AbortController().signal));
+      }
+      expect(parts).toEqual([
+        { content: '{"call":1}', finishReason: "stop" },
+        { content: '{"fresh":true}', finishReason: "stop" },
+        { content: '{"fresh":true}', finishReason: "stop" },
+      ]);
+      expect(dying.unload).toHaveBeenCalledTimes(1);
+      expect(runtime.load).toHaveBeenCalledTimes(2);
+    });
+  }
+
+  it("reports a GPU pipeline failure that a fresh engine repeats, without reloading on", async () => {
+    const runtime: WebllmRuntime = {
+      load: vi.fn(async () => engineDyingAfter(0, GPU_FAILURES[0][1])),
+      isCached: vi.fn(async () => true),
+      remove: vi.fn(async () => {}),
+    };
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+    const result = await executor.execute(PAYLOAD, new AbortController().signal);
+    expect(result).toMatchObject({ error: { code: "engine_unavailable" } });
+    expect(runtime.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("loads anew after a load that failed on the GPU instead of returning that failure", async () => {
+    const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+    const load = vi
+      .fn<WebllmRuntime["load"]>()
+      .mockRejectedValueOnce(GPU_FAILURES[0][1]())
+      .mockResolvedValue(fresh);
+    const runtime: WebllmRuntime = {
+      load,
+      isCached: vi.fn(async () => true),
+      remove: vi.fn(async () => {}),
+    };
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
+      error: { code: "engine_unavailable" },
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      content: '{"fresh":true}',
+      finishReason: "stop",
+    });
+    expect(load).toHaveBeenCalledTimes(2);
   });
 
   // T-362: web-llm starts the grammar matcher for a call alongside its prefill and awaits it only
