@@ -292,8 +292,12 @@
     min-width: 0;
   }
 
+  /* Tighter than at desktop so that a moment's details, the blocked-delete note included,
+     fit whole into the strip's 70% at 640px height once scrolled into view (F-328-7). */
   .timeline-details {
     grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-4);
+    padding-top: var(--space-4);
   }
 
   .timeline-detail-note {

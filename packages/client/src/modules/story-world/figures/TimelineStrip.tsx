@@ -38,6 +38,7 @@ export function TimelineStrip({
   const [draft, setDraft] = useState("");
   const [draftDate, setDraftDate] = useState("");
   const trackRef = useRef<HTMLDivElement>(null);
+  const detailsRef = useRef<HTMLDivElement>(null);
   const add = () => {
     const title = draft.trim();
     if (!title) return;
@@ -60,6 +61,14 @@ export function TimelineStrip({
       block: "nearest",
       inline: "center",
     });
+  }, [activeId, playing]);
+
+  // At hand width the strip's row is capped and scrolls inside, and a touch screen shows no
+  // scrollbar: a chosen moment's details opened under the edge, unseen (F-328-7). Bring them
+  // in once per choice; where they already fit, "nearest" moves nothing.
+  useEffect(() => {
+    if (playing || !activeId) return;
+    detailsRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [activeId, playing]);
 
   return (
@@ -141,7 +150,7 @@ export function TimelineStrip({
         />
       </div>
       {active && (
-        <div className="timeline-details">
+        <div ref={detailsRef} className="timeline-details">
           <TextField
             fieldClassName="timeline-detail-field"
             className="timeline-detail-input"

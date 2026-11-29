@@ -144,7 +144,7 @@ for (const viewport of [
   });
 }
 
-test("At hand width the strip sits directly on the map and leaves it at least 60%", async ({
+test("At hand width the strip sits directly on the map and leaves it at least 30%", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -165,5 +165,57 @@ test("At hand width the strip sits directly on the map and leaves it at least 60
     Math.abs(map.y - (stripBox.y + stripBox.height)),
     `gap under the strip: ${where}`,
   ).toBeLessThanOrEqual(1);
-  expect(map.height / stage.height, `map share: ${where}`).toBeGreaterThanOrEqual(0.6 - 0.005);
+  // The strip may take 70% at hand width so a chosen moment's details fit (F-328-7, D-269).
+  expect(map.height / stage.height, `map share: ${where}`).toBeGreaterThanOrEqual(0.3 - 0.005);
 });
+
+/**
+ * F-328-7: on a phone the strip's row is capped and scrolls inside, and touch shows no
+ * scrollbar. A chosen moment's details opened wholly under the strip's edge, and at 640px
+ * height even the new-moment row was cut off. Both have to be in view when the author needs
+ * them: the new-moment row before a moment is chosen, the details right after.
+ */
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 360, height: 740 },
+  { width: 360, height: 640 },
+  { width: 320, height: 640 },
+]) {
+  test.describe(`On a ${viewport.width}x${viewport.height} touch screen`, () => {
+    test.use({ viewport, hasTouch: true, isMobile: true });
+
+    test("the new-moment row and a chosen moment's details are wholly in view", async ({
+      page,
+    }) => {
+      const world = await seedExampleWorld(page, { open: false });
+      await page.goto(`/?world=${world.id}`);
+      await page.getByRole("button", { name: "Figuren", exact: true }).click();
+      const strip = page.locator(".timeline-strip");
+      await expect(strip).toBeVisible();
+
+      const shown = (selector: string) =>
+        strip.evaluate((s, sel) => {
+          const el = s.querySelector(sel);
+          if (!el) return null;
+          const a = s.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          const visible = Math.max(0, Math.min(r.bottom, a.bottom) - Math.max(r.top, a.top));
+          return { share: visible / r.height, top: r.top, bottom: r.bottom, stripBottom: a.bottom };
+        }, selector);
+
+      const add = await shown(".timeline-add");
+      expect(add?.share, `new-moment row: ${JSON.stringify(add)}`).toBeGreaterThanOrEqual(0.99);
+
+      await strip.getByRole("button", { name: world.text("moment.t1.title") }).tap();
+      await expect(strip.locator(".timeline-details")).toBeVisible();
+      await expect
+        .poll(async () => (await shown(".timeline-details"))?.share ?? 0, {
+          message: "share of the details row inside the strip",
+        })
+        .toBeGreaterThanOrEqual(0.99);
+      await page.screenshot({
+        path: test.info().outputPath(`moment-${viewport.width}x${viewport.height}.png`),
+      });
+    });
+  });
+}

@@ -162,7 +162,15 @@
   line-height: 1.45;
 }
 
+/* At hand width the 40% no longer holds even the strip's overview: on a 640px-high phone
+   heading, track and new-moment row need 221px of a 192px row, and the add button sat under
+   the edge (F-328-7). At 70% the overview fits whole, and so do a chosen moment's details
+   once TimelineStrip scrolls them into view; the map keeps the rest. */
 @media (max-width: 640px) {
+  .figure-stage {
+    grid-template-rows: fit-content(70%) minmax(0, 1fr);
+  }
+
   .figure-empty-state {
     width: min(320px, calc(100% - var(--space-24)));
     padding: var(--space-20);
