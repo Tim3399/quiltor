@@ -644,27 +644,32 @@ ${markdownBody(current.body, current.marks)}
       {(pdfState === "error" || exportError || lastDeletedId) && (
         <ToastRegion label={t("manuscript")}>
           {!!lastDeletedId && (
-            <Toast onDismiss={() => setLastDeletedId("")} dismissLabel={t("closeMessage")}>
+            <Toast
+              onDismiss={() => setLastDeletedId("")}
+              dismissLabel={t("closeMessage")}
+              action={
+                <Button
+                  appearance="secondary"
+                  onClick={() => {
+                    try {
+                      const restored = restoreTrashedChapter(manuscript, lastDeletedId, {
+                        availableMomentIds: new Set(
+                          (figures.timeline ?? []).map((moment) => moment.id),
+                        ),
+                      });
+                      onChange(restored.manuscript);
+                      setCurrentId(lastDeletedId);
+                      setLastDeletedId("");
+                    } catch {
+                      setExportError(t("trashRestoreError"));
+                    }
+                  }}
+                >
+                  {t("undoDeleteChapter")}
+                </Button>
+              }
+            >
               {t("chapterMovedToTrash")}
-              <Button
-                appearance="secondary"
-                onClick={() => {
-                  try {
-                    const restored = restoreTrashedChapter(manuscript, lastDeletedId, {
-                      availableMomentIds: new Set(
-                        (figures.timeline ?? []).map((moment) => moment.id),
-                      ),
-                    });
-                    onChange(restored.manuscript);
-                    setCurrentId(lastDeletedId);
-                    setLastDeletedId("");
-                  } catch {
-                    setExportError(t("trashRestoreError"));
-                  }
-                }}
-              >
-                {t("undoDeleteChapter")}
-              </Button>
             </Toast>
           )}
           {pdfState === "error" && (
