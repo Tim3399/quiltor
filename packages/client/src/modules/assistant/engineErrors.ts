@@ -1,5 +1,9 @@
 import type { MessageKey, Translate } from "../../i18n";
-import { ApplicationGatewayError, applicationErrorMessage } from "../../platform";
+import {
+  ApplicationGatewayError,
+  applicationErrorMessage,
+  ASSISTANT_UNREACHABLE_CODE,
+} from "../../platform";
 import type { AssistantEngineError } from "./model";
 
 // The codes a job on the user's own engine fails with (CLIENT_FAILURE_CODES on the server).
@@ -52,6 +56,10 @@ function codedError(
 export function assistantErrorMessage(error: unknown, t: Translate): string {
   const engineError = codedError(error, "engineError");
   if (!engineError) {
+    // The request never reached the server (T-423): the browser's own wording is no use.
+    if (error instanceof ApplicationGatewayError && error.code === ASSISTANT_UNREACHABLE_CODE) {
+      return t("assistantErrorUnreachable");
+    }
     const jobError = codedError(error, "jobError");
     if (!jobError) return applicationErrorMessage(error);
     if (jobError.detail) console.warn("assistant job:", jobError.code, jobError.detail);

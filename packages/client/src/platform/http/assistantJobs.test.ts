@@ -152,6 +152,53 @@ describe("assistant job API", () => {
     }
   });
 
+  it.each([
+    ["Chromium", "Failed to fetch"],
+    ["Firefox", "NetworkError when attempting to fetch resource."],
+    ["Safari", "Load failed"],
+  ])("names a lost connection by its code, whatever %s says", async (_browser, wording) => {
+    const fetchMock = vi.fn().mockRejectedValue(new TypeError(wording));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toMatchObject({
+      name: "ApplicationGatewayError",
+      code: "assistant.unreachable",
+      category: "unavailable",
+    });
+    expect(failure.message).not.toContain(wording);
+    // The one retry with the same key still happens before the code is given up on.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call a TypeError from our own code a lost connection", async () => {
+    // The server answered, but the job in it is unusable: decoding throws a TypeError.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, created: true, job: null }, 202)),
+    );
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.code).toBeUndefined();
+  });
+
+  it("leaves a user's abort an abort, not a lost connection", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockImplementation(() => {
+      controller.abort();
+      return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      application.assistant.chat("Who is Tarek?", [], controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports the durable server job before resuming it through the polling endpoint", async () => {
     const fetchMock = vi
       .fn()
