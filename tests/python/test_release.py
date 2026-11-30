@@ -2260,7 +2260,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "a reason the watcher does not know",
                 "reason=no-base ;;",
                 "reason=no-rules ;;",
-                "exactly the reasons",
+                "missing its profile raise",
             ),
             (
                 "the output reads the step twice",

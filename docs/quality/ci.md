@@ -56,8 +56,8 @@ CI cost: 816 L-min (lin 78 / win 198 / mac 540), profile full, raised none
   them the job writes a `::warning::`. The values are set again after part F has measured both
   profiles.
 - **Outliers**, also warnings: a matrix leg at 1.5 times the median of its legs and at least five
-  minutes above it, or any job of 25 minutes or more. Across the last twelve green full runs no
-  leg went past 1.43 times its median (macOS 10 → 13, Windows 7 → 10, Linux 9 → 12 minutes),
+  minutes above it, or any job of 25 minutes or more. Across the last twelve
+  green full runs, pooled, no leg went past 1.43 times the median (macOS 10 → 13, Windows 7 → 10, Linux 9 → 12 minutes),
   and the longest job, Core on windows-2025, took 18. A leg past the line has stalled or waited,
   not tested more: the 15-minute macOS aborts of T-321 sit at 1.5 against a median of 10.
 - **Never red, no permission.** Release Build calls test.yml with `contents: read` only, and a
@@ -252,7 +252,7 @@ The gain is small and was measured before: the browser download is 7–27 s per 
 `--with-deps` still installs the system half on every run, hit or miss (15–65 s on Linux); the
 pip steps take 0.1–0.5 min. Two caches were built and taken out again for that reason. The plan
 of T-341 takes them anyway, at ≈ 0.3 min per browser job and 0.1 min per pip job, because they
-add up over fifteen browser jobs a full run. Part F measures it; if it does not hold, they go
+add up over twenty browser jobs a full run. Part F measures it; if it does not hold, they go
 again.
 
 Each restored cache is also a way into the job: whatever an entry holds runs or is imported
@@ -478,8 +478,9 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
 - **macOS** runs three slots (T-321, T-341 part C). With four (T-160), Core on macos-15 and the
   slots took all five macOS jobs the free plan runs at once, and in four runs of 16 November
   (43875336209, 43895655339, 43914114243, 43922822580) macOS jobs ended exactly 15 minutes in
-  without a step (BlobNotFound). Three slots leave one free; with three a slot took 9 to 10.7
-  minutes, with four 10 to 13. `workflow_contract.py` holds full mode to at most four macOS jobs.
+  without a step (BlobNotFound). Three slots leave one free; with four a slot now takes 10 to
+  13 minutes; how long three take with today's suite is not measured (T-160's 9 to 10.7 are older).
+  Whether it ends the aborts is not shown either: the next full runs decide. `workflow_contract.py` holds full mode to at most four macOS jobs.
   `max-parallel` is not used: the macOS and Windows slots share one matrix, and it would hold the
   ten Windows slots back as well.
 

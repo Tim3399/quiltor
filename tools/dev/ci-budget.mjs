@@ -20,7 +20,7 @@ import { billedMinutes, jobKey, MULTIPLIER, osOf, withoutCarriedOver } from "./c
 export const BUDGET = { integration: 200, full: 900 };
 /**
  * Outliers. Matrix legs are balanced by tests/playwright/durations.json: across the last twelve
- * green full runs no leg took more than 1.43 times the median of its matrix (macOS 10 → 13,
+ * green full runs, pooled, no leg took more than 1.43 times the median of its matrix (macOS 10 → 13,
  * Windows 7 → 10, Linux 9 → 12 minutes). A leg at 1.5 times the median and at least five minutes
  * above it has stalled or queued rather than tested more -- the 15-minute macOS aborts of T-321
  * sit at 1.5 against a median of 10. Any job of 25 minutes or more is one too: the longest

@@ -865,7 +865,7 @@ jobs:
   # contexts. macOS runs three slots (T-321, T-341 part C): with four, Core on macos-15 and the
   # slots took all five concurrent macOS jobs of the free plan, and in four runs of 16 November
   # macOS jobs ended exactly 15 minutes in without a step (BlobNotFound). Three leave one free;
-  # with three a slot took 9 to 10.7 minutes (T-160), with four 10 to 13.
+  # with four a slot took 10 to 13 minutes, three are not measured with today's suite.
   cross-platform-browser:
     name: Browser on ${{ matrix.label }}
     needs: plan
