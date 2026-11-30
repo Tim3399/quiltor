@@ -21,6 +21,9 @@ from unittest.mock import MagicMock, patch
 from quiltor.bootstrap.application import build_assistant_services
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
+    DELIVER_SECONDS,
+    RelayAnswerTimeout,
+    RelayDeliveryTimeout,
     RelayTicketExpired,
     RelayTicketNotFound,
     RelayTooManyFailures,
@@ -140,7 +143,7 @@ class RelayDeliveryTests(RelayTestCase):
     def test_a_ticket_nobody_picks_up_ends_the_call_as_unavailable(self):
         call = Call(self.engine)
         time.sleep(0.1)
-        self.clock.advance(21)
+        self.clock.advance(DELIVER_SECONDS + 1)
         call.join()
         self.assertIsInstance(call.error, InferenceUnavailableError)
         self.assertEqual(str(call.error), "client_unavailable")
@@ -267,6 +270,111 @@ class RelayDeliveryTests(RelayTestCase):
         self.assertLess(time.monotonic() - started, 1)
         self.assertIsInstance(call.error, InferenceUnavailableError)
         self.assertEqual(str(call.error), "cancelled")
+
+
+class RelayLatePickUpTests(RelayTestCase):
+    """A browser picks a ticket up late; the job goes on (T-414)."""
+
+    #: The gap seen in the failing run; the former deadline was 20 s.
+    LATE = 32.0
+
+    def _late_call(self) -> Call:
+        call = Call(self.engine)
+        while call.thread.is_alive() and not any(
+            ticket.state == "issued" for ticket in list(self.tickets._tickets.values())
+        ):
+            time.sleep(0.005)
+        self.clock.advance(self.LATE)
+        call.thread.join(0.3)
+        self.assertTrue(call.thread.is_alive(), call.error)
+        return call
+
+    def test_a_ticket_picked_up_late_is_answered_and_the_job_goes_on(self):
+        call = self._late_call()
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        # The answer deadline starts with the pick-up, not with the issue.
+        self.clock.advance(299)
+        self.answer(ticket.token, _output('{"message": "Tarek."}'))
+        call.join()
+        self.assertEqual(call.result["message"], "Tarek.")
+        second_call = self._late_call()
+        second = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.assertEqual(second.seq, 2)
+        self.answer(second.token, _output("{}"))
+        second_call.join()
+        self.assertIsNone(second_call.error)
+
+    def test_a_late_ticket_goes_to_one_of_two_tabs_and_is_answered_once(self):
+        call = self._late_call()
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.answer(ticket.token, _output('{"message": "first"}'))
+        with self.assertRaises(RelayTicketExpired):
+            self.answer(ticket.token, _output('{"message": "second"}'))
+        call.join()
+        self.assertEqual(call.result["message"], "first")
+
+    def test_a_late_answer_does_not_answer_the_ticket_issued_after_it(self):
+        call = Call(self.engine)
+        old = present(self.pick_up())
+        self.clock.advance(301)
+        call.join()
+        self.assertIsInstance(call.error, InferenceTimeoutError)
+        retry = self._late_call()
+        new = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        with self.assertRaises(RelayTicketNotFound):
+            self.answer(old.token, _output('{"message": "old"}'))
+        self.answer(new.token, _output('{"message": "new"}'))
+        retry.join()
+        self.assertEqual(retry.result["message"], "new")
+
+    def test_a_cancel_of_a_late_ticket_works_at_once_and_nobody_gets_it(self):
+        call = self._late_call()
+        self.tickets.cancel(JOB)
+        call.join(timeout=1)
+        self.assertEqual(str(call.error), "cancelled")
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+
+    def test_a_late_ticket_stays_out_of_other_sessions(self):
+        call = self._late_call()
+        for foreign in ({"session_id": "session-b"}, {"world_id": "b" * 32}, {"sub": "bob"}):
+            with self.subTest(foreign=foreign), self.assertRaises(RelayTicketNotFound):
+                self.tickets.next_for(**{**ALICE, **foreign}, job_id=JOB, wait=0)
+        # A stranger's own job does not bring this ticket along either.
+        stranger = {"sub": "bob", "session_id": "session-c", "world_id": WORLD_ID}
+        self.tickets.bind_job("job-b", **stranger)
+        self.assertIsNone(self.tickets.next_for(**stranger, job_id="job-b", wait=0))
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.answer(ticket.token, _output("{}"))
+        call.join()
+        self.assertIsNone(call.error)
+
+    def test_a_closed_tab_ends_the_job_at_the_limit(self):
+        call = self._late_call()
+        token = next(iter(self.tickets._tickets))
+        self.clock.advance(DELIVER_SECONDS - self.LATE)
+        call.join()
+        self.assertEqual(cast(ClientEngineFailure, call.error).code, "client_unavailable")
+        # The tab coming back after all gets nothing and answers nothing.
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        with self.assertRaises(RelayTicketExpired):
+            self.answer(token, _output("{}"))
+
+    def test_an_overdue_ticket_marked_by_another_call_still_names_its_deadline(self):
+        """The poll of a returning tab marks the ticket before its waiter looks at the clock;
+        that is no cancellation."""
+        for picked_up, error in ((False, RelayDeliveryTimeout), (True, RelayAnswerTimeout)):
+            with self.subTest(picked_up=picked_up):
+                job = f"job-{picked_up}"
+                self.tickets.bind_job(job, **ALICE)
+                ticket = self.tickets.issue(job, PAYLOAD, engine={}, answer_seconds=300.0)
+                if picked_up:
+                    present(self.tickets.next_for(**ALICE, job_id=job, wait=0))
+                self.clock.advance(DELIVER_SECONDS + 300)
+                self.assertIsNone(self.tickets.next_for(**ALICE, job_id=job, wait=0))
+                self.assertEqual(ticket.state, "expired")
+                with self.assertRaises(error):
+                    self.tickets.wait_answer(ticket)
 
 
 class RelayAfterTheJobTests(RelayTestCase):

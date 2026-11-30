@@ -33,8 +33,10 @@ from quiltor.modules.assistant.ports import (
     RelayTooManyFailures,
 )
 
-#: Seconds a browser has to pick up a ticket before the job counts as abandoned.
-DELIVER_SECONDS = 20.0
+#: Seconds a browser has to pick up a ticket before the job counts as abandoned (its tab is
+#: closed). A ticket stays open that long, because a browser may poll late (T-414: 32 s
+#: were seen). PLACEHOLDER: the value follows from the measurement in D-T-414-3, part M.
+DELIVER_SECONDS = 180.0
 #: Seconds a browser has to answer a ticket it picked up, by engine.
 ANSWER_SECONDS = {"webllm": 300.0, "cloud": 120.0}
 #: Seconds one client job may take across all its calls.
@@ -208,15 +210,13 @@ class RelayTicketStore:
                     return ticket.answer
                 if ticket.state == "cancelled" or self._closed:
                     raise RelayCancelled("The job was cancelled.")
+                # Another call may have marked an overdue ticket first (_expire_overdue); the
+                # clock still says which deadline passed (T-414).
                 now = self._clock()
-                if ticket.state == "issued" and now >= ticket.deliver_by:
+                if ticket.answer_by is None and now >= ticket.deliver_by:
                     ticket.state = "expired"
                     raise RelayDeliveryTimeout("No browser picked up the request.")
-                if (
-                    ticket.state == "delivered"
-                    and ticket.answer_by is not None
-                    and now >= ticket.answer_by
-                ):
+                if ticket.answer_by is not None and now >= ticket.answer_by:
                     ticket.state = "expired"
                     raise RelayAnswerTimeout(ticket.answer_seconds)
                 if ticket.state == "expired":
