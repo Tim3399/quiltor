@@ -56,21 +56,43 @@ describe("external navigation", () => {
     expect(windowOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("does not second-guess a refusal of the host", async () => {
+  it.each(["native_bridge.invalid_request", "native_bridge.capability_unavailable"])(
+    "does not second-guess the host's verdict %s but warns without the address",
+    async (code) => {
+      const invoke = vi.fn().mockResolvedValue({
+        version: 1,
+        id: requestFixture.id,
+        ok: false,
+        error: { code, retryable: false },
+      });
+      installBridge(invoke as never);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const fallback = { open: vi.fn() };
+
+      desktopExternalNavigation(fallback, () => requestFixture.id).open(
+        "https://quiltor.app/?state=secret-state",
+      );
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(1));
+
+      expect(fallback.open).not.toHaveBeenCalled();
+      expect(String(warn.mock.calls[0])).toContain(code);
+      expect(String(warn.mock.calls[0])).not.toContain("secret-state");
+    },
+  );
+
+  it("falls back to the browser when the launcher failed", async () => {
     const invoke = vi.fn().mockResolvedValue({
       version: 1,
       id: requestFixture.id,
       ok: false,
-      error: { code: "native_bridge.invalid_request", retryable: false },
+      error: { code: "native_bridge.internal_error", retryable: true },
     });
     installBridge(invoke as never);
     const fallback = { open: vi.fn() };
 
-    desktopExternalNavigation(fallback, () => requestFixture.id).open("javascript:alert(1)");
-    await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    await Promise.resolve();
+    desktopExternalNavigation(fallback, () => requestFixture.id).open("https://quiltor.app/login");
 
-    expect(fallback.open).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(fallback.open).toHaveBeenCalledWith("https://quiltor.app/login"));
   });
 
   it("falls back to the browser when the bridge fails or answers garbage", async () => {

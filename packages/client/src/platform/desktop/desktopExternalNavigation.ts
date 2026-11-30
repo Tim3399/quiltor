@@ -37,7 +37,15 @@ export function desktopExternalNavigation(
         .then(() => nativeBridge.invoke(browserOpenRequest(requestId, url)))
         .then((raw) => {
           // An unreadable answer means the bridge is broken, not that the host said no.
-          if (!parseBrowserOpenResponse(raw, requestId)) fallback.open(url);
+          const response = parseBrowserOpenResponse(raw, requestId);
+          if (!response) {
+            fallback.open(url);
+          } else if (!response.ok) {
+            // The launcher failed: the author must not be left with a dead click.
+            if (response.error.code === "native_bridge.internal_error") fallback.open(url);
+            // Any other refusal is the host's verdict; say so for developers, never the address.
+            else console.warn(`browser.open refused by the host: ${response.error.code}`);
+          }
         })
         .catch(() => fallback.open(url));
     },
