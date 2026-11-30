@@ -435,6 +435,75 @@ describe("webllm executor", () => {
     expect(runtime.load).toHaveBeenCalledTimes(3);
   });
 
+  // T-411 (F-408-2): an abort that is already past fires no event any more, so it has to be read
+  // from the signal. These run with the pause of the product, on a faked clock.
+  it.each([
+    ["the product's pause", undefined],
+    ["no pause", 0],
+  ])(
+    "neither waits nor loads again after an abort during a load that fails (%s)",
+    async (_, reloadPauseMs) => {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const controller = new AbortController();
+        const load = vi.fn<WebllmRuntime["load"]>(async () => {
+          controller.abort();
+          throw GPU_FAILURES[0][1]();
+        });
+        const runtime = { load, isCached: async () => true, remove: async () => {} };
+        const executor = createWebllmExecutor(createModelStore(runtime, {}), {
+          grammar: true,
+          reloadPauseMs,
+        });
+        const outcome = vi.fn();
+        executor.execute(PAYLOAD, controller.signal).then(outcome, outcome);
+        // Microtasks only: not a millisecond passes.
+        await vi.advanceTimersByTimeAsync(0);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
+        expect(vi.getTimerCount()).toBe(0);
+        expect(load).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("ends the pause on an abort and does not load again", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const controller = new AbortController();
+      const load = vi.fn<WebllmRuntime["load"]>().mockRejectedValue(GPU_FAILURES[0][1]());
+      const runtime = { load, isCached: async () => true, remove: async () => {} };
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+      const outcome = vi.fn();
+      executor.execute(PAYLOAD, controller.signal).then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(outcome).not.toHaveBeenCalled();
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(load).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not load a fresh engine after an abort while the broken one is dropped", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const controller = new AbortController();
+    const dying = engineDyingAfter(0);
+    dying.unload = vi.fn(async () => controller.abort());
+    const load = vi.fn<WebllmRuntime["load"]>(async () => dying);
+    const runtime = { load, isCached: async () => true, remove: async () => {} };
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+    await expect(executor.execute(PAYLOAD, controller.signal)).rejects.toThrow("aborted");
+    expect(dying.unload).toHaveBeenCalledTimes(1);
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("does not repeat a load that failed for another reason than the GPU", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const load = vi.fn<WebllmRuntime["load"]>().mockRejectedValue(new Error("Failed to fetch"));
