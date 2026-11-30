@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -68,15 +69,32 @@ PAYLOAD = {
 }
 
 
+#: Real seconds to wait for another thread. Only a hang takes that long; the clock that the
+#: deadlines follow stands still meanwhile.
+PATIENCE = 15.0
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 1000.0
+        self.reads = 0
 
     def __call__(self) -> float:
+        self.reads += 1
         return self.now
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+def _waiter_looked(clock: FakeClock, gone: Callable[[], bool] = lambda: False) -> None:
+    """Wait until whoever waits has read the clock and acted on it: two more reads, the
+    second of which shows that the first ended nothing. No fixed pause, which a loaded
+    machine can outlast."""
+    seen = clock.reads
+    until = time.monotonic() + PATIENCE
+    while clock.reads < seen + 2 and not gone() and time.monotonic() < until:
+        time.sleep(0.005)
 
 
 class Call:
@@ -287,7 +305,7 @@ class RelayLatePickUpTests(RelayTestCase):
         ):
             time.sleep(0.005)
         self.clock.advance(self.LATE)
-        call.thread.join(0.3)
+        _waiter_looked(self.clock, gone=lambda: not call.thread.is_alive())
         self.assertTrue(call.thread.is_alive(), call.error)
         return call
 
@@ -297,13 +315,13 @@ class RelayLatePickUpTests(RelayTestCase):
         # The answer deadline starts with the pick-up, not with the issue.
         self.clock.advance(299)
         self.answer(ticket.token, _output('{"message": "Tarek."}'))
-        call.join()
+        call.join(PATIENCE)
         self.assertEqual(call.result["message"], "Tarek.")
         second_call = self._late_call()
         second = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
         self.assertEqual(second.seq, 2)
         self.answer(second.token, _output("{}"))
-        second_call.join()
+        second_call.join(PATIENCE)
         self.assertIsNone(second_call.error)
 
     def test_a_late_ticket_goes_to_one_of_two_tabs_and_is_answered_once(self):
@@ -313,27 +331,27 @@ class RelayLatePickUpTests(RelayTestCase):
         self.answer(ticket.token, _output('{"message": "first"}'))
         with self.assertRaises(RelayTicketExpired):
             self.answer(ticket.token, _output('{"message": "second"}'))
-        call.join()
+        call.join(PATIENCE)
         self.assertEqual(call.result["message"], "first")
 
     def test_a_late_answer_does_not_answer_the_ticket_issued_after_it(self):
         call = Call(self.engine)
         old = present(self.pick_up())
         self.clock.advance(301)
-        call.join()
+        call.join(PATIENCE)
         self.assertIsInstance(call.error, InferenceTimeoutError)
         retry = self._late_call()
         new = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
         with self.assertRaises(RelayTicketNotFound):
             self.answer(old.token, _output('{"message": "old"}'))
         self.answer(new.token, _output('{"message": "new"}'))
-        retry.join()
+        retry.join(PATIENCE)
         self.assertEqual(retry.result["message"], "new")
 
     def test_a_cancel_of_a_late_ticket_works_at_once_and_nobody_gets_it(self):
         call = self._late_call()
         self.tickets.cancel(JOB)
-        call.join(timeout=1)
+        call.join(PATIENCE)
         self.assertEqual(str(call.error), "cancelled")
         self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
 
@@ -348,14 +366,14 @@ class RelayLatePickUpTests(RelayTestCase):
         self.assertIsNone(self.tickets.next_for(**stranger, job_id="job-b", wait=0))
         ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
         self.answer(ticket.token, _output("{}"))
-        call.join()
+        call.join(PATIENCE)
         self.assertIsNone(call.error)
 
     def test_a_closed_tab_ends_the_job_at_the_limit(self):
         call = self._late_call()
         token = next(iter(self.tickets._tickets))
         self.clock.advance(DELIVER_SECONDS - self.LATE)
-        call.join()
+        call.join(PATIENCE)
         self.assertEqual(cast(ClientEngineFailure, call.error).code, "client_unavailable")
         # The tab coming back after all gets nothing and answers nothing.
         self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
@@ -726,7 +744,8 @@ class ClosedTabTests(RelayRunnerCase):
         return runner
 
     def _wait_issued(self, job_id: str, seq: int = 1) -> None:
-        for _ in range(600):
+        until = time.monotonic() + PATIENCE
+        while time.monotonic() < until:
             if any(
                 ticket.job_id == job_id and ticket.seq == seq and ticket.state == "issued"
                 for ticket in list(self.tickets._tickets.values())
@@ -736,14 +755,15 @@ class ClosedTabTests(RelayRunnerCase):
         self.fail("No ticket was issued.")
 
     def _still_refused(self, runner: AssistantJobRunner, key: str) -> None:
-        time.sleep(0.2)  # several looks of the waiter at the clock
+        _waiter_looked(self.clock)
         with self.assertRaises(ClientJobRunning):
             self._submit(runner, key)
 
     def _failed_and_free(self, runner: AssistantJobRunner, job: dict[str, Any]) -> dict[str, Any]:
-        done = runner.wait(job["id"], "alice", WORLD_ID, timeout=3)
+        done = runner.wait(job["id"], "alice", WORLD_ID, timeout=PATIENCE)
         self.assertEqual(done["status"], "failed")
-        self._submit(runner, "next")
+        # The next job is not only accepted, it runs.
+        self._wait_issued(self._submit(runner, "next")["id"])
         return done
 
     def test_an_unclaimed_ticket_holds_the_account_for_the_pick_up_deadline(self):
@@ -799,11 +819,13 @@ class ClosedTabTests(RelayRunnerCase):
                     else:
                         self._wait_issued(job["id"])
                     runner.cancel(job["id"], "alice", WORLD_ID)
-                    done = runner.wait(job["id"], "alice", WORLD_ID, timeout=3)
+                    done = runner.wait(job["id"], "alice", WORLD_ID, timeout=PATIENCE)
                     self.assertEqual(done["status"], "cancelled")
                     after = self._submit(runner, f"after-{delivered}")
+                    # Until its ticket is out, a cancel may miss the job's runtime (T-418).
+                    self._wait_issued(after["id"])
                     runner.cancel(after["id"], "alice", WORLD_ID)
-                    runner.wait(after["id"], "alice", WORLD_ID, timeout=3)
+                    runner.wait(after["id"], "alice", WORLD_ID, timeout=PATIENCE)
                 finally:
                     runner.close()
 
