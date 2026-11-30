@@ -13,6 +13,7 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,12 +22,17 @@ from unittest.mock import MagicMock, patch
 from quiltor.bootstrap.application import build_assistant_services
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
+    ANSWER_SECONDS,
+    DELIVER_SECONDS,
+    RelayAnswerTimeout,
+    RelayDeliveryTimeout,
     RelayTicketExpired,
     RelayTicketNotFound,
     RelayTooManyFailures,
 )
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.modules.assistant.completion import _run_part
 from quiltor.modules.assistant.engines import ClientEngineFailure
 from quiltor.modules.assistant.jobs import AssistantJobRunner
 from quiltor.modules.assistant.ports import (
@@ -63,15 +69,32 @@ PAYLOAD = {
 }
 
 
+#: Real seconds to wait for another thread. Only a hang takes that long; the clock that the
+#: deadlines follow stands still meanwhile.
+PATIENCE = 15.0
+
+
 class FakeClock:
     def __init__(self) -> None:
         self.now = 1000.0
+        self.reads = 0
 
     def __call__(self) -> float:
+        self.reads += 1
         return self.now
 
     def advance(self, seconds: float) -> None:
         self.now += seconds
+
+
+def _waiter_looked(clock: FakeClock, gone: Callable[[], bool] = lambda: False) -> None:
+    """Wait until whoever waits has read the clock and acted on it: two more reads, the
+    second of which shows that the first ended nothing. No fixed pause, which a loaded
+    machine can outlast."""
+    seen = clock.reads
+    until = time.monotonic() + PATIENCE
+    while clock.reads < seen + 2 and not gone() and time.monotonic() < until:
+        time.sleep(0.005)
 
 
 class Call:
@@ -140,7 +163,7 @@ class RelayDeliveryTests(RelayTestCase):
     def test_a_ticket_nobody_picks_up_ends_the_call_as_unavailable(self):
         call = Call(self.engine)
         time.sleep(0.1)
-        self.clock.advance(21)
+        self.clock.advance(DELIVER_SECONDS + 1)
         call.join()
         self.assertIsInstance(call.error, InferenceUnavailableError)
         self.assertEqual(str(call.error), "client_unavailable")
@@ -267,6 +290,111 @@ class RelayDeliveryTests(RelayTestCase):
         self.assertLess(time.monotonic() - started, 1)
         self.assertIsInstance(call.error, InferenceUnavailableError)
         self.assertEqual(str(call.error), "cancelled")
+
+
+class RelayLatePickUpTests(RelayTestCase):
+    """A browser picks a ticket up late; the job goes on (T-414)."""
+
+    #: Just above the largest gap measured (32.1 s); the former deadline was 20 s.
+    LATE = 33.0
+
+    def _late_call(self) -> Call:
+        call = Call(self.engine)
+        while call.thread.is_alive() and not any(
+            ticket.state == "issued" for ticket in list(self.tickets._tickets.values())
+        ):
+            time.sleep(0.005)
+        self.clock.advance(self.LATE)
+        _waiter_looked(self.clock, gone=lambda: not call.thread.is_alive())
+        self.assertTrue(call.thread.is_alive(), call.error)
+        return call
+
+    def test_a_ticket_picked_up_late_is_answered_and_the_job_goes_on(self):
+        call = self._late_call()
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        # The answer deadline starts with the pick-up, not with the issue.
+        self.clock.advance(299)
+        self.answer(ticket.token, _output('{"message": "Tarek."}'))
+        call.join(PATIENCE)
+        self.assertEqual(call.result["message"], "Tarek.")
+        second_call = self._late_call()
+        second = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.assertEqual(second.seq, 2)
+        self.answer(second.token, _output("{}"))
+        second_call.join(PATIENCE)
+        self.assertIsNone(second_call.error)
+
+    def test_a_late_ticket_goes_to_one_of_two_tabs_and_is_answered_once(self):
+        call = self._late_call()
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.answer(ticket.token, _output('{"message": "first"}'))
+        with self.assertRaises(RelayTicketExpired):
+            self.answer(ticket.token, _output('{"message": "second"}'))
+        call.join(PATIENCE)
+        self.assertEqual(call.result["message"], "first")
+
+    def test_a_late_answer_does_not_answer_the_ticket_issued_after_it(self):
+        call = Call(self.engine)
+        old = present(self.pick_up())
+        self.clock.advance(301)
+        call.join(PATIENCE)
+        self.assertIsInstance(call.error, InferenceTimeoutError)
+        retry = self._late_call()
+        new = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        with self.assertRaises(RelayTicketNotFound):
+            self.answer(old.token, _output('{"message": "old"}'))
+        self.answer(new.token, _output('{"message": "new"}'))
+        retry.join(PATIENCE)
+        self.assertEqual(retry.result["message"], "new")
+
+    def test_a_cancel_of_a_late_ticket_works_at_once_and_nobody_gets_it(self):
+        call = self._late_call()
+        self.tickets.cancel(JOB)
+        call.join(PATIENCE)
+        self.assertEqual(str(call.error), "cancelled")
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+
+    def test_a_late_ticket_stays_out_of_other_sessions(self):
+        call = self._late_call()
+        for foreign in ({"session_id": "session-b"}, {"world_id": "b" * 32}, {"sub": "bob"}):
+            with self.subTest(foreign=foreign), self.assertRaises(RelayTicketNotFound):
+                self.tickets.next_for(**{**ALICE, **foreign}, job_id=JOB, wait=0)
+        # A stranger's own job does not bring this ticket along either.
+        stranger = {"sub": "bob", "session_id": "session-c", "world_id": WORLD_ID}
+        self.tickets.bind_job("job-b", **stranger)
+        self.assertIsNone(self.tickets.next_for(**stranger, job_id="job-b", wait=0))
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.answer(ticket.token, _output("{}"))
+        call.join(PATIENCE)
+        self.assertIsNone(call.error)
+
+    def test_a_closed_tab_ends_the_job_at_the_limit(self):
+        call = self._late_call()
+        token = next(iter(self.tickets._tickets))
+        self.clock.advance(DELIVER_SECONDS - self.LATE)
+        call.join(PATIENCE)
+        self.assertEqual(cast(ClientEngineFailure, call.error).code, "client_unavailable")
+        # The tab coming back after all gets nothing and answers nothing.
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        with self.assertRaises(RelayTicketExpired):
+            self.answer(token, _output("{}"))
+
+    def test_an_overdue_ticket_marked_by_another_call_still_names_its_deadline(self):
+        """The poll of a returning tab marks the ticket before its waiter looks at the clock;
+        that is no cancellation."""
+        for picked_up, error in ((False, RelayDeliveryTimeout), (True, RelayAnswerTimeout)):
+            with self.subTest(picked_up=picked_up):
+                job = f"job-{picked_up}"
+                self.tickets.bind_job(job, **ALICE)
+                ticket = self.tickets.issue(job, PAYLOAD, engine={}, answer_seconds=300.0)
+                if picked_up:
+                    present(self.tickets.next_for(**ALICE, job_id=job, wait=0))
+                self.clock.advance(DELIVER_SECONDS + 300)
+                self.assertIsNone(self.tickets.next_for(**ALICE, job_id=job, wait=0))
+                self.assertEqual(ticket.state, "expired")
+                with self.assertRaises(error):
+                    self.tickets.wait_answer(ticket)
 
 
 class RelayAfterTheJobTests(RelayTestCase):
@@ -451,7 +579,7 @@ class _RelayRuntime:
         self.engine.close()
 
 
-class RelayRunnerTests(unittest.TestCase):
+class RelayRunnerCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
@@ -502,6 +630,8 @@ class RelayRunnerTests(unittest.TestCase):
         )
         return present(ticket)
 
+
+class RelayRunnerTests(RelayRunnerCase):
     def test_a_cancel_frees_the_account_for_its_next_client_job_at_once(self):
         runner = self._runner()
         try:
@@ -582,6 +712,122 @@ class RelayRunnerTests(unittest.TestCase):
             self.assertEqual(done["status"], "completed")
         finally:
             runner.close()
+
+
+class _ExtractionRuntime(_RelayRuntime):
+    """The first part of an extraction, with the retry the pipeline gives it (D-248)."""
+
+    def complete(self, question, *args, **kwargs):
+        return _run_part(lambda: super(_ExtractionRuntime, self).complete(question), 1)
+
+
+class ClosedTabTests(RelayRunnerCase):
+    """How long a closed tab keeps its account from the next client job (T-414)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.clock = FakeClock()
+        self.tickets = RelayTicketStore(clock=self.clock)
+        self.runtime_type: type[_RelayRuntime] = _RelayRuntime
+
+    def _runner(self, store_factory=None, assistant=None) -> AssistantJobRunner:
+        runner = super()._runner(store_factory, assistant)
+
+        def factory(job: dict[str, Any], request: dict[str, Any]) -> _RelayRuntime:
+            engine = RelayInferenceEngine(
+                self.tickets, job["id"], {"kind": "webllm", "grammar": True}, clock=self.clock
+            )
+            self.runtimes[job["id"]] = runtime = self.runtime_type(engine)
+            return runtime
+
+        runner.client_runtime_factory = factory
+        return runner
+
+    def _wait_issued(self, job_id: str, seq: int = 1) -> None:
+        until = time.monotonic() + PATIENCE
+        while time.monotonic() < until:
+            if any(
+                ticket.job_id == job_id and ticket.seq == seq and ticket.state == "issued"
+                for ticket in list(self.tickets._tickets.values())
+            ):
+                return
+            time.sleep(0.005)
+        self.fail("No ticket was issued.")
+
+    def _still_refused(self, runner: AssistantJobRunner, key: str) -> None:
+        _waiter_looked(self.clock)
+        with self.assertRaises(ClientJobRunning):
+            self._submit(runner, key)
+
+    def _failed_and_free(self, runner: AssistantJobRunner, job: dict[str, Any]) -> dict[str, Any]:
+        done = runner.wait(job["id"], "alice", WORLD_ID, timeout=PATIENCE)
+        self.assertEqual(done["status"], "failed")
+        # The next job is not only accepted, it runs.
+        self._wait_issued(self._submit(runner, "next")["id"])
+        return done
+
+    def test_an_unclaimed_ticket_holds_the_account_for_the_pick_up_deadline(self):
+        runner = self._runner()
+        try:
+            job = self._submit(runner, "closed")
+            self._wait_issued(job["id"])
+            self.clock.advance(DELIVER_SECONDS - 1)
+            self._still_refused(runner, "early")
+            self.clock.advance(1)
+            done = self._failed_and_free(runner, job)
+            self.assertEqual(done["engineError"], {"code": "client_unavailable"})
+        finally:
+            runner.close()
+
+    def test_a_tab_closed_while_computing_holds_the_account_for_the_answer_deadline(self):
+        runner = self._runner()
+        try:
+            job = self._submit(runner, "closed")
+            self._wait_delivered(job["id"])
+            self.clock.advance(ANSWER_SECONDS["webllm"] - 1)
+            self._still_refused(runner, "early")
+            self.clock.advance(1)
+            self.assertEqual(self._failed_and_free(runner, job)["errorType"], "timeout")
+        finally:
+            runner.close()
+
+    def test_a_tab_closed_during_an_extraction_adds_the_pick_up_deadline(self):
+        # The part is tried once more, and its second ticket finds no browser.
+        self.runtime_type = _ExtractionRuntime
+        runner = self._runner()
+        try:
+            job = self._submit(runner, "closed")
+            self._wait_delivered(job["id"])
+            self.clock.advance(ANSWER_SECONDS["webllm"])
+            self._wait_issued(job["id"], seq=2)
+            self.clock.advance(DELIVER_SECONDS - 1)
+            self._still_refused(runner, "early")
+            self.clock.advance(1)
+            done = self._failed_and_free(runner, job)
+            self.assertEqual(done["engineError"], {"code": "client_unavailable"})
+        finally:
+            runner.close()
+
+    def test_the_author_frees_the_account_by_cancelling_the_closed_tabs_job(self):
+        for delivered in (False, True):
+            with self.subTest(delivered=delivered):
+                runner = self._runner()
+                try:
+                    job = self._submit(runner, f"closed-{delivered}")
+                    if delivered:
+                        self._wait_delivered(job["id"])
+                    else:
+                        self._wait_issued(job["id"])
+                    runner.cancel(job["id"], "alice", WORLD_ID)
+                    done = runner.wait(job["id"], "alice", WORLD_ID, timeout=PATIENCE)
+                    self.assertEqual(done["status"], "cancelled")
+                    after = self._submit(runner, f"after-{delivered}")
+                    # Until its ticket is out, a cancel may miss the job's runtime (T-418).
+                    self._wait_issued(after["id"])
+                    runner.cancel(after["id"], "alice", WORLD_ID)
+                    runner.wait(after["id"], "alice", WORLD_ID, timeout=PATIENCE)
+                finally:
+                    runner.close()
 
 
 class ClientCacheTests(unittest.TestCase):
