@@ -1,6 +1,7 @@
 import type { WorldsGateway } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeTrashedWorldInfoV1, decodeWorldInfoV1 } from "../contracts/v1/worlds";
+import { hasPendingUpload } from "./placeMaps";
 import { type HttpApplicationState, postJson, requestJson, selectWorld } from "./request";
 
 export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGateway {
@@ -45,6 +46,7 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
       return { ...wire, world: decodeWorldInfoV1(wire.world) };
     },
     discardPreview: (id: string) => {
+      if (hasPendingUpload(state, id)) return;
       // keepalive, so it still goes out while the page is being left. JSON, because the
       // server refuses every other content type on a write (F-214-11).
       void fetch("/api/worlds/discard-preview", {

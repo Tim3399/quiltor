@@ -1163,6 +1163,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
 
         request = api_routes.Request(path=path, query=query, session=session)
+        if registration.world and table is api_routes.SAVE:
+            # Announced before the world is looked up, so leaving a preview cannot remove it
+            # under a save whose body is still arriving (T-430).
+            world_id = (query.get("world") or [""])[0]
+            with self.application.active_writes.writing(world_id):
+                return self._run_route(registration, request, path, query)
+        return self._run_route(registration, request, path, query)
+
+    def _run_route(self, registration, request, path: str, query: dict[str, list[str]]) -> None:
+        session = request.session
         if registration.world:
             # Resolved before the route runs, so a refusal here leaves the body unread.
             # The discard comes after the answer: it is the close that resets, and the

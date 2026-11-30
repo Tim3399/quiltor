@@ -15,9 +15,15 @@ const shell = vi.hoisted(() => ({
   account: { sub: "ada", email: "ada@example.org" } as { sub?: string; email?: string } | null,
   logout: () => undefined,
 }));
+// What the app tells the world session when the page is left (T-430).
+const leaving = vi.hoisted(() => ({ hasUnsavedChanges: (): boolean => false }));
 
 vi.mock("../world/useWorldSession", () => ({
-  useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
+  useWorldSession: (
+    load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void,
+    hasUnsavedChanges: () => boolean,
+  ) => {
+    leaving.hasUnsavedChanges = hasUnsavedChanges;
     useEffect(() => {
       load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
     }, [load]);
@@ -161,6 +167,28 @@ describe("typing after the session ended", () => {
   });
 });
 
+describe("leaving the page", () => {
+  it("has unsaved changes from the edit until the server has confirmed it", async () => {
+    let answer!: (result: typeof saved) => void;
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderApp();
+    const chapter = await screen.findByRole("button", { name: "Anfang" });
+    expect(leaving.hasUnsavedChanges()).toBe(false);
+    fireEvent.click(chapter);
+    expect(leaving.hasUnsavedChanges()).toBe(true);
+    await waitFor(() => expect(quiltorClient.application.manuscript.save).toHaveBeenCalled(), {
+      timeout: 3000,
+    });
+    expect(leaving.hasUnsavedChanges()).toBe(true);
+    await act(async () => answer(saved));
+    await waitFor(() => expect(leaving.hasUnsavedChanges()).toBe(false));
+  });
+});
+
 describe("a manuscript larger than the device's storage", () => {
   it("keeps the hint and the text on the page when the draft does not fit", async () => {
     // localStorage holds about 5 MB per origin. A draft beyond that is refused with
@@ -208,6 +236,25 @@ describe("a draft kept from an earlier visit", () => {
     expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
     expect(saveExpected).toHaveBeenCalledWith(DRAFT, 4);
     expect(readDraft(ADA, "manuscript")).toBeNull();
+  });
+
+  it("counts as unsaved while it is being adopted, and no longer afterwards", async () => {
+    writeDraft(ADA, "manuscript", DRAFT, 4);
+    let answer!: (result: typeof saved) => void;
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    renderApp();
+    const adopt = await screen.findByRole("button", { name: "Entwurf übernehmen" });
+    expect(leaving.hasUnsavedChanges()).toBe(false);
+    fireEvent.click(adopt);
+    // Nothing is dirty here; only the save under way says so.
+    expect(leaving.hasUnsavedChanges()).toBe(true);
+    await act(async () => answer(saved));
+    expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
+    expect(leaving.hasUnsavedChanges()).toBe(false);
   });
 
   it("opens the conflict dialog when the server moved on, never overwriting it", async () => {

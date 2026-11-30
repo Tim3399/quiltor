@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -17,6 +17,7 @@ from quiltor import resources
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.bootstrap.application import (
     ApplicationServices,
     AssistantServices,
@@ -75,6 +76,8 @@ class WorldRouteServices:
     lock: threading.Lock
     syncable: bool = True
     example_worlds: Any = None
+    # A preview a save is on its way to is not discarded (T-430).
+    active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,6 +382,7 @@ class WebApplication:
     content_security_policy: tuple[str, str] | None = None
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
+    active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
 
     @property
     def installable(self) -> bool:
@@ -454,6 +458,7 @@ class WebApplication:
                 self.lock,
                 self.syncable,
                 self.application.example_worlds,
+                self.active_writes,
             )
         if path in {"/api/state", "/api/manuscript", "/api/storyboards", "/api/book.pdf"}:
             return DocumentRouteServices(

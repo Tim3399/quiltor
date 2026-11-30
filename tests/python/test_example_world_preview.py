@@ -14,6 +14,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -318,6 +319,64 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
         )
         self.assertEqual((status, answer["discarded"]), (200, False))
         self.assertEqual([w["id"] for w in self._list()], [world["id"]])
+
+    def test_leaving_does_not_overtake_a_save_that_is_still_arriving(self):
+        # T-430: the preview was removed under the save, which then failed and left an
+        # empty database behind. Whatever the save does, the world must be there for it.
+        for path in ("manuscript", "state", "storyboards"):
+            with self.subTest(path=path):
+                world = self._open_example()
+                _, envelope, headers = self.server.json("GET", f"/api/{path}?world={world['id']}")
+                if path == "manuscript":
+                    envelope["payload"]["chapters"][0]["body"] += " Ein neuer Satz."
+                body = json.dumps(envelope).encode("utf-8")
+                connection = http.client.HTTPConnection(
+                    "127.0.0.1", self.server.port, timeout=REQUEST_TIMEOUT
+                )
+                connection.putrequest("PUT", f"/api/{path}?world={world['id']}")
+                connection.putheader("Content-Type", "application/json")
+                connection.putheader("Content-Length", str(len(body)))
+                connection.putheader("If-Match", headers["ETag"])
+                connection.endheaders(body[:10])
+                writes = self.server.application.active_writes
+                for _ in range(500):
+                    with writes.paused(world["id"]) as idle:
+                        if not idle:
+                            break
+                    time.sleep(0.01)
+                _, answer, _ = self.server.json(
+                    "POST", "/api/worlds/discard-preview", {"id": world["id"]}
+                )
+                self.assertFalse(answer["discarded"])
+                connection.send(body[10:])
+                response = connection.getresponse()
+                self.assertEqual(response.status, 200, response.read())
+                connection.close()
+                self.assertIn(world["id"], [listed["id"] for listed in self._list()])
+        self.assertTrue(
+            any(
+                self._manuscript(listed["id"])[0]["payload"]["chapters"][0]["body"].endswith(
+                    " Ein neuer Satz."
+                )
+                for listed in self._list()
+            )
+        )
+
+    def test_a_failed_save_does_not_keep_the_preview_from_being_left(self):
+        world = self._open_example()
+        status, _, _ = self.server.json(
+            "PUT", f"/api/manuscript?world={world['id']}", {"nonsense": True}
+        )
+        self.assertEqual(status, 400)
+        # The answer goes out before the request ends, so the end may be a moment away.
+        for _ in range(500):
+            with self.server.application.active_writes.paused(world["id"]) as idle:
+                if idle:
+                    break
+            time.sleep(0.01)
+        _, answer, _ = self.server.json("POST", "/api/worlds/discard-preview", {"id": world["id"]})
+        self.assertTrue(answer["discarded"])
+        self.assertEqual(self._world_files(world["id"]), [])
 
     def test_the_beacon_is_json_and_is_answered(self):
         # navigator.sendBeacon with a JSON blob; a text/plain beacon would be refused (F-214-11).

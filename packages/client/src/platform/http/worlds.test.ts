@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPlaceMapsHttpGateway } from "./placeMaps";
 import { createHttpApplicationState } from "./request";
 import { createWorldsHttpGateway } from "./worlds";
 
@@ -306,6 +307,33 @@ describe("worlds HTTP port", () => {
       headers: { "Content-Type": "application/json" },
       body: `{"id":"${WORLD_ID}"}`,
     });
+  });
+
+  it("does not discard a preview while a map image is being uploaded to it", async () => {
+    let answer: (value: Response) => void = () => undefined;
+    const fetchMock = vi.fn((url: string) =>
+      url.startsWith("/api/place-maps")
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve(response({ ok: true, discarded: true })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createHttpApplicationState();
+    const worlds = createWorldsHttpGateway(state);
+    worlds.select(WORLD_ID);
+    const discards = () =>
+      fetchMock.mock.calls.filter(([url]) => url === "/api/worlds/discard-preview").length;
+
+    const upload = createPlaceMapsHttpGateway(state).store(new Blob(["x"]));
+    worlds.discardPreview(WORLD_ID);
+    expect(discards()).toBe(0);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    answer(response({ id: "a" }));
+    await upload;
+    worlds.discardPreview(WORLD_ID);
+    expect(discards()).toBe(1);
   });
 
   it("refuses an origin or a preview mark it does not know", async () => {
