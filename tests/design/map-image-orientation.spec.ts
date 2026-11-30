@@ -44,7 +44,16 @@ test.describe("map image orientation", () => {
             const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
             const context = canvas.getContext("2d")!;
             context.drawImage(bitmap, 0, 0);
-            const pixel = (x: number) => [...context.getImageData(x, bitmap.height / 2, 1, 1).data];
+            // The mean of a whole column: a single pixel can land on one of the grid lines.
+            const pixel = (x: number) => {
+              const data = context.getImageData(x, 0, 1, bitmap.height).data;
+              const mean = (channel: number) => {
+                let sum = 0;
+                for (let i = channel; i < data.length; i += 4) sum += data[i] ?? 0;
+                return sum / bitmap.height;
+              };
+              return [mean(0), mean(1), mean(2)];
+            };
             return {
               width: bitmap.width,
               height: bitmap.height,
