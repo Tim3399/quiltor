@@ -275,8 +275,8 @@ class RelayDeliveryTests(RelayTestCase):
 class RelayLatePickUpTests(RelayTestCase):
     """A browser picks a ticket up late; the job goes on (T-414)."""
 
-    #: The gap seen in the failing run; the former deadline was 20 s.
-    LATE = 32.0
+    #: Just above the largest gap measured (32.1 s); the former deadline was 20 s.
+    LATE = 33.0
 
     def _late_call(self) -> Call:
         call = Call(self.engine)
