@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
-import type { ApplicationGateway } from "../application";
+import { type ApplicationGateway, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 
@@ -156,19 +156,19 @@ describe("assistant job API", () => {
     ["Chromium", "Failed to fetch"],
     ["Firefox", "NetworkError when attempting to fetch resource."],
     ["Safari", "Load failed"],
-  ])("names a lost connection by its code, whatever %s says", async (_browser, wording) => {
-    const fetchMock = vi.fn().mockRejectedValue(new TypeError(wording));
+  ])("tells a lost connection apart, whatever %s says", async (_browser, wording) => {
+    const original = new TypeError(wording);
+    const fetchMock = vi.fn().mockRejectedValue(original);
     vi.stubGlobal("fetch", fetchMock);
 
     const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
 
-    expect(failure).toMatchObject({
-      name: "ApplicationGatewayError",
-      code: "assistant.unreachable",
-      category: "unavailable",
-    });
-    expect(failure.message).not.toContain(wording);
-    // The one retry with the same key still happens before the code is given up on.
+    expect(failure).toBeInstanceOf(NetworkFailure);
+    // For every other caller it is the TypeError it was: same class, text and origin.
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.message).toBe(wording);
+    expect(failure.cause).toBe(original);
+    // The retry with the same key happens as before.
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -182,10 +182,10 @@ describe("assistant job API", () => {
     const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
 
     expect(failure).toBeInstanceOf(TypeError);
-    expect(failure.code).toBeUndefined();
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
   });
 
-  it("leaves a user's abort an abort, not a lost connection", async () => {
+  it("leaves a user's abort an abort", async () => {
     const controller = new AbortController();
     const fetchMock = vi.fn().mockImplementation(() => {
       controller.abort();
@@ -193,9 +193,12 @@ describe("assistant job API", () => {
     });
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(
-      application.assistant.chat("Who is Tarek?", [], controller.signal),
-    ).rejects.toMatchObject({ name: "AbortError" });
+    const failure = await application.assistant
+      .chat("Who is Tarek?", [], controller.signal)
+      .catch((error) => error);
+
+    expect(failure).toMatchObject({ name: "AbortError" });
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

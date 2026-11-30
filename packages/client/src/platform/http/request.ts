@@ -1,5 +1,5 @@
 import type { ApplicationErrorCategory } from "../../shared";
-import { ApplicationGatewayError } from "../application";
+import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { currentMessages } from "./locale";
 
 export type HttpApplicationState = {
@@ -247,7 +247,29 @@ export function postJson<T>(
 
 /** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { cache: "no-store", ...init });
+  return decodedJson<T>(await fetch(url, { cache: "no-store", ...init }));
+}
+
+/** `fetch`, with a rejecting TypeError turned into a `NetworkFailure`. An abort passes as it is. */
+export async function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(input, init);
+  } catch (error) {
+    if (error instanceof TypeError) throw new NetworkFailure(error);
+    throw error;
+  }
+}
+
+/**
+ * `requestJson` for the assistant: a rejecting `fetch` comes out as a `NetworkFailure`, so the
+ * conversation can word a lost connection itself (T-423). The other ports keep the browser's
+ * own TypeError, which their tests hold to by identity.
+ */
+export async function requestJsonOrNetworkFailure<T>(url: string, init?: RequestInit): Promise<T> {
+  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+}
+
+async function decodedJson<T>(response: Response): Promise<T> {
   const data = await readJson(response);
   if (!response.ok) throw httpResponseError(response, data);
   return data as T;

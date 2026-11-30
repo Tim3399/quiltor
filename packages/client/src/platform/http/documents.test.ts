@@ -8,7 +8,7 @@ import type {
   ManuscriptDocxPreview,
   ManuscriptEpubPreview,
 } from "../application";
-import { BOOK_PDF_TIMEOUT_CODE } from "../application";
+import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 import { BOOK_PDF_TIMEOUT_MS } from "./documents";
@@ -520,6 +520,23 @@ describe("document HTTP v1 boundary", () => {
     );
     expect(body).toEqual(manuscriptFixture);
     expect(body.payload).not.toHaveProperty("worldId");
+  });
+
+  it("hands a save that lost the connection on as a NetworkFailure, still a TypeError", async () => {
+    const original = new TypeError("Load failed");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+      .mockRejectedValueOnce(original);
+    vi.stubGlobal("fetch", fetchMock);
+    const manuscript = await application.manuscript.load();
+
+    const failure = await application.manuscript.save(manuscript).catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NetworkFailure);
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.message).toBe("Load failed");
+    expect(failure.cause).toBe(original);
   });
 
   it.each(['"7"', 'W/"7"', '"7-gzip"', '"7-zstd"', '"7-br"', 'W/"7-zstd"'])(

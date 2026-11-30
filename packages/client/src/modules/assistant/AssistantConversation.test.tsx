@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { NetworkFailure } from "../../platform";
 import {
   api,
   askQuestion,
@@ -241,6 +242,34 @@ describe("assistant conversation content", () => {
     expect(api.chat).not.toHaveBeenCalled();
     finishFlush?.();
     await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ["Chromium", "Failed to fetch"],
+    ["Firefox", "NetworkError when attempting to fetch resource."],
+    ["Safari", "Load failed"],
+  ])("words a connection lost while saving before the send, whatever %s says", async (_b, text) => {
+    const onBeforeSend = vi.fn().mockRejectedValue(new NetworkFailure(new TypeError(text)));
+    setup("world-1", CHAPTERS, true, onBeforeSend);
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Wer ist Tarek?");
+
+    expect(
+      await screen.findByText(
+        "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(text)).not.toBeInTheDocument();
+    expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it("keeps the text of a TypeError that is not a lost connection", async () => {
+    const onBeforeSend = vi.fn().mockRejectedValue(new TypeError("x is not a function"));
+    setup("world-1", CHAPTERS, true, onBeforeSend);
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Wer ist Tarek?");
+
+    expect(await screen.findByText("x is not a function")).toBeInTheDocument();
   });
 
   it("persists transcripts per world", async () => {

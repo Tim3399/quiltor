@@ -60,8 +60,8 @@ export type {
 export {
   ApplicationGatewayError,
   applicationErrorMessage,
-  ASSISTANT_UNREACHABLE_CODE,
   BOOK_PDF_TIMEOUT_CODE,
+  NetworkFailure,
 } from "./errors";
 export type {
   ChapterComparisonResult,

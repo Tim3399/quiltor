@@ -6,7 +6,6 @@ import type {
 } from "../../modules/assistant";
 import {
   ApplicationGatewayError,
-  ASSISTANT_UNREACHABLE_CODE,
   type AssistantBatchRequest,
   type AssistantGateway,
 } from "../application";
@@ -15,7 +14,7 @@ import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
   type HttpApplicationState,
-  requestJson,
+  requestJsonOrNetworkFailure,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -36,18 +35,6 @@ type AssistantJobCreateResult = {
 type AssistantJobCreateWireV1 = Omit<AssistantJobCreateResult, "job"> & {
   job: AssistantJobWireV1;
 };
-
-/**
- * What `fetch` itself rejected with. The spec has it reject with a TypeError, and only for a
- * failed network round trip, but the wording differs per browser ("Failed to fetch", "NetworkError
- * when attempting to fetch resource.", "Load failed"). It is told apart from a TypeError thrown
- * by our own code (serializing, decoding) by where it is caught, not by what it says (T-423).
- */
-class FetchFailure extends Error {
-  constructor(readonly original: unknown) {
-    super("fetch failed");
-  }
-}
 
 function abortError(): DOMException {
   return new DOMException("The operation was aborted.", "AbortError");
@@ -83,34 +70,27 @@ async function createJob(
   engine: AssistantEngineWire | undefined,
 ): Promise<AssistantJobCreateResult> {
   const request = async () => {
-    const body = JSON.stringify(
-      withWorldBody(state, {
-        question,
-        history,
-        chapterIds,
-        runBatches: batch?.runBatches,
-        progressId: batch?.progressId,
-        mode: batch?.mode,
-        language: currentUiLocale(),
-        // Absent for the server's own model, so older servers see the request they know.
-        ...(engine ? { engine } : {}),
-      }),
-    );
-    let wire: AssistantJobCreateWireV1;
-    try {
-      wire = await requestJson<AssistantJobCreateWireV1>(JOBS_PATH, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Idempotency-Key": idempotencyKey,
-        },
-        body,
-        signal,
-      });
-    } catch (error) {
-      if (error instanceof TypeError) throw new FetchFailure(error);
-      throw error;
-    }
+    const wire = await requestJsonOrNetworkFailure<AssistantJobCreateWireV1>(JOBS_PATH, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotencyKey,
+      },
+      body: JSON.stringify(
+        withWorldBody(state, {
+          question,
+          history,
+          chapterIds,
+          runBatches: batch?.runBatches,
+          progressId: batch?.progressId,
+          mode: batch?.mode,
+          language: currentUiLocale(),
+          // Absent for the server's own model, so older servers see the request they know.
+          ...(engine ? { engine } : {}),
+        }),
+      ),
+      signal,
+    });
     return {
       ...wire,
       job: decodeAssistantJobV1(wire.job, applicationCodeForHttpStatus(wire.job.httpStatus)),
@@ -122,22 +102,7 @@ async function createJob(
   } catch (error) {
     // The server may have committed before the connection dropped. The same key safely resumes.
     if (signal?.aborted || error instanceof ApplicationGatewayError) throw error;
-    try {
-      return await request();
-    } catch (retryError) {
-      if (retryError instanceof FetchFailure) {
-        if (signal?.aborted) throw retryError.original;
-        throw new ApplicationGatewayError(
-          "Assistant server unreachable.",
-          ASSISTANT_UNREACHABLE_CODE,
-          {
-            category: "unavailable",
-            retryable: true,
-          },
-        );
-      }
-      throw retryError;
-    }
+    return request();
   }
 }
 
@@ -146,7 +111,7 @@ async function getJob(
   id: string,
   signal?: AbortSignal,
 ): Promise<AssistantJobState> {
-  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(
+  const response = await requestJsonOrNetworkFailure<{ ok: boolean; job: AssistantJobWireV1 }>(
     withWorldQuery(state, `${JOB_PATH}?id=${encodeURIComponent(id)}`),
     { signal },
   );
@@ -154,11 +119,14 @@ async function getJob(
 }
 
 async function cancelJob(state: HttpApplicationState, id: string): Promise<AssistantJobState> {
-  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(CANCEL_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(withWorldBody(state, { id })),
-  });
+  const response = await requestJsonOrNetworkFailure<{ ok: boolean; job: AssistantJobWireV1 }>(
+    CANCEL_PATH,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withWorldBody(state, { id })),
+    },
+  );
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
 
