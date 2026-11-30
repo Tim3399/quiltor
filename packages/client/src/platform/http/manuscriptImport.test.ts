@@ -210,6 +210,7 @@ describe("manuscript import HTTP gateway", () => {
     ["invalid_file", "ungültig"],
     ["limit_exceeded", "Größe"],
     ["unsupported_content", "nicht sicher"],
+    ["tracked_move", "nimm die Änderungen an oder lehne sie ab"],
     ["invalid_selection", "Kapitelaufteilung"],
     ["preview_mismatch", "Vorschau"],
     ["warnings_unacknowledged", "Bestätige"],

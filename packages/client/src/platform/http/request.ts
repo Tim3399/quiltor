@@ -143,6 +143,7 @@ function localizedStructuredErrorMessage(
     return messages.errorManuscriptImportLimitExceeded;
   if (code === "manuscript_import.unsupported_content")
     return messages.errorManuscriptImportUnsupportedContent;
+  if (code === "manuscript_import.tracked_move") return messages.errorManuscriptImportTrackedMove;
   if (code === "manuscript_import.invalid_selection")
     return messages.errorManuscriptImportInvalidSelection;
   if (code === "manuscript_import.preview_mismatch")
