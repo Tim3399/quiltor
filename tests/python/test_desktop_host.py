@@ -3,6 +3,7 @@
 import ast
 import base64
 import json
+import threading
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -349,6 +350,15 @@ class BrowserOpenTests(unittest.TestCase):
         self.assertEqual(
             response["error"], {"code": "native_bridge.internal_error", "retryable": True}
         )
+
+    def test_a_launcher_that_outlives_the_wait_counts_as_opened(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.opened.side_effect = lambda url: release.wait(5) and True
+        with unittest.mock.patch("quiltor.hosts.desktop.bridge.api._OPEN_TIMEOUT_SECONDS", 0.05):
+            response = self._open("https://quiltor.app/")
+
+        self.assertEqual(response["result"], {"status": "opened"})
 
     def test_a_launcher_that_raises_is_an_error(self):
         self.opened.side_effect = OSError("no browser")

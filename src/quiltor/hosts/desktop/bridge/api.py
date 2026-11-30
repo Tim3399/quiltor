@@ -69,7 +69,10 @@ def _open_in_system_browser(url: str) -> bool:
     worker = threading.Thread(target=run, name="quiltor-browser-open", daemon=True)
     worker.start()
     worker.join(_OPEN_TIMEOUT_SECONDS)
-    return bool(outcome) and outcome[0]
+    # No verdict after the wait: the launcher is still starting the browser, which may yet
+    # open. The contract has no "pending" answer, and any error would make the client open
+    # the address a second time, so a start that outlives the wait counts as opened.
+    return outcome[0] if outcome else True
 
 
 def _internal[Method: Callable[..., Any]](method: Method) -> Method:
