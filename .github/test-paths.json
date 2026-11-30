@@ -84,6 +84,12 @@
       "reason": "The client unit tests import the wire fixtures and schemas under contracts/; a fixture the TypeScript decoder rejects must fail the pull request, not main. workflow_contract.py derives every file a client test references and requires client for it."
     },
     {
+      "name": "real-files-read-by-client",
+      "patterns": ["tests/fixtures/real-files/**"],
+      "groups": ["checks", "client", "browser"],
+      "reason": "imageOrientation.test.ts and the design spec map-image-orientation.spec.ts turn the photos in this folder (T-414); the folder was read by the backend suite only before."
+    },
+    {
       "name": "client",
       "patterns": [
         "packages/client/**",
