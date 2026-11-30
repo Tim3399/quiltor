@@ -49,6 +49,19 @@ export class ApplicationGatewayError extends Error {
 /** The code of a book PDF the client stopped waiting for (T-370). */
 export const BOOK_PDF_TIMEOUT_CODE = "pdf.client_timeout";
 
+/**
+ * A call that never got an answer because the connection failed. The browser reports that as a
+ * TypeError, and only that, but its wording differs per browser; a TypeError of our own code is
+ * not one, so the HTTP adapter wraps only the network call itself (platform/http/request.ts).
+ * It stays a TypeError with the same message and the original as `cause`, for every caller
+ * that already handles one (T-423).
+ */
+export class NetworkFailure extends TypeError {
+  constructor(cause: TypeError) {
+    super(cause.message, { cause });
+  }
+}
+
 export function applicationErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

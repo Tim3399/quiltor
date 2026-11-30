@@ -54,6 +54,7 @@ export const assistant = {
     "The answer grew too long and was cut off. Ask a narrower question or choose fewer chapters.",
   assistantJobErrorValidation:
     "The language model did not give a usable answer. Try again or phrase the question differently.",
+  assistantErrorUnreachable: "The server cannot be reached. Check your connection and try again.",
   assistantJobErrorUnknown:
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",

@@ -6,6 +6,7 @@ import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/
 import { currentMessages } from "./locale";
 import {
   currentWorldSelection,
+  fetchOrFail,
   type HttpApplicationState,
   type HttpWorldSelection,
   httpResponseError,
@@ -63,7 +64,7 @@ export function createDocumentTransport<TModel extends object>(
     selection: HttpWorldSelection;
   }> => {
     const selection = currentWorldSelection(state);
-    const response = await fetch(withSelectedWorldQuery(selection, url), {
+    const response = await fetchOrFail(withSelectedWorldQuery(selection, url), {
       cache: "no-store",
       headers: { Accept: DOCUMENT_MEDIA_TYPE_V1 },
     });
@@ -94,7 +95,7 @@ export function createDocumentTransport<TModel extends object>(
 
   const saveExpected = async (data: TModel, expectedRevision: number) => {
     const selection = currentWorldSelection(state);
-    const response = await fetch(withSelectedWorldQuery(selection, url), {
+    const response = await fetchOrFail(withSelectedWorldQuery(selection, url), {
       method: "PUT",
       headers: {
         Accept: DOCUMENT_MEDIA_TYPE_V1,
