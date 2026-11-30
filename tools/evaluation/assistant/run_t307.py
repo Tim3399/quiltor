@@ -153,8 +153,24 @@ def summarize(result: dict[str, Any], stored: dict[str, Any], seconds: float) ->
             old = profile_text((stored.get(ident) or {}).get("profile"))
             if new:
                 shorter.append({"elementId": ident, "shorter": len(new) < len(old)})
+    extraction = result.get("extraction") or {}
     return {
         "seconds": round(seconds, 1),
+        # A world extraction that read only a part is no success (T-416). What is missing goes
+        # into the report without the author's text.
+        **(
+            {
+                "incomplete": True,
+                # The field every failed run carries, so no reader counts it as a success.
+                "error": "The extraction is incomplete.",
+                "missing": [
+                    {key: value for key, value in item.items() if key != "startsWith"}
+                    for item in extraction.get("missing") or []
+                ],
+            }
+            if extraction.get("complete") is False
+            else {}
+        ),
         "fallback": FALLBACK in message,
         "messageHead": message[:200],
         "budget": budget,

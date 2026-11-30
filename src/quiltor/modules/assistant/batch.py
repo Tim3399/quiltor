@@ -9,6 +9,7 @@ from collections.abc import Callable
 from typing import Any
 
 from quiltor.domain.story_world.knowledge import scoped_chapters
+from quiltor.modules.assistant.extraction_run import ExtractionRun, missing_trace, partial_reply
 from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
 
@@ -278,6 +279,8 @@ def run_batches(
     Runtime-owned collaborators are supplied as ports/callables, keeping the product
     batching policy independent from process lifecycle and inference infrastructure.
     """
+    # One state for the whole extraction (T-416); chat groups fail as a whole, as before.
+    run = ExtractionRun() if mode == "world_extraction" else None
     chapters = scoped_chapters(manuscript, chapter_ids)
     groups = _group_chapters_by_budget(
         chapters,
@@ -310,6 +313,9 @@ def run_batches(
             if index > 1 and should_stop is not None and should_stop():
                 # A cancelled job starts no further group (T-330); the runner knows the error.
                 raise InferenceUnavailableError("cancelled")
+            if run is not None and run.stopped:
+                run.skip(manuscript, group)
+                continue
             label_params = {
                 "index": index,
                 "total": len(groups),
@@ -332,6 +338,8 @@ def run_batches(
             }
             if should_stop is not None:
                 extra["should_stop"] = should_stop
+            if run is not None:
+                extra["run"] = run
             result = complete(
                 question,
                 manuscript,
@@ -345,6 +353,18 @@ def run_batches(
                 mode=mode,
                 **extra,
             )
+            if run is not None and not result:
+                # Not one part of this group was answered: it leaves nothing but what is missing.
+                if progress_id:
+                    progress.update(
+                        owner_sub,
+                        world_id,
+                        progress_id,
+                        index,
+                        "chapterGroupLabel",
+                        label_params,
+                    )
+                continue
             result = without_open_candidates(result, open_choice_ids(earlier))
             if result.get("clarification"):
                 known_ids = {str(item.get("id")) for item in clarification_candidates}
@@ -438,6 +458,11 @@ def run_batches(
     finally:
         if progress_id:
             progress.finish(owner_sub, world_id, progress_id)
+    if run is not None and not run.succeeded and run.first_error is not None:
+        raise run.first_error
+    missing = run.missing(manuscript, chapter_ids, language) if run is not None else []
+    if missing:
+        trace.append(missing_trace(missing))
     group_order = ("elements", "updates", "relationships", "timeline", "presence")
     group_for_kind = {
         "create_element": "elements",
@@ -466,6 +491,8 @@ def run_batches(
             "message": "In der gewählten Kapitelauswahl wurde kein neuer prüfbarer Weltzustand gefunden.",
             "messageKey": "extractionEmpty",
         }
+    if missing:
+        summary = partial_reply(len(accumulated), language)
     return {
         **summary,
         "citations": citations,
@@ -483,6 +510,7 @@ def run_batches(
             "chapterIds": [str(chapter.get("id")) for chapter in chapters],
             "chapterCount": len(chapters),
             "groupCount": len(groups),
+            **({"complete": False, "missing": missing} if missing else {}),
         }
         if mode == "world_extraction"
         else None,

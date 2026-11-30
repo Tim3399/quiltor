@@ -393,7 +393,7 @@ class ResumeDeadlineTests(ResumeTestCase):
     def test_the_time_of_the_part_also_binds_its_second_try(self):
         engine = self._engine(job_seconds=100.0, answer_seconds={"webllm": 30.0, "cloud": 30.0})
         inner = engine.invoke
-        engine.invoke = lambda payload: _run_part(lambda: inner(payload), 1)  # type: ignore[method-assign]
+        engine.invoke = lambda payload: _run_part(lambda: inner(payload))  # type: ignore[method-assign]
         call = Call(engine)
         present(self.pick_up())
         self.clock.advance(30)
