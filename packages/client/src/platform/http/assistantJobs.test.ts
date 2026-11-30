@@ -164,9 +164,11 @@ describe("assistant job API", () => {
     const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
 
     expect(failure).toBeInstanceOf(NetworkFailure);
-    // For every other caller it is the TypeError it was: same class, text and origin.
+    // Still a TypeError for every other caller; the browser's text is only in the cause.
     expect(failure).toBeInstanceOf(TypeError);
-    expect(failure.message).toBe(wording);
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
     expect(failure.cause).toBe(original);
     // The retry with the same key happens as before.
     expect(fetchMock).toHaveBeenCalledTimes(2);

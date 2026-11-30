@@ -14,7 +14,7 @@ import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
   type HttpApplicationState,
-  requestJsonOrNetworkFailure,
+  requestJson,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -70,7 +70,7 @@ async function createJob(
   engine: AssistantEngineWire | undefined,
 ): Promise<AssistantJobCreateResult> {
   const request = async () => {
-    const wire = await requestJsonOrNetworkFailure<AssistantJobCreateWireV1>(JOBS_PATH, {
+    const wire = await requestJson<AssistantJobCreateWireV1>(JOBS_PATH, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -111,7 +111,7 @@ async function getJob(
   id: string,
   signal?: AbortSignal,
 ): Promise<AssistantJobState> {
-  const response = await requestJsonOrNetworkFailure<{ ok: boolean; job: AssistantJobWireV1 }>(
+  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(
     withWorldQuery(state, `${JOB_PATH}?id=${encodeURIComponent(id)}`),
     { signal },
   );
@@ -119,14 +119,11 @@ async function getJob(
 }
 
 async function cancelJob(state: HttpApplicationState, id: string): Promise<AssistantJobState> {
-  const response = await requestJsonOrNetworkFailure<{ ok: boolean; job: AssistantJobWireV1 }>(
-    CANCEL_PATH,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(withWorldBody(state, { id })),
-    },
-  );
+  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(CANCEL_PATH, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(withWorldBody(state, { id })),
+  });
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
 

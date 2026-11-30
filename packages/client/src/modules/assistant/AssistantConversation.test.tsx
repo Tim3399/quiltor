@@ -249,7 +249,7 @@ describe("assistant conversation content", () => {
     ["Firefox", "NetworkError when attempting to fetch resource."],
     ["Safari", "Load failed"],
   ])("words a connection lost while saving before the send, whatever %s says", async (_b, text) => {
-    const onBeforeSend = vi.fn().mockRejectedValue(new NetworkFailure(new TypeError(text)));
+    const onBeforeSend = vi.fn().mockRejectedValue(new NetworkFailure(text, new TypeError(text)));
     setup("world-1", CHAPTERS, true, onBeforeSend);
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Wer ist Tarek?");

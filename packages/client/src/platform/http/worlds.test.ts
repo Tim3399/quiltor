@@ -127,13 +127,17 @@ describe("worlds HTTP port", () => {
 
   it.each(posts)("propagates $name transport and structured HTTP errors", async (post) => {
     const gateway = createWorldsHttpGateway(createHttpApplicationState());
-    for (const error of [
-      new DOMException("Cancelled", "AbortError"),
-      new TypeError("Network failed"),
-    ]) {
-      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(error));
-      await expect(post.call(gateway)).rejects.toBe(error);
-    }
+    const abort = new DOMException("Cancelled", "AbortError");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+    await expect(post.call(gateway)).rejects.toBe(abort);
+    const lost = new TypeError("Network failed");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(lost));
+    await expect(post.call(gateway)).rejects.toMatchObject({
+      name: "NetworkFailure",
+      message:
+        "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+      cause: lost,
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(

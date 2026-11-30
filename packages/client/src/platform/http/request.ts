@@ -248,26 +248,32 @@ export function postJson<T>(
 
 /** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  return decodedJson<T>(await fetch(url, { cache: "no-store", ...init }));
+  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
 }
 
-/** `fetch`, with a rejecting TypeError turned into a `NetworkFailure`. An abort passes as it is. */
-export async function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
+/** A TypeError of the network call itself becomes a `NetworkFailure`; an abort passes as it is. */
+async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
   try {
-    return await fetch(input, init);
+    return await call();
   } catch (error) {
-    if (error instanceof TypeError) throw new NetworkFailure(error);
+    if (error instanceof TypeError) {
+      throw new NetworkFailure(currentMessages().errorUnreachable, error);
+    }
     throw error;
   }
 }
 
 /**
- * `requestJson` for the assistant: a rejecting `fetch` comes out as a `NetworkFailure`, so the
- * conversation can word a lost connection itself (T-423). The other ports keep the browser's
- * own TypeError, which their tests hold to by identity.
+ * `fetch` for every call whose failure the author may read: a lost connection comes out as a
+ * `NetworkFailure` (T-425). `networkCalls.test.ts` names the few calls that may go without it.
  */
-export async function requestJsonOrNetworkFailure<T>(url: string, init?: RequestInit): Promise<T> {
-  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
+  return orNetworkFailure(() => fetch(input, init));
+}
+
+/** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
+export function readBlob(response: Response): Promise<Blob> {
+  return orNetworkFailure(() => response.blob());
 }
 
 async function decodedJson<T>(response: Response): Promise<T> {

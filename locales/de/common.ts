@@ -18,6 +18,8 @@ export const common = {
     "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.",
   errorInvalidRequest: "Die Anfrage ist ungültig.",
   errorInvalidResponse: "Quiltor hat eine ungültige Antwort erhalten.",
+  errorUnreachable:
+    "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
   errorUnavailable: "Quiltor ist vorübergehend nicht erreichbar. Versuche es gleich erneut.",
   errorStorageReadOnly:
     "Speicher ist schreibgeschützt. Rette den Entwurf, prüfe die Schreibrechte und versuche es erneut.",

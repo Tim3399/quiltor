@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { NetworkFailure } from "../application";
 import {
   createWritingAssistanceHttpGateway,
   GRAMMAR_TAB_HEADER,
@@ -360,7 +361,7 @@ describe("writing-assistance HTTP port", () => {
     }
   });
 
-  it("preserves native fetch rejection identity for every POST operation", async () => {
+  it("words a lost connection for every POST operation and leaves an abort alone", async () => {
     const operations = [
       () => createWritingAssistanceHttpGateway().installData(),
       () => createWritingAssistanceHttpGateway().lookup("de-DE", "dictionary", "Wort"),
@@ -368,14 +369,19 @@ describe("writing-assistance HTTP port", () => {
       () => createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", []),
     ];
 
-    for (const error of [
-      new TypeError("fetch failed"),
-      new DOMException("cancelled", "AbortError"),
-    ]) {
-      for (const invoke of operations) {
-        vi.stubGlobal("fetch", vi.fn().mockRejectedValue(error));
-        await expect(invoke()).rejects.toBe(error);
-      }
+    const lost = new TypeError("fetch failed");
+    const abort = new DOMException("cancelled", "AbortError");
+    for (const invoke of operations) {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(lost));
+      const failure = await invoke().catch((error) => error);
+      expect(failure).toBeInstanceOf(NetworkFailure);
+      expect(failure).toMatchObject({
+        message:
+          "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+        cause: lost,
+      });
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+      await expect(invoke()).rejects.toBe(abort);
     }
   });
 

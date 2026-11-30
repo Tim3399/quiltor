@@ -7,7 +7,7 @@ import { ApplicationGatewayError } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
-import { httpResponseError, readJson } from "./request";
+import { fetchOrFail, httpResponseError, readBlob, readJson } from "./request";
 
 const ARCHIVE_MEDIA_TYPE = "application/zip";
 
@@ -58,7 +58,7 @@ function decodePreview(value: unknown): ProjectTransferPreview {
 }
 
 async function upload(url: string, archive: Blob) {
-  const response = await fetch(url, {
+  const response = await fetchOrFail(url, {
     method: "POST",
     headers: { "Content-Type": "application/octet-stream" },
     body: archive,
@@ -71,12 +71,12 @@ async function upload(url: string, archive: Blob) {
 export function createProjectTransferHttpGateway(): ProjectTransferGateway {
   return {
     exportProject: async (worldId) => {
-      const response = await fetch(
+      const response = await fetchOrFail(
         `/api/project-transfer/export?world=${encodeURIComponent(worldId)}`,
         { cache: "no-store", headers: { Accept: ARCHIVE_MEDIA_TYPE } },
       );
       if (!response.ok) throw httpResponseError(response, await readJson(response));
-      return response.blob();
+      return readBlob(response);
     },
     preview: async (archive) => {
       const data = await upload("/api/project-transfer/preview", archive);
