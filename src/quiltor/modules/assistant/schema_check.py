@@ -138,11 +138,37 @@ def drop_unknown_fields(value: Any, schema: dict[str, Any], depth: int = 0) -> A
 _PROPOSAL_PATH = re.compile(r"^\$\.proposals\[(\d+)\]")
 
 
-def drop_invalid_proposals(value: Any, violations: list[Violation]) -> tuple[Any, list[Violation]]:
-    """Drop only the proposals that broke the schema, when nothing else did (T-414).
+def _references(proposal: Any) -> set[str]:
+    """Every id the proposal points at; its own tempId is not one."""
 
-    Returns the reply without those proposals and the violations that were dropped with them.
-    A violation outside ``$.proposals[i]`` keeps the reply unchanged, and the caller fails it.
+    if not isinstance(proposal, dict):
+        return set()
+    relationship = proposal.get("relationship")
+    ends = relationship if isinstance(relationship, dict) else {}
+    values = [
+        *(proposal.get(key) for key in ("elementId", "placeId", "momentId", "relationshipId")),
+        ends.get("from"),
+        ends.get("to"),
+    ]
+    return {value for value in values if isinstance(value, str)}
+
+
+def _temp_id(proposal: Any) -> str | None:
+    # Without the prefix the id may be an existing element's, and what points at it stays.
+    value = proposal.get("tempId") if isinstance(proposal, dict) else None
+    return value if isinstance(value, str) and value.startswith("new:") else None
+
+
+def drop_invalid_proposals(
+    value: Any, violations: list[Violation], original: list[Any]
+) -> tuple[Any, list[Violation]]:
+    """Drop the proposals that broke the schema, and what points at them (T-414).
+
+    ``original`` holds the same proposals before their unknown fields were dropped: a
+    relationship's tempId is such a field, and a later proposal may still point at it.
+    Returns the reply without those proposals and the violations behind it. The reply stays
+    unchanged, and the caller fails it, when a violation lies outside ``$.proposals[i]`` or no
+    proposal would be left: an answer with nothing usable in it is not an empty answer.
     """
 
     if not isinstance(value, dict) or not isinstance(value.get("proposals"), list):
@@ -153,7 +179,20 @@ def drop_invalid_proposals(value: Any, violations: list[Violation]) -> tuple[Any
         if match is None:
             return value, []
         indices.add(int(match.group(1)))
+    while True:
+        kept_ids = {_temp_id(item) for i, item in enumerate(original) if i not in indices}
+        gone_ids = {_temp_id(original[i]) for i in indices} - kept_ids
+        hanging = {
+            i
+            for i, item in enumerate(original)
+            if i not in indices and _references(item) & gone_ids
+        }
+        if not hanging:
+            break
+        indices |= hanging
     kept = [item for index, item in enumerate(value["proposals"]) if index not in indices]
+    if not kept:
+        return value, []
     return {**value, "proposals": kept}, list(violations)
 
 

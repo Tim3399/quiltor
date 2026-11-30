@@ -193,11 +193,16 @@ class AssistantRuntime:
             # and failed the check (T-369). What fits is kept, the rest is dropped.
             result = {**result, "proposals": result["proposals"][:limit]}
         if isinstance(schema, dict):
-            result = drop_unknown_fields(drop_repeated_strings(result, schema), schema)
+            result = drop_repeated_strings(result, schema)
+            # Only an extraction part is repaired; chat and planner replies fail as a whole.
+            extraction = isinstance(limit, int)
+            original = result.get("proposals")
+            if extraction:
+                result = drop_unknown_fields(result, schema)
             violations = check_schema(result, schema)
-            if violations:
-                # One broken proposal costs only itself, not the part and the job (T-414).
-                result, dropped = drop_invalid_proposals(result, violations)
+            if violations and extraction and isinstance(original, list):
+                # One broken proposal costs itself and what hangs on it, not the part (T-414).
+                result, dropped = drop_invalid_proposals(result, violations, original)
                 if dropped:
                     LOGGER.warning(
                         "assistant: dropped invalid proposals: %s", ", ".join(map(str, dropped))
