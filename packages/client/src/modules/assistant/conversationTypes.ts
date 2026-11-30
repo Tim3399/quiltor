@@ -21,6 +21,8 @@ export type AssistantEntry = {
   chapterIds?: string[];
   runBatches?: boolean;
   progressId?: string;
+  /** Why this page cannot work the running job, shown beside it while it runs (T-421). */
+  jobNotice?: Extract<MessageKey, "assistantJobOtherSession" | "errorAssistantClientAiDisabled">;
   mode?: AssistantMode;
   dismissed?: number[];
   proposalEdits?: Record<number, AssistantProposal>;

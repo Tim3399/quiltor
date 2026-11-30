@@ -54,6 +54,8 @@ export interface AssistantJobWireV1 {
   httpStatus?: number | null;
   interactionId?: string | null;
   cancelRequested: boolean;
+  /** The kind of engine the job runs on; an older server does not say. */
+  engine?: string;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

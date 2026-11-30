@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
-import type { AssistantRelayGateway, RelayAnswerV1, RelayRequestV1 } from "../../platform";
+import type {
+  AssistantRelayGateway,
+  RelayAnswerV1,
+  RelayEngineV1,
+  RelayRequestV1,
+  RelayResumed,
+} from "../../platform";
 import type { ClientEngineExecutor, ClientEngineResult } from "./engines/types";
 
 const RETRY_MS = 1000;
@@ -14,6 +20,8 @@ export type RelayLoopEnd = "ended" | "unauthorized" | "aborted";
 
 export type RelayLoopOptions = {
   jobId: string;
+  /** This start of the loop, named on every request it makes (T-421). */
+  runner: string;
   executor: ClientEngineExecutor;
   relay: AssistantRelayGateway;
   signal: AbortSignal;
@@ -62,7 +70,7 @@ export function relayAnswerFor(request: RelayRequestV1, result: ClientEngineResu
  * open ticket is the canceller's to answer (`cancelRelayTicket`).
  */
 export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoopEnd> {
-  const { jobId, executor, relay, signal, onTicket } = options;
+  const { jobId, runner, executor, relay, signal, onTicket } = options;
   const retryMs = options.retryMs ?? RETRY_MS;
   const idleFloorMs = options.idleFloorMs ?? IDLE_FLOOR_MS;
   while (!signal.aborted) {
@@ -70,7 +78,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
     // A monotonic clock: a wall clock set back during the poll would stretch the pause (F-61-26).
     const polledAt = performance.now();
     try {
-      next = await relay.relayNext(jobId, signal);
+      next = await relay.relayNext(jobId, runner, signal);
     } catch {
       if (signal.aborted) break;
       await wait(retryMs, signal);
@@ -129,9 +137,42 @@ function cancelRelayTicket(
 }
 
 /**
- * One relay loop per client job. `start` runs it beside the job's own polling; `cancel`
- * aborts the executor and answers the open ticket with `cancelled`. The caller still sends
- * the job's `cancel`: either one alone frees the slot, so losing one of them is harmless.
+ * Run `work` holding the job's browser lock: one tab of this browser works a job at a time, the
+ * others wait without asking the server anything (T-421). The lock goes with the page, so a
+ * reload or a closed tab hands the job on. It is let go at the abort itself rather than when
+ * `work` returns: an engine still loading a model must not keep the next page waiting, and an
+ * aborted loop sends nothing more. Which tab's answer counts is the server's to decide, never
+ * the lock's. Null where the browser has no locks (an insecure context).
+ */
+function holdingJobLock(
+  jobId: string,
+  signal: AbortSignal,
+  work: () => Promise<RelayLoopEnd>,
+): Promise<RelayLoopEnd> | null {
+  const locks = globalThis.navigator?.locks;
+  if (!locks) return null;
+  return locks
+    .request(`quiltor-relay:${jobId}`, { signal }, () =>
+      Promise.race([
+        work(),
+        new Promise<RelayLoopEnd>((resolve) => {
+          if (signal.aborted) resolve("aborted");
+          else signal.addEventListener("abort", () => resolve("aborted"), { once: true });
+        }),
+      ]),
+    )
+    .catch((error: unknown) => {
+      if (signal.aborted) return "aborted";
+      throw error;
+    });
+}
+
+/**
+ * One relay loop per client job. `start` runs it beside the job's own polling; `resume` takes up
+ * a job an earlier page left running: it waits for the job's lock, asks the server, and only
+ * then picks the executor for the engine the server names. `cancel` aborts the executor and
+ * answers the open ticket with `cancelled`. The caller still sends the job's `cancel`: either
+ * one alone frees the slot, so losing one of them is harmless.
  */
 export function useRelayLoop(relay: AssistantRelayGateway) {
   const controller = useRef<AbortController | null>(null);
@@ -143,13 +184,17 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
     ticket.current = null;
   }, []);
 
-  const start = useCallback(
-    (jobId: string, executor: ClientEngineExecutor): Promise<RelayLoopEnd> => {
-      stop();
-      const own = new AbortController();
-      controller.current = own;
-      return runRelayLoop({
+  // Every start is a runner of its own, also a second one by this very hook: only a repeated
+  // request of the same start may mean "nothing changed" to the server.
+  const begin = useCallback(() => {
+    stop();
+    const own = new AbortController();
+    controller.current = own;
+    const runner = crypto.randomUUID();
+    const run = (jobId: string, executor: ClientEngineExecutor) =>
+      runRelayLoop({
         jobId,
+        runner,
         executor,
         relay,
         signal: own.signal,
@@ -157,8 +202,57 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
           if (controller.current === own) ticket.current = current;
         },
       });
+    return { runner, run, signal: own.signal };
+  }, [relay, stop]);
+
+  const start = useCallback(
+    (jobId: string, executor: ClientEngineExecutor): Promise<RelayLoopEnd> => {
+      const { run, signal } = begin();
+      let working = false;
+      const work = () => {
+        working = true;
+        return run(jobId, executor);
+      };
+      const held = holdingJobLock(jobId, signal, work);
+      if (!held) return work();
+      // A browser that refuses the lock itself still runs the job it was just given.
+      return held.catch((error: unknown) => {
+        if (working) throw error;
+        return work();
+      });
     },
-    [relay, stop],
+    [begin],
+  );
+
+  const resume = useCallback(
+    (
+      jobId: string,
+      pickExecutor: (engine: RelayEngineV1) => ClientEngineExecutor,
+      onRefused: (status: number) => void,
+    ): Promise<RelayLoopEnd> => {
+      const { runner, run, signal } = begin();
+      const work = async (): Promise<RelayLoopEnd> => {
+        while (!signal.aborted) {
+          let resumed: RelayResumed;
+          try {
+            resumed = await relay.relayResume(jobId, runner, signal);
+          } catch {
+            // Lost on the way: the same start asks again, under the same name.
+            await wait(RETRY_MS, signal);
+            continue;
+          }
+          if (signal.aborted) break;
+          if (resumed.kind === "ok") return run(jobId, pickExecutor(resumed.engine));
+          if (resumed.status === 401) return "unauthorized";
+          onRefused(resumed.status);
+          return "ended";
+        }
+        return "aborted";
+      };
+      // Without locks two tabs would take the job from each other: nobody takes it up then.
+      return holdingJobLock(jobId, signal, work) ?? Promise.resolve("ended");
+    },
+    [begin, relay],
   );
 
   const cancel = useCallback((): Promise<void> => {
@@ -169,5 +263,5 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
 
   useEffect(() => stop, [stop]);
 
-  return useMemo(() => ({ start, cancel, stop }), [start, cancel, stop]);
+  return useMemo(() => ({ start, resume, cancel, stop }), [start, resume, cancel, stop]);
 }

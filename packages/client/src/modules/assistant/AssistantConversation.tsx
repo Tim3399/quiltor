@@ -181,6 +181,11 @@ function AssistantExchange({
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
+      {entry.jobNotice && entry.jobId && !reply && !entry.error && (
+        <Alert tone="warning" role="status">
+          {t(entry.jobNotice)}
+        </Alert>
+      )}
       {entry.error && (
         <Alert
           className="assistant-error"

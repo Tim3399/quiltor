@@ -10,6 +10,34 @@ import {
 } from "./AssistantDrawer.testSupport";
 
 describe("assistant conversation content", () => {
+  it("shows why a running job cannot go on here and keeps it cancellable (T-421)", async () => {
+    const entry = {
+      id: "entry",
+      question: "Wer ist Ada?",
+      applied: [],
+      jobId: "job-other-session",
+      jobNotice: "assistantJobOtherSession",
+    };
+    const text =
+      "Dieser Auftrag wurde in einer anderen Sitzung gestartet und kann hier nicht weiterlaufen. Brich ihn ab und starte ihn neu.";
+    preferences.set("quiltor-assistant:world-1", JSON.stringify([entry]));
+    vi.mocked(api.wait).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(api.cancelJob).mockResolvedValue({ id: entry.jobId } as never);
+    setup();
+    expect(await screen.findByText(text)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Anfrage abbrechen" }));
+    expect(api.cancelJob).toHaveBeenCalledWith(entry.jobId);
+    cleanup();
+
+    // A job that is over says how it ended, not why it could not go on.
+    preferences.set(
+      "quiltor-assistant:world-1",
+      JSON.stringify([{ ...entry, error: "Abgebrochen." }]),
+    );
+    setup();
+    expect(await screen.findByText("Abgebrochen.")).toBeVisible();
+    expect(screen.queryByText(text)).toBeNull();
+  });
   it("does not start an assistant job after a failed flush and permits retry", async () => {
     const flush = vi
       .fn()

@@ -27,6 +27,7 @@ function scriptedRelay(nexts: RelayNext[], answers: RelayAnswered[] = [], final 
     relayNext: vi.fn(
       async (): Promise<RelayNext> => nexts.shift() ?? { kind: "ended", status: final },
     ),
+    relayResume: vi.fn(),
     relayAnswer: vi.fn(async (answer: RelayAnswerV1): Promise<RelayAnswered> => {
       sent.push(answer);
       return answers.shift() ?? { kind: "ok" };
@@ -52,6 +53,7 @@ describe("relay loop", () => {
     const engine = executor(stop("{}"));
     const end = await runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: engine,
       relay,
       signal: new AbortController().signal,
@@ -61,7 +63,7 @@ describe("relay loop", () => {
     expect(sent).toEqual([
       { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
     ]);
-    expect(relay.relayNext).toHaveBeenCalledWith("job", expect.any(AbortSignal));
+    expect(relay.relayNext).toHaveBeenCalledWith("job", "run-1", expect.any(AbortSignal));
   });
 
   it("echoes each ticket's seq over two rounds and waits through an idle poll", async () => {
@@ -72,6 +74,7 @@ describe("relay loop", () => {
     ]);
     await runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: executor(stop("a"), stop("b")),
       relay,
       signal: new AbortController().signal,
@@ -87,6 +90,7 @@ describe("relay loop", () => {
     expect(
       await runRelayLoop({
         jobId: "job",
+        runner: "run-1",
         executor: executor(),
         relay: fromNext.relay,
         signal: new AbortController().signal,
@@ -104,6 +108,7 @@ describe("relay loop", () => {
     expect(
       await runRelayLoop({
         jobId: "job",
+        runner: "run-1",
         executor: engine,
         relay: fromAnswer.relay,
         signal: new AbortController().signal,
@@ -123,6 +128,7 @@ describe("relay loop", () => {
     const engine = executor(stop("a"), stop("b"));
     const end = await runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: engine,
       relay,
       signal: new AbortController().signal,
@@ -138,10 +144,12 @@ describe("relay loop", () => {
         .fn()
         .mockRejectedValueOnce(new TypeError("Failed to fetch"))
         .mockImplementation(async () => answers.shift()),
+      relayResume: vi.fn(),
       relayAnswer: vi.fn(),
     };
     const end = await runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: executor(),
       relay,
       signal: new AbortController().signal,
@@ -160,6 +168,7 @@ describe("relay loop", () => {
     };
     await runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: engine,
       relay,
       signal: new AbortController().signal,
@@ -184,11 +193,13 @@ describe("idle polls (F-61-24)", () => {
         await new Promise((resolve) => setTimeout(resolve, 10));
         return { kind: "idle" };
       }),
+      relayResume: vi.fn(),
       relayAnswer: vi.fn(),
     };
     const controller = new AbortController();
     const loop = runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: executor(),
       relay,
       signal: controller.signal,
@@ -212,11 +223,13 @@ describe("idle polls (F-61-24)", () => {
         vi.setSystemTime(Date.now() - 3_600_000);
         return { kind: "idle" };
       }),
+      relayResume: vi.fn(),
       relayAnswer: vi.fn(),
     };
     const controller = new AbortController();
     const loop = runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: executor(),
       relay,
       signal: controller.signal,
@@ -241,10 +254,12 @@ describe("idle polls (F-61-24)", () => {
         }
         return { kind: "ended", status: 410 };
       }),
+      relayResume: vi.fn(),
       relayAnswer: vi.fn(),
     };
     const loop = runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: executor(),
       relay,
       signal: new AbortController().signal,
@@ -261,6 +276,7 @@ describe("idle polls (F-61-24)", () => {
     const engine = executor(stop("{}"));
     const loop = runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: engine,
       relay,
       signal: new AbortController().signal,
@@ -295,6 +311,7 @@ describe("answer size", () => {
     ]);
     await runRelayLoop({
       jobId: "job",
+      runner: "run-1",
       executor: executor(stop("ä".repeat(100_000)), stop("ä".repeat(140_000))),
       relay,
       signal: new AbortController().signal,

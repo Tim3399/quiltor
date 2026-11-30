@@ -1,0 +1,141 @@
+import { render, screen } from "@testing-library/react";
+import { type ComponentProps, Suspense } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import { quiltorClient } from "../../platform";
+import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
+import { OverlayHost } from "./OverlayHost";
+
+// T-421: a world opened with a job still running mounts the assistant drawer closed, so the
+// conversation takes the job up again without the assistant being opened.
+
+const drawer = vi.hoisted(() => ({
+  mounted: vi.fn<(props: { open: boolean; accountSub?: string }) => void>(),
+  load: vi.fn<() => Promise<unknown>>(),
+}));
+
+vi.mock("../../modules/assistant", async (original) => ({
+  ...(await original<typeof import("../../modules/assistant")>()),
+  loadAssistantDrawer: () => drawer.load(),
+}));
+
+const INSTANCE: InstanceCapabilities = {
+  multiUser: false,
+  signOut: false,
+  deviceSync: true,
+  clientAi: true,
+};
+const running = [{ id: "e", question: "?", applied: [], jobId: "job-1" }];
+let stored: Map<string, string>;
+
+beforeEach(() => {
+  drawer.mounted.mockReset();
+  drawer.load.mockReset().mockResolvedValue({
+    default: (props: { open: boolean; accountSub?: string }) => {
+      drawer.mounted(props);
+      return null;
+    },
+  });
+  stored = new Map();
+  vi.spyOn(quiltorClient.platform.preferences, "get").mockImplementation(
+    (key) => stored.get(key) ?? null,
+  );
+  vi.spyOn(quiltorClient.platform.preferences, "remove").mockImplementation((key) => {
+    stored.delete(key);
+  });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+function host({
+  instance = INSTANCE,
+  ...props
+}: { instance?: InstanceCapabilities | null } & Partial<ComponentProps<typeof OverlayHost>> = {}) {
+  const none = vi.fn();
+  return (
+    <I18nProvider>
+      <CapabilitiesProvider value={instance}>
+        <Suspense fallback={<p>Alles lädt</p>}>
+          <p>Arbeitsbereich</p>
+          <OverlayHost
+            overlay={null}
+            versions={{ id: 0, tab: "versions", focusNote: false }}
+            onCloseOverlay={none}
+            assistantOpen={false}
+            assistantEverOpened={false}
+            onCloseAssistant={none}
+            worldId="welt"
+            manuscript={{ chapters: [] } as never}
+            currentChapterId=""
+            figures={{ nodes: [], edges: [] }}
+            storyboards={{ boards: [], nodes: [], edges: [] } as never}
+            onAssistantFiguresChange={none}
+            onShowFigures={none}
+            onNavigate={none}
+            onWorkspace={none}
+            onTarget={none}
+            onCommand={none}
+            flushAll={none}
+            onDocumentsReplaced={none}
+            pendingRename={null}
+            onManuscriptChange={none}
+            onCloseRename={none}
+            onShowSetAside={none}
+            onOpenChapterTrash={none}
+            {...props}
+          />
+        </Suspense>
+      </CapabilitiesProvider>
+    </I18nProvider>
+  );
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+describe("the assistant drawer of a world with a running job", () => {
+  // First: a lazy component is loaded once per page, so only this test sees it loading.
+  it("does not blank the workspace while it loads, then is mounted closed", async () => {
+    let arrive: () => void = () => {};
+    const loaded = drawer.load();
+    drawer.load.mockReturnValue(
+      new Promise((resolve) => {
+        arrive = () => resolve(loaded);
+      }),
+    );
+    stored.set("quiltor-assistant:welt", JSON.stringify(running));
+    render(host());
+    await settle();
+    expect(drawer.load).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText("Alles lädt")).toBeNull();
+    expect(screen.getByText("Arbeitsbereich")).toBeVisible();
+    arrive();
+    await vi.waitFor(() => expect(drawer.mounted).toHaveBeenCalled());
+    expect(drawer.mounted.mock.calls[0][0].open).toBe(false);
+  });
+
+  it.each([
+    ["no history", undefined],
+    ["an answered job", [{ ...running[0], reply: { message: "Fertig." } }]],
+    ["a failed job", [{ ...running[0], error: "Nein." }]],
+  ])("stays unmounted with %s", async (_name, entries) => {
+    if (entries) stored.set("quiltor-assistant:welt", JSON.stringify(entries));
+    render(host());
+    await settle();
+    expect(drawer.load).not.toHaveBeenCalled();
+    expect(drawer.mounted).not.toHaveBeenCalled();
+  });
+
+  it("waits for the capabilities and the account on a shared server", async () => {
+    const shared = { ...INSTANCE, multiUser: true };
+    stored.set("quiltor-assistant.v2:ada:welt", JSON.stringify(running));
+    // A key from before histories belonged to accounts: nobody's, and not a reason to mount.
+    stored.set("quiltor-assistant:welt", JSON.stringify(running));
+    const view = render(host({ instance: null }));
+    view.rerender(host({ instance: shared }));
+    await settle();
+    expect(drawer.mounted).not.toHaveBeenCalled();
+    view.rerender(host({ instance: shared, accountSub: "ada" }));
+    await vi.waitFor(() => expect(drawer.mounted).toHaveBeenCalled());
+    expect(drawer.mounted.mock.calls[0][0].accountSub).toBe("ada");
+  });
+});

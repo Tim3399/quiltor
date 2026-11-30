@@ -65,7 +65,7 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST",
 };
 const RUNNING_ELSEWHERE =
-  "In einem anderen Tab läuft schon ein Auftrag mit deiner eigenen Engine. Warte, bis er fertig ist.";
+  "Es läuft schon ein Auftrag mit deiner eigenen KI, vielleicht in einem anderen Tab oder Browser. Ist der geschlossen, endet der Auftrag nach einigen Minuten von selbst.";
 
 function isJobsPost(request: Request): boolean {
   return new URL(request.url()).pathname === "/api/assistant/jobs" && request.method() === "POST";

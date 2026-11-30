@@ -136,6 +136,7 @@ export function createApplicationGatewayStub(
       chat: () => notStubbed("assistant.chat"),
       progress: () => notStubbed("assistant.progress"),
       relayNext: () => notStubbed("assistant.relayNext"),
+      relayResume: () => notStubbed("assistant.relayResume"),
       relayAnswer: () => notStubbed("assistant.relayAnswer"),
       callProvider: () => notStubbed("assistant.callProvider"),
       ...overrides.assistant,

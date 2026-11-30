@@ -13,7 +13,10 @@ export const assistantClientAi = {
     "Die KI im Browser braucht WebGPU, und dieser Browser bietet es nicht an. Ein aktueller Browser mit WebGPU auf einem Gerät mit Grafikchip kann es.",
   assistantEngineOwnKey: "Eigener Schlüssel",
   errorAssistantClientJobRunning:
-    "In einem anderen Tab läuft schon ein Auftrag mit deiner eigenen Engine. Warte, bis er fertig ist.",
+    "Es läuft schon ein Auftrag mit deiner eigenen KI, vielleicht in einem anderen Tab oder Browser. Ist der geschlossen, endet der Auftrag nach einigen Minuten von selbst.",
+  // Hinweis am laufenden Auftrag: in einer anderen Sitzung gestartet, hier nicht fortsetzbar (T-421).
+  assistantJobOtherSession:
+    "Dieser Auftrag wurde in einer anderen Sitzung gestartet und kann hier nicht weiterlaufen. Brich ihn ab und starte ihn neu.",
   errorAssistantClientAiDisabled: "Auf diesem Server kann der Assistent nur die Server-KI nutzen.",
   // Fehler eines Auftrags auf der eigenen Engine (D-T-61-30). Der rohe Code der Engine erscheint nie im Gespräch.
   assistantEngineErrorModelNotLoaded:
