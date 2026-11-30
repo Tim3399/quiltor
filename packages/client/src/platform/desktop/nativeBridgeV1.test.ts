@@ -80,16 +80,22 @@ describe("native bridge v1", () => {
 
   it("pins the request fields and file.save operation to the registered schema", () => {
     const contract = manifest.contracts.find((item) => item.name === "host.native-bridge");
-    const request = schema.$defs.request;
+    const request = schema.$defs.fileSaveRequest;
+    const open = schema.$defs.browserOpenRequest;
     expect(contract?.schema).toBe("native-bridge/v1.schema.json");
     expect(contract?.fixtures.map((fixture) => fixture.path)).toEqual([
       "fixtures/native-bridge/request.v1.json",
       "fixtures/native-bridge/success.v1.json",
       "fixtures/native-bridge/error.v1.json",
+      "fixtures/native-bridge/browser-open-request.v1.json",
+      "fixtures/native-bridge/browser-open-success.v1.json",
     ]);
     expect(request.required).toEqual(["version", "id", "operation", "payload"]);
     expect(request.properties.version.const).toBe(1);
     expect(request.properties.operation.const).toBe("file.save");
+    expect(open.properties.operation.const).toBe("browser.open");
+    expect(open.required).toEqual(["version", "id", "operation", "payload"]);
+    expect(schema.$defs.browserOpenPayload.required).toEqual(["url"]);
     expect(schema.$defs.fileSavePayload.required).toEqual(["name", "content", "encoding"]);
     expect(schema.$defs.fileSavePayload.properties.encoding.const).toBe("base64");
     expect(schema.$defs.nativeError.properties.params.oneOf).toHaveLength(2);

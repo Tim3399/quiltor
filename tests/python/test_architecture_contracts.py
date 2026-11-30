@@ -353,9 +353,10 @@ class ArchitectureContractTests(unittest.TestCase):
             (ROOT / "contracts" / "native-bridge" / "v1.schema.json").read_text(encoding="utf-8")
         )
 
-        self.assertEqual(schema["$defs"]["request"]["properties"]["version"]["const"], 1)
+        self.assertEqual(schema["$defs"]["fileSaveRequest"]["properties"]["version"]["const"], 1)
         self.assertEqual(schema["$defs"]["response"]["properties"]["version"]["const"], 1)
-        self.assertIn("operation", schema["$defs"]["request"]["required"])
+        for name in ("fileSaveRequest", "browserOpenRequest"):
+            self.assertIn("operation", schema["$defs"][name]["required"])
         error_reference = schema["$defs"]["response"]["properties"]["error"]["$ref"]
         self.assertEqual(error_reference, "#/$defs/nativeError")
         error_schema = schema["$defs"]["nativeError"]

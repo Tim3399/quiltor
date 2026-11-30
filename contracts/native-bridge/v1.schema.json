@@ -2,35 +2,74 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://quiltor.app/contracts/native-bridge/v1.schema.json",
   "title": "Quiltor native bridge envelope v1",
-  "oneOf": [{ "$ref": "#/$defs/request" }, { "$ref": "#/$defs/response" }],
+  "oneOf": [
+    {
+      "$ref": "#/$defs/request"
+    },
+    {
+      "$ref": "#/$defs/response"
+    }
+  ],
   "$defs": {
     "request": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["version", "id", "operation", "payload"],
-      "properties": {
-        "version": { "const": 1 },
-        "id": { "$ref": "#/$defs/requestId" },
-        "operation": { "const": "file.save" },
-        "payload": { "$ref": "#/$defs/fileSavePayload" }
-      }
+      "oneOf": [
+        {
+          "$ref": "#/$defs/fileSaveRequest"
+        },
+        {
+          "$ref": "#/$defs/browserOpenRequest"
+        }
+      ]
     },
     "response": {
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "id", "ok"],
       "properties": {
-        "version": { "const": 1 },
-        "id": { "$ref": "#/$defs/requestId" },
-        "ok": { "type": "boolean" },
-        "result": { "$ref": "#/$defs/fileSaveResult" },
-        "error": { "$ref": "#/$defs/nativeError" }
+        "version": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "result": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/fileSaveResult"
+            },
+            {
+              "$ref": "#/$defs/browserOpenResult"
+            }
+          ]
+        },
+        "error": {
+          "$ref": "#/$defs/nativeError"
+        }
       },
       "allOf": [
         {
-          "if": { "properties": { "ok": { "const": true } } },
-          "then": { "required": ["result"], "not": { "required": ["error"] } },
-          "else": { "required": ["error"], "not": { "required": ["result"] } }
+          "if": {
+            "properties": {
+              "ok": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": ["result"],
+            "not": {
+              "required": ["error"]
+            }
+          },
+          "else": {
+            "required": ["error"],
+            "not": {
+              "required": ["result"]
+            }
+          }
         }
       ]
     },
@@ -56,19 +95,29 @@
               "type": "object",
               "additionalProperties": false,
               "required": ["supported"],
-              "properties": { "supported": { "const": 1 } }
+              "properties": {
+                "supported": {
+                  "const": 1
+                }
+              }
             },
             {
               "type": "object",
               "additionalProperties": false,
               "required": ["operation"],
               "properties": {
-                "operation": { "type": "string", "minLength": 1, "maxLength": 128 }
+                "operation": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                }
               }
             }
           ]
         },
-        "retryable": { "type": "boolean" }
+        "retryable": {
+          "type": "boolean"
+        }
       }
     },
     "fileSavePayload": {
@@ -82,8 +131,13 @@
           "maxLength": 255,
           "pattern": "^[^/\\\\\\u0000]+$"
         },
-        "content": { "type": "string", "maxLength": 140000000 },
-        "encoding": { "const": "base64" }
+        "content": {
+          "type": "string",
+          "maxLength": 140000000
+        },
+        "encoding": {
+          "const": "base64"
+        }
       }
     },
     "fileSaveResult": {
@@ -92,15 +146,84 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["status"],
-          "properties": { "status": { "const": "saved" } }
+          "properties": {
+            "status": {
+              "const": "saved"
+            }
+          }
         },
         {
           "type": "object",
           "additionalProperties": false,
           "required": ["status"],
-          "properties": { "status": { "const": "cancelled" } }
+          "properties": {
+            "status": {
+              "const": "cancelled"
+            }
+          }
         }
       ]
+    },
+    "fileSaveRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "id", "operation", "payload"],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "operation": {
+          "const": "file.save"
+        },
+        "payload": {
+          "$ref": "#/$defs/fileSavePayload"
+        }
+      }
+    },
+    "browserOpenRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "id", "operation", "payload"],
+      "properties": {
+        "version": {
+          "const": 1
+        },
+        "id": {
+          "$ref": "#/$defs/requestId"
+        },
+        "operation": {
+          "const": "browser.open"
+        },
+        "payload": {
+          "$ref": "#/$defs/browserOpenPayload"
+        }
+      }
+    },
+    "browserOpenPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url"],
+      "properties": {
+        "url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^https?://[^\\s\\u0000-\\u001f\\u007f]+$"
+        }
+      }
+    },
+    "browserOpenResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {
+        "status": {
+          "const": "opened"
+        }
+      }
     }
   }
 }
