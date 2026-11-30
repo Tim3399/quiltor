@@ -133,9 +133,35 @@ jobs:
       - name: Install Chromium
         if: runner.os != 'Linux'
         run: npx playwright install --with-deps chromium
-      - name: Install Chromium (Linux, apt with a time limit and one mirror switch)
+      # The packages of the last good install, for an Ubuntu mirror that does not answer (D-176).
+      # The key names the runner image and the Playwright version, which together fix the package
+      # list; there is no fallback key, so a cache of another image is never installed.
+      - name: Name the apt package cache
+        id: apt-cache-key
+        if: runner.os == 'Linux'
+        run: echo "key=apt-debs-v2-${ImageVersion:-unknown}-playwright-$(node -p "require('@playwright/test/package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore the apt package cache
+        id: apt-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/quiltor-apt
+          key: ${{ steps.apt-cache-key.outputs.key }}
+      - name: Install Chromium (Linux, apt with a time limit, the cache, one mirror switch)
         if: runner.os == 'Linux'
         run: bash tools/dev/playwright-linux.sh
+      # An empty entry would block its key for good (entries are immutable), so the cache is
+      # saved only when the install left packages in the directory.
+      - name: Count the kept apt packages
+        id: apt-kept
+        if: runner.os == 'Linux'
+        run: echo "count=$(find ~/.cache/quiltor-apt -name '*.deb' 2>/dev/null | wc -l)" >> "$GITHUB_OUTPUT"
+      - name: Save the apt package cache
+        if: runner.os == 'Linux' && steps.apt-cache.outputs.cache-hit != 'true' && steps.apt-kept.outputs.count != '0'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.cache/quiltor-apt
+          key: ${{ steps.apt-cache-key.outputs.key }}
       - name: Generate the missing baselines
         shell: bash
         env:
