@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import threading
+import webbrowser
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,6 +24,7 @@ BRIDGE_VERSION = 1
 INVOKE = "invoke"
 FILE_SAVE = "file.save"
 SESSION_REOPEN = "session.reopen"
+BROWSER_OPEN = "browser.open"
 BASE64 = "base64"
 
 _MAX_REQUEST_ID_LENGTH = 128
@@ -30,6 +33,44 @@ _MAX_CONTENT_LENGTH = 140_000_000
 _INVALID_REQUEST_ID = "invalid-request"
 _REQUEST_FIELDS = {"version", "id", "operation", "payload"}
 _FILE_SAVE_FIELDS = {"name", "content", "encoding"}
+_BROWSER_OPEN_FIELDS = {"url"}
+_MAX_URL_LENGTH = 4096
+_OPEN_TIMEOUT_SECONDS = 5.0
+
+
+def is_openable_url(url: Any) -> bool:
+    """Accept only absolute http(s) addresses without credentials or control characters."""
+    if not isinstance(url, str) or not 0 < len(url) <= _MAX_URL_LENGTH:
+        return False
+    if any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in url):
+        return False
+    try:
+        parts = urlsplit(url)
+        return (
+            parts.scheme in ("http", "https")
+            and bool(parts.hostname)
+            and parts.username is None
+            and parts.password is None
+            and parts.port != 0
+        )
+    except ValueError:
+        return False
+
+
+def _open_in_system_browser(url: str) -> bool:
+    """Run webbrowser.open off the calling thread so a slow launcher cannot block the bridge."""
+    outcome: list[bool] = []
+
+    def run() -> None:
+        try:
+            outcome.append(bool(webbrowser.open(url)))
+        except Exception:  # noqa: BLE001 -- a launcher failure is reported as "not opened"
+            outcome.append(False)
+
+    worker = threading.Thread(target=run, name="quiltor-browser-open", daemon=True)
+    worker.start()
+    worker.join(_OPEN_TIMEOUT_SECONDS)
+    return bool(outcome) and outcome[0]
 
 
 def _internal[Method: Callable[..., Any]](method: Method) -> Method:
@@ -128,6 +169,8 @@ class NativeBridge:
             operation = request.get("operation")
             if operation == SESSION_REOPEN:
                 return self._reopen_session(request_id, request.get("payload"))
+            if operation == BROWSER_OPEN:
+                return self._open_browser(request_id, request.get("payload"))
             if operation != FILE_SAVE:
                 return _failure(
                     request_id,
@@ -173,6 +216,17 @@ class NativeBridge:
         except Exception:  # noqa: BLE001 -- a window that cannot say where it is gets nothing
             return False
         return parts is not None and f"{parts.scheme}://{parts.netloc}" == self._origin
+
+    def _open_browser(self, request_id: str, payload: Any) -> dict[str, Any]:
+        # The address may carry a sign-in state, so it is never logged or echoed.
+        if type(payload) is not dict or set(payload) != _BROWSER_OPEN_FIELDS:
+            return _failure(request_id, "native_bridge.invalid_request")
+        url = payload.get("url")
+        if not is_openable_url(url):
+            return _failure(request_id, "native_bridge.invalid_request")
+        if not _open_in_system_browser(str(url)):
+            return _failure(request_id, "native_bridge.internal_error", retryable=True)
+        return _success(request_id, {"status": "opened"})
 
     def _save_file(self, request_id: str, payload: Any) -> dict[str, Any]:
         if not self._capabilities.is_available(Feature.ARBITRARY_FILE_ACCESS):

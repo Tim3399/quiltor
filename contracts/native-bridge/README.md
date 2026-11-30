@@ -18,6 +18,13 @@ code> }`. The page spends the code on its own origin to get the owner cookie aga
 whose session ended keeps what was typed. A host without a local identity answers
 `native_bridge.capability_unavailable`.
 
+`browser.open` (T-278) was added to version 1 without a version change because
+every existing request and response stays valid. Its payload is `{ "url": ... }`;
+the host accepts only absolute `http` and `https` addresses without credentials
+or control characters, hands them to the system browser and answers `opened`.
+A rejected address is `native_bridge.invalid_request`; a launcher that reports
+failure is `native_bridge.internal_error`. The host never logs the address.
+
 A request names its operation, and the payload must be the one of that operation: a `file.save`
 with an empty payload, or a `session.reopen` with a file payload, is not a valid request. A
 response carries no operation, only the ID of its request, so the schema cannot tie a result to
