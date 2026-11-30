@@ -559,7 +559,7 @@ class LongChapterTests(unittest.TestCase):
             mock.patch.object(
                 completion,
                 "remaining_manuscript",
-                side_effect=lambda current, _ids, _sent, origin: (current, True, origin),
+                side_effect=lambda current, _ids, _sent: (current, True),
             ),
             self.assertRaises(ExtractionIncompleteError),
         ):
@@ -663,7 +663,7 @@ class MissingFormTests(unittest.TestCase):
                 KnowledgeChunk(f"chapter:a:{index}", "chapter", "A", parts[index], {"id": "a"})
                 for index in range(count)
             ]
-            _, left = completion.split_positions(manuscript, ids, sent, positions)
+            _, left, _ = completion.split_positions(manuscript, ids, sent, positions)
             run = ExtractionRun()
             run.lost(left, [], "timeout")
             entry = run.missing(manuscript, ids, "de")[0]

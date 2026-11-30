@@ -55,6 +55,7 @@ from quiltor.modules.assistant.extraction_run import (
     is_cancelled,
     may_retry,
     missing_trace,
+    original_paragraphs,
     partial_reply,
     reason_of,
     split_positions,
@@ -395,37 +396,30 @@ def remaining_manuscript(
     manuscript: dict[str, Any],
     chapter_ids: list[str] | None,
     sent: list[Any],
-    origin: dict[str, list[list[int]]],
-) -> tuple[dict[str, Any], bool, dict[str, list[list[int]]]]:
+) -> tuple[dict[str, Any], bool]:
     """The manuscript with what ``sent`` carried to the model taken out of the scoped chapters,
-    whether anything of them is left, and for every part left the paragraphs of the original
-    chapter it holds. A part cut short leaves its tail, from its last whole word on."""
+    and whether anything of them is left. A part cut short leaves its tail, from its last whole
+    word on."""
     covered: dict[str, str] = {chunk.id: chunk.text for chunk in sent}
     scoped = {str(chapter.get("id")) for chapter in scoped_chapters(manuscript, chapter_ids)}
     chapters: list[dict[str, Any]] = []
     left = False
-    next_origin: dict[str, list[list[int]]] = {}
     for chapter in manuscript.get("chapters") or []:
         chapter_id = str(chapter.get("id"))
         if chapter_id not in scoped:
             chapters.append(chapter)
             continue
         pieces: list[str] = []
-        sources: list[list[int]] = []
-        known = origin.get(chapter_id, [])
         for index, part in enumerate(chapter_parts(str(chapter.get("body") or ""))):
-            source = known[index] if index < len(known) else [index]
             done = covered.get(f"chapter:{chapter_id}:{index}")
             if done is None:
                 pieces.append(part)
-                sources.append(source)
             elif len(done) < len(part):
                 # Resume at the last word boundary: a word cut in half is sent again whole.
                 cut = done.rfind(" ")
                 tail = part[max(cut, 0) :].strip()
                 if tail:
                     pieces.append(tail)
-                    sources.append(source)
         body = "\n\n".join(pieces)
         rest = {**chapter, "body": body}
         done_note = covered.get(f"chapter-note:{chapter_id}")
@@ -440,40 +434,15 @@ def remaining_manuscript(
                 rest["note"] = ""
         left = left or bool(pieces) or bool(str(rest.get("note") or "").strip())
         chapters.append(rest)
-        next_origin[chapter_id] = _part_sources(body, pieces, sources)
-    return {**manuscript, "chapters": chapters}, left, next_origin
-
-
-def _part_sources(body: str, pieces: list[str], sources: list[list[int]]) -> list[list[int]]:
-    """For every part the joined pieces split into again, the original paragraphs it holds.
-    Splitting may merge several pieces into one part, so a part is mapped by where it lies."""
-    spans = []
-    position = 0
-    for piece in pieces:
-        spans.append((position, position + len(piece)))
-        position += len(piece) + 2
-    result: list[list[int]] = []
-    cursor = 0
-    for part in chapter_parts(body):
-        start = body.find(part, cursor)
-        start = cursor if start < 0 else start
-        end = start + len(part)
-        cursor = end
-        held = sorted(
-            {
-                paragraph
-                for (first, last), source in zip(spans, sources, strict=True)
-                if first < end and last > start
-                for paragraph in source
-            }
-        )
-        result.append(held or (sources[-1] if sources else [0]))
-    return result
+    return {**manuscript, "chapters": chapters}, left
 
 
 def _with_original_ids(value: Any, origin: dict[str, list[list[int]]]) -> Any:
     """``value`` with every chunk id of a later part pointing at its paragraph in the original
-    chapter, so evidence from part k leads to the right place (T-330)."""
+    chapter, so evidence from part k leads to the right place (T-330). A chunk may hold the end
+    of one original paragraph and the start of the next, and the model names the chunk, not the
+    words in it: it points at the paragraph in which its text begins, not counting the
+    one word a cut repeats (T-426)."""
     if isinstance(value, str):
         match = _CHAPTER_CHUNK.match(value)
         if match and match["chapter"] in origin:
@@ -620,15 +589,10 @@ def complete_request(
 
     if not parts:
         return once(manuscript, figures, 0)
-    origin = {
-        str(chapter.get("id")): [
-            [index] for index in range(len(chapter_parts(str(chapter.get("body") or ""))))
-        ]
-        for chapter in scoped_chapters(manuscript, chapter_ids)
-    }
     job = run if run is not None else ExtractionRun()
     ids = list(chapter_ids or [])
     positions = start_positions(manuscript, ids)
+    origin = original_paragraphs(manuscript, manuscript, ids, positions, {})
     results: list[dict[str, Any]] = []
     current = manuscript
     index = 0
@@ -693,8 +657,8 @@ def complete_request(
             result = _with_original_ids(result, origin)
             results.append(without_open_candidates(result, open_choice_ids(results)))
             break
-        carried_positions, left_positions = split_positions(current, ids, sent, positions)
-        rest, left, next_origin = remaining_manuscript(current, chapter_ids, sent, origin)
+        carried_positions, left_positions, repeated = split_positions(current, ids, sent, positions)
+        rest, left = remaining_manuscript(current, chapter_ids, sent)
         if failure is not None:
             job.lost(carried_positions, _notes_in(sent), reason_of(failure))
         elif left and rest == current:
@@ -724,7 +688,8 @@ def complete_request(
             )
             job.lose_rest(rest, ids, left_positions, "too_long", manuscript)
             break
-        current, origin, positions = rest, next_origin, left_positions
+        current, positions = rest, left_positions
+        origin = original_paragraphs(manuscript, current, ids, positions, repeated)
         if on_part is not None:
             estimate = runtime._extraction_estimate or 0
             on_part(index + 1, index + max(1, estimate - 1))

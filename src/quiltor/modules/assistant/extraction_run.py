@@ -8,6 +8,7 @@ count across the borders of its chapter groups.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -102,17 +103,49 @@ def start_positions(manuscript: Mapping[str, object], chapter_ids: Sequence[str]
     }
 
 
+def original_paragraphs(
+    original: Mapping[str, object],
+    current: Mapping[str, object],
+    chapter_ids: Sequence[str],
+    positions: Positions,
+    repeated: Positions,
+) -> dict[str, list[list[int]]]:
+    """For every part the chapters of ``current`` are cut into, the parts of the original chapter
+    it holds, in the order of the text. The word a cut repeats for its context (``repeated``)
+    does not count: it was read with the part before."""
+    starts: dict[str, list[int]] = {}
+    for chapter in scoped_chapters(original, chapter_ids):
+        sizes = [_size(part) for part in chapter_parts(str(chapter.get("body") or ""))]
+        starts[str(chapter.get("id"))] = [sum(sizes[:index]) for index in range(len(sizes))]
+    result: dict[str, list[list[int]]] = {}
+    for chapter in scoped_chapters(current, chapter_ids):
+        chapter_id = str(chapter.get("id"))
+        held: list[list[int]] = []
+        cursor = 0
+        for part in chapter_parts(str(chapter.get("body") or "")):
+            end = cursor + _size(part)
+            here = positions[chapter_id][cursor:end]
+            again = set(repeated.get(chapter_id, []))
+            fresh = [position for position in here if position not in again] or here
+            found = (bisect_right(starts[chapter_id], position) - 1 for position in fresh)
+            held.append(list(dict.fromkeys(found)))
+            cursor = end
+        result[chapter_id] = held
+    return result
+
+
 def split_positions(
     manuscript: Mapping[str, object],
     chapter_ids: Sequence[str],
     sent: Sequence[Any],
     positions: Positions,
-) -> tuple[Positions, Positions]:
+) -> tuple[Positions, Positions, Positions]:
     """The positions ``sent`` carried and those it left, per chapter; the cut is the one
-    ``remaining_manuscript`` makes."""
+    ``remaining_manuscript`` makes. The third are those of the left that it carried too."""
     texts = {chunk.id: chunk.text for chunk in sent}
     carried: Positions = {}
     left: Positions = {}
+    repeated: Positions = {}
     for chapter in scoped_chapters(manuscript, chapter_ids):
         chapter_id = str(chapter.get("id"))
         known = positions.get(chapter_id, [])
@@ -125,9 +158,14 @@ def split_positions(
             border = cursor if done is None else end - _size(_cut(done, part))
             taken += known[cursor:border]
             rest += known[border:end]
+            if done is not None:
+                both = known[border : cursor + _size(done)]
+                # A word cut in half is sent again whole, and read only then.
+                whole = len(done) < len(part) and part[len(done)].isspace()
+                repeated.setdefault(chapter_id, []).extend(both if whole else [])
             cursor = end
         carried[chapter_id], left[chapter_id] = taken, rest
-    return carried, left
+    return carried, left, repeated
 
 
 def starts_with(body: str, first: int, end: int) -> str:
