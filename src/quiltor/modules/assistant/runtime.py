@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,7 +22,14 @@ from quiltor.modules.assistant.ports import (
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, MODEL_CONTEXT_TOKENS
 from quiltor.modules.assistant.proposals import forced_proposal
 from quiltor.modules.assistant.schema_check import check as check_schema
-from quiltor.modules.assistant.schema_check import drop_repeated_strings, leading_proposals
+from quiltor.modules.assistant.schema_check import (
+    drop_invalid_proposals,
+    drop_repeated_strings,
+    drop_unknown_fields,
+    leading_proposals,
+)
+
+LOGGER = logging.getLogger(__name__)
 
 
 class AssistantRuntime:
@@ -185,8 +193,16 @@ class AssistantRuntime:
             # and failed the check (T-369). What fits is kept, the rest is dropped.
             result = {**result, "proposals": result["proposals"][:limit]}
         if isinstance(schema, dict):
-            result = drop_repeated_strings(result, schema)
+            result = drop_unknown_fields(drop_repeated_strings(result, schema), schema)
             violations = check_schema(result, schema)
+            if violations:
+                # One broken proposal costs only itself, not the part and the job (T-414).
+                result, dropped = drop_invalid_proposals(result, violations)
+                if dropped:
+                    LOGGER.warning(
+                        "assistant: dropped invalid proposals: %s", ", ".join(map(str, dropped))
+                    )
+                    violations = check_schema(result, schema)
             if violations:
                 raise InferenceValidationError(f"schema: {violations[0]}")
         return result
