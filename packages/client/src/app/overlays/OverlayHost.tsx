@@ -34,12 +34,12 @@ export type PendingEntityRename = {
 /**
  * Whether the opened world left a job running (T-421). The drawer is mounted closed for it then,
  * so the conversation takes the job up again without the assistant being opened. Not before the
- * account is known on a shared server: the history is the account's, and the drawer reads it
- * once, when it mounts.
+ * account is known where one signs in (`signOut`): the history is the account's, and the drawer
+ * reads it once, when it mounts.
  */
 function useOpenAssistantJob(accountSub: string | undefined, worldId: string): boolean {
   const instance = useInstanceCapabilities();
-  const ready = instance !== null && (!instance.multiUser || accountSub !== undefined);
+  const ready = instance !== null && (!instance.signOut || accountSub !== undefined);
   return useMemo(
     () => ready && openJob(readAssistantHistory(accountSub, worldId)) !== undefined,
     [ready, accountSub, worldId],

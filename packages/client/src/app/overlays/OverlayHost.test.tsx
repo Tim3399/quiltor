@@ -126,7 +126,7 @@ describe("the assistant drawer of a world with a running job", () => {
   });
 
   it("waits for the capabilities and the account on a shared server", async () => {
-    const shared = { ...INSTANCE, multiUser: true };
+    const shared = { ...INSTANCE, multiUser: true, signOut: true };
     stored.set("quiltor-assistant.v2:ada:welt", JSON.stringify(running));
     // A key from before histories belonged to accounts: nobody's, and not a reason to mount.
     stored.set("quiltor-assistant:welt", JSON.stringify(running));
