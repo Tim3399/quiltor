@@ -186,20 +186,30 @@ class ClientJobRunnerTests(unittest.TestCase):
         create_world_file(self.data)
         self.server = _BlockingRuntime()
         self.clients: dict[str, _BlockingRuntime] = {}
+        self.runners: list[AssistantJobRunner] = []
 
     def tearDown(self) -> None:
         self.server.release.set()
         for runtime in self.clients.values():
             runtime.release.set()
-        # Let the released jobs finish before the queue file goes (Windows locks it).
-        time.sleep(0.5)
+        # A job whose runtime was released after the test's own close() (2 s) still writes
+        # its result to the queue file; Windows refuses to delete it under that write
+        # (WinError 32, T-424). Wait for every worker thread, not for a guessed pause.
+        for runner in self.runners:
+            runner.close(timeout=10.0)
+            alive = [
+                t.name
+                for t in (runner._thread, runner._client_thread, *runner._active_threads.values())
+                if t is not None and t.is_alive()
+            ]
+            self.assertEqual(alive, [], "a job worker outlived the released runtimes")
         self.tmp.cleanup()
 
     def _runner(self, *, factory: bool = True) -> AssistantJobRunner:
         def client_runtime(job: dict[str, Any], request: dict[str, Any]) -> _BlockingRuntime:
             return self.clients.setdefault(job["_ownerSub"], _BlockingRuntime())
 
-        return AssistantJobRunner(
+        runner = AssistantJobRunner(
             self.server,
             store_factory=lambda: AssistantJobStore(self.data / "assistant-jobs.sqlite3"),
             interaction_logger=FakeInteractionLogger(),
@@ -208,6 +218,8 @@ class ClientJobRunnerTests(unittest.TestCase):
             metrics=TestMetrics(),
             client_runtime_factory=client_runtime if factory else None,
         )
+        self.runners.append(runner)
+        return runner
 
     def _wait_started(self, owner: str) -> None:
         deadline = time.monotonic() + 4
