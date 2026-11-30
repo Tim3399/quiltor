@@ -34,13 +34,14 @@ import {
   workspaceTargetForBacklink,
   workspaceTargetForReference,
 } from "../modules/world-references";
-import { ApplicationGatewayError, quiltorClient } from "../platform";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../platform";
 import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
 import { useLatest } from "../shared/hooks/useLatest";
 import { AppShell } from "./AppShell";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
+import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
 import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
 import { useTheme } from "./shell/useTheme";
@@ -56,6 +57,7 @@ import {
   writeDraft,
 } from "./workspace/draftStore";
 import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
+import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { useHistoryState } from "./workspace/useHistoryState";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
@@ -412,6 +414,12 @@ export function App() {
     figures: figureSave,
     storyboards: storyboardSave,
   };
+  const saves = [manuscriptSave, figureSave, storyboardSave];
+  const connectionLost = useConnectionLost(saves);
+  // Leaving the world or signing out that did not happen, until it is dismissed, tried again,
+  // or no longer true because everything got saved.
+  const [blockedAction, setBlockedAction] = useState<BlockedAction | null>(null);
+  if (blockedAction && allSaved(saves)) setBlockedAction(null);
   const workspaceSave =
     workspace.workspace === "text"
       ? manuscriptSave
@@ -793,13 +801,18 @@ export function App() {
     releaseDocuments({ clear: false, force: true });
   }, [releaseDocuments]);
   const returnToWorldSelection = useCallback(async () => {
+    setBlockedAction(null);
     try {
       await flushAll();
     } catch {
       // Keep the drafts and their histories open; SaveStatus exposes the failed stream.
+      setBlockedAction("exitWorldSaveFailed");
       return;
     }
-    if (!releaseDocuments({ clear: true })) return;
+    if (!releaseDocuments({ clear: true })) {
+      setBlockedAction("exitWorldUnsaved");
+      return;
+    }
     setRecoveryFamily(null);
     overlays.close();
     overlays.closeAssistant();
@@ -807,7 +820,11 @@ export function App() {
   }, [flushAll, overlays.close, overlays.closeAssistant, releaseDocuments, session.close]);
   // The preview is gone, so there is nothing to save: release it and open a fresh one.
   const openFreshExample = useCallback(async () => {
-    if (!releaseDocuments({ clear: true })) return;
+    setBlockedAction(null);
+    if (!releaseDocuments({ clear: true })) {
+      setBlockedAction("exitWorldSaveFailed");
+      return;
+    }
     setRecoveryFamily(null);
     overlays.close();
     overlays.closeAssistant();
@@ -822,12 +839,17 @@ export function App() {
     session.openExample,
   ]);
   const logout = useCallback(async () => {
+    setBlockedAction(null);
     try {
       await flushAll();
     } catch {
+      setBlockedAction("logoutSaveFailed");
       return;
     }
-    if (!releaseDocuments({ clear: false })) return;
+    if (!releaseDocuments({ clear: false })) {
+      setBlockedAction("logoutUnsaved");
+      return;
+    }
     // Drafts and assistant history belong to the person signed in on this device;
     // signing out leaves none behind.
     forgetAccountOnDevice(shell.account?.sub);
@@ -915,7 +937,11 @@ export function App() {
               onWorkspace={workspace.selectWorkspace}
               phase={activeSave.phase}
               savedAt={activeSave.savedAt}
-              error={activeSave.error}
+              error={
+                activeSave.failure instanceof NetworkFailure
+                  ? t("saveUnreachable")
+                  : activeSave.error
+              }
               errorId={activeSave.errorId}
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
               retry={activeSave.retry}
@@ -937,11 +963,20 @@ export function App() {
               version={shell.version}
               summary={summary}
               notice={
-                session.world.preview ? (
-                  <ExamplePreviewNotice
-                    expired={session.previewExpired}
-                    onOpenNew={() => void openFreshExample()}
-                  />
+                session.world.preview || blockedAction || connectionLost ? (
+                  <>
+                    {session.world.preview && (
+                      <ExamplePreviewNotice
+                        expired={session.previewExpired}
+                        onOpenNew={() => void openFreshExample()}
+                      />
+                    )}
+                    <ShellNotice
+                      blocked={blockedAction}
+                      connectionLost={connectionLost}
+                      onDismiss={() => setBlockedAction(null)}
+                    />
+                  </>
                 ) : undefined
               }
             >

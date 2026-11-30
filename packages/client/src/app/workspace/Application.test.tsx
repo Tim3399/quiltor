@@ -116,7 +116,9 @@ describe("application save barriers", () => {
       fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
       fireEvent.click(screen.getByRole("menuitem", { name: menuItem }));
       await waitFor(() => expect(save).toHaveBeenCalledOnce());
-      expect(await screen.findByRole("alert")).toHaveTextContent("Draft could not be saved");
+      expect(
+        (await screen.findByText(/Draft could not be saved/)).closest("[role=alert]"),
+      ).not.toBeNull();
       expect(screen.getByRole("button", { name: "unsaved draft" })).toBeVisible();
       expect(actions[action]).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
@@ -145,7 +147,7 @@ describe("application save barriers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Zur Weltauswahl" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
-    expect(screen.getByRole("alert")).toHaveTextContent("Local storage failed");
+    expect(screen.getByText(/Local storage failed/).closest("[role=alert]")).not.toBeNull();
     expect(screen.queryByText(/^Gespeichert/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Entwurf retten" }));

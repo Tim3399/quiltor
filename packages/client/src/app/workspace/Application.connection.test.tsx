@@ -1,0 +1,232 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import type { Manuscript } from "../../modules/manuscript";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { App } from "../Application";
+import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import type { useHistoryState } from "./useHistoryState";
+
+// T-425: the connection drops while the author works.
+
+const shell = vi.hoisted(() => ({
+  logout: vi.fn<() => Promise<{ logoutUrl?: string }>>(),
+  leave: vi.fn(),
+  close: vi.fn(),
+}));
+
+vi.mock("../world/useWorldSession", () => ({
+  useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
+    useEffect(() => {
+      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
+    }, [load]);
+    return {
+      worlds: [],
+      world: { id: "world-a", title: "Welt" },
+      close: shell.close,
+      isSelected: (binding: WorldBinding) => binding.worldId === "world-a",
+    };
+  },
+}));
+vi.mock("../shell/useShellStatus", () => ({
+  useShellStatus: () => ({
+    account: { sub: "ada", email: "ada@example.org" },
+    logout: shell.logout,
+    leave: shell.leave,
+  }),
+}));
+vi.mock("../shell/useCapabilities", () => ({
+  useCapabilities: () => ({
+    instance: { multiUser: true, signOut: true, deviceSync: true },
+  }),
+}));
+vi.mock("../shell/useTheme", () => ({
+  useTheme: () => ({
+    theme: "light",
+    preference: "light",
+    setPreference: vi.fn(),
+    toggleTheme: vi.fn(),
+  }),
+}));
+vi.mock("./WorkspaceSurface", () => ({
+  WorkspaceSurface: ({
+    manuscript,
+    manuscriptHistory,
+    documentsReady,
+  }: {
+    manuscript: Manuscript;
+    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
+    documentsReady: boolean;
+  }) =>
+    documentsReady ? (
+      <button
+        type="button"
+        onClick={() =>
+          manuscriptHistory.change({
+            ...manuscript,
+            chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
+          })
+        }
+      >
+        {manuscript.chapters[0].body}
+      </button>
+    ) : (
+      <p role="status">Kapitel lädt …</p>
+    ),
+}));
+
+function documents(body: string): LoadedWorldDocuments {
+  return {
+    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
+    figures: { nodes: [], edges: [] },
+    storyboards: { boards: [], nodes: [], edges: [] },
+    orphanedMentions: 0,
+  };
+}
+
+const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
+const lost = () => new NetworkFailure("allgemein", new TypeError("Failed to fetch"));
+const UNREACHABLE =
+  "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.";
+const EXIT_FAILED =
+  "Die Welt bleibt offen, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.";
+const LOGOUT_SAVE_FAILED =
+  "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.";
+
+let save: ReturnType<typeof vi.spyOn<typeof quiltorClient.application.manuscript, "save">>;
+
+function renderApp() {
+  return render(
+    <I18nProvider>
+      <App />
+    </I18nProvider>,
+  );
+}
+
+const notice = () => document.querySelector<HTMLElement>(".app-notice");
+const inNotice = (text: string) => within(notice() as HTMLElement).getByText(text);
+const type = (body: string) => fireEvent.click(screen.getByRole("button", { name: body }));
+async function choose(item: string) {
+  fireEvent.click(screen.getByRole("button", { name: /Mehr|Menü|Weitere/ }));
+  fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+}
+
+beforeEach(() => {
+  localStorage.clear();
+  shell.logout.mockReset().mockResolvedValue({});
+  shell.leave.mockReset();
+  shell.close.mockReset();
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+  vi.spyOn(quiltorClient.application.storyWorld, "save").mockResolvedValue(saved);
+  vi.spyOn(quiltorClient.application.storyboards, "save").mockResolvedValue(saved);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe("saving without a connection", () => {
+  it("says so in the save status and in the row under the bar, until a save works", async () => {
+    save.mockRejectedValue(lost());
+    const { container } = renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+
+    await waitFor(() => expect(notice()).not.toBeNull(), { timeout: 3000 });
+    expect(inNotice(UNREACHABLE)).toBeVisible();
+    expect(container.querySelector(".app-save-status")).toHaveTextContent(UNREACHABLE);
+    expect(document.body).not.toHaveTextContent("Failed to fetch");
+    // The save status is the one that announces it.
+    expect(notice()?.querySelector("[aria-live]")).toHaveAttribute("aria-live", "off");
+
+    // Neither typing on nor the attempts in between take the row away.
+    let seen = 0;
+    const observer = new MutationObserver(() => {
+      if (!notice()) seen += 1;
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    type("Anfang+");
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 3000 });
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeVisible(),
+    );
+    observer.disconnect();
+    expect(seen).toBe(0);
+    expect(inNotice(UNREACHABLE)).toBeVisible();
+
+    save.mockResolvedValue(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(notice()).toBeNull());
+  });
+
+  it("says nothing of the connection when the save fails for another reason", async () => {
+    save.mockRejectedValue(new ApplicationGatewayError("Speicher voll.", "storage.full"));
+    const { container } = renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await waitFor(
+      () => expect(container.querySelector(".app-save-status")).toHaveTextContent("Speicher voll."),
+      { timeout: 3000 },
+    );
+    expect(notice()).toBeNull();
+  });
+});
+
+describe("leaving the world with unsaved text", () => {
+  it("stays, says why, and leaves once the text is saved", async () => {
+    save.mockRejectedValue(lost());
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await choose("Zur Weltauswahl");
+
+    expect(await screen.findByText(EXIT_FAILED)).toBeVisible();
+    expect(inNotice(EXIT_FAILED).closest("[role=alert]")).not.toBeNull();
+    // One message at a time.
+    expect(within(notice() as HTMLElement).queryByText(UNREACHABLE)).toBeNull();
+    expect(shell.close).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "Meldung schließen" }));
+    expect(screen.queryByText(EXIT_FAILED)).toBeNull();
+    expect(inNotice(UNREACHABLE)).toBeVisible();
+
+    save.mockResolvedValue(saved);
+    await choose("Zur Weltauswahl");
+    await waitFor(() => expect(shell.close).toHaveBeenCalled());
+    expect(screen.queryByText(EXIT_FAILED)).toBeNull();
+  });
+
+  it("takes the message back when the text gets saved on its own", async () => {
+    save.mockRejectedValueOnce(lost());
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await choose("Zur Weltauswahl");
+    await screen.findByText(EXIT_FAILED);
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(notice()).toBeNull());
+    // Not back with the next edit either.
+    type("Anfang+");
+    await act(() => new Promise<void>((done) => setTimeout(done, 50)));
+    expect(notice()).toBeNull();
+  });
+});
+
+describe("signing out with unsaved text", () => {
+  it("stays signed in and says why", async () => {
+    save.mockRejectedValue(lost());
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await choose("Abmelden");
+
+    expect(await screen.findByText(LOGOUT_SAVE_FAILED)).toBeVisible();
+    expect(shell.logout).not.toHaveBeenCalled();
+    expect(shell.leave).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
+  });
+});
