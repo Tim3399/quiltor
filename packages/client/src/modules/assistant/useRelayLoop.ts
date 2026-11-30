@@ -261,7 +261,15 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
     return cancelRelayTicket(relay, open);
   }, [relay, stop]);
 
-  useEffect(() => stop, [stop]);
+  useEffect(() => {
+    // A page being left has its requests cut off, an engine's among them. Reported as the
+    // engine's failure, that would end the job the next page is to go on with (T-421).
+    globalThis.addEventListener("pagehide", stop);
+    return () => {
+      globalThis.removeEventListener("pagehide", stop);
+      stop();
+    };
+  }, [stop]);
 
   return useMemo(() => ({ start, resume, cancel, stop }), [start, resume, cancel, stop]);
 }

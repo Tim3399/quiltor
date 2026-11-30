@@ -427,6 +427,35 @@ describe("a job this conversation sent itself", () => {
     await waitFor(() => expect(locks.held.size).toBe(0));
   });
 
+  it("falls silent when the page is left, and goes on when it is shown again", async () => {
+    let cutOff: (result: ClientEngineResult) => void = () => {};
+    engines.cloud.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          cutOff = resolve;
+        }),
+    );
+    polls = [request];
+    sendOne();
+    await waitFor(() => expect(engines.cloud).toHaveBeenCalled());
+    window.dispatchEvent(new Event("pagehide"));
+    // Leaving cuts the engine's own request off; that is not the job's failure.
+    cutOff({ error: { code: "engine_unavailable", detail: "network" } });
+    await settle();
+    expect(assistant.relayAnswer).not.toHaveBeenCalled();
+    expect(locks.held.size).toBe(0);
+
+    await act(async () => {
+      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: false }));
+    });
+    await settle();
+    expect(assistant.relayResume).not.toHaveBeenCalled();
+    await act(async () => {
+      window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    });
+    await waitFor(() => expect(assistant.relayResume).toHaveBeenCalledTimes(1));
+  });
+
   it("runs without a lock where there are none", async () => {
     vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: undefined } }));
     sendOne();

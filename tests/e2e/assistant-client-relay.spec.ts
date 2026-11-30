@@ -115,8 +115,8 @@ async function silentProvider(page: Page): Promise<Route[]> {
   return held;
 }
 
-async function openAssistant(page: Page, worldId: string): Promise<Locator> {
-  lastWorld = worldId;
+/** Shows this local server to the page as a hosted one without the premium role. */
+async function presentPageAsHosted(page: Page) {
   // Browser engines are offered only on a hosted server (D-205, T-275 Nachtrag 3); this
   // local server is shown as one, with an account that lacks the premium role, so the test
   // profile is the engine that is chosen.
@@ -132,7 +132,16 @@ async function openAssistant(page: Page, worldId: string): Promise<Locator> {
       },
     });
   });
+}
+
+async function openAssistant(page: Page, worldId: string): Promise<Locator> {
+  lastWorld = worldId;
+  await presentPageAsHosted(page);
   await page.goto(`/?world=${worldId}`);
+  return showAssistant(page);
+}
+
+async function showAssistant(page: Page): Promise<Locator> {
   await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   const drawer =
@@ -248,4 +257,190 @@ test("Closing the tab lets the client job fail", async ({ page, request }) => {
     data: { id: nextId, worldId: world.id },
   });
   expect(cancel.ok(), await cancel.text()).toBeTruthy();
+});
+
+// T-421: a page that comes back works its open job on.
+
+/** A step that reads first: the job needs a second model call after it. */
+const READ_STEP = {
+  action: "tool_calls",
+  toolCalls: [{ name: "search_world", arguments: { query: "Ada" } }],
+};
+
+/** Every relay request of a page from now on, as "resume", "next" or "answer". */
+function relayRequests(page: Page): string[] {
+  const seen: string[] = [];
+  page.on("request", (request) => {
+    const match = /\/api\/assistant\/relay\/(\w+)/.exec(request.url());
+    if (match) seen.push(match[1]);
+  });
+  return seen;
+}
+
+/**
+ * The model calls of a two-part job: the first reads, the second is held by the page that makes
+ * it. From `answerFromNowOn` every call is answered, so the part is computed again and finishes.
+ */
+async function twoParts(page: Page, message: string) {
+  const calls: Route[] = [];
+  let answering = false;
+  await page.unroute(PROVIDER);
+  await page.route(PROVIDER, (route) => {
+    if (route.request().method() === "OPTIONS")
+      return route.fulfill({ status: 204, headers: CORS });
+    calls.push(route);
+    if (answering) return route.fulfill(completion(message));
+    if (calls.length > 1) return;
+    const read = completion("");
+    read.json.choices[0].message.content = JSON.stringify({ step: READ_STEP });
+    return route.fulfill(read);
+  });
+  return {
+    calls,
+    answerFromNowOn() {
+      answering = true;
+    },
+  };
+}
+
+async function sendAndReachPartTwo(page: Page, title: string) {
+  const world = await createTestWorld(page, title);
+  const parts = await twoParts(page, "Ada wohnt am Hafen.");
+  const drawer = await openAssistant(page, world.id);
+  await send(drawer, "Wo wohnt Ada?");
+  await expect.poll(() => parts.calls.length).toBe(2);
+  parts.answerFromNowOn();
+  return { world, parts };
+}
+
+test("A reload through the world list, in part two, finishes the job", async ({ page }) => {
+  const { world, parts } = await sendAndReachPartTwo(page, "Neuladen über die Weltliste");
+  const relay = relayRequests(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Welt öffnen" })).toBeVisible();
+  expect(relay).toEqual([]);
+  await page.getByRole("button", { name: `${world.title} – Welt öffnen` }).click();
+  // Taken up with the assistant closed, the first part not computed again.
+  await expect.poll(() => relay.includes("answer")).toBe(true);
+  expect(parts.calls.length).toBe(3);
+  await expect(page.getByText("Ada wohnt am Hafen.")).toHaveCount(0);
+  const drawer = await showAssistant(page);
+  await expect(drawer.getByText("Ada wohnt am Hafen.")).toBeVisible();
+  expect(relay.filter((kind) => kind === "resume")).toHaveLength(1);
+});
+
+test("A reload at the world's address with late capabilities finishes the job", async ({
+  page,
+}) => {
+  const { world, parts } = await sendAndReachPartTwo(page, "Neuladen mit Adresse");
+  const relay = relayRequests(page);
+  let letThrough: () => void = () => {};
+  const late = new Promise<void>((resolve) => {
+    letThrough = resolve;
+  });
+  await page.route("**/api/capabilities", async (route) => {
+    await late;
+    await route.fallback();
+  });
+  await page.goto(`/?world=${world.id}`);
+  await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
+  await page.waitForTimeout(1_500);
+  expect(relay).toEqual([]);
+  letThrough();
+  await expect.poll(() => relay.includes("answer")).toBe(true);
+  expect(parts.calls.length).toBe(3);
+  const drawer = await showAssistant(page);
+  await expect(drawer.getByText("Ada wohnt am Hafen.")).toBeVisible();
+});
+
+test("Leaving the world and coming back finishes the job", async ({ page }) => {
+  const { world } = await sendAndReachPartTwo(page, "Weltwechsel und zurück");
+  const relay = relayRequests(page);
+  await page.getByRole("button", { name: "Mehr", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Zur Weltauswahl" }).click();
+  await expect(page.getByRole("heading", { name: "Welt öffnen" })).toBeVisible();
+  await page.getByRole("button", { name: `${world.title} – Welt öffnen` }).click();
+  await expect.poll(() => relay.includes("answer")).toBe(true);
+  expect(relay.filter((kind) => kind === "resume")).toHaveLength(1);
+  // The drawer may still be open from before; its answer is in it either way.
+  if ((await page.getByText("Ada wohnt am Hafen.").count()) === 0) await showAssistant(page);
+  await expect(page.getByText("Ada wohnt am Hafen.")).toBeVisible();
+});
+
+test("A second tab leaves a computing tab alone for longer than a minute", async ({
+  page,
+  context,
+}) => {
+  // Longer than the minute a ticket waits to be picked up, below the two a cloud call may take.
+  test.setTimeout(180_000);
+  const world = await createTestWorld(page, "Zwei Tabs, einer rechnet");
+  const held = await silentProvider(page);
+  const first = await openAssistant(page, world.id);
+  await send(first, "Wo wohnt Ada?");
+  await expect.poll(() => held.length).toBe(1);
+
+  const other = await context.newPage();
+  try {
+    const relay = relayRequests(other);
+    let computed = 0;
+    await other.route(PROVIDER, (route) => {
+      computed += 1;
+      return route.abort();
+    });
+    await presentPageAsHosted(other);
+    await other.goto(`/?world=${world.id}`);
+    await expect(other.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
+    await other.waitForTimeout(65_000);
+    expect(relay).toEqual([]);
+    await held[0].fulfill(completion("Ada wohnt am Hafen."));
+    await expect(first.getByText("Ada wohnt am Hafen.")).toBeVisible();
+    expect(held.length).toBe(1);
+    expect(computed).toBe(0);
+    // The waiting tab reads the same answer.
+    const second = await showAssistant(other);
+    await expect(second.getByText("Ada wohnt am Hafen.")).toBeVisible();
+    expect(relay.includes("next")).toBe(false);
+  } finally {
+    await other.close();
+  }
+});
+
+test("The second tab takes the job over when the first is gone", async ({ page, context }) => {
+  const world = await createTestWorld(page, "Erster Tab zu");
+  const held = await silentProvider(page);
+  const first = await context.newPage();
+  const firstHeld = await silentProvider(first);
+  const drawer = await openAssistant(first, world.id);
+  await send(drawer, "Wo wohnt Ada?");
+  await expect.poll(() => firstHeld.length).toBe(1);
+
+  const relay = relayRequests(page);
+  await provider(page, "Ada wohnt am Hafen.");
+  const second = await openAssistant(page, world.id);
+  await page.waitForTimeout(1_500);
+  expect(relay).toEqual([]);
+  await first.close();
+  await expect(second.getByText("Ada wohnt am Hafen.")).toBeVisible();
+  expect(relay.filter((kind) => kind === "resume")).toHaveLength(1);
+  expect(held).toEqual([]);
+});
+
+test("A job of another session says so and can be cancelled", async ({ page }) => {
+  const { world } = await sendAndReachPartTwo(page, "Andere Sitzung");
+  // This local server has one session only; this is what a server answers another one.
+  await page.route("**/api/assistant/relay/resume*", (route) =>
+    route.fulfill({ status: 404, json: { ok: false, error: { code: "relay.ticket_not_found" } } }),
+  );
+  await page.goto(`/?world=${world.id}`);
+  const drawer = await showAssistant(page);
+  const notice = drawer.getByText(
+    "Dieser Auftrag wurde in einer anderen Sitzung gestartet und kann hier nicht weiterlaufen. Brich ihn ab und starte ihn neu.",
+  );
+  await expect(notice).toBeVisible();
+  const cancelled = page.waitForResponse(
+    (response) => response.url().includes("/api/assistant/job/cancel") && response.ok(),
+  );
+  await drawer.getByRole("button", { name: "Anfrage abbrechen" }).click();
+  await cancelled;
+  await expect(notice).toHaveCount(0);
 });

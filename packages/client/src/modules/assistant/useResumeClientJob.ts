@@ -1,4 +1,4 @@
-import { type RefObject, useEffect } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { useInstanceCapabilities } from "../../shared/capabilities";
 import { useLatest } from "../../shared/hooks/useLatest";
@@ -67,6 +67,20 @@ export function useResumeClientJob({
   const jobId = open?.jobId;
   const hadNoticeRef = useLatest(open?.jobNotice !== undefined);
 
+  // The browser may keep a page that was left and show it again as it was. Its loops ended with
+  // `pagehide`, so every open job is one to take up then, also one it sent itself.
+  const [shownAgain, setShownAgain] = useState(0);
+  useEffect(() => {
+    const show = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      ownJobs.current.clear();
+      setShownAgain((count) => count + 1);
+    };
+    globalThis.addEventListener("pageshow", show);
+    return () => globalThis.removeEventListener("pageshow", show);
+  }, [ownJobs]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shownAgain` is the trigger, not a value the effect reads.
   useEffect(() => {
     if (!known || !jobId || !entryId) return;
     if (ownJobs.current.has(jobId) || refusedJobs.has(jobId)) return;
@@ -93,5 +107,5 @@ export function useResumeClientJob({
     });
     // A loop already running is the conversation's to stop, when the job is over or it unmounts.
     return () => controller.abort();
-  }, [known, jobId, entryId, ownJobs, relayLoop, onNotice]);
+  }, [known, jobId, entryId, ownJobs, relayLoop, onNotice, shownAgain]);
 }
