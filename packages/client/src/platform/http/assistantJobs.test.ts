@@ -259,6 +259,22 @@ describe("assistant job API", () => {
     });
   });
 
+  it("hands any other failure on as its code and never throws the server's text", async () => {
+    const detail = "The local model did not complete the request within 300 seconds.";
+    const failed = {
+      ...queuedJob(),
+      status: "failed" as const,
+      error: detail,
+      errorType: "timeout",
+      httpStatus: 504,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, job: failed })));
+    await expect(application.assistant.wait("job-1")).rejects.toMatchObject({
+      message: "Assistant request failed.",
+      params: { jobError: { code: "timeout", detail } },
+    });
+  });
+
   it("scopes assistant progress to the selected world", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response({ ok: true, progress: null }));
     vi.stubGlobal("fetch", fetchMock);
