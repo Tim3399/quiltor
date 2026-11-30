@@ -34,9 +34,10 @@ from quiltor.modules.assistant.ports import (
 )
 
 #: Seconds a browser has to pick up a ticket before the job counts as abandoned (its tab is
-#: closed); until then the job occupies its account. Measured in T-414: the largest gap within
-#: a job was 32.1 s (cause not found), otherwise at most 2.5 s after an answer and 4.4 s after
-#: a lost connection. 60 s outlasts a gap of 32 s, not one of 180 s.
+#: closed); until then the job occupies its account. Chosen from a single observed value: one
+#: gap of 32.1 s within a job, cause unknown (T-419, 3.27). Otherwise at most 2.5 s after an
+#: answer and 4.4 s after a lost connection were measured (T-414). 60 s outlasts a gap of 32 s,
+#: not one of 180 s.
 DELIVER_SECONDS = 60.0
 #: Seconds a browser has to answer a ticket it picked up, by engine.
 ANSWER_SECONDS = {"webllm": 300.0, "cloud": 120.0}

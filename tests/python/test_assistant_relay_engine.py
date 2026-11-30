@@ -21,6 +21,7 @@ from unittest.mock import MagicMock, patch
 from quiltor.bootstrap.application import build_assistant_services
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
+    ANSWER_SECONDS,
     DELIVER_SECONDS,
     RelayAnswerTimeout,
     RelayDeliveryTimeout,
@@ -30,6 +31,7 @@ from quiltor.infrastructure.inference.relay.tickets import (
 )
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.modules.assistant.completion import _run_part
 from quiltor.modules.assistant.engines import ClientEngineFailure
 from quiltor.modules.assistant.jobs import AssistantJobRunner
 from quiltor.modules.assistant.ports import (
@@ -559,7 +561,7 @@ class _RelayRuntime:
         self.engine.close()
 
 
-class RelayRunnerTests(unittest.TestCase):
+class RelayRunnerCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.data = Path(self.tmp.name)
@@ -610,6 +612,8 @@ class RelayRunnerTests(unittest.TestCase):
         )
         return present(ticket)
 
+
+class RelayRunnerTests(RelayRunnerCase):
     def test_a_cancel_frees_the_account_for_its_next_client_job_at_once(self):
         runner = self._runner()
         try:
@@ -690,6 +694,118 @@ class RelayRunnerTests(unittest.TestCase):
             self.assertEqual(done["status"], "completed")
         finally:
             runner.close()
+
+
+class _ExtractionRuntime(_RelayRuntime):
+    """The first part of an extraction, with the retry the pipeline gives it (D-248)."""
+
+    def complete(self, question, *args, **kwargs):
+        return _run_part(lambda: super(_ExtractionRuntime, self).complete(question), 1)
+
+
+class ClosedTabTests(RelayRunnerCase):
+    """How long a closed tab keeps its account from the next client job (T-414)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.clock = FakeClock()
+        self.tickets = RelayTicketStore(clock=self.clock)
+        self.runtime_type: type[_RelayRuntime] = _RelayRuntime
+
+    def _runner(self, store_factory=None, assistant=None) -> AssistantJobRunner:
+        runner = super()._runner(store_factory, assistant)
+
+        def factory(job: dict[str, Any], request: dict[str, Any]) -> _RelayRuntime:
+            engine = RelayInferenceEngine(
+                self.tickets, job["id"], {"kind": "webllm", "grammar": True}, clock=self.clock
+            )
+            self.runtimes[job["id"]] = runtime = self.runtime_type(engine)
+            return runtime
+
+        runner.client_runtime_factory = factory
+        return runner
+
+    def _wait_issued(self, job_id: str, seq: int = 1) -> None:
+        for _ in range(600):
+            if any(
+                ticket.job_id == job_id and ticket.seq == seq and ticket.state == "issued"
+                for ticket in list(self.tickets._tickets.values())
+            ):
+                return
+            time.sleep(0.005)
+        self.fail("No ticket was issued.")
+
+    def _still_refused(self, runner: AssistantJobRunner, key: str) -> None:
+        time.sleep(0.2)  # several looks of the waiter at the clock
+        with self.assertRaises(ClientJobRunning):
+            self._submit(runner, key)
+
+    def _failed_and_free(self, runner: AssistantJobRunner, job: dict[str, Any]) -> dict[str, Any]:
+        done = runner.wait(job["id"], "alice", WORLD_ID, timeout=3)
+        self.assertEqual(done["status"], "failed")
+        self._submit(runner, "next")
+        return done
+
+    def test_an_unclaimed_ticket_holds_the_account_for_the_pick_up_deadline(self):
+        runner = self._runner()
+        try:
+            job = self._submit(runner, "closed")
+            self._wait_issued(job["id"])
+            self.clock.advance(DELIVER_SECONDS - 1)
+            self._still_refused(runner, "early")
+            self.clock.advance(1)
+            done = self._failed_and_free(runner, job)
+            self.assertEqual(done["engineError"], {"code": "client_unavailable"})
+        finally:
+            runner.close()
+
+    def test_a_tab_closed_while_computing_holds_the_account_for_the_answer_deadline(self):
+        runner = self._runner()
+        try:
+            job = self._submit(runner, "closed")
+            self._wait_delivered(job["id"])
+            self.clock.advance(ANSWER_SECONDS["webllm"] - 1)
+            self._still_refused(runner, "early")
+            self.clock.advance(1)
+            self.assertEqual(self._failed_and_free(runner, job)["errorType"], "timeout")
+        finally:
+            runner.close()
+
+    def test_a_tab_closed_during_an_extraction_adds_the_pick_up_deadline(self):
+        # The part is tried once more, and its second ticket finds no browser.
+        self.runtime_type = _ExtractionRuntime
+        runner = self._runner()
+        try:
+            job = self._submit(runner, "closed")
+            self._wait_delivered(job["id"])
+            self.clock.advance(ANSWER_SECONDS["webllm"])
+            self._wait_issued(job["id"], seq=2)
+            self.clock.advance(DELIVER_SECONDS - 1)
+            self._still_refused(runner, "early")
+            self.clock.advance(1)
+            done = self._failed_and_free(runner, job)
+            self.assertEqual(done["engineError"], {"code": "client_unavailable"})
+        finally:
+            runner.close()
+
+    def test_the_author_frees_the_account_by_cancelling_the_closed_tabs_job(self):
+        for delivered in (False, True):
+            with self.subTest(delivered=delivered):
+                runner = self._runner()
+                try:
+                    job = self._submit(runner, f"closed-{delivered}")
+                    if delivered:
+                        self._wait_delivered(job["id"])
+                    else:
+                        self._wait_issued(job["id"])
+                    runner.cancel(job["id"], "alice", WORLD_ID)
+                    done = runner.wait(job["id"], "alice", WORLD_ID, timeout=3)
+                    self.assertEqual(done["status"], "cancelled")
+                    after = self._submit(runner, f"after-{delivered}")
+                    runner.cancel(after["id"], "alice", WORLD_ID)
+                    runner.wait(after["id"], "alice", WORLD_ID, timeout=3)
+                finally:
+                    runner.close()
 
 
 class ClientCacheTests(unittest.TestCase):
