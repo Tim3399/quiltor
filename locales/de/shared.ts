@@ -97,6 +97,8 @@ export const shared = {
     "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
   logoutUnsaved:
     "Abmelden ist noch nicht möglich, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.",
+  logoutFailed:
+    "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:

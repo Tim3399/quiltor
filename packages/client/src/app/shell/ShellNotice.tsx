@@ -7,7 +7,8 @@ export type BlockedAction =
   | "exitWorldSaveFailed"
   | "exitWorldUnsaved"
   | "logoutSaveFailed"
-  | "logoutUnsaved";
+  | "logoutUnsaved"
+  | "logoutFailed";
 
 /**
  * The row under the bar that says what the bar has no room for (T-425): an action that did not

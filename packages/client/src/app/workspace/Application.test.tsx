@@ -7,7 +7,7 @@ import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 
-const actions = vi.hoisted(() => ({ close: vi.fn(), logout: vi.fn() }));
+const actions = vi.hoisted(() => ({ close: vi.fn(), logout: vi.fn(async () => ({})) }));
 const capabilities = vi.hoisted(() => ({ signOut: true }));
 
 vi.mock("../world/useWorldSession", () => ({
@@ -37,7 +37,11 @@ vi.mock("../world/useWorldSession", () => ({
   },
 }));
 vi.mock("../shell/useShellStatus", () => ({
-  useShellStatus: () => ({ account: { email: "author@example.org" }, logout: actions.logout }),
+  useShellStatus: () => ({
+    account: { email: "author@example.org" },
+    logout: actions.logout,
+    leave: vi.fn(),
+  }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
   useCapabilities: () => ({

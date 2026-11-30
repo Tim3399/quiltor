@@ -13,7 +13,8 @@ import type { useHistoryState } from "./useHistoryState";
 
 const shell = vi.hoisted(() => ({
   account: { sub: "ada", email: "ada@example.org" } as { sub?: string; email?: string } | null,
-  logout: () => undefined,
+  logout: () => Promise.resolve({}),
+  leave: () => undefined as void,
 }));
 
 vi.mock("../world/useWorldSession", () => ({
@@ -30,7 +31,7 @@ vi.mock("../world/useWorldSession", () => ({
   },
 }));
 vi.mock("../shell/useShellStatus", () => ({
-  useShellStatus: () => ({ account: shell.account, logout: shell.logout }),
+  useShellStatus: () => ({ account: shell.account, logout: shell.logout, leave: shell.leave }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
   useCapabilities: () => ({
@@ -249,15 +250,15 @@ describe("a draft kept from an earlier visit", () => {
   it("is removed when the author signs out", async () => {
     writeDraft(ADA, "manuscript", DRAFT, 4);
     writeDraft({ ...ADA, worldId: "world-b" }, "figures", { nodes: [], edges: [] }, 2);
-    const logout = vi.fn();
-    shell.logout = logout;
+    const leave = vi.fn();
+    shell.leave = leave;
     renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Entwurf verwerfen" }));
 
     fireEvent.click(await screen.findByRole("button", { name: /Mehr|Menü|Weitere/ }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Abmelden" }));
 
-    await waitFor(() => expect(logout).toHaveBeenCalled());
+    await waitFor(() => expect(leave).toHaveBeenCalled());
     expect(readDraft({ ...ADA, worldId: "world-b" }, "figures")).toBeNull();
   });
 });

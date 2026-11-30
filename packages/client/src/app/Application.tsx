@@ -419,7 +419,7 @@ export function App() {
   // Leaving the world or signing out that did not happen, until it is dismissed, tried again,
   // or no longer true because everything got saved.
   const [blockedAction, setBlockedAction] = useState<BlockedAction | null>(null);
-  if (blockedAction && allSaved(saves)) setBlockedAction(null);
+  if (blockedAction && blockedAction !== "logoutFailed" && allSaved(saves)) setBlockedAction(null);
   const workspaceSave =
     workspace.workspace === "text"
       ? manuscriptSave
@@ -838,9 +838,33 @@ export function App() {
     session.close,
     session.openExample,
   ]);
+  const signingOut = useRef(false);
   const logout = useCallback(async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
     setBlockedAction(null);
     try {
+      await flushAll();
+    } catch {
+      signingOut.current = false;
+      setBlockedAction("logoutSaveFailed");
+      return;
+    }
+    // The session first: until the server has ended it, the author is signed in, the documents
+    // stay bound to their world, and what this device keeps for the account stays (T-425).
+    let result: Awaited<ReturnType<typeof shell.logout>>;
+    try {
+      result = await shell.logout();
+    } catch {
+      setBlockedAction("logoutFailed");
+      return;
+    } finally {
+      signingOut.current = false;
+    }
+    try {
+      // What was typed while the request was out. The session is gone by now, so this fails
+      // where an edit is left over: the save status then offers to sign in again and the text
+      // stays, rather than being dropped with the page.
       await flushAll();
     } catch {
       setBlockedAction("logoutSaveFailed");
@@ -853,8 +877,8 @@ export function App() {
     // Drafts and assistant history belong to the person signed in on this device;
     // signing out leaves none behind.
     forgetAccountOnDevice(shell.account?.sub);
-    shell.logout();
-  }, [flushAll, releaseDocuments, shell.account?.sub, shell.logout]);
+    shell.leave(result);
+  }, [flushAll, releaseDocuments, shell.account?.sub, shell.logout, shell.leave]);
 
   const changeFigures = useCallback(
     (next: FigureState) => {

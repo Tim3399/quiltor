@@ -1,11 +1,13 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { writeAssistantHistory } from "../../modules/assistant";
 import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import { readDraft, writeDraft } from "./draftStore";
 import type { useHistoryState } from "./useHistoryState";
 
 // T-425: the connection drops while the author works.
@@ -94,7 +96,14 @@ const EXIT_FAILED =
 const LOGOUT_SAVE_FAILED =
   "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.";
 
-let save: ReturnType<typeof vi.spyOn<typeof quiltorClient.application.manuscript, "save">>;
+const LOGOUT_FAILED =
+  "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.";
+const OTHER_WORLD = { sub: "ada", worldId: "world-b" };
+
+const writeHistory = () => writeAssistantHistory("ada", "world-b", []);
+const historyKept = () => localStorage.getItem("quiltor-assistant.v2:ada:world-b") !== null;
+
+let save: MockInstance<typeof quiltorClient.application.manuscript.save>;
 
 function renderApp() {
   return render(
@@ -228,5 +237,91 @@ describe("signing out with unsaved text", () => {
     expect(shell.logout).not.toHaveBeenCalled();
     expect(shell.leave).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
+  });
+});
+
+describe("signing out when the request fails", () => {
+  it("keeps the editor, the drafts and saving, and says that it did not work", async () => {
+    writeDraft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
+    writeHistory();
+    shell.logout.mockRejectedValue(lost());
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    await choose("Abmelden");
+
+    expect(await screen.findByText(LOGOUT_FAILED)).toBeVisible();
+    expect(shell.leave).not.toHaveBeenCalled();
+    expect(readDraft(OTHER_WORLD, "manuscript")).not.toBeNull();
+    expect(historyKept()).toBe(true);
+
+    // The very first edit counts, and it is saved.
+    type("Anfang");
+    await waitFor(
+      () =>
+        expect(save).toHaveBeenLastCalledWith(
+          expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
+        ),
+      { timeout: 3000 },
+    );
+    expect(await screen.findByText(/^Gespeichert/)).toBeVisible();
+    // Saving does not make the message untrue; only the author or the next try takes it away.
+    expect(screen.getByText(LOGOUT_FAILED)).toBeVisible();
+
+    shell.logout.mockResolvedValue({ logoutUrl: "https://id.test/" });
+    await choose("Abmelden");
+    await waitFor(() =>
+      expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/" }),
+    );
+    expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
+    expect(historyKept()).toBe(false);
+  });
+
+  it("forgets nothing before the server has ended the session", async () => {
+    writeDraft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
+    let end: (result: { logoutUrl?: string }) => void = () => undefined;
+    shell.logout.mockReturnValue(
+      new Promise((resolve) => {
+        end = resolve;
+      }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    await choose("Abmelden");
+    await waitFor(() => expect(shell.logout).toHaveBeenCalled());
+    expect(readDraft(OTHER_WORLD, "manuscript")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+
+    // A second click while it runs does not ask twice.
+    await choose("Abmelden");
+    expect(shell.logout).toHaveBeenCalledOnce();
+
+    await act(async () => end({}));
+    await waitFor(() => expect(shell.leave).toHaveBeenCalled());
+    expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
+  });
+
+  it("keeps text typed while the session was ending, and offers to sign in again", async () => {
+    let end: (result: { logoutUrl?: string }) => void = () => undefined;
+    shell.logout.mockReturnValue(
+      new Promise((resolve) => {
+        end = resolve;
+      }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    await choose("Abmelden");
+    await waitFor(() => expect(shell.logout).toHaveBeenCalled());
+    save.mockRejectedValue(
+      new ApplicationGatewayError("Bitte melde dich an.", "auth.unauthenticated", {
+        category: "unauthorized",
+      }),
+    );
+    type("Anfang");
+    await act(async () => end({}));
+
+    expect(await screen.findByRole("button", { name: "In neuem Tab anmelden" })).toBeVisible();
+    expect(screen.getByText(LOGOUT_SAVE_FAILED)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
+    expect(shell.leave).not.toHaveBeenCalled();
   });
 });
