@@ -66,17 +66,29 @@ export function TimelineStrip({
   // At hand width the strip's row is capped and scrolls inside, and a touch screen shows no
   // scrollbar: a chosen moment's details opened under the edge, unseen (F-328-7). Bring them
   // in once per choice; where they already fit, "nearest" moves nothing.
+  // T-409 prototype: the variant under comparison, set on <html> by the capture spec.
+  const variant =
+    typeof document === "undefined" ? undefined : document.documentElement.dataset.t409;
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new choice closes the details
+  useEffect(() => setDetailsOpen(false), [activeId]);
   useEffect(() => {
     if (playing || !activeId) return;
+    if (variant === "c" && !detailsOpen) return;
+    if (variant === "b") {
+      detailsRef.current?.closest(".timeline-strip")?.scrollTo?.({ top: 0 });
+      return;
+    }
     detailsRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [activeId, playing]);
+  }, [activeId, playing, variant, detailsOpen]);
 
   return (
     <section
       ref={rootRef}
-      className={`timeline-strip ${playing ? "is-playing" : ""}`}
+      className={`timeline-strip ${playing ? "is-playing" : ""} ${active ? "has-active" : ""}`}
       aria-label={t("timelineStripLabel")}
     >
+      <div className="timeline-pin">
       <div className="timeline-heading">
         <Clock3 />
         <span>{t("timeToggle")}</span>
@@ -116,6 +128,7 @@ export function TimelineStrip({
           </div>
         ))}
       </ScrollArea>
+      </div>
       <div className="timeline-add">
         <TextField
           fieldClassName="timeline-title-field"
@@ -150,7 +163,21 @@ export function TimelineStrip({
         />
       </div>
       {active && (
-        <div ref={detailsRef} className="timeline-details">
+        <Button
+          size="compact"
+          className="timeline-details-toggle"
+          aria-expanded={detailsOpen}
+          onClick={() => setDetailsOpen((open) => !open)}
+        >
+          {detailsOpen ? "Bearbeiten schließen" : `„${active.title}“ bearbeiten`}
+        </Button>
+      )}
+      {active && (
+        <div
+          ref={detailsRef}
+          className="timeline-details"
+          data-open={detailsOpen ? "true" : "false"}
+        >
           <TextField
             fieldClassName="timeline-detail-field"
             className="timeline-detail-input"

@@ -330,3 +330,73 @@
     flex: none;
   }
 }
+
+/* T-409 prototype: three ways to stop a chosen moment pushing the heading and track out of a
+   phone's strip (F-328-8). Switched by html[data-t409]; nothing here ships. */
+.timeline-pin {
+  display: contents;
+}
+
+.timeline-details-toggle {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  /* A: heading and track stay pinned at the strip's top; add row and details scroll under them. */
+  html[data-t409="a"] .timeline-pin {
+    position: sticky;
+    z-index: var(--z-local);
+    top: 0;
+    flex: 1 1 100%;
+    min-width: 0;
+    display: grid;
+    gap: var(--space-8);
+    margin-top: calc(-1 * var(--space-8));
+    padding-top: var(--space-8);
+    padding-bottom: var(--space-4);
+    border-bottom: 1px solid var(--line);
+    background: var(--panel);
+  }
+
+  html[data-t409="a"] .timeline-details,
+  html[data-t409="a"] .timeline-add {
+    scroll-margin-top: 124px;
+  }
+
+  /* B: while a moment is chosen the add row steps aside and the details are packed tight, so
+     that the whole strip fits and nothing has to scroll. "Gesamtsicht" brings the add row back. */
+  html[data-t409="b"] .timeline-strip.has-active .timeline-add {
+    display: none;
+  }
+
+  html[data-t409="b"] .timeline-details {
+    grid-template-columns: 44px minmax(0, 1fr) 140px;
+    gap: var(--space-4) var(--space-8);
+    align-items: center;
+  }
+
+  html[data-t409="b"] .timeline-details > .timeline-detail-field:first-child {
+    grid-column: 1 / 3;
+  }
+
+  html[data-t409="b"] .timeline-details > .note-editor {
+    grid-column: 1 / -1;
+  }
+
+  html[data-t409="b"] .timeline-delete-blocked {
+    grid-column: 2 / -1;
+  }
+
+  /* C: a chosen moment shows one line, "bearbeiten"; the details open only on request. */
+  html[data-t409="c"] .timeline-strip.has-active .timeline-details-toggle {
+    flex: 1 1 100%;
+    display: flex;
+    justify-content: center;
+    border: 1px solid var(--line);
+    background: var(--paper);
+  }
+
+  html[data-t409="c"] .timeline-details[data-open="false"] {
+    display: none;
+  }
+}
