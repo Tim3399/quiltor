@@ -151,19 +151,19 @@ describe("saving without a connection", () => {
     // The save status is the one that announces it.
     expect(notice()?.querySelector("[aria-live]")).toHaveAttribute("aria-live", "off");
 
-    // Neither typing on nor the attempts in between take the row away.
-    let seen = 0;
-    const observer = new MutationObserver(() => {
-      if (!notice()) seen += 1;
-    });
-    observer.observe(document.body, { childList: true, subtree: true });
-    type("Anfang+");
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(2), { timeout: 3000 });
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeVisible(),
+    // Neither typing on nor an attempt that is still out takes the row away.
+    let fail: (reason: unknown) => void = () => undefined;
+    save.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
     );
-    observer.disconnect();
-    expect(seen).toBe(0);
+    type("Anfang+");
+    expect(inNotice(UNREACHABLE)).toBeVisible();
+    await screen.findByText("Speichert …", {}, { timeout: 3000 });
+    expect(inNotice(UNREACHABLE)).toBeVisible();
+    await act(async () => fail(lost()));
+    await screen.findByRole("button", { name: "Erneut versuchen" });
     expect(inNotice(UNREACHABLE)).toBeVisible();
 
     save.mockResolvedValue(saved);
@@ -293,6 +293,7 @@ describe("signing out when the request fails", () => {
 
     // A second click while it runs does not ask twice.
     await choose("Abmelden");
+    await act(() => new Promise<void>((done) => setTimeout(done, 50)));
     expect(shell.logout).toHaveBeenCalledOnce();
 
     await act(async () => end({}));
