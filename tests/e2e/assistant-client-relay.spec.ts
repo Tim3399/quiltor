@@ -206,8 +206,8 @@ test("After a cancel a new job can start at once", async ({ page }) => {
 });
 
 test("Closing the tab lets the client job fail", async ({ page, request }) => {
-  // The job waits for the browser to pick up its call: 20 seconds (DELIVER_SECONDS).
-  test.setTimeout(120_000);
+  // The job waits for the browser to pick up its call: 60 seconds (DELIVER_SECONDS).
+  test.setTimeout(180_000);
   const world = await createTestWorld(page, "Eigene Engine geschlossen");
   await provider(page, "Kommt nie an.");
   // The tab's relay polls never reach the server, so its call stays undelivered when it closes.
@@ -233,7 +233,7 @@ test("Closing the tab lets the client job fail", async ({ page, request }) => {
         const job = await request.get(`/api/assistant/job?id=${jobId}&world=${world.id}`);
         return ((await job.json()) as { job: { status: string } }).job.status;
       },
-      { timeout: 60_000, intervals: [1_000] },
+      { timeout: 100_000, intervals: [1_000] },
     )
     .toBe("failed");
 
