@@ -14,7 +14,7 @@ import type { useHistoryState } from "./useHistoryState";
 const shell = vi.hoisted(() => ({
   account: { sub: "ada", email: "ada@example.org" } as { sub?: string; email?: string } | null,
   logout: () => Promise.resolve({}),
-  leave: () => undefined as void,
+  leave: (): void => undefined,
 }));
 
 vi.mock("../world/useWorldSession", () => ({

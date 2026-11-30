@@ -1,5 +1,4 @@
-import { X } from "lucide-react";
-import { Alert, IconButton } from "../../design";
+import { Alert, Button } from "../../design";
 import { useI18n } from "../../i18n";
 
 /** Why leaving the world or signing out did not happen; each one is its own message. */
@@ -30,13 +29,9 @@ export function ShellNotice({
       <Alert
         tone="danger"
         action={
-          <IconButton
-            label={t("closeMessage")}
-            icon={<X />}
-            appearance="ghost"
-            size="compact"
-            onClick={onDismiss}
-          />
+          <Button appearance="secondary" size="compact" onClick={onDismiss}>
+            {t("closeMessage")}
+          </Button>
         }
       >
         {t(blocked)}
