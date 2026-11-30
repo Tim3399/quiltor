@@ -279,6 +279,8 @@ export interface ChapterTreeFolderRowProps {
   chapterCount: number;
   childrenId: string;
   folderTitle: string;
+  /** A new folder's placeholder name is selected, so typing replaces it. */
+  selectFolderTitle: boolean;
   dragDrop: ChapterTreeDragDrop;
   onFolderTitle: (title: string) => void;
   onToggle: () => void;
@@ -299,6 +301,7 @@ export function ChapterTreeFolderRow({
   chapterCount,
   childrenId,
   folderTitle,
+  selectFolderTitle,
   dragDrop,
   onFolderTitle,
   onToggle,
@@ -334,6 +337,9 @@ export function ChapterTreeFolderRow({
           labelHidden
           value={folderTitle}
           autoFocus
+          onFocus={(event) => {
+            if (selectFolderTitle) event.currentTarget.select();
+          }}
           onChange={(event) => onFolderTitle(event.target.value)}
           onBlur={onCommit}
           onKeyDown={(event) => {

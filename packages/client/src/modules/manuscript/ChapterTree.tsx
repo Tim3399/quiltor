@@ -90,6 +90,7 @@ export function ChapterTree({
   }, [structure]);
   const [editingFolderId, setEditingFolderId] = useState<string>();
   const [folderTitle, setFolderTitle] = useState("");
+  const [selectFolderTitle, setSelectFolderTitle] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () =>
       new Set(
@@ -124,6 +125,7 @@ export function ChapterTree({
     );
     setEditingFolderId(folderId);
     setFolderTitle(t("newFolderTitle"));
+    setSelectFolderTitle(true);
   };
 
   const commitFolderTitle = (folderId: string) => {
@@ -213,12 +215,14 @@ export function ChapterTree({
           chapterCount={chapterCountByFolder.get(folder.id) ?? 0}
           childrenId={childrenId}
           folderTitle={folderTitle}
+          selectFolderTitle={selectFolderTitle}
           dragDrop={dragDrop}
           onFolderTitle={setFolderTitle}
           onToggle={() => toggleFolder(folder.id)}
           onRename={() => {
             setEditingFolderId(folder.id);
             setFolderTitle(folder.title);
+            setSelectFolderTitle(false);
           }}
           onDelete={() => onStructureChange(deleteFolder(structure, folder.id))}
           onCommit={() => commitFolderTitle(folder.id)}
