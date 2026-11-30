@@ -64,7 +64,12 @@ test.describe("map image orientation", () => {
           const once = await prepareMapImage(new Blob([new Uint8Array(bytes)], { type }));
           // The stored result has no EXIF left, so a second upload must leave it as it is.
           const twice = await prepareMapImage(once);
-          return { once: await measure(once), twice: await measure(twice), same: once === twice };
+          return {
+            once: await measure(once),
+            twice: await measure(twice),
+            same: once === twice,
+            type: once.type,
+          };
         },
         { url: moduleUrl, bytes: fixture(sample.name), type: sample.type },
       );
@@ -77,6 +82,51 @@ test.describe("map image orientation", () => {
         expect(isSea(sample.sea === "right" ? shown.left : shown.right)).toBe(false);
       }
       expect(result.same).toBe(true);
+      // A PNG stays lossless; the lossy sources are recoded as WebP.
+      expect(result.type).toBe(sample.type === "image/png" ? "image/png" : "image/webp");
     });
   }
+
+  test("recodes a turned PNG as WebP once lossless would exceed the upload ceiling", async ({
+    page,
+  }) => {
+    const result = await page.evaluate(
+      async ({ url, bytes }) => {
+        const { prepareMapImage, MAX_MAP_IMAGE_BYTES } = (await import(url)) as {
+          prepareMapImage: (file: Blob) => Promise<Blob>;
+          MAX_MAP_IMAGE_BYTES: number;
+        };
+        // Noise does not compress: 2048 x 2048 random pixels stay above the ceiling as PNG.
+        const canvas = new OffscreenCanvas(2048, 2048);
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("no 2d context");
+        const noise = context.createImageData(2048, 2048);
+        for (let offset = 0; offset < noise.data.length; offset += 65_536) {
+          crypto.getRandomValues(noise.data.subarray(offset, offset + 65_536));
+        }
+        for (let alpha = 3; alpha < noise.data.length; alpha += 4) noise.data[alpha] = 255;
+        context.putImageData(noise, 0, 0);
+        const plain = new Uint8Array(
+          await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer(),
+        );
+        // Carry the fixture's eXIf chunk over, right behind the 33 byte signature and IHDR.
+        const donor = new Uint8Array(bytes);
+        const view = new DataView(donor.buffer);
+        let position = 8;
+        while (String.fromCharCode(...donor.subarray(position + 4, position + 8)) !== "eXIf") {
+          position += view.getUint32(position) + 12;
+        }
+        const exif = donor.subarray(position, position + view.getUint32(position) + 12);
+        const turned = new Blob([plain.subarray(0, 33), exif, plain.subarray(33)], {
+          type: "image/png",
+        });
+        const stored = await prepareMapImage(turned);
+        return { source: turned.size, type: stored.type, size: stored.size, MAX_MAP_IMAGE_BYTES };
+      },
+      { url: moduleUrl, bytes: fixture("map-exif6.png") },
+    );
+    expect(result.source).toBeGreaterThan(result.MAX_MAP_IMAGE_BYTES);
+    expect(result.type).toBe("image/webp");
+    expect(result.size).toBeLessThanOrEqual(result.MAX_MAP_IMAGE_BYTES);
+  });
 });

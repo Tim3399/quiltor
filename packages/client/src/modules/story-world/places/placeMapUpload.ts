@@ -74,11 +74,13 @@ export async function prepareMapImage(file: Blob): Promise<Blob> {
   // so a browser that applies the tag anyway cannot turn it a second time.
   let source: Blob = file;
   let orientation = 1;
+  let turnedPng = false;
   try {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const found = readExifOrientation(bytes);
     if (found && found.value !== 1) {
       orientation = found.value;
+      turnedPng = found.pngCrc !== undefined;
       source = new Blob([withUprightOrientation(bytes, found)], { type: file.type });
     }
   } catch {
@@ -102,6 +104,12 @@ export async function prepareMapImage(file: Blob): Promise<Blob> {
     if (!context) return file;
     context.setTransform(...upright.matrix);
     context.drawImage(bitmap, 0, 0, width, height);
+    if (turnedPng) {
+      // Turning a PNG must not cost a drawn map its fine lines. Only one that
+      // would no longer clear the upload ceiling is recoded like the rest.
+      const lossless = await canvas.convertToBlob({ type: "image/png" });
+      if (lossless.size <= MAX_MAP_IMAGE_BYTES) return lossless;
+    }
     return await canvas.convertToBlob({ type: "image/webp", quality: RECODE_QUALITY });
   } catch {
     return file;
