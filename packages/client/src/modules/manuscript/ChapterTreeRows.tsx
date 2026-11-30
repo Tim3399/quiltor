@@ -102,6 +102,8 @@ export interface ChapterTreeChapterRowProps {
   selected: boolean;
   label: string;
   number: string;
+  /** The widest number in the tree: every row reserves its width, so the titles align. */
+  widestNumber: string;
   /** What a screen reader says -- the row itself shows old-style figures and columns. */
   spokenLabel: string;
   words: ReactNode;
@@ -118,6 +120,7 @@ export function ChapterTreeChapterRow({
   selected,
   label,
   number,
+  widestNumber,
   spokenLabel,
   words,
   storyTime,
@@ -170,7 +173,9 @@ export function ChapterTreeChapterRow({
         onDragEnd={dragDrop.endDrag}
       >
         <span className="binder-chapter-content">
-          <span className="chapter-number">{number}</span>
+          <span className="chapter-number" data-widest={widestNumber}>
+            {number}
+          </span>
           <span className="chapter-name">{label}</span>
           <span className="chapter-meta">
             <span className="chapter-words">{words}</span>

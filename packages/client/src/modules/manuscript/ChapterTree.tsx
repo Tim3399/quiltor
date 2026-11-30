@@ -18,7 +18,7 @@ import { ChapterActionsMenu, type ChapterActionsMenuProps } from "./ChapterActio
 import { chapterStoryTimeLabel } from "./ChapterStoryTimeFields";
 import { ChapterTreeChapterRow, ChapterTreeEntry, ChapterTreeFolderRow } from "./ChapterTreeRows";
 import type { Chapter, Manuscript, ManuscriptStructure, ManuscriptTreeItem } from "./model";
-import { romanNumeral } from "./romanNumeral";
+import { romanNumeral, widestRomanNumeral } from "./romanNumeral";
 import { useChapterTreeDragDrop } from "./useChapterTreeDragDrop";
 import { wordCount } from "./wordCount";
 import type { ManuscriptChapterFilter } from "./workspaceTypes";
@@ -65,6 +65,7 @@ export function ChapterTree({
     () => new Map(flattenChapterIds(structure).map((chapterId, index) => [chapterId, index + 1])),
     [structure],
   );
+  const widestNumber = useMemo(() => widestRomanNumeral(numberById.size), [numberById]);
   const currentItem = current
     ? structure.items.find((item) => item.kind === "chapter" && item.chapterId === current.id)
     : undefined;
@@ -174,6 +175,7 @@ export function ChapterTree({
             selected={chapter.id === current?.id}
             label={title}
             number={romanNumeral(position)}
+            widestNumber={widestNumber}
             /* What is spoken is the ordinary number: an old-style figure is type, not a
                word, and a screen reader otherwise says "I". Without a label of its own the
                row's columns also collapsed into "IKapitel im Bogen0 Woerter" -- the computed
