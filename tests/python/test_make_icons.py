@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, cast
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "distribution" / "tooling"))
@@ -56,6 +57,101 @@ class WebIconTests(unittest.TestCase):
             self.assertEqual(picture, make_icons.brand_png(px).read_bytes(), name)
         tray = (make_icons.OUT_DIR / "tray.png").read_bytes()
         self.assertEqual(tray, make_icons.brand_png(64).read_bytes())
+
+    def test_the_windows_icon_holds_the_brand_picture_at_every_size(self):
+        data = (make_icons.OUT_DIR / "icon.ico").read_bytes()
+        frames = make_icons._frames(data)
+        self.assertEqual([size for _, size, _ in frames], [(s, s) for s in make_icons.ICO_SIZES])
+        self.assertEqual(frames, make_icons._frames(make_icons._ico(make_icons.ICO_SIZES)))
+
+    def test_the_macos_icon_holds_the_brand_picture_at_every_size_it_stores(self):
+        with Image.open(make_icons.OUT_DIR / "icon.icns") as opened:
+            # IcnsImageFile picks a size by assignment and load(scale); its stubs say neither.
+            image = cast(Any, opened)
+            stored = sorted(image.info["sizes"])
+            self.assertTrue(stored, "icon.icns holds no pictures")
+            for width, height, scale in stored:
+                px = width * scale
+                self.assertEqual(width, height)
+                image.size = (width, height)
+                image.load(scale)
+                expected = make_icons._brand(px)
+                label = f"{width}@{scale}x"
+                self.assertEqual(image.size, expected.size, label)
+                self.assertEqual(image.convert("RGBA").tobytes(), expected.tobytes(), label)
+
+    def test_the_macos_icon_stores_every_frame_macos_looks_for(self):
+        data = (make_icons.OUT_DIR / "icon.icns").read_bytes()
+        kinds = [kind.decode("ascii") for kind, _ in make_icons.icns_elements(data)]
+        # ic04/ic05 are the 16 and 32 px 1x frames; without them macOS scales a larger one down.
+        self.assertEqual(
+            kinds,
+            [
+                "TOC ",
+                "ic04",
+                "ic05",
+                "ic07",
+                "ic08",
+                "ic09",
+                "ic10",
+                "ic11",
+                "ic12",
+                "ic13",
+                "ic14",
+            ],
+        )
+        # and the writer still makes the same list, so a redraw cannot drop them again
+        written = [
+            kind.decode("ascii") for kind, _ in make_icons.icns_elements(make_icons.icns_file())
+        ]
+        self.assertEqual(written, kinds)
+
+    def test_the_small_macos_frames_decode_to_the_brand_pictures(self):
+        elements = dict(make_icons.icns_elements((make_icons.OUT_DIR / "icon.icns").read_bytes()))
+        for kind, px in make_icons.ICNS_ARGB_FRAMES.items():
+            payload = elements[kind]
+            self.assertEqual(payload[:4], b"ARGB", kind)
+            planes, rest = [], payload[4:]
+            for _ in range(4):  # alpha, red, green, blue
+                plane = bytearray()
+                while len(plane) < px * px:
+                    control, rest = rest[0], rest[1:]
+                    if control < 0x80:
+                        plane += rest[: control + 1]
+                        rest = rest[control + 1 :]
+                    else:
+                        plane += rest[:1] * (control - 0x80 + 3)
+                        rest = rest[1:]
+                self.assertEqual(len(plane), px * px, kind)
+                planes.append(bytes(plane))
+            self.assertEqual(rest, b"", kind)
+            rgba = bytearray(px * px * 4)
+            rgba[0::4], rgba[1::4], rgba[2::4], rgba[3::4] = (
+                planes[1],
+                planes[2],
+                planes[3],
+                planes[0],
+            )
+            # the colour is stored premultiplied by alpha, the way iconutil reads it
+            expected = make_icons.premultiplied(make_icons._brand(px).tobytes())
+            self.assertEqual(bytes(rgba), expected, kind)
+            self.assertEqual(payload, make_icons.icns_argb(px), kind)
+
+    def test_the_small_macos_frames_store_colour_premultiplied_by_alpha(self):
+        self.assertEqual(
+            make_icons.premultiplied(bytes([242, 229, 205, 179, 242, 229, 206, 36, 9, 8, 7, 0])),
+            bytes([170, 161, 144, 179, 34, 32, 29, 36, 0, 0, 0, 0]),
+        )
+        self.assertEqual(
+            make_icons.premultiplied(bytes([200, 100, 50, 255])), bytes([200, 100, 50, 255])
+        )
+        # a partly transparent pixel of the real 16 px frame is no longer its straight colour
+        straight = make_icons._brand(16).tobytes()
+        partly = [i for i in range(0, len(straight), 4) if 0 < straight[i + 3] < 255]
+        self.assertTrue(partly, "the 16 px picture has no partly transparent pixel")
+        elements = dict(make_icons.icns_elements((make_icons.OUT_DIR / "icon.icns").read_bytes()))
+        self.assertEqual(elements[b"ic04"], make_icons.icns_argb(16))
+        self.assertNotEqual(make_icons.premultiplied(straight), straight)
 
 
 if __name__ == "__main__":
