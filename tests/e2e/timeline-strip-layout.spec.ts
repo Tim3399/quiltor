@@ -459,6 +459,7 @@ test.describe("Turning a phone while the new-moment field has the focus", () => 
  */
 const WIDE_SCREENS = [
   // [width, height, touch, share of the details, share of the name field] on 10dd659a
+  // Wider than a phone standing up (round 1)
   [667, 320, true, 0.29, 0.62],
   [740, 360, true, 0.33, 0.82],
   [844, 390, true, 0.41, 1],
@@ -466,6 +467,16 @@ const WIDE_SCREENS = [
   [800, 600, false, 1, 1],
   [768, 1024, true, 1, 1],
   [1280, 800, false, 1, 1],
+  [641, 640, true, 0.85, 1],
+  [900, 760, false, 1, 1],
+  // A phone of up to 640px on its side, where the phone layout applies but does not fit (round 2)
+  [640, 360, true, 0.33, 1],
+  [568, 320, true, 0.24, 1],
+  // A phone standing up: the details stand wholly in the strip, as they did on 10dd659a
+  [320, 640, true, 1, 1],
+  [360, 640, true, 1, 1],
+  [360, 740, true, 1, 1],
+  [390, 844, true, 1, 1],
 ] as const;
 
 for (const [width, height, touch, details, name] of WIDE_SCREENS) {
@@ -511,3 +522,96 @@ for (const [width, height, touch, details, name] of WIDE_SCREENS) {
     });
   });
 }
+
+/**
+ * F-409-5 b): a moment chosen standing up and then turned (and back) must show what a fresh
+ * choice shows in the new size. The strip's measure decides again at the turn.
+ */
+const TURNS = [
+  [360, 740, 740, 360],
+  [390, 844, 844, 390],
+  [320, 667, 667, 320],
+  [740, 360, 360, 740],
+  [844, 390, 390, 844],
+  [667, 320, 320, 667],
+] as const;
+
+async function detailShares(page: Page) {
+  return page.locator(".timeline-strip").evaluate((s) => {
+    const a = s.getBoundingClientRect();
+    const of = (selector: string) => {
+      const el = s.querySelector(selector);
+      if (!el) return 0;
+      const r = el.getBoundingClientRect();
+      const visible = Math.max(0, Math.min(r.bottom, a.bottom) - Math.max(r.top, a.top));
+      return visible / r.height;
+    };
+    return { details: of(".timeline-details"), name: of(".timeline-details input") };
+  });
+}
+
+for (const [fromW, fromH, toW, toH] of TURNS) {
+  test.describe(`Turning a phone from ${fromW}x${fromH} to ${toW}x${toH}`, () => {
+    test.use({ viewport: { width: fromW, height: fromH }, hasTouch: true, isMobile: false });
+
+    test("shows what a fresh choice shows in the new size", async ({ page }) => {
+      const world = await seedExampleWorld(page, { open: false });
+      const choose = async (target: Page) => {
+        await target.goto(`/?world=${world.id}`);
+        await target.getByRole("button", { name: "Figuren", exact: true }).click();
+        const strip = target.locator(".timeline-strip");
+        await expect(strip).toBeVisible();
+        await strip.getByRole("button", { name: world.text("moment.t1.title") }).tap();
+        await expect(strip).toHaveClass(/has-moment/);
+        await target.waitForTimeout(500);
+      };
+      // Fresh in the new size, in a page of its own.
+      const fresh = await page.context().newPage();
+      await fresh.setViewportSize({ width: toW, height: toH });
+      await choose(fresh);
+      const expected = await detailShares(fresh);
+      await fresh.close();
+
+      // Chosen in the old size, then turned.
+      await choose(page);
+      await page.setViewportSize({ width: toW, height: toH });
+      await page.waitForTimeout(700);
+      const turned = await detailShares(page);
+      expect(
+        turned.details,
+        `details after the turn: ${JSON.stringify({ turned, expected })}`,
+      ).toBeGreaterThanOrEqual(expected.details - 0.02);
+      expect(
+        turned.name,
+        `name field after the turn: ${JSON.stringify({ turned, expected })}`,
+      ).toBeGreaterThanOrEqual(expected.name - 0.02);
+    });
+  });
+}
+
+/**
+ * F-409-6: the focus is handed on at a turn only if it lies in the new-moment row; one the author
+ * gave up before (the keyboard closed, a tap on the map) stays where she put it.
+ */
+test.describe("Turning a phone after the focus has left the new-moment field", () => {
+  test.use({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: false });
+
+  test("the focus does not jump to the chosen moment", async ({ page }) => {
+    const world = await seedExampleWorld(page, { open: false });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
+    await field.focus();
+    await strip
+      .getByRole("button", { name: world.text("moment.t1.title") })
+      .evaluate((button) => (button as HTMLButtonElement).click());
+    await expect(strip).toHaveClass(/has-moment/);
+    await field.evaluate((element) => (element as HTMLElement).blur());
+    await page.setViewportSize({ width: 360, height: 640 });
+    await expect(field).toBeHidden();
+    await page.waitForTimeout(500);
+    const active = await page.evaluate(() => document.activeElement?.tagName);
+    expect(active, "the focus stays on the page").toBe("BODY");
+  });
+});

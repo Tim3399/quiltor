@@ -27,6 +27,23 @@ function isPacked(row: HTMLElement | null) {
   return !!row && getComputedStyle(row).display === "none";
 }
 
+function isLandscape() {
+  return window.innerWidth > window.innerHeight;
+}
+
+/**
+ * Where a chosen moment's details are to stand: if the whole strip fits its row, at its top, so
+ * heading and track stay in view (the phone layout aims at this). If it does not -- the strip is
+ * capped at 40% of the stage and scrolls inside, a touch screen shows no scrollbar -- bring the
+ * details in, as before T-409 (F-328-7). The strip's own measure decides, not the window's width.
+ */
+function settleDetails(details: HTMLElement | null) {
+  const strip = details?.parentElement;
+  if (!details || !strip) return;
+  if (strip.scrollHeight <= strip.clientHeight + 1) strip.scrollTo?.({ top: 0 });
+  else details.scrollIntoView?.({ block: "nearest" });
+}
+
 /** The chosen moment's own button: the nearest place for a focus that lost its field. */
 function focusMoment(track: HTMLElement | null, id: string) {
   track
@@ -79,51 +96,62 @@ export function TimelineStrip({
   // The new-moment row steps aside at hand width while a moment is chosen, and the details are
   // packed so that heading, track and details fit the strip together (F-328-8). That is the
   // stylesheet's decision (TimelineStrip.css, max-width 640px); the row being hidden is how this
-  // code learns of it, so the width is named only there.
+  // code learns of it, so the width is named only there. Whether it really all fits is measured,
+  // not read off the width (F-409-5).
   useEffect(() => {
     if (playing || !activeId) return;
-    if (isPacked(addRef.current)) {
-      // Everything fits: the strip starts at its top, so heading and track stay in view.
-      detailsRef.current?.parentElement?.scrollTo?.({ top: 0 });
-      // A field in the hidden row that had the focus would drop it to the page.
-      if (addRef.current?.contains(document.activeElement)) {
-        focusMoment(trackRef.current, activeId);
-      }
-    } else {
-      // Wider than a phone standing up the strip is capped at 40% of the stage and scrolls
-      // inside, and a touch screen shows no scrollbar: bring the details in (F-328-7, F-409-1).
-      detailsRef.current?.scrollIntoView?.({ block: "nearest" });
+    settleDetails(detailsRef.current);
+    // A field in the hidden row that had the focus would drop it to the page.
+    if (isPacked(addRef.current) && addRef.current?.contains(document.activeElement)) {
+      focusMoment(trackRef.current, activeId);
     }
   }, [activeId, playing]);
 
-  // Turning the phone while the focus is in the new-moment row: the row goes away with the
-  // focus, and no choice or playback step is there to hand it on (F-409-3).
-  const focusWasInAddRow = useRef(false);
+  // Turning the phone: the same as a fresh choice in the new size (F-409-5). A turn is told from
+  // an on-screen keyboard shrinking the window by the window staying in its orientation, and the
+  // focus is handed on only if it lies in the new-moment row now, at the turn (F-409-3, F-409-6).
+  const landscape = useRef(isLandscape());
+  // Whether the focus lies in the row. A focus that the author gave up while the row was shown
+  // (a tap on the map, the keyboard closed) is not in it; one that the turn took off the hidden
+  // field is -- the layout already hides the row when the browser lets go of the focus.
+  const focusWasInRow = useRef(false);
   useEffect(() => {
-    const track = (event: FocusEvent) => {
-      focusWasInAddRow.current = !!addRef.current?.contains(event.target as Node);
+    const onFocusIn = (event: FocusEvent) => {
+      focusWasInRow.current = !!addRef.current?.contains(event.target as Node);
     };
+    const onFocusOut = (event: FocusEvent) => {
+      if (addRef.current?.contains(event.target as Node) && !isPacked(addRef.current)) {
+        focusWasInRow.current = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("focusout", onFocusOut);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("focusout", onFocusOut);
+    };
+  }, []);
+  useEffect(() => {
     const onResize = () => {
+      const turned = isLandscape() !== landscape.current;
+      landscape.current = isLandscape();
+      const focusInRow = focusWasInRow.current;
       requestAnimationFrame(() => {
-        // Either the page has already taken the focus, or it still sits on the field that the
-        // style update is about to hide (the browser fixes the focus up after this frame).
-        const lost =
-          !document.activeElement ||
-          document.activeElement === document.body ||
-          !!addRef.current?.contains(document.activeElement);
-        if (activeId && focusWasInAddRow.current && lost && isPacked(addRef.current)) {
-          focusWasInAddRow.current = false;
-          focusMoment(trackRef.current, activeId);
+        if (!activeId || playing) return;
+        if (turned) settleDetails(detailsRef.current);
+        if (focusInRow && isPacked(addRef.current)) {
+          // The browser takes the focus off the hidden field only after this frame; either way
+          // it is the chosen moment's button that is left to take it.
+          const now = document.activeElement;
+          if (!now || now === document.body || addRef.current?.contains(now)) {
+            focusMoment(trackRef.current, activeId);
+          }
         }
       });
     };
-    document.addEventListener("focusin", track);
     window.addEventListener("resize", onResize);
-    return () => {
-      document.removeEventListener("focusin", track);
-      window.removeEventListener("resize", onResize);
-    };
-  }, [activeId]);
+    return () => window.removeEventListener("resize", onResize);
+  }, [activeId, playing]);
 
   return (
     <section
