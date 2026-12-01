@@ -268,6 +268,14 @@ export function listDrafts(holder: DraftHolder): FoundDraft[] {
   return found.sort((a, b) => b.draft.savedAt - a.draft.savedAt);
 }
 
+/** Whether this holder has a draft on this device that is not this page's own. */
+export function hasOtherDrafts(holder: DraftHolder, page: string): boolean {
+  return storedKeys().some((key) => {
+    const slot = parseKey(key);
+    return slot !== null && slot.page !== page && sameHolder(slot.holder, holder);
+  });
+}
+
 /** Puts a draft back under its own key and time with other marks. False when it was refused. */
 export function rewriteDraft(found: FoundDraft, saves: readonly SaveMark[]): boolean {
   try {

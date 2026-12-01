@@ -6,6 +6,7 @@ import {
   type DraftHolder,
   type DraftSlot,
   type FoundDraft,
+  hasOtherDrafts,
   keepPageDraft,
   listDrafts,
   pageDraftKey,
@@ -418,12 +419,21 @@ export function useDrafts({
     if (live.current.holder) removeWorldDrafts(live.current.holder, id);
   }, []);
 
-  /** Tries again at once, after the author or another tab has made room. */
+  /** Tries again at once, after the author or another tab has made room. True if all is kept. */
   const retry = useCallback(
-    (values: readonly (readonly [DocumentFamily, unknown])[]) => {
-      for (const [family, value] of values) keepNow(family, value, { kind: "leaving" });
+    (values: readonly (readonly [DocumentFamily, unknown])[]): boolean => {
+      const kept = values.map(([family, value]) => keepNow(family, value, { kind: "leaving" }));
+      setDecisions((count) => count + 1);
+      return kept.every(Boolean);
     },
     [keepNow],
+  );
+  // Only while it matters: there is no room, and older drafts may be what takes it up.
+  const full = Object.values(states).includes("no-space");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `decisions` re-reads the device's store; the holder is compared by value.
+  const othersKept = useMemo(
+    () => full && holder !== null && hasOtherDrafts(holder, page),
+    [full, holderKey, page, decisions],
   );
 
   return {
@@ -442,7 +452,7 @@ export function useDrafts({
     keepForLeaving,
     forgetWorld,
     retry,
+    othersKept,
     page,
-    isAlive,
   };
 }

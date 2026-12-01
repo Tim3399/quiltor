@@ -1,0 +1,122 @@
+import { Download, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Alert, Button, ConfirmDialog, Dialog } from "../../design";
+import { useI18n } from "../../i18n";
+import { DRAFT_FAMILY_LABELS } from "./DraftOfferDialog";
+import { downloadDraft } from "./draftDownload";
+import { type DraftHolder, type FoundDraft, listDrafts, removeFoundDraft } from "./draftStore";
+import { openPages } from "./openPages";
+import "./DraftListDialog.css";
+
+/**
+ * The drafts this person has on this device, in every world, for when there is no room for
+ * another (F-427-1). Each can be downloaded and deleted; taking one over belongs to the world it
+ * was written in, which offers it. The draft of a page that is still open stays: it is as
+ * unsaved as the one that does not fit.
+ */
+export function DraftListDialog({
+  holder,
+  page,
+  worlds,
+  freed,
+  onDeleted,
+  onClose,
+}: {
+  holder: DraftHolder;
+  /** This very page; its own earlier state is replaced, not deleted. */
+  page: string;
+  worlds: readonly { id: string; title: string }[];
+  /** There was room in the end: what did not fit is kept by now. */
+  freed: boolean;
+  onDeleted: () => void;
+  onClose: () => void;
+}) {
+  const { t, locale } = useI18n();
+  const [found, setFound] = useState(() => listDrafts(holder));
+  // Null until the browser has answered: then every page counts as open.
+  const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
+  const [toDelete, setToDelete] = useState<FoundDraft | null>(null);
+  const [downloadFailed, setDownloadFailed] = useState(false);
+  useEffect(() => {
+    let current = true;
+    void openPages().then((pages) => {
+      if (current) setOpen(pages);
+    });
+    return () => {
+      current = false;
+    };
+  }, []);
+  const label = ({ family, worldId, draft }: FoundDraft) =>
+    t("draftListItem", {
+      family: t(DRAFT_FAMILY_LABELS[family]),
+      world: worlds.find(({ id }) => id === worldId)?.title ?? t("draftListUnknownWorld"),
+      time: new Date(draft.savedAt).toLocaleString(locale),
+    });
+  const download = ({ family, draft }: FoundDraft) => {
+    setDownloadFailed(false);
+    downloadDraft(family, draft).catch(() => setDownloadFailed(true));
+  };
+  return (
+    <>
+      <Dialog
+        title={t("draftListTitle")}
+        closeLabel={t("closeDialog")}
+        onClose={onClose}
+        size="wide"
+      >
+        <div className="draft-list">
+          <p>{t("draftListBody")}</p>
+          {freed && (
+            <Alert tone="success" role="status">
+              {t("draftSpaceFreed")}
+            </Alert>
+          )}
+          {downloadFailed && <Alert tone="danger">{t("recoveryExportFailed")}</Alert>}
+          <ul className="draft-list__items">
+            {found.map((draft) => (
+              <li key={draft.key} className="draft-list__item">
+                <strong>{label(draft)}</strong>
+                <div className="draft-list__actions">
+                  <Button
+                    appearance="secondary"
+                    icon={<Download />}
+                    aria-label={`${t("draftListDownload")}: ${label(draft)}`}
+                    onClick={() => download(draft)}
+                  >
+                    {t("draftListDownload")}
+                  </Button>
+                  {open && draft.page !== page && !open.has(draft.page) && (
+                    <Button
+                      tone="danger"
+                      icon={<Trash2 />}
+                      aria-label={`${t("draftListDelete")}: ${label(draft)}`}
+                      onClick={() => setToDelete(draft)}
+                    >
+                      {t("draftListDelete")}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Dialog>
+      {toDelete && (
+        <ConfirmDialog
+          title={t("draftListDelete")}
+          description={label(toDelete)}
+          supportingText={t("draftListDeleteConfirm")}
+          confirmLabel={t("draftListDelete")}
+          closeLabel={t("closeDialog")}
+          cancelLabel={t("cancel")}
+          onClose={() => setToDelete(null)}
+          onConfirm={() => {
+            removeFoundDraft(toDelete);
+            onDeleted();
+            setFound(listDrafts(holder));
+          }}
+        />
+      )}
+    </>
+  );
+}

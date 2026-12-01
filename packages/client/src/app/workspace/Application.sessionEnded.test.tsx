@@ -243,7 +243,7 @@ describe("a manuscript larger than the device's storage", () => {
 
     expect(
       await screen.findByText(
-        "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
+        "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
         {},
         { timeout: 3000 },
       ),

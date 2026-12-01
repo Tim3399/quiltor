@@ -490,14 +490,18 @@ describe("what keeping costs", () => {
 
   it("tries one that did not fit at the same pace, reading the store once a try (F-427-6)", async () => {
     vi.useFakeTimers();
-    limitTo(10);
-    const get = vi.spyOn(quiltorClient.platform.preferences, "keys");
+    const { key } = earlier("alt", text("Entwurf"));
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    const get = vi.spyOn(localStorage, "getItem");
+    const reads = () => get.mock.calls.filter(([read]) => read === key).length;
     const set = vi.spyOn(localStorage, "setItem");
     const { keep } = use();
     await act(() => vi.advanceTimersByTimeAsync(0));
     get.mockClear();
     keep(text("eins"));
-    expect(get).toHaveBeenCalledOnce();
+    expect(reads()).toBe(1);
     set.mockClear();
     keep(text("zwei"));
     keep(text("drei"));

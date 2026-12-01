@@ -1,4 +1,12 @@
-import { Suspense, useCallback, useInsertionEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useInsertionEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { BrandMark } from "../config/BrandMark";
 import { PageState, StatusBarItem } from "../design";
 import { useI18n } from "../i18n";
@@ -51,6 +59,7 @@ import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
 import { useTheme } from "./shell/useTheme";
 import { useApplicationShortcuts } from "./shortcuts/useApplicationShortcuts";
+import { DraftListDialog } from "./workspace/DraftListDialog";
 import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import {
   type DocumentFamily,
@@ -603,6 +612,16 @@ export function App() {
     unsavedNow.storyboards !== unsavedFamilies.storyboards
   )
     setUnsavedFamilies(unsavedNow);
+  const unsavedList = (["manuscript", "figures", "storyboards"] as const).filter(
+    (family) => unsavedNow[family],
+  );
+  // Nothing less may be promised: one family that is nowhere else is text that can be lost.
+  const draftKept =
+    unsavedList.length > 0 && unsavedList.every((family) => drafts.states[family] === "kept");
+  const noSpaceFamily = unsavedList.find((family) => drafts.states[family] === "no-space");
+  const [draftListOpen, setDraftListOpen] = useState(false);
+  const [roomMade, setRoomMade] = useState(false);
+  if (roomMade && !draftKept) setRoomMade(false);
   const draftGateway = (family: DocumentFamily) =>
     (family === "manuscript"
       ? quiltorClient.application.manuscript
@@ -841,6 +860,21 @@ export function App() {
         .map(([family, , latest]) => [family, latest.current] as const),
     [isFiguresDirty, isManuscriptDirty, isStoryboardsDirty],
   );
+  // The author deleted a draft, or another tab let go of one: there may be room now (F-427-1).
+  const { retry: retryKeeping } = drafts;
+  const retryDrafts = useCallback(
+    () => setRoomMade(retryKeeping(unsavedDocuments())),
+    [retryKeeping, unsavedDocuments],
+  );
+  const noSpace = noSpaceFamily !== undefined;
+  useEffect(() => {
+    if (!noSpace) return;
+    const onStorage = (event: StorageEvent) => {
+      if (event.newValue === null) retryDrafts();
+    };
+    window.addEventListener("storage", onStorage);
+    return () => window.removeEventListener("storage", onStorage);
+  }, [noSpace, retryDrafts]);
   // Signing out once more after that: the author was told the text is unsaved, so this goes on
   // to the provider, whose session is still open. Nothing more is sent on the ended session.
   // The draft of the unsaved text is the only copy that outlives the page, so it alone stays on
@@ -1003,13 +1037,14 @@ export function App() {
               savedAt={activeSave.savedAt}
               error={
                 activeSave.failure instanceof NetworkFailure
-                  ? t("saveUnreachable")
+                  ? t(draftKept ? "saveUnreachable" : "saveUnreachableNotKept")
                   : activeSave.error
               }
               errorId={activeSave.errorId}
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
               retry={activeSave.retry}
               signInRequired={activeSave.signInRequired}
+              draftKept={draftKept}
               onSignIn={() => quiltorClient.platform.externalNavigation.open(loginUrl(locale))}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}
               theme={theme}
@@ -1027,7 +1062,11 @@ export function App() {
               version={shell.version}
               summary={summary}
               notice={
-                session.world.preview || blockedAction || connectionLost ? (
+                session.world.preview ||
+                blockedAction ||
+                connectionLost ||
+                noSpaceFamily ||
+                roomMade ? (
                   <>
                     {session.world.preview && (
                       <ExamplePreviewNotice
@@ -1038,6 +1077,17 @@ export function App() {
                     <ShellNotice
                       blocked={blockedAction}
                       connectionLost={connectionLost}
+                      draftKept={draftKept}
+                      noSpace={
+                        noSpaceFamily
+                          ? {
+                              others: drafts.othersKept,
+                              onManage: () => setDraftListOpen(true),
+                              onRescue: () => setRecoveryFamily(noSpaceFamily),
+                            }
+                          : null
+                      }
+                      roomMade={roomMade}
                       onDismiss={() => setBlockedAction(null)}
                     />
                   </>
@@ -1120,6 +1170,16 @@ export function App() {
                 onAdopt={() => void adoptDraft(draftOffer)}
                 onDiscard={() => discardDraft(draftOffer)}
                 onClose={() => postponeDraft(draftOffer)}
+              />
+            )}
+            {draftListOpen && shell.holder && (
+              <DraftListDialog
+                holder={shell.holder}
+                page={drafts.page}
+                worlds={[session.world, ...(session.worlds ?? [])]}
+                freed={roomMade}
+                onDeleted={retryDrafts}
+                onClose={() => setDraftListOpen(false)}
               />
             )}
             {projectExportOpen && (

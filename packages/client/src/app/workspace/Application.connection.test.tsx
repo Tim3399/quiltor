@@ -122,12 +122,15 @@ function documents(body: string): LoadedWorldDocuments {
 
 const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
 const lost = () => new NetworkFailure("allgemein", new TypeError("Failed to fetch"));
-const UNREACHABLE =
+const UNREACHABLE_NOT_KEPT =
   "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.";
+const UNREACHABLE =
+  "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
 const EXIT_FAILED =
   "Die Welt bleibt offen, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.";
 const LOGOUT_SAVE_FAILED =
   "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.";
+const DRAFT_STAYS = "Ein Entwurf bleibt in diesem Browser, bis du dich abmelden konntest.";
 
 const LOGOUT_FAILED =
   "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.";
@@ -224,6 +227,19 @@ describe("saving without a connection", () => {
     await waitFor(() => expect(notice()).toBeNull());
   });
 
+  it("says to keep the window open where the draft is not kept", async () => {
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Blocked.", "SecurityError");
+    });
+    save.mockRejectedValue(lost());
+    const { container } = renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await waitFor(() => expect(notice()).not.toBeNull(), { timeout: 3000 });
+    expect(inNotice(UNREACHABLE_NOT_KEPT)).toBeVisible();
+    expect(container.querySelector(".app-save-status")).toHaveTextContent(UNREACHABLE_NOT_KEPT);
+  });
+
   it("says nothing of the connection when the save fails for another reason", async () => {
     save.mockRejectedValue(new ApplicationGatewayError("Speicher voll.", "storage.full"));
     const { container } = renderApp();
@@ -286,10 +302,20 @@ describe("signing out with unsaved text", () => {
     type("Anfang");
     await choose("Abmelden");
 
-    expect(await screen.findByText(LOGOUT_SAVE_FAILED)).toBeVisible();
+    expect(await screen.findByText(`${LOGOUT_SAVE_FAILED} ${DRAFT_STAYS}`)).toBeVisible();
     expect(shell.logout).not.toHaveBeenCalled();
     expect(shell.leave).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
+  });
+
+  it("promises no draft where none is kept", async () => {
+    refuseDraft();
+    save.mockRejectedValue(lost());
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await choose("Abmelden");
+    expect(await screen.findByText(LOGOUT_SAVE_FAILED)).toBeVisible();
   });
 });
 
@@ -379,7 +405,7 @@ describe("signing out when the request fails", () => {
   it("keeps text typed while the session was ending, and offers to sign in again", async () => {
     await typeWhileSigningOut();
     expect(screen.getByText(LOGGED_OUT_UNSAVED)).toBeVisible();
-    expect(screen.queryByText(LOGOUT_SAVE_FAILED)).toBeNull();
+    expect(document.body).not.toHaveTextContent(LOGOUT_SAVE_FAILED);
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
     expect(shell.leave).not.toHaveBeenCalled();
 
@@ -397,7 +423,7 @@ describe("signing out when the request fails", () => {
     );
     type("Anfang+");
     await choose("Abmelden");
-    expect(await screen.findByText(LOGOUT_SAVE_FAILED)).toBeVisible();
+    expect(await screen.findByText(`${LOGOUT_SAVE_FAILED} ${DRAFT_STAYS}`)).toBeVisible();
     expect(shell.leave).not.toHaveBeenCalled();
     save.mockResolvedValue(saved);
 

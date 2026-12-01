@@ -1,8 +1,9 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
+import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
@@ -27,7 +28,7 @@ vi.mock("../world/useWorldSession", () => ({
       load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
     }, [load]);
     return {
-      worlds: [],
+      worlds: [{ id: "world-b", title: "Zweite Welt" }],
       world: { id: "world-a", title: "Welt" },
       close: vi.fn(),
       isSelected: (binding: WorldBinding) => selected.here && binding.worldId === "world-a",
@@ -61,24 +62,31 @@ vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
     manuscript,
     manuscriptHistory,
+    figureHistory,
     documentsReady,
   }: {
     manuscript: Manuscript;
     manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
+    figureHistory: ReturnType<typeof useHistoryState<FigureState>>;
     documentsReady: boolean;
   }) =>
     documentsReady ? (
-      <button
-        type="button"
-        onClick={() =>
-          manuscriptHistory.change({
-            ...manuscript,
-            chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
-          })
-        }
-      >
-        {manuscript.chapters[0].body}
-      </button>
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            manuscriptHistory.change({
+              ...manuscript,
+              chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
+            })
+          }
+        >
+          {manuscript.chapters[0].body}
+        </button>
+        <button type="button" onClick={() => figureHistory.change({ nodes: [], edges: [] })}>
+          Figur
+        </button>
+      </>
     ) : (
       <p role="status">Kapitel lädt …</p>
     ),
@@ -386,5 +394,205 @@ describe("taking a draft over", () => {
     await waitFor(() => expect(file).toHaveBeenCalledOnce());
     fireEvent.click(screen.getByRole("button", { name: "Entwurf verwerfen" }));
     await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+});
+
+describe("what is promised without a connection", () => {
+  const KEPT = "Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
+
+  it("is a draft only while everything unsaved is kept as one", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(lost());
+    vi.spyOn(quiltorClient.application.storyWorld, "save").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    renderApp();
+    await type("Anfang");
+    const notice = () => document.querySelector(".app-notice");
+    await waitFor(() => expect(notice()).toHaveTextContent(KEPT), { timeout: 3000 });
+    await type("Figur");
+    expect(notice()).not.toHaveTextContent(KEPT);
+    expect(notice()).toHaveTextContent("Lass dieses Fenster offen");
+  });
+});
+
+describe("a draft that does not fit (F-427-1)", () => {
+  const NO_SPACE =
+    "Deine letzten Änderungen passen nicht mehr als Entwurf in diesen Browser. Lass dieses Fenster offen, sonst können sie verloren gehen.";
+  const OTHERS = "Ältere Entwürfe belegen Platz.";
+  const FREED = "Deine letzten Änderungen liegen jetzt als Entwurf in diesem Browser.";
+  const notice = () => document.querySelector<HTMLElement>(".app-notice");
+  const alive = { pages: [] as string[] };
+
+  beforeEach(() => {
+    alive.pages = [];
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: () => Promise.resolve(),
+        query: () =>
+          Promise.resolve({ held: alive.pages.map((page) => ({ name: `quiltor-draft:${page}` })) }),
+      },
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "locks");
+  });
+
+  function inWorld(worldId: string, page: string, savedAt = Date.now() - 60_000) {
+    keepPageDraft(
+      { holder: ADA, worldId, family: "manuscript", page },
+      { value: DRAFT, baseRevision: 4, savedAt },
+      { isAlive: () => false },
+    );
+  }
+  /** The device takes as many drafts as it has now, and not one more. */
+  function full() {
+    const room = draftKeys().length;
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      const others = draftKeys().filter((other) => other !== key && !other.endsWith(":probe"));
+      if (key.startsWith("quiltor.draft.v2:user") && others.length >= room)
+        throw new DOMException("", "QuotaExceededError");
+      setItem(key, value);
+    });
+  }
+  async function typeWhere(reason: unknown) {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(reason);
+    renderApp();
+    await type("Anfang");
+    await waitFor(() => expect(notice()).not.toBeNull(), { timeout: 3000 });
+  }
+
+  it("says so in the place of the lost connection, which the save status still names", async () => {
+    full();
+    await typeWhere(lost());
+    expect(notice()).toHaveTextContent(NO_SPACE);
+    expect(notice()).not.toHaveTextContent(OTHERS);
+    expect(document.querySelector(".app-save-status")).toHaveTextContent(
+      "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
+    // Nothing here to delete: the text itself can be rescued.
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwurf retten" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Ungespeicherten Entwurf retten" }),
+    ).toBeVisible();
+  });
+
+  it("says so after the session ended, too", async () => {
+    full();
+    await typeWhere(ended());
+    expect(notice()).toHaveTextContent(NO_SPACE);
+    expect(document.querySelector(".app-save-status")).toHaveTextContent(
+      "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen",
+    );
+  });
+
+  it("is not what a blocked store is called", async () => {
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "SecurityError");
+    });
+    await typeWhere(lost());
+    expect(notice()).toHaveTextContent("Keine Verbindung zu Quiltor. Lass dieses Fenster offen");
+    expect(notice()).not.toHaveTextContent(NO_SPACE);
+  });
+
+  it("shows the account's other drafts; deleting one makes room, after a question", async () => {
+    inWorld("world-b", "b1");
+    inWorld("world-weg", "b2");
+    localStorage.setItem(
+      "quiltor.draft.v2:user:ben:world-b:manuscript:fremd",
+      JSON.stringify({ family: "manuscript", savedAt: Date.now(), value: DRAFT }),
+    );
+    full();
+    await typeWhere(lost());
+    expect(notice()).toHaveTextContent(`${NO_SPACE} ${OTHERS}`);
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwürfe ansehen" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
+    expect(list).toHaveTextContent("Lade einen Entwurf herunter oder lösche ihn");
+    expect(list).toHaveTextContent("Manuskript in „Zweite Welt“");
+    expect(list).toHaveTextContent("Manuskript in „unbekannte Welt“");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(within(list).queryByRole("button", { name: /übernehmen/ })).toBeNull();
+
+    const remove = await within(list).findByRole("button", {
+      name: /^Entwurf löschen: Manuskript in „Zweite Welt“/,
+    });
+    fireEvent.click(remove);
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent(
+      "Dieser Entwurf wird aus diesem Browser gelöscht. Das lässt sich nicht rückgängig machen.",
+    );
+    fireEvent.click(within(question).getByRole("button", { name: "Abbrechen" }));
+    expect(draftKeys()).toHaveLength(3);
+    fireEvent.click(remove);
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Entwurf löschen",
+      }),
+    );
+    await waitFor(() => expect(list).toHaveTextContent(FREED));
+    expect(notice()).toHaveTextContent(FREED);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+", "Entwurf"]);
+    expect(draftKeys()).toHaveLength(3);
+  });
+
+  it("offers no deleting of a page's draft that is still open, its own included", async () => {
+    inWorld("world-b", "lebt");
+    inWorld("world-b", "zu");
+    alive.pages = ["lebt"];
+    full();
+    await typeWhere(lost());
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwürfe ansehen" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
+    await soon();
+    expect(within(list).getAllByRole("button", { name: /^Entwurf herunterladen/ })).toHaveLength(2);
+    expect(within(list).getAllByRole("button", { name: /^Entwurf löschen/ })).toHaveLength(1);
+  });
+
+  it("keeps the own draft, once it is there, out of reach of deleting", async () => {
+    inWorld("world-b", "zu");
+    inWorld("world-b", "auch");
+    full();
+    await typeWhere(lost());
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwürfe ansehen" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
+    fireEvent.click((await within(list).findAllByRole("button", { name: /^Entwurf löschen/ }))[0]);
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Entwurf löschen",
+      }),
+    );
+    await waitFor(() => expect(list).toHaveTextContent("Manuskript in „Welt“"));
+    expect(within(list).getAllByRole("button", { name: /^Entwurf herunterladen/ })).toHaveLength(2);
+    expect(within(list).getAllByRole("button", { name: /^Entwurf löschen/ })).toHaveLength(1);
+  });
+
+  it("is tried again when another tab lets go of a draft", async () => {
+    inWorld("world-b", "b1");
+    full();
+    await typeWhere(lost());
+    const key = draftKeys()[0];
+    localStorage.removeItem(key);
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: null })));
+    expect(notice()).toHaveTextContent(FREED);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+"]);
+  });
+
+  it("is not tried again for what another tab wrote", async () => {
+    inWorld("world-b", "b1");
+    full();
+    await typeWhere(lost());
+    const key = draftKeys()[0];
+    localStorage.removeItem(key);
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: "x" })));
+    expect(notice()).toHaveTextContent(NO_SPACE);
   });
 });
