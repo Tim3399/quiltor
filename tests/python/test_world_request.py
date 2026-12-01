@@ -30,6 +30,7 @@ from quiltor.infrastructure.persistence.world_request import (
     publish_exclusively,
     request_world_id,
 )
+from quiltor.infrastructure.platform.system import RENAME_REFUSES_EXISTING_TARGET
 
 NO_LINKS = (
     OSError(errno.EPERM, "Operation not permitted"),
@@ -125,8 +126,8 @@ class PublishExclusivelyTests(FilesTestCase):
 
     def test_the_fallback_of_this_system_is_the_one_entered_without_links(self) -> None:
         staged, final = self.staged(), self.final()
-        name = "_publish_by_rename" if os.name == "nt" else "_publish_with_claim"
-        other = "_publish_with_claim" if os.name == "nt" else "_publish_by_rename"
+        name = "_publish_by_rename" if RENAME_REFUSES_EXISTING_TARGET else "_publish_with_claim"
+        other = "_publish_with_claim" if RENAME_REFUSES_EXISTING_TARGET else "_publish_by_rename"
         with (
             patch("os.link", side_effect=NO_LINKS[0]),
             patch.object(world_request, name, return_value=True) as used,
@@ -176,7 +177,9 @@ class PublishExclusivelyTests(FilesTestCase):
         self._assert_one_winner(outcomes, final)
 
 
-@unittest.skipUnless(os.name == "nt", "the Windows fallback is a rename")
+@unittest.skipUnless(
+    RENAME_REFUSES_EXISTING_TARGET, "the fallback of a system that replaces is the claim"
+)
 class RenameFallbackTests(FilesTestCase):
     def test_rename_refuses_an_existing_target(self) -> None:
         # The whole exclusivity of the Windows fallback rests on this call.

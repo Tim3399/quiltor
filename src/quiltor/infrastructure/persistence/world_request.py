@@ -32,6 +32,7 @@ from quiltor.application.worlds.errors import ConflictingWorldRequest, WorldRequ
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
+from quiltor.infrastructure.platform.system import RENAME_REFUSES_EXISTING_TARGET
 
 SCOPE_CREATE = "create"
 SCOPE_PROJECT = "project"
@@ -138,7 +139,7 @@ def publish_exclusively(staged: Path, final: Path) -> bool:
         return False
     except OSError:
         pass  # no hard links here
-    if os.name == "nt":
+    if RENAME_REFUSES_EXISTING_TARGET:
         return _publish_by_rename(staged, final)
     return _publish_with_claim(staged, final)
 
