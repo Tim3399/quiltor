@@ -3064,7 +3064,9 @@ def simulate_test_workflow(
 
     results = {"plan": "success"}
     jobs = dict(workflow_contract._job_blocks(workflow))
-    pending = [name for name in jobs if name not in ("plan", "browser-e2e")]
+    # Report jobs run after the gate, which gate_verdict models below; they test nothing.
+    unsimulated = {"plan", "browser-e2e", *workflow_contract.REPORT_JOBS}
+    pending = [name for name in jobs if name not in unsimulated]
     while pending:
         for name in list(pending):
             body = jobs[name]
@@ -4229,14 +4231,14 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 14},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 13},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
         validate = workflow_contract.validate_full_matrix_coverage
         validate(self.sources)
-        with patch.object(workflow_contract, "MACOS_CONCURRENT_LIMIT", 4):
-            with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "5 macOS jobs"):
+        with patch.object(workflow_contract, "MACOS_JOBS_PER_RUN", 3):
+            with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "4 macOS jobs"):
                 validate(self.sources)
 
     def test_c1_coverage_mutations(self):
