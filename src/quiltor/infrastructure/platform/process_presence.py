@@ -17,13 +17,14 @@ import errno
 import os
 import re
 import stat
-import sys
 import time
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from quiltor.infrastructure.platform.adapters.file_locks import try_lock as _try_lock
+from quiltor.infrastructure.platform.adapters.file_locks import unlock as _unlock
 from quiltor.infrastructure.platform.startup_limits import START_LOCK_SECONDS
 
 ALONE = "alone"
@@ -38,42 +39,6 @@ _PROCESS_FILE = re.compile(r"[0-9a-f]{32}\.lock")
 #: The system may free the lock of a killed process a moment after the process is gone.
 RELEASE_SECONDS = 2.0
 _POLL_SECONDS = 0.02
-_BUSY = frozenset({errno.EACCES, errno.EAGAIN, errno.EDEADLK})
-
-
-def _try_lock(descriptor: int) -> bool:
-    """True when the lock is ours now, False when somebody holds it.
-
-    Any other failure is raised: it says nothing about another process.
-    """
-    try:
-        if sys.platform == "win32":
-            import msvcrt
-
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError as error:
-        if error.errno in _BUSY:
-            return False
-        raise
-    return True
-
-
-def _unlock(descriptor: int) -> None:
-    with suppress(OSError):
-        if sys.platform == "win32":
-            import msvcrt
-
-            os.lseek(descriptor, 0, os.SEEK_SET)
-            msvcrt.locking(descriptor, msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(descriptor, fcntl.LOCK_UN)
 
 
 def _wait_for_lock(

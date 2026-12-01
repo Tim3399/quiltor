@@ -17,6 +17,7 @@ import contextlib
 import dataclasses
 import errno
 import http.client
+import functools
 import io
 import json
 import os
@@ -37,6 +38,7 @@ from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.platform.process_presence import start_lock
 from tests.python.test_server_logging import _LiveServer
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
@@ -432,6 +434,17 @@ class _PrivacyServer(_LiveServer):
             complete_login.side_effect = RuntimeError(f"{text} {path}")
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
 
+    def scenario_start_lock(self) -> None:
+        """Another start on the data folder holds the start lock too long (T-437)."""
+        data = self.application.data_directory
+        impatient = functools.partial(start_lock, seconds=0.05)
+        with (
+            start_lock(data),
+            patch("quiltor.bootstrap.web.start_lock", impatient),
+            self.application.starting(),
+        ):
+            pass
+
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
         # author's text in the exception (T-165).
@@ -525,6 +538,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_backup_label",
         "scenario_pdf",
+        "scenario_start_lock",
     )
 
 
