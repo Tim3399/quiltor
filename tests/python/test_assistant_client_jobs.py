@@ -14,7 +14,7 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant.engines import CLOUD, SERVER, WEBLLM, ClientEngineFailure
@@ -274,7 +274,7 @@ class ClientJobRunnerTests(unittest.TestCase):
         )
         self.runners.append(runner)
         entered, snapshot_taken = threading.Event(), threading.Event()
-        runner._active_lock = _SnapshotLock(runner._active_lock, snapshot_taken)
+        runner._active_lock = cast("threading.Lock", _SnapshotLock(runner._active_lock, snapshot_taken))
         claim = runner.store.claim_next_client
 
         def held_claim() -> Any:
@@ -287,7 +287,9 @@ class ClientJobRunnerTests(unittest.TestCase):
         self.assertTrue(entered.wait(timeout=5), "the claiming thread never reached its claim")
         runner.close(timeout=5.0)
         started = [
-            t.name for t in threading.enumerate() if t.name.startswith("quiltor-assistant-client-job")
+            t.name
+            for t in threading.enumerate()
+            if t.name.startswith("quiltor-assistant-client-job")
         ]
         self.assertEqual(started, [], "close() returned while a job it did not know was running")
 
