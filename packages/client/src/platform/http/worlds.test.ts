@@ -53,6 +53,50 @@ function response(body: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("worlds HTTP port", () => {
+  it("sends the request key of a create in the body, and none without one", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => response({ ok: true, world }));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+
+    await gateway.create("Welt", "", "0123abcd-4567-89ab-cdef-0123456789ab");
+    await gateway.create("Welt", "");
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      title: "Welt",
+      backupUrl: "",
+      requestKey: "0123abcd-4567-89ab-cdef-0123456789ab",
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ title: "Welt", backupUrl: "" });
+  });
+
+  it("makes keys the server accepts, a new one each time", () => {
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    const keys = [gateway.createRequestKey(), gateway.createRequestKey()];
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it("reads the mark of a removal that stopped halfway in the trash, and refuses a wrong one", async () => {
+    const trashed = { ...world, deletedAt: "2026-08-24T12:00:00Z" };
+    const gateway = (worlds: unknown[]) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, worlds })));
+      return createWorldsHttpGateway(createHttpApplicationState());
+    };
+    const marked = await gateway([{ ...trashed, purgeStarted: true }, trashed]).listTrash();
+    expect(marked.worlds.map((entry) => entry.purgeStarted)).toEqual([true, undefined]);
+    await expect(gateway([{ ...trashed, purgeStarted: false }]).listTrash()).rejects.toThrow(
+      "Invalid world wire value",
+    );
+  });
+
+  it("hands on the answer that says a removal had begun", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, purgeInterrupted: true })),
+    );
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    await expect(gateway.restore(WORLD_ID)).resolves.toEqual({ ok: true, purgeInterrupted: true });
+  });
   it.each(posts)("preserves $name serialization failure timing before fetch", async (post) => {
     const failure = new Error("Serialization failed");
     const fetchMock = vi.fn();

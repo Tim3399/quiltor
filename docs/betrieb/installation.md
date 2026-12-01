@@ -136,6 +136,15 @@ Unter Windows `py -3.12 apps/web/server.py 8010 --no-open` verwenden.
 `QUILTOR_API_PORT` und `QUILTOR_DEV_PORT` übersteuern die Ports des Entwicklungsstarts;
 `PLAYWRIGHT_BASE_URL` übersteuert das Ziel der Produkttests.
 
+### Ein Datenordner, ein Prozess
+
+Quiltor geht von einem laufenden Prozess je Datenordner aus. Das endgültige Löschen einer Welt hält
+jedem Abbruch stand (Absturz, geschlossenes Fenster): Die Welt bleibt mit ihrem Text im Papierkorb,
+der nächste Versuch beendet das Löschen. Bei zwei Prozessen auf demselben Ordner bleibt ein Fenster:
+Eine Welt, die der zweite Prozess in den wenigen Millisekunden zwischen der letzten Prüfung und dem
+Löschen der Datenbank wiederherstellt, kann trotzdem gelöscht werden. Unter Windows verhindert eine
+Datei, die der zweite Prozess offen hält, das; anderswo nichts. Dieser Betrieb wird nicht unterstützt.
+
 ## Desktop-App
 
 Quiltor kann unter macOS und Windows als eigenständige Fensteranwendung gebaut werden – ohne Browser-Tab und ohne separate Python-Installation auf dem Zielsystem. Die direkten Profile unterstützen derzeit macOS auf Apple Silicon und Windows x86_64.

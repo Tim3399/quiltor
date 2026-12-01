@@ -82,7 +82,48 @@ class ProjectTransferRouteTests(unittest.TestCase):
         )
         self.assertEqual(import_handler.status, 201)
         self.assertEqual(import_handler.json, {"ok": True, "world": {"id": "new-world"}})
-        self.service.import_archive.assert_called_once_with(body, "alice")
+        # Without a key the import gets `None` as its third argument (T-431; before: two
+        # arguments), and nothing is looked up.
+        self.service.import_archive.assert_called_once_with(body, "alice", None)
+        self.service.find_requested.assert_not_called()
+
+    def test_import_hands_the_idempotency_key_on_and_ignores_one_of_the_wrong_shape(self):
+        body = b"PK archive"
+        self.service.import_archive.return_value = {"id": "new-world"}
+        self.service.find_requested.return_value = None
+        key = "0123abcd-4567-89ab-cdef-0123456789ab"
+        for sent, passed in ((key, key), ("short", None), ("has spaces in it!", None), ("", None)):
+            with self.subTest(sent=sent):
+                self.service.import_archive.reset_mock()
+                self.service.find_requested.reset_mock()
+                handler = Handler(body)
+                handler.headers["Idempotency-Key"] = sent
+                import_project(
+                    handler,
+                    Request(path="/api/project-transfer/import", session=self.session),
+                    self.app,
+                )
+                self.assertEqual(handler.status, 201)
+                self.service.import_archive.assert_called_once_with(body, "alice", passed)
+                if passed is None:
+                    self.service.find_requested.assert_not_called()
+                else:
+                    self.service.find_requested.assert_called_once_with("alice", body, passed)
+
+    def test_import_answers_with_the_world_an_earlier_call_made_and_makes_none(self):
+        body = b"PK archive"
+        self.service.find_requested.return_value = {"id": "earlier-world"}
+        handler = Handler(body)
+        handler.headers["Idempotency-Key"] = "0123abcd-4567-89ab-cdef-0123456789ab"
+        import_project(
+            handler,
+            Request(path="/api/project-transfer/import", session=self.session),
+            self.app,
+        )
+        self.assertEqual(
+            (handler.status, handler.json), (201, {"ok": True, "world": {"id": "earlier-world"}})
+        )
+        self.service.import_archive.assert_not_called()
 
     def test_transfer_routes_are_registered_with_expected_methods(self):
         self.assertIn("/api/project-transfer/export", routes.GET)

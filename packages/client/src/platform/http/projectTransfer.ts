@@ -7,7 +7,7 @@ import { ApplicationGatewayError } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
-import { fetchOrFail, httpResponseError, readBlob, readJson } from "./request";
+import { fetchOrFail, httpResponseError, newRequestKey, readBlob, readJson } from "./request";
 
 const ARCHIVE_MEDIA_TYPE = "application/zip";
 
@@ -57,10 +57,13 @@ function decodePreview(value: unknown): ProjectTransferPreview {
   };
 }
 
-async function upload(url: string, archive: Blob) {
+async function upload(url: string, archive: Blob, requestKey?: string) {
   const response = await fetchOrFail(url, {
     method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: {
+      "Content-Type": "application/octet-stream",
+      ...(requestKey ? { "Idempotency-Key": requestKey } : {}),
+    },
     body: archive,
   });
   const data = await readJson(response);
@@ -85,8 +88,9 @@ export function createProjectTransferHttpGateway(): ProjectTransferGateway {
       if (record.ok !== true) invalidPreview();
       return { ok: true, preview: decodePreview(record.preview) };
     },
-    importProject: async (archive) => {
-      const data = await upload("/api/project-transfer/import", archive);
+    createRequestKey: newRequestKey,
+    importProject: async (archive, requestKey) => {
+      const data = await upload("/api/project-transfer/import", archive, requestKey);
       if (!data || typeof data !== "object" || Array.isArray(data)) invalidPreview();
       const record = data as Record<string, unknown>;
       if (record.ok !== true) invalidPreview();

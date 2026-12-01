@@ -21,6 +21,22 @@ export type WorldLoadSource = "open" | "url" | "create" | "import";
 /** The world selection a set of loaded documents belongs to. */
 export type WorldBinding = { worldId: string; generation: number; source: WorldLoadSource };
 
+/**
+ * After a failed world command the answer may only have been lost on the way back: show what
+ * the server holds now, not what the page remembers (T-431). Best effort; the error stays.
+ */
+async function refreshAfterFailure(
+  setWorlds: (worlds: WorldInfo[]) => void,
+  setTrash: (trash: (WorldInfo & { deletedAt: string })[]) => void,
+  lists: { worlds?: boolean; trash?: boolean },
+): Promise<void> {
+  const { worlds } = quiltorClient.application;
+  await Promise.all([
+    lists.worlds ? worlds.list().then((result) => setWorlds(result.worlds)) : undefined,
+    lists.trash ? worlds.listTrash().then((result) => setTrash(result.worlds)) : undefined,
+  ]).catch(() => undefined);
+}
+
 export function useWorldSession(
   onDocumentsLoaded: (documents: LoadedWorldDocuments, binding: WorldBinding) => void,
 ) {
@@ -37,6 +53,7 @@ export function useWorldSession(
   const openWorld = useRef<WorldInfo | null>(null);
   // Which world the HTTP gateway points at right now, and which load pointed it there.
   const selection = useRef({ worldId: "", generation: 0 });
+  const createKey = useRef<{ key: string; title: string; backupUrl: string } | null>(null);
   const pendingCreatedWorld = useRef<{
     world: WorldInfo;
     title: string;
@@ -84,6 +101,9 @@ export function useWorldSession(
         setWorld(result.world);
         openWorld.current = result.world;
         setPreviewExpired(false);
+        // Another world opened: a create that comes later is a new one, not the repeat of an
+        // earlier create whose answer was lost.
+        if (source !== "create") createKey.current = null;
         return true;
       } catch (error) {
         if (generation !== loadGeneration.current) return false;
@@ -178,18 +198,41 @@ export function useWorldSession(
       if (!reuse) pendingCreatedWorld.current = null;
       const generation = ++loadGeneration.current;
       setLoadError("");
-      const loaded = await loadWorld(
-        reuse
-          ? quiltorClient.application.worlds.open(retry.world.id)
-          : quiltorClient.application.worlds.create(title, backupUrl),
-        generation,
-        "create",
-        true,
-        (created) => {
-          pendingCreatedWorld.current = { world: created, title, backupUrl };
-        },
-      );
-      if (loaded && generation === loadGeneration.current) pendingCreatedWorld.current = null;
+      // One key for this request until it succeeds or its input changes: the repeat of a create
+      // whose answer was lost then gets the world the first one made, not a second (T-431).
+      const { worlds } = quiltorClient.application;
+      let attempt = createKey.current;
+      if (attempt?.title !== title || attempt.backupUrl !== backupUrl) {
+        attempt = { key: worlds.createRequestKey(), title, backupUrl };
+        createKey.current = attempt;
+      }
+      const run = (key: string) =>
+        loadWorld(
+          reuse ? worlds.open(retry.world.id) : worlds.create(title, backupUrl, key),
+          generation,
+          "create",
+          true,
+          (created) => {
+            pendingCreatedWorld.current = { world: created, title, backupUrl };
+          },
+        );
+      let loaded: boolean;
+      try {
+        loaded = await run(attempt.key);
+      } catch (error) {
+        // An earlier attempt of this request blocks it, and nothing is there to answer with:
+        // one more try under a new key. If that fails too, the error stays for the author.
+        if (!(error instanceof ApplicationGatewayError) || error.code !== "world.request_claimed") {
+          throw error;
+        }
+        createKey.current = { key: worlds.createRequestKey(), title, backupUrl };
+        setLoadError("");
+        loaded = await run(createKey.current.key);
+      }
+      if (loaded && generation === loadGeneration.current) {
+        pendingCreatedWorld.current = null;
+        createKey.current = null;
+      }
     },
     [loadWorld],
   );
@@ -202,6 +245,7 @@ export function useWorldSession(
       setTrash(null);
     } catch (error) {
       setLoadError(applicationErrorMessage(error));
+      await refreshAfterFailure(setWorlds, setTrash, { worlds: true });
       throw error;
     }
   }, []);
@@ -219,15 +263,17 @@ export function useWorldSession(
   const restore = useCallback(async (id: string) => {
     setTrashError("");
     try {
-      await quiltorClient.application.worlds.restore(id);
+      const restored = await quiltorClient.application.worlds.restore(id);
       const [listed, trashed] = await Promise.all([
         quiltorClient.application.worlds.list(),
         quiltorClient.application.worlds.listTrash(),
       ]);
       setWorlds(listed.worlds);
       setTrash(trashed.worlds);
+      return { purgeInterrupted: restored.purgeInterrupted === true };
     } catch (error) {
       setTrashError(applicationErrorMessage(error));
+      await refreshAfterFailure(setWorlds, setTrash, { worlds: true, trash: true });
       throw error;
     }
   }, []);
@@ -239,6 +285,7 @@ export function useWorldSession(
       setTrash(result.worlds);
     } catch (error) {
       setTrashError(applicationErrorMessage(error));
+      await refreshAfterFailure(setWorlds, setTrash, { trash: true });
       throw error;
     }
   }, []);

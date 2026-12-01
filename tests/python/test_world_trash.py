@@ -182,8 +182,11 @@ class WorldTrashTests(unittest.TestCase):
             with self.subTest(command=command.__name__), self.assertRaises(ValueError):
                 command("../not-a-world", "alice")
 
+        # A world that is not in the trash is already restored (T-431); only purging a live
+        # world is refused.
+        self.assertFalse(self.worlds.restore(world.id, "alice"))
         with self.assertRaises(ValueError):
-            self.worlds.restore(world.id, "alice")
+            self.worlds.purge(world.id, "alice")
         self.worlds.delete(world.id, "alice")
         with self.assertRaises(PermissionError):
             self.worlds.restore(world.id, "bob")

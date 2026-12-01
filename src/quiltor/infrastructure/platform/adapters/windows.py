@@ -15,6 +15,8 @@ from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
+# os.rename onto an existing file fails (WinError 183) instead of replacing it.
+RENAME_REFUSES_EXISTING_TARGET = True
 
 
 def app_directories() -> AppDirectories:
