@@ -35,6 +35,8 @@ const singleViewportSpecs = [
   // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
   // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
   "**/save-answer-lost-cases.spec.ts",
+  // Keys against late renders (T-454): what the editor keeps does not depend on the viewport.
+  "**/editor-late-render.spec.ts",
 ];
 
 export default defineConfig({
