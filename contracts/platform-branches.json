@@ -42,7 +42,7 @@
     ]
   },
   "baseline": {
-    "os": 42,
+    "os": 44,
     "cpu-arch": 11,
     "webview-engine": 1,
     "desktop-vs-browser": 4
@@ -361,6 +361,14 @@
       "reason": "Each OS opens a URL with its own command (rundll32, open, xdg-open)."
     },
     {
+      "file": "tools/dev/desktop_csp_probe.py",
+      "symbol": "_build",
+      "kind": "os",
+      "pattern": "platform.system()",
+      "count": 1,
+      "reason": "Writes the operating system into the probe report; nothing branches on it."
+    },
+    {
       "file": "tools/dev/doctor.mjs",
       "symbol": "measure",
       "kind": "os",
@@ -548,6 +556,14 @@
       "count": 1,
       "reason": "Dev tooling: the Python launcher, npx and process-tree shutdown differ on Windows.",
       "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/documentation/readme_screenshots.mjs",
+      "symbol": "buildManifest",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Records in the manifest which system took the README pictures; nothing branches on it."
     }
   ]
 }
