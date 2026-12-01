@@ -165,7 +165,13 @@
   color: var(--muted);
   font-size: var(--font-size-metadata-legacy-compact);
 }
+.assistant-thinking p {
+  min-width: 0;
+  margin: 0;
+  line-height: 1.4;
+}
 .assistant-thinking span {
+  flex: none;
   width: 5px;
   height: 5px;
   border-radius: 50%;

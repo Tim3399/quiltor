@@ -69,18 +69,26 @@ export function createGpuWatch({
   state?: () => Promise<GpuState>;
   /** Whether this page found an adapter when it first asked. */
   hadAdapter?: () => Promise<boolean>;
-  /** Called with true when the first ticket begins to wait and false when the last one ends. */
-  onWaiting?: (waiting: boolean) => void;
+  /**
+   * Called with true when the first ticket begins to wait and false when the last one ends.
+   * `again`: this absence was told before, by an earlier ticket.
+   */
+  onWaiting?: (waiting: boolean, again: boolean) => void;
 } = {}): GpuWatch {
   let seen = false;
   // Since when the GPU is away; kept over the tickets of one absence, so they wait once together.
   let goneSince: number | null = null;
   let waiters = 0;
+  let told = false;
+  const over = () => {
+    goneSince = null;
+    told = false;
+  };
   return {
     worked() {
       seen = true;
       // An engine runs, so the GPU is there, whether or not anyone asked (T-433).
-      goneSince = null;
+      over();
     },
     async back(signal, latest) {
       let waited = false;
@@ -89,7 +97,7 @@ export function createGpuWatch({
       } finally {
         if (waited) {
           waiters -= 1;
-          if (waiters === 0) onWaiting(false);
+          if (waiters === 0) onWaiting(false, told);
         }
       }
 
@@ -100,7 +108,7 @@ export function createGpuWatch({
           signal.throwIfAborted();
           if (found === "ready") {
             seen = true;
-            goneSince = null;
+            over();
             if (!waited) return "ready";
             // A hidden page's timers run late, up to a minute: the GPU is back, but this ticket's
             // time for a load is over (F-433-1). The next one loads at once.
@@ -117,7 +125,8 @@ export function createGpuWatch({
           if (!waited) {
             waited = true;
             waiters += 1;
-            if (waiters === 1) onWaiting(true);
+            if (waiters === 1) onWaiting(true, told);
+            told = true;
           }
           await pause(wait, signal);
         }

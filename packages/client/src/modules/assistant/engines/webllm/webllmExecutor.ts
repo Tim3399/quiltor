@@ -116,7 +116,7 @@ export function createWebllmExecutor(
   {
     grammar,
     reloadPauseMs = RELOAD_PAUSE_MS,
-    gpu = createGpuWatch({ onWaiting: (waiting) => store.setWaiting(waiting) }),
+    gpu = createGpuWatch({ onWaiting: (waiting, again) => store.setWaiting(waiting, again) }),
   }: { grammar: boolean; reloadPauseMs?: number; gpu?: GpuWatch },
 ): ClientEngineExecutor {
   // An engine worked here and was dropped; `reload` while no fresh one took its place.

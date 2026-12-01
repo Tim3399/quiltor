@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, translateUiMessage } from "../../../../i18n";
 import { createModelStore, type ModelState, type ModelStore } from "./modelStore";
@@ -86,8 +86,20 @@ describe("WebLLM panel (T-61 part 7)", () => {
     act(() => store.setWaiting(true));
     expect(screen.getByRole("status")).toBe(status);
     expect(status.textContent).toBe(before);
+    act(() => store.setWaiting(true, true));
+    expect(store.getState()).toEqual({ phase: "waiting", again: true });
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
     act(() => store.setWaiting(false));
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("shows a wait that was told before without telling it again", () => {
+    renderPanel(storeIn({ phase: "waiting", again: false }));
+    expect(screen.getByRole("status")).not.toHaveAttribute("aria-live");
+    cleanup();
+    renderPanel(storeIn({ phase: "waiting", again: true }));
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
+    expect(screen.getByRole("status")).toHaveTextContent(translateUiMessage("de", "webllmWaiting"));
   });
 
   it("keeps waiting when the panel opens meanwhile and asks the cache", async () => {
@@ -98,10 +110,10 @@ describe("WebLLM panel (T-61 part 7)", () => {
     store.setWaiting(true);
     answer(true);
     await asking;
-    expect(store.getState()).toEqual({ phase: "waiting" });
+    expect(store.getState()).toEqual({ phase: "waiting", again: false });
     await store.refresh();
     expect(isCached).toHaveBeenCalledTimes(1);
-    expect(store.getState()).toEqual({ phase: "waiting" });
+    expect(store.getState()).toEqual({ phase: "waiting", again: false });
   });
 
   it("leaves a load that began meanwhile its own phase", () => {

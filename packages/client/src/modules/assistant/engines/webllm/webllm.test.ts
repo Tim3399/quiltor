@@ -154,6 +154,46 @@ describe("webllm worker", () => {
     expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
+  it("lets an answer arrive although the unload failed at once, and still reports that", async () => {
+    const answer = deferred<WebllmCompletion>();
+    const engine = engineAnswering(() => answer.promise);
+    engine.unload = vi.fn(async () => {
+      throw new Error("deleted object");
+    });
+    const { worker, runtime } = runtimeOver(engine);
+    const loaded = await runtime.load(() => {});
+    const reply = loaded.chat.completions.create(request);
+    const unloading = expect(loaded.unload()).rejects.toThrow("deleted object");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(worker.terminate).not.toHaveBeenCalled();
+    answer.resolve(ANSWER);
+    await expect(reply).resolves.toEqual(ANSWER);
+    await unloading;
+    expect(worker.terminate).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends a worker whose unload failed and whose answer hangs", async () => {
+    vi.useFakeTimers();
+    try {
+      const engine = engineAnswering(() => new Promise<WebllmCompletion>(() => {}));
+      engine.unload = vi.fn(async () => {
+        throw new Error("deleted object");
+      });
+      const { worker, runtime } = runtimeOver(engine);
+      const loaded = await runtime.load(() => {});
+      const failed = expect(loaded.chat.completions.create(request)).rejects.toThrow("ModelNot");
+      const unloading = expect(loaded.unload()).rejects.toThrow("deleted object");
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(worker.terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      await failed;
+      await unloading;
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ends the worker of a load that failed", async () => {
     const { worker, runtime } = runtimeOver(new Error("no GPU"));
     await expect(runtime.load(() => {})).rejects.toThrow("no GPU");
@@ -685,7 +725,7 @@ describe("webllm executor", () => {
     backAt: number,
     first = true,
     away: GpuState = "missing",
-    onWaiting: (waiting: boolean) => void = () => {},
+    onWaiting: (waiting: boolean, again: boolean) => void = () => {},
   ) {
     const since = performance.now();
     const state = vi.fn<() => Promise<GpuState>>(async () =>
@@ -727,7 +767,9 @@ describe("webllm executor", () => {
       for (const failure of failures) load.mockRejectedValueOnce(failure);
       const runtime = { load, isCached: async () => true, remove: async () => {} };
       const store = createModelStore(runtime, {});
-      const { gpu, state } = watching(backAt, true, away, (waiting) => store.setWaiting(waiting));
+      const { gpu, state } = watching(backAt, true, away, (waiting, again) =>
+        store.setWaiting(waiting, again),
+      );
       const executor = createWebllmExecutor(store, { grammar: true, gpu });
       const controller = new AbortController();
       const outcome = vi.fn();
@@ -873,10 +915,44 @@ describe("webllm executor", () => {
     }
   });
 
+  it("marks a later ticket's wait in the same absence, and a new absence not", async () => {
+    vi.useFakeTimers();
+    try {
+      let here: GpuState = "missing";
+      const told: [boolean, boolean][] = [];
+      const gpu = createGpuWatch({
+        state: async () => here,
+        hadAdapter: async () => true,
+        onWaiting: (waiting, again) => told.push([waiting, again]),
+      });
+      const signal = new AbortController().signal;
+      for (let ticket = 0; ticket < 2; ticket += 1) {
+        const back = gpu.back(signal, performance.now() + 20_000);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await expect(back).resolves.toBe("gone");
+      }
+      expect(told.filter(([waiting]) => waiting)).toEqual([
+        [true, false],
+        [true, true],
+      ]);
+      here = "ready";
+      await gpu.back(signal, Number.POSITIVE_INFINITY);
+      here = "missing";
+      const back = gpu.back(signal, Number.POSITIVE_INFINITY);
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(told.at(-1)).toEqual([true, false]);
+      here = "ready";
+      await vi.advanceTimersByTimeAsync(3_000);
+      await back;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows the wait in the store and ends it on an abort", async () => {
     await afterAReset({ backAt: Infinity }, async ({ store, controller, outcome }) => {
       await vi.advanceTimersByTimeAsync(20_000);
-      expect(store.getState()).toEqual({ phase: "waiting" });
+      expect(store.getState()).toEqual({ phase: "waiting", again: false });
       controller.abort();
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);

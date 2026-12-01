@@ -11,7 +11,7 @@ export type ModelState =
   | { phase: "downloading"; progress: number }
   | { phase: "ready" }
   /** The GPU is away after a reset; a ticket waits for it before loading again (T-433). */
-  | { phase: "waiting" }
+  | { phase: "waiting"; again: boolean }
   | { phase: "error"; message: string };
 
 type StorageLike = { persist?: () => Promise<boolean> };
@@ -31,7 +31,7 @@ export interface ModelStore {
    */
   discard(engine: WebllmEngine): Promise<void>;
   /** Whether a ticket waits for the GPU, for the panel to say so (T-433). */
-  setWaiting(waiting: boolean): void;
+  setWaiting(waiting: boolean, again?: boolean): void;
   /** Unloads the engine and deletes the model from the browser's storage. */
   remove(): Promise<void>;
 }
@@ -120,8 +120,8 @@ export function createModelStore(
         // An engine that lost its pipeline may fail to unload; it is dropped either way.
       }
     },
-    setWaiting(waiting) {
-      if (waiting) set({ phase: "waiting" });
+    setWaiting(waiting, again = false) {
+      if (waiting) set({ phase: "waiting", again });
       // The model is on disk; a load that began meanwhile has its own phase.
       else if (state.phase === "waiting") set({ phase: "cached" });
     },

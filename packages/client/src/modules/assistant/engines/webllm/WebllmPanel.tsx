@@ -61,8 +61,10 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         tone="info"
         icon={<Cpu />}
         title={t("webllmTitle")}
-        // Waiting asks nothing of the author: told once, politely.
+        // Waiting asks nothing of the author: told once per absence, politely. A later ticket of
+        // the same absence shows it again and says nothing.
         role={state.phase === "waiting" ? "status" : "alert"}
+        aria-live={state.phase === "waiting" && state.again ? "off" : undefined}
       >
         {state.phase === "waiting" && <p>{t("webllmWaiting")}</p>}
         {state.phase === "unknown" && <p>{t("webllmChecking")}</p>}
