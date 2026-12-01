@@ -326,7 +326,8 @@ export function WorldGate({
                 });
             }}
           >
-            <header className="world-create-header">
+            {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; inside role="dialog" it would be a page banner (T-452). */}
+            <header className="world-create-header" role="presentation">
               <h2>{t("newWorld")}</h2>
               <IconButton
                 label={t("close")}

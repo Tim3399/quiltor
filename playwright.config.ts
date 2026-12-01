@@ -32,6 +32,8 @@ const singleViewportSpecs = [
   // and asked again is the same at every viewport.
   "**/world-create-lost-response.spec.ts",
   "**/world-lost-response.spec.ts",
+  // Sets the phone and desktop size it measures itself (T-452).
+  "**/overlay-landmarks.spec.ts",
 ];
 
 export default defineConfig({
