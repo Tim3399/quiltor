@@ -8,14 +8,23 @@ import { browserWebGpu, currentGpuState, type GpuState } from "./webgpu";
 
 /** Chromium forgets a reset after 120 s; with a reserve, longer than that is not the refusal. */
 const GPU_RETURN_LIMIT_MS = 130_000;
+/** What the server grants an answer when a ticket does not say (ANSWER_SECONDS). */
+const DEFAULT_ANSWER_SECONDS = 300;
 /**
- * How far into a ticket a load may still begin. The server waits 300 s for an answer
- * (ANSWER_SECONDS), and the load and the whole part must fit into what is left. A ticket that
+ * What a load and the whole part need of a ticket's time: no load begins later. A ticket that
  * cannot make it is answered at once instead: the server gives the part one more ticket with 300 s
  * of its own, and that one goes on waiting. A ticket held beyond its time would leave the next
  * one lying, which ends the job (client_unavailable).
  */
-const LATEST_LOAD_MS = 150_000;
+const LOAD_AND_PART_MS = 150_000;
+/** The `detail` of an answer given up for the GPU; the conversation has words for it. */
+export const GPU_NOT_BACK = "the GPU has not come back yet";
+
+/** Until when, on the clock of performance.now(), a ticket granted this long may start a load. */
+export function latestLoad(answerBySeconds: number = DEFAULT_ANSWER_SECONDS): number {
+  return performance.now() + answerBySeconds * 1000 - LOAD_AND_PART_MS;
+}
+
 /** Where only the device was lost the GPU is back within seconds. */
 const QUICK_MS = 15_000;
 const QUICK_POLL_MS = 3_000;
@@ -48,48 +57,67 @@ type GpuReturn = "ready" | "returned" | "gone" | "never";
 export type GpuWatch = {
   /** An engine runs here: the GPU was seen, and an earlier absence is over. */
   worked(): void;
-  /** Wait until the GPU is there, at most as long as this ticket allows. */
-  back(signal: AbortSignal, ticketStartedAt: number): Promise<GpuReturn>;
+  /** Wait until the GPU is there, at most until this ticket's `latest` moment for a load. */
+  back(signal: AbortSignal, latest: number): Promise<GpuReturn>;
 };
 
 export function createGpuWatch({
   state = () => currentGpuState(),
   hadAdapter = () => browserWebGpu(),
+  onWaiting = () => {},
 }: {
   state?: () => Promise<GpuState>;
   /** Whether this page found an adapter when it first asked. */
   hadAdapter?: () => Promise<boolean>;
+  /** Called with true when the first ticket begins to wait and false when the last one ends. */
+  onWaiting?: (waiting: boolean) => void;
 } = {}): GpuWatch {
   let seen = false;
   // Since when the GPU is away; kept over the tickets of one absence, so they wait once together.
   let goneSince: number | null = null;
+  let waiters = 0;
   return {
     worked() {
       seen = true;
       // An engine runs, so the GPU is there, whether or not anyone asked (T-433).
       goneSince = null;
     },
-    async back(signal, ticketStartedAt) {
+    async back(signal, latest) {
       let waited = false;
-      for (;;) {
-        signal.throwIfAborted();
-        const found = await state();
-        signal.throwIfAborted();
-        if (found === "ready") {
-          seen = true;
-          goneSince = null;
-          return waited ? "returned" : "ready";
+      try {
+        return await poll();
+      } finally {
+        if (waited) {
+          waiters -= 1;
+          if (waiters === 0) onWaiting(false);
         }
-        if (!seen && !(await hadAdapter())) return "never";
-        if (found !== "missing") return found === "software" ? "gone" : "never";
-        const now = performance.now();
-        goneSince ??= now;
-        const away = now - goneSince;
-        const wait = away < QUICK_MS ? QUICK_POLL_MS : POLL_MS;
-        if (away + wait > GPU_RETURN_LIMIT_MS) return "gone";
-        if (now + wait - ticketStartedAt > LATEST_LOAD_MS) return "gone";
-        await pause(wait, signal);
-        waited = true;
+      }
+
+      async function poll(): Promise<GpuReturn> {
+        for (;;) {
+          signal.throwIfAborted();
+          const found = await state();
+          signal.throwIfAborted();
+          if (found === "ready") {
+            seen = true;
+            goneSince = null;
+            return waited ? "returned" : "ready";
+          }
+          if (!seen && !(await hadAdapter())) return "never";
+          if (found !== "missing") return found === "software" ? "gone" : "never";
+          const now = performance.now();
+          goneSince ??= now;
+          const away = now - goneSince;
+          const wait = away < QUICK_MS ? QUICK_POLL_MS : POLL_MS;
+          if (away + wait > GPU_RETURN_LIMIT_MS) return "gone";
+          if (now + wait > latest) return "gone";
+          if (!waited) {
+            waited = true;
+            waiters += 1;
+            if (waiters === 1) onWaiting(true);
+          }
+          await pause(wait, signal);
+        }
       }
     },
   };

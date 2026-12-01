@@ -95,7 +95,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
     onTicket?.(request);
     let result: ClientEngineResult;
     try {
-      result = await executor.execute(request.payload, signal);
+      result = await executor.execute(request.payload, signal, request.limits);
     } catch (error) {
       result = {
         error: {

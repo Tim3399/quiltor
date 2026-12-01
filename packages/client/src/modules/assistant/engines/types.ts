@@ -17,10 +17,7 @@ export type AssistantEngineWire = {
 
 /** The error codes the relay accepts from a browser (CLIENT_ERROR_CODES on the server). */
 type ClientEngineErrorCode =
-  | "context_too_large"
-  | "engine_unavailable"
-  | "provider_error"
-  | "cancelled";
+  "context_too_large" | "engine_unavailable" | "provider_error" | "cancelled";
 
 type ClientEngineOutput = {
   content: string;
@@ -36,5 +33,10 @@ export type ClientEngineResult = ClientEngineOutput | ClientEngineError;
 
 /** One browser engine. `payload` is the server's request body, unchanged. */
 export interface ClientEngineExecutor {
-  execute(payload: Record<string, unknown>, signal: AbortSignal): Promise<ClientEngineResult>;
+  execute(
+    payload: Record<string, unknown>,
+    signal: AbortSignal,
+    /** What the server granted this ticket, also after a resume shortened it (T-421). */
+    limits?: { answerBySeconds: number },
+  ): Promise<ClientEngineResult>;
 }

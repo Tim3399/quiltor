@@ -56,7 +56,15 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
       );
     }
     return (
-      <Alert className="webllm-panel" tone="info" icon={<Cpu />} title={t("webllmTitle")}>
+      <Alert
+        className="webllm-panel"
+        tone="info"
+        icon={<Cpu />}
+        title={t("webllmTitle")}
+        // Waiting asks nothing of the author: told once, politely.
+        role={state.phase === "waiting" ? "status" : "alert"}
+      >
+        {state.phase === "waiting" && <p>{t("webllmWaiting")}</p>}
         {state.phase === "unknown" && <p>{t("webllmChecking")}</p>}
         {state.phase === "absent" && (
           <>

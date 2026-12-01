@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../../../i18n";
-import type { ModelState, ModelStore } from "./modelStore";
+import { I18nProvider, translateUiMessage } from "../../../../i18n";
+import { createModelStore, type ModelState, type ModelStore } from "./modelStore";
 import { createWebllmPanel } from "./WebllmPanel";
 
 function storeIn(state: ModelState): ModelStore {
@@ -12,6 +12,7 @@ function storeIn(state: ModelState): ModelStore {
     download: vi.fn(async () => {}),
     engine: vi.fn(async () => null),
     discard: vi.fn(async () => {}),
+    setWaiting: vi.fn(),
     remove: vi.fn(async () => {}),
   };
 }
@@ -68,6 +69,49 @@ describe("WebLLM panel (T-61 part 7)", () => {
       expect(screen.getByText("KI im Browser")).toBeInTheDocument();
       unmount();
     }
+  });
+
+  it("says once, as a status, that it waits for the GPU, and asks for nothing (T-433)", () => {
+    const store = createModelStore(
+      { load: vi.fn(), isCached: async () => true, remove: async () => {} },
+      {},
+    );
+    renderPanel(store);
+    act(() => store.setWaiting(true));
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent(translateUiMessage("de", "webllmWaiting"));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    const before = status.textContent;
+    act(() => store.setWaiting(true));
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe(before);
+    act(() => store.setWaiting(false));
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("keeps waiting when the panel opens meanwhile and asks the cache", async () => {
+    let answer: (cached: boolean) => void = () => {};
+    const isCached = vi.fn(() => new Promise<boolean>((resolve) => (answer = resolve)));
+    const store = createModelStore({ load: vi.fn(), isCached, remove: async () => {} }, {});
+    const asking = store.refresh();
+    store.setWaiting(true);
+    answer(true);
+    await asking;
+    expect(store.getState()).toEqual({ phase: "waiting" });
+    await store.refresh();
+    expect(isCached).toHaveBeenCalledTimes(1);
+    expect(store.getState()).toEqual({ phase: "waiting" });
+  });
+
+  it("leaves a load that began meanwhile its own phase", () => {
+    const store = createModelStore(
+      { load: () => new Promise(() => {}), isCached: async () => true, remove: async () => {} },
+      {},
+    );
+    store.setWaiting(true);
+    store.setWaiting(false);
+    expect(store.getState()).toEqual({ phase: "cached" });
   });
 
   it("offers the remove button for a model on disk that is not loaded", () => {
