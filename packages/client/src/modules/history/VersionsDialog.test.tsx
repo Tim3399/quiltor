@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { NetworkFailure, quiltorClient } from "../../platform";
+import { NetworkFailure, quiltorClient, RestoreKeys } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
@@ -9,13 +9,21 @@ import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
 // The backup and sync bodies are tested with their own dialogs; here they are stand-ins that
 // show what the shell handed them. The versions tab is the real one, over a mocked gateway.
 const hosted = vi.hoisted(() => ({
-  backups: { onBusyChange: undefined as ((busy: boolean) => void) | undefined },
+  backups: {
+    onBusyChange: undefined as ((busy: boolean) => void) | undefined,
+    restoreKeys: [] as unknown[],
+  },
   sync: { onBusyChange: undefined as ((busy: boolean) => void) | undefined },
 }));
 
 vi.mock("../backup/BackupDialog", () => ({
-  BackupDialog: (props: { embedded?: boolean; onBusyChange?: (busy: boolean) => void }) => {
+  BackupDialog: (props: {
+    embedded?: boolean;
+    onBusyChange?: (busy: boolean) => void;
+    restoreKeys?: unknown;
+  }) => {
     hosted.backups.onBusyChange = props.onBusyChange;
+    hosted.backups.restoreKeys.push(props.restoreKeys);
     return <div data-testid="backups" data-embedded={String(props.embedded)} />;
   },
 }));
@@ -407,5 +415,14 @@ describe("startingVersionsTab", () => {
     await click();
     expect(restore).toHaveBeenCalledTimes(2);
     expect(restore.mock.calls[1][1]).toBe(restore.mock.calls[0][1]);
+  });
+
+  it("keeps the keys of the backups tab while another one is shown", () => {
+    hosted.backups.restoreKeys.length = 0;
+    renderDialog({ tab: "backups" });
+    fireEvent.click(tab("Versionen"));
+    fireEvent.click(tab("Automatische Sicherungen"));
+    expect(hosted.backups.restoreKeys[0]).toBeInstanceOf(RestoreKeys);
+    expect(new Set(hosted.backups.restoreKeys).size).toBe(1);
   });
 });
