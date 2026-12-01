@@ -76,7 +76,12 @@ on changes by anything other than its own next save: a version loaded or adopted
 a conflict, and every save against an expected version, such as a draft taken over or a conflict
 resolved. Only the very same request, sent again after its answer was lost, keeps its writer. The
 answer to a save of an earlier line changes nothing for the line that came after it. The HTTP
-client does this in one place, `documentTransport.ts`.
+client does this in one place, `documentTransport.ts`. Two saves of one writer must never be out
+at the same time.
+
+Between the selection of a world and the load of its documents, only the client keeps the
+documents of the world before from being saved into it (`bound` in the application): the server
+takes every save that expects the right revision.
 
 `GET` and `PUT` on document routes exchange the explicit `quiltor.story-world`,
 `quiltor.manuscript`, or `quiltor.storyboards` v1 wire envelope. Persistence

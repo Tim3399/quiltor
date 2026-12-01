@@ -182,6 +182,26 @@ test("Two tabs without a connection: both drafts are offered, one after the othe
   expect(await stored(third, world.id)).toBe("Eins B");
 });
 
+test("Saved, then a draft on the same version taken over: compared", async ({ page, context }) => {
+  const world = await openEditor(page);
+  const second = await context.newPage();
+  await second.goto(`/?world=${world.id}`);
+  await expect(editor(second)).toHaveText("Eins");
+  await cutOff(second);
+  await type(second, " B");
+  await expect(notice(second)).toContainText(KEPT);
+  // Closed first, so that the one save below is the page's only one, and the offer follows it.
+  await second.close();
+  await type(page, " A");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins A");
+  await expect(offer(page)).toBeVisible({ timeout: 10_000 });
+  const taken = page.waitForResponse((answer) => answer.request().method() === "PUT");
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  expect((await taken).status()).toBe(409);
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins A");
+});
+
 test("Answer lost, typed on, reloaded, taken over: no conflict", async ({ page }) => {
   const world = await openEditor(page);
   const statuses = await loseAnswers(page, 1);
