@@ -324,11 +324,6 @@ class StartTests(TwoProcessTestCase):
         self.home = self.root / "another"
         second = self.start(first.port)
         self.assertEqual(second.process.wait(timeout=60), 1, second.text())
-        if os.name == "nt":
-            # Not even with an older Quiltor, which binds with SO_REUSEADDR.
-            with socket.socket() as older, self.assertRaises(OSError):
-                older.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                older.bind(("127.0.0.1", first.port))
 
     def test_a_start_lock_held_by_a_hanging_process_delays_the_start_only(self):
         server = self.started()

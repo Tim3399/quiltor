@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import io
 import os
+import socket
 import sqlite3
 import subprocess
 import tempfile
@@ -349,6 +350,10 @@ class StartOrderTests(_TempTestCase):
 
     def test_the_port_is_never_shared(self):
         self.assertEqual(server.Server.allow_reuse_address, os.name != "nt")
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+        if exclusive is not None:
+            with server.Server(("127.0.0.1", 0), server.Handler, MagicMock()) as httpd:
+                self.assertTrue(httpd.socket.getsockopt(socket.SOL_SOCKET, exclusive))
 
 
 class DesktopStartTests(_TempTestCase):
