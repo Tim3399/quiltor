@@ -367,3 +367,12 @@ class SaveContinuationTests(_LiveServer):
         text = "".join(path.read_text(encoding="utf-8") for path in mirrors.rglob("*.md"))
         self.assertIn("Eins", text)
         self.assertNotIn("NICHT SCHREIBEN", text)
+
+    def test_the_trash_lifts_the_revision_so_the_old_editor_conflicts(self):
+        """Nothing deletes the receipt there: the compared revision alone refuses the save."""
+        n = self.base["manuscript"]
+        self.ok(self.put("A", n, f"{A}:1"))
+        self.post("/api/worlds/delete", {"id": self.world_id})
+        self.post("/api/worlds/restore", {"id": self.world_id})
+        self.assertIsNotNone(self.receipt())
+        self.conflict(self.put("alter Editor", n, f"{A}:2"), "A")

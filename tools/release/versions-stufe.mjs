@@ -61,6 +61,7 @@ const PROXY = `${PREFIX}proxy`;
 const SPECS = [
   "editor-session-state",
   "save-error-id",
+  "save-answer-lost",
   "document-load-guard",
   "example-world",
   "example-world-preview",
