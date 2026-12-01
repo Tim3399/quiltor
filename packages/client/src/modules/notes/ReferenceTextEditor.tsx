@@ -575,6 +575,7 @@ export function ReferenceTextEditor({
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: settled is a trigger: an open report may settle without a new value
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;

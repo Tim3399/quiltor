@@ -712,6 +712,7 @@ export function ManuscriptEditor({
     });
   }, [editableCompartment, placeholder, readOnly]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: epoch is a trigger: a text from outside may be the one rendered before
   useEffect(() => {
     const instance = view.current;
     if (!instance) return;
@@ -740,9 +741,11 @@ export function ManuscriptEditor({
     }
   }, [epoch, readOnly, value]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mentions are the trigger; the ref holds them for the document as it is
   useEffect(() => {
     decorate(view.current, setMentionDecorations.of(mentionsRef.current));
   }, [mentions]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: marks are the trigger; the ref holds them for the document as it is
   useEffect(() => {
     decorate(view.current, setMarkDecorations.of(marksRef.current));
   }, [marks]);
