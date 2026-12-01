@@ -54,6 +54,10 @@ def _open_existing(path: Path) -> Iterator[sqlite3.Connection]:
         raise
 
 
+# For the request bookkeeping next door (world_request): the same never-making read.
+open_existing = _open_existing
+
+
 def get_world_owner(world_id: str, *, paths: config.SQLitePaths) -> str | None:
     """The owner of a world, or None when there is no such world (any more).
 
@@ -161,6 +165,61 @@ def normalize_backup_url(value: str) -> str:
     return url
 
 
+def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
+    """The title and sync target a new world is made with, or ValueError."""
+    clean = " ".join(title.split()).strip()
+    if not clean or len(clean) > MAX_TITLE_LENGTH:
+        raise ValueError("The world title must contain between 1 and 100 characters.")
+    return clean, normalize_backup_url(backup_url)
+
+
+def populate_new_world(
+    database: sqlite3.Connection,
+    *,
+    title: str,
+    repository: str,
+    owner_sub: str | None,
+    preview_created_at: str = "",
+) -> None:
+    """What a new world holds: its marks, its title and one empty chapter. `title` and
+    `repository` are already normalized."""
+    if preview_created_at:
+        database.executemany(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+            (
+                (config.PREVIEW_KEY, preview_created_at),
+                (ORIGIN_KEY, EXAMPLE_ORIGIN),
+            ),
+        )
+    database.execute(
+        "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)",
+        (title,),
+    )
+    if repository:
+        database.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES('backup_endpoint',?)",
+            (repository,),
+        )
+    if owner_sub is not None:
+        database.execute(
+            "INSERT OR REPLACE INTO meta(key,value) VALUES('owner_sub',?)",
+            (owner_sub,),
+        )
+    chapter_id = uuid.uuid4().hex
+    database.execute(
+        "INSERT INTO chapters(id,position,title,body,note) VALUES(?,0,'','','')",
+        (chapter_id,),
+    )
+    database.execute(
+        """
+        INSERT INTO manuscript_tree_items(
+          id,parent_folder_id,kind,chapter_id,folder_id,position,extra_json
+        ) VALUES(?,NULL,'chapter',?,NULL,0,'{}')
+        """,
+        (f"chapter:{chapter_id}", chapter_id),
+    )
+
+
 def create_world(
     title: str,
     backup_url: str = "",
@@ -172,50 +231,19 @@ def create_world(
     """Make a world. With `preview` it is a preview of the example world: hidden from the
     list and marked as coming from the example world, both written before anything else so
     the world is never listed unmarked."""
-    clean = " ".join(title.split()).strip()
-    if not clean or len(clean) > MAX_TITLE_LENGTH:
-        raise ValueError("The world title must contain between 1 and 100 characters.")
-    repository = normalize_backup_url(backup_url)
+    clean, repository = normalize_create_arguments(title, backup_url)
     paths.worlds.mkdir(parents=True, exist_ok=True)
     world_id = uuid.uuid4().hex
     path = world_db_path(world_id, paths=paths)
     initialize(path)
     created_at = datetime.now().astimezone().isoformat() if preview else ""
     with connection(path) as database:
-        if preview:
-            database.executemany(
-                "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-                (
-                    (config.PREVIEW_KEY, created_at),
-                    (ORIGIN_KEY, EXAMPLE_ORIGIN),
-                ),
-            )
-        database.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)",
-            (clean,),
-        )
-        if repository:
-            database.execute(
-                "INSERT OR REPLACE INTO meta(key,value) VALUES('backup_endpoint',?)",
-                (repository,),
-            )
-        if owner_sub is not None:
-            database.execute(
-                "INSERT OR REPLACE INTO meta(key,value) VALUES('owner_sub',?)",
-                (owner_sub,),
-            )
-        chapter_id = uuid.uuid4().hex
-        database.execute(
-            "INSERT INTO chapters(id,position,title,body,note) VALUES(?,0,'','','')",
-            (chapter_id,),
-        )
-        database.execute(
-            """
-            INSERT INTO manuscript_tree_items(
-              id,parent_folder_id,kind,chapter_id,folder_id,position,extra_json
-            ) VALUES(?,NULL,'chapter',?,NULL,0,'{}')
-            """,
-            (f"chapter:{chapter_id}", chapter_id),
+        populate_new_world(
+            database,
+            title=clean,
+            repository=repository,
+            owner_sub=owner_sub,
+            preview_created_at=created_at,
         )
     return {
         "id": world_id,
