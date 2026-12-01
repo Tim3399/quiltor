@@ -13,6 +13,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 from quiltor.bootstrap import web
@@ -149,6 +150,8 @@ class SweepTests(SweepTestCase):
                 self.write(self.backups / "deeper" / BACKUP),
                 self.write(self.backups / WORLD / BACKUP),
                 self.write(self.data / "backups" / "no-world" / BACKUP),
+                self.write(self.data / "backups" / f"{WORLD}x" / BACKUP),
+                self.write(history / "blobs" / "abc" / BLOB),
                 self.write(history / "blobs" / BLOB),
                 self.write(history / BLOB),
                 self.write(self.blobs / "cd" / BLOB),
@@ -418,6 +421,10 @@ class StartTests(SweepTestCase):
         app.application.worlds.data_directory = self.data
         return app
 
+    def events(self, app: web.WebApplication) -> MagicMock:
+        event: Any = app.observability.logger.event
+        return event
+
     def swept(self, state: str) -> bool:
         orphan = self.write(self.worlds / IMPORT)
         app = self.application(state)
@@ -438,7 +445,7 @@ class StartTests(SweepTestCase):
         app.sweep_staging()
         assert app.sweeping is not None
         app.sweeping.join(30)
-        app.observability.logger.event.assert_called_once_with(  # type: ignore[attr-defined]
+        self.events(app).assert_called_once_with(
             "info", "storage.staging_swept", removed=1, failed=0
         )
 
@@ -453,7 +460,7 @@ class StartTests(SweepTestCase):
             assert app.sweeping is not None
             app.sweeping.join(30)
         hook.assert_not_called()
-        app.observability.logger.event.assert_called_once_with(  # type: ignore[attr-defined]
+        self.events(app).assert_called_once_with(
             "warning", "storage.staging_swept", error_type="RuntimeError"
         )
 
