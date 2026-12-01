@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -299,6 +300,71 @@ class DamagedWorldRouteTests(unittest.TestCase):
         self.server.json("POST", "/api/worlds/delete", {"id": self.world})
         self.assertEqual(self.server.json("POST", "/api/worlds/purge", {"id": self.world})[0], 200)
         self.assertFalse(self.backups.exists())
+
+
+class RotationTests(unittest.TestCase):
+    """40 in all: the newest, with room for the newest of each of the last seven days."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+
+    def _run(self, moments: list[datetime]) -> list[datetime]:
+        files: list[Path] = []
+        for moment in moments:
+            path = self.folder / f"backup-{moment:%Y%m%d-%H%M%S-%f}.sqlite3"
+            path.touch()
+            files.append(path)
+            gone = set(restore.expired_backups(files))
+            self.assertNotIn(path, gone)
+            files = [kept for kept in files if kept not in gone]
+            self.assertLessEqual(len(files), restore.MAX_BACKUPS)
+        return [taken for path in files if (taken := restore._taken_at(path)) is not None]
+
+    def test_dense_writing_keeps_one_of_each_of_the_days_before(self) -> None:
+        start = datetime(2026, 11, 20, 9, 0)
+        moments = [
+            start + timedelta(days=day, minutes=5 * step) for day in range(8) for step in range(60)
+        ]
+        kept = self._run(moments)
+        self.assertEqual(len(kept), 40)
+        today = [moment for moment in kept if moment.date() == moments[-1].date()]
+        self.assertEqual(today, moments[-34:])
+        for day in range(1, 7):
+            date = (start + timedelta(days=day)).date()
+            self.assertEqual(
+                [moment for moment in kept if moment.date() == date],
+                [start + timedelta(days=day, minutes=5 * 59)],
+            )
+
+    def test_without_earlier_days_the_places_go_to_the_newest(self) -> None:
+        start = datetime(2026, 11, 20, 9, 0)
+        moments = [start + timedelta(minutes=5 * step) for step in range(60)]
+        self.assertEqual(self._run(moments), moments[-40:])
+        sparse = [start + timedelta(days=step) for step in range(60)]
+        self.assertEqual(self._run(sparse), sparse[-40:])
+
+    def test_the_day_comes_from_the_name_and_other_files_are_left_alone(self) -> None:
+        start = datetime(2026, 11, 20, 9, 0)
+        foreign = self.folder / "backup-mine.sqlite3"
+        files = [foreign]
+        for step in range(45):
+            path = self.folder / (
+                f"backup-{start + timedelta(minutes=5 * step):%Y%m%d-%H%M%S-%f}.sqlite3"
+            )
+            path.touch()
+            # The order on disk is the other way round; only the name counts.
+            os.utime(path, (10_000_000 - step, 10_000_000 - step))
+            files.append(path)
+        gone = restore.expired_backups(files)
+        self.assertEqual(sorted(gone), sorted(files[1:6]))
+
+    def test_damage_no_check_sees_leaves_the_days_before(self) -> None:
+        good = [datetime(2026, 11, 14 + day, 18, 0) for day in range(6)]
+        bad = [datetime(2026, 11, 20, 9, 0) + timedelta(minutes=5 * step) for step in range(100)]
+        kept = self._run([*good, *bad])
+        self.assertLessEqual(set(good), set(kept))
 
 
 class CopyHealthTests(unittest.TestCase):

@@ -22,6 +22,9 @@ from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, ini
 
 MAX_BACKUPS = 40
 BACKUP_INTERVAL = 300
+# Of the backups kept, the newest of each of the last days: damage no check can see must not
+# take everything in one afternoon (D-340).
+DAILY_BACKUPS = 7
 DAMAGED_DIR = "damaged"
 CHECKED_NAME = "checked"
 
@@ -30,6 +33,42 @@ CHECKED_NAME = "checked"
 class StagedBackup:
     path: Path
     documents: dict[str, dict[str, Any]]
+
+
+def _taken_at(path: Path) -> datetime | None:
+    """When a backup was made, by its name: the file's own time changes with every copy."""
+    try:
+        return datetime.strptime(path.stem, "backup-%Y%m%d-%H%M%S-%f")
+    except ValueError:
+        return None
+
+
+def expired_backups(files: list[Path]) -> list[Path]:
+    """The backups to remove so that MAX_BACKUPS stay; never the newest one.
+
+    Kept are the newest, and among them room for the newest of each of the last DAILY_BACKUPS
+    days, counted back from the newest backup. Places no day needs go to the newest. A file
+    whose name is not a backup's is left alone and takes no place.
+    """
+
+    dated = sorted(
+        ((taken, path) for path in files if (taken := _taken_at(path)) is not None), reverse=True
+    )
+    if len(dated) <= MAX_BACKUPS:
+        return []
+    newest_day = dated[0][0].date()
+    kept = {path for _, path in dated[: MAX_BACKUPS - DAILY_BACKUPS]}
+    days = set()
+    for taken, path in dated:
+        day = taken.date()
+        if day not in days and (newest_day - day).days < DAILY_BACKUPS:
+            days.add(day)
+            kept.add(path)
+    for _, path in dated:
+        if len(kept) >= MAX_BACKUPS:
+            break
+        kept.add(path)
+    return [path for _, path in dated if path not in kept]
 
 
 def _due(files: list[Path], marker: Path) -> bool:
@@ -108,7 +147,7 @@ def backup_if_due(
         return health
     os.replace(temp, target)
     if health == "ok":
-        for old in files[: max(0, len(files) - MAX_BACKUPS + 1)]:
+        for old in expired_backups([*files, target]):
             old.unlink(missing_ok=True)
     return health
 
