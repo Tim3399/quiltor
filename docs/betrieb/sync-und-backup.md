@@ -230,6 +230,7 @@ Quiltor liest diese Metadaten vor dem Login.
 - Jede Welt führt einen lokalen Versionsverlauf.
 - Snapshots sind inhaltsadressiert; unveränderte Kapitel müssen nicht erneut gespeichert werden.
 - Remote-Backup ist optional.
+- Scheitert das Wiederherstellen einer fehlenden Welt immer wieder und nennt das Protokoll eine Datei `.<welt-id>.claim`, stammt sie von einem abgebrochenen Versuch (nur auf Dateisystemen ohne harte Links): Quiltor beenden, die Datei in `data/worlds/` löschen und erneut wiederherstellen.
 - Weltinhalte, Modelle, Backups und Verlauf werden nicht öffentlich versioniert.
 
 ### Hinweise beim Upgrade älterer Versionen

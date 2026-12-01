@@ -11,7 +11,7 @@ from quiltor.application.documents import DocumentLocation
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror
-from quiltor.infrastructure.persistence.installing import restore_failed
+from quiltor.infrastructure.persistence.installing import is_damage, restore_failed
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     revisions,
@@ -231,8 +231,9 @@ class SQLiteWorldRepository:
                 current = {
                     kind: revisions.revision(kind, opened) for kind in previous_revisions or {}
                 }
-        except sqlite3.OperationalError as error:
-            if "no such table" in str(error):  # a database, but no world
+        except sqlite3.DatabaseError as error:
+            # A database that is no world, or one that cannot say whose world it is.
+            if "no such table" in str(error) or is_damage(error):
                 raise restore_failed() from error
             raise
         if (row[0] if row and row[0] else config.LOCAL_OWNER) != owner_sub:

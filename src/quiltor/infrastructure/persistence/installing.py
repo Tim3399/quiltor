@@ -19,6 +19,7 @@ import uuid
 from collections.abc import Callable
 from contextlib import closing
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from quiltor.application.backup_manifest import BackupContractError
@@ -49,8 +50,9 @@ def install_world(
 ) -> None:
     """Make `target` hold what `staged` holds. `staged` is the caller's to clean up.
 
-    `guard(target)` runs right before an existing world is written and raises to refuse: it
-    checks whose world it is and that nobody changed it since it was kept as a version.
+    `guard(target)` runs before an existing world is written, and once more when the copy holds
+    its write lock; it raises to refuse: it checks whose world it is and that nobody changed it
+    since it was kept as a version.
     """
 
     _settle(staged)
@@ -76,8 +78,22 @@ def _is_busy(error: sqlite3.Error) -> bool:
     return code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
 
 
+def is_damage(error: sqlite3.Error) -> bool:
+    """Whether the error says that the file itself is broken."""
+
+    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
+    # Text that is not UTF-8 surfaces as an OperationalError without a code of its own.
+    return code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB} or (
+        "Could not decode to UTF-8" in str(error)
+    )
+
+
 def _open_readable(target: Path) -> sqlite3.Connection:
-    """A connection to a target that is a sound database; anything else is refused untouched."""
+    """A connection to a target that opens as a database; anything else is refused untouched.
+
+    It need not be sound: every page is replaced, and restoring is how a damaged world that
+    still opens is repaired.
+    """
 
     with target.open("rb") as handle:
         if handle.read(16) != b"SQLite format 3\x00":
@@ -86,8 +102,6 @@ def _open_readable(target: Path) -> sqlite3.Connection:
     try:
         # Its wait comes on top of the copy's own, all of it under the application lock.
         connection = connect(target, must_exist=True, timeout=_OPEN_SECONDS)
-        if [row[0] for row in connection.execute("PRAGMA quick_check").fetchall()] != ["ok"]:
-            raise restore_failed()
         return connection
     except BaseException as error:
         if connection is not None:
@@ -117,10 +131,20 @@ def _write_into(
             with closing(sqlite3.connect(prepared)) as source:
                 if guard is not None:
                     guard(target)
-                copy_database(source, destination, stalled_after=stalled_after, clock=clock)
+                copy_database(
+                    source,
+                    destination,
+                    stalled_after=stalled_after,
+                    clock=clock,
+                    confirm=None if guard is None else partial(guard, target),
+                )
             # Only tidiness: the commit is durable in the WAL already.
             with contextlib.suppress(sqlite3.Error):
                 destination.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except sqlite3.DatabaseError as error:
+            if is_damage(error):
+                raise restore_failed() from error
+            raise
         finally:
             if prepared is not staged:
                 prepared.unlink(missing_ok=True)
@@ -134,6 +158,9 @@ def _publish(staged: Path, target: Path) -> None:
             shutil.copyfileobj(source, destination)
             destination.flush()
             os.fsync(destination.fileno())
+        # Copying took a while; a WAL beside a world that is there by now is that world's own.
+        if target.exists():
+            raise RestoreTargetChanged()
         _set_orphans_aside(target)
         try:
             published = publish_exclusively(beside, target)
@@ -185,4 +212,4 @@ def _sync_directory(directory: Path) -> None:
             os.close(descriptor)
 
 
-__all__ = ["install_world", "restore_failed"]
+__all__ = ["install_world", "is_damage", "restore_failed"]

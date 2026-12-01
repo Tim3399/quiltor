@@ -105,7 +105,7 @@ def install_stops(point: str, which: str = "world", turn: int = 1) -> None:
             return 4.0 * state["looks"] if point == "locked" else 0.0
 
         state["looks"] = 0
-        real_copy(source, destination, clock=clock)
+        real_copy(source, destination, **{**options, "clock": clock})
         stop("copied")
 
     real_append = SnapshotStore._append_entry

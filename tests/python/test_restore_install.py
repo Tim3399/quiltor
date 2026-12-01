@@ -318,23 +318,115 @@ class UnreadableTargetTests(InstallCase):
         self.target.write_bytes(bytes(content))
         self.refused()
 
-    def test_damage_that_only_the_check_finds_is_not_touched(self):
-        make(self.target, "alt")
-        content = bytearray(self.target.read_bytes())
-        # One more free byte than the leaf really has: readable, but not sound.
-        content[4096 * 4 + 7] = 60
-        self.target.write_bytes(bytes(content))
-        with closing(sqlite3.connect(self.target)) as database:
-            database.execute("SELECT count(*) FROM t").fetchone()
-            self.assertNotEqual(database.execute("PRAGMA quick_check").fetchall(), [("ok",)])
-        self.refused()
 
-    def test_damaged_pages_are_not_touched(self):
+class DamagedTargetTests(InstallCase):
+    """What opens is written into, sound or not: that is how a damaged world is repaired."""
+
+    def setUp(self) -> None:
+        super().setUp()
         make(self.target, "alt")
-        content = bytearray(self.target.read_bytes())
-        content[4096 * 3 : 4096 * 5] = os.urandom(4096 * 2)
-        self.target.write_bytes(bytes(content))
-        self.refused()
+
+    def damage(self, offset: int, content: bytes) -> None:
+        damaged = bytearray(self.target.read_bytes())
+        damaged[offset : offset + len(content)] = content
+        self.target.write_bytes(bytes(damaged))
+        with closing(sqlite3.connect(self.target)) as database:
+            try:
+                found = database.execute("PRAGMA quick_check").fetchall()
+            except sqlite3.DatabaseError as error:
+                found = [(str(error),)]
+        self.assertNotEqual(found, [("ok",)])
+
+    def test_damage_that_only_the_check_finds_is_repaired(self):
+        # One more free byte than the leaf really has: readable, but not sound.
+        self.damage(4096 * 4 + 7, bytes([60]))
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_damaged_pages_are_repaired(self):
+        self.damage(4096 * 3, b"\xa5" * 4096 * 2)
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_a_schema_that_cannot_be_read_is_refused_and_not_touched(self):
+        damaged = bytearray(self.target.read_bytes())
+        damaged[100:108] = b"\xff" * 8  # the b-tree header of page 1
+        self.target.write_bytes(bytes(damaged))
+        with self.assertRaises(BackupContractError) as raised:
+            install_world(self.staged, self.target)
+        self.assertEqual(raised.exception.code, "backup_restore_failed")
+        self.assertEqual(self.target.read_bytes(), bytes(damaged))
+
+    def test_damage_met_while_copying_is_a_failed_restore(self):
+        error = sqlite3.DatabaseError("database disk image is malformed")
+        error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        with (
+            patch.object(installing, "copy_database", side_effect=error),
+            self.assertRaises(BackupContractError) as raised,
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(raised.exception.code, "backup_restore_failed")
+        self.assertEqual(text_of(self.target), "alt")
+
+
+class ConfirmUnderTheLockTests(InstallCase):
+    def guard_seeing(self, seen: list[str], other: sqlite3.Connection | None = None):
+        """Refuses when the world no longer holds "alt"; the first look meets an open writer."""
+
+        def guard(path: Path) -> None:
+            with closing(sqlite3.connect(path)) as reader:
+                text = reader.execute("SELECT x FROM t LIMIT 1").fetchone()[0].split(" ")[0]
+            seen.append(text)
+            if text != "alt":
+                raise RestoreTargetChanged()
+            if other is not None and len(seen) == 1:
+                other.execute("BEGIN IMMEDIATE")
+                other.execute("UPDATE t SET x = 'zweiter Prozess'")
+
+        return guard
+
+    def test_a_change_under_way_when_the_guard_looked_is_not_overwritten(self):
+        for rows in (ROWS, 1):  # one row: the whole world would fit into a single step
+            with self.subTest(rows=rows):
+                self.target.unlink(missing_ok=True)
+                self.staged.unlink()
+                make(self.target, "alt", rows=rows)
+                make(self.staged, "neu", rows=rows)
+                other = sqlite3.connect(self.target, isolation_level=None)
+                self.addCleanup(other.close)
+                seen: list[str] = []
+                looks = [0]
+
+                def clock(looks=looks, other=other) -> float:
+                    looks[0] += 1
+                    if looks[0] == 2:
+                        other.execute("COMMIT")
+                    return 0.0
+
+                with self.assertRaises(RestoreTargetChanged):
+                    install_world(
+                        self.staged, self.target, guard=self.guard_seeing(seen, other), clock=clock
+                    )
+                other.close()
+                self.assertEqual(seen, ["alt", "zweiter"])
+                self.assertEqual(text_of(self.target), "zweiter")
+
+    def test_the_second_look_is_under_the_write_lock(self):
+        make(self.target, "alt")
+        looks: list[bool] = []
+
+        def guard(path: Path) -> None:
+            with closing(sqlite3.connect(path, timeout=0, isolation_level=None)) as writer:
+                try:
+                    writer.execute("BEGIN IMMEDIATE")
+                    writer.execute("ROLLBACK")
+                    looks.append(False)
+                except sqlite3.OperationalError:
+                    looks.append(True)
+
+        install_world(self.staged, self.target, guard=guard)
+        self.assertEqual(looks, [False, True])
+        self.assertEqual(text_of(self.target), "neu")
 
 
 class PublishTests(InstallCase):
@@ -429,6 +521,23 @@ class PublishTests(InstallCase):
         self.assertEqual(text_of(self.target), "neu")
         aside = [path for path in self.worlds.iterdir() if ".orphan-" in path.name]
         self.assertEqual([path.read_bytes() for path in aside], [content])
+
+    def test_the_wal_of_a_world_that_appeared_meanwhile_is_left_alone(self):
+        real = installing.shutil.copyfileobj
+        wal = Path(f"{self.target}-wal")
+
+        def appears(source, destination) -> None:
+            real(source, destination)
+            make(self.target, "anders")
+            wal.write_bytes(b"its own")
+
+        with (
+            patch.object(installing.shutil, "copyfileobj", appears),
+            self.assertRaises(RestoreTargetChanged),
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(wal.read_bytes(), b"its own")
+        self.assertEqual(self.names(), ["world.sqlite3", "world.sqlite3-wal"])
 
     def test_an_empty_wal_is_no_hindrance(self):
         Path(f"{self.target}-wal").write_bytes(b"")

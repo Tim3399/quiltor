@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from pathlib import Path
 from typing import Any
@@ -179,7 +180,8 @@ class BackupUseCases:
             ),
         )
         # Derived files; what fails here is written when the world is opened.
-        self._worlds.refresh_mirrors(world_id)
+        with contextlib.suppress(Exception):  # the authoritative restore already committed
+            self._worlds.refresh_mirrors(world_id)
         return {
             "ok": True,
             **result,

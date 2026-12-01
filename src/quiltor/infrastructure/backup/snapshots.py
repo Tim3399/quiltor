@@ -235,6 +235,11 @@ def _validate_sqlite_database(path: Path) -> None:
         ) from exc
 
 
+def _assert_no_links_at(database: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        _assert_no_link_or_reparse(Path(f"{database}{suffix}"))
+
+
 def _install_world(
     ctx: BackupContext,
     database: bytes,
@@ -273,10 +278,16 @@ def _install_world(
         _validate_sqlite_database(staged)
         if prepare is not None:
             prepare(staged)
-        # Opening the world replays its WAL, so the files beside it are checked as well.
-        for suffix in ("", "-wal", "-shm"):
-            _assert_no_link_or_reparse(Path(f"{ctx.database}{suffix}"))
-        install_world(staged, ctx.database, guard=guard)
+        # Opening the world replays its WAL, so the files beside it are checked before that,
+        # and again once it is open.
+        _assert_no_links_at(ctx.database)
+
+        def guarded(database: Path) -> None:
+            _assert_no_links_at(database)
+            if guard is not None:
+                guard(database)
+
+        install_world(staged, ctx.database, guard=guarded)
 
 
 def _changed_names(changes: list[str]) -> tuple[list[str], list[str]]:
@@ -993,8 +1004,8 @@ class SnapshotStore:
         """Validate an untrusted snapshot, stage its database and put it in place.
 
         `prepare(staged)` stamps the staged database (schema, revisions, owner) before it
-        becomes the world, so both happen in one step. `guard(database)` runs right before an
-        existing world is written and raises to refuse.
+        becomes the world, so both happen in one step. `guard(database)` runs before an existing
+        world is written and again under its write lock, and raises to refuse.
         """
 
         validated = validate_manifest(entry, expected_world=ctx.root.name)

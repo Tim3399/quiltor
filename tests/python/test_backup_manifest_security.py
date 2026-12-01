@@ -3,6 +3,7 @@ from __future__ import annotations
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,6 +16,7 @@ from quiltor.application.backup_manifest import (
 )
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
+from quiltor.infrastructure.persistence import installing
 
 
 class BackupManifestSecurityTests(unittest.TestCase):
@@ -193,21 +195,42 @@ class BackupManifestSecurityTests(unittest.TestCase):
         by_digest = {
             record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
         }
-        before = self.context.database.read_bytes()
         with (
             patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
             self.assertRaises(BackupContractError) as refused,
         ):
             self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
         self.assertEqual(refused.exception.code, "unsafe_backup_destination")
-        self.assertEqual(self.context.database.read_bytes(), before)
+        # Its content: merely opening it switches the file to WAL.
+        with closing(sqlite3.connect(self.context.database)) as database:
+            self.assertEqual(database.execute("SELECT value FROM marker").fetchall(), [("old",)])
         self.assertEqual(self.store.entries(self.context), [])
 
     def test_a_link_beside_the_database_refuses_the_write(self) -> None:
-        for suffix in ("-wal", "-shm"):
+        for suffix in ("-wal", "-shm", "-journal"):
             with self.subTest(suffix):
                 beside = Path(f"{self.context.database}{suffix}")
-                self._restore_is_refused_as_unsafe(lambda path, link=beside: path == link)
+                # Opening it would replay that WAL already.
+                with patch.object(installing, "_open_readable") as opened:
+                    self._restore_is_refused_as_unsafe(lambda path, link=beside: path == link)
+                opened.assert_not_called()
+
+    def test_a_link_that_appears_once_the_world_is_open_refuses_the_write(self) -> None:
+        real = installing._open_readable
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            with self.subTest(suffix or "the world itself"):
+                beside = Path(f"{self.context.database}{suffix}")
+                opened: list[Path] = []
+
+                def open_readable(target, opened=opened):
+                    connection = real(target)
+                    opened.append(target)
+                    return connection
+
+                with patch.object(installing, "_open_readable", open_readable):
+                    self._restore_is_refused_as_unsafe(
+                        lambda path, link=beside, opened=opened: bool(opened) and path == link
+                    )
 
     def test_a_parent_that_becomes_a_link_while_it_is_made_refuses_the_write(self) -> None:
         # The database lies elsewhere, so only the check after mkdir can see this parent.

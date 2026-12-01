@@ -108,6 +108,11 @@ class RemoteRestoreTests(unittest.TestCase):
         ports.worlds.refresh_mirrors.assert_called_once_with("w")
         ports.worlds.finalize_restore.assert_not_called()
 
+    def test_mirrors_that_cannot_be_written_do_not_undo_a_committed_restore(self) -> None:
+        ports = Ports()
+        ports.worlds.refresh_mirrors.side_effect = OSError("locked")
+        self.assertTrue(ports.restore("")["ok"])
+
     def test_a_missing_database_and_an_unopened_world(self) -> None:
         ports = Ports(exists=False, opened=False)
         ports.restore("")

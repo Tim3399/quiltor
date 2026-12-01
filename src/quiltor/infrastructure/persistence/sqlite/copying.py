@@ -25,19 +25,28 @@ def copy_database(
     *,
     stalled_after: float = STALLED_AFTER_SECONDS,
     clock: Callable[[], float] = time.monotonic,
+    confirm: Callable[[], None] | None = None,
 ) -> None:
     """Replace `destination`'s content with `source`'s, or leave it as it was.
 
     A destination another connection keeps writing to is OSError(EBUSY), which the API answers
     as 503 storage.locked: the caller may try again.
+
+    `confirm` runs once, after the first step: the write lock is held from then on and nothing
+    is committed yet, so what it reads of the destination cannot change any more. What it
+    raises leaves the destination as it was.
     """
 
     best: int | None = None
     moved = clock()
+    confirmed = confirm is None
 
     def progress(status: int, remaining: int, _total: int) -> None:
-        nonlocal best, moved
+        nonlocal best, moved, confirmed
         copied = status in (sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE)
+        if copied and not confirmed and confirm is not None:
+            confirmed = True
+            confirm()
         if copied and (best is None or remaining < best):
             best, moved = remaining, clock()
         elif clock() - moved >= stalled_after:
@@ -45,7 +54,10 @@ def copy_database(
 
     # The connection's own busy timeout would be waited out inside every single step.
     destination.execute("PRAGMA busy_timeout = 100")
-    source.backup(destination, pages=_PAGES_PER_STEP, progress=progress, sleep=_RETRY_SECONDS)
+    # The step that copies the last page also commits, so the first one must not be the last.
+    pages = int(source.execute("PRAGMA page_count").fetchone()[0])
+    step = max(1, min(_PAGES_PER_STEP, pages - 1))
+    source.backup(destination, pages=step, progress=progress, sleep=_RETRY_SECONDS)
 
 
 __all__ = ["STALLED_AFTER_SECONDS", "copy_database"]

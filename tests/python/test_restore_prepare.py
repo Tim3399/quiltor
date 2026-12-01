@@ -162,6 +162,36 @@ class GuardTests(RestoreCase):
             self.worlds.check_restore_target(path, "alice", None)
         self.assertEqual(raised.exception.code, "backup_restore_failed")
 
+    def test_a_world_that_cannot_say_whose_it_is_is_left_alone(self):
+        for owner in (b"\xff\xfe",):
+            with connection(self.location.database) as database:
+                database.execute(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES('owner_sub',CAST(? AS TEXT))",
+                    (owner,),
+                )
+            with self.assertRaises(BackupContractError) as raised:
+                self.worlds.check_restore_target(self.location.database, "alice", None)
+            self.assertEqual(raised.exception.code, "backup_restore_failed")
+
+    def test_a_damaged_world_that_still_opens_is_repaired(self):
+        self.write("alt " + "x" * 80000)
+        entry = self.version()
+        self.write("neu " + "x" * 80000)
+        with closing(sqlite3.connect(self.location.database)) as database:
+            database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        content = bytearray(self.location.database.read_bytes())
+        # A table leaf that claims more free bytes than it has.
+        leaf = next(at for at in range(8192, len(content), 4096) if content[at] == 0x0D)
+        content[leaf + 7] = (content[leaf + 7] + 37) % 60 or 1
+        self.location.database.write_bytes(bytes(content))
+        with closing(sqlite3.connect(self.location.database)) as database:
+            self.assertNotEqual(database.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+        self.worlds.open(self.world, "alice")
+        self.restore(entry)
+        self.assertTrue(self.text().startswith("alt"))
+        with closing(sqlite3.connect(self.location.database)) as database:
+            self.assertEqual(database.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+
 
 class MirrorTests(RestoreCase):
     def chapters(self) -> dict[str, str]:
