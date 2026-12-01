@@ -60,6 +60,7 @@ export function Dialog({
         className={classNames("ui-dialog", `ui-dialog--${size}`, className)}
         role={role}
         aria-modal="true"
+        data-close-disabled={closeDisabled || undefined}
         aria-labelledby={titleId}
         aria-describedby={describedById}
         tabIndex={-1}

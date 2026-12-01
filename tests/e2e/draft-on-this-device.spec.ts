@@ -417,6 +417,34 @@ test("Own save out while a takeover is answered, then lost: compared after the r
   expect(await drafts(page)).toEqual(["Eins A neu"]);
 });
 
+test("Undo does not reach the page behind a draft being taken over", async ({ page }) => {
+  const world = await offeredOnOwnVersion(page);
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let puts = 0;
+  await page.route("**/api/manuscript?*", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    puts += 1;
+    const response = await route.fetch();
+    await answered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+k");
+  // Longer than the page waits before it saves an edit.
+  await page.waitForTimeout(1200);
+  await expect(offer(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  expect(puts).toBe(1);
+  answer();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(editor(page)).toHaveText("Eins entwurf");
+});
+
 test("Storage full: says so, makes room in the list, keeps the draft then", async ({ page }) => {
   await openEditor(page);
   await page.evaluate(() => {
