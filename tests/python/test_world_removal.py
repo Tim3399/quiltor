@@ -89,14 +89,13 @@ class WorldRemovalTests(unittest.TestCase):
     def test_a_preview_discarded_meanwhile_is_not_found_rather_than_forbidden(self):
         world_id = self._preview()
         world_catalog.discard_preview_world(world_id, self.owner, paths=self.paths)
-        for action in (
-            world_catalog.delete_world,
-            world_catalog.purge_world,
-            world_catalog.discard_preview_world,
-        ):
+        # Delete and purge name a goal state: a world that is gone is already where they wanted
+        # it, so they answer "nothing changed" (T-431). Discarding a preview stays not found.
+        for action in (world_catalog.delete_world, world_catalog.purge_world):
             with self.subTest(action=action.__name__):
-                with self.assertRaises(FileNotFoundError):
-                    action(world_id, self.owner, paths=self.paths)
+                self.assertFalse(action(world_id, self.owner, paths=self.paths))
+        with self.assertRaises(FileNotFoundError):
+            world_catalog.discard_preview_world(world_id, self.owner, paths=self.paths)
         self.assertEqual(self._files(world_id), [])
 
     def test_a_database_seen_half_removed_is_not_found_and_not_recreated(self):

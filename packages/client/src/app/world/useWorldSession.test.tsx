@@ -366,7 +366,9 @@ describe("useWorldSession", () => {
     vi.spyOn(quiltorClient.application.worlds, "restore").mockRejectedValue(lost);
     vi.spyOn(quiltorClient.application.worlds, "purge").mockRejectedValue(lost);
 
-    const { result } = renderHook(() => useWorldSession(vi.fn()));
+    // One callback for every render: a new one would re-run the catalog load on each render.
+    const onDocumentsLoaded = vi.fn();
+    const { result } = renderHook(() => useWorldSession(onDocumentsLoaded));
     await waitFor(() => expect(result.current.worlds).toEqual([firstWorld]));
     await act(() => result.current.loadTrash());
     expect(result.current.trash).toEqual([]);
@@ -374,9 +376,11 @@ describe("useWorldSession", () => {
     // The server has moved the world to the trash meanwhile.
     list.mockResolvedValue({ ok: true, worlds: [] });
     listTrash.mockResolvedValue({ ok: true, worlds: [trashed] });
+    const listedBefore = list.mock.calls.length;
     await act(async () => {
       await expect(result.current.remove(firstWorld.id)).rejects.toThrow("Failed to fetch");
     });
+    expect(list.mock.calls.length).toBe(listedBefore + 1);
     expect(result.current.worlds).toEqual([]);
 
     await act(async () => {
@@ -443,7 +447,9 @@ describe("useWorldSession", () => {
     vi.spyOn(quiltorClient.application.storyWorld, "load").mockResolvedValue(figures);
     vi.spyOn(quiltorClient.application.storyboards, "load").mockResolvedValue(storyboards);
 
-    const { result } = renderHook(() => useWorldSession(vi.fn()));
+    // One callback for every render: a new one would re-run the catalog load on each render.
+    const onDocumentsLoaded = vi.fn();
+    const { result } = renderHook(() => useWorldSession(onDocumentsLoaded));
     await waitFor(() => expect(result.current.worlds).toEqual([]));
 
     await act(async () => result.current.openExample("de"));

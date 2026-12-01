@@ -107,28 +107,32 @@ class WorldTrashIdempotencyTests(unittest.TestCase):
         self.assertEqual(self._ids("/api/worlds"), [alive])
         self.assertEqual(self._command("restore", "0" * 31)[0], 400)
 
+    def _simultaneously(self, name: str, world: str) -> list[tuple[int, dict]]:
+        """The same command twice at the same moment, as two tabs or a retry would send it."""
+        answers: list[tuple[int, dict]] = []
+        barrier = threading.Barrier(2)
+
+        def call() -> None:
+            barrier.wait()
+            answers.append(self._command(name, world))
+
+        threads = [threading.Thread(target=call) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=20)
+        return answers
+
     def test_two_simultaneous_commands_change_the_world_exactly_once(self) -> None:
         for name, prepare in (("delete", False), ("restore", True), ("purge", True)):
             with self.subTest(name):
                 world = self._create(name)
                 if prepare:
                     self._command("delete", world)
-                answers: list[tuple[int, object]] = []
-                barrier = threading.Barrier(2)
-
-                def call() -> None:
-                    barrier.wait()
-                    answers.append(self._command(name, world))
-
-                threads = [threading.Thread(target=call) for _ in range(2)]
-                for thread in threads:
-                    thread.start()
-                for thread in threads:
-                    thread.join(timeout=20)
-                self.assertEqual(sorted(a[0] for a in answers), [200, 200], answers)
-                self.assertEqual(
-                    sorted(len(a[1]) for a in answers), [1, 2], answers
-                )  # one {"ok"}, one {"ok","already"}
+                answers = self._simultaneously(name, world)
+                self.assertEqual([status for status, _ in answers], [200, 200], answers)
+                # One answer is the change, the other says it was already there.
+                self.assertCountEqual([body for _, body in answers], [OK, ALREADY])
 
 
 if __name__ == "__main__":
