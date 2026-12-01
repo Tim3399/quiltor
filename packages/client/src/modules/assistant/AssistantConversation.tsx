@@ -182,7 +182,8 @@ function AssistantExchange({
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
-      {entry.jobNotice && entry.jobId && !reply && !entry.error && (
+      {/* Only while the job can be cancelled: the composer's button stands there as long. */}
+      {sending && entry.jobNotice && entry.jobId && !reply && !entry.error && (
         <Alert tone="warning" role="status">
           {t(entry.jobNotice)}
         </Alert>

@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { useInstanceCapabilities } from "../../shared/capabilities";
 import { useLatest } from "../../shared/hooks/useLatest";
@@ -24,6 +24,7 @@ const NOTICES: Readonly<Record<number, AssistantEntry["jobNotice"]>> = {
   // The job is the account's own and was open a moment ago, so 404 means another session's.
   404: "assistantJobOtherSession",
   403: "errorAssistantClientAiDisabled",
+  429: "assistantJobRestartedTooOften",
 };
 
 /** Whether the job still runs, and on an engine of the browser. */
@@ -70,9 +71,11 @@ export function useResumeClientJob({
   // The browser may keep a page that was left and show it again as it was. Its loops ended with
   // `pagehide`, so every open job is one to take up then, also one it sent itself.
   const [shownAgain, setShownAgain] = useState(0);
+  const sentHereRef = useRef(new Set<string>());
   useEffect(() => {
     const show = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
+      for (const job of ownJobs.current) sentHereRef.current.add(job);
       ownJobs.current.clear();
       setShownAgain((count) => count + 1);
     };
@@ -101,6 +104,7 @@ export function useResumeClientJob({
             const notice = NOTICES[status];
             if (notice) onNotice(entryId, notice);
           },
+          sentHereRef.current.has(jobId),
         )
         // The lock itself failed: the job stays open and is waited for, as without locks.
         .catch(() => undefined);

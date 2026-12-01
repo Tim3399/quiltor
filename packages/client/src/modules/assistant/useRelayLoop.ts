@@ -15,6 +15,14 @@ const RETRY_MS = 1000;
 // server answers (F-61-24). A ticket never waits for it.
 const IDLE_FLOOR_MS = 1000;
 
+// How long an engine's error waits before it is sent. Firefox cuts a page's requests off when the
+// page starts to leave and fires `pagehide` only once the next document answers: reported at once,
+// the cut-off request would be the engine's failure and end the job (F-421-12). Two seconds are a
+// slow answer for that small document; a real error is shown this much later, so no longer.
+const ERROR_HOLD_MS = 2000;
+// Holding back never costs the answer its deadline: this much of it stays for sending.
+const ANSWER_MARGIN_MS = 10_000;
+
 /** Why the loop stopped. After `ended` the job's own status says how it finished. */
 export type RelayLoopEnd = "ended" | "unauthorized" | "aborted";
 
@@ -29,7 +37,25 @@ export type RelayLoopOptions = {
   onTicket?: (ticket: RelayRequestV1 | null) => void;
   retryMs?: number;
   idleFloorMs?: number;
+  errorHoldMs?: number;
 };
+
+/**
+ * How long to hold `result` back. Only what a leaving page cuts off: a provider's request, or the
+ * reading of its answer. A provider's own refusal was read whole, and WebLLM calls nobody (it waits
+ * for its retry itself, T-433): both go out at once.
+ */
+function holdFor(
+  request: RelayRequestV1,
+  result: ClientEngineResult,
+  elapsedMs: number,
+  errorHoldMs: number,
+): number {
+  if (!("error" in result) || (result.error.status ?? 0) >= 400) return 0;
+  if (request.engine.kind === "webllm") return 0;
+  const left = request.limits.answerBySeconds * 1000 - elapsedMs - ANSWER_MARGIN_MS;
+  return Math.min(errorHoldMs, left);
+}
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   // An abort that came first never fires its event again: without this the loop would sit out
@@ -93,6 +119,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
 
     const request = next.request;
     onTicket?.(request);
+    const takenAt = performance.now();
     let result: ClientEngineResult;
     try {
       result = await executor.execute(request.payload, signal);
@@ -104,6 +131,13 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
         },
       };
     }
+    const holdMs = holdFor(
+      request,
+      result,
+      performance.now() - takenAt,
+      options.errorHoldMs ?? ERROR_HOLD_MS,
+    );
+    if (holdMs > 0) await wait(holdMs, signal);
     if (signal.aborted) break;
 
     let answered: Awaited<ReturnType<AssistantRelayGateway["relayAnswer"]>>;
@@ -229,6 +263,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
       jobId: string,
       pickExecutor: (engine: RelayEngineV1) => ClientEngineExecutor,
       onRefused: (status: number) => void,
+      sentHere = false,
     ): Promise<RelayLoopEnd> => {
       const { runner, run, signal } = begin();
       const work = async (): Promise<RelayLoopEnd> => {
@@ -249,8 +284,11 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
         }
         return "aborted";
       };
-      // Without locks two tabs would take the job from each other: nobody takes it up then.
-      return holdingJobLock(jobId, signal, work) ?? Promise.resolve("ended");
+      const held = holdingJobLock(jobId, signal, work);
+      if (held) return held;
+      // Without locks two tabs would take the job from each other: nobody takes it up then but
+      // the page that sent it (F-421-13).
+      return sentHere ? work() : Promise.resolve("ended");
     },
     [begin, relay],
   );

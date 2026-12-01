@@ -159,6 +159,26 @@ describe("relay loop", () => {
     expect(relay.relayNext).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["a request cut off", { code: "engine_unavailable", detail: "network" }],
+    ["an answer cut off", { code: "provider_error", status: 200, detail: "no content" }],
+  ] as const)("drops %s when the page leaves a moment later (F-421-12)", async (_, error) => {
+    const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    const leaving = new AbortController();
+    const end = runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: executor({ error }),
+      relay,
+      signal: leaving.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toEqual([]);
+    leaving.abort();
+    expect(await end).toBe("aborted");
+    expect(sent).toEqual([]);
+  });
+
   it("turns an executor that throws into a provider_error answer", async () => {
     const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
     const engine: ClientEngineExecutor = {
@@ -172,10 +192,87 @@ describe("relay loop", () => {
       executor: engine,
       relay,
       signal: new AbortController().signal,
+      errorHoldMs: 1,
     });
     expect(sent).toEqual([
       { ticket: "t1", seq: 1, error: { code: "provider_error", detail: "network down" } },
     ]);
+  });
+});
+
+describe("an engine's error held back (F-421-12)", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const cutOff = { code: "engine_unavailable", detail: "network" } as const;
+
+  /** The loop on a clock of the test's own; the engine takes `tookMs` before its error. */
+  function failing(
+    error: Extract<ClientEngineResult, { error: unknown }>["error"],
+    { request = ticket(1), tookMs = 0 } = {},
+  ) {
+    vi.useFakeTimers();
+    const { relay, sent } = scriptedRelay([{ kind: "request", request }]);
+    const engine: ClientEngineExecutor = {
+      execute: () => new Promise((resolve) => setTimeout(() => resolve({ error }), tookMs)),
+    };
+    const { result } = renderHook(() => useRelayLoop(relay));
+    const ended = vi.fn();
+    void result.current.start("job", engine).then(ended);
+    return { sent, ended, relayLoop: result.current };
+  }
+
+  it("arrives two seconds later when the page stays", async () => {
+    const { sent } = failing(cutOff);
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(sent).toEqual([{ ticket: "t1", seq: 1, error: cutOff }]);
+  });
+
+  it("is dropped by a pagehide in the meantime", async () => {
+    const { sent } = failing(cutOff);
+    await vi.advanceTimersByTimeAsync(1900);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toEqual([]);
+  });
+
+  it("does not delay the author's cancel", async () => {
+    const { sent, ended, relayLoop } = failing(cutOff);
+    await vi.advanceTimersByTimeAsync(100);
+    void relayLoop.cancel();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(sent).toEqual([{ ticket: "t1", seq: 1, error: { code: "cancelled" } }]);
+    expect(ended).toHaveBeenCalledWith("aborted");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(sent).toHaveLength(1);
+  });
+
+  it("goes out at once when the provider refused, or WebLLM failed", async () => {
+    const refused = failing({ code: "provider_error", status: 400 });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(refused.sent).toHaveLength(1);
+    const request: RelayRequestV1 = { ...ticket(1), engine: { kind: "webllm" } };
+    const webllm = failing(cutOff, { request });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(webllm.sent).toHaveLength(1);
+  });
+
+  it("never waits into the answer's deadline", async () => {
+    // 60 seconds, 10 of them kept for sending: one second is left to hold back, then none.
+    const late = failing(cutOff, { tookMs: 49_000 });
+    await vi.advanceTimersByTimeAsync(49_900);
+    expect(late.sent).toEqual([]);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(late.sent).toHaveLength(1);
+    const tooLate = failing(cutOff, { tookMs: 55_000 });
+    await vi.advanceTimersByTimeAsync(55_001);
+    expect(tooLate.sent).toHaveLength(1);
+    // After a resume the deadline is shorter; what is left of it counts.
+    const short = { ...ticket(1), limits: { maxOutputBytes: 262_144, answerBySeconds: 11 } };
+    const resumed = failing(cutOff, { request: short });
+    await vi.advanceTimersByTimeAsync(1001);
+    expect(resumed.sent).toHaveLength(1);
   });
 });
 
