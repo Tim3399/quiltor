@@ -26,6 +26,7 @@ from quiltor.hosts.desktop import app as desktop_app
 from quiltor.hosts.web import server as web_server
 from quiltor.infrastructure.platform import process_presence as presence
 from quiltor.infrastructure.platform.directories import AppDirectories
+from tests.python.narrowing import present
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -377,7 +378,8 @@ class DesktopTests(TwoProcessTestCase):
         self.assertNotEqual(port, occupied)
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=10) as answer:
             self.assertEqual(answer.status, 200)
-        self.assertEqual(application.presence.state, presence.ALONE)
+        joined = present(application.presence)
+        self.assertEqual(joined.state, presence.ALONE)
 
 
 if __name__ == "__main__":

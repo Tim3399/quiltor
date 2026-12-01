@@ -14,6 +14,7 @@ import unittest
 from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 from quiltor.bootstrap import web
@@ -331,7 +332,7 @@ class StartOrderTests(_TempTestCase):
     def test_a_refused_port_touches_no_job(self):
         steps, _, error = self._run(bind=OSError("taken"))
         self.assertIsInstance(error, server.PortUnavailable)
-        self.assertEqual(error.code, 1)  # type: ignore[union-attr]
+        self.assertEqual(cast(SystemExit, error).code, 1)
         self.assertEqual(steps, ["locked", "prepare", "store", "free", "bind", "close"])
 
     def test_a_queue_that_fails_ends_the_server_without_a_traceback(self):
