@@ -250,13 +250,13 @@ class StartOrderTests(_TempTestCase):
         return application
 
     def test_the_build_is_locked_and_the_lock_is_free_afterwards(self):
-        seen: dict[str, bool] = {}
+        seen: list[tuple[str, bool]] = []
 
         def watched(name: str):
             real = getattr(web, name)
 
             def call(*args, **kwargs):
-                seen[name] = self._free()
+                seen.append((name, self._free()))
                 return real(*args, **kwargs)
 
             return patch.object(web, name, call)
@@ -267,7 +267,8 @@ class StartOrderTests(_TempTestCase):
         ):
             self._build()
         self.assertEqual(
-            seen, {"build_assistant_services": False, "build_writing_assistance_service": False}
+            seen,
+            [("build_assistant_services", False), ("build_writing_assistance_service", False)],
         )
         self.assertTrue(self._free())
 

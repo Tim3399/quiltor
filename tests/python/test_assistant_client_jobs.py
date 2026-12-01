@@ -169,8 +169,11 @@ class ClientJobStoreTests(unittest.TestCase):
 class AbandonedClientJobTests(unittest.TestCase):
     """F-437-9: a job whose process is gone does not block its account for ever."""
 
-    setUp = ClientJobStoreTests.setUp
-    tearDown = ClientJobStoreTests.tearDown
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "assistant-jobs.sqlite3"
+        self.store = AssistantJobStore(self.path)
 
     def _started(self, job_id: str, *, hours: float) -> None:
         moment = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
