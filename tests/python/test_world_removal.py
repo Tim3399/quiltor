@@ -86,7 +86,7 @@ class WorldRemovalTests(unittest.TestCase):
             world_catalog.purge_world(trashed["id"], self.owner, paths=self.paths)
         self.assertEqual(self._files(trashed["id"]), [])
 
-    def test_a_preview_discarded_meanwhile_is_not_found_rather_than_forbidden(self):
+    def test_a_preview_discarded_meanwhile_is_already_gone_for_delete_and_purge(self):
         world_id = self._preview()
         world_catalog.discard_preview_world(world_id, self.owner, paths=self.paths)
         # Delete and purge name a goal state: a world that is gone is already where they wanted
