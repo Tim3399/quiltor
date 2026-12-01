@@ -35,6 +35,9 @@ const singleViewportSpecs = [
   // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
   // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
   "**/save-answer-lost-cases.spec.ts",
+  // Drafts on this device (T-427): what is kept, offered and sent does not depend on the
+  // viewport either.
+  "**/draft-on-this-device.spec.ts",
 ];
 
 export default defineConfig({

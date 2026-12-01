@@ -530,6 +530,25 @@ describe("room made elsewhere", () => {
     expect(own(drafts().page)?.value).toEqual(text("neu"));
   });
 
+  it("may be found in older drafts of this person, not in the own one or a foreign one", async () => {
+    const { keep, drafts } = use();
+    keep(text("neu"));
+    const foreign = { family: "manuscript", savedAt: Date.now(), value: text("fremd") };
+    localStorage.setItem("quiltor.draft.v2:user:ben:world-a:manuscript:x", JSON.stringify(foreign));
+    limitTo(500);
+    keep(text("neu".repeat(200)), LEAVING);
+    expect(drafts().states).toEqual({ manuscript: "no-space" });
+    expect(drafts().othersKept).toBe(false);
+    vi.mocked(localStorage.setItem).mockRestore();
+    localStorage.setItem(
+      "quiltor.draft.v2:user:ada:world-b:manuscript:x",
+      JSON.stringify(foreign).slice(0, 20),
+    );
+    limitTo(500);
+    act(() => void drafts().retry([["manuscript", text("neu".repeat(200))]]));
+    expect(drafts().othersKept).toBe(true);
+  });
+
   it("is never made by a draft of an open page, which is as unsaved as this one", async () => {
     openAre("lebt");
     earlier("lebt", text("Anfang"));
