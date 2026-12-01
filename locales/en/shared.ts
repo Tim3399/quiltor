@@ -85,6 +85,18 @@ export const shared = {
   saveFailed: "Save failed",
   saveErrorId: "Error ID: {id}",
   saveSessionEnded: "Your sign-in has expired. Sign in again in a new tab; your text stays here.",
+  saveUnreachable:
+    "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
+  exitWorldSaveFailed:
+    "The world stays open because saving didn't work. Try again or rescue your draft.",
+  exitWorldUnsaved:
+    "The world stays open because not everything is saved yet. Try again in a moment.",
+  logoutSaveFailed:
+    "You can't log out yet because saving didn't work. Try again or rescue your draft.",
+  loggedOutUnsaved:
+    "You are signed out, but your latest text has not been saved yet. Rescue your draft or sign in again in a new tab.",
+  logoutFailed:
+    "Logging out didn't work, so you are probably still logged in. Check your connection and try again.",
   saveSignInNewTab: "Sign in in a new tab",
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:

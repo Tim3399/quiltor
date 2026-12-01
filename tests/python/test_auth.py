@@ -8,6 +8,7 @@ import time
 import unittest
 import urllib.parse
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 from unittest.mock import patch
@@ -268,6 +269,36 @@ class IdentityRuntimeTests(unittest.TestCase):
             self.runtime.create_session("two", "", "")
             with self.assertRaises(RuntimeError):
                 self.runtime.create_session("three", "", "")
+
+    def test_a_signed_out_session_keeps_its_hint_for_a_moment_only(self) -> None:
+        self.assertIsNone(self.runtime.sign_out(None))
+        self.assertIsNone(self.runtime.sign_out("unknown"))
+        first = self.runtime.create_session("one", "", "")
+        held = self.runtime._sessions[first]
+        self.runtime._sessions[first] = replace(held, id_token="token-one")
+        self.assertEqual(self.runtime.sign_out(first), "token-one")
+        self.assertIsNone(self.runtime.get_session(first))
+        self.assertEqual(self.runtime.sign_out(first), "token-one")
+        self.now += 121
+        self.assertIsNone(self.runtime.sign_out(first))
+        self.assertEqual(self.runtime._ended_hints, {})
+
+    def test_a_session_that_ended_otherwise_leaves_no_hint(self) -> None:
+        first = self.runtime.create_session("one", "", "")
+        self.runtime._sessions[first] = replace(self.runtime._sessions[first], id_token="t")
+        self.runtime.destroy_session(first)
+        self.assertIsNone(self.runtime.sign_out(first))
+
+    def test_the_kept_hints_have_a_hard_cap(self) -> None:
+        with patch("quiltor.infrastructure.identity.runtime.MAX_ENDED_HINTS", 2):
+            ids = []
+            for sub in ("one", "two", "three"):
+                session = self.runtime.create_session(sub, "", "")
+                held = self.runtime._sessions[session]
+                self.runtime._sessions[session] = replace(held, id_token=sub)
+                self.runtime.sign_out(session)
+                ids.append(session)
+            self.assertEqual([self.runtime.sign_out(i) for i in ids], [None, "two", "three"])
 
     def test_logout_url_comes_from_discovery(self) -> None:
         url = self.runtime.end_session_url(post_logout_redirect_uri="https://app.test/")

@@ -34,13 +34,19 @@ import {
   workspaceTargetForBacklink,
   workspaceTargetForReference,
 } from "../modules/world-references";
-import { ApplicationGatewayError, quiltorClient } from "../platform";
+import {
+  ApplicationGatewayError,
+  type IdentityLogoutResult,
+  NetworkFailure,
+  quiltorClient,
+} from "../platform";
 import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
 import { useLatest } from "../shared/hooks/useLatest";
 import { AppShell } from "./AppShell";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
+import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
 import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
 import { useTheme } from "./shell/useTheme";
@@ -49,13 +55,16 @@ import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import {
   type DraftOwner,
   draftChanges,
+  draftKey,
   readDraft,
   forgetAccountOnDevice,
+  keepDraft,
   removeDraft,
   type StoredDraft,
   writeDraft,
 } from "./workspace/draftStore";
 import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
+import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { useHistoryState } from "./workspace/useHistoryState";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
@@ -112,6 +121,7 @@ export function App() {
   // batch must both land (T-180).
   const latestManuscriptRef = useLatest(manuscript);
   const latestFiguresRef = useLatest(figures);
+  const latestStoryboardsRef = useLatest(storyboards);
   const changeManuscriptHistory = manuscriptHistory.change;
   const changeFigureHistory = figureHistory.change;
   const updateElementNote = useCallback(
@@ -412,6 +422,15 @@ export function App() {
     figures: figureSave,
     storyboards: storyboardSave,
   };
+  const saves = [manuscriptSave, figureSave, storyboardSave];
+  const connectionLost = useConnectionLost(saves);
+  // Leaving the world or signing out that did not happen, until it is dismissed, tried again,
+  // or no longer true because everything got saved.
+  const [blockedAction, setBlockedAction] = useState<BlockedAction | null>(null);
+  if (blockedAction && blockedAction !== "logoutFailed" && allSaved(saves)) setBlockedAction(null);
+  // The server has ended the session, but text typed meanwhile is still unsaved here (F-425-1).
+  const [endedSession, setEndedSession] = useState<IdentityLogoutResult | null>(null);
+  if (endedSession && allSaved(saves)) setEndedSession(null);
   const workspaceSave =
     workspace.workspace === "text"
       ? manuscriptSave
@@ -793,13 +812,18 @@ export function App() {
     releaseDocuments({ clear: false, force: true });
   }, [releaseDocuments]);
   const returnToWorldSelection = useCallback(async () => {
+    setBlockedAction(null);
     try {
       await flushAll();
     } catch {
       // Keep the drafts and their histories open; SaveStatus exposes the failed stream.
+      setBlockedAction("exitWorldSaveFailed");
       return;
     }
-    if (!releaseDocuments({ clear: true })) return;
+    if (!releaseDocuments({ clear: true })) {
+      setBlockedAction("exitWorldUnsaved");
+      return;
+    }
     setRecoveryFamily(null);
     overlays.close();
     overlays.closeAssistant();
@@ -807,7 +831,12 @@ export function App() {
   }, [flushAll, overlays.close, overlays.closeAssistant, releaseDocuments, session.close]);
   // The preview is gone, so there is nothing to save: release it and open a fresh one.
   const openFreshExample = useCallback(async () => {
-    if (!releaseDocuments({ clear: true })) return;
+    setBlockedAction(null);
+    if (!releaseDocuments({ clear: true })) {
+      // No preview is left to save into: trying again cannot help, rescuing the text can.
+      setBlockedAction(session.previewExpired ? "examplePreviewUnsaved" : "exitWorldSaveFailed");
+      return;
+    }
     setRecoveryFamily(null);
     overlays.close();
     overlays.closeAssistant();
@@ -820,19 +849,97 @@ export function App() {
     releaseDocuments,
     session.close,
     session.openExample,
+    session.previewExpired,
   ]);
+  // Signing out once more after that: the author was told the text is unsaved, so this goes on
+  // to the provider, whose session is still open. Nothing more is sent on the ended session.
+  // The draft of the unsaved text is the only copy that outlives the page, so it alone stays on
+  // this device, for this account (D-102). It is put down before anything is forgotten: where
+  // the device refuses it, nothing is. The browser asks before the page is left either way.
+  const leaveEndedSession = useCallback(
+    (result: IdentityLogoutResult) => {
+      const owner = draftOwner();
+      const unsaved = (
+        [
+          ["manuscript", isManuscriptDirty, latestManuscriptRef, manuscriptRevision],
+          ["figures", isFiguresDirty, latestFiguresRef, figuresRevision],
+          ["storyboards", isStoryboardsDirty, latestStoryboardsRef, storyboardsRevision],
+        ] as const
+      ).filter(([, isDirty]) => isDirty());
+      documentsBinding.current = null;
+      const kept = unsaved.every(([family, , latest, revision]) =>
+        keepDraft<unknown>(owner, family, latest.current, revision()),
+      );
+      if (kept) {
+        forgetAccountOnDevice(
+          shell.account?.sub,
+          owner ? unsaved.map(([family]) => draftKey(owner, family)) : [],
+        );
+      }
+      shell.leave(result);
+    },
+    [
+      draftOwner,
+      isFiguresDirty,
+      isManuscriptDirty,
+      isStoryboardsDirty,
+      shell.account?.sub,
+      shell.leave,
+    ],
+  );
+  const signingOut = useRef(false);
   const logout = useCallback(async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
+    setBlockedAction(null);
     try {
       await flushAll();
-    } catch {
+    } catch (reason) {
+      signingOut.current = false;
+      if (!endedSession) setBlockedAction("logoutSaveFailed");
+      else if (isSessionEnded(reason)) leaveEndedSession(endedSession);
+      else setBlockedAction("loggedOutUnsaved");
       return;
     }
-    if (!releaseDocuments({ clear: false })) return;
+    // The session first: until the server has ended it, the author is signed in, the documents
+    // stay bound to their world, and what this device keeps for the account stays (T-425).
+    let result: IdentityLogoutResult;
+    try {
+      result = await shell.logout();
+    } catch {
+      setBlockedAction("logoutFailed");
+      return;
+    } finally {
+      signingOut.current = false;
+    }
+    try {
+      // What was typed while the request was out. The session is gone by now, so this fails
+      // where an edit is left over: the save status then offers to sign in again and the text
+      // stays, rather than being dropped with the page.
+      await flushAll();
+    } catch {
+      setEndedSession(result);
+      setBlockedAction("loggedOutUnsaved");
+      return;
+    }
+    if (!releaseDocuments({ clear: false })) {
+      setEndedSession(result);
+      setBlockedAction("loggedOutUnsaved");
+      return;
+    }
     // Drafts and assistant history belong to the person signed in on this device;
     // signing out leaves none behind.
     forgetAccountOnDevice(shell.account?.sub);
-    shell.logout();
-  }, [flushAll, releaseDocuments, shell.account?.sub, shell.logout]);
+    shell.leave(result);
+  }, [
+    endedSession,
+    flushAll,
+    leaveEndedSession,
+    releaseDocuments,
+    shell.account?.sub,
+    shell.logout,
+    shell.leave,
+  ]);
 
   const changeFigures = useCallback(
     (next: FigureState) => {
@@ -915,7 +1022,11 @@ export function App() {
               onWorkspace={workspace.selectWorkspace}
               phase={activeSave.phase}
               savedAt={activeSave.savedAt}
-              error={activeSave.error}
+              error={
+                activeSave.failure instanceof NetworkFailure
+                  ? t("saveUnreachable")
+                  : activeSave.error
+              }
               errorId={activeSave.errorId}
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
               retry={activeSave.retry}
@@ -937,11 +1048,20 @@ export function App() {
               version={shell.version}
               summary={summary}
               notice={
-                session.world.preview ? (
-                  <ExamplePreviewNotice
-                    expired={session.previewExpired}
-                    onOpenNew={() => void openFreshExample()}
-                  />
+                session.world.preview || blockedAction || connectionLost ? (
+                  <>
+                    {session.world.preview && (
+                      <ExamplePreviewNotice
+                        expired={session.previewExpired}
+                        onOpenNew={() => void openFreshExample()}
+                      />
+                    )}
+                    <ShellNotice
+                      blocked={blockedAction}
+                      connectionLost={connectionLost}
+                      onDismiss={() => setBlockedAction(null)}
+                    />
+                  </>
                 ) : undefined
               }
             >

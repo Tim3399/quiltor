@@ -64,6 +64,10 @@ class FakeIssuer:
         #: hands out a code straight away, because what is under test is the
         #: client's half of the exchange, not Keycloak's.
         self.account = {"sub": "tester", "email": "tester@example.test", "name": "Test Person"}
+        #: Subjects whose session at the provider was ended, and sign-outs refused for want of
+        #: a hint. Keycloak refuses a redirect URI without id_token_hint or client_id.
+        self.ended: list[str] = []
+        self.refused_sign_outs = 0
         self._httpd: http.server.HTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -187,13 +191,36 @@ class FakeIssuer:
                             "token_endpoint": f"{issuer.url}/token",
                             "jwks_uri": f"{issuer.url}/jwks",
                             "introspection_endpoint": f"{issuer.url}/introspect",
+                            "end_session_endpoint": f"{issuer.url}/logout",
                         }
                     )
+                if parts.path == "/logout":
+                    return self._logout(urllib.parse.parse_qs(parts.query))
+                if parts.path == "/test/sign-outs":
+                    return self._json({"ended": issuer.ended, "refused": issuer.refused_sign_outs})
                 if parts.path == "/jwks":
                     return self._json({"keys": [issuer.jwk()]})
                 if parts.path == "/authorize":
                     return self._authorize(urllib.parse.parse_qs(parts.query))
                 self.send_error(404)
+
+            def _logout(self, query: dict) -> None:
+                redirect = (query.get("post_logout_redirect_uri") or [""])[0]
+                hint = (query.get("id_token_hint") or [""])[0]
+                if not hint:
+                    issuer.refused_sign_outs += 1
+                    return self._json({"error": "id_token_hint is required"}, 400)
+                claims = jwt.decode(
+                    hint,
+                    issuer._signing_key.public_key(),
+                    algorithms=["RS256"],
+                    options={"verify_aud": False, "verify_exp": False},
+                )
+                issuer.ended.append(claims["sub"])
+                self.send_response(302)
+                self.send_header("Location", redirect or f"{issuer.url}/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def _authorize(self, query: dict) -> None:
                 def field(name: str) -> str:

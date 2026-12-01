@@ -11,6 +11,8 @@ export const worlds = {
   exampleWorldHint: "A finished world to try out. It only becomes yours once you change something.",
   examplePreviewBar: "Example world – as soon as you change something, it becomes your world.",
   examplePreviewExpired: "This preview has expired.",
+  examplePreviewUnsaved:
+    "This preview has expired and can no longer be saved. Rescue your draft, then reload the page.",
   exampleWorldLabel: "Example world",
   lastChanged: "Last changed",
   deleteWorld: "Delete world",

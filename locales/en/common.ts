@@ -17,6 +17,7 @@ export const common = {
     "The saved version changed. Preserve your draft and compare it with the saved version.",
   errorInvalidRequest: "The request is invalid.",
   errorInvalidResponse: "Quiltor received an invalid response.",
+  errorUnreachable: "Quiltor can't be reached right now. Check your connection and try again.",
   errorUnavailable: "Quiltor is temporarily unavailable. Try again in a moment.",
   errorStorageReadOnly:
     "Storage is read-only. Rescue the draft, check write permissions, and try again.",

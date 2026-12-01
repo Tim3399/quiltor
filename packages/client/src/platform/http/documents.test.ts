@@ -535,7 +535,9 @@ describe("document HTTP v1 boundary", () => {
 
     expect(failure).toBeInstanceOf(NetworkFailure);
     expect(failure).toBeInstanceOf(TypeError);
-    expect(failure.message).toBe("Load failed");
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
     expect(failure.cause).toBe(original);
   });
 

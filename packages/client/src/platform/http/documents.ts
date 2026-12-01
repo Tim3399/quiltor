@@ -22,8 +22,10 @@ import type { PlatformGateway } from "../PlatformGateway";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
 import {
+  fetchOrFail,
   type HttpApplicationState,
   httpResponseError,
+  readBlob,
   readJson,
   withWorldBody,
   withWorldQuery,
@@ -255,14 +257,14 @@ export function createDocumentsHttpGateway(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), BOOK_PDF_TIMEOUT_MS);
     try {
-      const response = await fetch("/api/book.pdf", {
+      const response = await fetchOrFail("/api/book.pdf", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(withWorldBody(state, {})),
         signal: controller.signal,
       });
       if (!response.ok) throw httpResponseError(response, await readJson(response));
-      return await response.blob();
+      return await readBlob(response);
     } catch (error) {
       if (controller.signal.aborted) {
         throw new ApplicationGatewayError(
@@ -289,7 +291,7 @@ export function createDocumentsHttpGateway(
     );
 
   const previewManuscriptExport = async (preset: ManuscriptExportPreset) => {
-    const response = await fetch(withWorldQuery(state, "/api/manuscript-export/preview"), {
+    const response = await fetchOrFail(withWorldQuery(state, "/api/manuscript-export/preview"), {
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
@@ -309,22 +311,25 @@ export function createDocumentsHttpGateway(
   ) => {
     const mediaType = preview.preset === "epub" ? EPUB_MEDIA_TYPE : DOCX_MEDIA_TYPE;
     const endpoint = preview.preset === "epub" ? "epub" : "docx";
-    const response = await fetch(withWorldQuery(state, `/api/manuscript-export/${endpoint}`), {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", Accept: mediaType },
-      body: JSON.stringify({
-        preset: preview.preset,
-        revision: preview.revision,
-        sourceSha256: preview.sourceSha256,
-        acknowledgedWarnings: [...acknowledgedWarnings],
-      }),
-    });
+    const response = await fetchOrFail(
+      withWorldQuery(state, `/api/manuscript-export/${endpoint}`),
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: mediaType },
+        body: JSON.stringify({
+          preset: preview.preset,
+          revision: preview.revision,
+          sourceSha256: preview.sourceSha256,
+          acknowledgedWarnings: [...acknowledgedWarnings],
+        }),
+      },
+    );
     if (!response.ok) throw httpResponseError(response, await readJson(response));
     if (response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== mediaType) {
       invalidDocumentResponse();
     }
-    const blob = await response.blob();
+    const blob = await readBlob(response);
     if (!blob.size) invalidDocumentResponse();
     return blob;
   };
