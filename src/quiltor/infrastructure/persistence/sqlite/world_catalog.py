@@ -21,13 +21,12 @@ from quiltor.infrastructure.persistence.sqlite.purge_mark import (
     purge_marker_fits,
 )
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
+from quiltor.infrastructure.persistence.sqlite.world_creation import populate_new_world
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
 WORLD_ID_RE = re.compile(r"[0-9a-f]{32}")
-# Where a world came from (T-214, D-127 addendum). Set when a preview of the example world is
-# made and never removed; a world without the key is the user's own.
-ORIGIN_KEY = "origin"
-EXAMPLE_ORIGIN = "example"
+ORIGIN_KEY = config.ORIGIN_KEY
+EXAMPLE_ORIGIN = config.EXAMPLE_ORIGIN
 # An unchanged preview left behind (a crash, a lost beacon) is removed after this long (F20).
 PREVIEW_LIFETIME = timedelta(hours=24)
 MAX_TITLE_LENGTH = 100
@@ -187,53 +186,6 @@ def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
     if not clean or len(clean) > MAX_TITLE_LENGTH:
         raise ValueError("The world title must contain between 1 and 100 characters.")
     return clean, normalize_backup_url(backup_url)
-
-
-def populate_new_world(
-    database: sqlite3.Connection,
-    *,
-    title: str,
-    repository: str,
-    owner_sub: str | None,
-    preview_created_at: str = "",
-) -> None:
-    """What a new world holds: its marks, its title and one empty chapter. `title` and
-    `repository` are already normalized."""
-    if preview_created_at:
-        database.executemany(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-            (
-                (config.PREVIEW_KEY, preview_created_at),
-                (ORIGIN_KEY, EXAMPLE_ORIGIN),
-            ),
-        )
-    database.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)",
-        (title,),
-    )
-    if repository:
-        database.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('backup_endpoint',?)",
-            (repository,),
-        )
-    if owner_sub is not None:
-        database.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('owner_sub',?)",
-            (owner_sub,),
-        )
-    chapter_id = uuid.uuid4().hex
-    database.execute(
-        "INSERT INTO chapters(id,position,title,body,note) VALUES(?,0,'','','')",
-        (chapter_id,),
-    )
-    database.execute(
-        """
-        INSERT INTO manuscript_tree_items(
-          id,parent_folder_id,kind,chapter_id,folder_id,position,extra_json
-        ) VALUES(?,NULL,'chapter',?,NULL,0,'{}')
-        """,
-        (f"chapter:{chapter_id}", chapter_id),
-    )
 
 
 def create_world(

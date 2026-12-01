@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from quiltor.application.worlds.errors import ConflictingWorldRequest, WorldRequestClaimed
 from quiltor.infrastructure.persistence import world_request
-from quiltor.infrastructure.persistence.sqlite import config, world_catalog
+from quiltor.infrastructure.persistence.sqlite import config, world_catalog, world_purge
 from quiltor.infrastructure.persistence.world_request import (
     SCOPE_CREATE,
     SCOPE_PROJECT,
@@ -372,7 +372,7 @@ class RequestedWorldTests(unittest.TestCase):
         first = self._create()
         world_catalog.delete_world(first["id"], "alice", paths=self.paths)
         path = world_catalog.world_db_path(first["id"], paths=self.paths)
-        world_catalog._mark_purge_started(first["id"], path, 1.0)
+        world_purge._mark_purge_started(first["id"], path, 1.0)
         self.assertTrue(
             world_catalog.list_worlds("alice", paths=self.paths, deleted=True)[0]["purgeStarted"]
         )
