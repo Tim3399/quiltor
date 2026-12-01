@@ -54,6 +54,8 @@ class WebWorldContext:
     # An unchanged preview of the example world (T-214-5a). The first change a route writes
     # makes it real; sync and backups refuse it until then.
     preview: bool = False
+    # The catalogue entry the request was resolved from.
+    summary: Mapping[str, Any] | None = None
 
     @property
     def db_path(self) -> Path:
@@ -444,7 +446,13 @@ class WebApplication:
             location,
             title=opened.summary.title,
         )
-        return WebWorldContext(world_id, location, context, preview=opened.summary.preview)
+        return WebWorldContext(
+            world_id,
+            location,
+            context,
+            preview=opened.summary.preview,
+            summary=opened.summary.public(),
+        )
 
     def issue_render_token(self, subject: str) -> str:
         return self.identity.issue_render_token(subject)

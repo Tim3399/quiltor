@@ -57,6 +57,18 @@ fail explicitly. Its errors use `manuscript_export` with suffixes
 The application API is independent of its transport. HTTP and native hosts
 implement the same operation names and response semantics.
 
+A document `PUT` may carry two optional headers (T-428). `Quiltor-Save: <writer>:<seq>`
+names the page that sends it (8 to 64 characters of `[A-Za-z0-9-]`, random and kept in memory
+only) and its save number (1 to 2^53 - 1, one higher with every save, answered or not). When the
+expected revision is not the current one, but the current one is this writer's own last save
+on the same expected revision, the answer to that save was lost: a higher number is stored on
+top of it, the same number is the same request again and writes nothing, and a lower one
+arrived late and conflicts. `Quiltor-Save-Continues` lists at most four marks of earlier pages
+whose saves the document contains; the own mark decides first. Everything else is
+`document.revision_conflict` as before. An unusable value reads as absent and never prevents a
+save. The answer to a continued or repeated save carries `world`, the world's current entry,
+because the lost answer may have been the one that made a preview a real world.
+
 `GET` and `PUT` on document routes exchange the explicit `quiltor.story-world`,
 `quiltor.manuscript`, or `quiltor.storyboards` v1 wire envelope. Persistence
 keeps the payload itself unchanged; the HTTP producer wraps after loading and

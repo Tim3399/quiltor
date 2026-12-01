@@ -32,6 +32,9 @@ const singleViewportSpecs = [
   // and asked again is the same at every viewport.
   "**/world-create-lost-response.spec.ts",
   "**/world-lost-response.spec.ts",
+  // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
+  // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
+  "**/save-answer-lost-cases.spec.ts",
 ];
 
 export default defineConfig({
