@@ -1,0 +1,417 @@
+"""Putting a prepared database in place of a world (T-436): old or new, never nothing.
+
+The hard ends are real: a child process is killed at a named point, by its own handle.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from contextlib import closing
+from functools import partial
+from pathlib import Path
+from unittest.mock import patch
+
+from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.worlds.errors import WorldRequestClaimed
+from quiltor.infrastructure.persistence import installing
+from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.persistence.sqlite import restore
+from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.persistence.sqlite.copying import copy_database
+
+SOURCE = Path(__file__).resolve().parents[2] / "src"
+ROWS = 900
+
+
+class SteppingClock:
+    """Every look at it is some seconds later."""
+
+    def __init__(self, step: float) -> None:
+        self.now = 0.0
+        self.step = step
+
+    def __call__(self) -> float:
+        self.now += self.step
+        return self.now
+
+
+def make(path: Path, text: str, *, rows: int = ROWS, page_size: int = 4096) -> Path:
+    with closing(sqlite3.connect(path)) as database:
+        database.execute(f"PRAGMA page_size = {page_size}")
+        database.execute("PRAGMA journal_mode = WAL")
+        database.execute("CREATE TABLE t(x TEXT)")
+        database.executemany("INSERT INTO t VALUES(?)", [(f"{text} {'.' * 300}",)] * rows)
+        database.commit()
+    return path
+
+
+def text_of(path: Path) -> str:
+    """The one text every row holds; anything mixed or broken fails."""
+    with closing(sqlite3.connect(path)) as database:
+        assert database.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+        texts = {row[0].split(" ")[0] for row in database.execute("SELECT x FROM t")}
+    assert len(texts) == 1, texts
+    return texts.pop()
+
+
+class InstallCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.worlds = self.root / "worlds"
+        self.worlds.mkdir()
+        self.target = self.worlds / "world.sqlite3"
+        self.staged = make(self.root / "staged.sqlite3", "neu", rows=ROWS * 2)
+
+    def names(self) -> list[str]:
+        return sorted(path.name for path in self.worlds.iterdir())
+
+    def child(self, body: str) -> subprocess.Popen[str]:
+        """A process that runs `body` and stops where it calls stop(); see `end`."""
+        script = textwrap.dedent(
+            """
+            import sqlite3, sys, time
+            from pathlib import Path
+            staged, target = Path(sys.argv[1]), Path(sys.argv[2])
+            def stop():
+                print("STOPPED", flush=True)
+                time.sleep(120)
+            """
+        ) + textwrap.dedent(body)
+        process = subprocess.Popen(
+            [sys.executable, "-c", script, str(self.staged), str(self.target)],
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(SOURCE)},
+        )
+        self.addCleanup(self.end, process)
+        return process
+
+    def end(self, process: subprocess.Popen[str]) -> None:
+        """Hard, and only this process."""
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=30)
+        if process.stdout is not None:
+            process.stdout.close()
+
+    def ended_at_its_stop(self, body: str) -> None:
+        process = self.child(body)
+        assert process.stdout is not None
+        self.assertEqual(process.stdout.readline().strip(), "STOPPED")
+        self.end(process)
+
+
+class WriteIntoTests(InstallCase):
+    def setUp(self) -> None:
+        super().setUp()
+        make(self.target, "alt")
+
+    def test_the_world_takes_the_new_content_in_its_own_file(self):
+        with (
+            patch("os.replace", side_effect=AssertionError("the world was renamed")),
+            patch("os.rename", side_effect=AssertionError("the world was renamed")),
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+        self.assertEqual(self.names(), ["world.sqlite3"])
+        self.assertTrue(self.staged.exists())
+
+    def test_a_hard_end_in_the_middle_leaves_the_old_world(self):
+        self.ended_at_its_stop(
+            """
+            from quiltor.infrastructure.persistence.sqlite import copying
+            copying._PAGES_PER_STEP = 4
+            looks = [0]
+            def clock():
+                looks[0] += 1
+                if looks[0] == 20:
+                    stop()
+                return 0.0
+            from quiltor.infrastructure.persistence.installing import install_world
+            install_world(staged, target, clock=clock)
+            """
+        )
+        self.assertEqual(text_of(self.target), "alt")
+
+    def test_a_hard_end_right_after_the_commit_leaves_the_new_world(self):
+        self.ended_at_its_stop(
+            """
+            from quiltor.infrastructure.persistence import installing
+            real = installing.copy_database
+            def copied(*args, **options):
+                real(*args, **options)
+                stop()
+            installing.copy_database = copied
+            installing.install_world(staged, target)
+            """
+        )
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_a_hard_end_before_the_copy_leaves_the_old_world(self):
+        self.ended_at_its_stop(
+            """
+            from quiltor.infrastructure.persistence.installing import install_world
+            install_world(staged, target, guard=lambda path: stop())
+            """
+        )
+        self.assertEqual(text_of(self.target), "alt")
+
+    def test_the_wal_of_a_dead_process_is_never_replayed_into_the_new_world(self):
+        self.ended_at_its_stop(
+            """
+            database = sqlite3.connect(target, isolation_level=None)
+            database.execute("PRAGMA wal_autocheckpoint = 0")
+            database.execute("UPDATE t SET x = 'WAL ' || x")
+            stop()
+            """
+        )
+        self.assertGreater(Path(f"{self.target}-wal").stat().st_size, 0)
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_an_open_reader_is_no_hindrance_and_keeps_its_view(self):
+        with closing(sqlite3.connect(self.target, isolation_level=None)) as reader:
+            reader.execute("BEGIN")
+            seen = reader.execute("SELECT x FROM t LIMIT 1").fetchone()
+            install_world(self.staged, self.target)
+            self.assertEqual(reader.execute("SELECT x FROM t LIMIT 1").fetchone(), seen)
+            reader.execute("COMMIT")
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_a_writer_that_never_ends_stops_the_restore_and_the_world_stays(self):
+        with closing(sqlite3.connect(self.target, isolation_level=None)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(OSError) as raised:
+                install_world(self.staged, self.target, clock=SteppingClock(4.0))
+            self.assertEqual(raised.exception.errno, errno.EBUSY)
+            writer.execute("ROLLBACK")
+        self.assertEqual(text_of(self.target), "alt")
+
+    def test_a_large_world_may_take_longer_than_the_wait_for_progress(self):
+        clock = SteppingClock(6.0)
+        with patch("quiltor.infrastructure.persistence.sqlite.copying._PAGES_PER_STEP", 8):
+            install_world(self.staged, self.target, clock=clock)
+        self.assertGreater(clock.now, 100)
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_another_page_size_is_taken_over_from_the_world(self):
+        self.target.unlink()
+        make(self.target, "alt", page_size=8192)
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+        self.assertEqual(
+            sorted(path.name for path in self.root.iterdir()), ["staged.sqlite3", "worlds"]
+        )
+
+    def test_the_guard_speaks_before_anything_is_written(self):
+        asked: list[Path] = []
+
+        def refuse(path: Path) -> None:
+            asked.append(path)
+            raise PermissionError("not yours")
+
+        with self.assertRaises(PermissionError):
+            install_world(self.staged, self.target, guard=refuse)
+        self.assertEqual(asked, [self.target])
+        self.assertEqual(text_of(self.target), "alt")
+
+    def test_a_full_database_leaves_the_old_world(self):
+        real = connect
+
+        def small(path, **options):
+            database = real(path, **options)
+            if Path(path) == self.target:
+                pages = database.execute("PRAGMA page_count").fetchone()[0]
+                database.execute(f"PRAGMA max_page_count = {pages}")
+            return database
+
+        with (
+            patch.object(installing, "connect", small),
+            self.assertRaises(sqlite3.OperationalError) as raised,
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(raised.exception.sqlite_errorcode & 0xFF, sqlite3.SQLITE_FULL)
+        self.assertEqual(text_of(self.target), "alt")
+
+
+class UnreadableTargetTests(InstallCase):
+    def refused(self) -> None:
+        before = self.target.read_bytes()
+        with self.assertRaises(BackupContractError) as raised:
+            install_world(self.staged, self.target)
+        self.assertEqual(raised.exception.code, "backup_restore_failed")
+        self.assertEqual(self.target.read_bytes(), before)
+
+    def test_a_file_that_is_no_database_is_not_touched(self):
+        self.target.write_bytes(b"Das ist keine Datenbank." * 100)
+        self.refused()
+
+    def test_an_empty_file_is_not_touched(self):
+        self.target.write_bytes(b"")
+        self.refused()
+
+    def test_a_damaged_header_is_not_touched(self):
+        make(self.target, "alt")
+        content = bytearray(self.target.read_bytes())
+        content[16:100] = b"\xff" * 84
+        self.target.write_bytes(bytes(content))
+        self.refused()
+
+    def test_damaged_pages_are_not_touched(self):
+        make(self.target, "alt")
+        content = bytearray(self.target.read_bytes())
+        content[4096 * 3 : 4096 * 5] = os.urandom(4096 * 2)
+        self.target.write_bytes(bytes(content))
+        self.refused()
+
+
+class PublishTests(InstallCase):
+    def test_a_missing_world_is_there_whole(self):
+        install_world(self.staged, self.target, guard=self.fail)
+        self.assertEqual(text_of(self.target), "neu")
+        self.assertEqual(self.names(), ["world.sqlite3"])
+
+    def test_a_hard_end_before_publishing_leaves_no_world_and_after_it_a_whole_one(self):
+        for moment, expected in (("before", None), ("after", "neu")):
+            with self.subTest(moment=moment):
+                self.ended_at_its_stop(
+                    f"""
+                    from quiltor.infrastructure.persistence import installing
+                    real = installing.publish_exclusively
+                    def publish(*paths):
+                        if {moment!r} == "before":
+                            stop()
+                        published = real(*paths)
+                        stop()
+                        return published
+                    installing.publish_exclusively = publish
+                    installing.install_world(staged, target)
+                    """
+                )
+                self.assertEqual(text_of(self.target) if self.target.exists() else None, expected)
+
+    def test_a_world_that_appeared_meanwhile_is_not_overwritten(self):
+        real = installing.publish_exclusively
+
+        def late(staged: Path, target: Path) -> bool:
+            make(self.target, "anders")
+            return real(staged, target)
+
+        with (
+            patch.object(installing, "publish_exclusively", late),
+            self.assertRaises(RestoreTargetChanged),
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "anders")
+        self.assertEqual(self.names(), ["world.sqlite3"])
+
+    def test_a_leftover_claim_is_a_failure_that_says_so_in_the_log(self):
+        with (
+            patch.object(installing, "publish_exclusively", side_effect=WorldRequestClaimed()),
+            self.assertLogs("quiltor", level="ERROR") as logged,
+            self.assertRaises(BackupContractError) as raised,
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(raised.exception.code, "backup_restore_failed")
+        self.assertIn(".world.claim", "\n".join(logged.output))
+        self.assertEqual(self.names(), [])
+
+    @unittest.skipIf(os.name == "nt", "claim files are the way of file systems without hard links")
+    def test_a_real_leftover_claim_stays_and_nothing_is_published(self):
+        claim = self.worlds / ".world.claim"
+        claim.write_bytes(b"")
+        with (
+            patch("os.link", side_effect=OSError(errno.EPERM, "no hard links")),
+            self.assertRaises(BackupContractError),
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(self.names(), [".world.claim"])
+
+    def test_a_wal_without_its_world_is_set_aside_not_replayed_and_not_deleted(self):
+        orphan = Path(f"{self.target}-wal")
+        make(self.target, "alt")
+        self.ended_at_its_stop(
+            """
+            database = sqlite3.connect(target, isolation_level=None)
+            database.execute("PRAGMA wal_autocheckpoint = 0")
+            database.execute("UPDATE t SET x = 'WAL ' || x")
+            stop()
+            """
+        )
+        self.target.unlink()
+        content = orphan.read_bytes()
+        self.assertTrue(content)
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+        aside = [path for path in self.worlds.iterdir() if ".orphan-" in path.name]
+        self.assertEqual([path.read_bytes() for path in aside], [content])
+
+    def test_an_empty_wal_is_no_hindrance(self):
+        Path(f"{self.target}-wal").write_bytes(b"")
+        Path(f"{self.target}-shm").write_bytes(b"x")
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "neu")
+        self.assertEqual(self.names(), ["world.sqlite3"])
+
+    def test_a_wal_that_cannot_be_moved_stops_the_restore(self):
+        orphan = Path(f"{self.target}-wal")
+        orphan.write_bytes(b"somebody's text")
+        with (
+            patch("os.rename", side_effect=PermissionError("held")),
+            self.assertRaises(BackupContractError),
+        ):
+            install_world(self.staged, self.target)
+        self.assertEqual(orphan.read_bytes(), b"somebody's text")
+        self.assertEqual(self.names(), ["world.sqlite3-wal"])
+
+
+class LocalRestoreTests(InstallCase):
+    def test_a_writer_that_never_ends_stops_the_local_restore_too(self):
+        make(self.target, "alt")
+        with (
+            closing(sqlite3.connect(self.target, isolation_level=None)) as writer,
+            closing(connect(self.staged)) as source,
+            closing(connect(self.target)) as destination,
+        ):
+            writer.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(OSError):
+                copy_database(source, destination, clock=SteppingClock(4.0))
+            writer.execute("ROLLBACK")
+        self.assertIs(restore.copy_database, copy_database)
+        self.assertEqual(text_of(self.target), "alt")
+
+    def test_the_local_restore_goes_through_the_bounded_copy(self):
+        backups = self.root / "backups"
+        database = self.worlds / "real.sqlite3"
+        restore.initialize(database)
+        restore.backup_if_due(force=True, db_path=database, backups_dir=backups)
+        name = restore.list_backups(backups)[0]["name"]
+        with closing(connect(database)) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            impatient = partial(copy_database, clock=SteppingClock(4.0))
+            with (
+                patch.object(restore, "copy_database", impatient),
+                self.assertRaises(OSError) as raised,
+            ):
+                restore.restore_backup(
+                    name,
+                    db_path=database,
+                    backups_dir=backups,
+                    previous_revisions={"manuscript": 0, "figures": 0, "storyboards": 0},
+                )
+            self.assertEqual(raised.exception.errno, errno.EBUSY)
+            writer.execute("ROLLBACK")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -34,6 +34,12 @@ class BackupRestoreFailed(InvalidApplicationInput):
     code = "backup.restore_failed"
 
 
+class RestoreTargetChanged(ApplicationConflict):
+    """The world changed, or appeared, between being kept as a version and being restored."""
+
+    code = "backup.restore_target_changed"
+
+
 __all__ = [
     "BackupAuthorizationUnavailable",
     "BackupEndpointNotConfigured",
@@ -41,4 +47,5 @@ __all__ = [
     "BackupRequestInvalid",
     "BackupRestoreFailed",
     "BackupSnapshotNotFound",
+    "RestoreTargetChanged",
 ]
