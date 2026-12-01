@@ -411,6 +411,16 @@ class ConfirmUnderTheLockTests(InstallCase):
                 self.assertEqual(seen, ["alt", "zweiter"])
                 self.assertEqual(text_of(self.target), "zweiter")
 
+    def test_a_source_of_one_page_is_refused_because_it_cannot_be_confirmed(self):
+        make(self.target, "alt")
+        empty = self.root / "empty.sqlite3"
+        with closing(sqlite3.connect(empty)) as database:
+            database.execute("PRAGMA user_version = 1")
+            self.assertEqual(database.execute("PRAGMA page_count").fetchone()[0], 1)
+        with self.assertRaises(ValueError):
+            install_world(empty, self.target, guard=lambda path: None)
+        self.assertEqual(text_of(self.target), "alt")
+
     def test_the_second_look_is_under_the_write_lock(self):
         make(self.target, "alt")
         looks: list[bool] = []

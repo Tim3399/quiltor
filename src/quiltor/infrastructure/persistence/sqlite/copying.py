@@ -56,6 +56,9 @@ def copy_database(
     destination.execute("PRAGMA busy_timeout = 100")
     # The step that copies the last page also commits, so the first one must not be the last.
     pages = int(source.execute("PRAGMA page_count").fetchone()[0])
+    if confirm is not None and pages < 2:
+        # A single page is no world, and its only step could not be confirmed any more.
+        raise ValueError("The source holds no world.")
     step = max(1, min(_PAGES_PER_STEP, pages - 1))
     source.backup(destination, pages=step, progress=progress, sleep=_RETRY_SECONDS)
 
