@@ -112,8 +112,8 @@ describe("assistant conversation content", () => {
       chapterIds: ["c1"],
       chapterCount: 1,
       groupCount: 1,
-      complete: false,
-    } as const;
+      complete: false as const,
+    };
     rerender(at({ ...waiting, reply: reply({ extraction: { ...extraction, missing: [] } }) }));
     expect(region).toBeInTheDocument();
     expect(region).toHaveTextContent("Nicht alles wurde gelesen.");
