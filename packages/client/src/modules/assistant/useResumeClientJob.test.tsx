@@ -225,6 +225,33 @@ describe("taking up an open client job", () => {
     expect(runners()[1]).not.toBe(runners()[0]);
   });
 
+  it("lets a replaced loop's late 410 go by, on the page that works the job now", async () => {
+    // The server refuses the late resume of a loop another start has replaced (F-421-8). Here
+    // the answer even arrives although the request was aborted.
+    let refuseLate: () => void = () => {};
+    vi.mocked(assistant.relayResume).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          refuseLate = () => resolve({ kind: "ended", status: 410 });
+        }),
+    );
+    const first = mount();
+    await waitFor(() => expect(assistant.relayResume).toHaveBeenCalledTimes(1));
+    first.unmount();
+    const second = mount();
+    await waitFor(() => expect(assistant.relayNext).toHaveBeenCalledTimes(1));
+    refuseLate();
+    await settle();
+    // The living loop goes on, says nothing, and the page may take the job up once more.
+    expect(locks.held.size).toBe(1);
+    expect(second.result.current.entries[0]).toMatchObject({ jobId });
+    expect(second.result.current.entries[0].error).toBeUndefined();
+    expect(second.result.current.entries[0].jobNotice).toBeUndefined();
+    second.unmount();
+    mount();
+    await waitFor(() => expect(assistant.relayResume).toHaveBeenCalledTimes(3));
+  });
+
   it("does nothing until the capabilities are known", async () => {
     const view = mount(null);
     await settle();
