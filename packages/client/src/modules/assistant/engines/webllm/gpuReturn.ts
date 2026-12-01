@@ -46,7 +46,7 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
 type GpuReturn = "ready" | "returned" | "gone" | "never";
 
 export type GpuWatch = {
-  /** Remember that an engine ran here. */
+  /** An engine runs here: the GPU was seen, and an earlier absence is over. */
   worked(): void;
   /** Wait until the GPU is there, at most as long as this ticket allows. */
   back(signal: AbortSignal, ticketStartedAt: number): Promise<GpuReturn>;
@@ -66,6 +66,8 @@ export function createGpuWatch({
   return {
     worked() {
       seen = true;
+      // An engine runs, so the GPU is there, whether or not anyone asked (T-433).
+      goneSince = null;
     },
     async back(signal, ticketStartedAt) {
       let waited = false;

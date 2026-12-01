@@ -661,6 +661,36 @@ describe("webllm executor", () => {
     }
   });
 
+  it("waits in full after an engine ran, though nobody saw the GPU come back", async () => {
+    // The first load fails and the wait runs out, so no engine was ever dropped. The next ticket
+    // loads without asking, and only later its engine is really lost.
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      let here: GpuState = "missing";
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
+      load.mockRejectedValueOnce(GPU_GONE[0][1]());
+      load.mockResolvedValueOnce(engineDyingAfter(1, () => new Error("The device was lost.")));
+      const gpu = createGpuWatch({ state: async () => here, hadAdapter: async () => true });
+      const runtime = { load, isCached: async () => true, remove: async () => {} };
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const ticket = () => executor.execute(PAYLOAD, new AbortController().signal);
+      const first = ticket();
+      await vi.advanceTimersByTimeAsync(130_000);
+      await expect(first).resolves.toMatchObject({ error: { code: "engine_unavailable" } });
+      await expect(ticket()).resolves.toMatchObject({ content: '{"call":1}' });
+      const lost = ticket();
+      await vi.advanceTimersByTimeAsync(60_000);
+      here = "ready";
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(lost).resolves.toEqual(FRESH);
+      expect(load).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("stops waiting on an abort and neither asks nor loads again", async () => {
     await afterAReset({ backAt: Infinity }, async ({ load, state, outcome, controller }) => {
       await vi.advanceTimersByTimeAsync(20_000);
