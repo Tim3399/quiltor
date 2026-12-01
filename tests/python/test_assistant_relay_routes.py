@@ -81,7 +81,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
             metrics=TestMetrics(),
             client_runtime_factory=runtime,
         )
-        self.addCleanup(self.runner.close)
+        self.close_before_teardown(self.runner.close)
         self.application.assistant_services = AssistantServices(
             MagicMock(), self.runner, self.tickets
         )

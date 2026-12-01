@@ -16,8 +16,8 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
-import http.client
 import functools
+import http.client
 import io
 import json
 import os
