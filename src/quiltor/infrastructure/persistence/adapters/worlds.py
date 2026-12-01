@@ -261,6 +261,8 @@ class SQLiteWorldRepository:
         was kept as a version (`previous_revisions`; None for a deliberate way back)."""
         try:
             with connection(database, must_exist=True) as opened:
+                # One moment: a restore that commits in between has a receipt and other revisions.
+                opened.execute("BEGIN")
                 row = opened.execute("SELECT value FROM meta WHERE key='owner_sub'").fetchone()
                 if (row[0] if row and row[0] else config.LOCAL_OWNER) != owner_sub:
                     raise PermissionError("This world belongs to a different account.")

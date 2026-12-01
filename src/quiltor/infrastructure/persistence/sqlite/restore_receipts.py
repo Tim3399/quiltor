@@ -52,7 +52,7 @@ def _entries(database: sqlite3.Connection) -> list[dict[str, Any]]:
         return []
     if not isinstance(value, list):
         return []
-    return [entry for entry in value if _valid(entry)][-MAX_RECEIPTS:]
+    return [entry for entry in value if _valid(entry)]
 
 
 def _receipt(database: sqlite3.Connection, key: str) -> RestoreReceipt | None:

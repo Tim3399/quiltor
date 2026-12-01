@@ -128,6 +128,8 @@ def _refuse_changed_target(
     if not target.is_file():
         return
     with connection(target, must_exist=True) as opened:
+        # One moment: a restore that commits in between has a receipt and other revisions.
+        opened.execute("BEGIN")
         restore_receipts.refuse_if_done(opened, request)
         try:
             current = {kind: revisions.revision(kind, opened) for kind in expected}

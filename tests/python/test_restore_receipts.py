@@ -414,6 +414,47 @@ class TwoProcessesTests(ReceiptCase):
                     self.assertEqual(self.keys().count(key), 1)
 
 
+class OneMomentTests(ReceiptCase):
+    def test_a_restore_that_commits_between_receipt_and_revisions_is_still_the_answer(self):
+        real = restore_receipts.refuse_if_done
+        for way in WAYS:
+            with self.subTest(way):
+                key = f"{KEY}-{way}"
+                self.write("neu")
+                other, calls = self.use_cases(), [0]
+                answers: list[dict[str, Any]] = []
+
+                def look(opened, request, calls=calls, way=way, key=key, other=other, into=answers):
+                    calls[0] += 1
+                    first = calls[0] == 1
+                    real(opened, request)
+                    if first:
+                        into.append(self.ask(way, key, backups=other))
+
+                with patch.object(restore_receipts, "refuse_if_done", look):
+                    answer = self.ask(way, key)
+                self.assertEqual(answer, answers[0])
+                self.assertEqual(self.keys().count(key), 1)
+
+    def test_another_target_under_the_same_key_meanwhile_is_refused(self):
+        real = self.worlds.check_restore_target
+        done: list[bool] = []
+
+        def guard(*args):
+            if not done:
+                done.append(True)
+                self.ask("local", backups=self.use_cases())
+                self.write("danach")
+            real(*args)
+
+        with (
+            patch.object(self.worlds, "check_restore_target", guard),
+            self.assertRaises(ConflictingRestoreRequest),
+        ):
+            self.ask("version")
+        self.assertEqual(self.text(), "danach")
+
+
 class VersionRouteTests(unittest.TestCase):
     def call(self, earlier: RestoreReceipt | None, *, preview: bool = False, full: bool = False):
         handler = MagicMock()
@@ -505,6 +546,11 @@ class RealServersTests(processes.TwoProcessTestCase):
         with urllib.request.urlopen(url, timeout=30) as answer:
             return json.load(answer)["payload"]["chapters"][0]["body"]
 
+    def revision(self, port: int, world: str) -> int:
+        url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
+        with urllib.request.urlopen(url, timeout=30) as answer:
+            return int("".join(c for c in answer.headers["ETag"] if c.isdigit()))
+
     def prepared(self) -> tuple[Any, Any, str, dict[str, tuple[str, dict[str, Any]]]]:
         first, second = self.started(), self.started()
         world = first.world()
@@ -554,7 +600,7 @@ class RealServersTests(processes.TwoProcessTestCase):
         for way, (path, body) in ways.items():
             with self.subTest(way):
                 self.put(first.port, world, "NEU")
-                before = len(first.call(f"/api/backups?world={world}")[1]["backups"])
+                revision = self.revision(first.port, world)
                 answers: list[tuple[int, dict[str, Any]]] = []
                 threads = [
                     threading.Thread(
@@ -567,8 +613,18 @@ class RealServersTests(processes.TwoProcessTestCase):
                     thread.start()
                 for thread in threads:
                     thread.join(60)
-                self.assertEqual([status for status, _ in answers], [200] * 4, answers)
-                self.assertEqual([answer for _, answer in answers], [answers[0][1]] * 4)
+                # On Windows two processes can be in each other's way over a file of the history
+                # or a safety copy (WinError 5 and 32); such a request wrote nothing and says so.
+                done = [answer for status, answer in answers if status == 200]
+                self.assertTrue(done, answers)
+                self.assertEqual(done, [done[0]] * len(done))
+                self.assertEqual(self.revision(first.port, world), revision + 1)
+                self.put(second.port, world, "TABB")
+                for server in (first, second):
+                    self.assertEqual(
+                        post(server.port, path, body, f"many-{way}"), (200, done[0]), answers
+                    )
+                self.assertEqual(self.text(first.port, world), "TABB")
                 database = self.home / "data" / "worlds" / f"{world}.sqlite3"
                 with closing(sqlite3.connect(database)) as opened:
                     (value,) = opened.execute(
@@ -577,10 +633,6 @@ class RealServersTests(processes.TwoProcessTestCase):
                 self.assertEqual(
                     [entry["key"] for entry in json.loads(value)].count(f"many-{way}"), 1
                 )
-                if way == "local":
-                    after = len(first.call(f"/api/backups?world={world}")[1]["backups"])
-                    # One more at most when both processes were past the look already.
-                    self.assertLessEqual(after - before, 2)
 
 
 class HardEndTests(crash.CrashMatrixTests):
