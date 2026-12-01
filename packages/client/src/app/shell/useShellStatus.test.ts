@@ -75,3 +75,46 @@ describe("shell account", () => {
     expect(failing.result.current.account).toBeNull();
   });
 });
+
+describe("whose work this page holds (T-427)", () => {
+  function shellWith(...answers: (() => Promise<unknown>)[]) {
+    const current = vi.spyOn(quiltorClient.application.identity, "current");
+    for (const answer of answers) current.mockImplementationOnce(answer as never);
+    vi.spyOn(quiltorClient.application.metadata, "version").mockResolvedValue({
+      version: "3.26.3",
+    } as never);
+    return { current, ...renderHook(() => useShellStatus()) };
+  }
+  const ada = () => Promise.resolve({ ok: true, sub: "ada", multiUser: true });
+  const offline = () => Promise.reject(new Error("offline"));
+
+  it.each([
+    ["an account's", ada, { kind: "user", sub: "ada" }],
+    [
+      "the one person's of a local server",
+      () => Promise.resolve({ ok: true, sub: "local", multiUser: false }),
+      { kind: "local" },
+    ],
+    ["unknown without a session", () => Promise.resolve({ ok: false, multiUser: true }), null],
+    ["unknown without an answer", offline, null],
+    ["unknown where the server does not say", () => Promise.resolve({ ok: true }), null],
+  ])("is %s", async (_name, answer, holder) => {
+    const { result } = shellWith(answer);
+    await waitFor(() => expect(result.current.version).toBe("3.26.3"));
+    expect(result.current.holder).toEqual(holder);
+  });
+
+  it("is asked for again after a save and once there is a connection, until it is known (F-427-3)", async () => {
+    const { result, current } = shellWith(offline, offline, ada);
+    await waitFor(() => expect(result.current.version).toBe("3.26.3"));
+    result.current.askAgain();
+    await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
+    await new Promise((done) => setTimeout(done, 10));
+    expect(result.current.holder).toBeNull();
+    window.dispatchEvent(new Event("online"));
+    await waitFor(() => expect(result.current.holder).toEqual({ kind: "user", sub: "ada" }));
+    result.current.askAgain();
+    window.dispatchEvent(new Event("online"));
+    expect(current).toHaveBeenCalledTimes(3);
+  });
+});

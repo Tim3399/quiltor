@@ -1,11 +1,11 @@
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { common } from "../../../../../locales/de/common";
 import { I18nProvider } from "../../i18n";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { draftChanges, removeAllDrafts, removeDraft } from "./draftStore";
 import { keptDraft, seedV1Draft } from "./draftTestSupport";
-import { common } from "../../../../../locales/de/common";
 import { keepsDraft, useAutosave } from "./useAutosave";
 
 function wrapper({ children }: { children: ReactNode }) {

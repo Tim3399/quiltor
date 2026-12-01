@@ -456,6 +456,10 @@ describe("signing out when the request fails", () => {
     type("Anfang+");
     await act(() => new Promise<void>((done) => setTimeout(done, 1100)));
     expect(save).toHaveBeenCalledTimes(sent);
+    // It goes into the draft instead: the author may have declined to leave (D-359).
+    expect(keptDraft(HERE, "manuscript")).toMatchObject({
+      value: { chapters: [{ body: "Anfang++" }] },
+    });
   });
 
   it("keeps exactly the unsaved text, as it is now, and its index entry", async () => {

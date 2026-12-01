@@ -172,6 +172,20 @@ describe("save marks", () => {
     expect(listDrafts(ADA)[0].draft.saves).toEqual([mark(2), mark(3), mark(4), mark(5)]);
   });
 
+  it.each([
+    ["of a writer", "abc-DEF-123", 1, true],
+    ["of the longest writer", "a".repeat(64), 1, true],
+    ["of a writer that is too short", "a".repeat(7), 1, false],
+    ["of a writer that is too long", "a".repeat(65), 1, false],
+    ["that would break out of its header", "writer-1\r\nX-Evil: 1", 1, false],
+    ["with a blank", "writer 12", 1, false],
+    ["that counts from nothing", "writer-12", 0, false],
+    ["that counts in fractions", "writer-12", 1.5, false],
+  ])("%s are read as the server takes them", (_name, writer, seq, taken) => {
+    keepPageDraft(slot(), { value: 1, saves: [{ writer, seq }] }, { isAlive: nobody });
+    expect(listDrafts(ADA)[0].draft.saves).toEqual(taken ? [{ writer, seq }] : undefined);
+  });
+
   it("are absent from a v1 draft", () => {
     seedV1Draft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
     expect(listDrafts(ADA)[0].draft).not.toHaveProperty("saves");

@@ -22,8 +22,6 @@ import { keepsDraft, type UnsavedCause } from "./useAutosave";
 
 /** Drafts of unsaved work: when they are kept, offered and let go of (T-427). */
 
-const FAMILIES: readonly DocumentFamily[] = ["manuscript", "figures", "storyboards"];
-
 /** Beyond this size, and where it does not fit, keeping costs time that typing would feel. */
 const SLOW_CHARACTERS = 2_500_000;
 const SLOW_EVERY_MS = 5000;
@@ -234,7 +232,7 @@ export function useDrafts({
   const forgetContinued = useCallback(
     (family: DocumentFamily) => {
       for (const [key, found] of continued) {
-        if (found.family !== family) continue;
+        if (found.family !== family || found.worldId !== live.current.worldId) continue;
         removeFoundDraft(found);
         continued.delete(key);
       }
@@ -379,7 +377,15 @@ export function useDrafts({
    */
   const takenOver = useCallback((found: FoundDraft) => {
     const mark = gateway(found.family).saveMark();
-    if (mark) rewriteDraft(found, withSaveMark(found.draft.saves, mark));
+    if (!mark) return;
+    const saves = withSaveMark(found.draft.saves, mark);
+    rewriteDraft(found, saves);
+    // Taken over once more from the same offer, it names this save as well.
+    setOffer((current) =>
+      current?.found.key === found.key
+        ? { ...current, found: { ...found, draft: { ...found.draft, saves } } }
+        : current,
+    );
   }, []);
 
   // -- Leaving -------------------------------------------------------------------------------
@@ -444,5 +450,3 @@ export function useDrafts({
     isAlive,
   };
 }
-
-export { FAMILIES as DRAFT_FAMILIES };
