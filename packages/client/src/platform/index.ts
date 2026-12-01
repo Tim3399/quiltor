@@ -42,6 +42,7 @@ export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
 export { saveTextFile } from "./fileSave";
+export { RestoreKeys } from "./http/restoreKeys";
 export {
   configureQuiltorClient,
   createQuiltorClient,

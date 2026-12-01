@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import { NetworkFailure, quiltorClient } from "../../platform";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
 
@@ -285,6 +285,41 @@ describe("BackupDialog", () => {
     expect(restore).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("sends the key of a click whose outcome is unknown again, and a new one for a known", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Schluessel"),
+    });
+    const restore = vi
+      .spyOn(quiltorClient.application.backup, "restore")
+      .mockRejectedValueOnce(new NetworkFailure("weg", new TypeError("Failed to fetch")))
+      .mockRejectedValue(new Error("bekannt"));
+    renderDialog({ flush: vi.fn().mockResolvedValue(undefined) });
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Schluessel");
+    for (let click = 1; click <= 3; click++) {
+      fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+      const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+      vi.useFakeTimers();
+      try {
+        const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+        fireEvent.pointerDown(confirm, { pointerId: 1 });
+        await vi.advanceTimersByTimeAsync(3000);
+      } finally {
+        vi.useRealTimers();
+      }
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(restore).toHaveBeenCalledTimes(click);
+    }
+    const [first, second, third] = restore.mock.calls.map(([, key]) => key);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
   });
 
   it("keeps the close action accessible and reports list failures", async () => {

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Sheet, SheetHeader, Tab, TabList, TabPanel, Tabs } from "../../design";
 import { useI18n } from "../../i18n";
+import { RestoreKeys } from "../../platform";
 import { BackupDialog } from "../backup";
 import { CloudDialog } from "../cloud";
 import type { Manuscript } from "../manuscript";
@@ -52,6 +53,7 @@ export function VersionsDialog({
   const [backupsBusy, setBackupsBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [versionsBusy, setVersionsBusy] = useState(false);
+  const [restoreKeys] = useState(() => new RestoreKeys());
   const busy = backupsBusy || syncBusy || versionsBusy;
   // A restore or a sync in flight must not be walked away from, and neither closed over.
   const guardedClose = useCallback(() => {
@@ -91,6 +93,7 @@ export function VersionsDialog({
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
                 onBusyChange={setVersionsBusy}
+                restoreKeys={restoreKeys}
               />
             )}
           </TabPanel>
@@ -102,6 +105,7 @@ export function VersionsDialog({
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
                 onBusyChange={setBackupsBusy}
+                restoreKeys={restoreKeys}
               />
             )}
           </TabPanel>

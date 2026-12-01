@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import { NetworkFailure, quiltorClient } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
@@ -45,7 +45,7 @@ const history = quiltorClient.application.history;
 
 let commits: SnapshotInfo[];
 let calls: string[];
-let restore: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
+let restore: ReturnType<typeof vi.fn<(id: string, requestKey: string) => Promise<void>>>;
 
 beforeEach(() => {
   commits = [manual];
@@ -386,5 +386,26 @@ describe("startingVersionsTab", () => {
     expect(startingVersionsTab("sync", true)).toBe("sync");
     expect(startingVersionsTab(undefined, true)).toBe("versions");
     expect(startingVersionsTab("backups", false)).toBe("backups");
+  });
+
+  it("sends the key of a click whose outcome is unknown again, also after another tab", async () => {
+    renderDialog();
+    const click = async () => {
+      await chooseManualVersion();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Diese Version wiederherstellen" }),
+      );
+      const dialog = screen.getByRole("alertdialog", { name: "Version wiederherstellen" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Wiederherstellen" }));
+      // The confirmation closes on every failure.
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    };
+    restore.mockRejectedValue(new NetworkFailure("weg", new TypeError("Failed to fetch")));
+    await click();
+    fireEvent.click(tab("Automatische Sicherungen"));
+    fireEvent.click(tab("Versionen"));
+    await click();
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(restore.mock.calls[1][1]).toBe(restore.mock.calls[0][1]);
   });
 });

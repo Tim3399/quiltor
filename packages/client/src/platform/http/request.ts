@@ -240,6 +240,19 @@ export function httpResponseError(response: Response, data: unknown): Applicatio
   );
 }
 
+/**
+ * Whether the server may have done what was asked although the call failed: the connection was
+ * lost, the answer came from something in between (a 5xx without a code of the server), or it
+ * could not be read. A failure the server names itself is a known outcome (T-446, T-447).
+ */
+export function isOutcomeUnknown(reason: unknown): boolean {
+  if (reason instanceof NetworkFailure) return true;
+  return (
+    reason instanceof ApplicationGatewayError &&
+    (reason.code === "unavailable" || reason.code === "invalid_response")
+  );
+}
+
 export async function readJson(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
@@ -248,15 +261,15 @@ export async function readJson(response: Response): Promise<unknown> {
 export function postJson<T>(
   url: string,
   body: unknown,
-  ...optional: [signal?: AbortSignal]
+  ...optional: [signal?: AbortSignal, headers?: Readonly<Record<string, string>>]
 ): Promise<T> {
   const init: RequestInit = {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...optional[1] },
     body: JSON.stringify(body),
   };
   // Preserve the caller's distinction between omitted and explicitly undefined signals.
-  if (optional.length > 0) init.signal = optional[0];
+  if (optional.length === 1 || optional[0]) init.signal = optional[0];
   return requestJson<T>(url, init);
 }
 
