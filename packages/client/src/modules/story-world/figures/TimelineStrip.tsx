@@ -105,7 +105,12 @@ export function TimelineStrip({
     };
     const onResize = () => {
       requestAnimationFrame(() => {
-        const lost = !document.activeElement || document.activeElement === document.body;
+        // Either the page has already taken the focus, or it still sits on the field that the
+        // style update is about to hide (the browser fixes the focus up after this frame).
+        const lost =
+          !document.activeElement ||
+          document.activeElement === document.body ||
+          !!addRef.current?.contains(document.activeElement);
         if (activeId && focusWasInAddRow.current && lost && isPacked(addRef.current)) {
           focusWasInAddRow.current = false;
           focusMoment(trackRef.current, activeId);
