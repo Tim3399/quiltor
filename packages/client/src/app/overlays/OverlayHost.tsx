@@ -70,7 +70,7 @@ export function OverlayHost({
   syncAvailable = false,
   versionsAvailable = true,
   pendingRename,
-  onManuscriptChange,
+  onManuscriptReplace,
   onCloseRename,
   onShowSetAside,
   onOpenChapterTrash,
@@ -101,7 +101,7 @@ export function OverlayHost({
   /** False while the open world is an example preview: the palette offers no versions. */
   versionsAvailable?: boolean;
   pendingRename: PendingEntityRename | null;
-  onManuscriptChange: (manuscript: Manuscript) => void;
+  onManuscriptReplace: (next: (manuscript: Manuscript) => Manuscript) => void;
   onCloseRename: () => void;
   onShowSetAside: () => void;
   onOpenChapterTrash: () => void;
@@ -181,8 +181,8 @@ export function OverlayHost({
           cancelLabel={t("cancel")}
           confirmLabel={t("updateMentions")}
           onConfirm={() => {
-            onManuscriptChange(
-              replaceEntityMentions(manuscript, pendingRename.id, pendingRename.to),
+            onManuscriptReplace((current) =>
+              replaceEntityMentions(current, pendingRename.id, pendingRename.to),
             );
             onCloseRename();
           }}

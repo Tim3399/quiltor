@@ -11,8 +11,9 @@ import {
   keymap,
   placeholder as placeholderExtension,
 } from "@codemirror/view";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useInsertionEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
 import type { VersionDiffProjection } from "../history";
@@ -106,6 +107,7 @@ export type ManuscriptEditorPosition = {
 
 export function ManuscriptEditor({
   value,
+  epoch = 0,
   label,
   placeholder,
   vocabulary,
@@ -131,6 +133,8 @@ export function ManuscriptEditor({
   describeMention,
 }: {
   value: string;
+  /** A new number means `value` comes from outside the editor, whatever it says (T-454). */
+  epoch?: number;
   label: string;
   placeholder: string;
   vocabulary: string[];
@@ -158,7 +162,8 @@ export function ManuscriptEditor({
    * the ref while rendering.
    */
   initialSelection?: EditorViewSelection | (() => EditorViewSelection | undefined);
-  onChange: (value: string, mentions: EntityMention[], marks: TextMark[]) => void;
+  /** `again` repeats a report that has not come back as `value`. */
+  onChange: (value: string, mentions: EntityMention[], marks: TextMark[], again?: boolean) => void;
   /** Every change of the marked range. Reports what is selected -- nothing more. */
   onSelection: (selection: EditorTextSelection | null) => void;
   onViewSelectionChange?: (selection: EditorViewSelection) => void;
@@ -172,20 +177,50 @@ export function ManuscriptEditor({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  // Ranges of the document as the view holds it. The update listener and applyMark move them
+  // ahead to what they hand to onChange; a commit puts the props in, but only once every report
+  // has come back: until then the props belong to an older text (T-454).
+  const mentionsRef = useRef(mentions || []);
+  const marksRef = useRef(marks || []);
+  // The same for the live text, while a historical version takes the editor.
+  const liveMentionsRef = useRef<EntityMention[]>(NO_MENTIONS);
+  const liveMarksRef = useRef<TextMark[]>(NO_MARKS);
+  const guardRef = useRef(new EchoGuard());
+  const renderedRef = useRef({ value, epoch, readOnly, outside: false });
+  const changeRef = useRef(onChange);
+  // The callback of the commit before, for the last report when a version opens.
+  const previousChangeRef = useRef(onChange);
+  const reportAgainTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Like useLatest, with what has come back since the last commit decided first.
+  useInsertionEffect(() => {
+    const before = renderedRef.current;
+    previousChangeRef.current = changeRef.current;
+    changeRef.current = onChange;
+    let { outside } = before;
+    if (before.readOnly !== readOnly) {
+      liveMentionsRef.current = mentionsRef.current;
+      liveMarksRef.current = marksRef.current;
+    }
+    if (before.epoch !== epoch || before.readOnly !== readOnly) {
+      outside = true;
+    } else if (before.value !== value) {
+      outside = !guardRef.current.settle(value);
+    }
+    renderedRef.current = { value, epoch, readOnly, outside };
+    if (outside || !guardRef.current.pending) {
+      mentionsRef.current = mentions || [];
+      marksRef.current = marks || [];
+    }
+  });
   // Latest-value refs, read by the listeners and commands the editor view is created with
   // once. They are current before any layout effect of the same commit, so the parent's
-  // restore effects, which drive the view, already reach the new callbacks. Writable are only
-  // mentionsRef and marksRef: the update listener and applyMark move them ahead to what they
-  // hand to onChange, so a second change before the next commit builds on it.
-  const changeRef = useLatest(onChange);
+  // restore effects, which drive the view, already reach the new callbacks.
   const selectionRef = useLatest(onSelection);
   const viewSelectionRef = useLatest(onViewSelectionChange);
   const selectionMenuRef = useLatest(onSelectionMenu);
   const issueRef = useLatest(onIssue);
   const describeEntityRef = useLatest(describeEntity);
   const vocabularyRef = useLatest(vocabulary);
-  const mentionsRef = useLatest(mentions || []);
-  const marksRef = useLatest(marks || []);
   const issuesRef = useLatest(issues);
   const entitiesRef = useLatest(entities || []);
   const readOnlyRef = useLatest(readOnly);
@@ -274,6 +309,24 @@ export function ManuscriptEditor({
       instance.dispatch({ effects: setMarkDecorations.of(next) });
       changeRef.current(instance.state.doc.toString(), mentionsRef.current, next);
       return true;
+    };
+    // Once per pause: the owner may have missed a report, or the text went there and back.
+    // The second look only settles: a text reported twice can leave an entry open that the
+    // repeated report came back for.
+    const checkArrival = (current: EditorView, look: "first" | "second" | "last") => {
+      if (!guardRef.current.pending || readOnlyRef.current) return;
+      const text = current.state.doc.toString();
+      if (text === renderedRef.current.value) {
+        guardRef.current.clear();
+        return;
+      }
+      if (look === "second") return;
+      changeRef.current(text, mentionsRef.current, marksRef.current, true);
+      if (look === "first")
+        reportAgainTimer.current = setTimeout(
+          () => checkArrival(current, "second"),
+          REPORT_AGAIN_MS,
+        );
     };
     const clampPosition = (position: number) => Math.max(0, Math.min(position, value.length));
     const startSelection =
@@ -473,7 +526,14 @@ export function ManuscriptEditor({
                 }
                 mentionsRef.current = nextMentions;
                 marksRef.current = nextMarks;
-                changeRef.current(update.state.doc.toString(), nextMentions, nextMarks);
+                const text = update.state.doc.toString();
+                guardRef.current.report(text);
+                changeRef.current(text, nextMentions, nextMarks);
+                clearTimeout(reportAgainTimer.current);
+                reportAgainTimer.current = setTimeout(
+                  () => checkArrival(update.view, "first"),
+                  REPORT_AGAIN_MS,
+                );
               }
             } else if (update.selectionSet) {
               const range = update.state.selection.main;
@@ -619,6 +679,8 @@ export function ManuscriptEditor({
     };
     reportViewSelection(instance);
     return () => {
+      clearTimeout(reportAgainTimer.current);
+      checkArrival(instance, "last");
       selectionRef.current(null);
       editorRef.current = null;
       view.current = null;
@@ -630,6 +692,15 @@ export function ManuscriptEditor({
     const instance = view.current;
     if (!instance || wasReadOnly.current === readOnly) return;
     if (readOnly) {
+      // The document still holds the live text; from here on the owner takes no reports.
+      clearTimeout(reportAgainTimer.current);
+      if (guardRef.current.pending)
+        previousChangeRef.current(
+          instance.state.doc.toString(),
+          liveMentionsRef.current,
+          liveMarksRef.current,
+          true,
+        );
       savedLiveState.current = {
         anchor: instance.state.selection.main.anchor,
         head: instance.state.selection.main.head,
@@ -649,6 +720,7 @@ export function ManuscriptEditor({
     });
   }, [editableCompartment, placeholder, readOnly]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: epoch is a trigger: a text from outside may be the one rendered before
   useEffect(() => {
     const instance = view.current;
     if (!instance) return;
@@ -656,7 +728,12 @@ export function ManuscriptEditor({
     const clampPosition = (position: number) => Math.max(0, Math.min(position, value.length));
     const anchor = clampPosition(restored?.anchor ?? instance.state.selection.main.anchor);
     const head = clampPosition(restored?.head ?? instance.state.selection.main.head);
-    if (instance.state.doc.toString() !== value) {
+    const { outside } = renderedRef.current;
+    renderedRef.current.outside = false;
+    // While a report is on its way, `value` is an older text of the author's own: the document
+    // is ahead and stays. A value from outside replaces it, and what was typed since with it.
+    if (outside) guardRef.current.clear();
+    if (!guardRef.current.pending && instance.state.doc.toString() !== value) {
       instance.dispatch({
         changes: { from: 0, to: instance.state.doc.length, insert: value },
         selection: EditorSelection.single(anchor, head),
@@ -670,13 +747,15 @@ export function ManuscriptEditor({
       instance.scrollDOM.scrollLeft = restored.scrollLeft;
       savedLiveState.current = null;
     }
-  }, [readOnly, value]);
+  }, [epoch, readOnly, value]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: mentions are the trigger; the ref holds them for the document as it is
   useEffect(() => {
-    decorate(view.current, setMentionDecorations.of(mentions));
+    decorate(view.current, setMentionDecorations.of(mentionsRef.current));
   }, [mentions]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: marks are the trigger; the ref holds them for the document as it is
   useEffect(() => {
-    decorate(view.current, setMarkDecorations.of(marks));
+    decorate(view.current, setMarkDecorations.of(marksRef.current));
   }, [marks]);
   useEffect(() => {
     decorate(view.current, setIssueDecorations.of(issues));
