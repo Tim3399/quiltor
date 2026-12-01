@@ -519,12 +519,12 @@ def _advance_document_revisions(database: sqlite3.Connection) -> None:
 
 
 def _purge_migration_copies(world_id: str, *, paths: config.SQLitePaths) -> None:
-    # What `schema.initialize` leaves behind: the finished copy and its WAL/SHM, and the
-    # `.tmp` an interrupted migration was still writing (`schema.py`, `safety_temp`) with its
-    # journal. The id stays exact: another world's copy must never match.
+    # What `schema.initialize` leaves behind: the finished copy and the `.tmp` an interrupted
+    # migration was still writing (`schema.py`, `safety_temp`), each with its WAL, SHM and
+    # journal files. The id stays exact: another world's copy must never match.
     copy_name = re.compile(
         rf"{re.escape(world_id)}\.pre-migration-v[0-9]+-"
-        r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.(?:sqlite3(?:-(?:wal|shm|journal))?|tmp(?:-journal)?)"
+        r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.(?:sqlite3|tmp)(?:-(?:wal|shm|journal))?"
     )
     for candidate in paths.worlds.glob(f"{world_id}.pre-migration-v*"):
         if copy_name.fullmatch(candidate.name):

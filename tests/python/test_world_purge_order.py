@@ -9,15 +9,17 @@ stayed behind with the author's text.
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import os
+import sqlite3
 import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
-from quiltor.infrastructure.persistence.sqlite import config, world_catalog
+from quiltor.infrastructure.persistence.sqlite import config, schema, world_catalog
 
 _REAL_UNLINK = Path.unlink
 STAMP = "pre-migration-v14-20260101-120000-000001"
@@ -177,6 +179,46 @@ class WorldPurgeOrderTests(unittest.TestCase):
             path.write_bytes(b"x")
             stays.append(path)
         world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+        self.assertTrue(all(path.exists() for path in stays))
+
+    # ------------------------------------------------------------------ the names the migration gives
+    def _names_the_migration_really_gives(self, world_id: str) -> list[Path]:
+        """Let `schema.initialize` start a migration of this world and keep the names it picks.
+
+        It makes the temporary file and, once that is complete, renames it to the copy. The
+        migration is stopped right after it handed out the temporary name, so the names are
+        the real ones and nothing here repeats the format.
+        """
+        database = world_catalog.world_db_path(world_id, paths=self.paths)
+        with contextlib.closing(sqlite3.connect(database)) as connection:
+            connection.execute(
+                "UPDATE meta SET value=? WHERE key='schema_version'",
+                (str(schema.SCHEMA_VERSION - 1),),
+            )
+            connection.commit()
+        handed_out: list[Path] = []
+
+        def stop(source: Path, destination: Path) -> None:
+            handed_out.append(Path(destination))
+            raise RuntimeError("stopped after the names were chosen")
+
+        with patch.object(schema, "_backup_database", stop), self.assertRaises(RuntimeError):
+            schema.initialize(database)
+        (temporary,) = handed_out
+        return [temporary, temporary.with_suffix(".sqlite3")]
+
+    def test_the_pattern_matches_the_names_the_migration_really_gives(self) -> None:
+        world_id = self._trashed_world()
+        stays = self._copy_files(self._trashed_world("Anderes"))
+        files = []
+        for base in self._names_the_migration_really_gives(world_id):
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                path = base.with_name(base.name + suffix)
+                path.write_bytes(b"the old text of the world")
+                files.append(path)
+        self.assertEqual(len({path.name for path in files}), 8)
+        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+        self.assertEqual([path.name for path in files if path.exists()], [])
         self.assertTrue(all(path.exists() for path in stays))
 
     # ------------------------------------------------------------------ the same function elsewhere
