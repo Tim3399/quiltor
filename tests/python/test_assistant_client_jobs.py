@@ -240,6 +240,57 @@ class ClientJobRunnerTests(unittest.TestCase):
         finally:
             runner.close()
 
+    def test_close_waits_for_a_job_the_claiming_thread_starts_after_the_snapshot(self):
+        # The claiming thread is held inside its claim. close() reads the job threads, and
+        # only then is the claim let through, so the thread it starts was unknown to close.
+        class _Closable(_BlockingRuntime):
+            def close(self) -> None:
+                self.release.set()  # like the real client runtime: closing ends the wait
+
+        class _SnapshotLock:
+            """The runner's active-jobs lock; leaving it for the first time ends the snapshot."""
+
+            def __init__(self, inner: Any, taken: threading.Event) -> None:
+                self._inner, self._taken = inner, taken
+
+            def __enter__(self) -> Any:
+                return self._inner.__enter__()
+
+            def __exit__(self, *exc: Any) -> Any:
+                try:
+                    return self._inner.__exit__(*exc)
+                finally:
+                    self._taken.set()
+
+        runtime = _Closable()
+        runner = AssistantJobRunner(
+            self.server,
+            store_factory=lambda: AssistantJobStore(self.data / "assistant-jobs.sqlite3"),
+            interaction_logger=FakeInteractionLogger(),
+            world_access=FakeWorldAccess(self.data),
+            structured_logger=SilentLogger(),
+            metrics=TestMetrics(),
+            client_runtime_factory=lambda job, request: runtime,
+        )
+        self.runners.append(runner)
+        entered, snapshot_taken = threading.Event(), threading.Event()
+        runner._active_lock = _SnapshotLock(runner._active_lock, snapshot_taken)
+        claim = runner.store.claim_next_client
+
+        def held_claim() -> Any:
+            entered.set()
+            snapshot_taken.wait(timeout=5)
+            return claim()
+
+        runner.store.claim_next_client = held_claim  # type: ignore[method-assign]
+        _submit(runner, "alice", "held")
+        self.assertTrue(entered.wait(timeout=5), "the claiming thread never reached its claim")
+        runner.close(timeout=5.0)
+        started = [
+            t.name for t in threading.enumerate() if t.name.startswith("quiltor-assistant-client-job")
+        ]
+        self.assertEqual(started, [], "close() returned while a job it did not know was running")
+
     def test_a_client_job_does_not_hold_up_a_server_job(self):
         runner = self._runner()
         try:
