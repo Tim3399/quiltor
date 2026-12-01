@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
 import uuid
 from datetime import UTC, datetime
@@ -24,6 +23,7 @@ from quiltor.application.manuscript_import import (
     ParsedUnitManuscript,
 )
 from quiltor.application.worlds import WorldSummary
+from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.domain.manuscript.tree import flatten_tree, validate_tree
 from quiltor.infrastructure.importing.docx import parse_docx, parse_docx_units
 from quiltor.infrastructure.importing.text_formats import parse_markdown_units, parse_text_units
@@ -36,6 +36,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
 
 class SQLiteManuscriptImportRepository:
@@ -47,6 +48,19 @@ class SQLiteManuscriptImportRepository:
         parsed = parse_docx(file_name, content)
         chosen_title, chosen = _selection(parsed, selection)
         return _public_preview(file_name, digest, parsed, chosen_title, chosen)
+
+    def exists(self, request_id: str, owner_sub: str) -> bool:
+        """Whether the world of this request id is already there, for this account.
+
+        Only a yes or no: `publish` decides what to do with it, with the data in hand. A
+        request id that is no UUID has no world; `publish` refuses it.
+        """
+        try:
+            normalized = str(uuid.UUID(request_id))
+        except (AttributeError, TypeError, ValueError):
+            return False
+        world_id = hashlib.sha256(f"{owner_sub}\0{normalized}".encode()).hexdigest()[:32]
+        return world_catalog.world_db_path(world_id, paths=self.paths).exists()
 
     def preview_v2(self, file_name: str, content: bytes, selection: Any = None) -> dict:
         digest = hashlib.sha256(content).hexdigest()
@@ -264,11 +278,20 @@ class SQLiteManuscriptImportRepository:
                 or (protocol_version == 2 and loaded.get("structure") != state.get("structure"))
             ):
                 raise RuntimeError("Staged manuscript did not round trip.")
+            # A hard link where there is one; where there is none a rename or an exclusive
+            # claim (`world_request`). Never a write onto a world that exists.
             try:
-                os.link(staged, final)
-            except FileExistsError:
+                published = publish_exclusively(staged, final)
+            except WorldRequestClaimed:
+                # Without hard links another publisher holds the claim; it may have finished
+                # meanwhile, so look for its world before giving up.
+                if not final.exists():
+                    raise
+                published = False
+            if not published:
                 return self._existing(final, owner_sub, normalized_request_id, fingerprint).public()
         except (
+            WorldRequestClaimed,
             ConflictingManuscriptRequest,
             InvalidManuscriptSelection,
             ManuscriptPreviewMismatch,
@@ -293,7 +316,8 @@ class SQLiteManuscriptImportRepository:
                     database.execute(
                         "SELECT key,value FROM meta WHERE key IN ("
                         "'world_title','owner_sub','manuscript_import_request_id',"
-                        "'manuscript_import_fingerprint','manuscript_import_created_at')"
+                        "'manuscript_import_fingerprint','manuscript_import_created_at',"
+                        "'deleted_at')"
                     ).fetchall()
                 )
         except sqlite3.Error as error:
@@ -308,6 +332,10 @@ class SQLiteManuscriptImportRepository:
             raise ConflictingManuscriptRequest(
                 "This request id was already used for different import data."
             )
+        if values.get("deleted_at"):
+            # The author has put the world in the trash since: answering with it would hand
+            # back a world that cannot be opened. The client takes a new request id (T-431).
+            raise WorldRequestClaimed("The world of this request is in the trash.")
         updated = (
             values.get("manuscript_import_created_at")
             or datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()

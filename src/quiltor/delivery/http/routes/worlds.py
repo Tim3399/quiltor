@@ -9,6 +9,7 @@ below are the same lines either way (trivially satisfied when there is one user)
 from __future__ import annotations
 
 from quiltor.application.worlds.example import ExampleWorldFailed
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_over_quota
 
@@ -128,13 +129,18 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
         owner = request.session.sub
         with app.lock:
             if creating:
+                title = str(payload.get("title", ""))
+                backup_url = str(payload.get("backupUrl", ""))
+                request_key = parse_request_key(payload.get("requestKey"))
+                # A repeat of a request whose answer was lost finds its world before the
+                # quota is asked: the world is there already, it is not a new one (T-431).
+                if request_key is not None:
+                    earlier = app.worlds.find_requested(title, backup_url, owner, request_key)
+                    if earlier is not None:
+                        return handler.send_json({"ok": True, "world": earlier})
                 if refuse_over_quota(handler, app, owner):
                     return
-                world = app.worlds.create(
-                    str(payload.get("title", "")),
-                    str(payload.get("backupUrl", "")),
-                    owner,
-                )
+                world = app.worlds.create(title, backup_url, owner, request_key)
             else:
                 world_id = str(payload.get("id", ""))
                 try:

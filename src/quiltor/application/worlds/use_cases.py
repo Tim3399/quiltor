@@ -35,9 +35,19 @@ class WorldUseCases:
     def list_trash(self, owner_sub: str) -> list[PublicWorld]:
         return [world.public() for world in self._worlds.list_trash(owner_sub)]
 
-    def create(self, title: str, backup_url: str, owner_sub: str) -> PublicWorld:
+    def create(
+        self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
+    ) -> PublicWorld:
         with self._observer.observe("persistence", "create_world"):
-            return self._worlds.create(title, backup_url, owner_sub).public()
+            return self._worlds.create(title, backup_url, owner_sub, request_key).public()
+
+    def find_requested(
+        self, title: str, backup_url: str, owner_sub: str, request_key: str
+    ) -> PublicWorld | None:
+        """The world an earlier call with this key made, or None (T-431)."""
+        with self._observer.observe("persistence", "find_requested_world"):
+            found = self._worlds.find_requested(title, backup_url, owner_sub, request_key)
+            return found.public() if found else None
 
     def create_preview(self, title: str, owner_sub: str) -> WorldSummary:
         """A world marked as a preview of the example world, hidden from the list."""

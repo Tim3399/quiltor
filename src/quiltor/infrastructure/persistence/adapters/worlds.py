@@ -8,7 +8,7 @@ from pathlib import Path
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
-from quiltor.infrastructure.persistence import mirror
+from quiltor.infrastructure.persistence import mirror, world_request
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     revisions,
@@ -96,10 +96,30 @@ class SQLiteWorldRepository:
             )
         ]
 
-    def create(self, title: str, backup_url: str, owner_sub: str) -> WorldSummary:
+    def create(
+        self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
+    ) -> WorldSummary:
+        if request_key is not None:
+            return _summary(
+                world_request.create_requested_world(
+                    self.paths, title, backup_url, owner_sub, request_key
+                )
+            )
         return _summary(
             world_catalog.create_world(title, backup_url, owner_sub=owner_sub, paths=self.paths)
         )
+
+    def find_requested(
+        self, title: str, backup_url: str, owner_sub: str, request_key: str
+    ) -> WorldSummary | None:
+        found = world_request.find_requested_world(
+            self.paths,
+            owner_sub,
+            world_request.SCOPE_CREATE,
+            request_key,
+            world_request.create_fingerprint(title, backup_url),
+        )
+        return _summary(found) if found else None
 
     def create_preview(self, title: str, owner_sub: str) -> WorldSummary:
         return _summary(

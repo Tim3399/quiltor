@@ -5,6 +5,7 @@ from quiltor.application.project_transfer import (
     InvalidProjectArchive,
     ProjectArchiveLimitExceeded,
 )
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_over_quota
 
@@ -36,10 +37,18 @@ def preview_project(handler, request: Request, app) -> None:
 @save("/api/project-transfer/import")
 def import_project(handler, request: Request, app) -> None:
     archive = _read_archive(handler)
+    owner = request.session.sub
+    request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
     with app.lock:
-        if refuse_over_quota(handler, app, request.session.sub):
+        # A repeat of an import whose answer was lost finds its world before the quota is
+        # asked: the world is there already, it is not a new one (T-431).
+        if request_key is not None:
+            earlier = app.project_transfer.find_requested(owner, archive, request_key)
+            if earlier is not None:
+                return handler.send_json({"ok": True, "world": earlier}, 201)
+        if refuse_over_quota(handler, app, owner):
             return
-        world = app.project_transfer.import_archive(archive, request.session.sub)
+        world = app.project_transfer.import_archive(archive, owner, request_key)
     handler.send_json({"ok": True, "world": world}, 201)
 
 
