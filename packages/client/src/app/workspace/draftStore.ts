@@ -81,7 +81,10 @@ export function writeDraft<T>(
   const key = draftKey(owner, family);
   const draft: StoredDraft<T> = { family, savedAt: Date.now(), baseRevision, value };
   try {
-    storage().set(key, JSON.stringify(draft));
+    const raw = JSON.stringify(draft);
+    storage().set(key, raw);
+    // The browser's store swallows a refused write; only what reads back is kept.
+    if (storage().get(key) !== raw) return false;
   } catch {
     return false;
   }
@@ -130,13 +133,12 @@ export function removeDraft(owner: DraftOwner | null, family: DocumentFamily): v
 /** Signing out forgets every draft of this user on this device, in every world. */
 export function removeAllDrafts(sub: string | undefined): void {
   if (!sub) return;
-  for (const key of readIndex(sub)) {
-    try {
-      storage().remove(key);
-    } catch {
-      // See removeDraft.
-    }
-  }
+  // By key as well as by index: a draft must go even when the index was lost.
+  const own = storedKeys().filter((key) => {
+    const slot = parseKey(key);
+    return slot?.holder.kind === "user" && slot.holder.sub === sub;
+  });
+  for (const key of new Set([...readIndex(sub), ...own])) removeKey(key);
   writeIndex(sub, []);
 }
 
@@ -147,6 +149,219 @@ export function removeAllDrafts(sub: string | undefined): void {
 export function forgetAccountOnDevice(sub: string | undefined): void {
   removeAllDrafts(sub);
   removeAllAssistantHistory(sub);
+}
+
+// -- v2 (T-427): one draft per page, so that tabs do not overwrite each other --------------------
+
+const PREFIX_V2 = "quiltor.draft.v2";
+const FAMILIES: readonly DocumentFamily[] = ["manuscript", "figures", "storyboards"];
+
+/** How long an undecided draft stays (D-312; the one place that says so). */
+export const DRAFT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
+/** How many sent saves a draft names; T-428 fills them. */
+const MAX_SAVES = 4;
+
+/** Whose drafts: a signed-in user's, or the one person of a local server. */
+export type DraftHolder = { kind: "user"; sub: string } | { kind: "local" };
+
+export interface DraftSlot {
+  holder: DraftHolder;
+  worldId: string;
+  family: DocumentFamily;
+  /** The page that wrote it; empty for a v1 draft. */
+  page: string;
+}
+
+/** A save already sent when the draft was kept, named as the server knows it (T-428). */
+export type SaveMark = { writer: string; seq: number };
+
+export interface PageDraft<T = unknown> extends StoredDraft<T> {
+  saves?: SaveMark[];
+  /** The app that wrote it; another one may hold documents in another shape. */
+  appVersion?: string;
+}
+
+export interface FoundDraft extends DraftSlot {
+  key: string;
+  draft: PageDraft;
+}
+
+/** Every part is encoded: a colon in an account's subject must not reach another account. */
+export function pageDraftKey({ holder, worldId, family, page }: DraftSlot): string {
+  const whose = holder.kind === "local" ? "local" : `user:${part(holder.sub)}`;
+  return `${PREFIX_V2}:${whose}:${part(worldId)}:${family}:${part(page)}`;
+}
+
+function parseKey(key: string): DraftSlot | null {
+  const [prefix, ...rest] = key.split(":");
+  try {
+    if (prefix === PREFIX && rest.length === 3) {
+      const [sub, worldId, family] = rest;
+      return slotOf({ kind: "user", sub: decodeURIComponent(sub) }, worldId, family, "");
+    }
+    if (prefix !== PREFIX_V2) return null;
+    if (rest[0] === "local" && rest.length === 4)
+      return slotOf({ kind: "local" }, rest[1], rest[2], rest[3]);
+    if (rest[0] === "user" && rest.length === 5)
+      return slotOf({ kind: "user", sub: decodeURIComponent(rest[1]) }, rest[2], rest[3], rest[4]);
+  } catch {
+    // A key nobody here wrote.
+  }
+  return null;
+}
+
+function slotOf(
+  holder: DraftHolder,
+  worldId: string,
+  family: string,
+  page: string,
+): DraftSlot | null {
+  if (!FAMILIES.includes(family as DocumentFamily)) return null;
+  return {
+    holder,
+    worldId: decodeURIComponent(worldId),
+    family: family as DocumentFamily,
+    page: decodeURIComponent(page),
+  };
+}
+
+function storedKeys(): string[] {
+  try {
+    return storage().keys();
+  } catch {
+    return [];
+  }
+}
+
+function removeKey(key: string): void {
+  try {
+    storage().remove(key);
+  } catch {
+    // See removeDraft.
+  }
+}
+
+function sameHolder(a: DraftHolder, b: DraftHolder): boolean {
+  if (a.kind === "user" && b.kind === "user") return a.sub === b.sub;
+  return a.kind === b.kind;
+}
+
+function isSaveMark(value: unknown): value is SaveMark {
+  const mark = value as Partial<SaveMark> | null;
+  return typeof mark?.writer === "string" && Number.isSafeInteger(mark.seq);
+}
+
+/** The newest marks a draft may carry; the oldest goes first. */
+export function withSaveMark(saves: readonly SaveMark[] | undefined, mark: SaveMark): SaveMark[] {
+  return [...(saves ?? []), mark].slice(-MAX_SAVES);
+}
+
+function readKey(key: string, family: DocumentFamily): PageDraft | null {
+  try {
+    const raw = storage().get(key);
+    const parsed = raw ? (JSON.parse(raw) as Partial<PageDraft> | null) : null;
+    if (
+      !parsed ||
+      parsed.family !== family ||
+      typeof parsed.savedAt !== "number" ||
+      parsed.value === undefined ||
+      (parsed.baseRevision !== undefined && !Number.isSafeInteger(parsed.baseRevision))
+    ) {
+      return null;
+    }
+    const { saves, ...draft } = parsed as PageDraft;
+    const marks = Array.isArray(saves) ? saves.filter(isSaveMark).slice(-MAX_SAVES) : [];
+    return marks.length > 0 ? { ...draft, saves: marks } : draft;
+  } catch {
+    return null;
+  }
+}
+
+/** Every readable draft of this holder, v1 ones included, the newest first. */
+export function listDrafts(holder: DraftHolder): FoundDraft[] {
+  const found: FoundDraft[] = [];
+  for (const key of storedKeys()) {
+    const slot = parseKey(key);
+    if (!slot || !sameHolder(slot.holder, holder)) continue;
+    const draft = readKey(key, slot.family);
+    if (draft) found.push({ ...slot, key, draft });
+  }
+  return found.sort((a, b) => b.draft.savedAt - a.draft.savedAt);
+}
+
+/** Removes exactly one draft, as `listDrafts` found it. */
+export function removeFoundDraft({ holder, worldId, family, page, key }: FoundDraft): void {
+  if (page === "" && holder.kind === "user") removeDraft({ sub: holder.sub, worldId }, family);
+  else removeKey(key);
+}
+
+/** Removes this holder's drafts past their lifetime, never one of a page that is still open. */
+export function removeExpiredDrafts(
+  holder: DraftHolder,
+  isAlive: (page: string) => boolean,
+  now = Date.now(),
+): void {
+  for (const found of listDrafts(holder)) {
+    if (found.draft.savedAt < now - DRAFT_LIFETIME_MS && !isAlive(found.page))
+      removeFoundDraft(found);
+  }
+}
+
+/** Removes this holder's drafts of a world that is gone for good. */
+export function removeWorldDrafts(holder: DraftHolder, worldId: string): void {
+  for (const key of storedKeys()) {
+    const slot = parseKey(key);
+    if (slot && slot.worldId === worldId && sameHolder(slot.holder, holder)) removeKey(key);
+  }
+}
+
+/**
+ * Keeps this page's draft. True only when the newest value is really there.
+ *
+ * When it does not fit, room is made in this order and no other: this holder's expired drafts,
+ * then drafts of the same world and family that hold nothing else than the new value or the
+ * server's version. Anything undecided stays, as does every draft of a page still open: it is
+ * as unsaved as this one. A refused write leaves this page's earlier draft in place.
+ */
+export function keepPageDraft(
+  slot: DraftSlot,
+  draft: Omit<PageDraft, "family" | "savedAt"> & { savedAt?: number },
+  {
+    isAlive,
+    loaded,
+    now = Date.now(),
+  }: { isAlive: (page: string) => boolean; loaded?: unknown; now?: number },
+): boolean {
+  const key = pageDraftKey(slot);
+  const content: PageDraft = { ...draft, family: slot.family, savedAt: draft.savedAt ?? now };
+  let raw: string;
+  try {
+    raw = JSON.stringify(content);
+  } catch {
+    return false;
+  }
+  const write = () => {
+    try {
+      return storage().setDurable(key, raw);
+    } catch {
+      return false;
+    }
+  };
+  if (write()) return true;
+  removeExpiredDrafts(slot.holder, (page) => page === slot.page || isAlive(page), now);
+  if (write()) return true;
+  const redundant = new Set([JSON.stringify(draft.value), JSON.stringify(loaded)]);
+  for (const found of listDrafts(slot.holder)) {
+    if (
+      found.worldId === slot.worldId &&
+      found.family === slot.family &&
+      found.page !== slot.page &&
+      !isAlive(found.page) &&
+      redundant.has(JSON.stringify(found.draft.value))
+    )
+      removeFoundDraft(found);
+  }
+  return write();
 }
 
 type Named = { id?: unknown; [key: string]: unknown };
