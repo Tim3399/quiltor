@@ -1643,9 +1643,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
 
         mutations = (
             (
-                "final Windows slot repeats the tenth",
-                "slot: 11\n            slots: 11",
-                "slot: 10\n            slots: 11",
+                "final Windows slot repeats the eleventh",
+                "slot: 12\n            slots: 12",
+                "slot: 11\n            slots: 12",
                 "one entry per slot",
             ),
             (
@@ -1656,8 +1656,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "reused diagnostics name",
-                "diagnostics: windows-2025-11-of-11",
-                "diagnostics: windows-2025-10-of-11",
+                "diagnostics: windows-2025-12-of-12",
+                "diagnostics: windows-2025-11-of-12",
                 "one entry per slot",
             ),
             (
@@ -3489,7 +3489,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 15},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 16},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
@@ -3528,7 +3528,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 14 jobs",
+                "cross-platform-browser expands to 15 jobs",
             ),
             (
                 "a matrix the contract cannot count",
