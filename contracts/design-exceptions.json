@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "baseline": {
+    "role": 2,
+    "anchor-button": 0,
+    "inline-style": 1,
+    "portal": 7,
+    "fixed-overlay": 11
+  },
+  "entries": [
+    {
+      "file": "packages/client/src/modules/assistant/AssistantDrawer.css",
+      "symbol": ".assistant-drawer",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Own drawer overlay at the window edge; the design system has no Drawer yet.",
+      "decision": "new-shared-component",
+      "task": "future: shared Drawer in design/ (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/assistant/AssistantProposalEditor.tsx",
+      "symbol": "AssistantProposalEditor",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "Inside a sheet the editor must leave the sheet's stacking context, so it portals to the body.",
+      "decision": "use-existing-later",
+      "task": "future: library Dialog portals itself out of a sheet (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/backup/BackupDialog.tsx",
+      "symbol": "BackupDialog",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "The embedded confirm dialog would sit inside the sheet; portalled to the body until Dialog does it.",
+      "decision": "use-existing-later",
+      "task": "future: library Dialog portals itself out of a sheet (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/cloud/CloudDialog.tsx",
+      "symbol": "CloudDialog",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "The embedded confirm dialog would sit inside the sheet; portalled to the body until Dialog does it.",
+      "decision": "use-existing-later",
+      "task": "future: library Dialog portals itself out of a sheet (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/history/VersionsPanel.tsx",
+      "symbol": "VersionsPanel",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "The restore confirmation must escape the panel; portalled to the body until Dialog does it.",
+      "decision": "use-existing-later",
+      "task": "future: library Dialog portals itself out of a sheet (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/EditorSurface.css",
+      "symbol": ".word-completion",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Completion list follows the caret in viewport coordinates, outside the scrolling editor.",
+      "decision": "use-existing-later",
+      "task": "future: Popover anchored to a caret rect (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/FocusPanels.css",
+      "symbol": ".exit-focus",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Focus mode hides the shell; its controls float over the writing surface.",
+      "decision": "new-shared-component",
+      "task": "future: focus-mode panels as one shared overlay (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/FocusPanels.css",
+      "symbol": ".focus-chapters",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Focus mode hides the shell; the chapter list floats over the writing surface.",
+      "decision": "new-shared-component",
+      "task": "future: focus-mode panels as one shared overlay (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/FocusPanels.css",
+      "symbol": ".focus-helper",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Focus mode hides the shell; the helper floats over the writing surface.",
+      "decision": "new-shared-component",
+      "task": "future: focus-mode panels as one shared overlay (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/ManuscriptEditor.tsx",
+      "symbol": "ManuscriptEditor",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "Renders React content into a CodeMirror widget host; not an overlay at all.",
+      "decision": "custom-by-design"
+    },
+    {
+      "file": "packages/client/src/modules/manuscript/SelectionActions.css",
+      "symbol": ".selection-anchor",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Anchor for the selection toolbar at the text selection's viewport rect.",
+      "decision": "use-existing-later",
+      "task": "future: Popover anchored to a selection rect (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/notes/NoteFocusMode.tsx",
+      "symbol": "NoteFocusMode",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "Note focus mode covers the whole window, above every panel.",
+      "decision": "new-shared-component",
+      "task": "future: focus-mode panels as one shared overlay (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/notes/ReferenceTextEditor.tsx",
+      "symbol": "ReferenceTextEditor",
+      "kind": "role",
+      "pattern": "role=\"listbox\"",
+      "count": 1,
+      "reason": "Reference completion builds its own listbox; the design system has no Combobox yet.",
+      "decision": "new-shared-component",
+      "task": "future: shared Combobox/Listbox in design/ (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/notes/ReferenceTextEditor.tsx",
+      "symbol": "ReferenceTextEditor",
+      "kind": "role",
+      "pattern": "role=\"option\"",
+      "count": 1,
+      "reason": "Reference completion builds its own listbox; the design system has no Combobox yet.",
+      "decision": "new-shared-component",
+      "task": "future: shared Combobox/Listbox in design/ (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/figures/FigureNode.tsx",
+      "symbol": "FigureMiniMapNode",
+      "kind": "inline-style",
+      "pattern": "style:fill,stroke",
+      "count": 1,
+      "reason": "Minimap fill and stroke come from the figure's kind colour, which React Flow takes as a style.",
+      "decision": "custom-by-design"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/figures/FigureNodeContextMenu.css",
+      "symbol": ".node-context-menu",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Own context menu at the pointer position; same deviation as its portal.",
+      "decision": "new-shared-component",
+      "task": "future: shared ContextMenu in design/ (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/figures/FigureNodeContextMenu.tsx",
+      "symbol": "FigureNodeContextMenu",
+      "kind": "portal",
+      "pattern": "createPortal",
+      "count": 1,
+      "reason": "Own context menu at the pointer position, portalled out of the canvas.",
+      "decision": "new-shared-component",
+      "task": "future: shared ContextMenu in design/ (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/figures/FigureToolbar.css",
+      "symbol": ".story-world-toast",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Own toast for canvas actions instead of the shared one.",
+      "decision": "use-existing-later",
+      "task": "future: use the design-system Toast (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/places/PlaceCanvas.css",
+      "symbol": ".place-drag-preview",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "Drag preview follows the pointer across panels; not an overlay a user interacts with.",
+      "decision": "custom-by-design"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/places/PlacesWorkspace.css",
+      "symbol": ".places-workspace .story-world-toast",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "The places workspace repositions the own canvas toast.",
+      "decision": "use-existing-later",
+      "task": "future: use the design-system Toast (T-282)"
+    },
+    {
+      "file": "packages/client/src/modules/story-world/timeline/StateChangePanels.css",
+      "symbol": ".state-change-inspector",
+      "kind": "fixed-overlay",
+      "pattern": "position: fixed",
+      "count": 1,
+      "reason": "On narrow windows the inspector becomes a fixed sheet; the design system has no responsive Sheet.",
+      "decision": "use-existing-later",
+      "task": "future: responsive Sheet in design/ (T-282)"
+    }
+  ]
+}

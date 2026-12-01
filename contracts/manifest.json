@@ -544,6 +544,40 @@
           "role": "golden"
         }
       ]
+    },
+    {
+      "name": "quality.design-exceptions",
+      "version": 1,
+      "owner": "quiltor/quality",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "Kinds and decisions may be added; renaming or removing one needs a new version."
+      },
+      "schema": "quality/design-exceptions/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "design-exceptions.json",
+          "mediaType": "application/json",
+          "role": "catalog"
+        }
+      ]
+    },
+    {
+      "name": "quality.platform-branches",
+      "version": 1,
+      "owner": "quiltor/quality",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "Kinds may be added; renaming or removing a kind or a key field needs a new version."
+      },
+      "schema": "quality/platform-branches/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "platform-branches.json",
+          "mediaType": "application/json",
+          "role": "catalog"
+        }
+      ]
     }
   ]
 }

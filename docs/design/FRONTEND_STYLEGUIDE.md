@@ -331,6 +331,8 @@ Die Produktstimme bleibt in Fehlern, Dialogen und Einstellungen erkennbar, verli
 
 Die folgenden Regeln sind eine Entscheidungshilfe, kein Auftrag, alle Komponenten in jedem Projekt zu bauen. Vorhandene zugängliche Komponenten werden zuerst geprüft.
 
+Baut Produktcode trotzdem ein eigenes Overlay, einen eigenen Dialog, ein Menü oder eine Listbox, steht die Stelle mit Grund und Entscheidung in `contracts/design-exceptions.json`; `npm run check:design-system` erzwingt das.
+
 | Muster                          | SOLL leisten                                                                                 | Vermeiden                                                                                                    |
 | ------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Tabs                            | Gleichrangige Ansichten wechseln; Auswahl und Tastaturfokus unterscheiden; Überlauf planen.  | Tabs für lineare Pflichtschritte oder unklare Mischung aus Navigation und Formularfortschritt.[^D39]         |
