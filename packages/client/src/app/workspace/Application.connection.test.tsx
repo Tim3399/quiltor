@@ -98,6 +98,8 @@ const LOGOUT_SAVE_FAILED =
 
 const LOGOUT_FAILED =
   "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.";
+const LOGGED_OUT_UNSAVED =
+  "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.";
 const OTHER_WORLD = { sub: "ada", worldId: "world-b" };
 
 const writeHistory = () => writeAssistantHistory("ada", "world-b", []);
@@ -301,7 +303,7 @@ describe("signing out when the request fails", () => {
     expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
   });
 
-  it("keeps text typed while the session was ending, and offers to sign in again", async () => {
+  async function typeWhileSigningOut() {
     let end: (result: { logoutUrl?: string }) => void = () => undefined;
     shell.logout.mockReturnValue(
       new Promise((resolve) => {
@@ -318,11 +320,60 @@ describe("signing out when the request fails", () => {
       }),
     );
     type("Anfang");
-    await act(async () => end({}));
+    await act(async () => end({ logoutUrl: "https://id.test/first" }));
 
     expect(await screen.findByRole("button", { name: "In neuem Tab anmelden" })).toBeVisible();
-    expect(screen.getByText(LOGOUT_SAVE_FAILED)).toBeVisible();
+  }
+
+  it("keeps text typed while the session was ending, and offers to sign in again", async () => {
+    await typeWhileSigningOut();
+    expect(screen.getByText(LOGGED_OUT_UNSAVED)).toBeVisible();
+    expect(screen.queryByText(LOGOUT_SAVE_FAILED)).toBeNull();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
     expect(shell.leave).not.toHaveBeenCalled();
+
+    // Signed in again in another tab and saved: the author is not logged out any more, and
+    // signing out is a whole sign-out again.
+    save.mockResolvedValue(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(notice()).toBeNull());
+    shell.logout.mockReset().mockResolvedValue({ logoutUrl: "https://id.test/second" });
+    await choose("Abmelden");
+    await waitFor(() =>
+      expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/second" }),
+    );
+    expect(shell.logout).toHaveBeenCalledOnce();
+  });
+
+  it("goes on to the provider on the second click and keeps only the unsaved draft", async () => {
+    writeDraft(OTHER_WORLD, "figures", { nodes: [], edges: [] }, 2);
+    writeHistory();
+    await typeWhileSigningOut();
+    await choose("Abmelden");
+
+    await waitFor(() =>
+      expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/first" }),
+    );
+    expect(shell.logout).toHaveBeenCalledOnce();
+    expect(readDraft(OTHER_WORLD, "figures")).toBeNull();
+    expect(historyKept()).toBe(false);
+    expect(readDraft({ sub: "ada", worldId: "world-a" }, "manuscript")).toMatchObject({
+      value: { chapters: [{ body: "Anfang+" }] },
+    });
+
+    // Nothing more goes out on the ended session, even if the page stays open.
+    const sent = save.mock.calls.length;
+    type("Anfang+");
+    await act(() => new Promise<void>((done) => setTimeout(done, 1100)));
+    expect(save).toHaveBeenCalledTimes(sent);
+  });
+
+  it("stays on the second click while the connection is gone", async () => {
+    await typeWhileSigningOut();
+    save.mockRejectedValue(lost());
+    await choose("Abmelden");
+    expect(await screen.findByText(LOGGED_OUT_UNSAVED)).toBeVisible();
+    expect(shell.leave).not.toHaveBeenCalled();
+    expect(shell.logout).toHaveBeenCalledOnce();
   });
 });

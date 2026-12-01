@@ -6,7 +6,7 @@ export type BlockedAction =
   | "exitWorldSaveFailed"
   | "exitWorldUnsaved"
   | "logoutSaveFailed"
-  | "logoutUnsaved"
+  | "loggedOutUnsaved"
   | "logoutFailed";
 
 /**
