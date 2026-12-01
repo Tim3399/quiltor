@@ -18,10 +18,13 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog, world_purge
 from tests.python.purge_stop_child import STOPS
 from tests.python.test_example_world_preview import _Server
@@ -368,6 +371,74 @@ class NotFinishedTests(WorldCase):
         listed = {w["id"]: w for w in self.trash()}
         self.assertTrue(listed[world_id].get("purgeStarted"))
         self.assertTrue(listed[other].get("purgeStarted"))
+
+    def test_a_restore_that_waits_for_a_writer_is_told_what_the_writer_did(self) -> None:
+        # Another process holds the writer's lock and takes the removal back itself, then
+        # lets go. The waiting restore must read the world after that, find nothing to do and
+        # say so; it must not have read the mark before and fail on the stale snapshot.
+        world_id = self.trashed_world()
+        self.stop_after(world_id, "folders")
+        holder = sqlite3.connect(self.database(world_id), isolation_level=None)
+        holder.execute("BEGIN IMMEDIATE")
+        entered = threading.Event()
+        outcome: list[object] = []
+        real = world_catalog.connection
+
+        @contextlib.contextmanager
+        def connection(*args, **kwargs):
+            with real(*args, **kwargs) as database:
+                entered.set()
+                yield database
+
+        def restore() -> None:
+            try:
+                outcome.append(world_catalog.restore_world(world_id, self.owner, paths=self.paths))
+            except Exception as error:  # the old behaviour: a stale snapshot, "database is locked"
+                outcome.append(error)
+
+        with patch.object(world_catalog, "connection", connection):
+            waiting = threading.Thread(target=restore)
+            waiting.start()
+            self.assertTrue(entered.wait(10))
+            time.sleep(0.2)  # let it reach its first statement; nothing is asserted about the time
+            holder.execute("DELETE FROM meta WHERE key IN ('deleted_at', 'purge_started')")
+            holder.execute("COMMIT")
+            waiting.join(30)
+        holder.close()
+        (answer,) = outcome
+        self.assertIsInstance(answer, WorldRestore)
+        self.assertEqual((bool(answer), answer.purge_interrupted), (False, False))
+
+    def test_the_waits_of_a_removal_are_the_short_ones(self) -> None:
+        # F-435-4: a lock someone else holds is waited for at most 2 s while the application
+        # lock is held. Recorded, not waited for: nothing here is slow.
+        world_id = self.trashed_world()
+        waits: list[float] = []
+        real = world_purge.connect
+
+        def spy(path=None, **kwargs):
+            waits.append(kwargs["timeout"])
+            return real(path, **kwargs)
+
+        with patch.object(world_purge, "connect", spy):
+            self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+        self.assertEqual(waits, [world_purge._PURGE_WAIT_SECONDS] * 2)
+        self.assertLessEqual(world_purge._PURGE_WAIT_SECONDS, 2.0)
+
+    def test_a_mark_that_is_no_mark_counts_for_nothing_and_breaks_nothing(self) -> None:
+        for garbage in ("not json", "[1, 2]", "null", "7", '"text"', "{}", '{"id": 5}'):
+            with self.subTest(garbage=garbage):
+                world_id = self.trashed_world()
+                with contextlib.closing(sqlite3.connect(self.database(world_id))) as connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO meta(key,value) VALUES('purge_started',?)",
+                        (garbage,),
+                    )
+                    connection.commit()
+                listed = [w for w in self.trash() if w["id"] == world_id]
+                self.assertNotIn("purgeStarted", listed[0])
+                self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+                self.assertEqual(self.left(world_id), [])
 
     def test_a_preview_is_removed_as_before_and_never_marked(self) -> None:
         world = world_catalog.create_world(
