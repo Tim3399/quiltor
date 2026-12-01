@@ -615,3 +615,32 @@ test.describe("Turning a phone after the focus has left the new-moment field", (
     expect(active, "the focus stays on the page").toBe("BODY");
   });
 });
+
+/**
+ * The other side of the guard "only at a turn" (critic note 2 of round 3): a window that changes
+ * its size without changing its orientation -- the on-screen keyboard coming up -- must not have
+ * the strip settled again, or it would fight the browser's own scrolling to the focused field.
+ */
+test.describe("Resizing a phone without turning it, with a moment chosen", () => {
+  test.use({ viewport: { width: 360, height: 600 }, hasTouch: true, isMobile: false });
+
+  test("leaves the strip's scroll position alone", async ({ page }) => {
+    const world = await seedExampleWorld(page, { open: false });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
+    await expect(strip).toHaveClass(/has-moment/);
+    await page.waitForTimeout(500);
+    // At this height the details do not fit, so the choice scrolled the strip to them.
+    const settled = await strip.evaluate((s) => s.scrollTop);
+    expect(settled, "the choice scrolled the strip to the details").toBeGreaterThan(5);
+    // The author scrolls back by hand, then the window shrinks: portrait stays portrait.
+    await strip.evaluate((s) => {
+      s.scrollTop = 0;
+    });
+    await page.setViewportSize({ width: 360, height: 560 });
+    await page.waitForTimeout(700);
+    expect(await strip.evaluate((s) => s.scrollTop), "not settled again").toBe(0);
+  });
+});
