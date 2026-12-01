@@ -131,23 +131,13 @@ export function useDrafts({
   const [states, setStates] = useState<Partial<Record<DocumentFamily, DraftState>>>({});
   // Only while this page has unsaved work put down: a held lock keeps a page out of the
   // back/forward cache in Firefox, and an example preview would be discarded on leaving (T-430).
-  const holding = Object.values(states).some((state) => state !== undefined);
+  const [putDown] = useState(() => new Set<DocumentFamily>());
   const holdRef = useRef<(() => void) | undefined>(undefined);
-  useEffect(() => {
-    if (holding) {
-      holdRef.current ??= holdPage(page);
-      return;
-    }
+  const letGo = useCallback(() => {
     holdRef.current?.();
     holdRef.current = undefined;
-  }, [holding, page]);
-  useEffect(
-    () => () => {
-      holdRef.current?.();
-      holdRef.current = undefined;
-    },
-    [],
-  );
+  }, []);
+  useEffect(() => letGo, [letGo]);
   const [decisions, setDecisions] = useState(0);
   const [postponed, setPostponed] = useState<readonly string[]>([]);
   // The session was ended and the page left; the author stayed. Nothing is sent any more, and
@@ -200,6 +190,7 @@ export function useDrafts({
         return true;
       }
       // Asked for before the draft lies there for another page to find (F-427-9).
+      putDown.add(family);
       holdRef.current ??= holdPage(page);
       const started = Date.now();
       let characters = 0;
@@ -240,7 +231,7 @@ export function useDrafts({
         );
       }
     },
-    [continued, isAlive, page, serverVersion, setState, slotOf],
+    [continued, isAlive, page, putDown, serverVersion, setState, slotOf],
   );
 
   /** Keeps the value, or the newest one a little later where that costs too much time. */
@@ -284,12 +275,14 @@ export function useDrafts({
       if (value !== undefined) serverVersion.set(family, value);
       const slot = slotOf(family);
       if (slot) removeStoredDraft(pageDraftKey(slot));
+      putDown.delete(family);
+      if (putDown.size === 0) letGo();
       // Only what this page goes on with. A draft from an earlier visit stays until the author
       // decides about it, and so does one whose taking over was never answered (F-428-1).
       forgetContinued(family);
       setState(family, undefined);
     },
-    [forgetContinued, serverVersion, setState, slotOf],
+    [forgetContinued, letGo, putDown, serverVersion, setState, slotOf],
   );
 
   const confirmed = useCallback(

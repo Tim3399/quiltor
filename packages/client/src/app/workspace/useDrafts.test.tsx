@@ -681,6 +681,26 @@ describe("the lock that says that this page is open", () => {
     expect(order.slice(0, 2)).toEqual(["lock", "draft"]);
   });
 
+  it("is asked for again after it was let go of, and kept while any family needs it", async () => {
+    const request = vi.fn((_name: string, run: () => Promise<void>) => run());
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request, query: () => Promise.resolve({ held: [] }) },
+    });
+    const { keep, drafts } = use();
+    const released = vi.fn();
+    keep(text("neu"));
+    void (request.mock.results[0].value as Promise<void>).then(released);
+    act(() => drafts().options.figures.onUnsaved({ nodes: [], edges: [] }, LEAVING));
+    act(() => drafts().options.manuscript.onSaved(text("neu")));
+    await later();
+    expect(released).not.toHaveBeenCalled();
+    act(() => drafts().options.figures.onSaved({ nodes: [], edges: [] }));
+    await waitFor(() => expect(released).toHaveBeenCalled());
+    keep(text("weiter"));
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
   it("is let go of with the page", () => {
     const request = vi.fn((_name: string, run: () => Promise<void>) => run());
     Object.defineProperty(navigator, "locks", {

@@ -647,6 +647,8 @@ describe("a draft that does not fit (F-427-1)", () => {
     inWorld("world-b", "b1");
     full();
     await typeWhere(lost());
+    // Listening begins right after the row is shown.
+    await soon();
     const key = draftKeys()[0];
     localStorage.removeItem(key);
     act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: null })));
@@ -658,6 +660,8 @@ describe("a draft that does not fit (F-427-1)", () => {
     inWorld("world-b", "b1");
     full();
     await typeWhere(lost());
+    // Listening begins right after the row is shown.
+    await soon();
     const key = draftKeys()[0];
     localStorage.removeItem(key);
     act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: "x" })));
