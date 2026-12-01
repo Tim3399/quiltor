@@ -398,6 +398,25 @@ class CopyHealthTests(unittest.TestCase):
         self.path.write_bytes(b"no database at all" * 100)
         self.assertEqual(health.copy_health(self.path), "damaged")
 
+    def test_damage_outside_the_documents_is_found_too(self) -> None:
+        # A picture's pages: the documents still load, only the page check sees it.
+        self._world()
+        with connection(self.path) as opened:
+            opened.execute(
+                "INSERT INTO place_map_images(id,mime,width,height,byte_size,created_at,data) "
+                "VALUES('p','image/png',1,1,60000,'now',?)",
+                (b"Bild" * 15_000,),
+            )
+        with connection(self.path) as opened:
+            opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        payload = bytearray(self.path.read_bytes())
+        page = payload.rfind(b"Bild") // 4096 - 3
+        payload[page * 4096 : page * 4096 + 4] = bytes([255] * 4)
+        self.path.write_bytes(payload)
+        with connection(self.path) as opened:
+            self.assertEqual(manuscript.load(conn=opened)["chapters"][0]["body"], TEXT)
+        self.assertEqual(health.copy_health(self.path), "damaged")
+
     def test_a_file_that_cannot_be_opened_is_not_damage(self) -> None:
         self.assertEqual(health.copy_health(self.path), "unknown")
 
