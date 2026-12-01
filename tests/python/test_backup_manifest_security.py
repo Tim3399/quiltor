@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 import tempfile
 import unittest
@@ -169,25 +168,18 @@ class BackupManifestSecurityTests(unittest.TestCase):
         )
         self.assertFalse(self.context.root.exists())
 
-    def test_failed_swap_rolls_back_database_and_both_mirror_trees(self) -> None:
+    def test_a_failed_write_leaves_database_and_both_mirror_trees(self) -> None:
         entry = self._manifest()
         by_digest = {
             record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
         }
         before_database = self.context.database.read_bytes()
         before_chapter = (self.context.manuscripts / "01 - Existing.md").read_bytes()
-        real_replace = os.replace
-
-        def fail_during_manuscript_swap(source, target):
-            if Path(target) == self.context.manuscripts and Path(source).name.startswith(
-                ".quiltor-restore-stage-"
-            ):
-                raise OSError("simulated swap failure")
-            return real_replace(source, target)
-
-        with patch.object(snapshots.os, "replace", side_effect=fail_during_manuscript_swap):
-            with self.assertRaises(BackupContractError):
-                self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
+        with (
+            patch.object(snapshots, "install_world", side_effect=OSError("simulated failure")),
+            self.assertRaises(OSError),
+        ):
+            self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
         self.assertEqual(self.context.database.read_bytes(), before_database)
         self.assertEqual(
             (self.context.manuscripts / "01 - Existing.md").read_bytes(), before_chapter

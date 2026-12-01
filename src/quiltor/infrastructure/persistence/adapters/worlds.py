@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
 
+from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror
+from quiltor.infrastructure.persistence.installing import restore_failed
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     revisions,
@@ -21,9 +24,25 @@ from quiltor.infrastructure.persistence.sqlite.connection import connection
 
 _log = logging.getLogger(__name__)
 
+# The restore that put this database in place, and whether its mirrors still show the one
+# before it (T-436). Both are written into the staged database, so they are the world's from
+# the moment it is there.
+_RESTORE_ID = "restore_id"
+_MIRRORS_STALE = "mirrors_stale"
 
-def _refresh_mirrors(location: DocumentLocation) -> None:
-    """Rewrite the Markdown mirrors from the migrated database.
+
+def _meta(database: Path, key: str) -> str:
+    with connection(database, must_exist=True) as opened:
+        row = opened.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+    return row[0] if row and row[0] else ""
+
+
+def _mirrors_are_stale(database: Path) -> bool:
+    return bool(_meta(database, _MIRRORS_STALE))
+
+
+def _refresh_mirrors(location: DocumentLocation) -> bool:
+    """Rewrite the Markdown mirrors from the migrated or restored database.
 
     A migration can change notes (schema 15 appends card texts to their elements' notes), and
     the mirrors are otherwise only written when a document is saved. They are derived files: a
@@ -45,6 +64,8 @@ def _refresh_mirrors(location: DocumentLocation) -> None:
         _log.warning(
             "The Markdown mirrors could not be refreshed after a migration.", exc_info=True
         )
+        return False
+    return True
 
 
 def _summary(record: dict[str, str]) -> WorldSummary:
@@ -129,8 +150,9 @@ class SQLiteWorldRepository:
         if owner_sub is not None and owner != owner_sub:
             raise PermissionError("This world belongs to a different account.")
         paths = self.paths_for(world_id)
-        if schema.initialize(paths.documents.database):
-            _refresh_mirrors(paths.documents)
+        migrated = schema.initialize(paths.documents.database)
+        if migrated or _mirrors_are_stale(paths.documents.database):
+            self.refresh_mirrors(world_id)
         record = next(
             (
                 world
@@ -178,6 +200,59 @@ class SQLiteWorldRepository:
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('owner_sub',?)",
                 (owner_sub,),
             )
+
+    def prepare_restore(
+        self,
+        staged: Path,
+        owner_sub: str,
+        previous_revisions: dict[str, int],
+        restore_id: str,
+    ) -> None:
+        """Make a staged database the one that becomes the world: everything the world must
+        say about itself is in it before it is put in place, in the same step (T-436)."""
+        schema.initialize(staged)
+        revisions.advance_restore_revisions(previous_revisions, db_path=staged)
+        with connection(staged) as database:
+            database.executemany(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                (("owner_sub", owner_sub), (_RESTORE_ID, restore_id), (_MIRRORS_STALE, "1")),
+            )
+            # The mark of an interrupted permanent deletion belongs to the file it was in.
+            database.execute("DELETE FROM meta WHERE key='purge_started'")
+
+    def check_restore_target(
+        self, database: Path, owner_sub: str, previous_revisions: dict[str, int] | None
+    ) -> None:
+        """Refuse to write into a world that is another account's, or that changed since it
+        was kept as a version (`previous_revisions`; None for a deliberate way back)."""
+        try:
+            with connection(database, must_exist=True) as opened:
+                row = opened.execute("SELECT value FROM meta WHERE key='owner_sub'").fetchone()
+                current = {
+                    kind: revisions.revision(kind, opened) for kind in previous_revisions or {}
+                }
+        except sqlite3.OperationalError as error:
+            if "no such table" in str(error):  # a database, but no world
+                raise restore_failed() from error
+            raise
+        if (row[0] if row and row[0] else config.LOCAL_OWNER) != owner_sub:
+            raise PermissionError("This world belongs to a different account.")
+        if previous_revisions is not None and current != previous_revisions:
+            raise RestoreTargetChanged()
+
+    def is_restored(self, world_id: str, restore_id: str) -> bool:
+        """Whether the world is what this very restore put in place."""
+        path = world_catalog.world_db_path(world_id, paths=self.paths)
+        return _meta(path, _RESTORE_ID) == restore_id
+
+    def refresh_mirrors(self, world_id: str) -> bool:
+        """Write the Markdown mirrors from the database; a failure is retried on opening."""
+        location = self.paths_for(world_id).documents
+        if not _refresh_mirrors(location):
+            return False
+        with connection(location.database, must_exist=True) as database:
+            database.execute("DELETE FROM meta WHERE key=?", (_MIRRORS_STALE,))
+        return True
 
     def finalize_restore(
         self,

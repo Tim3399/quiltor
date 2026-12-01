@@ -78,6 +78,9 @@ class SnapshotHistory(Protocol):
         /,
         entry: dict[str, Any],
         fetch: Callable[[str], bytes] | None = None,
+        *,
+        prepare: Callable[[Path], None] | None = None,
+        guard: Callable[[Path], None] | None = None,
     ) -> dict[str, Any]: ...
 
 

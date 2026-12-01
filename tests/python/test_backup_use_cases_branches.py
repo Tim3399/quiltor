@@ -73,7 +73,7 @@ class RemoteRestoreTests(unittest.TestCase):
         with self.assertRaises(BackupSnapshotNotFound) as caught:
             ports.restore("ccc")
         self.assertEqual(caught.exception.params, {"operation": "restore"})
-        ports.worlds.finalize_restore.assert_not_called()
+        ports.history.restore.assert_not_called()
 
     def test_an_empty_id_restores_the_newest(self) -> None:
         ports = Ports()
@@ -95,7 +95,18 @@ class RemoteRestoreTests(unittest.TestCase):
         ports.history.commit.assert_called_once_with(
             "context", "Before restore", push=False, authorization=None, kind="before-restore"
         )
-        ports.worlds.finalize_restore.assert_called_once_with("w", "owner", {"manuscript": 3})
+        # Owner and revisions are stamped into the staged database, in the same step (T-436).
+        options = ports.history.restore.call_args.kwargs
+        options["prepare"](Path("staged"))
+        staged, owner, previous, restore_id = ports.worlds.prepare_restore.call_args.args
+        self.assertEqual((staged, owner, previous), (Path("staged"), "owner", {"manuscript": 3}))
+        self.assertTrue(restore_id)
+        options["guard"](Path("world"))
+        ports.worlds.check_restore_target.assert_called_once_with(
+            Path("world"), "owner", {"manuscript": 3}
+        )
+        ports.worlds.refresh_mirrors.assert_called_once_with("w")
+        ports.worlds.finalize_restore.assert_not_called()
 
     def test_a_missing_database_and_an_unopened_world(self) -> None:
         ports = Ports(exists=False, opened=False)

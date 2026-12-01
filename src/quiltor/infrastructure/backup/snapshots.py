@@ -25,7 +25,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import stat
 import tempfile
@@ -68,6 +67,7 @@ from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
+from quiltor.infrastructure.persistence.installing import install_world
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
 TEXT_DIRS = ("manuscripts", "profiles")
@@ -235,30 +235,17 @@ def _validate_sqlite_database(path: Path) -> None:
         ) from exc
 
 
-def _temporary_backup_path(target: Path, *, directory: bool) -> Path:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if directory:
-        path = Path(tempfile.mkdtemp(prefix=".quiltor-restore-backup-", dir=target.parent))
-        path.rmdir()
-        return path
-    descriptor, raw = tempfile.mkstemp(prefix=".quiltor-restore-backup-", dir=target.parent)
-    os.close(descriptor)
-    path = Path(raw)
-    path.unlink()
-    return path
+def _install_world(
+    ctx: BackupContext,
+    database: bytes,
+    prepare: Callable[[Path], None] | None,
+    guard: Callable[[Path], None] | None,
+) -> None:
+    """Stage the snapshot's database away from the world, prepare it there, put it in place.
 
-
-def _remove_staged_path(path: Path) -> None:
-    if not path.exists():
-        return
-    if path.is_dir():
-        shutil.rmtree(path)
-    else:
-        path.unlink()
-
-
-def _replace_world_atomically(ctx: BackupContext, payloads: dict[str, bytes]) -> None:
-    """Stage every target, then swap it with rollback for any failed swap."""
+    The database alone is the world; the Markdown mirrors are derived from it and written
+    anew by the caller (T-436).
+    """
 
     destinations = (ctx.database, ctx.manuscripts, ctx.profiles)
     for destination in destinations:
@@ -276,82 +263,14 @@ def _replace_world_atomically(ctx: BackupContext, payloads: dict[str, bytes]) ->
     _assert_safe_tree(ctx.manuscripts)
     _assert_safe_tree(ctx.profiles)
 
-    for destination in destinations:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(destination.parent)
-
-    staged_paths: list[Path] = []
-    replacements: list[tuple[Path, Path | None, bool]] = []
-    try:
-        descriptor, raw_database = tempfile.mkstemp(
-            prefix=".quiltor-restore-stage-", dir=ctx.database.parent
-        )
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payloads[DATABASE_NAME])
-            handle.flush()
-            os.fsync(handle.fileno())
-        staged_database = Path(raw_database)
-        staged_paths.append(staged_database)
-        _validate_sqlite_database(staged_database)
-        replacements.append((ctx.database, staged_database, False))
-        replacements.extend(
-            (Path(f"{ctx.database}{suffix}"), None, False) for suffix in ("-wal", "-shm")
-        )
-
-        for directory, logical_name in (
-            (ctx.manuscripts, "manuscripts"),
-            (ctx.profiles, "profiles"),
-        ):
-            staged = Path(tempfile.mkdtemp(prefix=".quiltor-restore-stage-", dir=directory.parent))
-            staged_paths.append(staged)
-            if directory.exists():
-                for existing in directory.iterdir():
-                    if existing.is_file() and existing.suffix.casefold() == ".md":
-                        continue
-                    destination = staged / existing.name
-                    if existing.is_dir():
-                        shutil.copytree(existing, destination)
-                    else:
-                        shutil.copy2(existing, destination)
-            prefix = f"{logical_name}/"
-            for logical_path, payload in payloads.items():
-                if not logical_path.startswith(prefix):
-                    continue
-                filename = logical_path.removeprefix(prefix)
-                target = staged / filename
-                _assert_contained(staged, target)
-                with target.open("wb") as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-            replacements.append((directory, staged, True))
-
-        completed: list[tuple[Path, Path, bool, bool]] = []
-        try:
-            for target, staged, is_directory in replacements:
-                _assert_no_link_or_reparse(target)
-                backup = _temporary_backup_path(target, directory=is_directory)
-                existed = target.exists()
-                if existed:
-                    os.replace(target, backup)
-                completed.append((target, backup, existed, is_directory))
-                if staged is not None:
-                    os.replace(staged, target)
-                    staged_paths.remove(staged)
-        except Exception as exc:
-            for target, backup, existed, _ in reversed(completed):
-                _remove_staged_path(target)
-                if existed and backup.exists():
-                    os.replace(backup, target)
-            raise BackupContractError(
-                "backup_restore_failed", "Backup restore could not be completed safely."
-            ) from exc
-        for _, backup, existed, _ in completed:
-            if existed:
-                _remove_staged_path(backup)
-    finally:
-        for staged in staged_paths:
-            _remove_staged_path(staged)
+    with tempfile.TemporaryDirectory(prefix="quiltor-restore-") as directory:
+        staged = Path(directory) / DATABASE_NAME
+        staged.write_bytes(database)
+        _validate_sqlite_database(staged)
+        if prepare is not None:
+            prepare(staged)
+        _assert_no_link_or_reparse(ctx.database)
+        install_world(staged, ctx.database, guard=guard)
 
 
 def _changed_names(changes: list[str]) -> tuple[list[str], list[str]]:
@@ -539,6 +458,9 @@ class SnapshotStore:
         # own name claims is complete content.
         with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
             handle.write(zlib.compress(payload, 6))
+            # The index entry that names this blob is durable; what it names must be first.
+            handle.flush()
+            os.fsync(handle.fileno())
             staged = Path(handle.name)
         staged.replace(target)
         return digest
@@ -1054,9 +976,20 @@ class SnapshotStore:
         return "\n".join([header, *body]) if body else ""
 
     def restore(
-        self, ctx: BackupContext, entry: dict[str, Any], fetch: Callable[[str], bytes] | None = None
+        self,
+        ctx: BackupContext,
+        entry: dict[str, Any],
+        fetch: Callable[[str], bytes] | None = None,
+        *,
+        prepare: Callable[[Path], None] | None = None,
+        guard: Callable[[Path], None] | None = None,
     ) -> dict[str, Any]:
-        """Validate and stage an untrusted snapshot before rollback-safe replacement."""
+        """Validate an untrusted snapshot, stage its database and put it in place.
+
+        `prepare(staged)` stamps the staged database (schema, revisions, owner) before it
+        becomes the world, so both happen in one step. `guard(database)` runs right before an
+        existing world is written and raises to refuse.
+        """
 
         validated = validate_manifest(entry, expected_world=ctx.root.name)
         payloads: dict[str, bytes] = {}
@@ -1097,9 +1030,9 @@ class SnapshotStore:
         for payload in payloads.values():
             self._write_blob(ctx, payload)
 
-        _replace_world_atomically(ctx, payloads)
+        _install_world(ctx, payloads[DATABASE_NAME], prepare, guard)
 
-        # Record it locally only after the world swap committed successfully.
+        # Record it locally only after the world was written successfully.
         if not any(existing["id"] == validated.identifier for existing in self.entries(ctx)):
             self._append_entry(ctx, validated.document)
         return {
