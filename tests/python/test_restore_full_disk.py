@@ -116,7 +116,7 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
 
 class RestoreOnAFullDiskTests(unittest.TestCase):
     def test_the_old_state_survives_and_the_restore_works_once_there_is_room(self):
-        if not Path("/proc/self/ns/user").exists():
+        if not os.environ.get(SMALL_DISK) and not Path("/proc/self/ns/user").exists():
             self.skipTest("a small tmpfs needs Linux")
         mounted = os.environ.get(SMALL_DISK)
         if mounted:
