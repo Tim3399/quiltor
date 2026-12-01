@@ -126,4 +126,80 @@ test.describe("create and import whose answer is lost", () => {
       expect(await worldsTitled(page, source.title)).toHaveLength(copies);
     }
   });
+  test("a world the author trashed meanwhile does not come back as the answer to a create", async ({
+    page,
+  }) => {
+    const title = `Papierkorb ${crypto.randomUUID()}`;
+    await page.goto("/");
+    await loseNextAnswer(page, "/api/worlds/create");
+    await askForNewWorld(page, title);
+    await expect(page.getByRole("alert")).toBeVisible();
+    const [first] = await worldsTitled(page, title);
+    await page.request.post("/api/worlds/delete", { data: { id: first.id } });
+    await page.getByRole("button", { name: "Welt erstellen", exact: true }).click();
+    await expect(page.getByLabel("Kapiteltext")).toBeVisible();
+    const live = await worldsTitled(page, title);
+    expect(live).toHaveLength(1);
+    expect(live[0].id).not.toBe(first.id);
+  });
+
+  test("a world the author trashed meanwhile does not come back as the answer to a project import", async ({
+    page,
+  }) => {
+    const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
+    const archive = Buffer.from(
+      await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),
+    );
+    await page.goto("/");
+    await page.getByRole("button", { name: "Importieren", exact: true }).click();
+    await page.getByRole("button", { name: "Projekt", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Quiltor-Projekt importieren", exact: true });
+    await dialog.getByLabel("Projektdatei").setInputFiles({
+      name: "Projekt.quiltor",
+      mimeType: "application/octet-stream",
+      buffer: archive,
+    });
+    const confirm = dialog.getByRole("button", { name: "Als neues Projekt importieren" });
+    await expect(confirm).toBeEnabled();
+    await loseNextAnswer(page, "/api/project-transfer/import");
+    await confirm.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    const copy = (await worldsTitled(page, source.title)).find((world) => world.id !== source.id);
+    expect(copy).toBeDefined();
+    await page.request.post("/api/worlds/delete", { data: { id: copy?.id } });
+    await confirm.click();
+    await expect(page.getByLabel("Kapiteltext")).toBeVisible();
+    const live = (await worldsTitled(page, source.title)).filter(
+      (world) => world.id !== source.id && world.id !== copy?.id,
+    );
+    expect(live).toHaveLength(1);
+  });
+
+  test("a world the author trashed meanwhile does not come back as the answer to a manuscript import", async ({
+    page,
+  }) => {
+    const title = `Manuskript ${crypto.randomUUID()}`;
+    await page.goto("/");
+    await page.getByRole("button", { name: "Importieren", exact: true }).click();
+    await page.getByRole("button", { name: "Manuskript", exact: true }).click();
+    const dialog = page.getByRole("dialog").first();
+    await dialog.locator("input[type=file]").setInputFiles({
+      name: `${title}.md`,
+      mimeType: "text/markdown",
+      buffer: Buffer.from("# Der Hafen\n\nDer Morgen lag still über dem Hafen.\n"),
+    });
+    const confirm = dialog.getByRole("button", { name: "Als neues Projekt importieren" });
+    await expect(confirm).toBeEnabled();
+    await loseNextAnswer(page, "/import");
+    await confirm.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    const [first] = await worldsTitled(page, title);
+    expect(first).toBeDefined();
+    await page.request.post("/api/worlds/delete", { data: { id: first.id } });
+    await confirm.click();
+    await expect(page.getByLabel("Kapiteltext")).toBeVisible();
+    const live = await worldsTitled(page, title);
+    expect(live).toHaveLength(1);
+    expect(live[0].id).not.toBe(first.id);
+  });
 });
