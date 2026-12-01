@@ -351,6 +351,27 @@ describe("useWorldSession", () => {
     expect(result.current.trashError).toBeTruthy();
   });
 
+  it("hands on whether a restore took a begun permanent removal back", async () => {
+    const trashed = { ...firstWorld, deletedAt: "2026-08-24T12:00:00.000Z" };
+    vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({ ok: true, worlds: [] });
+    vi.spyOn(quiltorClient.application.worlds, "listTrash").mockResolvedValue({
+      ok: true,
+      worlds: [trashed],
+    });
+    const restore = vi
+      .spyOn(quiltorClient.application.worlds, "restore")
+      .mockResolvedValueOnce({ ok: true, purgeInterrupted: true })
+      .mockResolvedValueOnce({ ok: true });
+    const onDocumentsLoaded = vi.fn();
+    const { result } = renderHook(() => useWorldSession(onDocumentsLoaded));
+    await waitFor(() => expect(result.current.worlds).toEqual([]));
+
+    await act(async () => {
+      expect(await result.current.restore(firstWorld.id)).toEqual({ purgeInterrupted: true });
+      expect(await result.current.restore(firstWorld.id)).toEqual({ purgeInterrupted: false });
+    });
+    expect(restore).toHaveBeenCalledTimes(2);
+  });
   it("shows what the server holds after a command whose answer was lost", async () => {
     // The server did the work and the answer never came: the page must not keep showing the
     // world where it was (T-431).

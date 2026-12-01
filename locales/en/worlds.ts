@@ -26,6 +26,9 @@ export const worlds = {
   trashEmpty: "Trash is empty.",
   retryTrash: "Try again",
   deletedAt: "Deleted on",
+  trashPurgeInterrupted: "Deletion was interrupted",
+  worldRestoredAfterPurgeBegan:
+    "The world is back. Permanent deletion had already begun: the text is complete, but older versions and backups may be missing.",
   restoreWorld: "Restore",
   purgeWorld: "Delete permanently",
   purgeWorldTitle: "Delete world permanently",

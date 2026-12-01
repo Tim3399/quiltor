@@ -53,6 +53,27 @@ function response(body: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("worlds HTTP port", () => {
+  it("reads the mark of a removal that stopped halfway in the trash, and refuses a wrong one", async () => {
+    const trashed = { ...world, deletedAt: "2026-08-24T12:00:00Z" };
+    const gateway = (worlds: unknown[]) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, worlds })));
+      return createWorldsHttpGateway(createHttpApplicationState());
+    };
+    const marked = await gateway([{ ...trashed, purgeStarted: true }, trashed]).listTrash();
+    expect(marked.worlds.map((entry) => entry.purgeStarted)).toEqual([true, undefined]);
+    await expect(gateway([{ ...trashed, purgeStarted: false }]).listTrash()).rejects.toThrow(
+      "Invalid world wire value",
+    );
+  });
+
+  it("hands on the answer that says a removal had begun", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, purgeInterrupted: true })),
+    );
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    await expect(gateway.restore(WORLD_ID)).resolves.toEqual({ ok: true, purgeInterrupted: true });
+  });
   it.each(posts)("preserves $name serialization failure timing before fetch", async (post) => {
     const failure = new Error("Serialization failed");
     const fetchMock = vi.fn();
