@@ -3,14 +3,23 @@ name: "NEVER MERGE: T-458 webview storage probe"
 permissions:
   contents: read
 
-# NEVER MERGE. Evidence for T-458 on a throwaway branch (probe/T-458), started by hand.
+# NEVER MERGE. Evidence for T-458 on a throwaway branch (probe/T-458).
 # Real pywebview windows (6.2.1 from the release lock files, hash-checked) with a tiny static
 # server, no Quiltor: does localStorage survive two starts, does a hidden second window delete
 # the first window's cookie. Every case writes a row to the artifact; the run is red only when
 # something could not be measured (a window that never loaded). An unexpected result is a
 # successful measurement.
+# The push trigger is what starts it: a dispatch-only file cannot be started from a branch while it is
+# missing from the default branch. Pushing probe/T-458 starts exactly one run per push; there is no
+# paths filter on purpose.
 on:
+  push:
+    branches: ["probe/T-458"]
   workflow_dispatch:
+
+concurrency:
+  group: probe-t458-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   probe:
