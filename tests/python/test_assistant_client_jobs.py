@@ -274,7 +274,9 @@ class ClientJobRunnerTests(unittest.TestCase):
         )
         self.runners.append(runner)
         entered, snapshot_taken = threading.Event(), threading.Event()
-        runner._active_lock = cast("threading.Lock", _SnapshotLock(runner._active_lock, snapshot_taken))
+        runner._active_lock = cast(
+            "threading.Lock", _SnapshotLock(runner._active_lock, snapshot_taken)
+        )
         claim = runner.store.claim_next_client
 
         def held_claim() -> Any:
