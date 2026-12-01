@@ -1,0 +1,72 @@
+name: "NEVER MERGE: T-459 book PDF window probe"
+
+permissions:
+  contents: read
+
+# NEVER MERGE. Evidence for T-459 on a throwaway branch (probe/T-459).
+# The real quiltor.hosts.desktop.app.main() of this checkout in a real WebView2 window (pywebview
+# from the release lock file, hash-checked): does POST /api/book.pdf deliver a PDF, what fails
+# otherwise, and is the window still signed in 95 s later. The run is red only when something
+# could not be measured; a failing PDF is a successful measurement.
+# The push trigger is what starts it: a dispatch-only file cannot be started from a branch while it
+# is missing from the default branch. Pushing probe/T-459 starts exactly one run per push; there is
+# no paths filter on purpose.
+on:
+  push:
+    branches: ["probe/T-459"]
+  workflow_dispatch:
+
+concurrency:
+  group: probe-t459-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe on windows-2025
+    runs-on: windows-2025
+    # Four cases, each bounded by the harness (330 + 300 + 450 + 360 s = 24 min at worst);
+    # installing the lock takes a few minutes.
+    timeout-minutes: 35
+    env:
+      PYTHONUTF8: "1"
+      LOCK: distribution/desktop/windows/direct/requirements.lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.12.10"
+
+      # The same two commands the release job uses, so pywebview and pythonnet are exactly what
+      # ships. The checkout's src/ and committed dist/ are run as they are.
+      - name: Install the locked packages
+        shell: bash
+        run: |
+          python -m pip install --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --require-hashes --no-build-isolation --requirement "$LOCK"
+          python -m pip show pywebview pythonnet
+
+      - name: Run the probe
+        shell: bash
+        timeout-minutes: 27
+        run: python probe/T-459/pdf_window_probe.py run --out probe-out
+
+      - name: Summarise
+        if: always()
+        shell: bash
+        run: |
+          if [ -f probe-out/results.md ]; then
+            cat probe-out/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The probe wrote no results; see the step log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: probe-t459-windows-2025
+          if-no-files-found: warn
+          path: probe-out/
