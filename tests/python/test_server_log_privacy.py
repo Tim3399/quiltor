@@ -38,7 +38,7 @@ from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
-from quiltor.infrastructure.platform.process_presence import start_lock
+from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
@@ -445,6 +445,18 @@ class _PrivacyServer(_LiveServer):
         ):
             pass
 
+    def scenario_staging_sweep(self) -> None:
+        """The sweep of a start fails with a path and the author's text in the error (T-435)."""
+        app = self.application
+        failure = OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"])
+        with (
+            patch.object(app, "presence", MagicMock(state=ALONE)),
+            patch("quiltor.bootstrap.web.sweep_orphaned_staging", side_effect=failure),
+        ):
+            app.sweep_staging()
+            assert app.sweeping is not None
+            app.sweeping.join(30)
+
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
         # author's text in the exception (T-165).
@@ -539,6 +551,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_label",
         "scenario_pdf",
         "scenario_start_lock",
+        "scenario_staging_sweep",
     )
 
 
