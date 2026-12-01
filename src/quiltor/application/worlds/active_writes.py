@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import threading
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 
 
@@ -21,7 +21,7 @@ class ActiveWorldWrites:
         self._active: Counter[str] = Counter()
 
     @contextmanager
-    def writing(self, world_id: str) -> Iterator[None]:
+    def writing(self, world_id: str) -> Generator[None]:
         with self._lock:
             self._active[world_id] += 1
         try:
@@ -33,7 +33,7 @@ class ActiveWorldWrites:
                     del self._active[world_id]
 
     @contextmanager
-    def paused(self, world_id: str) -> Iterator[bool]:
+    def paused(self, world_id: str) -> Generator[bool]:
         """Keep new writes from starting; yields whether none is underway for this world."""
         with self._lock:
             yield world_id not in self._active
