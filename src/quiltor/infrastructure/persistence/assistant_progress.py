@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
+
 PROGRESS_TTL_SECONDS = 300
 
 
@@ -25,6 +27,9 @@ class SQLiteAssistantProgressStore:
         self._clock = clock
         self._ttl = ttl_seconds
         path.parent.mkdir(parents=True, exist_ok=True)
+        retry_colliding_start(self._create)
+
+    def _create(self) -> None:
         with self._connection() as connection:
             connection.execute(
                 """

@@ -66,6 +66,11 @@ ohne den Rest zu lesen. Je nach System sieht dieser Client dann statt `413` eine
 abgebrochenen Verbindungsaufbau (unter Windows etwa Fehler 10053). Das ist so gewollt: Der
 Server liest keine unbegrenzten Daten, nur um eine Ablehnung höflich zuzustellen.
 
+Wird die Seite neu geladen, setzt sie einen offenen Auftrag fort (`POST
+/api/assistant/relay/resume`), sobald seine Welt wieder geöffnet ist. Der Server gibt den offenen
+Aufruf dann neu aus, höchstens zehnmal je Auftrag und nie über die Zeit des Teils oder des
+Auftrags hinaus. Nur die Sitzung, die den Auftrag gestartet hat, darf ihn fortsetzen.
+
 ## Content-Security-Policy und der Modell-Download
 
 Die KI im Browser lädt ihr Modell beim ersten Mal direkt von Hugging Face und die

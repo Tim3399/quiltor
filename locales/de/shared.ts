@@ -87,6 +87,18 @@ export const shared = {
   saveErrorId: "Fehler-ID: {id}",
   saveSessionEnded:
     "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
+  saveUnreachable:
+    "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  exitWorldSaveFailed:
+    "Die Welt bleibt offen, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
+  exitWorldUnsaved:
+    "Die Welt bleibt offen, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.",
+  logoutSaveFailed:
+    "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
+  loggedOutUnsaved:
+    "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.",
+  logoutFailed:
+    "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:

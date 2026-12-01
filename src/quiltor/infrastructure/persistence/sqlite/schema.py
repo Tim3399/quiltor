@@ -11,6 +11,7 @@ from pathlib import Path
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 
 SCHEMA_VERSION = 16
 
@@ -361,6 +362,10 @@ def initialize(path: Path | None = None) -> bool:
 
     database_path = path or config.DB
     database_path.parent.mkdir(parents=True, exist_ok=True)
+    return retry_colliding_start(lambda: _initialize_once(database_path))
+
+
+def _initialize_once(database_path: Path) -> bool:
     version, existing = _stored_version(database_path)
     if version < 0:
         raise ValueError(f"Database schema version {version} is invalid.")

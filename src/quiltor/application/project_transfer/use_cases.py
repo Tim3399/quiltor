@@ -19,9 +19,19 @@ class ProjectTransferUseCases:
         with self._observer.observe("persistence", "preview_project_import"):
             return self._repository.preview(archive).public()
 
-    def import_archive(self, archive: bytes, owner_sub: str) -> PublicWorld:
+    def import_archive(
+        self, archive: bytes, owner_sub: str, request_key: str | None = None
+    ) -> PublicWorld:
         with self._observer.observe("persistence", "import_project"):
-            return self._repository.import_archive(archive, owner_sub).public()
+            return self._repository.import_archive(archive, owner_sub, request_key).public()
+
+    def find_requested(
+        self, owner_sub: str, archive: bytes, request_key: str
+    ) -> PublicWorld | None:
+        """The world an earlier import with this key made, or None (T-431)."""
+        with self._observer.observe("persistence", "find_requested_import"):
+            found = self._repository.find_requested(owner_sub, archive, request_key)
+            return found.public() if found else None
 
 
 __all__ = ["ProjectTransferUseCases"]

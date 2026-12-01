@@ -132,11 +132,15 @@ function terminalReply(job: AssistantJobState): AssistantReply {
   if (job.status === "cancelled") throw abortError();
   if (job.status === "failed") {
     throw new ApplicationGatewayError(
-      job.error || "Assistant request failed.",
+      "Assistant request failed.",
       job.failureCode || "unavailable",
-      // The conversation words a client engine's code itself; job.error is the browser's
-      // own detail then, never meant for it (D-T-61-30).
-      job.engineError ? { params: { engineError: { ...job.engineError } } } : {},
+      // The conversation words the code itself; job.error is the server's or the browser's
+      // own English detail, never meant for it (D-T-61-30, T-420).
+      {
+        params: job.engineError
+          ? { engineError: { ...job.engineError } }
+          : { jobError: { code: job.errorType, ...(job.error ? { detail: job.error } : {}) } },
+      },
     );
   }
   throw new Error(`Assistant job ${job.id} is not terminal.`);

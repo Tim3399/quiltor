@@ -17,6 +17,9 @@ def connect(
 
     `must_exist` refuses to make the file: sqlite3 otherwise creates an empty database where
     there is none, which is how a world that was being removed came back as an orphan.
+
+    `timeout` is how long a lock held by someone else is waited for; the default is long enough
+    for a save, a caller that holds the application lock for a step asks for less.
     """
 
     database = config.DB if path is None else path
@@ -38,11 +41,11 @@ def connect(
 
 @contextmanager
 def connection(
-    path: Path | None = None, *, must_exist: bool = False
+    path: Path | None = None, *, must_exist: bool = False, timeout: float = 15
 ) -> Iterator[sqlite3.Connection]:
     """Provide a transaction and always release its underlying file handle."""
 
-    conn = connect(path, must_exist=must_exist)
+    conn = connect(path, must_exist=must_exist, timeout=timeout)
     try:
         with conn:
             yield conn

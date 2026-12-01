@@ -9,6 +9,7 @@ below are the same lines either way (trivially satisfied when there is one user)
 from __future__ import annotations
 
 from quiltor.application.worlds.example import ExampleWorldFailed
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_over_quota
 
@@ -62,18 +63,22 @@ def discard_preview(handler, request: Request, app) -> None:
     """Remove the caller's preview when its tab leaves it unchanged.
 
     Sent as a beacon too, so it never fails loudly: a world that has become real meanwhile,
-    or is already gone, answers `discarded: false` and stays as it is. Only another account's
-    world is refused.
+    or is already gone, answers `discarded: false` and stays as it is. So does one a save is
+    still on its way to (T-430). Only another account's world is refused.
     """
     try:
         payload = handler._read_json_body()
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", "")) if isinstance(payload, dict) else ""
-    discarded = True
-    with app.lock:
+    discarded = False
+    with app.lock, app.active_writes.paused(world_id) as idle:
         try:
-            app.worlds.discard_preview(world_id, request.session.sub)
+            # Before anything else: whether a save is under way is not for a stranger.
+            app.worlds.require_owner(world_id, request.session.sub)
+            if idle:
+                app.worlds.discard_preview(world_id, request.session.sub)
+                discarded = True
         except PermissionError as exc:
             return handler.send_exception(exc)
         except (FileNotFoundError, ValueError):
@@ -108,7 +113,11 @@ def _world_command(handler, request: Request, app, command: str) -> None:
             return handler.send_exception(exc)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
     # already there and says so instead of failing (T-431). `already` appears only then.
-    handler.send_json({"ok": True} if changed else {"ok": True, "already": True})
+    if not changed:
+        return handler.send_json({"ok": True, "already": True})
+    # Only the call that took a begun permanent removal back says so, and only once (T-435).
+    interrupted = getattr(changed, "purge_interrupted", False)
+    handler.send_json({"ok": True, **({"purgeInterrupted": True} if interrupted else {})})
 
 
 def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
@@ -128,13 +137,18 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
         owner = request.session.sub
         with app.lock:
             if creating:
+                title = str(payload.get("title", ""))
+                backup_url = str(payload.get("backupUrl", ""))
+                request_key = parse_request_key(payload.get("requestKey"))
+                # A repeat of a request whose answer was lost finds its world before the
+                # quota is asked: the world is there already, it is not a new one (T-431).
+                if request_key is not None:
+                    earlier = app.worlds.find_requested(title, backup_url, owner, request_key)
+                    if earlier is not None:
+                        return handler.send_json({"ok": True, "world": earlier})
                 if refuse_over_quota(handler, app, owner):
                     return
-                world = app.worlds.create(
-                    str(payload.get("title", "")),
-                    str(payload.get("backupUrl", "")),
-                    owner,
-                )
+                world = app.worlds.create(title, backup_url, owner, request_key)
             else:
                 world_id = str(payload.get("id", ""))
                 try:

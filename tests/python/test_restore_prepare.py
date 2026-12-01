@@ -17,8 +17,9 @@ from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.adapters import worlds as adapter
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
 from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
-from quiltor.infrastructure.persistence.sqlite import config, schema
+from quiltor.infrastructure.persistence.sqlite import config, revisions, schema
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
 
 
 class RestoreCase(unittest.TestCase):
@@ -80,7 +81,7 @@ class PreparedWorldTests(RestoreCase):
     def test_everything_is_in_the_world_the_moment_it_is_there(self):
         self.write("alt")
         self.set_meta("owner_sub", "somebody")
-        self.set_meta("purge_started", "x")
+        self.set_meta(PURGE_STARTED_KEY, "x")
         entry = self.version()
         self.set_meta("owner_sub", "alice")
         self.write("neu")
@@ -90,10 +91,56 @@ class PreparedWorldTests(RestoreCase):
         self.assertEqual(self.text(), "alt")
         self.assertEqual(self.meta("owner_sub"), "alice")
         self.assertEqual(self.meta("mirrors_stale"), "1")
-        self.assertIsNone(self.meta("purge_started"))
+        self.assertIsNone(self.meta(PURGE_STARTED_KEY))
         self.assertTrue(self.worlds.is_restored(self.world, "restore-1"))
         for kind, value in before.items():
             self.assertGreater(self.revisions()[kind], value)
+
+    def test_a_writer_does_not_go_on_from_a_save_before_the_restore(self):
+        """The receipt of a save (T-428) travels in a version; the restored world has none."""
+
+        def save(text: str, expected: int, seq: int) -> revisions.Saved:
+            state = self.documents.load("manuscript", self.location.database)
+            state.pop("structure", None)
+            state["chapters"] = [{"id": "c1", "title": "Eins", "body": text, "note": ""}]
+            return revisions.save_document(
+                "manuscript",
+                state,
+                expected,
+                self.location.database,
+                writer=revisions.Writer("page-mark", seq),
+            )
+
+        expected = self.revisions()["manuscript"]
+        save("alt", expected, 1)
+        self.assertIsNotNone(self.meta("manuscript_last_save"))
+        entry = self.version()
+        self.restore(entry)
+        self.assertIsNone(self.meta("manuscript_last_save"))
+        # The answer to the save never came, so the page still expects the revision before it.
+        with self.assertRaises(revisions.ConflictError):
+            save("von vor dem Wiederherstellen", expected, 2)
+        self.assertEqual(self.text(), "alt")
+
+    def test_a_receipt_is_gone_before_the_staged_database_becomes_the_world(self):
+        self.write("alt")
+        self.set_meta("figures_last_save", '{"writer":"page-mark","seq":1,"base":0,"revision":1}')
+        entry = self.version()
+        before = self.revisions()
+        staged_receipts: list[object] = []
+
+        def prepare(staged: Path) -> None:
+            self.worlds.prepare_restore(staged, "alice", before, "r")
+            with closing(sqlite3.connect(staged)) as database:
+                staged_receipts.extend(
+                    database.execute(
+                        "SELECT key FROM meta WHERE key LIKE '%\\_last\\_save' ESCAPE '\\'"
+                    )
+                )
+
+        self.history.restore(self.context, entry, prepare=prepare)
+        self.assertEqual(staged_receipts, [])
+        self.assertIsNone(self.meta("figures_last_save"))
 
     def test_the_id_of_a_restore_that_travelled_in_a_version_is_not_taken_for_this_one(self):
         self.write("alt")

@@ -6,7 +6,13 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
-from quiltor.application.documents import DocumentKind, InvalidChapterStoryTime, RevisionConflict
+from quiltor.application.documents import (
+    DocumentKind,
+    DocumentWriter,
+    InvalidChapterStoryTime,
+    RevisionConflict,
+    StoredDocument,
+)
 from quiltor.infrastructure.persistence.sqlite import (
     assistant_history,
     manuscript,
@@ -61,11 +67,20 @@ class SQLiteDocumentRepository:
         database: Path,
         *,
         promote: bool = True,
-    ) -> int:
+        writer: DocumentWriter | None = None,
+    ) -> StoredDocument:
         try:
-            return revisions.save_with_revision(
-                kind, state, expected_revision, db_path=database, promote=promote
+            saved = revisions.save_document(
+                kind,
+                state,
+                expected_revision,
+                db_path=database,
+                promote=promote,
+                writer=None
+                if writer is None
+                else revisions.Writer(writer.writer, writer.seq, writer.continues),
             )
+            return StoredDocument(saved.revision, saved.outcome)
         except revisions.ConflictError as exc:
             raise RevisionConflict(kind, exc.expected, exc.actual, str(exc)) from exc
         except revisions.StoryTimeConflictError as exc:

@@ -14,6 +14,21 @@ const NUMERALS = [
   [1, "I"],
 ] as const;
 
+// Typical serif advance widths, in hundredths of an em.
+const ADVANCE: Record<string, number> = { I: 37, V: 71, X: 71, L: 62, C: 70, D: 76, M: 90 };
+const advance = (text: string) =>
+  [...text].reduce((sum, character) => sum + (ADVANCE[character] ?? 56), 0);
+
+/** The numeral among 1 to `count` that needs the most room in a column. */
+export function widestRomanNumeral(count: number): string {
+  let widest = "";
+  for (let value = 1; value <= count; value += 1) {
+    const numeral = romanNumeral(value);
+    if (advance(numeral) > advance(widest)) widest = numeral;
+  }
+  return widest;
+}
+
 /**
  * A chapter number as a reader of a printed book would see it.
  *

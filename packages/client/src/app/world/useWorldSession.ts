@@ -8,6 +8,7 @@ import {
 import type { FigureState, WorldInfo } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
+import { useLatest } from "../../shared/hooks/useLatest";
 
 export type LoadedWorldDocuments = {
   manuscript: Manuscript;
@@ -39,7 +40,10 @@ async function refreshAfterFailure(
 
 export function useWorldSession(
   onDocumentsLoaded: (documents: LoadedWorldDocuments, binding: WorldBinding) => void,
+  /** Whether the open documents hold changes the server has not confirmed. */
+  hasUnsavedChanges: () => boolean = () => false,
 ) {
+  const hasUnsavedChangesRef = useLatest(hasUnsavedChanges);
   const [worlds, setWorlds] = useState<WorldInfo[] | null>(null);
   const [world, setWorld] = useState<WorldInfo | null>(null);
   const [trash, setTrash] = useState<(WorldInfo & { deletedAt: string })[] | null>(null);
@@ -53,6 +57,7 @@ export function useWorldSession(
   const openWorld = useRef<WorldInfo | null>(null);
   // Which world the HTTP gateway points at right now, and which load pointed it there.
   const selection = useRef({ worldId: "", generation: 0 });
+  const createKey = useRef<{ key: string; title: string; backupUrl: string } | null>(null);
   const pendingCreatedWorld = useRef<{
     world: WorldInfo;
     title: string;
@@ -100,6 +105,9 @@ export function useWorldSession(
         setWorld(result.world);
         openWorld.current = result.world;
         setPreviewExpired(false);
+        // Another world opened: a create that comes later is a new one, not the repeat of an
+        // earlier create whose answer was lost.
+        if (source !== "create") createKey.current = null;
         return true;
       } catch (error) {
         if (generation !== loadGeneration.current) return false;
@@ -149,10 +157,18 @@ export function useWorldSession(
 
   // Closing the tab or reloading leaves an unchanged preview too. A reload returns to the
   // world list for every world, so nothing is lost; the request survives the page (keepalive).
+  // With a change that is unsaved or still being saved it is not unchanged: the discard could
+  // overtake the save, and the world would be gone for whatever arrives later (T-430).
   const previewId = world?.preview ? world.id : "";
   useEffect(() => {
     if (!previewId) return;
-    const leave = () => quiltorClient.application.worlds.discardPreview(previewId);
+    const leave = (event: PageTransitionEvent) => {
+      // Kept in the back/forward cache, the page may come back and needs its world. If it
+      // never does, the preview goes at the next start or the next time the example world is
+      // opened, once it is older than 24 hours.
+      if (event.persisted || hasUnsavedChangesRef.current()) return;
+      quiltorClient.application.worlds.discardPreview(previewId);
+    };
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
   }, [previewId]);
@@ -194,18 +210,41 @@ export function useWorldSession(
       if (!reuse) pendingCreatedWorld.current = null;
       const generation = ++loadGeneration.current;
       setLoadError("");
-      const loaded = await loadWorld(
-        reuse
-          ? quiltorClient.application.worlds.open(retry.world.id)
-          : quiltorClient.application.worlds.create(title, backupUrl),
-        generation,
-        "create",
-        true,
-        (created) => {
-          pendingCreatedWorld.current = { world: created, title, backupUrl };
-        },
-      );
-      if (loaded && generation === loadGeneration.current) pendingCreatedWorld.current = null;
+      // One key for this request until it succeeds or its input changes: the repeat of a create
+      // whose answer was lost then gets the world the first one made, not a second (T-431).
+      const { worlds } = quiltorClient.application;
+      let attempt = createKey.current;
+      if (attempt?.title !== title || attempt.backupUrl !== backupUrl) {
+        attempt = { key: worlds.createRequestKey(), title, backupUrl };
+        createKey.current = attempt;
+      }
+      const run = (key: string) =>
+        loadWorld(
+          reuse ? worlds.open(retry.world.id) : worlds.create(title, backupUrl, key),
+          generation,
+          "create",
+          true,
+          (created) => {
+            pendingCreatedWorld.current = { world: created, title, backupUrl };
+          },
+        );
+      let loaded: boolean;
+      try {
+        loaded = await run(attempt.key);
+      } catch (error) {
+        // An earlier attempt of this request blocks it, and nothing is there to answer with:
+        // one more try under a new key. If that fails too, the error stays for the author.
+        if (!(error instanceof ApplicationGatewayError) || error.code !== "world.request_claimed") {
+          throw error;
+        }
+        createKey.current = { key: worlds.createRequestKey(), title, backupUrl };
+        setLoadError("");
+        loaded = await run(createKey.current.key);
+      }
+      if (loaded && generation === loadGeneration.current) {
+        pendingCreatedWorld.current = null;
+        createKey.current = null;
+      }
     },
     [loadWorld],
   );
@@ -236,13 +275,14 @@ export function useWorldSession(
   const restore = useCallback(async (id: string) => {
     setTrashError("");
     try {
-      await quiltorClient.application.worlds.restore(id);
+      const restored = await quiltorClient.application.worlds.restore(id);
       const [listed, trashed] = await Promise.all([
         quiltorClient.application.worlds.list(),
         quiltorClient.application.worlds.listTrash(),
       ]);
       setWorlds(listed.worlds);
       setTrash(trashed.worlds);
+      return { purgeInterrupted: restored.purgeInterrupted === true };
     } catch (error) {
       setTrashError(applicationErrorMessage(error));
       await refreshAfterFailure(setWorlds, setTrash, { worlds: true, trash: true });
@@ -286,7 +326,8 @@ export function useWorldSession(
     setPreviewExpired(false);
     // Left without a change: the preview goes, and leaves nothing in the list (D-127). A
     // world that became real meanwhile stays; the server decides that, not this check.
-    if (leaving?.preview) quiltorClient.application.worlds.discardPreview(leaving.id);
+    if (leaving?.preview && !hasUnsavedChangesRef.current())
+      quiltorClient.application.worlds.discardPreview(leaving.id);
     const generation = ++loadGeneration.current;
     pendingCreatedWorld.current = null;
     quiltorClient.application.worlds.select("");

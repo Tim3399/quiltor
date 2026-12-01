@@ -44,7 +44,7 @@ export function WorldSessionBoundary({
   trash: (WorldInfo & { deletedAt: string })[] | null;
   trashError: string;
   onLoadTrash: () => Promise<void>;
-  onRestore: (id: string) => Promise<void>;
+  onRestore: (id: string) => Promise<{ purgeInterrupted: boolean } | undefined>;
   onPurge: (id: string) => Promise<void>;
   onProjectImported?: (world: WorldInfo) => Promise<void>;
   /** Offers the sync address when creating a world; false on a hosted server (D-61). */

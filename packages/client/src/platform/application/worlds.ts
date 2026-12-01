@@ -7,11 +7,22 @@ export interface WorldsGateway {
   list(): Promise<{ ok: boolean; worlds: WorldInfo[] }>;
   listTrash(): Promise<{ ok: boolean; worlds: TrashedWorldInfo[] }>;
   open(id: string): Promise<{ ok: boolean; world: WorldInfo }>;
-  create(title: string, backupUrl: string): Promise<{ ok: boolean; world: WorldInfo }>;
+  /**
+   * The repeat of a create whose answer was lost, with the same key, gets the world the first
+   * one made instead of a second world (T-431).
+   */
+  create(
+    title: string,
+    backupUrl: string,
+    requestKey?: string,
+  ): Promise<{ ok: boolean; world: WorldInfo }>;
+  /** A new key for one create request. */
+  createRequestKey(): string;
   // `already`: the world was where the command wanted it before this call (a repeat after a
   // lost answer); nothing was changed.
   delete(id: string): Promise<{ ok: boolean; already?: boolean }>;
-  restore(id: string): Promise<{ ok: boolean; already?: boolean }>;
+  /** `purgeInterrupted`: this call took a permanent removal back that had begun (T-435). */
+  restore(id: string): Promise<{ ok: boolean; already?: boolean; purgeInterrupted?: boolean }>;
   purge(id: string): Promise<{ ok: boolean; already?: boolean }>;
   /** A fresh preview of the example world in `lang` (the server falls back to German). */
   openExample(lang: string): Promise<{ ok: boolean; world: WorldInfo }>;

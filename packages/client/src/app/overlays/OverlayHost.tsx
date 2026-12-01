@@ -1,7 +1,12 @@
-import { lazy } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { ConfirmDialog } from "../../design";
 import { useI18n } from "../../i18n";
-import { applyAssistantProposalsWithResult, loadAssistantDrawer } from "../../modules/assistant";
+import {
+  applyAssistantProposalsWithResult,
+  loadAssistantDrawer,
+  openJob,
+  readAssistantHistory,
+} from "../../modules/assistant";
 import { loadVersionsDialog } from "../../modules/history";
 import {
   isChapterInBook,
@@ -13,6 +18,7 @@ import { loadSearchDialog } from "../../modules/search";
 import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import type { Workspace, WorkspaceTarget } from "../../shared";
+import { useInstanceCapabilities } from "../../shared/capabilities";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
 
 const AssistantDrawer = lazy(loadAssistantDrawer);
@@ -24,6 +30,21 @@ export type PendingEntityRename = {
   from: string;
   to: string;
 };
+
+/**
+ * Whether the opened world left a job running (T-421). The drawer is mounted closed for it then,
+ * so the conversation takes the job up again without the assistant being opened. Not before the
+ * account is known where one signs in (`signOut`): the history is the account's, and the drawer
+ * reads it once, when it mounts.
+ */
+function useOpenAssistantJob(accountSub: string | undefined, worldId: string): boolean {
+  const instance = useInstanceCapabilities();
+  const ready = instance !== null && (!instance.signOut || accountSub !== undefined);
+  return useMemo(
+    () => ready && openJob(readAssistantHistory(accountSub, worldId)) !== undefined,
+    [ready, accountSub, worldId],
+  );
+}
 
 export function OverlayHost({
   overlay,
@@ -86,38 +107,42 @@ export function OverlayHost({
   onOpenChapterTrash: () => void;
 }) {
   const { t } = useI18n();
+  const openAssistantJob = useOpenAssistantJob(accountSub, worldId);
   return (
     <>
-      {assistantEverOpened && (
-        <AssistantDrawer
-          worldId={worldId}
-          accountSub={accountSub}
-          figures={figures}
-          chapters={orderedChapters(manuscript)}
-          chapterStatuses={
-            new Map([
-              ...manuscript.chapters
-                .filter((chapter) => !isChapterInBook(chapter))
-                .map((chapter) => [chapter.id, "set_aside" as const] as const),
-              ...(manuscript.trash ?? []).map(
-                (entry) => [entry.chapter.id, "deleted" as const] as const,
-              ),
-            ])
-          }
-          currentChapterId={currentChapterId}
-          open={assistantOpen}
-          onClose={onCloseAssistant}
-          onApply={(proposals) => {
-            const result = applyAssistantProposalsWithResult(figures, proposals, t);
-            if (result.appliedIndices.length) {
-              onAssistantFiguresChange(result.state);
-              onShowFigures();
+      {(assistantEverOpened || openAssistantJob) && (
+        // Its own boundary: loading the closed drawer must not blank the workspace meanwhile.
+        <Suspense fallback={null}>
+          <AssistantDrawer
+            worldId={worldId}
+            accountSub={accountSub}
+            figures={figures}
+            chapters={orderedChapters(manuscript)}
+            chapterStatuses={
+              new Map([
+                ...manuscript.chapters
+                  .filter((chapter) => !isChapterInBook(chapter))
+                  .map((chapter) => [chapter.id, "set_aside" as const] as const),
+                ...(manuscript.trash ?? []).map(
+                  (entry) => [entry.chapter.id, "deleted" as const] as const,
+                ),
+              ])
             }
-            return result;
-          }}
-          onNavigate={onNavigate}
-          onBeforeSend={flushAll}
-        />
+            currentChapterId={currentChapterId}
+            open={assistantOpen}
+            onClose={onCloseAssistant}
+            onApply={(proposals) => {
+              const result = applyAssistantProposalsWithResult(figures, proposals, t);
+              if (result.appliedIndices.length) {
+                onAssistantFiguresChange(result.state);
+                onShowFigures();
+              }
+              return result;
+            }}
+            onNavigate={onNavigate}
+            onBeforeSend={flushAll}
+          />
+        </Suspense>
       )}
       {overlay === "palette" && (
         <SearchDialog

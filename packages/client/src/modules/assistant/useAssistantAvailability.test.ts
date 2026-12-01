@@ -1,6 +1,6 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { STATUS_POLL_MS } from "../../shared/hooks/useStatusTick";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 
@@ -131,6 +131,16 @@ describe("assistant status polling", () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(status).toHaveBeenCalledTimes(2);
+  });
+
+  it("words a lost connection in the status instead of the browser's text", async () => {
+    const status = serve();
+    status.mockRejectedValue(new NetworkFailure("general", new TypeError("Failed to fetch")));
+    const { result } = renderHook(() => useAssistantAvailability(true));
+    await act(async () => {});
+    expect(result.current.status?.reason).toBe(
+      "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+    );
   });
 
   it("keeps polling after a failure that is not a refusal", async () => {

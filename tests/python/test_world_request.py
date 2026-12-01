@@ -19,7 +19,7 @@ from unittest.mock import patch
 
 from quiltor.application.worlds.errors import ConflictingWorldRequest, WorldRequestClaimed
 from quiltor.infrastructure.persistence import world_request
-from quiltor.infrastructure.persistence.sqlite import config, world_catalog
+from quiltor.infrastructure.persistence.sqlite import config, world_catalog, world_purge
 from quiltor.infrastructure.persistence.world_request import (
     SCOPE_CREATE,
     SCOPE_PROJECT,
@@ -38,6 +38,7 @@ NO_LINKS = (
     OSError(1, "Incorrect function"),
 )
 KEY = "0123abcd-4567-89ab-cdef-0123456789ab"
+OTHER_KEY = "89abcdef-4567-89ab-cdef-0123456789ab"
 
 
 class FilesTestCase(unittest.TestCase):
@@ -342,6 +343,45 @@ class RequestedWorldTests(unittest.TestCase):
         # Out of the trash again it is the request's world as before.
         world_catalog.restore_world(first["id"], "alice", paths=self.paths)
         self.assertEqual(self._create()["id"], first["id"])
+
+    def test_scope_and_key_are_each_compared_on_their_own(self) -> None:
+        # The id carries both, so each alone takes a collision on the id; both are compared.
+        mine = self._create()
+        fingerprint = create_fingerprint("Atlas", "")
+        with patch.object(world_request, "request_world_id", return_value=mine["id"]):
+            for scope, key in ((SCOPE_PROJECT, KEY), (SCOPE_CREATE, OTHER_KEY)):
+                with self.subTest(scope=scope, key=key), self.assertRaises(ConflictingWorldRequest):
+                    find_requested_world(self.paths, "alice", scope, key, fingerprint)
+
+    def test_a_claim_that_is_held_while_the_world_is_already_there_answers_with_the_world(
+        self,
+    ) -> None:
+        first = self._create()
+        with patch.object(world_request, "publish_exclusively", side_effect=WorldRequestClaimed):
+            # The staged file is made and the claim is met, the world is found.
+            again = self._create()
+        self.assertEqual(again["id"], first["id"])
+
+    def test_a_claim_that_is_held_and_no_world_is_there_stays_a_claim(self) -> None:
+        with (
+            patch.object(world_request, "publish_exclusively", side_effect=WorldRequestClaimed),
+            self.assertRaises(WorldRequestClaimed),
+        ):
+            self._create()
+
+    def test_a_world_whose_permanent_removal_has_begun_is_read_as_in_the_trash(self) -> None:
+        # The mark only ever sits on a world in the trash (T-435): the request is told "claimed",
+        # as for any world there, and a new key makes a new world.
+        first = self._create()
+        world_catalog.delete_world(first["id"], "alice", paths=self.paths)
+        path = world_catalog.world_db_path(first["id"], paths=self.paths)
+        world_purge._mark_purge_started(first["id"], path, 1.0)
+        self.assertTrue(
+            world_catalog.list_worlds("alice", paths=self.paths, deleted=True)[0]["purgeStarted"]
+        )
+        with self.assertRaises(WorldRequestClaimed):
+            self._create()
+        self.assertNotEqual(self._create(key=OTHER_KEY)["id"], first["id"])
 
     def test_the_other_kind_of_request_does_not_find_it(self) -> None:
         self._create()

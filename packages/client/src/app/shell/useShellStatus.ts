@@ -1,13 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { readUiLocale } from "../../i18n";
 import { loginUrl } from "../../modules/identity";
-import { type IdentityLogoutResult, quiltorClient } from "../../platform";
+import { type IdentityLogoutResult, NetworkFailure, quiltorClient } from "../../platform";
 
 // `sub` keys the drafts a refused save keeps on this device (T-58 P7b).
 type ShellAccount = { sub?: string; email?: string; name?: string };
 
 export function logoutDestination(result: IdentityLogoutResult): string {
   return result.logoutUrl || loginUrl(readUiLocale());
+}
+
+/**
+ * Ends the session at the server. A lost connection is tried once more: the first request may
+ * have ended the session with only its answer lost, and ending an ended session is the same
+ * success. Rejects while the session may still be alive.
+ */
+async function endSession(): Promise<IdentityLogoutResult> {
+  const { identity } = quiltorClient.application;
+  try {
+    return await identity.logout();
+  } catch (reason) {
+    if (!(reason instanceof NetworkFailure)) throw reason;
+    return identity.logout();
+  }
+}
+
+function leave(result: IdentityLogoutResult): void {
+  location.href = logoutDestination(result);
 }
 
 export function useShellStatus() {
@@ -29,11 +48,5 @@ export function useShellStatus() {
       .catch(() => {});
   }, []);
 
-  const logout = useCallback(() => {
-    void quiltorClient.application.identity.logout().then((result) => {
-      location.href = logoutDestination(result);
-    });
-  }, []);
-
-  return { account, version, logout };
+  return { account, version, logout: endSession, leave };
 }

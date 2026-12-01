@@ -6,6 +6,7 @@ import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import {
   draftChanges,
   draftKey,
+  keepDraft,
   readDraft,
   removeAllDrafts,
   removeDraft,
@@ -173,6 +174,35 @@ describe("the draft kept on this device", () => {
     expect(readDraft(ADA, "manuscript")).toBeNull();
     expect(() => removeDraft(ADA, "manuscript")).not.toThrow();
     expect(() => removeAllDrafts("ada")).not.toThrow();
+  });
+
+  it.each([
+    ["another text on the same revision", { chapters: [{ id: "c1" }] }, 4],
+    ["the same text on another revision", { chapters: [] }, 3],
+  ])("does not take an older draft for the kept one: %s", (_what, older, revision) => {
+    writeDraft(ADA, "manuscript", older, revision);
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key === draftKey(ADA, "manuscript")) throw new DOMException("", "QuotaExceededError");
+      setItem(key, value);
+    });
+    expect(keepDraft(ADA, "manuscript", { chapters: [] }, 4)).toBe(false);
+    expect(readDraft(ADA, "manuscript")).toMatchObject({ value: older, baseRevision: revision });
+  });
+
+  it("is not kept unless signing out would find it", () => {
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key.includes(":index:")) throw new DOMException("", "QuotaExceededError");
+      setItem(key, value);
+    });
+    expect(keepDraft(ADA, "manuscript", { chapters: [] }, 4)).toBe(false);
+  });
+
+  it("is kept with and without a revision, and not without a signed-in user", () => {
+    expect(keepDraft(ADA, "manuscript", { chapters: [] }, 4)).toBe(true);
+    expect(keepDraft(ADA, "figures", { nodes: [] }, undefined)).toBe(true);
+    expect(keepDraft(null, "manuscript", { chapters: [] }, 4)).toBe(false);
   });
 
   it("names the chapters a draft changes, adds or removes", () => {

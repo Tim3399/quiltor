@@ -62,7 +62,8 @@ export function WorldGate({
   trash?: (WorldInfo & { deletedAt: string })[] | null;
   trashError?: string;
   onLoadTrash?: () => Promise<void>;
-  onRestore?: (id: string) => Promise<void>;
+  /** Resolves with `purgeInterrupted` when the restore took a begun permanent removal back. */
+  onRestore?: (id: string) => Promise<{ purgeInterrupted: boolean } | undefined>;
   onPurge?: (id: string) => Promise<void>;
   onProjectImported?: (world: WorldInfo) => Promise<void>;
   theme: ThemePreference;
@@ -77,6 +78,7 @@ export function WorldGate({
   const [deleteTarget, setDeleteTarget] = useState<WorldInfo | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<WorldInfo | null>(null);
   const [recentlyDeleted, setRecentlyDeleted] = useState<WorldInfo | null>(null);
+  const [restoredAfterPurgeBegan, setRestoredAfterPurgeBegan] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [importChoiceOpen, setImportChoiceOpen] = useState(false);
@@ -89,7 +91,7 @@ export function WorldGate({
   const visibleWorlds = normalizedQuery
     ? worlds.filter((world) => world.title.toLocaleLowerCase(locale).includes(normalizedQuery))
     : worlds;
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await action();
@@ -99,6 +101,17 @@ export function WorldGate({
     } finally {
       setBusy(false);
     }
+  };
+  // Restoring, from the undo notice or the trash: the one answer that says the permanent
+  // removal had begun shows the notice, until the author leaves the list (T-435).
+  const restore = async (id: string) => {
+    let begun = false;
+    const restored = await run(async () => {
+      begun = (await onRestore?.(id))?.purgeInterrupted === true;
+    });
+    if (restored && begun) setRestoredAfterPurgeBegan(true);
+    if (restored && recentlyDeleted?.id === id) setRecentlyDeleted(null);
+    return restored;
   };
   return (
     <ScrollArea as="main" axis="y" surface="canvas" className="world-gate">
@@ -166,6 +179,11 @@ export function WorldGate({
             {error}
           </Alert>
         )}
+        {restoredAfterPurgeBegan && (
+          <Alert className="world-trash-undo" tone="info" role="status">
+            {t("worldRestoredAfterPurgeBegan")}
+          </Alert>
+        )}
         {recentlyDeleted && onRestore && (
           <Alert
             className="world-trash-undo"
@@ -174,10 +192,7 @@ export function WorldGate({
               <Button
                 disabled={busy}
                 onClick={() => {
-                  const target = recentlyDeleted;
-                  void run(() => onRestore(target.id)).then((restored) => {
-                    if (restored) setRecentlyDeleted(null);
-                  });
+                  void restore(recentlyDeleted.id);
                 }}
               >
                 {t("undoTrash")}
@@ -444,17 +459,18 @@ export function WorldGate({
                       <p className="world-trash-meta">
                         {t("deletedAt")} {new Date(world.deletedAt).toLocaleString(locale)}
                       </p>
+                      {world.purgeStarted && (
+                        <p className="world-trash-meta world-trash-interrupted">
+                          {t("trashPurgeInterrupted")}
+                        </p>
+                      )}
                     </div>
                     <div className="world-trash-actions">
                       <Button
                         icon={<RotateCcw />}
                         disabled={busy}
                         onClick={() => {
-                          void run(() => onRestore(world.id)).then((restored) => {
-                            if (restored && recentlyDeleted?.id === world.id) {
-                              setRecentlyDeleted(null);
-                            }
-                          });
+                          void restore(world.id);
                         }}
                       >
                         {t("restoreWorld")}

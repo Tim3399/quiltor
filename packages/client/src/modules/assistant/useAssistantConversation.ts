@@ -10,12 +10,13 @@ import { quiltorClient } from "../../platform";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useRelayLoop } from "./useRelayLoop";
+import { useResumeClientJob } from "./useResumeClientJob";
 import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
 import type { AssistantClaimStatus, AssistantProposal, AssistantReply } from "./model";
 import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./proposals";
 import { useBatchProgress } from "./useBatchProgress";
-import { readAssistantHistory, writeAssistantHistory } from "./historyStore";
+import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
 
 export function useAssistantConversation({
   worldId,
@@ -85,6 +86,7 @@ export function useAssistantConversation({
                 chapterIds: undefined,
                 runBatches: undefined,
                 progressId: undefined,
+                jobNotice: undefined,
                 claimStatuses: Object.fromEntries(
                   (reply.proposalEnvelopes || []).map((envelope, index) => [
                     index,
@@ -103,9 +105,7 @@ export function useAssistantConversation({
   // ever sending the prompt a second time.
   useEffect(() => {
     if (sending || sendLockRef.current) return;
-    const pending = [...entries]
-      .reverse()
-      .find((entry) => entry.jobId && !entry.reply && !entry.error);
+    const pending = openJob(entries);
     if (!pending?.jobId) return;
 
     sendLockRef.current = true;
@@ -134,19 +134,46 @@ export function useAssistantConversation({
                   requestId: undefined,
                   jobId: undefined,
                   progressId: undefined,
+                  jobNotice: undefined,
                 }
               : entry,
           ),
         );
       })
       .finally(() => {
+        relayLoop.stop();
         sendLockRef.current = false;
         setSending(false);
         if (abortRef.current === controller) abortRef.current = null;
         if (activeJobRef.current === pending.jobId) activeJobRef.current = null;
         finishBatchProgress(progressInterval);
       });
-  }, [entries, finishBatchProgress, persistEntries, sending, storeReply, t, watchBatchProgress]);
+  }, [
+    entries,
+    finishBatchProgress,
+    persistEntries,
+    relayLoop,
+    sending,
+    storeReply,
+    t,
+    watchBatchProgress,
+  ]);
+
+  // A client job needs more than waiting for: this page works its calls again (T-421).
+  const ownJobsRef = useRef(new Set<string>());
+  const setJobNotice = useCallback(
+    (entryId: string, jobNotice: AssistantEntry["jobNotice"]) =>
+      persistEntries((current) =>
+        current.map((entry) => (entry.id === entryId ? { ...entry, jobNotice } : entry)),
+      ),
+    [persistEntries],
+  );
+  useResumeClientJob({
+    open: openJob(entries),
+    ownJobs: ownJobsRef,
+    relayLoop,
+    onNotice: setJobNotice,
+  });
 
   const send = useCallback(
     async (retryId?: string, options?: AssistantSendOptions, explicitQuestion?: string) => {
@@ -247,6 +274,7 @@ export function useAssistantConversation({
           idempotencyKey,
           (job) => {
             activeJobRef.current = job.id;
+            ownJobsRef.current.add(job.id);
             const currentProgressId = job.progressId || batch?.progressId || undefined;
             persistEntries((current) =>
               current.map((entry) =>

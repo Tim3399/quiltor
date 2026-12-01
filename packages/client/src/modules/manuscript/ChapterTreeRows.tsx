@@ -102,6 +102,8 @@ export interface ChapterTreeChapterRowProps {
   selected: boolean;
   label: string;
   number: string;
+  /** The widest number in the tree: every row reserves its width, so the titles align. */
+  widestNumber: string;
   /** What a screen reader says -- the row itself shows old-style figures and columns. */
   spokenLabel: string;
   words: ReactNode;
@@ -118,6 +120,7 @@ export function ChapterTreeChapterRow({
   selected,
   label,
   number,
+  widestNumber,
   spokenLabel,
   words,
   storyTime,
@@ -170,7 +173,9 @@ export function ChapterTreeChapterRow({
         onDragEnd={dragDrop.endDrag}
       >
         <span className="binder-chapter-content">
-          <span className="chapter-number">{number}</span>
+          <span className="chapter-number" data-widest={widestNumber}>
+            {number}
+          </span>
           <span className="chapter-name">{label}</span>
           <span className="chapter-meta">
             <span className="chapter-words">{words}</span>
@@ -279,6 +284,8 @@ export interface ChapterTreeFolderRowProps {
   chapterCount: number;
   childrenId: string;
   folderTitle: string;
+  /** A new folder's placeholder name is selected, so typing replaces it. */
+  selectFolderTitle: boolean;
   dragDrop: ChapterTreeDragDrop;
   onFolderTitle: (title: string) => void;
   onToggle: () => void;
@@ -299,6 +306,7 @@ export function ChapterTreeFolderRow({
   chapterCount,
   childrenId,
   folderTitle,
+  selectFolderTitle,
   dragDrop,
   onFolderTitle,
   onToggle,
@@ -334,6 +342,9 @@ export function ChapterTreeFolderRow({
           labelHidden
           value={folderTitle}
           autoFocus
+          onFocus={(event) => {
+            if (selectFolderTitle) event.currentTarget.select();
+          }}
           onChange={(event) => onFolderTitle(event.target.value)}
           onBlur={onCommit}
           onKeyDown={(event) => {

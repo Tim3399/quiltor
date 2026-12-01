@@ -13,20 +13,31 @@ from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.purge_mark import (
+    PURGE_STARTED_KEY,
+    purge_marker_fits,
+)
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
+from quiltor.infrastructure.persistence.sqlite.world_creation import populate_new_world
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
 WORLD_ID_RE = re.compile(r"[0-9a-f]{32}")
-# Where a world came from (T-214, D-127 addendum). Set when a preview of the example world is
-# made and never removed; a world without the key is the user's own.
-ORIGIN_KEY = "origin"
-EXAMPLE_ORIGIN = "example"
+ORIGIN_KEY = config.ORIGIN_KEY
+EXAMPLE_ORIGIN = config.EXAMPLE_ORIGIN
 # An unchanged preview left behind (a crash, a lost beacon) is removed after this long (F20).
 PREVIEW_LIFETIME = timedelta(hours=24)
 MAX_TITLE_LENGTH = 100
-_LISTED_KEYS = ("world_title", "backup_endpoint", "owner_sub", "deleted_at", ORIGIN_KEY)
+_LISTED_KEYS = (
+    "world_title",
+    "backup_endpoint",
+    "owner_sub",
+    "deleted_at",
+    ORIGIN_KEY,
+    PURGE_STARTED_KEY,
+)
 
 
 def world_db_path(world_id: str, *, paths: config.SQLitePaths) -> Path:
@@ -76,7 +87,7 @@ def get_world_owner(world_id: str, *, paths: config.SQLitePaths) -> str | None:
     return row[0] if row and row[0] else config.LOCAL_OWNER
 
 
-def _require_owner(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> None:
+def require_owner(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> None:
     owner = get_world_owner(world_id, paths=paths)
     if owner is None:
         raise FileNotFoundError("This world does not exist.")
@@ -115,7 +126,7 @@ def list_worlds(
             with _open_existing(path) as database:
                 meta = dict(
                     database.execute(
-                        "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?)",
+                        "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?,?)",
                         (*_LISTED_KEYS, config.PREVIEW_KEY),
                     ).fetchall()
                 )
@@ -131,6 +142,9 @@ def list_worlds(
         if preview is not None and bool(preview_created_at) != preview:
             continue
         origin = meta.get(ORIGIN_KEY) or ""
+        purge_started = bool(deleted_at) and purge_marker_fits(
+            world_id, deleted_at, meta.get(PURGE_STARTED_KEY)
+        )
         result.append(
             {
                 "id": world_id,
@@ -139,6 +153,7 @@ def list_worlds(
                 "updated": updated,
                 **({"deletedAt": deleted_at} if deleted_at else {}),
                 **({"origin": origin} if origin else {}),
+                **({"purgeStarted": True} if purge_started else {}),
                 **({"previewCreatedAt": preview_created_at} if preview_created_at else {}),
             }
         )
@@ -171,53 +186,6 @@ def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
     if not clean or len(clean) > MAX_TITLE_LENGTH:
         raise ValueError("The world title must contain between 1 and 100 characters.")
     return clean, normalize_backup_url(backup_url)
-
-
-def populate_new_world(
-    database: sqlite3.Connection,
-    *,
-    title: str,
-    repository: str,
-    owner_sub: str | None,
-    preview_created_at: str = "",
-) -> None:
-    """What a new world holds: its marks, its title and one empty chapter. `title` and
-    `repository` are already normalized."""
-    if preview_created_at:
-        database.executemany(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
-            (
-                (config.PREVIEW_KEY, preview_created_at),
-                (ORIGIN_KEY, EXAMPLE_ORIGIN),
-            ),
-        )
-    database.execute(
-        "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)",
-        (title,),
-    )
-    if repository:
-        database.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('backup_endpoint',?)",
-            (repository,),
-        )
-    if owner_sub is not None:
-        database.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('owner_sub',?)",
-            (owner_sub,),
-        )
-    chapter_id = uuid.uuid4().hex
-    database.execute(
-        "INSERT INTO chapters(id,position,title,body,note) VALUES(?,0,'','','')",
-        (chapter_id,),
-    )
-    database.execute(
-        """
-        INSERT INTO manuscript_tree_items(
-          id,parent_folder_id,kind,chapter_id,folder_id,position,extra_json
-        ) VALUES(?,NULL,'chapter',?,NULL,0,'{}')
-        """,
-        (f"chapter:{chapter_id}", chapter_id),
-    )
 
 
 def create_world(
@@ -305,7 +273,7 @@ def delete_world(
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         return False
-    _require_owner(world_id, owner_sub, paths=paths)
+    require_owner(world_id, owner_sub, paths=paths)
     if _preview_created_at(path):
         _remove_world_files(world_id, path, paths=paths)
         return True
@@ -326,20 +294,33 @@ def restore_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
-) -> bool:
+) -> WorldRestore:
     """Restore a trashed world without changing its identity or resources.
 
-    A world that is not in the trash is already restored: returns False and writes nothing.
-    A world that is gone for good stays FileNotFoundError, because it cannot come back.
+    A world that is not in the trash is already restored: nothing changed, nothing written. A
+    world that is gone for good stays FileNotFoundError, because it cannot come back.
+
+    `purge_interrupted` is true for the call that took a begun permanent removal back: the
+    mark goes in the same transaction as the trash mark, so exactly one call can say so.
     """
 
     path = _require_world(world_id, owner_sub, paths=paths)
-    if not _is_trashed(path):
-        return False
     with connection(path) as database:
+        # The writer's lock before the first read: two restores, or a restore and a removal's
+        # check, then take turns, and exactly one is told the removal had begun.
+        database.execute("BEGIN IMMEDIATE")
+        row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
+        deleted_at = row[0] if row and row[0] else ""
+        if not deleted_at:
+            return WorldRestore(False)
+        marker = database.execute(
+            "SELECT value FROM meta WHERE key=?", (PURGE_STARTED_KEY,)
+        ).fetchone()
+        interrupted = purge_marker_fits(world_id, deleted_at, marker[0] if marker else None)
         database.execute("DELETE FROM meta WHERE key='deleted_at'")
+        database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
         _advance_document_revisions(database)
-    return True
+    return WorldRestore(True, interrupted)
 
 
 def purge_world(
@@ -347,20 +328,21 @@ def purge_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
+    wait: float | None = None,
 ) -> bool:
-    """Permanently remove a trashed world and all of its local resources.
+    """Permanently remove a trashed world and all of its local resources; see `world_purge`."""
 
-    A world that is already gone is where the caller wanted it: returns False. A world that
-    is alive (not in the trash) is never removed here and stays a ValueError.
-    """
+    from quiltor.infrastructure.persistence.sqlite import world_purge
 
-    if not WORLD_ID_RE.fullmatch(world_id):
-        raise ValueError("Invalid world identifier.")
-    if not world_db_path(world_id, paths=paths).exists():
-        return False
-    path = _require_trashed_world(world_id, owner_sub, paths=paths)
-    _remove_world_files(world_id, path, paths=paths)
-    return True
+    return world_purge.purge_world(world_id, owner_sub, paths=paths, wait=wait)
+
+
+def _remove_database_files(path: Path) -> None:
+    """The log and the shared-memory file, then the database itself: last, because it is what
+    keeps a removal that stopped before here finishable and the world's text whole."""
+
+    for database_file in (Path(f"{path}-wal"), Path(f"{path}-shm"), path):
+        _retry_while_held(lambda database_file=database_file: database_file.unlink(missing_ok=True))
 
 
 def _retry_while_held(action: Callable[[], None]) -> None:
@@ -381,7 +363,7 @@ def _retry_while_held(action: Callable[[], None]) -> None:
             time.sleep(delay)
 
 
-def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths) -> None:
+def _remove_world_folders(world_id: str, *, paths: config.SQLitePaths) -> None:
     for directory in (
         paths.backups / world_id,
         paths.data / "history" / world_id,
@@ -390,14 +372,18 @@ def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths)
     ):
         with contextlib.suppress(FileNotFoundError):
             _retry_while_held(lambda directory=directory: shutil.rmtree(directory))
+
+
+def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths) -> None:
+    """Everything of a world that holds none of the author's work (a preview): folders, then
+    the migration copies, then the database files, the database last."""
+    _remove_world_folders(world_id, paths=paths)
     # The migration copies hold the whole old world, text included. So they go first and the
-    # database goes last, because it is what marks the world as not yet removed: whatever stops this
-    # function before the end (a copy a handle still holds, a crash) leaves the world in the
-    # trash with its database, where the same call can finish the job (T-435). Removed the
-    # other way round, "database gone" read as "everything gone" and the copies stayed.
+    # database goes last, because it is what marks the world as not yet removed: whatever stops
+    # this function before the end (a copy a handle still holds, a crash) leaves the world in the
+    # trash with its database, where the same call can finish the job (T-435).
     _purge_migration_copies(world_id, paths=paths)
-    for database_file in (Path(f"{path}-wal"), Path(f"{path}-shm"), path):
-        _retry_while_held(lambda database_file=database_file: database_file.unlink(missing_ok=True))
+    _remove_database_files(path)
 
 
 def _preview_created_at(path: Path) -> str:
@@ -425,7 +411,7 @@ def discard_preview_world(
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
-    _require_owner(world_id, owner_sub, paths=paths)
+    require_owner(world_id, owner_sub, paths=paths)
     if not _preview_created_at(path):
         raise ValueError("Only a preview of the example world can be discarded.")
     _remove_world_files(world_id, path, paths=paths)
@@ -519,12 +505,12 @@ def _advance_document_revisions(database: sqlite3.Connection) -> None:
 
 
 def _purge_migration_copies(world_id: str, *, paths: config.SQLitePaths) -> None:
-    # What `schema.initialize` leaves behind: the finished copy and its WAL/SHM, and the
-    # `.tmp` an interrupted migration was still writing (`schema.py`, `safety_temp`) with its
-    # journal. The id stays exact: another world's copy must never match.
+    # What `schema.initialize` leaves behind: the finished copy and the `.tmp` an interrupted
+    # migration was still writing (`schema.py`, `safety_temp`), each with its WAL, SHM and
+    # journal files. The id stays exact: another world's copy must never match.
     copy_name = re.compile(
         rf"{re.escape(world_id)}\.pre-migration-v[0-9]+-"
-        r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.(?:sqlite3(?:-(?:wal|shm|journal))?|tmp(?:-journal)?)"
+        r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.(?:sqlite3|tmp)(?:-(?:wal|shm|journal))?"
     )
     for candidate in paths.worlds.glob(f"{world_id}.pre-migration-v*"):
         if copy_name.fullmatch(candidate.name):
@@ -537,7 +523,7 @@ def _require_world(world_id: str, owner_sub: str | None, *, paths: config.SQLite
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
-    _require_owner(world_id, owner_sub, paths=paths)
+    require_owner(world_id, owner_sub, paths=paths)
     return path
 
 
@@ -574,6 +560,7 @@ __all__ = [
     "list_worlds",
     "normalize_backup_url",
     "purge_world",
+    "require_owner",
     "restore_world",
     "set_backup_url",
     "world_db_path",

@@ -209,7 +209,13 @@ def create_requested_world(
             stamp_requested_world(database, SCOPE_CREATE, key, fingerprint)
         with connection(staged) as database:
             database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        published = publish_exclusively(staged, final)
+        try:
+            published = publish_exclusively(staged, final)
+        except WorldRequestClaimed:
+            # Without hard links another publisher holds the claim. It may have finished
+            # meanwhile, so look for its world before giving up: "already there" is the
+            # better answer, and `found is None` below is the claim that stays.
+            published = False
     finally:
         for candidate in (Path(f"{staged}-wal"), Path(f"{staged}-shm"), staged):
             candidate.unlink(missing_ok=True)

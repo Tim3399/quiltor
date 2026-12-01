@@ -172,6 +172,17 @@ class FakeProvider:
             "end_session_endpoint": f"{origin}/logout",
         }
 
+    def end_session(self, url: str) -> str:
+        """Play the browser at the provider's sign-out: what becomes of the request."""
+        query = {
+            k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()
+        }
+        if "id_token_hint" in query:
+            return "ended"
+        if "post_logout_redirect_uri" in query and query.get("client_id") != CLIENT_ID:
+            return "refused"
+        return "asks"
+
     def authorize(self, authorize_url: str, sub: str) -> str:
         """Play the browser at the provider: remember the request, hand out a code."""
         query = {

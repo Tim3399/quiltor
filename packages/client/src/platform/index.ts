@@ -28,13 +28,14 @@ export type {
   WritingAssistanceStatus,
   WritingInstalledSource,
 } from "./application";
-export type { AssistantRelayGateway, RelayAnswered, RelayNext } from "./application";
+export type { AssistantRelayGateway, RelayAnswered, RelayNext, RelayResumed } from "./application";
 export type { AssistantProviderGateway, ProviderAnswer, ProviderProfileId } from "./application";
-export type { RelayAnswerV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
+export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
 export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  NetworkFailure,
   MANUSCRIPT_IMPORT_MAX_BYTES,
 } from "./application";
 export { validateNoteMarks } from "./contracts/v1/noteMark";
