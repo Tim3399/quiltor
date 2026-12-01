@@ -38,6 +38,13 @@ const singleViewportSpecs = [
   // Sets its own size (320 and 360px) and touch in every test to see the world list's date line
   // at the width where it was cut off (T-444); the project's viewport never reaches it.
   "**/world-list-description.spec.ts",
+  // Every test sets its own screen (size, touch, and for the phones the mobile flag) through
+  // test.use, from 320x640 to the desktop; the project's viewport and device never reach it, so
+  // the three projects ran the same tests three times (T-409, D-358).
+  "**/graph-dock-low-map.spec.ts",
+  // Every test sets its own size and touch (test.use or setViewportSize) to look at the library's
+  // starting state at one window size; the project's viewport never reaches it (T-449).
+  "**/storyboard-library-landscape.spec.ts",
 ];
 
 export default defineConfig({

@@ -10,6 +10,7 @@ const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(Element.prototype, "scrollTo");
   if (originalScrollIntoView) {
     Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoView);
   } else {
@@ -130,6 +131,8 @@ describe("TimelineStrip", () => {
       configurable: true,
       value: scrollIntoView,
     });
+    const scrollTo = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: scrollTo });
     let reducedMotion = false;
     const matchMedia = vi.fn((query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)" && reducedMotion,
@@ -166,10 +169,12 @@ describe("TimelineStrip", () => {
         <TimelineStrip {...props} activeId="betrayal" playing={false} />
       </I18nProvider>,
     );
-    // A chosen moment does not center the track; only its details are brought into view,
-    // which at hand width sit under the capped strip's edge otherwise (F-328-7).
+    // A chosen moment does not center the track; where the new-moment row stays (a wider strip,
+    // as here, since the stylesheet's phone layout is not loaded) its details are brought into
+    // view as before T-409 (F-409-1), and the strip is not sent to its top.
     expect(scrollIntoView).not.toHaveBeenCalledWith(expect.objectContaining({ inline: "center" }));
     expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    expect(scrollTo).not.toHaveBeenCalled();
 
     rerender(
       <I18nProvider>
@@ -193,5 +198,73 @@ describe("TimelineStrip", () => {
       block: "nearest",
       inline: "center",
     });
+  });
+
+  it("goes back to its top, and not to the details, where the new-moment row has stepped aside", () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      value: scrollIntoView,
+    });
+    const scrollTo = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: scrollTo });
+    // The phone layout of the stylesheet is not loaded in jsdom; its one visible effect is that
+    // the new-moment row is not displayed, which is what the strip looks at.
+    const real = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) => {
+      const style = real(element, pseudo);
+      return element.classList.contains("timeline-add")
+        ? ({ ...style, display: "none" } as CSSStyleDeclaration)
+        : style;
+    });
+    const props = {
+      timeline: [{ id: "arrival", title: "Ankunft" }],
+      playing: false,
+      onPlay: vi.fn(),
+      onSelect: vi.fn(),
+      onAdd: vi.fn(),
+      onPatch: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    try {
+      const { rerender } = render(
+        <I18nProvider>
+          <TimelineStrip {...props} activeId={null} />
+        </I18nProvider>,
+      );
+      rerender(
+        <I18nProvider>
+          <TimelineStrip {...props} activeId="arrival" />
+        </I18nProvider>,
+      );
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 });
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("marks the strip while a moment is chosen, so a phone can fold the new-moment row away", () => {
+    const props = {
+      timeline: [{ id: "arrival", title: "Ankunft" }],
+      playing: false,
+      onPlay: vi.fn(),
+      onSelect: vi.fn(),
+      onAdd: vi.fn(),
+      onPatch: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const { container, rerender } = render(
+      <I18nProvider>
+        <TimelineStrip {...props} activeId={null} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".timeline-strip")).not.toHaveClass("has-moment");
+    rerender(
+      <I18nProvider>
+        <TimelineStrip {...props} activeId="arrival" />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".timeline-strip")).toHaveClass("has-moment");
   });
 });

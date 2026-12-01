@@ -173,6 +173,26 @@
     border-radius: var(--radius-lg);
   }
 
+  /* A map lower than the tower puts its top buttons under whatever lies above the map -- the
+     docked timeline strip on a 640px phone with a moment chosen, the toolbars of a phone on
+     its side (D-358). Then the same five buttons lie on their side, in the same order and at
+     the same 44px. The container is the React Flow root, which already has a definite size
+     (React Flow needs one) and is its own stacking context, so containing it changes no
+     layout. The limit is the tower (5 buttons, 4 gaps, padding and border: 236px) plus the
+     inset it stands on (14px): a map that high holds it flush under whatever lies above;
+     anything lower would push its top under that. The e2e test derives the limit from the
+     tokens and pins both sides. A custom property cannot stand in a container condition. */
+  .graph-viewport-surface .react-flow {
+    container: graph-viewport / size;
+  }
+
+  @container graph-viewport (height < 250px) {
+    .graph-viewport-surface .react-flow__panel.react-flow__controls {
+      flex-direction: row;
+      border-radius: var(--radius-pill);
+    }
+  }
+
   .graph-viewport-surface .react-flow__controls-button {
     width: var(--control-touch);
     height: var(--control-touch);
