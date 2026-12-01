@@ -38,6 +38,8 @@ export const common = {
   errorExampleWorldFailed: "The example world could not be opened.",
   errorWorldQuota:
     "You have reached the maximum number of worlds or the storage space for your worlds. Delete a world and empty the trash (“Delete permanently”), and there is room again. A world in the trash still counts.",
+  errorWorldRequestClaimed:
+    "An earlier attempt did not finish and is blocking this one. Check the world list to see whether the world is already there. If it isn't, reload the page and try again.",
   errorServerBusy: "The server is busy right now. Try again in a moment.",
   errorInstallForbiddenHosted:
     "On this server, the operator sets up extensions. Nothing can be installed from here.",

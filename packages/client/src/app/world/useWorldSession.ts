@@ -53,6 +53,7 @@ export function useWorldSession(
   const openWorld = useRef<WorldInfo | null>(null);
   // Which world the HTTP gateway points at right now, and which load pointed it there.
   const selection = useRef({ worldId: "", generation: 0 });
+  const createKey = useRef<{ key: string; title: string; backupUrl: string } | null>(null);
   const pendingCreatedWorld = useRef<{
     world: WorldInfo;
     title: string;
@@ -100,6 +101,9 @@ export function useWorldSession(
         setWorld(result.world);
         openWorld.current = result.world;
         setPreviewExpired(false);
+        // Another world opened: a create that comes later is a new one, not the repeat of an
+        // earlier create whose answer was lost.
+        if (source !== "create") createKey.current = null;
         return true;
       } catch (error) {
         if (generation !== loadGeneration.current) return false;
@@ -194,18 +198,41 @@ export function useWorldSession(
       if (!reuse) pendingCreatedWorld.current = null;
       const generation = ++loadGeneration.current;
       setLoadError("");
-      const loaded = await loadWorld(
-        reuse
-          ? quiltorClient.application.worlds.open(retry.world.id)
-          : quiltorClient.application.worlds.create(title, backupUrl),
-        generation,
-        "create",
-        true,
-        (created) => {
-          pendingCreatedWorld.current = { world: created, title, backupUrl };
-        },
-      );
-      if (loaded && generation === loadGeneration.current) pendingCreatedWorld.current = null;
+      // One key for this request until it succeeds or its input changes: the repeat of a create
+      // whose answer was lost then gets the world the first one made, not a second (T-431).
+      const { worlds } = quiltorClient.application;
+      let attempt = createKey.current;
+      if (attempt?.title !== title || attempt.backupUrl !== backupUrl) {
+        attempt = { key: worlds.createRequestKey(), title, backupUrl };
+        createKey.current = attempt;
+      }
+      const run = (key: string) =>
+        loadWorld(
+          reuse ? worlds.open(retry.world.id) : worlds.create(title, backupUrl, key),
+          generation,
+          "create",
+          true,
+          (created) => {
+            pendingCreatedWorld.current = { world: created, title, backupUrl };
+          },
+        );
+      let loaded: boolean;
+      try {
+        loaded = await run(attempt.key);
+      } catch (error) {
+        // An earlier attempt of this request blocks it, and nothing is there to answer with:
+        // one more try under a new key. If that fails too, the error stays for the author.
+        if (!(error instanceof ApplicationGatewayError) || error.code !== "world.request_claimed") {
+          throw error;
+        }
+        createKey.current = { key: worlds.createRequestKey(), title, backupUrl };
+        setLoadError("");
+        loaded = await run(createKey.current.key);
+      }
+      if (loaded && generation === loadGeneration.current) {
+        pendingCreatedWorld.current = null;
+        createKey.current = null;
+      }
     },
     [loadWorld],
   );

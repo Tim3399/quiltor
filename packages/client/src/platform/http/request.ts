@@ -56,6 +56,18 @@ export function withWorldBody<T extends object>(
   return state.activeWorldId ? { ...data, worldId: state.activeWorldId } : data;
 }
 
+/** The key of one create or import request: a repeat of it, after a lost answer, carries the same one (T-431). */
+export function newRequestKey(): string {
+  const id = globalThis.crypto?.randomUUID?.();
+  if (id) return id;
+  const bytes = new Uint8Array(16);
+  globalThis.crypto?.getRandomValues?.(bytes);
+  if (!bytes.some(Boolean)) {
+    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
+  }
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export function applicationCodeForHttpStatus(
   status: number | null | undefined,
 ): ApplicationErrorCategory {
@@ -123,6 +135,8 @@ function localizedStructuredErrorMessage(
   if (code === "world.example_failed") return messages.errorExampleWorldFailed;
   // A hosted server bounds the worlds of one account, by count and by size (S268-9).
   if (code === "world.quota") return messages.errorWorldQuota;
+  // An earlier attempt of the same request did not finish and blocks this one (T-431).
+  if (code === "world.request_claimed") return messages.errorWorldRequestClaimed;
   if (code === "server.busy") return messages.errorServerBusy;
   // A hosted server refuses operator-only routes such as installing the assistant (T-184).
   if (code === "install.forbidden_hosted") return messages.errorInstallForbiddenHosted;

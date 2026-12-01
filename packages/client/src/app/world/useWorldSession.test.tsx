@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { useWorldSession } from "./useWorldSession";
 
 const firstWorld = {
@@ -394,6 +394,112 @@ describe("useWorldSession", () => {
     });
     expect(result.current.trash).toEqual([]);
     expect(result.current.trashError).toBeTruthy();
+  });
+  describe("the key of a create request (T-431)", () => {
+    const created = { ...secondWorld, id: "created-world", title: "Neue Welt" };
+    const lost = new TypeError("Failed to fetch");
+
+    function arrange() {
+      vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({
+        ok: true,
+        worlds: [],
+      });
+      let counter = 0;
+      vi.spyOn(quiltorClient.application.worlds, "createRequestKey").mockImplementation(
+        () => `key-${++counter}-abcdef`,
+      );
+      vi.spyOn(quiltorClient.application.worlds, "open").mockResolvedValue({
+        ok: true,
+        world: created,
+      });
+      vi.spyOn(quiltorClient.application.manuscript, "load").mockResolvedValue(manuscript("N"));
+      vi.spyOn(quiltorClient.application.storyWorld, "load").mockResolvedValue(figures);
+      vi.spyOn(quiltorClient.application.storyboards, "load").mockResolvedValue(storyboards);
+      return vi.spyOn(quiltorClient.application.worlds, "create");
+    }
+
+    async function session() {
+      const hook = renderHook(() => useWorldSession(vi.fn()));
+      await waitFor(() => expect(hook.result.current.worlds).toEqual([]));
+      return hook.result;
+    }
+
+    it("sends the same key again after a lost answer and a new one for the next creation", async () => {
+      const create = arrange();
+      create
+        .mockRejectedValueOnce(lost)
+        .mockResolvedValueOnce({ ok: true, world: created })
+        .mockResolvedValueOnce({ ok: true, world: created });
+      const result = await session();
+      await act(async () => {
+        await expect(result.current.create("Neue Welt", "")).rejects.toThrow("Failed to fetch");
+      });
+      await act(async () => result.current.create("Neue Welt", ""));
+      // The same title once more, as a second creation of the author's own.
+      await act(async () => result.current.create("Neue Welt", ""));
+      expect(create.mock.calls.map((call) => call[2])).toEqual([
+        "key-1-abcdef",
+        "key-1-abcdef",
+        "key-2-abcdef",
+      ]);
+    });
+
+    it("takes a new key when the title changes after a lost answer", async () => {
+      const create = arrange();
+      create.mockRejectedValueOnce(lost).mockResolvedValueOnce({ ok: true, world: created });
+      const result = await session();
+      await act(async () => {
+        await expect(result.current.create("Eins", "")).rejects.toThrow();
+      });
+      await act(async () => result.current.create("Zwei", ""));
+      expect(create.mock.calls.map((call) => call[2])).toEqual(["key-1-abcdef", "key-2-abcdef"]);
+    });
+
+    it("takes a new key once when an earlier attempt blocks the request", async () => {
+      const create = arrange();
+      create
+        .mockRejectedValueOnce(new ApplicationGatewayError("blockiert", "world.request_claimed"))
+        .mockResolvedValueOnce({ ok: true, world: created });
+      const result = await session();
+      await act(async () => result.current.create("Neue Welt", ""));
+      expect(create.mock.calls.map((call) => call[2])).toEqual(["key-1-abcdef", "key-2-abcdef"]);
+      expect(result.current.world).toEqual(created);
+      expect(result.current.loadError).toBe("");
+    });
+
+    it("tries only once more, then the error stays", async () => {
+      const create = arrange();
+      create.mockRejectedValue(new ApplicationGatewayError("blockiert", "world.request_claimed"));
+      const result = await session();
+      await act(async () => {
+        await expect(result.current.create("Neue Welt", "")).rejects.toThrow("blockiert");
+      });
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(result.current.loadError).toBe("blockiert");
+    });
+
+    it("does not take another error for a blocked request", async () => {
+      const create = arrange();
+      create.mockRejectedValue(new ApplicationGatewayError("kaputt", "storage.full"));
+      const result = await session();
+      await act(async () => {
+        await expect(result.current.create("Neue Welt", "")).rejects.toThrow("kaputt");
+      });
+      expect(create).toHaveBeenCalledOnce();
+    });
+
+    it("starts a new request after another world was opened", async () => {
+      const create = arrange();
+      create.mockRejectedValueOnce(lost).mockResolvedValueOnce({ ok: true, world: created });
+      const result = await session();
+      await act(async () => {
+        await expect(result.current.create("Neue Welt", "")).rejects.toThrow();
+      });
+      await act(async () => result.current.open(created.id));
+      await act(async () => result.current.close());
+      await act(async () => result.current.create("Neue Welt", ""));
+      expect(create.mock.calls.map((call) => call[2])).toEqual(["key-1-abcdef", "key-2-abcdef"]);
+    });
   });
   it("binds loaded documents to exactly the selection that loaded them", async () => {
     vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({

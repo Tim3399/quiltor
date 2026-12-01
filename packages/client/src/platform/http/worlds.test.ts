@@ -53,6 +53,28 @@ function response(body: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("worlds HTTP port", () => {
+  it("sends the request key of a create in the body, and none without one", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => response({ ok: true, world }));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+
+    await gateway.create("Welt", "", "0123abcd-4567-89ab-cdef-0123456789ab");
+    await gateway.create("Welt", "");
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      title: "Welt",
+      backupUrl: "",
+      requestKey: "0123abcd-4567-89ab-cdef-0123456789ab",
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ title: "Welt", backupUrl: "" });
+  });
+
+  it("makes keys the server accepts, a new one each time", () => {
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    const keys = [gateway.createRequestKey(), gateway.createRequestKey()];
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
   it.each(posts)("preserves $name serialization failure timing before fetch", async (post) => {
     const failure = new Error("Serialization failed");
     const fetchMock = vi.fn();

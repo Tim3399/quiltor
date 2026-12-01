@@ -1,7 +1,13 @@
 import type { WorldsGateway } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeTrashedWorldInfoV1, decodeWorldInfoV1 } from "../contracts/v1/worlds";
-import { type HttpApplicationState, postJson, requestJson, selectWorld } from "./request";
+import {
+  type HttpApplicationState,
+  newRequestKey,
+  postJson,
+  requestJson,
+  selectWorld,
+} from "./request";
 
 export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGateway {
   return {
@@ -27,10 +33,12 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
       });
       return { ...wire, world: decodeWorldInfoV1(wire.world) };
     },
-    create: async (title: string, backupUrl: string) => {
+    createRequestKey: newRequestKey,
+    create: async (title: string, backupUrl: string, requestKey?: string) => {
       const wire = await postJson<{ ok: boolean; world: WorldInfoWireV1 }>("/api/worlds/create", {
         title,
         backupUrl,
+        ...(requestKey ? { requestKey } : {}),
       });
       return { ...wire, world: decodeWorldInfoV1(wire.world) };
     },
