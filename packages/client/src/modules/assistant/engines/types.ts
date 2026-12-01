@@ -17,7 +17,10 @@ export type AssistantEngineWire = {
 
 /** The error codes the relay accepts from a browser (CLIENT_ERROR_CODES on the server). */
 type ClientEngineErrorCode =
-  "context_too_large" | "engine_unavailable" | "provider_error" | "cancelled";
+  | "context_too_large"
+  | "engine_unavailable"
+  | "provider_error"
+  | "cancelled";
 
 type ClientEngineOutput = {
   content: string;

@@ -927,6 +927,27 @@ describe("webllm executor", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  it("starts no load after a pause that came back too late, and the next ticket loads at once", async () => {
+    // A hidden page: the five seconds asked for take sixty.
+    await afterAReset(
+      { backAt: 30_000, limits: { answerBySeconds: 200 } },
+      async ({ load, outcome, execute }) => {
+        const timer = globalThis.setTimeout;
+        const late = vi
+          .spyOn(globalThis, "setTimeout")
+          .mockImplementation(((run: () => void, ms?: number) =>
+            timer(run, ms === 5_000 ? 60_000 : ms)) as never);
+        await vi.advanceTimersByTimeAsync(80_000);
+        late.mockRestore();
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: "the GPU has not come back yet" },
+        });
+        expect(load).toHaveBeenCalledTimes(1);
+        await expect(execute()).resolves.toEqual(FRESH);
+      },
+    );
+  });
+
   it("stops waiting on an abort and neither asks nor loads again", async () => {
     await afterAReset({ backAt: Infinity }, async ({ load, state, outcome, controller }) => {
       await vi.advanceTimersByTimeAsync(20_000);

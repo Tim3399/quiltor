@@ -101,7 +101,10 @@ export function createGpuWatch({
           if (found === "ready") {
             seen = true;
             goneSince = null;
-            return waited ? "returned" : "ready";
+            if (!waited) return "ready";
+            // A hidden page's timers run late, up to a minute: the GPU is back, but this ticket's
+            // time for a load is over (F-433-1). The next one loads at once.
+            return performance.now() > latest ? "gone" : "returned";
           }
           if (!seen && !(await hadAdapter())) return "never";
           if (found !== "missing") return found === "software" ? "gone" : "never";
