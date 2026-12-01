@@ -29,7 +29,7 @@ export interface DraftOwner {
   worldId: string;
 }
 
-export interface StoredDraft<T = unknown> {
+interface StoredDraft<T = unknown> {
   family: DocumentFamily;
   savedAt: number;
   /** The revision the draft was edited on; adopting it saves against exactly this one. */

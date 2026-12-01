@@ -1,3 +1,4 @@
+import { quiltorClient } from "../../platform";
 import { type DocumentFamily, listDrafts, type PageDraft } from "./draftStore";
 
 /** Drafts as the tests of the app put them down and look for them. */
@@ -13,18 +14,19 @@ export function seedV1Draft(
   value: unknown,
   baseRevision: number | undefined,
 ): void {
+  const { preferences } = quiltorClient.platform;
   const key = `quiltor.draft.v1:${encodeURIComponent(owner.sub)}:${encodeURIComponent(owner.worldId)}:${family}`;
   const index = `${INDEX}${encodeURIComponent(owner.sub)}`;
-  localStorage.setItem(key, JSON.stringify({ family, savedAt: Date.now(), baseRevision, value }));
-  const keys = JSON.parse(localStorage.getItem(index) ?? "[]") as string[];
-  localStorage.setItem(index, JSON.stringify([...new Set([...keys, key])]));
+  preferences.set(key, JSON.stringify({ family, savedAt: Date.now(), baseRevision, value }));
+  const keys = JSON.parse(preferences.get(index) ?? "[]") as string[];
+  preferences.set(index, JSON.stringify([...new Set([...keys, key])]));
 }
 
 /** Every key of a draft, whoever kept it. */
 export function draftKeys(): string[] {
-  return Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? "").filter(
-    (key) => key.startsWith("quiltor.draft.") && !key.includes(":index:"),
-  );
+  return quiltorClient.platform.preferences
+    .keys()
+    .filter((key) => key.startsWith("quiltor.draft.") && !key.includes(":index:"));
 }
 
 /** The newest draft of this account, world and family, whichever page kept it. */

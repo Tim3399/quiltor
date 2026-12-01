@@ -411,7 +411,9 @@ describe("what is promised without a connection", () => {
     await waitFor(() => expect(notice()).toHaveTextContent(KEPT), { timeout: 3000 });
     await type("Figur");
     expect(notice()).not.toHaveTextContent(KEPT);
-    expect(notice()).toHaveTextContent("Lass dieses Fenster offen");
+    expect(notice()).toHaveTextContent(
+      "Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
   });
 });
 
@@ -485,7 +487,7 @@ describe("a draft that does not fit (F-427-1)", () => {
     await typeWhere(ended());
     expect(notice()).toHaveTextContent(NO_SPACE);
     expect(document.querySelector(".app-save-status")).toHaveTextContent(
-      "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen",
+      "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
     );
   });
 
@@ -494,7 +496,9 @@ describe("a draft that does not fit (F-427-1)", () => {
       throw new DOMException("", "SecurityError");
     });
     await typeWhere(lost());
-    expect(notice()).toHaveTextContent("Keine Verbindung zu Quiltor. Lass dieses Fenster offen");
+    expect(notice()).toHaveTextContent(
+      "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
     expect(notice()).not.toHaveTextContent(NO_SPACE);
   });
 
