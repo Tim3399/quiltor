@@ -209,6 +209,11 @@ _discovery: dict[str, dict] = {}
 _tokens: dict[str, tuple[float, dict]] = {}
 _account_locks: dict[str, threading.RLock] = {}
 STAGING_PREFIX = ".quiltor-upload-"
+# A whole staging name: the prefix and the eight characters tempfile.mkstemp draws.
+STAGING_NAME = re.compile(re.escape(STAGING_PREFIX) + r"[a-z0-9_]{8}")
+# Where one is written, below <account>/<world>: an upload into blobs, and _atomic_write
+# beside its target, a manifest in snapshots or sync.json in the world itself.
+STAGING_DIRECTORIES = (("blobs",), ("snapshots",), ())
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -523,7 +528,7 @@ def _read_file_limited(path: Path, maximum: int) -> bytes:
 def _atomic_write(target: Path, payload: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     _safe_storage_path(*target.relative_to(ROOT).parts)
-    descriptor, staged_name = tempfile.mkstemp(prefix=".quiltor-upload-", dir=target.parent)
+    descriptor, staged_name = tempfile.mkstemp(prefix=STAGING_PREFIX, dir=target.parent)
     staged = Path(staged_name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -1279,9 +1284,10 @@ def _sweep_interrupted_uploads() -> tuple[int, int]:
 
     Only call this while holding `_storage_process_lock`, before the server accepts a
     connection: then no process is uploading into this root, so every staging file is
-    abandoned. It deletes, so it is narrow: regular files named with STAGING_PREFIX, exactly
-    in `<account>/<world>/blobs`, through directories that are neither links nor reparse
-    points. Nothing else is touched, and no failure keeps the server from starting.
+    abandoned. It deletes, so it is narrow: regular files whose whole name is a STAGING_NAME,
+    exactly in the STAGING_DIRECTORIES of `<account>/<world>`, through directories that are
+    neither links nor reparse points. Nothing else is touched, and no failure keeps the server
+    from starting.
     """
 
     removed = failed = 0
@@ -1293,7 +1299,7 @@ def _sweep_interrupted_uploads() -> tuple[int, int]:
             if mode is None or not stat.S_ISDIR(mode):
                 return []
             return [directory / name for name in sorted(os.listdir(directory))]
-        except FileNotFoundError:
+        except (FileNotFoundError, NotADirectoryError):
             return []
         except OSError:
             failed += 1
@@ -1306,24 +1312,25 @@ def _sweep_interrupted_uploads() -> tuple[int, int]:
         for world in children(account):
             if not NAME_RE.fullmatch(world.name):
                 continue
-            try:
-                blobs = _safe_storage_path(account.name, world.name, "blobs")
-            except BackupContractError:
-                failed += 1
-                continue
-            for path in children(blobs):
-                if not path.name.startswith(STAGING_PREFIX):
-                    continue
+            for below in STAGING_DIRECTORIES:
                 try:
-                    mode = _unlinked_mode(path)
-                    if mode is None or not stat.S_ISREG(mode):
-                        continue
-                    path.unlink()
-                    removed += 1
-                except FileNotFoundError:
-                    continue
-                except OSError:
+                    directory = _safe_storage_path(account.name, world.name, *below)
+                except BackupContractError:
                     failed += 1
+                    continue
+                for path in children(directory):
+                    if not STAGING_NAME.fullmatch(path.name):
+                        continue
+                    try:
+                        mode = _unlinked_mode(path)
+                        if mode is None or not stat.S_ISREG(mode):
+                            continue
+                        path.unlink()
+                        removed += 1
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        failed += 1
     return removed, failed
 
 

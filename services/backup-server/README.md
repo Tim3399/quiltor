@@ -12,8 +12,8 @@ python services/backup-server/server.py --port 9000
 ```
 
 At start the server takes the advisory lock on the storage root and removes the
-files an upload left behind when the process was killed (`.quiltor-upload-…` in an
-account's `blobs` directory); they would otherwise count against the account's
+files a write left behind when the process was killed (`.quiltor-upload-…` in a
+world's directory, its `blobs` and its `snapshots`); they would otherwise count against the account's
 limit forever. A second process on the same root is refused before it cleans up
 anything. A file that cannot be removed is reported as a count and does not stop
 the start.

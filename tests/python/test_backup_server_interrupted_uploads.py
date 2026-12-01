@@ -68,6 +68,10 @@ class SweepTests(unittest.TestCase):
             for name in (
                 "0" * 64,
                 "quiltor-upload-ab12cd34",
+                ORPHAN + "5",
+                ORPHAN[:-1],
+                ORPHAN + ".json",
+                ORPHAN.upper(),
                 "x" + ORPHAN,
                 ".quiltor-uploadab12",
                 ".quiltor-other",
@@ -76,13 +80,43 @@ class SweepTests(unittest.TestCase):
         self.assertEqual(self.sweep(), (0, 0))
         self.assertTrue(all(path.exists() for path in kept))
 
+    def test_an_interrupted_manifest_or_sync_head_goes_and_its_neighbours_stay(self):
+        world = self.root / "account-a" / "world-1"
+        orphans = [self.write(world / ORPHAN), self.write(world / "snapshots" / ORPHAN)]
+        kept = [
+            self.write(world / "sync.json"),
+            self.write(world / "snapshots" / ("0" * 64 + ".json")),
+            self.write(world / (ORPHAN + ".json")),
+            self.write(world / "snapshots" / ("x" + ORPHAN)),
+        ]
+        directory = self.write(world / ".quiltor-upload-directry" / "content")
+        self.assertEqual(self.sweep(), (2, 0))
+        self.assertEqual([path for path in orphans if path.exists()], [])
+        self.assertTrue(all(path.exists() for path in [*kept, directory]))
+
+    def test_every_write_of_the_server_uses_a_name_and_place_the_sweep_knows(self):
+        """A crash right before the rename: what is left must be what the sweep removes."""
+        world = self.root / "account-a" / "world-1"
+        left = []
+
+        def crash(path, target):
+            left.append(path)
+            raise KeyboardInterrupt
+
+        with patch.object(Path, "replace", crash), patch.object(Path, "unlink"):
+            for target in (world / "sync.json", world / "snapshots" / ("0" * 64 + ".json")):
+                with self.assertRaises(KeyboardInterrupt):
+                    self.server._atomic_write(target, b"payload")
+        self.assertEqual([path.exists() for path in left], [True, True])
+        self.assertEqual(self.sweep(), (2, 0))
+
     def test_the_wrong_depth_stays(self):
         kept = [
             self.write(self.root / ORPHAN),
             self.write(self.root / "account-a" / ORPHAN),
-            self.write(self.root / "account-a" / "world-1" / ORPHAN),
-            self.write(self.root / "account-a" / "world-1" / "snapshots" / ORPHAN),
-            self.write(self.root / "account-a" / "blobs" / ORPHAN),
+            self.write(self.root / "account-a" / "world-1" / "other" / ORPHAN),
+            self.write(self.root / "account-a" / "world-1" / "snapshots" / "deeper" / ORPHAN),
+            self.write(self.root / "account-a" / "stray-file"),
             self.write(self.blobs / "deeper" / ORPHAN),
             self.write(self.root / ".quiltor-expired" / "account-x-1" / "blobs" / ORPHAN),
             self.write(self.root / "account-a" / ".hidden" / "blobs" / ORPHAN),
@@ -103,6 +137,7 @@ class SweepTests(unittest.TestCase):
             (self.root / "account-a" / "world-linked", self.outside / "world-1"),
             (self.root / "account-a" / "world-3" / "blobs", self.outside / "world-1" / "blobs"),
             (self.blobs / ORPHAN, self.outside),
+            (self.root / "account-a" / "world-4" / "snapshots", self.outside / "world-1" / "blobs"),
         ):
             with self.subTest(link=link.name):
                 link.parent.mkdir(parents=True, exist_ok=True)
@@ -145,8 +180,8 @@ class SweepTests(unittest.TestCase):
         self.assertTrue(orphan.exists())
 
     def test_a_file_that_cannot_be_removed_is_counted_and_the_rest_goes_on(self):
-        stuck = self.write(self.blobs / (ORPHAN + "-a"))
-        other = self.write(self.blobs / (ORPHAN + "-b"))
+        stuck = self.write(self.blobs / ".quiltor-upload-aaaaaaaa")
+        other = self.write(self.blobs / ".quiltor-upload-bbbbbbbb")
         real = Path.unlink
 
         def unlink(path, *args, **kwargs):
