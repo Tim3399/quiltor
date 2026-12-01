@@ -117,9 +117,9 @@ afterEach(() => {
   localStorage.clear();
 });
 
-const BAR = new RegExp(
-  "Die Datei dieser Welt ist beschädigt. Quiltor legt keine neuen Sicherungen an, damit die vorhandenen erhalten bleiben.",
-);
+const BAR_TEXT =
+  "Die Datei dieser Welt ist beschädigt. Quiltor legt keine neuen Sicherungen an, damit die vorhandenen erhalten bleiben.";
+const BAR = new RegExp(BAR_TEXT);
 
 async function edit(name: string) {
   fireEvent.click(await screen.findByRole("button", { name }));
