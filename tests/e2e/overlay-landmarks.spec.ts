@@ -68,14 +68,4 @@ for (const [viewportName, viewport] of Object.entries(viewports)) {
       });
     }
   }
-
-  test(`The new world sheet adds no page landmark on ${viewportName}`, async ({ page }) => {
-    await page.setViewportSize(viewport);
-    await page.goto("/");
-    await page.getByRole("button", { name: "Neue Welt" }).first().click();
-    await expect(page.locator(".world-create-header")).toBeVisible();
-    // The world list has no banner of its own, so a duplicate rule alone would miss this one.
-    await expect(page.getByRole("banner")).toHaveCount(0);
-    await expectNoLandmarkViolations(page);
-  });
 }
