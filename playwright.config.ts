@@ -35,6 +35,9 @@ const singleViewportSpecs = [
   // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
   // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
   "**/save-answer-lost-cases.spec.ts",
+  // Sets its own size (320 and 360px) and touch in every test to see the world list's date line
+  // at the width where it was cut off (T-444); the project's viewport never reaches it.
+  "**/world-list-description.spec.ts",
 ];
 
 export default defineConfig({
