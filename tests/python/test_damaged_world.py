@@ -126,6 +126,7 @@ class DamagedWorldRouteTests(unittest.TestCase):
     def test_no_number_of_saves_pushes_a_good_backup_out(self) -> None:
         good = self._fill_rotation()
         _damage_text(self.database)
+        answer: dict[str, Any] = {}
         for kind, envelope, expected in (
             ("manuscript", self.good, 500),
             ("storyboards", self.boards, 200),
