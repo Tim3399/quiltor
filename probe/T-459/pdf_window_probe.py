@@ -881,18 +881,71 @@ def summary(out: Path, rows: list[dict], environment: dict) -> None:
     (out / "results.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+#: What the step log shows of a case: the result in short, then the beginning of each file.
+SHOWN_FILES = ("process.log", "server.log")
+SHOWN_LINES = 40
+SHOWN_RESULT = (
+    "stage",
+    "renderStates",
+    "hiddenLoaded",
+    "hiddenError",
+    "pdfFile",
+    "pdfAnswer",
+    "pdfError",
+    "frozen",
+    "probeError",
+    "controls",
+    "saves",
+    "windowAfter",
+)
+
+
+def show(out: Path) -> int:
+    """The published evidence once more, for the step log. Reads nothing but `out`.
+
+    publish() has looked for every known secret in these files; they are looked through again
+    here for anything that has the shape of one, all of them before the first line is printed.
+    """
+    parts: list[tuple[str, str]] = []
+    with suppress(OSError):
+        parts.append(("results.md", (out / "results.md").read_text(encoding="utf-8")))
+    for case in CASES:
+        with suppress(OSError, ValueError):
+            result = json.loads((out / case / "result.json").read_text(encoding="utf-8"))
+            short = {name: result[name] for name in SHOWN_RESULT if result.get(name) is not None}
+            parts.append((f"{case}/result.json (short)", json.dumps(short, indent=1)))
+        for name in SHOWN_FILES:
+            with suppress(OSError):
+                lines = (out / case / name).read_text(encoding="utf-8").splitlines()
+                # An error stands where it happened, not at the beginning.
+                errors = [line for line in lines if '"level": "error"' in line]
+                shown = lines[:SHOWN_LINES] + errors[:SHOWN_LINES]
+                parts.append((f"{case}/{name}", "\n".join(line[:2000] for line in shown)))
+    suspicious = [title for title, text in parts if SECRET_PATTERN.search(text)]
+    if suspicious:
+        print(f"Something that looks like a secret is in {suspicious}; nothing is shown.")
+        return 1
+    for title, text in parts or [("nothing", "The probe published no evidence.")]:
+        print(f"===== {title}\n{text}\n", flush=True)
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run")
     run.add_argument("--out", required=True)
     run.add_argument("--case", action="append", choices=list(CASES))
+    shown = commands.add_parser("show")
+    shown.add_argument("--out", required=True)
     one = commands.add_parser("child")
     one.add_argument("--case", required=True)
     one.add_argument("--folder", required=True)
     arguments = parser.parse_args()
     if arguments.command == "child":
         return child(arguments.case, Path(arguments.folder))
+    if arguments.command == "show":
+        return show(Path(arguments.out).resolve())
     return harness(Path(arguments.out).resolve(), arguments.case or list(CASES))
 
 

@@ -53,8 +53,16 @@ jobs:
         timeout-minutes: 27
         run: python probe/T-459/pdf_window_probe.py run --out probe-out
 
-      - name: Summarise
+      # Into the step log as well, from the redacted files only; missing files are no error. It
+      # comes first: what looks like a secret stops the summary below too.
+      - name: Show the evidence
+        id: show
         if: always()
+        shell: bash
+        run: python probe/T-459/pdf_window_probe.py show --out probe-out
+
+      - name: Summarise
+        if: always() && steps.show.outcome == 'success'
         shell: bash
         run: |
           if [ -f probe-out/results.md ]; then
@@ -64,7 +72,7 @@ jobs:
           fi
 
       - name: Upload the evidence
-        if: always()
+        if: always() && steps.show.outcome == 'success'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: probe-t459-windows-2025
