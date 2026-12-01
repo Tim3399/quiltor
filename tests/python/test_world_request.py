@@ -322,6 +322,24 @@ class RequestedWorldTests(unittest.TestCase):
                     self.paths, "bob", SCOPE_CREATE, KEY, create_fingerprint("Atlas", "")
                 )
 
+    def test_a_world_renamed_since_is_still_the_one_of_the_request(self) -> None:
+        first = self._create()
+        path = world_catalog.world_db_path(first["id"], paths=self.paths)
+        with world_catalog.open_existing(path) as database:
+            database.execute("UPDATE meta SET value='Neuer Name' WHERE key='world_title'")
+        again = self._create()
+        self.assertEqual((again["id"], again["title"]), (first["id"], "Neuer Name"))
+        self.assertEqual(len(self._files()), 1)
+
+    def test_a_world_in_the_trash_is_not_answered_with(self) -> None:
+        first = self._create()
+        world_catalog.delete_world(first["id"], "alice", paths=self.paths)
+        with self.assertRaises(WorldRequestClaimed):
+            self._create()
+        # Out of the trash again it is the request's world as before.
+        world_catalog.restore_world(first["id"], "alice", paths=self.paths)
+        self.assertEqual(self._create()["id"], first["id"])
+
     def test_the_other_kind_of_request_does_not_find_it(self) -> None:
         self._create()
         self.assertIsNone(

@@ -73,19 +73,22 @@ def find_requested_world(
     """The world this request already made, or None when it has not made one.
 
     Raises ConflictingWorldRequest when the id is taken by a world that is not this request's:
-    another fingerprint, another account, or a world nobody stamped.
+    another fingerprint, another account, or a world nobody stamped. A world that was renamed
+    since is still this request's (the fingerprint is what the request carried, stamped when
+    the world was made). One that is in the trash raises WorldRequestClaimed, which the client
+    answers with a new key; a world whose removal has begun (T-435) is to be read the same way.
     """
 
     world_id = request_world_id(owner_sub, scope, key)
     path = world_catalog.world_db_path(world_id, paths=paths)
     if not path.exists():
         return None
-    wanted = (*_STAMP_KEYS, "world_title", "backup_endpoint", "owner_sub")
+    wanted = (*_STAMP_KEYS, "world_title", "backup_endpoint", "owner_sub", "deleted_at")
     try:
         with world_catalog.open_existing(path) as database:
             values = dict(
                 database.execute(
-                    "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?)",
+                    "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?,?)",
                     wanted,
                 ).fetchall()
             )
@@ -98,6 +101,10 @@ def find_requested_world(
         or not owner_matches(values.get("owner_sub"), owner_sub)
     ):
         raise ConflictingWorldRequest("This request key was already used for something else.")
+    if values.get("deleted_at"):
+        # The world is this request's, but the author has put it in the trash since: answering
+        # with it would hand back a world that cannot be opened. The client takes a new key.
+        raise WorldRequestClaimed("The world of this request is in the trash.")
     return {
         "id": world_id,
         "title": values.get("world_title", ""),
