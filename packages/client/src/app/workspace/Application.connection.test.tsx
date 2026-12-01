@@ -370,12 +370,51 @@ describe("signing out when the request fails", () => {
     save.mockResolvedValue(saved);
     fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
     await waitFor(() => expect(notice()).toBeNull());
+
+    // That session may end as any other: the answer of the earlier sign-out is not its own.
+    save.mockRejectedValue(
+      new ApplicationGatewayError("Bitte melde dich an.", "auth.unauthenticated", {
+        category: "unauthorized",
+      }),
+    );
+    type("Anfang+");
+    await choose("Abmelden");
+    expect(await screen.findByText(LOGOUT_SAVE_FAILED)).toBeVisible();
+    expect(shell.leave).not.toHaveBeenCalled();
+    save.mockResolvedValue(saved);
+
     shell.logout.mockReset().mockResolvedValue({ logoutUrl: "https://id.test/second" });
     await choose("Abmelden");
     await waitFor(() =>
       expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/second" }),
     );
     expect(shell.logout).toHaveBeenCalledOnce();
+  });
+
+  it("waits for a save that is still out when the session ends", async () => {
+    let end: (result: { logoutUrl?: string }) => void = () => undefined;
+    shell.logout.mockReturnValue(
+      new Promise((resolve) => {
+        end = resolve;
+      }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    await choose("Abmelden");
+    await waitFor(() => expect(shell.logout).toHaveBeenCalled());
+    let arrive: () => void = () => undefined;
+    save.mockReturnValueOnce(
+      new Promise((resolve) => {
+        arrive = () => resolve(saved);
+      }),
+    );
+    type("Anfang");
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 });
+    await act(async () => end({}));
+    expect(shell.leave).not.toHaveBeenCalled();
+    await act(async () => arrive());
+    await waitFor(() => expect(shell.leave).toHaveBeenCalled());
+    expect(screen.queryByText(LOGGED_OUT_UNSAVED)).toBeNull();
   });
 
   it("goes on to the provider on the second click and keeps only the unsaved draft", async () => {
