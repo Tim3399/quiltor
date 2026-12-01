@@ -160,6 +160,16 @@ describe("keeping", () => {
     expect(drafts().keepForLeaving([["manuscript", text("neu")]])).toBeNull();
   });
 
+  it("takes a store for full that has no room for even one character more", () => {
+    localStorage.setItem("voll", "x");
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    const { keep, drafts } = use();
+    keep(text("neu"));
+    expect(drafts().states).toEqual({ manuscript: "no-space" });
+  });
+
   it("does not take the session's copy of a refused write for a kept draft (F-427-5)", () => {
     vi.spyOn(localStorage, "setItem").mockImplementation(() => undefined);
     const { drafts } = use();

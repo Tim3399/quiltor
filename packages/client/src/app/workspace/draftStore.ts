@@ -285,8 +285,12 @@ export function rewriteDraft(found: FoundDraft, saves: readonly SaveMark[]): boo
   }
 }
 
-/** Whether the device keeps anything at all: a store that is full, or one that is blocked? */
+/**
+ * Whether the device keeps anything at all: a store that is full, or one that is blocked? A
+ * blocked one shows no keys; a full one may have no room for even the shortest.
+ */
 export function storeIsOpen(): boolean {
+  if (storedKeys().length > 0) return true;
   const key = `${PREFIX_V2}:probe`;
   try {
     const open = storage().setDurable(key, "1");
