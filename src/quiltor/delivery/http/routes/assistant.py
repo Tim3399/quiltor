@@ -265,6 +265,7 @@ def create_job(handler, request: Request, app) -> None:
             # retry (200) keeps the binding of the first request (T-61 Teil 3).
             app.relay_tickets.bind_job(
                 job["id"],
+                engine.public(),
                 sub=request.session.sub,
                 session_id=session_key(request.session),
                 world_id=world.id,
