@@ -98,15 +98,11 @@ def _open_readable(target: Path) -> sqlite3.Connection:
     with target.open("rb") as handle:
         if handle.read(16) != b"SQLite format 3\x00":
             raise restore_failed()
-    connection: sqlite3.Connection | None = None
     try:
         # Its wait comes on top of the copy's own, all of it under the application lock.
-        connection = connect(target, must_exist=True, timeout=_OPEN_SECONDS)
-        return connection
-    except BaseException as error:
-        if connection is not None:
-            connection.close()
-        if isinstance(error, sqlite3.DatabaseError) and not _is_busy(error):
+        return connect(target, must_exist=True, timeout=_OPEN_SECONDS)
+    except sqlite3.DatabaseError as error:
+        if not _is_busy(error):
             raise restore_failed() from error
         raise
 
