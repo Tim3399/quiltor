@@ -1,0 +1,82 @@
+name: "NEVER MERGE: T-459-2 book PDF variants probe"
+
+permissions:
+  contents: read
+
+# NEVER MERGE. Evidence for T-459-2 on a throwaway branch (probe/T-459-2).
+# The real quiltor.hosts.desktop.app.main() of this checkout in a real WebView2 window (pywebview
+# from the release lock file, hash-checked): does POST /api/book.pdf deliver a PDF, what fails
+# otherwise, and is the window still signed in 95 s later. The run is red only when something
+# could not be measured; a failing PDF is a successful measurement.
+# The push trigger is what starts it: a dispatch-only file cannot be started from a branch while it
+# is missing from the default branch. Pushing probe/T-459-2 starts exactly one run per push; there is
+# no paths filter on purpose.
+on:
+  push:
+    branches: ["probe/T-459-2"]
+  workflow_dispatch:
+
+concurrency:
+  group: probe-t459-2-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    name: Probe on windows-2025
+    runs-on: windows-2025
+    # Seven cases, each bounded by the harness (300 + 6 x 460 s = 51 min at worst);
+    # installing the lock takes a few minutes.
+    timeout-minutes: 70
+    env:
+      PYTHONUTF8: "1"
+      LOCK: distribution/desktop/windows/direct/requirements.lock
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.12.10"
+
+      # The same two commands the release job uses, so pywebview and pythonnet are exactly what
+      # ships. The checkout's src/ and committed dist/ are run as they are.
+      - name: Install the locked packages
+        shell: bash
+        run: |
+          python -m pip install --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --require-hashes --no-build-isolation --requirement "$LOCK"
+          # Playwright drives the runner's own Edge or Chrome; no browser is downloaded.
+          python -m pip install --require-hashes --only-binary=:all: --no-deps --requirement probe/T-459-2/playwright.requirements.txt
+          python -m pip show pywebview pythonnet playwright
+
+      - name: Run the probe
+        shell: bash
+        timeout-minutes: 55
+        run: python probe/T-459-2/pdf_variants_probe.py run --out probe-out
+
+      # Into the step log as well, from the redacted files only; missing files are no error. It
+      # comes first: what looks like a secret stops the summary below too.
+      - name: Show the evidence
+        id: show
+        if: always()
+        shell: bash
+        run: python probe/T-459-2/pdf_variants_probe.py show --out probe-out
+
+      - name: Summarise
+        if: always() && steps.show.outcome == 'success'
+        shell: bash
+        run: |
+          if [ -f probe-out/results.md ]; then
+            cat probe-out/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The probe wrote no results; see the step log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the evidence
+        if: always() && steps.show.outcome == 'success'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: probe-t459-2-windows-2025
+          if-no-files-found: warn
+          path: probe-out/
