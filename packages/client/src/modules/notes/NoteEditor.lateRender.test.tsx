@@ -114,6 +114,21 @@ describe("a note whose owner answers late (T-454)", () => {
     expect(note.onChange).toHaveBeenCalledTimes(3);
   });
 
+  it("settles what a repeated report left open of a text reported twice", () => {
+    vi.useFakeTimers();
+    const note = lateOwner();
+    note.type("b", 10);
+    note.type("b", 11);
+    note.remove(11, 12);
+    act(() => void vi.advanceTimersByTime(REPORT_AGAIN_MS));
+    expect(note.onChange).toHaveBeenCalledTimes(4);
+    note.answer("Hallo Weltb", []);
+    expect(note.bold()).toBe("Welt");
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(note.onChange).toHaveBeenCalledTimes(4);
+    expect(note.bold()).toBeUndefined();
+  });
+
   it("takes the owner's marks again after a text was typed and deleted between two renders", () => {
     vi.useFakeTimers();
     const note = lateOwner();

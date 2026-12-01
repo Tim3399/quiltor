@@ -311,14 +311,22 @@ export function ManuscriptEditor({
       return true;
     };
     // Once per pause: the owner may have missed a report, or the text went there and back.
-    const checkArrival = (current: EditorView) => {
+    // The second look only settles: a text reported twice can leave an entry open that the
+    // repeated report came back for.
+    const checkArrival = (current: EditorView, look: "first" | "second" | "last") => {
       if (!guardRef.current.pending || readOnlyRef.current) return;
       const text = current.state.doc.toString();
       if (text === renderedRef.current.value) {
         guardRef.current.clear();
         return;
       }
+      if (look === "second") return;
       changeRef.current(text, mentionsRef.current, marksRef.current, true);
+      if (look === "first")
+        reportAgainTimer.current = setTimeout(
+          () => checkArrival(current, "second"),
+          REPORT_AGAIN_MS,
+        );
     };
     const clampPosition = (position: number) => Math.max(0, Math.min(position, value.length));
     const startSelection =
@@ -523,7 +531,7 @@ export function ManuscriptEditor({
                 changeRef.current(text, nextMentions, nextMarks);
                 clearTimeout(reportAgainTimer.current);
                 reportAgainTimer.current = setTimeout(
-                  () => checkArrival(update.view),
+                  () => checkArrival(update.view, "first"),
                   REPORT_AGAIN_MS,
                 );
               }
@@ -672,7 +680,7 @@ export function ManuscriptEditor({
     reportViewSelection(instance);
     return () => {
       clearTimeout(reportAgainTimer.current);
-      checkArrival(instance);
+      checkArrival(instance, "last");
       selectionRef.current(null);
       editorRef.current = null;
       view.current = null;

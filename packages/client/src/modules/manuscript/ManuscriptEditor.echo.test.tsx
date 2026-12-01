@@ -247,6 +247,41 @@ describe("ManuscriptEditor with an owner that answers late (T-454)", () => {
     ]);
   });
 
+  it("settles what a repeated report left open of a text reported twice", () => {
+    vi.useFakeTimers();
+    const editor = lateOwner({ value: "" });
+    editor.type("b", 0);
+    editor.type("b");
+    editor.remove(1, 2);
+    // The owner missed all of it and gets the text once more.
+    act(() => void vi.advanceTimersByTime(REPORT_AGAIN_MS));
+    expect(editor.onChange).toHaveBeenCalledTimes(4);
+    editor.answer({ value: "b" });
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(editor.onChange).toHaveBeenCalledTimes(4);
+    editor.answer({ marks: [{ kind: "bold", from: 0, to: 1 }] });
+    editor.type("!", 1);
+    expect(requireValue(editor.onChange.mock.lastCall)[2]).toEqual([
+      { kind: "bold", from: 0, to: 1 },
+    ]);
+  });
+
+  it.each([
+    [
+      "issues",
+      { issues: [{ id: "i", from: 10, to: 14 }] as unknown as Props["issues"] },
+      ".writing-issue",
+    ],
+    ["a held selection", { held: { from: 10, to: 14 } }, ".held-selection"],
+  ])("goes on after %s behind the end of a shorter text", (_, props, drawn) => {
+    const editor = lateOwner({ value: "kurz" });
+    editor.answer(props);
+    editor.type("x", 4);
+    editor.remove(0, 1);
+    expect(editor.text()).toBe("urzx");
+    expect(editor.container.querySelector(drawn)).toBeNull();
+  });
+
   it("reports an open text when it goes away, and nothing when none is open", () => {
     const editor = lateOwner();
     editor.type("a", 10);

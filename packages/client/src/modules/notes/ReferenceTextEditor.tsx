@@ -411,7 +411,9 @@ export function ReferenceTextEditor({
   useLayoutEffect(() => {
     if (!host.current) return;
     // Once per pause: the owner may have missed a report, or the text went there and back.
-    const checkArrival = (current: EditorView) => {
+    // The second look only settles: a text reported twice can leave an entry open that the
+    // repeated report came back for.
+    const checkArrival = (current: EditorView, look: "first" | "second") => {
       if (!guardRef.current.pending) return;
       const text = current.state.doc.toString();
       if (text === renderedRef.current) {
@@ -419,11 +421,13 @@ export function ReferenceTextEditor({
         setSettled((count) => count + 1);
         return;
       }
+      if (look === "second") return;
       changeRef.current(
         text,
         [...current.state.field(referenceState).references],
         [...current.state.field(noteMarkState).marks],
       );
+      reportAgainTimer.current = setTimeout(() => checkArrival(current, "second"), REPORT_AGAIN_MS);
     };
     const instance = new EditorView({
       parent: host.current,
@@ -550,7 +554,7 @@ export function ReferenceTextEditor({
                 changeRef.current(text, nextReferences, nextMarks);
                 clearTimeout(reportAgainTimer.current);
                 reportAgainTimer.current = setTimeout(
-                  () => checkArrival(update.view),
+                  () => checkArrival(update.view, "first"),
                   REPORT_AGAIN_MS,
                 );
               }
