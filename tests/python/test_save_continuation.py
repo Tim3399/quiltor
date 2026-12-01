@@ -178,8 +178,13 @@ class SaveContinuationTests(_LiveServer):
         n = self.base["manuscript"]
         first = self.ok(self.put("A", n, f"{A}:1"))
         before = self.receipt()
-        chapter = {"id": "chapter-1", "title": "T", "body": "x", "note": ""}
-        chapter["storyTime"] = {"startMomentId": "kein-solcher-moment"}  # type: ignore[assignment]
+        chapter = {
+            "id": "chapter-1",
+            "title": "T",
+            "body": "x",
+            "note": "",
+            "storyTime": {"startMomentId": "kein-solcher-moment"},
+        }
         with self.assertRaises(revisions.StoryTimeConflictError):
             revisions.save_document(
                 "manuscript",
