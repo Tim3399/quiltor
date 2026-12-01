@@ -294,26 +294,58 @@ describe("no room", () => {
     expect(pages()).toEqual(["page-1", "same"]);
   });
 
-  it.each([
-    ["the new value", "neu"],
-    ["the server's version", "Serverstand"],
-  ])("is made by a draft that holds nothing but %s", (_name, value) => {
-    keep({ page: "twin" }, value);
+  it("is made by a draft that holds nothing but the server's version", () => {
+    keep({ page: "twin" }, "Serverstand");
     withRoomFor(1);
     expect(keep({}, "neu", { loaded: "Serverstand" })).toBe(true);
     expect(pages()).toEqual(["page-1"]);
   });
 
+  const refuseAll = () =>
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+
+  it("leaves a closed page's draft with the same text, and the text counts as kept", () => {
+    keep({ page: "twin" }, "neu");
+    const before = listDrafts(ADA);
+    refuseAll();
+    expect(keep({}, "neu")).toBe(true);
+    expect(listDrafts(ADA)).toEqual(before);
+    // Another text is not kept by it.
+    expect(keep({}, "neuer")).toBe(false);
+    expect(listDrafts(ADA)).toEqual(before);
+  });
+
+  it.each<[string, Partial<DraftSlot>, number, (page: string) => boolean]>([
+    ["of a page still open", { page: "twin" }, NOW, (page) => page === "twin"],
+    ["past its lifetime", { page: "twin" }, old, nobody],
+    ["of another world", { page: "twin", worldId: "world-b" }, NOW, nobody],
+    ["of another family", { page: "twin", family: "figures" }, NOW, nobody],
+    ["of another account", { page: "twin", holder: BEN }, NOW, nobody],
+  ])("leaves the same text %s, which keeps nothing", (_name, over, now, isAlive) => {
+    keep(over, "neu", { now });
+    refuseAll();
+    expect(keep({}, "neu", { isAlive })).toBe(false);
+    expect(values(over.holder ?? ADA)).toEqual(["neu"]);
+  });
+
+  it("counts this page's own earlier draft with the same text, though the page is open", () => {
+    keep({}, "neu", { now: NOW - DAY });
+    refuseAll();
+    expect(keep({}, "neu", { isAlive: () => true })).toBe(true);
+  });
+
   it.each<[string, Partial<DraftSlot>, unknown, (page: string) => boolean]>([
     ["undecided text", { page: "other" }, "anders", nobody],
-    ["another world's", { page: "other", worldId: "world-b" }, "neu", nobody],
-    ["another family's", { page: "other", family: "figures" }, "neu", nobody],
-    ["another account's", { page: "other", holder: BEN }, "neu", nobody],
-    ["an open page's", { page: "other" }, "neu", (page) => page === "other"],
+    ["another world's", { page: "other", worldId: "world-b" }, "Serverstand", nobody],
+    ["another family's", { page: "other", family: "figures" }, "Serverstand", nobody],
+    ["another account's", { page: "other", holder: BEN }, "Serverstand", nobody],
+    ["an open page's", { page: "other" }, "Serverstand", (page) => page === "other"],
   ])("is never made by %s", (_name, over, value, isAlive) => {
     keep(over, value);
     withRoomFor(1);
-    expect(keep({}, "neu", { isAlive })).toBe(false);
+    expect(keep({}, "neu", { isAlive, loaded: "Serverstand" })).toBe(false);
     expect(values(over.holder ?? ADA)).toEqual([value]);
   });
 

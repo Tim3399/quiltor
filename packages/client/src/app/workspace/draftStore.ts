@@ -295,6 +295,10 @@ export function removeFoundDraft({ holder, worldId, family, page, key }: FoundDr
   else removeKey(key);
 }
 
+function isExpired(found: FoundDraft, now: number): boolean {
+  return found.draft.savedAt < now - DRAFT_LIFETIME_MS;
+}
+
 /** Removes this holder's drafts past their lifetime, never one of a page that is still open. */
 export function removeExpiredDrafts(
   holder: DraftHolder,
@@ -302,8 +306,7 @@ export function removeExpiredDrafts(
   now = Date.now(),
 ): void {
   for (const found of listDrafts(holder)) {
-    if (found.draft.savedAt < now - DRAFT_LIFETIME_MS && !isAlive(found.page))
-      removeFoundDraft(found);
+    if (isExpired(found, now) && !isAlive(found.page)) removeFoundDraft(found);
   }
 }
 
@@ -319,9 +322,14 @@ export function removeWorldDrafts(holder: DraftHolder, worldId: string): void {
  * Keeps this page's draft. True only when the newest value is really there.
  *
  * When it does not fit, room is made in this order and no other: this holder's expired drafts,
- * then drafts of the same world and family that hold nothing else than the new value or the
- * server's version. Anything undecided stays, as does every draft of a page still open: it is
- * as unsaved as this one. A refused write leaves this page's earlier draft in place.
+ * then drafts of the same world and family that hold nothing else than the server's version.
+ * Anything undecided stays, as does every draft of a page still open: it is as unsaved as this
+ * one. A refused write leaves this page's earlier draft in place.
+ *
+ * A draft with the very text that is to be kept is never removed for it: the write might fail
+ * all the same. When nothing fits and such a draft of this or a closed page lies there, the text is kept
+ * -- as that draft, on the revision and with the marks it carries. That is safe: adopting it
+ * saves against that revision or ends in the comparison, and the text is the same.
  */
 export function keepPageDraft(
   slot: DraftSlot,
@@ -348,20 +356,28 @@ export function keepPageDraft(
     }
   };
   if (write()) return true;
-  removeExpiredDrafts(slot.holder, (page) => page === slot.page || isAlive(page), now);
+  const value = JSON.stringify(draft.value);
+  const spare = (found: FoundDraft) =>
+    found.page !== slot.page && !isAlive(found.page) && JSON.stringify(found.draft.value) !== value;
+  const expired = (found: FoundDraft) => isExpired(found, now);
+  for (const found of listDrafts(slot.holder))
+    if (spare(found) && expired(found)) removeFoundDraft(found);
   if (write()) return true;
-  const redundant = new Set([JSON.stringify(draft.value), JSON.stringify(loaded)]);
-  for (const found of listDrafts(slot.holder)) {
-    if (
-      found.worldId === slot.worldId &&
-      found.family === slot.family &&
-      found.page !== slot.page &&
-      !isAlive(found.page) &&
-      redundant.has(JSON.stringify(found.draft.value))
-    )
+  const server = JSON.stringify(loaded);
+  const here = (found: FoundDraft) =>
+    found.worldId === slot.worldId && found.family === slot.family;
+  for (const found of listDrafts(slot.holder))
+    if (spare(found) && here(found) && JSON.stringify(found.draft.value) === server)
       removeFoundDraft(found);
-  }
-  return write();
+  if (write()) return true;
+  // An expired one would go before it is offered, an open page's may go with its next save.
+  return listDrafts(slot.holder).some(
+    (found) =>
+      here(found) &&
+      (found.key === key || !isAlive(found.page)) &&
+      !expired(found) &&
+      JSON.stringify(found.draft.value) === value,
+  );
 }
 
 type Named = { id?: unknown; [key: string]: unknown };
