@@ -53,11 +53,19 @@ function byPage(forward: boolean, extend: boolean): Command {
     // On the first or last line there is no further line, and CodeMirror takes the caret to the
     // start or end of the text.
     const moved = view.moveVertically(main, forward, Math.max(line, shown));
+    // The goal column rides along on the range, so a run of pages over a short line returns to the
+    // column it started from, and the bidi level stays (as in @codemirror/commands). Only the main
+    // range moves: neither editor allows more than one.
     select(
       view,
       extend
-        ? EditorSelection.range(main.anchor, moved.head)
-        : EditorSelection.cursor(moved.head, moved.assoc),
+        ? EditorSelection.range(
+            main.anchor,
+            moved.head,
+            moved.goalColumn,
+            moved.bidiLevel ?? undefined,
+          )
+        : moved,
     );
     return true;
   };

@@ -15,12 +15,16 @@ import { expect, test } from "./support/world-fixture";
  * the native key does, so both are held to the same result.
  */
 const PARAGRAPHS = 200;
+const SHORT_FROM = 30;
+const SHORT_TO = 70;
 const SENTENCE = "Der Hafen lag still unter dem Nebel, und Mara hörte nur das Knarren der Taue. ";
-const LONG = Array.from(
-  { length: PARAGRAPHS },
-  (_, index) =>
-    `P${String(index + 1).padStart(3, "0")} ${SENTENCE.repeat(3)}${index === PARAGRAPHS - 1 ? "ENDEMARKE" : ""}`,
-).join("\n\n");
+const LONG = Array.from({ length: PARAGRAPHS }, (_, index) => {
+  const token = `P${String(index + 1).padStart(3, "0")}`;
+  // A stretch of short lines in the middle: a caret that pages over it must come back to the
+  // column it left.
+  if (index >= SHORT_FROM && index < SHORT_TO) return `${token} Kurz.`;
+  return `${token} ${SENTENCE.repeat(3)}${index === PARAGRAPHS - 1 ? "ENDEMARKE" : ""}`;
+}).join("\n\n");
 
 const manuscript: Manuscript = {
   chapters: [{ id: "long", title: "Das lange Kapitel", note: LONG, body: LONG }],
@@ -83,6 +87,9 @@ async function where(page: Page, selector: string) {
       head,
       length: view.state.doc.length as number,
       line: view.state.doc.lineAt(head).number as number,
+      lineLength: view.state.doc.lineAt(head).length as number,
+      goal: view.state.selection.main.goalColumn as number | undefined,
+      x: coords ? Math.round(coords.left) : null,
       onScreen: !!coords && coords.top >= 0 && coords.bottom <= window.innerHeight,
     };
   }, selector);
@@ -199,6 +206,64 @@ for (const engine of ENGINES) {
       expect(selected.head).toBeGreaterThan(anchor + 200);
     });
   });
+
+  for (const shift of [false, true]) {
+    test(`${engine}: paging over short lines comes back to the column it left (${shift ? "with Shift" : "plain"})`, async ({
+      page,
+      baseURL,
+    }) => {
+      test.setTimeout(180_000);
+      const world = await seedManuscriptWorld(
+        page,
+        `Navigation ${crypto.randomUUID()}`,
+        manuscript,
+        { open: false, timeout: 30_000 },
+      );
+      await inEngine(engine, page, baseURL, async (target) => {
+        await open(target, world.id);
+        await clickLine(target, MANUSCRIPT, 2);
+        const start = await where(target, MANUSCRIPT);
+        expect(start.lineLength, "a click in a long line").toBeGreaterThan(100);
+        expect(start.x, "the caret has a column").not.toBeNull();
+        const down = shift ? "Shift+PageDown" : "PageDown";
+        const up = shift ? "Shift+PageUp" : "PageUp";
+
+        let now = start;
+        let first: typeof start | undefined;
+        const trace: string[] = [`start L${start.line} x${start.x} g${start.goal}`];
+        for (let page = 0; page < 40 && now.lineLength >= 20; page++) {
+          await target.keyboard.press(down);
+          await target.waitForTimeout(450);
+          now = await where(target, MANUSCRIPT);
+          trace.push(`down L${now.line} x${now.x} g${now.goal}`);
+          first ??= now;
+        }
+        expect(now.lineLength, "paged onto a short line").toBeLessThan(20);
+        // One more page inside the short stretch: the column must survive a run of them.
+        await target.keyboard.press(down);
+        await target.waitForTimeout(450);
+
+        for (let page = 0; page < 40; page++) {
+          await target.keyboard.press(up);
+          await target.waitForTimeout(450);
+          now = await where(target, MANUSCRIPT);
+          trace.push(`up L${now.line} x${now.x} g${now.goal}`);
+          if (now.lineLength > 100) break;
+        }
+        expect(now.lineLength, "paged back onto a long line").toBeGreaterThan(100);
+        // The column is the goal column the first page took from the click, and it must survive
+        // the short lines. (The caret's own x on the landing row depends on how long that row is:
+        // the last row of a wrapped line can be shorter than the column.)
+        const goal = first?.goal;
+        expect(goal, `the first page took a goal column: ${trace.join(" | ")}`).toBeDefined();
+        expect(now.goal, `back in the column it left: ${trace.join(" | ")}`).toBeCloseTo(
+          goal as number,
+          0,
+        );
+        if (shift) expect(now.anchor, "the anchor stays").toBe(start.anchor);
+      });
+    });
+  }
 
   test(`${engine}: the shortcuts of the app and the editor keep their keys`, async ({
     page,
