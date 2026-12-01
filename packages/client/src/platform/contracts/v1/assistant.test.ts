@@ -87,14 +87,6 @@ describe("assistant wire v1", () => {
       expect(decode({ ...scope, complete: false, missing: "all" })?.missing).toEqual([]);
     });
 
-    it("remembers that it could not read every entry", () => {
-      const read = (missing: unknown) => decode({ ...scope, complete: false, missing });
-      expect(read([entry, null])).toMatchObject({ missing: [entry], missingUnreadable: true });
-      expect(read([null])).toMatchObject({ missing: [], missingUnreadable: true });
-      expect(read([])).toEqual({ ...scope, complete: false, missing: [] });
-      expect(read(undefined)).toEqual({ ...scope, complete: false, missing: [] });
-    });
-
     it("belongs to an incomplete result only", () => {
       expect(decode({ ...scope, complete: true, missing: [entry] })).toEqual(scope);
       expect(decode(scope)).toEqual(scope);

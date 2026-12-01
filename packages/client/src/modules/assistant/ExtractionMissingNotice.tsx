@@ -52,8 +52,7 @@ function line(item: ExtractionMissing, t: Translate): string {
 export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
   const { t } = useI18n();
   if (reply.extraction?.complete !== false) return null;
-  const { missing = [], missingUnreadable } = reply.extraction;
-  const unknown = missing.length === 0 || missingUnreadable;
+  const missing = reply.extraction.missing ?? [];
   const chapters = new Set(missing.map((item) => item.chapterId));
   return (
     <Alert
@@ -74,10 +73,9 @@ export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
         </>
       )}
       <p>
-        {unknown && `${t("extractionMissingUnknown")} `}
-        {missing.length > 0 && reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
-        {unknown
-          ? t("extractionMissingAgain")
+        {reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
+        {missing.length === 0
+          ? t("extractionMissingUnknown")
           : t(chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany")}
       </p>
     </Alert>

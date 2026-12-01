@@ -201,8 +201,8 @@ export const assistant = {
   extractionMissingRange: "„{title}“, die Stelle ab „{start} …“ ({reason})",
   extractionMissingNote: "Notiz zu „{title}“ ({reason})",
   extractionMissingRest: "Die Vorschläge unten gelten für den Rest.",
-  extractionMissingUnknown: "Welche Stellen fehlen, lässt sich nicht anzeigen.",
-  extractionMissingAgain: "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ noch einmal.",
+  extractionMissingUnknown:
+    "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
   extractionMissingAgainOne:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:

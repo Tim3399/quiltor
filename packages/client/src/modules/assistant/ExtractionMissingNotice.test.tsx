@@ -138,34 +138,31 @@ describe("what a world extraction did not read (T-416)", () => {
   it.each([
     [
       "de",
-      /^Nicht alles wurde gelesen\. ?Welche Stellen fehlen, lässt sich nicht anzeigen\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ noch einmal\.$/,
+      "Nicht alles wurde gelesen.",
+      "Die Vorschläge unten gelten für den Rest. ",
+      "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
     ],
     [
       "en",
-      /^Not everything was read\. ?Which passages are missing cannot be shown\. To catch up on what is missing, run “Update world” once more\.$/,
+      "Not everything was read.",
+      "The proposals below cover the rest. ",
+      "What is missing could not be determined. Run “Update world” for your selection again.",
     ],
-  ])("says so when it cannot name the places (%s)", (locale, text) => {
+  ])("says so when it cannot name the places (%s)", (locale, title, rest, text) => {
     localStorage.setItem(uiLocaleStorageKey, locale);
+    const check = (reply: AssistantReply, expected: string) => {
+      const { unmount } = show(reply);
+      expect(screen.getByRole("status")).toHaveTextContent(`${title}${expected}`);
+      expect(screen.queryByRole("list")).toBeNull();
+      expect(screen.queryByText(/^(Es fehlt|Missing):$/)).toBeNull();
+      unmount();
+    };
     const reply = partial([]);
-    const none = show(reply);
-    expect(screen.getByRole("status")).toHaveTextContent(text);
-    expect(screen.queryByRole("list")).toBeNull();
-    none.unmount();
-    const absent = { ...reply, extraction: { ...partial([]).extraction, missing: undefined } };
-    show(absent as AssistantReply);
-    expect(screen.getByRole("status")).toHaveTextContent(text);
-  });
-
-  it("lists what is readable and says that more is missing", () => {
-    const reply = partial([entry()]);
-    show({
-      ...reply,
-      extraction: { ...reply.extraction, missingUnreadable: true },
-    } as AssistantReply);
-    expect(lines()).toHaveLength(1);
-    expect(screen.getByRole("status")).toHaveTextContent(
-      /Welche Stellen fehlen, lässt sich nicht anzeigen\. Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ noch einmal\.$/,
-    );
+    check(reply, rest + text);
+    check(partial([], []), text);
+    // The decoder turns nothing readable into an empty list; here it is absent.
+    const absent = { ...reply, extraction: { ...reply.extraction, missing: undefined } };
+    check(absent as AssistantReply, rest + text);
   });
 
   it("shows nothing for a complete reply", () => {

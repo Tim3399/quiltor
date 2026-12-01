@@ -147,8 +147,6 @@ export interface AssistantReply {
     /** Only when something is missing, as `missing` is. */
     complete?: false;
     missing?: ExtractionMissing[];
-    /** `missing` had entries nobody could read: it names less than is missing. */
-    missingUnreadable?: true;
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
   broadScope?: { chapterCount: number; estimateSeconds: number };

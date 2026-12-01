@@ -76,7 +76,8 @@ const MISSING_REASONS: readonly string[] = [
 ];
 
 /** What a world extraction did not read. An unknown reason is `other`; an entry that names no
- * place is the whole chapter: naming too much is better than leaving a gap unnamed. */
+ * place is the whole chapter: naming too much is better than leaving a gap unnamed. An entry
+ * without a chapter is dropped, and the list is shorter by it; our server sends none. */
 function decodeMissing(value: unknown): ExtractionMissing[] {
   if (!Array.isArray(value)) return [];
   return value.flatMap((item: unknown) => {
@@ -104,15 +105,7 @@ function decodeMissing(value: unknown): ExtractionMissing[] {
 function decodeExtraction(wire: AssistantReplyWireV1["extraction"]): AssistantReply["extraction"] {
   if (!wire) return wire;
   const { complete, missing, ...rest } = wire;
-  if (complete !== false) return rest;
-  const decoded = decodeMissing(missing);
-  const unreadable = Array.isArray(missing) && decoded.length < missing.length;
-  return {
-    ...rest,
-    complete,
-    missing: decoded,
-    ...(unreadable ? { missingUnreadable: true as const } : {}),
-  };
+  return complete === false ? { ...rest, complete, missing: decodeMissing(missing) } : rest;
 }
 
 export function decodeAssistantReplyV1(wire: AssistantReplyWireV1): AssistantReply {
