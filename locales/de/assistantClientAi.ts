@@ -54,5 +54,7 @@ export const assistantClientAi = {
   // Nach einem GPU-Reset, solange ein Auftrag auf die Grafikkarte wartet (T-433).
   webllmWaiting:
     "Die Grafikkarte ist gerade nicht verfügbar. Quiltor wartet und macht von selbst weiter, das kann etwas mehr als zwei Minuten dauern. Du kannst die Anfrage abbrechen.",
+  // Am laufenden Auftrag im Gespräch; der lange Text steht im Panel (D-390).
+  webllmWaitingShort: "Wartet auf die Grafikkarte …",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };

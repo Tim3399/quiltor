@@ -7,7 +7,8 @@ import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 export type ModelState =
   | { phase: "unknown" }
   | { phase: "absent" }
-  | { phase: "cached" }
+  /** `quiet`: not told, because an engine was lost and a wait for the GPU says it all (T-433). */
+  | { phase: "cached"; quiet?: boolean }
   | { phase: "downloading"; progress: number }
   | { phase: "ready" }
   /** The GPU is away after a reset; a ticket waits for it before loading again (T-433). */
@@ -54,6 +55,8 @@ export function createModelStore(
     for (const listener of listeners) listener();
   };
 
+  const quiet = () => state.phase === "cached" && state.quiet;
+
   const load = () => {
     loading ??= (async () => {
       // Ask once to keep the download of a few gigabytes; a refusal changes nothing.
@@ -89,7 +92,7 @@ export function createModelStore(
       try {
         const cached = await runtime.isCached();
         if (!loading && state.phase !== ("waiting" as ModelState["phase"]))
-          set({ phase: cached ? "cached" : "absent" });
+          set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
       } catch (error) {
         if (!loading) set({ phase: "error", message: message(error) });
       }
@@ -113,7 +116,7 @@ export function createModelStore(
       }
       if (current !== engine || loading !== pending) return;
       loading = null;
-      set({ phase: "cached" });
+      set({ phase: "cached", quiet: true });
       try {
         await engine.unload();
       } catch {
@@ -123,7 +126,8 @@ export function createModelStore(
     setWaiting(waiting, again = false) {
       if (waiting) set({ phase: "waiting", again });
       // The model is on disk; a load that began meanwhile has its own phase.
-      else if (state.phase === "waiting") set({ phase: "cached" });
+      // `again` at the end: the GPU is still away, and the next ticket waits on (F-433-5).
+      else if (state.phase === "waiting") set({ phase: "cached", quiet: again || undefined });
     },
     async remove() {
       const pending = loading;

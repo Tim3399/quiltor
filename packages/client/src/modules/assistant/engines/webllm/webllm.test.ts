@@ -154,23 +154,32 @@ describe("webllm worker", () => {
     expect(worker.terminate).toHaveBeenCalledTimes(1);
   });
 
-  it("lets an answer arrive although the unload failed at once, and still reports that", async () => {
-    const answer = deferred<WebllmCompletion>();
-    const engine = engineAnswering(() => answer.promise);
-    engine.unload = vi.fn(async () => {
-      throw new Error("deleted object");
-    });
-    const { worker, runtime } = runtimeOver(engine);
-    const loaded = await runtime.load(() => {});
-    const reply = loaded.chat.completions.create(request);
-    const unloading = expect(loaded.unload()).rejects.toThrow("deleted object");
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(worker.terminate).not.toHaveBeenCalled();
-    answer.resolve(ANSWER);
-    await expect(reply).resolves.toEqual(ANSWER);
-    await unloading;
-    expect(worker.terminate).toHaveBeenCalledTimes(1);
-  });
+  it.each([
+    ["rejects", async () => Promise.reject(new Error("deleted object"))],
+    [
+      "throws",
+      () => {
+        throw new Error("deleted object");
+      },
+    ],
+  ])(
+    "lets an answer arrive although the unload %s at once, and still reports that",
+    async (_, unload) => {
+      const answer = deferred<WebllmCompletion>();
+      const engine = engineAnswering(() => answer.promise);
+      engine.unload = vi.fn(unload);
+      const { worker, runtime } = runtimeOver(engine);
+      const loaded = await runtime.load(() => {});
+      const reply = loaded.chat.completions.create(request);
+      const unloading = expect(loaded.unload()).rejects.toThrow("deleted object");
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(worker.terminate).not.toHaveBeenCalled();
+      answer.resolve(ANSWER);
+      await expect(reply).resolves.toEqual(ANSWER);
+      await unloading;
+      expect(worker.terminate).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("ends a worker whose unload failed and whose answer hangs", async () => {
     vi.useFakeTimers();
@@ -956,7 +965,7 @@ describe("webllm executor", () => {
       controller.abort();
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
-      expect(store.getState()).toEqual({ phase: "cached" });
+      expect(store.getState()).toEqual({ phase: "cached", quiet: true });
     });
   });
 

@@ -134,13 +134,13 @@ export function AssistantConversation({
           showValue
         />
       )}
-      {/* No live region here: the engine's panel, beside it in the drawer, announces the wait. */}
+      {/* No live region here: the engine's panel announces the wait and says more about it. */}
       {sending && (waiting || !batchProgress) && (
         <div className="assistant-thinking">
           <span />
           <span />
           <span />
-          {waiting ? <p>{t("webllmWaiting")}</p> : t("assistantSearchingWorld")}
+          {t(waiting ? "webllmWaitingShort" : "assistantSearchingWorld")}
         </div>
       )}
       <div ref={endRef} />

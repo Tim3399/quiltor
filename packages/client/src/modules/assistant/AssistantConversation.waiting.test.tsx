@@ -27,7 +27,8 @@ vi.mock("./engines/registry", () => ({
       : {},
 }));
 
-const WAITING = translateUiMessage("de", "webllmWaiting");
+const WAITING = translateUiMessage("de", "webllmWaitingShort");
+const EXPLAINED = translateUiMessage("de", "webllmWaiting");
 const SEARCHING = translateUiMessage("de", "assistantSearchingWorld");
 const PROGRESS: AssistantBatchProgress = { done: 1, total: 3 };
 
@@ -79,6 +80,8 @@ describe("a running request that waits for the GPU (T-433)", () => {
     act(() => store.setWaiting(true));
     expect(screen.getByText(WAITING)).toBeInTheDocument();
     expect(screen.queryByText(SEARCHING)).not.toBeInTheDocument();
+    // The panel explains; the conversation does not repeat it (D-390).
+    expect(screen.queryByText(EXPLAINED)).not.toBeInTheDocument();
     act(() => store.setWaiting(false));
     expect(screen.getByText(SEARCHING)).toBeInTheDocument();
     expect(screen.queryByText(WAITING)).not.toBeInTheDocument();

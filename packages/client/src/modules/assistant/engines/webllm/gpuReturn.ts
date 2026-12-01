@@ -71,7 +71,7 @@ export function createGpuWatch({
   hadAdapter?: () => Promise<boolean>;
   /**
    * Called with true when the first ticket begins to wait and false when the last one ends.
-   * `again`: this absence was told before, by an earlier ticket.
+   * `again`: this absence was told before, by an earlier ticket; at the end, it is not over.
    */
   onWaiting?: (waiting: boolean, again: boolean) => void;
 } = {}): GpuWatch {

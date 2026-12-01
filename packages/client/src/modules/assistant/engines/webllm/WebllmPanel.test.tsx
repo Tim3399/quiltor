@@ -1,8 +1,10 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, translateUiMessage } from "../../../../i18n";
+import { createGpuWatch } from "./gpuReturn";
 import { createModelStore, type ModelState, type ModelStore } from "./modelStore";
 import { createWebllmPanel } from "./WebllmPanel";
+import type { WebllmEngine } from "./webllmTypes";
 
 function storeIn(state: ModelState): ModelStore {
   return {
@@ -100,6 +102,66 @@ describe("WebLLM panel (T-61 part 7)", () => {
     renderPanel(storeIn({ phase: "waiting", again: true }));
     expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
     expect(screen.getByRole("status")).toHaveTextContent(translateUiMessage("de", "webllmWaiting"));
+  });
+
+  it("tells nothing between two waits of one absence, however often it opens (F-433-5)", async () => {
+    vi.useFakeTimers();
+    try {
+      let here = false;
+      const store = createModelStore(
+        { load: vi.fn(), isCached: async () => true, remove: async () => {} },
+        {},
+      );
+      const gpu = createGpuWatch({
+        state: async () => (here ? "ready" : "missing"),
+        hadAdapter: async () => true,
+        onWaiting: (waiting, again) => store.setWaiting(waiting, again),
+      });
+      const signal = new AbortController().signal;
+      const told = () =>
+        [...document.querySelectorAll("[role=alert], [role=status]")].filter(
+          (region) => region.getAttribute("aria-live") !== "off",
+        ).length;
+      let view = renderPanel(store);
+      const wait = async (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+      await wait(0);
+      const first = gpu.back(signal, performance.now() + 20_000);
+      await wait(1);
+      expect(told()).toBe(1);
+      await wait(20_000);
+      await first;
+      expect(store.getState().phase).toBe("cached");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(told()).toBe(0);
+      view.unmount();
+      view = renderPanel(store);
+      await wait(0);
+      expect(told()).toBe(0);
+      const second = gpu.back(signal, Number.POSITIVE_INFINITY);
+      await wait(1);
+      expect(store.getState().phase).toBe("waiting");
+      expect(told()).toBe(0);
+      here = true;
+      await wait(5_000);
+      await second;
+      expect(store.getState()).toEqual({ phase: "cached" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not tell that a lost engine's model is on disk", async () => {
+    const engine = { unload: async () => {} } as unknown as WebllmEngine;
+    const store = createModelStore(
+      { load: async () => engine, isCached: async () => true, remove: async () => {} },
+      {},
+    );
+    await store.download();
+    renderPanel(store);
+    await act(() => store.discard(engine));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
+    expect(screen.getByRole("button", { name: "Modell entfernen" })).toBeInTheDocument();
   });
 
   it("keeps waiting when the panel opens meanwhile and asks the cache", async () => {

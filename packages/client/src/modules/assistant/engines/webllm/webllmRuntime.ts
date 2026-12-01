@@ -51,8 +51,8 @@ function withWorker(engine: WebllmEngine, worker: Worker): WebllmEngine {
           timer = setTimeout(resolve, UNLOAD_LIMIT_MS);
         });
         try {
-          // Each on its own: an unload that fails at once ends no answer early (F-433-3).
-          const unloaded = engine.unload();
+          // Each on its own: an unload that fails or throws at once ends no answer early (F-433-3, -4).
+          const unloaded = (async () => engine.unload())();
           await Promise.race([Promise.allSettled([unloaded, ...open]), limit]);
           await Promise.race([unloaded, limit]);
         } finally {

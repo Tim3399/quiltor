@@ -48,5 +48,6 @@ export const assistantClientAi = {
   webllmRemoveModel: "Remove model",
   webllmWaiting:
     "The graphics card is not available right now. Quiltor is waiting and goes on by itself; this can take a little over two minutes. You can cancel the request.",
+  webllmWaitingShort: "Waiting for the graphics card …",
   webllmError: "The model could not be loaded: {error}",
 };
