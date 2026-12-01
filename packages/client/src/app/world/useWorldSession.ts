@@ -21,6 +21,22 @@ export type WorldLoadSource = "open" | "url" | "create" | "import";
 /** The world selection a set of loaded documents belongs to. */
 export type WorldBinding = { worldId: string; generation: number; source: WorldLoadSource };
 
+/**
+ * After a failed world command the answer may only have been lost on the way back: show what
+ * the server holds now, not what the page remembers (T-431). Best effort; the error stays.
+ */
+async function refreshAfterFailure(
+  setWorlds: (worlds: WorldInfo[]) => void,
+  setTrash: (trash: (WorldInfo & { deletedAt: string })[]) => void,
+  lists: { worlds?: boolean; trash?: boolean },
+): Promise<void> {
+  const { worlds } = quiltorClient.application;
+  await Promise.all([
+    lists.worlds ? worlds.list().then((result) => setWorlds(result.worlds)) : undefined,
+    lists.trash ? worlds.listTrash().then((result) => setTrash(result.worlds)) : undefined,
+  ]).catch(() => undefined);
+}
+
 export function useWorldSession(
   onDocumentsLoaded: (documents: LoadedWorldDocuments, binding: WorldBinding) => void,
 ) {
@@ -202,6 +218,7 @@ export function useWorldSession(
       setTrash(null);
     } catch (error) {
       setLoadError(applicationErrorMessage(error));
+      await refreshAfterFailure(setWorlds, setTrash, { worlds: true });
       throw error;
     }
   }, []);
@@ -228,6 +245,7 @@ export function useWorldSession(
       setTrash(trashed.worlds);
     } catch (error) {
       setTrashError(applicationErrorMessage(error));
+      await refreshAfterFailure(setWorlds, setTrash, { worlds: true, trash: true });
       throw error;
     }
   }, []);
@@ -239,6 +257,7 @@ export function useWorldSession(
       setTrash(result.worlds);
     } catch (error) {
       setTrashError(applicationErrorMessage(error));
+      await refreshAfterFailure(setWorlds, setTrash, { trash: true });
       throw error;
     }
   }, []);

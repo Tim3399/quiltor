@@ -8,9 +8,11 @@ export interface WorldsGateway {
   listTrash(): Promise<{ ok: boolean; worlds: TrashedWorldInfo[] }>;
   open(id: string): Promise<{ ok: boolean; world: WorldInfo }>;
   create(title: string, backupUrl: string): Promise<{ ok: boolean; world: WorldInfo }>;
-  delete(id: string): Promise<{ ok: boolean }>;
-  restore(id: string): Promise<{ ok: boolean }>;
-  purge(id: string): Promise<{ ok: boolean }>;
+  // `already`: the world was where the command wanted it before this call (a repeat after a
+  // lost answer); nothing was changed.
+  delete(id: string): Promise<{ ok: boolean; already?: boolean }>;
+  restore(id: string): Promise<{ ok: boolean; already?: boolean }>;
+  purge(id: string): Promise<{ ok: boolean; already?: boolean }>;
   /** A fresh preview of the example world in `lang` (the server falls back to German). */
   openExample(lang: string): Promise<{ ok: boolean; world: WorldInfo }>;
   /**

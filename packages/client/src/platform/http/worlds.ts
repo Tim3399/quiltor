@@ -34,9 +34,12 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
       });
       return { ...wire, world: decodeWorldInfoV1(wire.world) };
     },
-    delete: (id: string) => postJson<{ ok: boolean }>("/api/worlds/delete", { id }),
-    restore: (id: string) => postJson<{ ok: boolean }>("/api/worlds/restore", { id }),
-    purge: (id: string) => postJson<{ ok: boolean }>("/api/worlds/purge", { id }),
+    delete: (id: string) =>
+      postJson<{ ok: boolean; already?: boolean }>("/api/worlds/delete", { id }),
+    restore: (id: string) =>
+      postJson<{ ok: boolean; already?: boolean }>("/api/worlds/restore", { id }),
+    purge: (id: string) =>
+      postJson<{ ok: boolean; already?: boolean }>("/api/worlds/purge", { id }),
     openExample: async (lang: string) => {
       const wire = await postJson<{ ok: boolean; world: WorldInfoWireV1 }>(
         "/api/worlds/open-example",

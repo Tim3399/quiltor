@@ -70,17 +70,18 @@ class WorldUseCases:
     def paths_for(self, world_id: str) -> WorldPaths:
         return self._worlds.paths_for(world_id)
 
-    def delete(self, world_id: str, owner_sub: str) -> None:
+    def delete(self, world_id: str, owner_sub: str) -> bool:
+        """Whether this call changed anything; False means the world was already where wanted."""
         with self._observer.observe("persistence", "delete_world"):
-            self._worlds.delete(world_id, owner_sub)
+            return self._worlds.delete(world_id, owner_sub)
 
-    def restore(self, world_id: str, owner_sub: str) -> None:
+    def restore(self, world_id: str, owner_sub: str) -> bool:
         with self._observer.observe("persistence", "restore_world"):
-            self._worlds.restore(world_id, owner_sub)
+            return self._worlds.restore(world_id, owner_sub)
 
-    def purge(self, world_id: str, owner_sub: str) -> None:
+    def purge(self, world_id: str, owner_sub: str) -> bool:
         with self._observer.observe("persistence", "purge_world"):
-            self._worlds.purge(world_id, owner_sub)
+            return self._worlds.purge(world_id, owner_sub)
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         self._worlds.assign_owner(world_id, owner_sub)

@@ -103,10 +103,12 @@ def _world_command(handler, request: Request, app, command: str) -> None:
         return handler.send_exception(exc)
     with app.lock:
         try:
-            getattr(app.worlds, command)(str(payload.get("id", "")), request.session.sub)
+            changed = getattr(app.worlds, command)(str(payload.get("id", "")), request.session.sub)
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             return handler.send_exception(exc)
-    handler.send_json({"ok": True})
+    # The commands name a goal state, so a repeat whose first answer was lost finds the world
+    # already there and says so instead of failing (T-431). `already` appears only then.
+    handler.send_json({"ok": True} if changed else {"ok": True, "already": True})
 
 
 def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:

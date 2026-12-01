@@ -162,14 +162,14 @@ class SQLiteWorldRepository:
             )
         )
 
-    def delete(self, world_id: str, owner_sub: str) -> None:
-        world_catalog.delete_world(world_id, owner_sub=owner_sub, paths=self.paths)
+    def delete(self, world_id: str, owner_sub: str) -> bool:
+        return world_catalog.delete_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
-    def restore(self, world_id: str, owner_sub: str) -> None:
-        world_catalog.restore_world(world_id, owner_sub=owner_sub, paths=self.paths)
+    def restore(self, world_id: str, owner_sub: str) -> bool:
+        return world_catalog.restore_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
-    def purge(self, world_id: str, owner_sub: str) -> None:
-        world_catalog.purge_world(world_id, owner_sub=owner_sub, paths=self.paths)
+    def purge(self, world_id: str, owner_sub: str) -> bool:
+        return world_catalog.purge_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         path = world_catalog.world_db_path(world_id, paths=self.paths)

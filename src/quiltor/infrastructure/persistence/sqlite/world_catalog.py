@@ -260,31 +260,37 @@ def delete_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
-) -> None:
+) -> bool:
     """Move a world to its owner's persistent trash.
 
     A preview of the example world is discarded instead: it holds none of the author's work,
     and in the trash it would be listed nowhere and never swept.
+
+    The goal is a state, not a step (T-431): a world that is already in the trash, or already
+    gone, is where the caller wanted it. Returns whether this call changed anything; an
+    answer lost on the way back must not turn the repeat into an error. Nothing is written
+    then, so no revision moves a second time.
     """
 
     if not WORLD_ID_RE.fullmatch(world_id):
         raise ValueError("Invalid world identifier.")
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
-        raise FileNotFoundError("This world does not exist.")
+        return False
     _require_owner(world_id, owner_sub, paths=paths)
     if _preview_created_at(path):
         _remove_world_files(world_id, path, paths=paths)
-        return
+        return True
     with _open_existing(path) as database:
         deleted_row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
         if deleted_row and deleted_row[0]:
-            raise FileNotFoundError("This world does not exist.")
+            return False
         database.execute(
             "INSERT OR REPLACE INTO meta(key,value) VALUES('deleted_at',?)",
             (datetime.now().astimezone().isoformat(),),
         )
         _advance_document_revisions(database)
+    return True
 
 
 def restore_world(
@@ -292,13 +298,20 @@ def restore_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
-) -> None:
-    """Restore a trashed world without changing its identity or resources."""
+) -> bool:
+    """Restore a trashed world without changing its identity or resources.
 
-    path = _require_trashed_world(world_id, owner_sub, paths=paths)
+    A world that is not in the trash is already restored: returns False and writes nothing.
+    A world that is gone for good stays FileNotFoundError, because it cannot come back.
+    """
+
+    path = _require_world(world_id, owner_sub, paths=paths)
+    if not _is_trashed(path):
+        return False
     with connection(path) as database:
         database.execute("DELETE FROM meta WHERE key='deleted_at'")
         _advance_document_revisions(database)
+    return True
 
 
 def purge_world(
@@ -306,11 +319,20 @@ def purge_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
-) -> None:
-    """Permanently remove a trashed world and all of its local resources."""
+) -> bool:
+    """Permanently remove a trashed world and all of its local resources.
 
+    A world that is already gone is where the caller wanted it: returns False. A world that
+    is alive (not in the trash) is never removed here and stays a ValueError.
+    """
+
+    if not WORLD_ID_RE.fullmatch(world_id):
+        raise ValueError("Invalid world identifier.")
+    if not world_db_path(world_id, paths=paths).exists():
+        return False
     path = _require_trashed_world(world_id, owner_sub, paths=paths)
     _remove_world_files(world_id, path, paths=paths)
+    return True
 
 
 def _retry_while_held(action: Callable[[], None]) -> None:
@@ -473,21 +495,30 @@ def _purge_migration_copies(world_id: str, *, paths: config.SQLitePaths) -> None
             _retry_while_held(lambda candidate=candidate: candidate.unlink(missing_ok=True))
 
 
-def _require_trashed_world(
-    world_id: str,
-    owner_sub: str | None,
-    *,
-    paths: config.SQLitePaths,
-) -> Path:
+def _require_world(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> Path:
     if not WORLD_ID_RE.fullmatch(world_id):
         raise ValueError("Invalid world identifier.")
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
     _require_owner(world_id, owner_sub, paths=paths)
+    return path
+
+
+def _is_trashed(path: Path) -> bool:
     with _open_existing(path) as database:
         deleted_row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
-    if not deleted_row or not deleted_row[0]:
+    return bool(deleted_row and deleted_row[0])
+
+
+def _require_trashed_world(
+    world_id: str,
+    owner_sub: str | None,
+    *,
+    paths: config.SQLitePaths,
+) -> Path:
+    path = _require_world(world_id, owner_sub, paths=paths)
+    if not _is_trashed(path):
         raise ValueError("Only trashed worlds can be restored or permanently deleted.")
     return path
 

@@ -351,6 +351,46 @@ describe("useWorldSession", () => {
     expect(result.current.trashError).toBeTruthy();
   });
 
+  it("shows what the server holds after a command whose answer was lost", async () => {
+    // The server did the work and the answer never came: the page must not keep showing the
+    // world where it was (T-431).
+    const trashed = { ...firstWorld, deletedAt: "2026-08-24T12:00:00.000Z" };
+    const list = vi
+      .spyOn(quiltorClient.application.worlds, "list")
+      .mockResolvedValue({ ok: true, worlds: [firstWorld] });
+    const listTrash = vi
+      .spyOn(quiltorClient.application.worlds, "listTrash")
+      .mockResolvedValue({ ok: true, worlds: [] });
+    const lost = new TypeError("Failed to fetch");
+    vi.spyOn(quiltorClient.application.worlds, "delete").mockRejectedValue(lost);
+    vi.spyOn(quiltorClient.application.worlds, "restore").mockRejectedValue(lost);
+    vi.spyOn(quiltorClient.application.worlds, "purge").mockRejectedValue(lost);
+
+    const { result } = renderHook(() => useWorldSession(vi.fn()));
+    await waitFor(() => expect(result.current.worlds).toEqual([firstWorld]));
+    await act(() => result.current.loadTrash());
+    expect(result.current.trash).toEqual([]);
+
+    // The server has moved the world to the trash meanwhile.
+    list.mockResolvedValue({ ok: true, worlds: [] });
+    listTrash.mockResolvedValue({ ok: true, worlds: [trashed] });
+    await act(async () => {
+      await expect(result.current.remove(firstWorld.id)).rejects.toThrow("Failed to fetch");
+    });
+    expect(result.current.worlds).toEqual([]);
+
+    await act(async () => {
+      await expect(result.current.restore(firstWorld.id)).rejects.toThrow("Failed to fetch");
+    });
+    expect(result.current.trash).toEqual([trashed]);
+
+    listTrash.mockResolvedValue({ ok: true, worlds: [] });
+    await act(async () => {
+      await expect(result.current.purge(firstWorld.id)).rejects.toThrow("Failed to fetch");
+    });
+    expect(result.current.trash).toEqual([]);
+    expect(result.current.trashError).toBeTruthy();
+  });
   it("binds loaded documents to exactly the selection that loaded them", async () => {
     vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({
       ok: true,
