@@ -20,7 +20,9 @@ from quiltor.infrastructure.backup.snapshots import SnapshotStore
 class BackupManifestSecurityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        # Resolved as SQLitePaths does: on macOS the temporary folder lies behind a link (/var),
+        # and the store refuses a destination with a link in its path.
+        self.root = Path(self.temporary.name).resolve()
         self.store = SnapshotStore(self.root / "history")
         self.context = self.store.context(
             "world-a",
