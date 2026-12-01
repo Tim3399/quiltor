@@ -11,6 +11,13 @@ Run from a source checkout:
 python services/backup-server/server.py --port 9000
 ```
 
+At start the server takes the advisory lock on the storage root and removes the
+files an upload left behind when the process was killed (`.quiltor-upload-…` in an
+account's `blobs` directory); they would otherwise count against the account's
+limit forever. A second process on the same root is refused before it cleans up
+anything. A file that cannot be removed is reported as a count and does not stop
+the start.
+
 ## Hosted sync and account policy
 
 The service keeps uploaded blobs and snapshots immutable. A client publishes a
