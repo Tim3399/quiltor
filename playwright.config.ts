@@ -32,6 +32,9 @@ const singleViewportSpecs = [
   // and asked again is the same at every viewport.
   "**/world-create-lost-response.spec.ts",
   "**/world-lost-response.spec.ts",
+  // Sets its own size (320 and 360px) and touch in every test to see the world list's date line
+  // at the width where it was cut off (T-444); the project's viewport never reaches it.
+  "**/world-list-description.spec.ts",
 ];
 
 export default defineConfig({
