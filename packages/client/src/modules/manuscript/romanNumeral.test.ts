@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { romanNumeral } from "./romanNumeral";
+import { romanNumeral, widestRomanNumeral } from "./romanNumeral";
 
 describe("romanNumeral", () => {
   it("writes the numbers a novel actually reaches", () => {
@@ -16,5 +16,14 @@ describe("romanNumeral", () => {
     expect(romanNumeral(0)).toBe("0");
     expect(romanNumeral(-3)).toBe("-3");
     expect(romanNumeral(2.5)).toBe("2.5");
+  });
+});
+
+describe("widestRomanNumeral", () => {
+  it("names the numeral a column has to hold, not the last one", () => {
+    expect(widestRomanNumeral(0)).toBe("");
+    expect(widestRomanNumeral(3)).toBe("III");
+    expect(widestRomanNumeral(41)).toBe("XXXVIII");
+    expect(widestRomanNumeral(100)).toBe("LXXXVIII");
   });
 });

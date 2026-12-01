@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
-import type { ApplicationGateway } from "../application";
+import { type ApplicationGateway, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 
@@ -152,6 +152,56 @@ describe("assistant job API", () => {
     }
   });
 
+  it.each([
+    ["Chromium", "Failed to fetch"],
+    ["Firefox", "NetworkError when attempting to fetch resource."],
+    ["Safari", "Load failed"],
+  ])("tells a lost connection apart, whatever %s says", async (_browser, wording) => {
+    const original = new TypeError(wording);
+    const fetchMock = vi.fn().mockRejectedValue(original);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NetworkFailure);
+    // For every other caller it is the TypeError it was: same class, text and origin.
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.message).toBe(wording);
+    expect(failure.cause).toBe(original);
+    // The retry with the same key happens as before.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call a TypeError from our own code a lost connection", async () => {
+    // The server answered, but the job in it is unusable: decoding throws a TypeError.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, created: true, job: null }, 202)),
+    );
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+  });
+
+  it("leaves a user's abort an abort", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockImplementation(() => {
+      controller.abort();
+      return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant
+      .chat("Who is Tarek?", [], controller.signal)
+      .catch((error) => error);
+
+    expect(failure).toMatchObject({ name: "AbortError" });
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports the durable server job before resuming it through the polling endpoint", async () => {
     const fetchMock = vi
       .fn()
@@ -256,6 +306,22 @@ describe("assistant job API", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, job: failed })));
     await expect(application.assistant.wait("job-1")).rejects.toMatchObject({
       params: { engineError: { code: "engine_unavailable", detail: "model not loaded" } },
+    });
+  });
+
+  it("hands any other failure on as its code and never throws the server's text", async () => {
+    const detail = "The local model did not complete the request within 300 seconds.";
+    const failed = {
+      ...queuedJob(),
+      status: "failed" as const,
+      error: detail,
+      errorType: "timeout",
+      httpStatus: 504,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, job: failed })));
+    await expect(application.assistant.wait("job-1")).rejects.toMatchObject({
+      message: "Assistant request failed.",
+      params: { jobError: { code: "timeout", detail } },
     });
   });
 

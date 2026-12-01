@@ -14,7 +14,7 @@ import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
   type HttpApplicationState,
-  requestJson,
+  requestJsonOrNetworkFailure,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -70,7 +70,7 @@ async function createJob(
   engine: AssistantEngineWire | undefined,
 ): Promise<AssistantJobCreateResult> {
   const request = async () => {
-    const wire = await requestJson<AssistantJobCreateWireV1>(JOBS_PATH, {
+    const wire = await requestJsonOrNetworkFailure<AssistantJobCreateWireV1>(JOBS_PATH, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -111,7 +111,7 @@ async function getJob(
   id: string,
   signal?: AbortSignal,
 ): Promise<AssistantJobState> {
-  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(
+  const response = await requestJsonOrNetworkFailure<{ ok: boolean; job: AssistantJobWireV1 }>(
     withWorldQuery(state, `${JOB_PATH}?id=${encodeURIComponent(id)}`),
     { signal },
   );
@@ -119,11 +119,14 @@ async function getJob(
 }
 
 async function cancelJob(state: HttpApplicationState, id: string): Promise<AssistantJobState> {
-  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(CANCEL_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(withWorldBody(state, { id })),
-  });
+  const response = await requestJsonOrNetworkFailure<{ ok: boolean; job: AssistantJobWireV1 }>(
+    CANCEL_PATH,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(withWorldBody(state, { id })),
+    },
+  );
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
 
@@ -132,11 +135,15 @@ function terminalReply(job: AssistantJobState): AssistantReply {
   if (job.status === "cancelled") throw abortError();
   if (job.status === "failed") {
     throw new ApplicationGatewayError(
-      job.error || "Assistant request failed.",
+      "Assistant request failed.",
       job.failureCode || "unavailable",
-      // The conversation words a client engine's code itself; job.error is the browser's
-      // own detail then, never meant for it (D-T-61-30).
-      job.engineError ? { params: { engineError: { ...job.engineError } } } : {},
+      // The conversation words the code itself; job.error is the server's or the browser's
+      // own English detail, never meant for it (D-T-61-30, T-420).
+      {
+        params: job.engineError
+          ? { engineError: { ...job.engineError } }
+          : { jobError: { code: job.errorType, ...(job.error ? { detail: job.error } : {}) } },
+      },
     );
   }
   throw new Error(`Assistant job ${job.id} is not terminal.`);

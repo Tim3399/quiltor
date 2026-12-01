@@ -108,6 +108,8 @@ export function createWebllmExecutor(
   type Attempt = ClientEngineResult | { broken: WebllmEngine; result: ClientEngineResult };
 
   async function attempt(payload: Record<string, unknown>, signal: AbortSignal): Promise<Attempt> {
+    // An abort while a broken engine was being dropped: no loading a fresh one for it (T-411).
+    signal.throwIfAborted();
     let engine: Awaited<ReturnType<ModelStore["engine"]>>;
     try {
       engine = await store.engine();
@@ -198,6 +200,8 @@ export function createWebllmExecutor(
 }
 
 function pause(ms: number, signal: AbortSignal): Promise<void> {
+  // An abort that is already past fires no event any more (T-411).
+  if (signal.aborted) return Promise.reject(signal.reason);
   if (ms <= 0) return Promise.resolve();
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {

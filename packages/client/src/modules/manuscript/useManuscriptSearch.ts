@@ -15,6 +15,94 @@ interface ManuscriptSearchOptions {
   onCurrentId: (id: string) => void;
 }
 
+/**
+ * The match the author moved to, followed through every edit of its chapter. `body` is the text
+ * the range refers to. `moved` is set once an edit shifted or touched the hit: it is then no
+ * longer the active one, but its place is still known. `gone` means its chapter left the book.
+ */
+type SearchAnchor = ManuscriptSearchMatch & { body: string; moved?: boolean; gone?: boolean };
+
+function anchorOf(
+  chapters: Chapter[],
+  match: ManuscriptSearchMatch | undefined,
+): SearchAnchor | null {
+  if (!match) return null;
+  const body = chapters.find((chapter) => chapter.id === match.chapterId)?.body ?? "";
+  return { ...match, body };
+}
+
+/** The unchanged text at the start and at the end; what lies between is the edit. */
+function editSpan(before: string, after: string) {
+  const limit = Math.min(before.length, after.length);
+  let prefix = 0;
+  while (prefix < limit && before[prefix] === after[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < limit - prefix &&
+    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return { prefix, suffix };
+}
+
+/**
+ * Carries the anchor over one change of its chapter's text. Returns the same object when nothing
+ * changed, which is what keeps the render-time update from looping. An edit past the hit leaves
+ * it alone; one above shifts it; one that touches it widens it to the span the edit covers, so
+ * Next and Previous continue from where the hit was.
+ */
+function followAnchor(chapters: Chapter[], anchor: SearchAnchor): SearchAnchor {
+  const after = chapters.find((chapter) => chapter.id === anchor.chapterId)?.body;
+  if (after === undefined) return anchor.gone ? anchor : { ...anchor, gone: true };
+  if (after === anchor.body) return anchor;
+  const before = anchor.body;
+  const { prefix, suffix } = editSpan(before, after);
+  const delta = after.length - before.length;
+  const editEnd = before.length - suffix;
+  if (anchor.to <= prefix) return { ...anchor, body: after };
+  if (anchor.from >= editEnd) {
+    return {
+      ...anchor,
+      body: after,
+      from: anchor.from + delta,
+      to: anchor.to + delta,
+      moved: true,
+    };
+  }
+  return {
+    ...anchor,
+    body: after,
+    from: Math.min(anchor.from, prefix),
+    to: Math.max(anchor.to, editEnd) + delta,
+    moved: true,
+  };
+}
+
+/** The index of the match after (offset > 0) or before the anchor's place, or null at the end. */
+function indexBeside(
+  chapters: Chapter[],
+  matches: ManuscriptSearchMatch[],
+  anchor: SearchAnchor,
+  offset: number,
+) {
+  const order = (match: ManuscriptSearchMatch) =>
+    chapters.findIndex((chapter) => chapter.id === match.chapterId);
+  const anchorChapter = order(anchor);
+  const isAfter = (match: ManuscriptSearchMatch) =>
+    order(match) > anchorChapter || (order(match) === anchorChapter && match.from >= anchor.to);
+  const isBefore = (match: ManuscriptSearchMatch) =>
+    order(match) < anchorChapter || (order(match) === anchorChapter && match.to <= anchor.from);
+  if (offset < 0) {
+    for (let index = matches.length - 1; index >= 0; index -= 1) {
+      if (isBefore(matches[index])) return index;
+    }
+    return null;
+  }
+  const index = matches.findIndex(isAfter);
+  return index < 0 ? null : index;
+}
+
 export function useManuscriptSearch({
   chapters,
   current,
@@ -38,11 +126,17 @@ export function useManuscriptSearch({
   // The match the author last moved to (Next, Previous, a requested hit). An edit that removes
   // or moves it leaves nothing active, instead of handing the highlight and the view to
   // whichever occurrence slid into its slot: that jumped away while the author was still typing.
-  const [anchor, setAnchor] = useState<ManuscriptSearchMatch | null>(null);
+  const [anchor, setAnchor] = useState<SearchAnchor | null>(null);
+  // One step per change of the chapter's text, so that several edits between two key presses of
+  // Next are each applied to the hit's place instead of being read as one span.
+  const followed = anchor && followAnchor(chapters, anchor);
+  if (anchor && followed !== anchor) setAnchor(followed);
   const indexed = matches[activeIndex] ?? null;
   const activeMatch =
     indexed &&
     anchor &&
+    !anchor.moved &&
+    !anchor.gone &&
     indexed.chapterId === anchor.chapterId &&
     indexed.from === anchor.from &&
     indexed.to === anchor.to
@@ -95,7 +189,7 @@ export function useManuscriptSearch({
       const index = requested >= 0 ? requested : 0;
       setQuery(requestedQuery);
       setActiveIndex(index);
-      setAnchor(requestedMatches[index] ?? null);
+      setAnchor(anchorOf(chapters, requestedMatches[index]));
     }
   }
   // Opening the requested chapter reaches the owner, which a render must not do.
@@ -121,12 +215,22 @@ export function useManuscriptSearch({
 
   const navigate = (offset: number) => {
     if (!matches.length) return;
-    // With nothing active (the hit was edited away) the occurrence now in the active slot is the
-    // next one; the one before it is previous.
-    const step = activeMatch || offset < 0 ? offset : 0;
-    const next = (activeIndex + step + matches.length) % matches.length;
+    let next: number;
+    if (activeMatch) {
+      next = (activeIndex + offset + matches.length) % matches.length;
+    } else if (!followed || followed.gone) {
+      // Nothing to continue from (no hit was ever active, or its chapter left the book): the
+      // occurrence in the active slot is the next one; the one before it is previous.
+      next = (activeIndex + (offset < 0 ? offset : 0) + matches.length) % matches.length;
+    } else {
+      // The hit was edited or moved. Its place is followed through the edits, not read from the
+      // active slot: an edit above shifts it without removing it, and the slot then still holds
+      // the hit the author just left.
+      next =
+        indexBeside(chapters, matches, followed, offset) ?? (offset < 0 ? matches.length - 1 : 0);
+    }
     setActiveIndex(next);
-    setAnchor(matches[next]);
+    setAnchor(anchorOf(chapters, matches[next]));
     onCurrentId(matches[next].chapterId);
   };
 

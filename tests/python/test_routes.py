@@ -80,6 +80,9 @@ class RouteTableTests(unittest.TestCase):
         self.assertIn("/api/assistant/jobs", routes.SAVE)
         self.assertIn("/api/assistant/job/cancel", routes.SAVE)
         self.assertNotIn("/api/assistant/chat", routes.SAVE)
+        for path in ("/api/assistant/relay/answer", "/api/assistant/relay/resume"):
+            self.assertIn(path, routes.SAVE)
+            self.assertTrue(routes.SAVE[path].world)
 
     def test_world_scoped_routes_are_the_ones_that_need_a_world(self):
         """Under OIDC these resolve the caller's world before running, which is

@@ -46,6 +46,20 @@ export const assistant = {
   selectedChaptersScope: "den ausgewählten Kapiteln",
   allChaptersScope: "den Kapiteln im Buch",
   requestAborted: "Anfrage abgebrochen.",
+  assistantJobErrorTimeout:
+    "Die Antwort kam nicht rechtzeitig. Versuche es noch einmal, oder stelle eine engere Frage zu weniger Kapiteln.",
+  assistantJobErrorRuntimeUnavailable:
+    "Das Sprachmodell ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
+  assistantJobErrorContextTooLarge:
+    "Die Anfrage ist zu groß für das Sprachmodell. Wähle weniger Kapitel oder beginne einen neuen Chat.",
+  assistantJobErrorTruncated:
+    "Die Antwort wurde zu lang und brach ab. Stelle eine engere Frage oder wähle weniger Kapitel.",
+  assistantJobErrorValidation:
+    "Das Sprachmodell hat keine brauchbare Antwort geliefert. Versuche es noch einmal oder formuliere die Frage anders.",
+  assistantErrorUnreachable:
+    "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+  assistantJobErrorUnknown:
+    "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
   runInChapterGroups: "In Kapitel-Gruppen ausführen",
   nProposals: "{n} Vorschläge",

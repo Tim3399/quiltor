@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import time
@@ -47,6 +48,22 @@ from quiltor.modules.assistant.entity_references import (
     clarification_candidates,
     entity_mentions,
 )
+from quiltor.modules.assistant.extraction_run import (
+    ExtractionRun,
+    ends_group,
+    ends_job,
+    failures_trace,
+    is_cancelled,
+    is_expected,
+    may_retry,
+    missing_trace,
+    original_paragraphs,
+    partial_reply,
+    reason_of,
+    split_positions,
+    start_positions,
+    whereabouts,
+)
 from quiltor.modules.assistant.planner import needs_planner
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
 from quiltor.modules.assistant.ports import (
@@ -55,13 +72,9 @@ from quiltor.modules.assistant.ports import (
     ExtractionIncompleteError,
     ExtractionPartFailedError,
     InferenceContextTooLargeError,
-    InferenceDeadlineError,
     InferenceEngine,
-    InferenceTimeoutError,
     InferenceUnavailableError,
-    InferenceValidationError,
     TokenCountCache,
-    WorldTooLargeError,
 )
 from quiltor.modules.assistant.prompts import (
     CONTEXT_SAFETY_MARGIN,
@@ -84,6 +97,8 @@ from quiltor.modules.assistant.references import resolve_reference
 from quiltor.modules.assistant.schemas import KINDS, json_schema_format, reply_schema
 from quiltor.modules.assistant.tool_loop import run_tool_loop, tool_instructions
 from quiltor.modules.assistant.world_selection import select_world_state
+
+LOGGER = logging.getLogger(__name__)
 
 
 class CompletionRuntime(Protocol):
@@ -384,37 +399,30 @@ def remaining_manuscript(
     manuscript: dict[str, Any],
     chapter_ids: list[str] | None,
     sent: list[Any],
-    origin: dict[str, list[list[int]]],
-) -> tuple[dict[str, Any], bool, dict[str, list[list[int]]]]:
+) -> tuple[dict[str, Any], bool]:
     """The manuscript with what ``sent`` carried to the model taken out of the scoped chapters,
-    whether anything of them is left, and for every part left the paragraphs of the original
-    chapter it holds. A part cut short leaves its tail, from its last whole word on."""
+    and whether anything of them is left. A part cut short leaves its tail, from its last whole
+    word on."""
     covered: dict[str, str] = {chunk.id: chunk.text for chunk in sent}
     scoped = {str(chapter.get("id")) for chapter in scoped_chapters(manuscript, chapter_ids)}
     chapters: list[dict[str, Any]] = []
     left = False
-    next_origin: dict[str, list[list[int]]] = {}
     for chapter in manuscript.get("chapters") or []:
         chapter_id = str(chapter.get("id"))
         if chapter_id not in scoped:
             chapters.append(chapter)
             continue
         pieces: list[str] = []
-        sources: list[list[int]] = []
-        known = origin.get(chapter_id, [])
         for index, part in enumerate(chapter_parts(str(chapter.get("body") or ""))):
-            source = known[index] if index < len(known) else [index]
             done = covered.get(f"chapter:{chapter_id}:{index}")
             if done is None:
                 pieces.append(part)
-                sources.append(source)
             elif len(done) < len(part):
                 # Resume at the last word boundary: a word cut in half is sent again whole.
                 cut = done.rfind(" ")
                 tail = part[max(cut, 0) :].strip()
                 if tail:
                     pieces.append(tail)
-                    sources.append(source)
         body = "\n\n".join(pieces)
         rest = {**chapter, "body": body}
         done_note = covered.get(f"chapter-note:{chapter_id}")
@@ -429,40 +437,15 @@ def remaining_manuscript(
                 rest["note"] = ""
         left = left or bool(pieces) or bool(str(rest.get("note") or "").strip())
         chapters.append(rest)
-        next_origin[chapter_id] = _part_sources(body, pieces, sources)
-    return {**manuscript, "chapters": chapters}, left, next_origin
-
-
-def _part_sources(body: str, pieces: list[str], sources: list[list[int]]) -> list[list[int]]:
-    """For every part the joined pieces split into again, the original paragraphs it holds.
-    Splitting may merge several pieces into one part, so a part is mapped by where it lies."""
-    spans = []
-    position = 0
-    for piece in pieces:
-        spans.append((position, position + len(piece)))
-        position += len(piece) + 2
-    result: list[list[int]] = []
-    cursor = 0
-    for part in chapter_parts(body):
-        start = body.find(part, cursor)
-        start = cursor if start < 0 else start
-        end = start + len(part)
-        cursor = end
-        held = sorted(
-            {
-                paragraph
-                for (first, last), source in zip(spans, sources, strict=True)
-                if first < end and last > start
-                for paragraph in source
-            }
-        )
-        result.append(held or (sources[-1] if sources else [0]))
-    return result
+    return {**manuscript, "chapters": chapters}, left
 
 
 def _with_original_ids(value: Any, origin: dict[str, list[list[int]]]) -> Any:
     """``value`` with every chunk id of a later part pointing at its paragraph in the original
-    chapter, so evidence from part k leads to the right place (T-330)."""
+    chapter, so evidence from part k leads to the right place (T-330). A chunk may hold the end
+    of one original paragraph and the start of the next, and the model names the chunk, not the
+    words in it: it points at the paragraph in which its text begins, not counting the
+    one word a cut repeats (T-426)."""
     if isinstance(value, str):
         match = _CHAPTER_CHUNK.match(value)
         if match and match["chapter"] in origin:
@@ -575,11 +558,14 @@ def complete_request(
     world_revision: int = 0,
     should_stop: Callable[[], bool] | None = None,
     on_part: Callable[[int, int], None] | None = None,
+    run: ExtractionRun | None = None,
 ) -> dict[str, Any]:
     """Answer one request. World extraction covers its chosen chapters in full: what one call
     could not carry goes to the model in further parts, each with the proposals so far folded
-    into the world, instead of being cut off (T-330). A part that fails fails the whole run;
-    nothing of the earlier parts is returned as if it were complete."""
+    into the world, instead of being cut off (T-330). A part that fails leaves its stretch of the
+    manuscript unread (T-416): ``run`` keeps what is missing for the whole job. A group called
+    with the job's ``run`` returns what it managed, ``{}`` for nothing; called without one, this
+    is the whole job and reports what is missing itself."""
     parts = mode == WORLD_EXTRACTION_MODE and not run_batches and bool(chapter_ids)
 
     def once(current: dict[str, Any], world: dict[str, Any], done: int) -> dict[str, Any]:
@@ -606,18 +592,29 @@ def complete_request(
 
     if not parts:
         return once(manuscript, figures, 0)
-    origin = {
-        str(chapter.get("id")): [
-            [index] for index in range(len(chapter_parts(str(chapter.get("body") or ""))))
-        ]
-        for chapter in scoped_chapters(manuscript, chapter_ids)
-    }
+    job = run if run is not None else ExtractionRun()
+    ids = list(chapter_ids or [])
+    positions = start_positions(manuscript, ids)
+    origin = original_paragraphs(manuscript, manuscript, ids, positions, {})
     results: list[dict[str, Any]] = []
     current = manuscript
-    while True:
-        index = len(results) + 1
-        if index > 1 and should_stop is not None and should_stop():
+    index = 0
+
+    def check_stop() -> None:
+        if should_stop is not None and should_stop():
             raise InferenceUnavailableError("cancelled")
+
+    def again(exc: Exception) -> bool:
+        # Nothing was sent: the same text fails before the model again, unless the engine is gone.
+        if not may_retry(exc) or (runtime._extraction_context is None and not ends_job(exc)):
+            return False
+        check_stop()
+        return True
+
+    while True:
+        index += 1
+        if index > 1:
+            check_stop()
         world = (
             _merge_accumulated(
                 figures, [item for result in results for item in result.get("proposals") or []]
@@ -625,60 +622,156 @@ def complete_request(
             if results
             else figures
         )
-        done = len(results)
+        done = index - 1
         start_part = getattr(runtime.inference, "start_part", None)
         if callable(start_part):
             start_part()
-        result = _run_part(
-            lambda current=current, world=world, done=done: once(current, world, done), index
-        )
+        failure: Exception | None = None
+        result: dict[str, Any] = {}
+        try:
+            result = _run_part(
+                lambda current=current, world=world, done=done: once(current, world, done), again
+            )
+        except Exception as exc:
+            if is_cancelled(exc):
+                raise
+            failure = exc
         sent = runtime._extraction_context
-        result = _with_original_ids(result, origin)
-        result = without_open_candidates(result, open_choice_ids(results))
-        if sent is not None:
-            # What of the chapters this part carried, as paragraphs of the original chapter:
-            # the trace shows the coverage without the prompt (T-330).
-            carried = []
-            for chunk in sent:
-                match = _CHAPTER_CHUNK.match(chunk.id)
-                if chunk.kind != "chapter" or not match:
-                    continue
-                held = origin.get(match["chapter"], [])
-                position = int(match["index"])
-                paragraphs = held[position] if position < len(held) else [position]
-                carried.append(
-                    {
-                        "paragraphs": [f"chapter:{match['chapter']}:{item}" for item in paragraphs],
-                        "chars": len(chunk.text),
-                    }
-                )
-            step = {
-                "step": "extraction_sent",
-                "part": index,
-                "chunks": carried,
-                **({"world": runtime._extraction_world} if runtime._extraction_world else {}),
-            }
-            result = {**result, "agentTrace": [*(result.get("agentTrace") or []), step]}
-        results.append(result)
+        if failure is not None:
+            check_stop()
+            job.failed(failure, index)
+            LOGGER.warning(
+                "assistant: extraction part failed: %s (%s)",
+                type(failure).__name__,
+                reason_of(failure),
+            )
+            if not is_expected(failure):
+                LOGGER.error("assistant: unexpected in a part: %s", whereabouts(failure))
+            group_ends = ends_group(failure) or sent is None
+            if ends_job(failure):
+                job.stopped = True
+            elif not group_ends:
+                job.part_failed()
+            if group_ends:
+                # What was packed never went to the model: all of the rest is unread.
+                job.lose_rest(current, ids, positions, reason_of(failure))
+                break
         if sent is None:
             # Answered before any prompt was built (a clarification, a refusal): one reply.
+            job.answered()
+            result = _with_original_ids(result, origin)
+            results.append(without_open_candidates(result, open_choice_ids(results)))
             break
-        rest, left, next_origin = remaining_manuscript(current, chapter_ids, sent, origin)
-        if not left:
-            break
-        if rest == current:
-            raise ExtractionIncompleteError(
+        carried_positions, left_positions, repeated = split_positions(current, ids, sent, positions)
+        rest, left = remaining_manuscript(current, chapter_ids, sent)
+        if failure is not None:
+            job.lost(carried_positions, _notes_in(sent), reason_of(failure))
+        elif left and rest == current:
+            nothing = ExtractionIncompleteError(
                 f"part {index}: nothing of the remaining manuscript reached the model."
             )
+            job.failed(nothing, index)
+            job.lose_rest(current, ids, positions, reason_of(nothing))
+            break
+        else:
+            job.answered()
+            result = _with_original_ids(result, origin)
+            result = without_open_candidates(result, open_choice_ids(results))
+            results.append(_with_sent_step(runtime, result, sent, origin, index))
+        if not left:
+            break
+        if job.stopped or rest == current:
+            reason = "stopped" if failure is None or job.stopped else reason_of(failure)
+            job.lose_rest(rest, ids, left_positions, reason)
+            break
         if index >= MAX_EXTRACTION_PARTS:
-            raise ExtractionIncompleteError(
-                f"part {index} of at most {MAX_EXTRACTION_PARTS}: manuscript left over."
+            job.failed(
+                ExtractionIncompleteError(
+                    f"part {index} of at most {MAX_EXTRACTION_PARTS}: manuscript left over."
+                ),
+                index,
             )
-        current, origin = rest, next_origin
+            job.lose_rest(rest, ids, left_positions, "too_long")
+            break
+        current, positions = rest, left_positions
+        origin = original_paragraphs(manuscript, current, ids, positions, repeated)
         if on_part is not None:
             estimate = runtime._extraction_estimate or 0
             on_part(index + 1, index + max(1, estimate - 1))
-    return results[0] if len(results) == 1 else merge_extraction_parts(results)
+    if run is None and not job.succeeded and job.first_error is not None:
+        raise job.first_error
+    if not results:
+        return {}
+    reply = results[0] if len(results) == 1 else merge_extraction_parts(results)
+    return reply if run is not None else _with_missing(reply, job, manuscript, ids, language)
+
+
+def _notes_in(sent: list[Any]) -> list[str]:
+    prefix = "chapter-note:"
+    return [chunk.id[len(prefix) :] for chunk in sent if chunk.id.startswith(prefix)]
+
+
+def _with_sent_step(
+    runtime: CompletionRuntime,
+    result: dict[str, Any],
+    sent: list[Any],
+    origin: dict[str, list[list[int]]],
+    index: int,
+) -> dict[str, Any]:
+    """``result`` with what of the chapters this part carried, as paragraphs of the original
+    chapter: the trace shows the coverage without the prompt (T-330)."""
+    carried = []
+    for chunk in sent:
+        match = _CHAPTER_CHUNK.match(chunk.id)
+        if chunk.kind != "chapter" or not match:
+            continue
+        held = origin.get(match["chapter"], [])
+        position = int(match["index"])
+        paragraphs = held[position] if position < len(held) else [position]
+        carried.append(
+            {
+                "paragraphs": [f"chapter:{match['chapter']}:{item}" for item in paragraphs],
+                "chars": len(chunk.text),
+            }
+        )
+    step = {
+        "step": "extraction_sent",
+        "part": index,
+        "chunks": carried,
+        **({"world": runtime._extraction_world} if runtime._extraction_world else {}),
+    }
+    return {**result, "agentTrace": [*(result.get("agentTrace") or []), step]}
+
+
+def _with_missing(
+    reply: dict[str, Any],
+    job: ExtractionRun,
+    manuscript: dict[str, Any],
+    chapter_ids: list[str],
+    language: str,
+) -> dict[str, Any]:
+    missing = job.missing(manuscript, chapter_ids, language)
+    if not missing:
+        return reply
+    keys = ("messageKey", "messageParams", "messageNoteKey", "messageItems")
+    return {
+        **{key: value for key, value in reply.items() if key not in keys},
+        **partial_reply(len(reply.get("proposals") or []), language),
+        "extraction": {
+            "chapterIds": [
+                str(chapter.get("id")) for chapter in scoped_chapters(manuscript, chapter_ids)
+            ],
+            "chapterCount": len(scoped_chapters(manuscript, chapter_ids)),
+            "groupCount": 1,
+            "complete": False,
+            "missing": missing,
+        },
+        "agentTrace": [
+            *(reply.get("agentTrace") or []),
+            failures_trace(job.failures),
+            missing_trace(missing),
+        ],
+    }
 
 
 def _parts_needed(needed: int, carried: int) -> int:
@@ -686,31 +779,17 @@ def _parts_needed(needed: int, carried: int) -> int:
     return math.ceil(needed / carried) if carried else 0
 
 
-def _run_part(call: Callable[[], dict[str, Any]], index: int) -> dict[str, Any]:
-    """One part, once more after a timeout or a reply that breaks the schema (D-248): both can
-    pass on a second try with the same input. A failure after the first part says which part
-    it was, so the user learns that nothing was kept (T-330)."""
+def _run_part(
+    call: Callable[[], dict[str, Any]], again: Callable[[Exception], bool] = may_retry
+) -> dict[str, Any]:
+    """One part, once more when ``again`` allows it for its failure (D-248): a late or broken
+    answer can pass on a second try with the same input. Raises what the last try ended with."""
     try:
-        try:
-            return call()
-        except InferenceDeadlineError:
-            raise
-        except (InferenceTimeoutError, InferenceValidationError):
-            return call()
-    except InferenceDeadlineError as exc:
-        # Each part has its time and the job has its time (D-238); past either, the chapter
-        # is not finished, and a retry would only take the same time again.
-        raise ExtractionIncompleteError(f"part {index}: {exc}") from exc
-    except (WorldTooLargeError, ChapterTooLongError, ExtractionIncompleteError):
-        raise
-    except InferenceUnavailableError as exc:
-        if index == 1 or str(exc) == "cancelled":
-            raise
-        raise ExtractionPartFailedError(f"part {index}: {type(exc).__name__}: {exc}") from exc
+        return call()
     except Exception as exc:
-        if index == 1:
+        if not again(exc):
             raise
-        raise ExtractionPartFailedError(f"part {index}: {type(exc).__name__}: {exc}") from exc
+    return call()
 
 
 def _complete_once(
@@ -1181,7 +1260,7 @@ def _complete_once(
     prompt_tokens = tool_loop.prompt_tokens
     if tool_loop.failure is not None and extraction_mode:
         # A part of an extraction that could not answer is not read: an ordinary reply here was
-        # appended and its section counted as done (F-330-6). The run fails as a whole.
+        # appended and its section counted as done (F-330-6). It is a failed part.
         raise ExtractionPartFailedError(f"read step failed: {tool_loop.failure}")
     if tool_loop.failure is not None:
         calls = list(getattr(runtime, "_invocation_metrics", []))
