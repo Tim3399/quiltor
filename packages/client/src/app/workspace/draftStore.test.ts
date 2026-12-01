@@ -315,6 +315,8 @@ describe("a world that is gone for good", () => {
   });
 });
 
+const body = (text: string) => ({ chapters: [{ id: "c1", title: "", body: text, note: "" }] });
+
 describe("no room", () => {
   const old = NOW - DRAFT_LIFETIME_MS - 1;
 
@@ -346,9 +348,10 @@ describe("no room", () => {
   });
 
   it("is made by a draft that holds nothing but the server's version", () => {
-    keep({ page: "twin" }, "Serverstand");
+    keep({ page: "twin" }, body("Serverstand"));
     withRoomFor(1);
-    expect(keep({}, "neu", { loaded: "Serverstand" })).toBe(true);
+    const loaded = { chapters: [{ note: "", body: "Serverstand", title: "", id: "c1" }] };
+    expect(keep({}, body("neu"), { loaded })).toBe(true);
     expect(pages()).toEqual(["page-1"]);
   });
 
@@ -388,15 +391,15 @@ describe("no room", () => {
   });
 
   it.each<[string, Partial<DraftSlot>, unknown, (page: string) => boolean]>([
-    ["undecided text", { page: "other" }, "anders", nobody],
-    ["another world's", { page: "other", worldId: "world-b" }, "Serverstand", nobody],
-    ["another family's", { page: "other", family: "figures" }, "Serverstand", nobody],
-    ["another account's", { page: "other", holder: BEN }, "Serverstand", nobody],
-    ["an open page's", { page: "other" }, "Serverstand", (page) => page === "other"],
+    ["undecided text", { page: "other" }, body("anders"), nobody],
+    ["another world's", { page: "other", worldId: "world-b" }, body("Serverstand"), nobody],
+    ["another family's", { page: "other", family: "figures" }, body("Serverstand"), nobody],
+    ["another account's", { page: "other", holder: BEN }, body("Serverstand"), nobody],
+    ["an open page's", { page: "other" }, body("Serverstand"), (page) => page === "other"],
   ])("is never made by %s", (_name, over, value, isAlive) => {
     keep(over, value);
     withRoomFor(1);
-    expect(keep({}, "neu", { isAlive, loaded: "Serverstand" })).toBe(false);
+    expect(keep({}, "neu", { isAlive, loaded: body("Serverstand") })).toBe(false);
     expect(values(over.holder ?? ADA)).toEqual([value]);
   });
 

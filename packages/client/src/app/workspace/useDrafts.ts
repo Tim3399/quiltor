@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isDocumentV1, quiltorClient } from "../../platform";
+import { isDocumentV1, isSameDocumentV1, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
 import {
   type DocumentFamily,
@@ -330,7 +330,7 @@ export function useDrafts({
           continue;
         const server = serverVersion.get(found.family);
         // Only its answer was lost: the server has this text.
-        if (server !== undefined && sameText(found.draft.value, server)) {
+        if (isSameDocumentV1(found.family, found.draft.value, server)) {
           removeFoundDraft(found);
           continue;
         }

@@ -660,14 +660,20 @@ export function App() {
       setRecoveryFamily(family);
       setDraftOfferStatus({ busy: false, error: "" });
     };
-    if (draft.baseRevision === undefined) {
+    // This page has saved something else since it was loaded. The server takes a page's saves
+    // for one line of work, each containing the one before; this draft does not contain that
+    // one, so it must not look like its successor.
+    const before = draftGateway(family).saveMark();
+    const contained = draft.saves?.some(
+      ({ writer, seq }) => writer === before?.writer && seq === before.seq,
+    );
+    if (draft.baseRevision === undefined || (before && !contained)) {
       holdForDecision();
       return;
     }
     const baseRevision = draft.baseRevision;
     setDraftOfferStatus({ busy: true, error: "" });
     try {
-      const before = draftGateway(family).saveMark();
       const saving = bound(
         family,
         () => draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves),

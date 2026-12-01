@@ -294,10 +294,7 @@ describe("taking a draft over", () => {
   it("writes nothing down when nothing was sent", async () => {
     earlier({ saves: [MARK] });
     const before = drafts();
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue({
-      writer: "writer-2",
-      seq: 7,
-    });
+    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue(MARK);
     const saveExpected = vi.spyOn(quiltorClient.application.manuscript, "saveExpected");
     renderApp();
     await offer();
@@ -306,6 +303,21 @@ describe("taking a draft over", () => {
     await soon();
     expect(saveExpected).not.toHaveBeenCalled();
     expect(drafts()).toEqual(before);
+  });
+
+  // The server takes the saves of one page for one line of work.
+  it.each([
+    ["something else", { writer: "writer-2", seq: 3 }],
+    ["something after what the draft contains", { writer: "writer-1", seq: 4 }],
+  ])("compares instead once this page has saved %s", async (_what, own) => {
+    earlier({ saves: [MARK] });
+    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue(own);
+    const saveExpected = vi.spyOn(quiltorClient.application.manuscript, "saveExpected");
+    renderApp();
+    await adopt();
+    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    expect(saveExpected).not.toHaveBeenCalled();
+    expect(drafts()[0].saves).toEqual([MARK]);
   });
 
   it("goes on though the device refuses to write the draft again", async () => {

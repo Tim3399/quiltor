@@ -413,6 +413,22 @@ describe("the offer", () => {
     expect(hook.drafts().offer).toBeNull();
   });
 
+  it("is silently dropped though the server's text comes in another order", async () => {
+    earlier("alt", text("Anfang"));
+    const reversed = (value: object): object =>
+      Array.isArray(value)
+        ? value.map(reversed)
+        : Object.fromEntries(
+            Object.entries(value)
+              .reverse()
+              .map(([key, inner]) => [key, typeof inner === "object" ? reversed(inner) : inner]),
+          );
+    const hook = use();
+    hook.versions.set("manuscript", reversed(text("Anfang")));
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+    expect(hook.drafts().offer).toBeNull();
+  });
+
   it("is made for no other world, no other account and no unknown person", async () => {
     earlier("alt", text("eins"));
     const hooks = [

@@ -1,5 +1,5 @@
 import { removeAllAssistantHistory } from "../../modules/assistant";
-import { quiltorClient } from "../../platform";
+import { isSameDocumentV1, quiltorClient } from "../../platform";
 
 export type DocumentFamily = "manuscript" | "figures" | "storyboards";
 
@@ -397,7 +397,6 @@ export function keepPageDraft(
   };
   if (write()) return true;
   const value = JSON.stringify(draft.value);
-  const server = JSON.stringify(loaded);
   const expired = (found: FoundDraft) => isExpired(found, now);
   const here = (found: FoundDraft) =>
     found.worldId === slot.worldId && found.family === slot.family;
@@ -412,8 +411,9 @@ export function keepPageDraft(
   );
   for (const { found } of spare) if (expired(found)) removeFoundDraft(found);
   if (write()) return true;
-  for (const { found, text } of spare)
-    if (!expired(found) && here(found) && text === server) removeFoundDraft(found);
+  for (const { found } of spare)
+    if (!expired(found) && here(found) && isSameDocumentV1(found.family, found.draft.value, loaded))
+      removeFoundDraft(found);
   if (write()) return true;
   // An expired one would go before it is offered, an open page's may go with its next save.
   return others.some(
