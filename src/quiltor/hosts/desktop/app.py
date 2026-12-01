@@ -204,6 +204,7 @@ def main() -> None:
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
     from quiltor.hosts.desktop.bridge import NativeBridge
+    from quiltor.hosts.desktop.window_storage import window_storage
 
     keep_pywebview_downloads_off(webview)
 
@@ -237,11 +238,13 @@ def main() -> None:
         else None
     )
 
-    webview.start()  # blocks until the window closes
+    storage = window_storage(app_dirs, lasting=port == DEFAULT_PORT)
+    webview.start(**storage.start_arguments())  # blocks until the window closes
 
     if tray is not None:
         tray.stop()
     web_application.close()
+    storage.release()
 
 
 if __name__ == "__main__":

@@ -201,6 +201,33 @@ QUILTOR_SIGN_IDENTITY
 QUILTOR_NOTARY_PROFILE
 ```
 
+### What the window keeps
+
+The desktop window keeps its local storage -- appearance, language, panel layout, the assistant's
+history in the window -- between starts:
+
+| System  | Where                                                                             |
+| ------- | --------------------------------------------------------------------------------- |
+| Windows | `%LOCALAPPDATA%\Quiltor\webview`                                                  |
+| macOS   | the application's own WebKit data under `~/Library`; not a folder Quiltor chooses |
+| Linux   | `~/.local/state/quiltor/webview`                                                  |
+
+With `QUILTOR_HOME` set it is `<QUILTOR_HOME>/webview`. The folder is not part of Quiltor's backups
+and exports, holds text unencrypted like any browser profile, and stays when Quiltor is uninstalled.
+Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the web view does not
+support shares, and what the window keeps would be copied along.
+
+The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
+window runs on another port, does not see what is kept for 8843, and on Windows and Linux forgets its
+own when it closes. Nothing is lost: it is there again with the next start on 8843. Two Quiltor at
+the same time on macOS share one sign-in and are not supported.
+
+A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it
+with one that is thrown away (Windows and Linux). Such folders are deleted when the window closes;
+what a killed window leaves is deleted by a later start that needs one. Where files cannot be locked
+(some network shares), a killed window's folder `quiltor-window-…` stays in the system's temporary
+folder for good.
+
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
 More details and the complete target matrix: [`distribution/README.md`](../../distribution/README.md)
