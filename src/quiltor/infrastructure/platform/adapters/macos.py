@@ -13,6 +13,8 @@ from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
+# os.rename onto an existing file replaces it.
+RENAME_REFUSES_EXISTING_TARGET = False
 
 
 def app_directories() -> AppDirectories:
