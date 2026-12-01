@@ -53,7 +53,6 @@ function response(body: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("worlds HTTP port", () => {
-<<<<<<< HEAD
   it("sends the request key of a create in the body, and none without one", async () => {
     const fetchMock = vi.fn().mockImplementation(async () => response({ ok: true, world }));
     vi.stubGlobal("fetch", fetchMock);
@@ -75,7 +74,8 @@ describe("worlds HTTP port", () => {
     const keys = [gateway.createRequestKey(), gateway.createRequestKey()];
     for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
     expect(keys[0]).not.toBe(keys[1]);
-=======
+  });
+
   it("reads the mark of a removal that stopped halfway in the trash, and refuses a wrong one", async () => {
     const trashed = { ...world, deletedAt: "2026-08-24T12:00:00Z" };
     const gateway = (worlds: unknown[]) => {
@@ -96,7 +96,6 @@ describe("worlds HTTP port", () => {
     );
     const gateway = createWorldsHttpGateway(createHttpApplicationState());
     await expect(gateway.restore(WORLD_ID)).resolves.toEqual({ ok: true, purgeInterrupted: true });
->>>>>>> dev/T-431-A
   });
   it.each(posts)("preserves $name serialization failure timing before fetch", async (post) => {
     const failure = new Error("Serialization failed");
