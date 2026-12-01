@@ -340,6 +340,21 @@ class ManuscriptImportTests(RoutesCase):
             self.assertEqual(first[1]["world"]["id"], again[1]["world"]["id"])
             self.assertEqual(len(self._worlds(self.alice)), 2)
 
+    def test_at_the_limit_a_repeat_with_another_spelling_of_the_request_id_is_answered(
+        self,
+    ) -> None:
+        # `exists` and `publish` must name the same world, whatever the spelling of the UUID.
+        with patch.dict("os.environ", {"QUILTOR_MAX_WORLDS_PER_ACCOUNT": "2"}):
+            self._create(self.alice, key=None)
+            first = self._import(self._payload())
+            for spelling in (REQUEST_ID.upper(), REQUEST_ID.replace("-", ""), f"{{{REQUEST_ID}}}"):
+                with self.subTest(spelling=spelling):
+                    again = self._import(self._payload(request_id=spelling))
+                    self.assertEqual(
+                        (again[0], again[1]["world"]["id"]), (201, first[1]["world"]["id"])
+                    )
+            self.assertEqual(len(self._worlds(self.alice)), 2)
+
     def test_at_the_limit_a_new_request_is_refused(self) -> None:
         with patch.dict("os.environ", {"QUILTOR_MAX_WORLDS_PER_ACCOUNT": "2"}):
             self._create(self.alice, key=None)

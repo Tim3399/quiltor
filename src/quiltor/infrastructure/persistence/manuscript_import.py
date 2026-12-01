@@ -56,10 +56,10 @@ class SQLiteManuscriptImportRepository:
         request id that is no UUID has no world; `publish` refuses it.
         """
         try:
-            normalized = str(uuid.UUID(request_id))
-        except (AttributeError, TypeError, ValueError):
+            normalized = _normalize_request_id(request_id)
+        except ValueError:
             return False
-        world_id = hashlib.sha256(f"{owner_sub}\0{normalized}".encode()).hexdigest()[:32]
+        world_id = _world_id_of_request(owner_sub, normalized)
         return world_catalog.world_db_path(world_id, paths=self.paths).exists()
 
     def preview_v2(self, file_name: str, content: bytes, selection: Any = None) -> dict:
@@ -84,8 +84,8 @@ class SQLiteManuscriptImportRepository:
         if not isinstance(source_sha256, str) or source_sha256 != digest:
             raise ManuscriptPreviewMismatch("The source digest differs from the reviewed preview.")
         try:
-            normalized_request_id = str(uuid.UUID(request_id))
-        except (AttributeError, TypeError, ValueError) as error:
+            normalized_request_id = _normalize_request_id(request_id)
+        except ValueError as error:
             raise InvalidManuscriptSelection("The request id must be a UUID string.") from error
         parsed = parse_docx(file_name, content)
         selected_title, selected = _selection(
@@ -139,8 +139,8 @@ class SQLiteManuscriptImportRepository:
         if not isinstance(source_sha256, str) or source_sha256 != digest:
             raise ManuscriptPreviewMismatch("The source digest differs from the reviewed preview.")
         try:
-            normalized_request_id = str(uuid.UUID(request_id))
-        except (AttributeError, TypeError, ValueError) as error:
+            normalized_request_id = _normalize_request_id(request_id)
+        except ValueError as error:
             raise InvalidManuscriptSelection("The request id must be a UUID string.") from error
         parsed = _parse_v2(file_name, content)
         selected_title, selected = _selection_v2(
@@ -196,7 +196,7 @@ class SQLiteManuscriptImportRepository:
         protocol_version,
         format_name,
     ):
-        world_id = hashlib.sha256(f"{owner_sub}\0{normalized_request_id}".encode()).hexdigest()[:32]
+        world_id = _world_id_of_request(owner_sub, normalized_request_id)
         self.paths.worlds.mkdir(parents=True, exist_ok=True)
         final = world_catalog.world_db_path(world_id, paths=self.paths)
         if final.exists():
@@ -342,6 +342,20 @@ class SQLiteManuscriptImportRepository:
             or datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
         )
         return WorldSummary(path.stem, values.get("world_title", ""), "", updated)
+
+
+def _normalize_request_id(request_id: Any) -> str:
+    """The one spelling of a request id, which is a UUID: ValueError when it is none."""
+    try:
+        return str(uuid.UUID(request_id))
+    except (AttributeError, TypeError, ValueError) as error:
+        raise ValueError("The request id must be a UUID string.") from error
+
+
+def _world_id_of_request(owner_sub: str, normalized_request_id: str) -> str:
+    """The id of the world a request makes. exists and publish both ask here, so they cannot
+    drift apart (T-431)."""
+    return hashlib.sha256(f"{owner_sub}\0{normalized_request_id}".encode()).hexdigest()[:32]
 
 
 def _selection(parsed: ParsedManuscript, value: Any, *, require_selection: bool = False):
