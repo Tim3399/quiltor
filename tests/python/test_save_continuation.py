@@ -173,6 +173,24 @@ class SaveContinuationTests(_LiveServer):
         assert receipt is not None, "a save with the header leaves a receipt"
         self.assertEqual(receipt["seq"], 1)
 
+    def test_a_save_refused_inside_the_transaction_leaves_the_old_receipt(self):
+        """The time anchor is checked a second time there, against what is stored by then."""
+        n = self.base["manuscript"]
+        first = self.ok(self.put("A", n, f"{A}:1"))
+        before = self.receipt()
+        chapter = {"id": "chapter-1", "title": "T", "body": "x", "note": ""}
+        chapter["storyTime"] = {"startMomentId": "kein-solcher-moment"}  # type: ignore[assignment]
+        with self.assertRaises(revisions.StoryTimeConflictError):
+            revisions.save_document(
+                "manuscript",
+                {"chapters": [chapter]},
+                first,
+                self.database(),
+                writer=revisions.Writer(A, 2),
+            )
+        self.assertEqual(self.receipt(), before)
+        self.assertEqual(self.text(), "A")
+
     def test_version_restore_then_old_editor_conflicts(self):
         n = self.base["manuscript"]
         base = self.ok(self.put("alt", n, f"{A}:1"))
@@ -326,6 +344,7 @@ class SaveContinuationTests(_LiveServer):
 
     # ------------------------------------------------- the example world preview
     def test_the_continued_save_tells_the_preview_it_became_real(self):
+        titles = []
         for _ in range(2):  # the second one is promoted to a title with a number
             world = self.post("/api/worlds/open-example", {"lang": "de"})["world"]
             self.assertTrue(world["preview"])
@@ -342,7 +361,8 @@ class SaveContinuationTests(_LiveServer):
             for told in (repeated, continued):
                 self.assertNotIn("preview", told)
                 self.assertEqual((told["id"], told["title"]), (promoted["id"], promoted["title"]))
-        self.assertTrue(continued["title"].endswith("(2)"))
+            titles.append(continued["title"])
+        self.assertEqual(titles[1], f"{titles[0]} (2)")
 
     def test_a_continued_save_never_renames_an_ordinary_world(self):
         """Promoting again would number the title of a world that shares it with another."""

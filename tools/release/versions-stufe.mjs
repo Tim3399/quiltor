@@ -62,6 +62,7 @@ const SPECS = [
   "editor-session-state",
   "save-error-id",
   "save-answer-lost",
+  "save-answer-lost-cases",
   "document-load-guard",
   "example-world",
   "example-world-preview",
