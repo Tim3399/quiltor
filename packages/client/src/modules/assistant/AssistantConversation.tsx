@@ -15,6 +15,7 @@ import { type MessageKey, useI18n } from "../../i18n";
 import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
+import { ExtractionMissingNotice } from "./ExtractionMissingNotice";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -217,6 +218,7 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
+          <ExtractionMissingNotice reply={reply} />
           <p>{resolveAssistantMessage(reply, t)}</p>
           {!!reply.clarification?.candidates.length && (
             <div className="assistant-broadscope">

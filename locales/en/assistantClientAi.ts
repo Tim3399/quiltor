@@ -31,7 +31,7 @@ export const assistantClientAi = {
   assistantErrorExtractionIncomplete:
     "The chapter could not be analysed in full, for example because a part or the whole request ran out of time. Nothing was kept.",
   assistantErrorExtractionPartFailed:
-    "The analysis stopped in a later part of the chapter. Nothing was kept; a new attempt starts again with the first part.",
+    "No part of your selection could be read. Nothing was kept. Please try again.",
   assistantEngineErrorUnknown: "Your own engine could not run the request.",
   webllmTitle: "AI in the browser",
   webllmChecking: "Checking whether the model is already on this device …",

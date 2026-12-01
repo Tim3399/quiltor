@@ -188,6 +188,29 @@ export const assistant = {
     "{chapters} Kapitel in {groups} Gruppen verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
   chapterGroupLabel: "Kapitel {index}/{total}: {titles}",
   chapterGroupPartLabel: "Kapitel {index}/{total}: {titles}, Teil {part} von {parts}",
+  // Teilergebnis einer Welt-Aktualisierung (T-416): Ein gescheiterter Teil fehlt, der Rest gilt.
+  batchSummaryPartial:
+    "{proposals} Vorschläge vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  extractionPartialEmpty: "Im gelesenen Teil wurde nichts Neues gefunden.",
+  extractionMissingTitle: "Nicht alles wurde gelesen.",
+  extractionMissingLead: "Es fehlt:",
+  extractionMissingChapter: "„{title}“, das ganze Kapitel ({reason})",
+  extractionMissingFrom: "„{title}“, ab „{start} …“ bis zum Ende ({reason})",
+  extractionMissingRange: "„{title}“, die Stelle ab „{start} …“ ({reason})",
+  extractionMissingNote: "Notiz zu „{title}“ ({reason})",
+  extractionMissingRest: "Die Vorschläge unten gelten für den Rest.",
+  extractionMissingAgainOne:
+    "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
+  extractionMissingAgainMany:
+    "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal.",
+  extractionReasonTimeout: "die KI hat zu lange gebraucht",
+  extractionReasonValidation: "die Antwort war nicht lesbar",
+  extractionReasonEngine: "die KI war nicht erreichbar",
+  extractionReasonNotPickedUp: "kein offener Tab hat sie übernommen",
+  extractionReasonTooLong: "das Kapitel ist zu lang",
+  extractionReasonWorldTooLarge: "die Welt ist zu groß für die KI",
+  extractionReasonStopped: "die Aktualisierung wurde vorher beendet",
+  extractionReasonOther: "unerwarteter Fehler",
   extractionEmpty:
     "In der gewählten Kapitelauswahl wurde kein neuer prüfbarer Weltzustand gefunden.",
   errorAssistantPremiumRequired:

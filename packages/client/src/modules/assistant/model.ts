@@ -107,6 +107,25 @@ export interface AssistantMessageItem {
   params?: Record<string, string | number>;
 }
 
+/** A stretch of the manuscript a world extraction did not read, and why (T-416). */
+export interface ExtractionMissing {
+  chapterId: string;
+  chapterTitle: string;
+  /** The whole chapter, from a place to its end, a place in between, or its note. */
+  scope: "chapter" | "from" | "range" | "note";
+  /** The author's own first words of the place; for `from` and `range`. */
+  startsWith?: string;
+  reason:
+    | "timeout"
+    | "validation"
+    | "engine"
+    | "not_picked_up"
+    | "too_long"
+    | "world_too_large"
+    | "stopped"
+    | "other";
+}
+
 export interface AssistantReply {
   ok: boolean;
   message: string;
@@ -125,6 +144,9 @@ export interface AssistantReply {
     chapterIds: string[];
     chapterCount: number;
     groupCount: number;
+    /** Only when something is missing, as `missing` is. */
+    complete?: false;
+    missing?: ExtractionMissing[];
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
   broadScope?: { chapterCount: number; estimateSeconds: number };

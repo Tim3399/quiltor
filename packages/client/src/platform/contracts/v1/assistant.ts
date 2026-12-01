@@ -9,6 +9,7 @@ import type {
   AssistantProposalEnvelope,
   AssistantReply,
   AssistantSource,
+  ExtractionMissing,
 } from "../../../modules/assistant";
 import type { ApplicationErrorCategory } from "../../../shared";
 
@@ -30,6 +31,8 @@ export interface AssistantReplyWireV1 {
     chapterIds: string[];
     chapterCount: number;
     groupCount: number;
+    complete?: boolean;
+    missing?: unknown;
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
   broadScope?: { chapterCount: number; estimateSeconds: number };
@@ -61,11 +64,55 @@ export interface AssistantJobWireV1 {
   finishedAt?: string | null;
 }
 
+const MISSING_SCOPES: readonly string[] = ["chapter", "from", "range", "note"];
+const MISSING_REASONS: readonly string[] = [
+  "timeout",
+  "validation",
+  "engine",
+  "not_picked_up",
+  "too_long",
+  "world_too_large",
+  "stopped",
+];
+
+/** What a world extraction did not read. An unknown reason is `other`; an entry that names no
+ * place is the whole chapter: naming too much is better than leaving a gap unnamed. */
+function decodeMissing(value: unknown): ExtractionMissing[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item: unknown) => {
+    if (item === null || typeof item !== "object") return [];
+    const { chapterId, chapterTitle, scope, startsWith, reason } = item as Record<string, unknown>;
+    if (typeof chapterId !== "string" || typeof chapterTitle !== "string") return [];
+    const known = typeof scope === "string" && MISSING_SCOPES.includes(scope) ? scope : "chapter";
+    const place = typeof startsWith === "string" && startsWith ? startsWith : undefined;
+    const needsPlace = known === "from" || known === "range";
+    const named = !needsPlace || place !== undefined;
+    return [
+      {
+        chapterId,
+        chapterTitle,
+        scope: (named ? known : "chapter") as ExtractionMissing["scope"],
+        ...(needsPlace && place !== undefined ? { startsWith: place } : {}),
+        reason: (typeof reason === "string" && MISSING_REASONS.includes(reason)
+          ? reason
+          : "other") as ExtractionMissing["reason"],
+      },
+    ];
+  });
+}
+
+function decodeExtraction(wire: AssistantReplyWireV1["extraction"]): AssistantReply["extraction"] {
+  if (!wire) return wire;
+  const { complete, missing, ...rest } = wire;
+  return complete === false ? { ...rest, complete, missing: decodeMissing(missing) } : rest;
+}
+
 export function decodeAssistantReplyV1(wire: AssistantReplyWireV1): AssistantReply {
   return {
     ...wire,
     proposals: wire.proposals.map((proposal) => structuredClone(proposal)),
     sources: wire.sources.map((source) => ({ ...source, target: { ...source.target } })),
+    extraction: decodeExtraction(wire.extraction),
     contextClassesUsed: wire.contextClassesUsed ? [...wire.contextClassesUsed] : undefined,
     staleContext: wire.staleContext
       ? {

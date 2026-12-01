@@ -38,6 +38,42 @@ describe("assistant conversation content", () => {
     expect(await screen.findByText("Abgebrochen.")).toBeVisible();
     expect(screen.queryByText(text)).toBeNull();
   });
+  it("keeps the note on what was not read above a partial extraction's proposals (T-416)", async () => {
+    const partial = reply({
+      message: "server text",
+      mode: "world_extraction",
+      proposals: [{ kind: "create_element", tempId: "new:igor", element: { name: "Igor" } }],
+      extraction: {
+        chapterIds: ["c1", "c2"],
+        chapterCount: 2,
+        groupCount: 2,
+        complete: false,
+        missing: [
+          { chapterId: "c2", chapterTitle: "Am Fluss", scope: "chapter", reason: "engine" },
+        ],
+      },
+    });
+    const entry = { id: "entry", question: "Aktualisiere", applied: [], reply: partial };
+    const note = "„Am Fluss“, das ganze Kapitel (die KI war nicht erreichbar)";
+    preferences.set("quiltor-assistant:world-1", JSON.stringify([entry]));
+    setup();
+    const missing = await screen.findByText(note);
+    const summary = screen.getByText(/^1 Vorschläge vorbereitet, aber nicht alles wurde gelesen\./);
+    expect(
+      missing.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    cleanup();
+
+    // Nothing missing: the answer as it was before T-416.
+    const { complete: _, missing: __, ...whole } = partial.extraction ?? {};
+    preferences.set(
+      "quiltor-assistant:world-1",
+      JSON.stringify([{ ...entry, reply: { ...partial, extraction: whole } }]),
+    );
+    setup();
+    expect(await screen.findByText("server text")).toBeVisible();
+    expect(screen.queryByText("Nicht alles wurde gelesen.")).toBeNull();
+  });
   it("does not start an assistant job after a failed flush and permits retry", async () => {
     const flush = vi
       .fn()
