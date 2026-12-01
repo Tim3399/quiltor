@@ -898,6 +898,15 @@ class UnexpectedTests(unittest.TestCase):
             [item for step in steps for item in step["failures"]],
         )
 
+    def test_an_extraction_without_groups_names_its_failed_parts_too(self):
+        engine = LongChapterTests().engine(lambda part: late() if part == 2 else None)
+        result = LongChapterTests().run_chapter(engine, run_batches=False)[0]
+        steps = [s for s in result["agentTrace"] if s.get("step") == "extraction_failures"]
+        self.assertEqual(
+            [step["failures"] for step in steps],
+            [[{"error": "InferenceTimeoutError", "reason": "timeout"}]],
+        )
+
     def test_nothing_failed_counts_nothing(self):
         steps = [s.get("step") for s in extract(Engine(), "AB")["agentTrace"]]
         self.assertNotIn("extraction_failures", steps)
