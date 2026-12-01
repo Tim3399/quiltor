@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import io
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -321,6 +322,49 @@ class RealProcessTests(unittest.TestCase):
         self.assertEqual((left, self.put(port, b"y" * 800000)), ([], 201))
         blob = self.root / "account-a" / "world-1" / "blobs" / hashlib.sha256(stored).hexdigest()
         self.assertEqual(blob.read_bytes(), stored)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGINT for another process")
+    def test_ctrl_c_mid_upload_and_an_immediate_restart(self):
+        """The lock goes before the process is gone, so the next server may start that early."""
+        stored = b"s" * 1000
+        process, port = self.start()
+        self.assertEqual(self.put(port, stored), 201)
+        client = self.begin_upload(port)
+        running = self.staged()
+        self.assertEqual(len(running), 1)
+        # While the server runs, a second one is refused and leaves the upload alone.
+        refused, _, log = self.spawn()
+        self.assertNotEqual(refused.wait(timeout=30), 0)
+        self.assertIn("Backup storage lock refused", log.read_text(errors="replace"))
+        self.assertEqual(self.staged(), running)
+
+        process.send_signal(signal.SIGINT)
+        # Try again at once, until the lock is free: that is the narrowest window there is.
+        deadline = time.monotonic() + 30
+        while True:
+            successor, port, log = self.spawn()
+            while successor.poll() is None and time.monotonic() < deadline:
+                with contextlib.suppress(OSError):
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    break
+                time.sleep(0.05)
+            if successor.poll() is None and time.monotonic() < deadline:
+                break
+            self.assertLess(time.monotonic(), deadline, log.read_text(errors="replace"))
+            self.assertIn("Backup storage lock refused", log.read_text(errors="replace"))
+        self.assertEqual(process.wait(timeout=20), 0)
+
+        # The cut-off upload was never confirmed, and nothing of it is left.
+        client.settimeout(20)
+        answer = b""
+        with contextlib.suppress(OSError):
+            answer = client.recv(200)
+        self.assertNotIn(b" 20", answer.split(b"
+")[0])
+        self.assertEqual(self.staged(), [])
+        blob = self.root / "account-a" / "world-1" / "blobs" / hashlib.sha256(stored).hexdigest()
+        self.assertEqual(blob.read_bytes(), stored)
+        self.assertEqual(self.put(port, b"y" * 800000), 201)
 
     def test_a_second_process_never_touches_a_running_upload(self):
         _, port = self.start()
