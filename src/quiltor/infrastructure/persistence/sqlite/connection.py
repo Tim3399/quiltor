@@ -10,19 +10,24 @@ from pathlib import Path
 from quiltor.infrastructure.persistence.sqlite import config
 
 
-def connect(path: Path | None = None, *, must_exist: bool = False) -> sqlite3.Connection:
+def connect(
+    path: Path | None = None, *, must_exist: bool = False, timeout: float = 15
+) -> sqlite3.Connection:
     """Open a database connection whose lifetime is owned by the caller.
 
     `must_exist` refuses to make the file: sqlite3 otherwise creates an empty database where
     there is none, which is how a world that was being removed came back as an orphan.
+
+    `timeout` is how long a lock held by someone else is waited for; the default is long enough
+    for a save, a caller that holds the application lock for a step asks for less.
     """
 
     database = config.DB if path is None else path
     if must_exist:
         uri = f"{Path(database).resolve().as_uri()}?mode=rw"
-        conn = sqlite3.connect(uri, timeout=15, uri=True)
+        conn = sqlite3.connect(uri, timeout=timeout, uri=True)
     else:
-        conn = sqlite3.connect(database, timeout=15)
+        conn = sqlite3.connect(database, timeout=timeout)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -36,11 +41,11 @@ def connect(path: Path | None = None, *, must_exist: bool = False) -> sqlite3.Co
 
 @contextmanager
 def connection(
-    path: Path | None = None, *, must_exist: bool = False
+    path: Path | None = None, *, must_exist: bool = False, timeout: float = 15
 ) -> Iterator[sqlite3.Connection]:
     """Provide a transaction and always release its underlying file handle."""
 
-    conn = connect(path, must_exist=must_exist)
+    conn = connect(path, must_exist=must_exist, timeout=timeout)
     try:
         with conn:
             yield conn

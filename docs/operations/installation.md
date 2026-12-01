@@ -137,6 +137,15 @@ On Windows, use `py -3.12 apps/web/server.py 8010 --no-open`.
 `QUILTOR_API_PORT` and `QUILTOR_DEV_PORT` override the development launcher ports;
 `PLAYWRIGHT_BASE_URL` overrides the product test target.
 
+### One data folder, one process
+
+Quiltor expects one running process per data folder. Permanently deleting a world is safe against a
+stop at any point (a crash, a closed window): the world stays in the trash with its text and the
+next attempt finishes the job. With two processes on the same folder one window remains: a world
+that the second process restores in the few milliseconds between the last check and the removal of
+the database can still be removed. On Windows a file the second process holds open prevents this;
+elsewhere nothing does. That setup is not supported.
+
 ## Desktop app
 
 Quiltor can be built as a standalone macOS or Windows desktop application, with a native window and no separate Python installation required on the target machine. Direct build profiles currently target macOS arm64 and Windows x86_64.
@@ -369,6 +378,29 @@ the renderer's own text, which can contain the render URL and its token.
 Sessions live in process memory. Restarting the container therefore signs web users out.
 
 Where the server log lives, how to find an error ID in it and how to set the log level and log file is described in [`docs/operations/logging.md`](logging.md).
+
+### Two Quiltor processes on one data folder
+
+Two Quiltor processes on the same data folder are not supported; if in doubt, end all of them
+and start one. That includes the desktop app beside a server and a new container that starts
+while the old one still runs. A second start destroys no running jobs and takes no port in use,
+but saving, restoring and deleting at the same time is not protected everywhere between two
+processes.
+
+- **If one crashes while another runs, its AI jobs stay behind** until one Quiltor starts alone.
+  Until then they block: a running job of the server AI stops the server AI of **all** accounts,
+  and cancelling it does not free it. A running job of the in-browser AI blocks only its own
+  account, for a little over two hours at most. The message that the other job ends on its own
+  after a few minutes is not true in this case.
+- **If you always start the new Quiltor before ending the old one** (rolling update), no process
+  is ever alone. A server AI job left behind then stays through every update. End the old one
+  first, then start.
+- **An older version beside it** does not know this rule. When it starts, it aborts running jobs.
+- Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
+  file locks the rule does not apply: every start aborts the running jobs there. Do not delete
+  the folder while a Quiltor runs.
+- If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
+  on, but later starts do not see it.
 
 ### Prebuilt container images
 

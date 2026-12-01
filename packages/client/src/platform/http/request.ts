@@ -1,5 +1,5 @@
 import type { ApplicationErrorCategory } from "../../shared";
-import { ApplicationGatewayError } from "../application";
+import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { currentMessages } from "./locale";
 
 export type HttpApplicationState = {
@@ -54,6 +54,18 @@ export function withWorldBody<T extends object>(
   data: T,
 ): T & { worldId?: string } {
   return state.activeWorldId ? { ...data, worldId: state.activeWorldId } : data;
+}
+
+/** The key of one create or import request: a repeat of it, after a lost answer, carries the same one (T-431). */
+export function newRequestKey(): string {
+  const id = globalThis.crypto?.randomUUID?.();
+  if (id) return id;
+  const bytes = new Uint8Array(16);
+  globalThis.crypto?.getRandomValues?.(bytes);
+  if (!bytes.some(Boolean)) {
+    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
+  }
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function applicationCodeForHttpStatus(
@@ -123,6 +135,8 @@ function localizedStructuredErrorMessage(
   if (code === "world.example_failed") return messages.errorExampleWorldFailed;
   // A hosted server bounds the worlds of one account, by count and by size (S268-9).
   if (code === "world.quota") return messages.errorWorldQuota;
+  // An earlier attempt of the same request did not finish and blocks this one (T-431).
+  if (code === "world.request_claimed") return messages.errorWorldRequestClaimed;
   if (code === "server.busy") return messages.errorServerBusy;
   // A hosted server refuses operator-only routes such as installing the assistant (T-184).
   if (code === "install.forbidden_hosted") return messages.errorInstallForbiddenHosted;
@@ -143,6 +157,7 @@ function localizedStructuredErrorMessage(
     return messages.errorManuscriptImportLimitExceeded;
   if (code === "manuscript_import.unsupported_content")
     return messages.errorManuscriptImportUnsupportedContent;
+  if (code === "manuscript_import.tracked_move") return messages.errorManuscriptImportTrackedMove;
   if (code === "manuscript_import.invalid_selection")
     return messages.errorManuscriptImportInvalidSelection;
   if (code === "manuscript_import.preview_mismatch")
@@ -247,7 +262,35 @@ export function postJson<T>(
 
 /** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { cache: "no-store", ...init });
+  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+}
+
+/** A TypeError of the network call itself becomes a `NetworkFailure`; an abort passes as it is. */
+async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new NetworkFailure(currentMessages().errorUnreachable, error);
+    }
+    throw error;
+  }
+}
+
+/**
+ * `fetch` for every call whose failure the author may read: a lost connection comes out as a
+ * `NetworkFailure` (T-425). `networkCalls.test.ts` names the few calls that may go without it.
+ */
+export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
+  return orNetworkFailure(() => fetch(input, init));
+}
+
+/** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
+export function readBlob(response: Response): Promise<Blob> {
+  return orNetworkFailure(() => response.blob());
+}
+
+async function decodedJson<T>(response: Response): Promise<T> {
   const data = await readJson(response);
   if (!response.ok) throw httpResponseError(response, data);
   return data as T;

@@ -35,6 +35,7 @@ export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  NetworkFailure,
   MANUSCRIPT_IMPORT_MAX_BYTES,
 } from "./application";
 export { validateNoteMarks } from "./contracts/v1/noteMark";

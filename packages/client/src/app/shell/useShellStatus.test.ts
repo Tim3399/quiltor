@@ -1,6 +1,6 @@
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { quiltorClient } from "../../platform";
+import { NetworkFailure, quiltorClient } from "../../platform";
 import { logoutDestination, useShellStatus } from "./useShellStatus";
 
 afterEach(() => vi.restoreAllMocks());
@@ -14,6 +14,35 @@ describe("logout destination", () => {
     quiltorClient.platform.preferences.set("quiltor-interface-language", "en");
     expect(logoutDestination({})).toBe("/login?ui_locales=en");
     localStorage.clear();
+  });
+});
+
+describe("ending the session", () => {
+  const lost = () => new NetworkFailure("allgemein", new TypeError("Failed to fetch"));
+
+  function logoutWith(logout: typeof quiltorClient.application.identity.logout) {
+    const { identity, metadata } = quiltorClient.application;
+    vi.spyOn(identity, "current").mockRejectedValue(lost());
+    vi.spyOn(metadata, "version").mockRejectedValue(lost());
+    const spy = vi.spyOn(identity, "logout").mockImplementation(logout);
+    return { spy, ...renderHook(() => useShellStatus()) };
+  }
+
+  it("asks once more when the answer may only have been lost", async () => {
+    const answers = [Promise.reject(lost()), Promise.resolve({ logoutUrl: "https://id.test/" })];
+    const { result, spy } = logoutWith(() => answers.shift() as Promise<{ logoutUrl?: string }>);
+    await expect(result.current.logout()).resolves.toEqual({ logoutUrl: "https://id.test/" });
+    expect(spy).toHaveBeenCalledTimes(2);
+  });
+
+  it("rejects without a connection, and at once when the server refused", async () => {
+    const offline = logoutWith(() => Promise.reject(lost()));
+    await expect(offline.result.current.logout()).rejects.toBeInstanceOf(NetworkFailure);
+    expect(offline.spy).toHaveBeenCalledTimes(2);
+    offline.spy.mockClear();
+    const refused = logoutWith(() => Promise.reject(new Error("refused")));
+    await expect(refused.result.current.logout()).rejects.toThrow("refused");
+    expect(refused.spy).toHaveBeenCalledTimes(1);
   });
 });
 

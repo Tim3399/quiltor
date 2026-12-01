@@ -2296,8 +2296,8 @@ class StorageTest(unittest.TestCase):
         self.assertTrue((config.WORLDS / f"{world['id']}.sqlite3").exists())
         self.delete_world(world["id"], owner_sub="alice")
         self.assertTrue((config.WORLDS / f"{world['id']}.sqlite3").exists())
-        with self.assertRaises(FileNotFoundError):
-            self.delete_world(world["id"], owner_sub="alice")
+        # Already in the trash is where the second call wanted it: it changes nothing (T-431).
+        self.assertFalse(self.delete_world(world["id"], owner_sub="alice"))
         world_catalog.purge_world(world["id"], "alice", paths=self.paths)
         self.assertFalse((config.WORLDS / f"{world['id']}.sqlite3").exists())
 

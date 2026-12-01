@@ -40,7 +40,11 @@ def import_manuscript(handler, request: Request, app) -> None:
     )
     content = _content(payload)
     with app.lock:
-        if refuse_over_quota(handler, app, request.session.sub):
+        # A repeat whose first answer was lost finds its world; only the world it would make is
+        # held against the quota. publish still compares the data and answers or refuses.
+        if not app.manuscript_import.exists(
+            payload["requestId"], request.session.sub
+        ) and refuse_over_quota(handler, app, request.session.sub):
             return
         world = app.manuscript_import.publish(
             payload["fileName"],
@@ -82,7 +86,11 @@ def import_manuscript_v2(handler, request: Request, app) -> None:
     )
     content = _content(payload)
     with app.lock:
-        if refuse_over_quota(handler, app, request.session.sub):
+        # A repeat whose first answer was lost finds its world; only the world it would make is
+        # held against the quota. publish still compares the data and answers or refuses.
+        if not app.manuscript_import.exists(
+            payload["requestId"], request.session.sub
+        ) and refuse_over_quota(handler, app, request.session.sub):
             return
         world = app.manuscript_import.publish_v2(
             payload["fileName"],

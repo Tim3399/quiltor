@@ -192,3 +192,166 @@ describe("useManuscriptSearch results", () => {
     expect(result.current.activeIndex).toBe(0);
   });
 });
+
+describe("useManuscriptSearch navigation after an edit above the active hit", () => {
+  const noEditor = { current: null };
+  const opening = "Hafen und Hafen und Hafen";
+
+  function setup(bodies: string[], request: { from: number; to: number }, chapterId = "c0") {
+    let chaptersNow: Chapter[] = bodies.map((body, index) => ({
+      id: `c${index}`,
+      title: `Kapitel ${index}`,
+      body,
+      note: "",
+    }));
+    const onCurrentId = vi.fn();
+    const search = { query: "Hafen", ...request };
+    const hook = renderHook(() =>
+      useManuscriptSearch({
+        chapters: chaptersNow,
+        current: chaptersNow[0],
+        editor: noEditor,
+        onCurrentId,
+        targetId: chapterId,
+        targetRequestId: 1,
+        textSearch: search,
+      }),
+    );
+    return {
+      ...hook,
+      drop(chapterId: string) {
+        chaptersNow = chaptersNow.filter((chapter) => chapter.id !== chapterId);
+        hook.rerender();
+      },
+      edit(...next: string[]) {
+        chaptersNow = chaptersNow.map((chapter, index) => ({
+          ...chapter,
+          body: next[index] ?? chapter.body,
+        }));
+        hook.rerender();
+      },
+    };
+  }
+
+  const at = (view: ReturnType<typeof setup>) => {
+    const { activeMatch } = view.result.current;
+    return activeMatch ? [activeMatch.chapterId, activeMatch.from] : null;
+  };
+
+  it("moves on to the next hit after text was inserted above", () => {
+    const view = setup([opening], { from: 10, to: 15 });
+    view.edit(`Vorwort. ${opening}`);
+    expect(at(view)).toBeNull();
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 29]);
+  });
+
+  it("moves on to the next hit after text containing a hit was inserted above", () => {
+    const view = setup([opening], { from: 10, to: 15 });
+    view.edit(`Im Hafen. ${opening}`);
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 30]);
+  });
+
+  it("moves on to the next hit after text was deleted above", () => {
+    const view = setup([`Der ${opening}`], { from: 14, to: 19 });
+    view.edit(opening);
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 20]);
+  });
+
+  it("moves on to the next hit after the hit itself was changed", () => {
+    const view = setup([opening], { from: 10, to: 15 });
+    view.edit("Hafen und Hafn und Hafen");
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 19]);
+  });
+
+  it("moves on to the next hit after the hit was changed and a hit typed above", () => {
+    const view = setup([opening], { from: 10, to: 15 });
+    view.edit("Im Hafen. Hafen und Hafn und Hafen");
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 29]);
+  });
+
+  const five = "Hafen und Hafen und Hafen und Hafen und Hafen";
+
+  it("follows the hit through an edit above and a later one below it, going forward", () => {
+    const view = setup([five], { from: 10, to: 15 });
+    view.edit(`Vorwort. ${five}`);
+    view.edit(`Vorwort. Hafen und Hafen und Hafen und Hafen! und Hafen`);
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 29]);
+  });
+
+  it("follows the hit through an edit above and a later one below it, going back", () => {
+    const view = setup([five], { from: 10, to: 15 });
+    view.edit(`Vorwort. ${five}`);
+    view.edit(`Vorwort. Hafen und Hafen und Hafen und Hafen! und Hafen`);
+    act(() => view.result.current.navigate(-1));
+    expect(at(view)).toEqual(["c0", 9]);
+  });
+
+  it("takes the first hit on Next when none was active and hits appear", () => {
+    const view = setup(["Nichts"], { from: 0, to: 5 });
+    view.edit(opening);
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 0]);
+  });
+
+  it("takes the last hit on Previous when none was active and hits appear", () => {
+    const view = setup(["Nichts"], { from: 0, to: 5 });
+    view.edit(opening);
+    act(() => view.result.current.navigate(-1));
+    expect(at(view)).toEqual(["c0", 20]);
+  });
+
+  it("keeps the active slot on Next when the anchor's chapter is gone", () => {
+    const view = setup([opening, "Hafen"], { from: 0, to: 5 }, "c1");
+    view.drop("c1");
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 20]);
+  });
+
+  it("goes to the slot before on Previous when the anchor's chapter is gone", () => {
+    const view = setup([opening, "Hafen"], { from: 0, to: 5 }, "c1");
+    view.drop("c1");
+    act(() => view.result.current.navigate(-1));
+    expect(at(view)).toEqual(["c0", 10]);
+  });
+
+  it("moves on to the next hit when a hit in another chapter moved", () => {
+    const view = setup([opening, "Der Hafen"], { from: 4, to: 9 }, "c1");
+    view.edit(opening, "Ganz am Anfang. Der Hafen");
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 0]);
+  });
+
+  it("goes back to the previous hit after text was inserted above", () => {
+    const view = setup([opening], { from: 10, to: 15 });
+    view.edit(`Vorwort. ${opening}`);
+    act(() => view.result.current.navigate(-1));
+    expect(at(view)).toEqual(["c0", 9]);
+  });
+
+  it("goes back to the previous hit after the hit itself was changed", () => {
+    const view = setup([opening], { from: 10, to: 15 });
+    view.edit("Hafen und Hafn und Hafen");
+    act(() => view.result.current.navigate(-1));
+    expect(at(view)).toEqual(["c0", 0]);
+  });
+
+  it("wraps from the last hit to the first after an edit above", () => {
+    const view = setup([opening], { from: 20, to: 25 });
+    view.edit(`Vorwort. ${opening}`);
+    act(() => view.result.current.navigate(1));
+    expect(at(view)).toEqual(["c0", 9]);
+  });
+
+  it("wraps from the first hit to the last after an edit above", () => {
+    const view = setup([opening], { from: 0, to: 5 });
+    view.edit(`Vorwort. ${opening}`);
+    act(() => view.result.current.navigate(-1));
+    expect(at(view)).toEqual(["c0", 29]);
+  });
+});

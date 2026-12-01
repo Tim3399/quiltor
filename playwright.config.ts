@@ -28,6 +28,13 @@ const singleViewportSpecs = [
   "**/assistant-client-relay.spec.ts",
   // Sets each window width it measures itself (T-326); the three projects would repeat it.
   "**/timeline-strip-layout.spec.ts",
+  // The answer of a world command is lost between server and page (T-431): what is sent, kept
+  // and asked again is the same at every viewport.
+  "**/world-create-lost-response.spec.ts",
+  "**/world-lost-response.spec.ts",
+  // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
+  // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
+  "**/save-answer-lost-cases.spec.ts",
 ];
 
 export default defineConfig({

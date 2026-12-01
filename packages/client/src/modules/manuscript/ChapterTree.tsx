@@ -18,7 +18,7 @@ import { ChapterActionsMenu, type ChapterActionsMenuProps } from "./ChapterActio
 import { chapterStoryTimeLabel } from "./ChapterStoryTimeFields";
 import { ChapterTreeChapterRow, ChapterTreeEntry, ChapterTreeFolderRow } from "./ChapterTreeRows";
 import type { Chapter, Manuscript, ManuscriptStructure, ManuscriptTreeItem } from "./model";
-import { romanNumeral } from "./romanNumeral";
+import { romanNumeral, widestRomanNumeral } from "./romanNumeral";
 import { useChapterTreeDragDrop } from "./useChapterTreeDragDrop";
 import { wordCount } from "./wordCount";
 import type { ManuscriptChapterFilter } from "./workspaceTypes";
@@ -65,6 +65,7 @@ export function ChapterTree({
     () => new Map(flattenChapterIds(structure).map((chapterId, index) => [chapterId, index + 1])),
     [structure],
   );
+  const widestNumber = useMemo(() => widestRomanNumeral(numberById.size), [numberById]);
   const currentItem = current
     ? structure.items.find((item) => item.kind === "chapter" && item.chapterId === current.id)
     : undefined;
@@ -90,6 +91,7 @@ export function ChapterTree({
   }, [structure]);
   const [editingFolderId, setEditingFolderId] = useState<string>();
   const [folderTitle, setFolderTitle] = useState("");
+  const [selectFolderTitle, setSelectFolderTitle] = useState(false);
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () =>
       new Set(
@@ -124,6 +126,7 @@ export function ChapterTree({
     );
     setEditingFolderId(folderId);
     setFolderTitle(t("newFolderTitle"));
+    setSelectFolderTitle(true);
   };
 
   const commitFolderTitle = (folderId: string) => {
@@ -172,6 +175,7 @@ export function ChapterTree({
             selected={chapter.id === current?.id}
             label={title}
             number={romanNumeral(position)}
+            widestNumber={widestNumber}
             /* What is spoken is the ordinary number: an old-style figure is type, not a
                word, and a screen reader otherwise says "I". Without a label of its own the
                row's columns also collapsed into "IKapitel im Bogen0 Woerter" -- the computed
@@ -213,12 +217,14 @@ export function ChapterTree({
           chapterCount={chapterCountByFolder.get(folder.id) ?? 0}
           childrenId={childrenId}
           folderTitle={folderTitle}
+          selectFolderTitle={selectFolderTitle}
           dragDrop={dragDrop}
           onFolderTitle={setFolderTitle}
           onToggle={() => toggleFolder(folder.id)}
           onRename={() => {
             setEditingFolderId(folder.id);
             setFolderTitle(folder.title);
+            setSelectFolderTitle(false);
           }}
           onDelete={() => onStructureChange(deleteFolder(structure, folder.id))}
           onCommit={() => commitFolderTitle(folder.id)}

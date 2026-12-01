@@ -56,6 +56,8 @@ export const assistant = {
     "Die Antwort wurde zu lang und brach ab. Stelle eine engere Frage oder wähle weniger Kapitel.",
   assistantJobErrorValidation:
     "Das Sprachmodell hat keine brauchbare Antwort geliefert. Versuche es noch einmal oder formuliere die Frage anders.",
+  assistantErrorUnreachable:
+    "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
   assistantJobErrorUnknown:
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",

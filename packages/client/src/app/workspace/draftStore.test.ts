@@ -1,0 +1,385 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { quiltorClient } from "../../platform";
+import {
+  DRAFT_LIFETIME_MS,
+  type DraftHolder,
+  type DraftSlot,
+  draftKey,
+  forgetAccountOnDevice,
+  keepPageDraft,
+  listDrafts,
+  pageDraftKey,
+  readDraft,
+  removeAllDrafts,
+  removeExpiredDrafts,
+  removeFoundDraft,
+  removeWorldDrafts,
+  withSaveMark,
+  writeDraft,
+} from "./draftStore";
+
+// T-427: the drafts of a page, in the store that outlives it.
+
+const ADA: DraftHolder = { kind: "user", sub: "ada" };
+const BEN: DraftHolder = { kind: "user", sub: "ben" };
+const LOCAL: DraftHolder = { kind: "local" };
+const NOW = 1_800_000_000_000;
+const DAY = 24 * 60 * 60 * 1000;
+const nobody = () => false;
+
+const slot = (over: Partial<DraftSlot> = {}): DraftSlot => ({
+  holder: ADA,
+  worldId: "world-a",
+  family: "manuscript",
+  page: "page-1",
+  ...over,
+});
+const keep = (
+  over: Partial<DraftSlot> = {},
+  value: unknown = "Entwurf",
+  options: { isAlive?: (page: string) => boolean; loaded?: unknown; now?: number } = {},
+) =>
+  keepPageDraft(slot(over), { value, baseRevision: 4 }, { isAlive: nobody, now: NOW, ...options });
+const values = (holder: DraftHolder = ADA) => listDrafts(holder).map((found) => found.draft.value);
+const pages = (holder: DraftHolder = ADA) =>
+  listDrafts(holder)
+    .map((found) => found.page)
+    .sort();
+
+const storedKeys = () =>
+  Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? "");
+
+/** A store that takes `room` drafts and refuses the next, as a full browser does. */
+function withRoomFor(room: number) {
+  const setItem = localStorage.setItem.bind(localStorage);
+  return vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+    const others = storedKeys().filter(
+      (other) => other.startsWith("quiltor.draft.") && other !== key,
+    );
+    if (others.length >= room) throw new DOMException("", "QuotaExceededError");
+    setItem(key, value);
+  });
+}
+
+beforeEach(() => localStorage.clear());
+afterEach(() => vi.restoreAllMocks());
+
+describe("the durable store", () => {
+  const preferences = () => quiltorClient.platform.preferences;
+
+  it("says whether the value stayed, and lists its keys", () => {
+    expect(preferences().setDurable("k", "v")).toBe(true);
+    expect(preferences().keys()).toEqual(["k"]);
+    expect(preferences().get("k")).toBe("v");
+  });
+
+  it("does not count a refused write, nor the copy the session keeps", () => {
+    preferences().setDurable("k", "old");
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    expect(preferences().setDurable("k", "new")).toBe(false);
+    expect(preferences().get("k")).toBe("old");
+  });
+
+  it("does not count a write that the browser drops without a word", () => {
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => undefined);
+    expect(preferences().setDurable("k", "v")).toBe(false);
+  });
+
+  it("is empty and refuses when storage is blocked altogether", () => {
+    vi.spyOn(globalThis, "localStorage", "get").mockImplementation(() => {
+      throw new DOMException("", "SecurityError");
+    });
+    expect(preferences().setDurable("k", "v")).toBe(false);
+    expect(preferences().keys()).toEqual([]);
+    expect(keep()).toBe(false);
+    expect(listDrafts(ADA)).toEqual([]);
+    expect(() => removeAllDrafts("ada")).not.toThrow();
+  });
+});
+
+describe("a page's draft", () => {
+  it("is found with its base, its marks and the app that wrote it", () => {
+    const saves = [{ writer: "writer-1", seq: 3 }];
+    expect(
+      keepPageDraft(
+        slot(),
+        { value: { chapters: [] }, baseRevision: 4, saves, appVersion: "3.26.3" },
+        { isAlive: nobody, now: NOW },
+      ),
+    ).toBe(true);
+    expect(listDrafts(ADA)).toEqual([
+      {
+        ...slot(),
+        key: pageDraftKey(slot()),
+        draft: {
+          family: "manuscript",
+          savedAt: NOW,
+          baseRevision: 4,
+          saves,
+          appVersion: "3.26.3",
+          value: { chapters: [] },
+        },
+      },
+    ]);
+  });
+
+  it("keeps the time it was first written when it is put back", () => {
+    keepPageDraft(slot(), { value: 1, savedAt: NOW - DAY }, { isAlive: nobody, now: NOW });
+    expect(listDrafts(ADA)[0].draft.savedAt).toBe(NOW - DAY);
+  });
+
+  it("does not overwrite another page's, and goes alone", () => {
+    keep({ page: "page-1" }, "eins", { now: NOW });
+    keep({ page: "page-2" }, "zwei", { now: NOW + 1 });
+    expect(values()).toEqual(["zwei", "eins"]);
+    removeFoundDraft(listDrafts(ADA)[0]);
+    expect(values()).toEqual(["eins"]);
+  });
+
+  it("belongs to its account, and to the local person apart from every account", () => {
+    keep({ holder: ADA }, "ada");
+    keep({ holder: LOCAL }, "hier");
+    keep({ holder: { kind: "user", sub: "local" } }, "Konto local");
+    expect(values(ADA)).toEqual(["ada"]);
+    expect(values(LOCAL)).toEqual(["hier"]);
+    expect(values({ kind: "user", sub: "local" })).toEqual(["Konto local"]);
+    expect(values(BEN)).toEqual([]);
+  });
+
+  it("skips what it cannot read", () => {
+    localStorage.setItem(pageDraftKey(slot({ page: "broken" })), "{");
+    localStorage.setItem(pageDraftKey(slot({ page: "wrong" })), '{"family":"figures","value":1}');
+    localStorage.setItem("quiltor.draft.v2:user:%E0%A4%A:w:manuscript:p", "{}");
+    localStorage.setItem("quiltor.draft.v2:user:ada:w:novel:p", "{}");
+    keep({}, "gut");
+    expect(values()).toEqual(["gut"]);
+  });
+});
+
+describe("save marks", () => {
+  const mark = (seq: number) => ({ writer: "writer-1", seq });
+
+  it("are at most four, the oldest goes", () => {
+    let saves = withSaveMark(undefined, mark(1));
+    for (const seq of [2, 3, 4, 5]) saves = withSaveMark(saves, mark(seq));
+    expect(saves).toEqual([mark(2), mark(3), mark(4), mark(5)]);
+  });
+
+  it("that make no sense are dropped on reading, and more than four as well", () => {
+    const saves = [mark(1), { writer: 7, seq: 1 }, null, mark(2), mark(3), mark(4), mark(5), {}];
+    keepPageDraft(slot(), { value: 1, saves: saves as never }, { isAlive: nobody });
+    expect(listDrafts(ADA)[0].draft.saves).toEqual([mark(2), mark(3), mark(4), mark(5)]);
+  });
+
+  it("are absent from a v1 draft", () => {
+    writeDraft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
+    expect(listDrafts(ADA)[0].draft).not.toHaveProperty("saves");
+  });
+});
+
+describe("a v1 draft", () => {
+  it("is found beside the new ones and goes with its index entry", () => {
+    const owner = { sub: "ada", worldId: "world-a" };
+    writeDraft(owner, "manuscript", "alt", 2);
+    const [found] = listDrafts(ADA);
+    expect(found).toMatchObject({ worldId: "world-a", family: "manuscript", page: "" });
+    removeFoundDraft(found);
+    expect(localStorage.length).toBe(0);
+  });
+
+  it("is not reported as kept when the browser refused it, and the one before stays", () => {
+    const owner = { sub: "ada", worldId: "world-a" };
+    writeDraft(owner, "manuscript", "alt", 2);
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    expect(writeDraft(owner, "manuscript", "neu", 3)).toBe(false);
+    expect(readDraft(owner, "manuscript")?.value).toBe("alt");
+  });
+});
+
+describe("signing out", () => {
+  it("leaves nothing of the account, v1 without an index included, and nothing else goes", () => {
+    keep({ holder: ADA });
+    keep({ holder: ADA, worldId: "world-b", family: "figures" });
+    writeDraft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
+    localStorage.removeItem("quiltor.draft.v1:index:ada");
+    localStorage.setItem(pageDraftKey(slot({ page: "broken" })), "{");
+    keep({ holder: BEN }, "ben");
+    keep({ holder: LOCAL }, "hier");
+    forgetAccountOnDevice("ada");
+    expect(storedKeys().filter((key) => key.includes("ada"))).toEqual([]);
+    expect(values(BEN)).toEqual(["ben"]);
+    expect(values(LOCAL)).toEqual(["hier"]);
+  });
+
+  it("does not reach an account whose subject begins with this one and a colon (F-427-2)", () => {
+    const long: DraftHolder = { kind: "user", sub: "ada:world-a" };
+    keep({ holder: ADA }, "ada");
+    keep({ holder: long, worldId: "w" }, "lang");
+    writeDraft({ sub: "ada:world-a", worldId: "w" }, "manuscript", "alt", 1);
+    removeAllDrafts("ada");
+    expect(values(ADA)).toEqual([]);
+    expect(values(long).sort()).toEqual(["alt", "lang"]);
+    removeAllDrafts("ada:world-a");
+    expect(localStorage.length).toBe(0);
+  });
+
+  it.each([
+    ["with its index", false],
+    ["when the index was lost", true],
+  ])("all go but the one that is to be kept, %s (F-427-4)", (_what, lost) => {
+    const here = { sub: "ada", worldId: "world-a" };
+    const kept = draftKey(here, "manuscript");
+    writeDraft(here, "manuscript", "ungespeichert", 4);
+    writeDraft(here, "figures", "alt", 1);
+    writeDraft({ sub: "ada", worldId: "world-b" }, "manuscript", "alt", 1);
+    keep({ page: "page-1" }, "alt");
+    keep({ holder: BEN }, "ben");
+    if (lost) localStorage.removeItem("quiltor.draft.v1:index:ada");
+
+    forgetAccountOnDevice("ada", [kept]);
+
+    expect(values(ADA)).toEqual(["ungespeichert"]);
+    expect(values(BEN)).toEqual(["ben"]);
+    expect(readDraft(here, "manuscript")).toMatchObject({
+      value: "ungespeichert",
+      baseRevision: 4,
+    });
+    expect(JSON.parse(localStorage.getItem("quiltor.draft.v1:index:ada") ?? "[]")).toEqual([kept]);
+  });
+
+  it("of an account named index leaves the other accounts' index alone", () => {
+    writeDraft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 1);
+    removeAllDrafts("index");
+    expect(localStorage.getItem("quiltor.draft.v1:index:ada")).not.toBeNull();
+  });
+});
+
+describe("a draft past its lifetime", () => {
+  const old = NOW - DRAFT_LIFETIME_MS - 1;
+
+  it("is thirty days old (D-312)", () => {
+    expect(DRAFT_LIFETIME_MS).toBe(30 * DAY);
+  });
+
+  it("goes, but not another account's, a younger one or that of an open page", () => {
+    keep({ page: "old" }, "alt", { now: old });
+    keep({ page: "young" }, "jung", { now: old + 1 });
+    keep({ page: "open" }, "Text im Tab", { now: old });
+    keep({ holder: BEN }, "ben", { now: old });
+    removeExpiredDrafts(ADA, (page) => page === "open", NOW);
+    expect(pages()).toEqual(["open", "young"]);
+    expect(values(BEN)).toEqual(["ben"]);
+  });
+});
+
+describe("a world that is gone for good", () => {
+  it("takes its drafts with it, also unreadable ones, and no other world's or account's", () => {
+    keep({}, "weg");
+    localStorage.setItem(pageDraftKey(slot({ page: "broken" })), "{");
+    keep({ worldId: "world-b" }, "bleibt");
+    keep({ holder: BEN }, "ben");
+    removeWorldDrafts(ADA, "world-a");
+    expect(values()).toEqual(["bleibt"]);
+    expect(values(BEN)).toEqual(["ben"]);
+    expect(localStorage.length).toBe(2);
+  });
+});
+
+describe("no room", () => {
+  const old = NOW - DRAFT_LIFETIME_MS - 1;
+
+  it("refuses, says so and leaves the page's earlier draft", () => {
+    keep({}, "früher");
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    expect(keep({}, "neu", { now: NOW + 1 })).toBe(false);
+    expect(listDrafts(ADA)[0].draft).toMatchObject({ value: "früher", savedAt: NOW });
+  });
+
+  it("keeps its own earlier draft even past its lifetime", () => {
+    keep({}, "früher", { now: old });
+    withRoomFor(0);
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+    expect(keep({}, "neu")).toBe(false);
+    expect(values()).toEqual(["früher"]);
+  });
+
+  it("is made by what has expired first, then nothing else is touched", () => {
+    keep({ page: "old" }, "alt", { now: old });
+    keep({ page: "same" }, "neu");
+    withRoomFor(2);
+    expect(keep({}, "neu")).toBe(true);
+    expect(pages()).toEqual(["page-1", "same"]);
+  });
+
+  it("is made by a draft that holds nothing but the server's version", () => {
+    keep({ page: "twin" }, "Serverstand");
+    withRoomFor(1);
+    expect(keep({}, "neu", { loaded: "Serverstand" })).toBe(true);
+    expect(pages()).toEqual(["page-1"]);
+  });
+
+  const refuseAll = () =>
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "QuotaExceededError");
+    });
+
+  it("leaves a closed page's draft with the same text, and the text counts as kept", () => {
+    keep({ page: "twin" }, "neu");
+    const before = listDrafts(ADA);
+    refuseAll();
+    expect(keep({}, "neu")).toBe(true);
+    expect(listDrafts(ADA)).toEqual(before);
+    // Another text is not kept by it.
+    expect(keep({}, "neuer")).toBe(false);
+    expect(listDrafts(ADA)).toEqual(before);
+  });
+
+  it.each<[string, Partial<DraftSlot>, number, (page: string) => boolean]>([
+    ["of a page still open", { page: "twin" }, NOW, (page) => page === "twin"],
+    ["past its lifetime", { page: "twin" }, old, nobody],
+    ["of another world", { page: "twin", worldId: "world-b" }, NOW, nobody],
+    ["of another family", { page: "twin", family: "figures" }, NOW, nobody],
+    ["of another account", { page: "twin", holder: BEN }, NOW, nobody],
+  ])("leaves the same text %s, which keeps nothing", (_name, over, now, isAlive) => {
+    keep(over, "neu", { now });
+    refuseAll();
+    expect(keep({}, "neu", { isAlive })).toBe(false);
+    expect(values(over.holder ?? ADA)).toEqual(["neu"]);
+  });
+
+  it("counts this page's own earlier draft with the same text, though the page is open", () => {
+    keep({}, "neu", { now: NOW - DAY });
+    refuseAll();
+    expect(keep({}, "neu", { isAlive: () => true })).toBe(true);
+  });
+
+  it.each<[string, Partial<DraftSlot>, unknown, (page: string) => boolean]>([
+    ["undecided text", { page: "other" }, "anders", nobody],
+    ["another world's", { page: "other", worldId: "world-b" }, "Serverstand", nobody],
+    ["another family's", { page: "other", family: "figures" }, "Serverstand", nobody],
+    ["another account's", { page: "other", holder: BEN }, "Serverstand", nobody],
+    ["an open page's", { page: "other" }, "Serverstand", (page) => page === "other"],
+  ])("is never made by %s", (_name, over, value, isAlive) => {
+    keep(over, value);
+    withRoomFor(1);
+    expect(keep({}, "neu", { isAlive, loaded: "Serverstand" })).toBe(false);
+    expect(values(over.holder ?? ADA)).toEqual([value]);
+  });
+
+  it("is never made by an expired draft of another account or of an open page", () => {
+    keep({ holder: BEN }, "ben", { now: old });
+    keep({ page: "open" }, "Text im Tab", { now: old });
+    withRoomFor(2);
+    expect(keep({}, "neu", { isAlive: (page) => page === "open" })).toBe(false);
+    expect(values(BEN)).toEqual(["ben"]);
+    expect(pages()).toEqual(["open"]);
+  });
+});

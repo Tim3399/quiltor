@@ -136,6 +136,15 @@ Unter Windows `py -3.12 apps/web/server.py 8010 --no-open` verwenden.
 `QUILTOR_API_PORT` und `QUILTOR_DEV_PORT` übersteuern die Ports des Entwicklungsstarts;
 `PLAYWRIGHT_BASE_URL` übersteuert das Ziel der Produkttests.
 
+### Ein Datenordner, ein Prozess
+
+Quiltor geht von einem laufenden Prozess je Datenordner aus. Das endgültige Löschen einer Welt hält
+jedem Abbruch stand (Absturz, geschlossenes Fenster): Die Welt bleibt mit ihrem Text im Papierkorb,
+der nächste Versuch beendet das Löschen. Bei zwei Prozessen auf demselben Ordner bleibt ein Fenster:
+Eine Welt, die der zweite Prozess in den wenigen Millisekunden zwischen der letzten Prüfung und dem
+Löschen der Datenbank wiederherstellt, kann trotzdem gelöscht werden. Unter Windows verhindert eine
+Datei, die der zweite Prozess offen hält, das; anderswo nichts. Dieser Betrieb wird nicht unterstützt.
+
 ## Desktop-App
 
 Quiltor kann unter macOS und Windows als eigenständige Fensteranwendung gebaut werden – ohne Browser-Tab und ohne separate Python-Installation auf dem Zielsystem. Die direkten Profile unterstützen derzeit macOS auf Apple Silicon und Windows x86_64.
@@ -383,6 +392,30 @@ nie den Text des Renderers, denn der kann die Render-URL samt Token enthalten.
 Sitzungen liegen im Prozessspeicher. Ein Container-Neustart meldet Web-Nutzer daher ab.
 
 Wo das Server-Log liegt, wie man eine Fehler-ID darin findet und wie man Log-Level und Logdatei setzt, steht in [`docs/operations/logging.md`](../operations/logging.md) (englisch).
+
+### Zwei Quiltor am selben Datenordner
+
+Zwei Quiltor am selben Datenordner sind nicht unterstützt, im Zweifel alle beenden und einen
+starten. Das gilt auch für die Desktop-App neben einem Server und für einen neuen Container, der
+startet, während der alte noch läuft. Ein zweiter Start zerstört keine laufenden Aufträge und
+nimmt keinen belegten Port, gleichzeitiges Speichern, Wiederherstellen und Löschen ist zwischen
+zwei Prozessen aber nicht überall geschützt.
+
+- **Stürzt einer ab, während ein anderer läuft, bleiben seine KI-Aufträge liegen,** bis ein
+  Quiltor allein startet. Bis dahin blockieren sie: Ein laufender Auftrag der Server-KI hält die
+  Server-KI **aller** Konten an, und Abbrechen gibt sie nicht frei. Ein laufender Auftrag der KI
+  im Browser sperrt nur sein Konto, höchstens gut zwei Stunden lang. Die Meldung, der andere
+  Auftrag ende nach einigen Minuten von selbst, stimmt in diesem Fall nicht.
+- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update), hat nie
+  einen alleinigen Prozess. Ein liegengebliebener Auftrag der Server-KI bleibt dann über jedes
+  Update hinweg liegen. Erst beenden, dann starten.
+- **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
+  Aufträge ab.
+- Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,
+  das keine Dateisperren kennt, gilt die Regel nicht: Dort bricht jeder Start die laufenden
+  Aufträge ab. Den Ordner nicht löschen, solange ein Quiltor läuft.
+- Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
+  danach weiter, ist für spätere Starts aber nicht sichtbar.
 
 ### Fertige Container-Images
 

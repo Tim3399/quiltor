@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
-import type { ApplicationGateway } from "../application";
+import { type ApplicationGateway, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 
@@ -150,6 +150,58 @@ describe("assistant job API", () => {
     for (const [, init] of fetchMock.mock.calls as Array<[string, RequestInit]>) {
       expect(init.headers).toMatchObject({ "Idempotency-Key": "request-stable-key" });
     }
+  });
+
+  it.each([
+    ["Chromium", "Failed to fetch"],
+    ["Firefox", "NetworkError when attempting to fetch resource."],
+    ["Safari", "Load failed"],
+  ])("tells a lost connection apart, whatever %s says", async (_browser, wording) => {
+    const original = new TypeError(wording);
+    const fetchMock = vi.fn().mockRejectedValue(original);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NetworkFailure);
+    // Still a TypeError for every other caller; the browser's text is only in the cause.
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
+    expect(failure.cause).toBe(original);
+    // The retry with the same key happens as before.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call a TypeError from our own code a lost connection", async () => {
+    // The server answered, but the job in it is unusable: decoding throws a TypeError.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, created: true, job: null }, 202)),
+    );
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+  });
+
+  it("leaves a user's abort an abort", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockImplementation(() => {
+      controller.abort();
+      return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant
+      .chat("Who is Tarek?", [], controller.signal)
+      .catch((error) => error);
+
+    expect(failure).toMatchObject({ name: "AbortError" });
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("reports the durable server job before resuming it through the polling endpoint", async () => {

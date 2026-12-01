@@ -37,6 +37,10 @@ MAX_PENDING_LOGINS = 256
 #: instead of displacing the logins other browsers have in progress (S268-2); a
 #: real login is over in seconds, so 64 in flight behind one address is generous.
 MAX_PENDING_LOGINS_PER_CLIENT = 64
+# A signed-out session is still named to the provider for this long, so that a sign-out whose
+# answer was lost can be repeated; no one needs it later. Only the ID token is kept.
+ENDED_HINT_SECONDS = 120
+MAX_ENDED_HINTS = 1024
 MAX_SESSIONS = 4096
 #: Sessions one account may hold at once. Every login makes a new session (no
 #: fixation), so without a bound one account could fill MAX_SESSIONS and lock
@@ -184,6 +188,8 @@ class StdlibIdentityGateway:
         self._jwks_last_refresh: dict[str, float] = {}
         self._sessions: dict[str, SessionData] = {}
         self._owner_sessions: dict[str, str] = {}
+        # What a signed-out session is named by at the provider, for a repeated sign-out.
+        self._ended_hints: dict[str, tuple[str, float]] = {}
         self._pending: dict[str, dict[str, Any]] = {}
         self._refresh_locks: dict[str, threading.Lock] = {}
         #: session id -> gateway-clock time its roles were last confirmed by the provider
@@ -225,6 +231,7 @@ class StdlibIdentityGateway:
             self._jwks_last_refresh.clear()
             self._sessions.clear()
             self._owner_sessions.clear()
+            self._ended_hints.clear()
             self._pending.clear()
             self._refresh_locks.clear()
             self._roles_confirmed.clear()
@@ -811,6 +818,25 @@ class StdlibIdentityGateway:
         with self._lock:
             self._drop_session(session_id)
 
+    def sign_out(self, session_id: str | None) -> str | None:
+        if not session_id:
+            return None
+        with self._lock:
+            now = self._clock()
+            for key, (_, until) in list(self._ended_hints.items()):
+                if now > until:
+                    self._ended_hints.pop(key, None)
+            session = self._sessions.get(session_id)
+            if session is None:
+                ended = self._ended_hints.get(session_id)
+                return ended[0] if ended is not None else None
+            self._drop_session(session_id)
+            if session.id_token:
+                while len(self._ended_hints) >= MAX_ENDED_HINTS:
+                    self._ended_hints.pop(next(iter(self._ended_hints)), None)
+                self._ended_hints[session_id] = (session.id_token, now + ENDED_HINT_SECONDS)
+            return session.id_token
+
     def owner_session(self, sub: str) -> tuple[str, SessionData]:
         with self._lock:
             self._purge_sessions()
@@ -847,6 +873,11 @@ class StdlibIdentityGateway:
             except ValueError:
                 return None
             params["post_logout_redirect_uri"] = redirect
+            if not id_token_hint:
+                # A provider may only return the browser to an address it can match to a
+                # client; without the hint -- the session had already ended here -- this names
+                # it (RP-Initiated Logout 1.0, section 2). Keycloak refuses the request else.
+                params["client_id"] = self.client_id
         return f"{endpoint}?{urllib.parse.urlencode(params)}" if params else str(endpoint)
 
 
