@@ -11,6 +11,7 @@ from quiltor.infrastructure.platform.ports.directories import AppDirectories
 @runtime_checkable
 class SystemAdapter(Protocol):
     TRAY_SUPPORTS_BACKGROUND_THREAD: bool
+    RENAME_REFUSES_EXISTING_TARGET: bool
 
     def app_directories(self) -> AppDirectories: ...
 
