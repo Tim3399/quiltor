@@ -208,11 +208,21 @@ def relay_answer(handler, request: Request, app) -> None:
     if parsed is None:
         return _invalid(handler)
     token, answer = parsed
+    session_id = session_key(request.session)
+    # Before the answer is taken: the last one ends its job within milliseconds and would be
+    # refused for the end it brought about. Another process may have ended the job (T-437).
+    job_id = app.relay_tickets.job_of(
+        token, sub=request.session.sub, session_id=session_id, world_id=request.world.id
+    )
+    if job_id is not None:
+        job = app.assistant_jobs.get(job_id, request.session.sub, request.world.id)
+        if job is not None and job.get("status") in _ENDED:
+            return _refuse_relay(handler, RelayTicketExpired())
     try:
         app.relay_tickets.answer(
             token,
             sub=request.session.sub,
-            session_id=session_key(request.session),
+            session_id=session_id,
             world_id=request.world.id,
             answer=answer,
         )

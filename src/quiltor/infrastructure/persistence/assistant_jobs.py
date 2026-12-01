@@ -27,12 +27,14 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
+from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 from quiltor.modules.assistant.engines import (
     CLIENT_FAILURE_CODES,
     EXTRACTION_FAILURE_CODES,
@@ -41,6 +43,10 @@ from quiltor.modules.assistant.engines import (
 from quiltor.modules.assistant.ports import ClientJobRunning, IdempotencyConflict, TooManyOpenJobs
 
 JOB_RETENTION_DAYS = 7
+
+#: A client job running longer than this has no process any more: its engine ends it at
+#: JOB_TOTAL_SECONDS in whichever process runs it (T-437). Server jobs have no such deadline.
+ABANDONED_CLIENT_JOB_SECONDS = JOB_TOTAL_SECONDS + 600.0
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -80,6 +86,11 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _abandoned_before() -> str:
+    moment = datetime.now(UTC) - timedelta(seconds=ABANDONED_CLIENT_JOB_SECONDS)
+    return moment.isoformat()
+
+
 def _request_hash(intent: dict[str, Any]) -> str:
     canonical = json.dumps(
         intent,
@@ -96,6 +107,10 @@ class AssistantJobStore:
     def __init__(self, path: Path):
         self.path = path
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        retry_colliding_start(self._create)
+        self.prune()
+
+    def _create(self) -> None:
         with self._connection() as conn:
             conn.executescript(SCHEMA)
             # Queues written before T-61 have no engine column; every job in them ran on
@@ -106,7 +121,6 @@ class AssistantJobStore:
                     "ALTER TABLE assistant_jobs ADD COLUMN engine_kind TEXT NOT NULL "
                     "DEFAULT 'server'"
                 )
-        self.prune()
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
@@ -228,10 +242,10 @@ class AssistantJobStore:
                     """
                     SELECT id FROM assistant_jobs
                     WHERE owner_sub=? AND engine_kind!='server'
-                      AND status IN ('queued','running')
+                      AND (status='queued' OR (status='running' AND started_at>=?))
                     ORDER BY created_at, id LIMIT 1
                     """,
-                    (owner_sub,),
+                    (owner_sub, _abandoned_before()),
                 ).fetchone()
                 if running is not None:
                     conn.rollback()
@@ -241,9 +255,10 @@ class AssistantJobStore:
                 (open_jobs,) = conn.execute(
                     """
                     SELECT COUNT(*) FROM assistant_jobs
-                    WHERE owner_sub=? AND status IN ('queued','running')
+                    WHERE owner_sub=? AND (status='queued' OR (status='running'
+                      AND (engine_kind='server' OR started_at>=?)))
                     """,
-                    (owner_sub,),
+                    (owner_sub, _abandoned_before()),
                 ).fetchone()
                 if open_jobs >= max_open:
                     conn.rollback()
@@ -326,19 +341,23 @@ class AssistantJobStore:
                     SELECT 1 FROM assistant_jobs AS other
                     WHERE other.owner_sub=candidate.owner_sub
                       AND other.engine_kind!='server' AND other.status='running'
+                      AND other.started_at>=?
                   )
                 ORDER BY candidate.created_at, candidate.id LIMIT 1
             """,
+            parameters=(_abandoned_before(),),
         )
 
-    def _claim(self, *, blocked_by: str | None, candidates: str) -> dict[str, Any] | None:
+    def _claim(
+        self, *, blocked_by: str | None, candidates: str, parameters: tuple[str, ...] = ()
+    ) -> dict[str, Any] | None:
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if blocked_by is not None and conn.execute(blocked_by).fetchone() is not None:
                 conn.rollback()
                 return None
 
-            row = conn.execute(candidates).fetchone()
+            row = conn.execute(candidates, parameters).fetchone()
             if row is None:
                 conn.rollback()
                 return None
@@ -496,6 +515,24 @@ class AssistantJobStore:
             ).fetchone()
             conn.commit()
             return self._public(updated)
+
+    def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None:
+        """Fail those of the caller's client jobs that nobody has started (T-437).
+
+        A job claimed meanwhile, here or by another process, is running and stays untouched.
+        """
+
+        with self._connection() as conn:
+            conn.executemany(
+                """
+                UPDATE assistant_jobs
+                SET status='failed', finished_at=?, request_json='{}',
+                    error='The browser computing this job is no longer connected.',
+                    error_type='client_unavailable', http_status=503
+                WHERE id=? AND engine_kind!='server' AND status='queued'
+                """,
+                [(_now(), job_id) for job_id in job_ids],
+            )
 
     def recover_interrupted(self) -> None:
         """Recover rows left `running` by a previous process.

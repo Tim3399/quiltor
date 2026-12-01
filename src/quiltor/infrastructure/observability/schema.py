@@ -185,6 +185,9 @@ EVENTS: dict[str, frozenset[str]] = {
     # modules/assistant/jobs.py, when the job queue itself fails under a worker: which
     # worker (server or client) and the exception's type; the worker keeps running (T-61).
     "assistant.claim_failed": frozenset({"operation", "error_type"}),
+    # bootstrap/web.py, when another start on the same data folder holds the start lock too
+    # long: which of the two places waited (build or run); the start goes on (T-437).
+    "startup.lock_timeout": frozenset({"operation"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

@@ -18,7 +18,6 @@ import os
 import socket
 import sys
 import threading
-import time
 import urllib.parse
 from pathlib import Path
 
@@ -35,8 +34,10 @@ if not getattr(sys, "frozen", False):
 from quiltor import resources
 from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.constants import APP_NAME
+from quiltor.infrastructure.platform.startup_limits import DESKTOP_READY_SECONDS
 
 DEFAULT_PORT = 8843
+PORT_ATTEMPTS = 3
 
 
 def _redirect_null_streams() -> bool:
@@ -107,17 +108,65 @@ def _free_port(preferred: int = DEFAULT_PORT) -> int:
     raise RuntimeError("Could not find a free local port to bind the Quiltor server to.")
 
 
-def _wait_until_ready(port: int, timeout: float = 20.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.settimeout(0.25)
-            try:
-                probe.connect(("127.0.0.1", port))
-                return
-            except OSError:
-                time.sleep(0.1)
-    raise RuntimeError(f"Quiltor server did not start within {timeout:.0f}s.")
+class ServerThread:
+    """The server in the background, and how its start went (T-437)."""
+
+    def __init__(self, server, application, port: int) -> None:
+        self.error: BaseException | None = None
+        self._changed = threading.Event()
+        self._listening = False
+        self._server = server
+        self._application = application
+        self._port = port
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            self._server.run(
+                port=self._port,
+                no_open=True,
+                application=self._application,
+                on_listening=self._on_listening,
+            )
+        except BaseException as error:  # noqa: BLE001 - handed to whoever waits
+            self.error = error
+        finally:
+            self._changed.set()
+
+    def _on_listening(self) -> None:
+        self._listening = True
+        self._changed.set()
+
+    def wait_until_ready(self, timeout: float = DESKTOP_READY_SECONDS) -> None:
+        """Until this server listens. A connection alone could be another program's port."""
+        if not self._changed.wait(timeout):
+            raise RuntimeError(f"Quiltor server did not start within {timeout:.0f}s.")
+        if not self._listening:
+            raise RuntimeError("Quiltor server ended before it was ready.") from self.error
+
+
+def _start_server(server, build):
+    """A running server: the application it serves and its port.
+
+    A port can be taken between the probe and the bind. The failed server has closed its
+    application, so the next try builds a new one.
+    """
+    for attempt in range(PORT_ATTEMPTS):
+        application = build()
+        port = _free_port() if attempt == 0 else _free_port(0)
+        thread = ServerThread(server, application, port)
+        thread.start()
+        try:
+            thread.wait_until_ready()
+        except RuntimeError:
+            if isinstance(thread.error, server.PortUnavailable) and attempt < PORT_ATTEMPTS - 1:
+                continue
+            raise
+        return application, port
+    raise AssertionError("unreachable")
 
 
 def main() -> None:
@@ -145,18 +194,12 @@ def main() -> None:
 
     # An installed Chrome/Edge where the edition permits launching one, and
     # WKWebView's own print operation in a sandboxed Mac App Store build.
-    web_application = server.build_web_application(
-        render_pdf=desktop_renderer(), app_directories=app_dirs
+    web_application, port = _start_server(
+        server,
+        lambda: server.build_web_application(
+            render_pdf=desktop_renderer(), app_directories=app_dirs
+        ),
     )
-
-    port = _free_port()
-    server_thread = threading.Thread(
-        target=server.run,
-        kwargs={"port": port, "no_open": True, "application": web_application},
-        daemon=True,
-    )
-    server_thread.start()
-    _wait_until_ready(port)
 
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
@@ -198,7 +241,7 @@ def main() -> None:
 
     if tray is not None:
         tray.stop()
-    web_application.assistant.close()
+    web_application.close()
 
 
 if __name__ == "__main__":

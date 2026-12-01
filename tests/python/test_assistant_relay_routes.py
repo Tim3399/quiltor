@@ -11,7 +11,7 @@ import json
 import logging
 import time
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
@@ -460,6 +460,58 @@ class RelayFinishedJobTests(RelayRouteTestCase):
             {"ticket": ticket, "output": {"content": "{}"}}, session=stranger
         )
         self.assertEqual((status, body["error"]["code"]), (429, "relay.too_many_failures"))
+
+
+class RelayJobEndedElsewhereTests(RelayRouteTestCase):
+    """T-437: another process on the data folder ended the job; this one's ticket is open."""
+
+    def _ended_elsewhere(self) -> dict[str, Any]:
+        job = self._job()
+        request = self._ticket(job)
+        AssistantJobStore(self.directories.data / "assistant-jobs.sqlite3").recover_interrupted()
+        return request
+
+    def test_the_answer_is_410_and_not_counted(self):
+        request = self._ended_elsewhere()
+        for _ in range(7):
+            status, body = self._answer({"ticket": request["ticket"], "output": {"content": "{}"}})
+            self.assertEqual((status, body["error"]["code"]), (410, "relay.ticket_expired"))
+
+    def test_nobody_else_learns_of_it_or_is_spared_the_count(self):
+        request = self._ended_elsewhere()
+        stranger = self._login("alice", roles=())
+        for expected in [404] * 4 + [429]:
+            status, _ = self._answer(
+                {"ticket": request["ticket"], "output": {"content": "{}"}}, session=stranger
+            )
+            self.assertEqual(status, expected)
+        other = self._world(self.alice)
+        status, _ = self._answer(
+            {"ticket": request["ticket"], "output": {"content": "{}"}}, world=other
+        )
+        self.assertEqual(status, 404)
+
+    def test_the_answer_that_ends_the_job_is_taken(self):
+        job = self._job()
+        request = self._ticket(job)
+        take = self.tickets.answer
+
+        def slow(token: str, **kwargs: Any):
+            taken = take(token, **kwargs)
+            self.assertEqual(self._job_state(job)["status"], "completed")
+            return taken
+
+        with patch.object(self.tickets, "answer", slow):
+            status, _ = self._answer({"ticket": request["ticket"], "output": {"content": "{}"}})
+        self.assertEqual(status, 200)
+
+    def test_looking_up_a_job_counts_nothing(self):
+        request = self._ticket(self._job())
+        binding = {"sub": "x", "session_id": "y", "world_id": self.world}
+        for _ in range(10):
+            self.assertIsNone(self.tickets.job_of(request["ticket"], **binding))
+            self.assertIsNone(self.tickets.job_of("unknown", **binding))
+        self.assertFalse(any(self.tickets._failures.values()))
 
 
 if __name__ == "__main__":
