@@ -326,6 +326,9 @@ def restore_world(
 
     path = _require_world(world_id, owner_sub, paths=paths)
     with connection(path) as database:
+        # The writer's lock before the first read: two restores, or a restore and a removal's
+        # check, then take turns, and exactly one is told the removal had begun.
+        database.execute("BEGIN IMMEDIATE")
         row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
         deleted_at = row[0] if row and row[0] else ""
         if not deleted_at:
