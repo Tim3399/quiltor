@@ -8,6 +8,7 @@ import {
 import type { FigureState, WorldInfo } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
+import { useLatest } from "../../shared/hooks/useLatest";
 
 export type LoadedWorldDocuments = {
   manuscript: Manuscript;
@@ -39,7 +40,10 @@ async function refreshAfterFailure(
 
 export function useWorldSession(
   onDocumentsLoaded: (documents: LoadedWorldDocuments, binding: WorldBinding) => void,
+  /** Whether the open documents hold changes the server has not confirmed. */
+  hasUnsavedChanges: () => boolean = () => false,
 ) {
+  const hasUnsavedChangesRef = useLatest(hasUnsavedChanges);
   const [worlds, setWorlds] = useState<WorldInfo[] | null>(null);
   const [world, setWorld] = useState<WorldInfo | null>(null);
   const [trash, setTrash] = useState<(WorldInfo & { deletedAt: string })[] | null>(null);
@@ -153,10 +157,18 @@ export function useWorldSession(
 
   // Closing the tab or reloading leaves an unchanged preview too. A reload returns to the
   // world list for every world, so nothing is lost; the request survives the page (keepalive).
+  // With a change that is unsaved or still being saved it is not unchanged: the discard could
+  // overtake the save, and the world would be gone for whatever arrives later (T-430).
   const previewId = world?.preview ? world.id : "";
   useEffect(() => {
     if (!previewId) return;
-    const leave = () => quiltorClient.application.worlds.discardPreview(previewId);
+    const leave = (event: PageTransitionEvent) => {
+      // Kept in the back/forward cache, the page may come back and needs its world. If it
+      // never does, the preview goes at the next start or the next time the example world is
+      // opened, once it is older than 24 hours.
+      if (event.persisted || hasUnsavedChangesRef.current()) return;
+      quiltorClient.application.worlds.discardPreview(previewId);
+    };
     window.addEventListener("pagehide", leave);
     return () => window.removeEventListener("pagehide", leave);
   }, [previewId]);
@@ -314,7 +326,8 @@ export function useWorldSession(
     setPreviewExpired(false);
     // Left without a change: the preview goes, and leaves nothing in the list (D-127). A
     // world that became real meanwhile stays; the server decides that, not this check.
-    if (leaving?.preview) quiltorClient.application.worlds.discardPreview(leaving.id);
+    if (leaving?.preview && !hasUnsavedChangesRef.current())
+      quiltorClient.application.worlds.discardPreview(leaving.id);
     const generation = ++loadGeneration.current;
     pendingCreatedWorld.current = null;
     quiltorClient.application.worlds.select("");

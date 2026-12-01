@@ -63,18 +63,22 @@ def discard_preview(handler, request: Request, app) -> None:
     """Remove the caller's preview when its tab leaves it unchanged.
 
     Sent as a beacon too, so it never fails loudly: a world that has become real meanwhile,
-    or is already gone, answers `discarded: false` and stays as it is. Only another account's
-    world is refused.
+    or is already gone, answers `discarded: false` and stays as it is. So does one a save is
+    still on its way to (T-430). Only another account's world is refused.
     """
     try:
         payload = handler._read_json_body()
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", "")) if isinstance(payload, dict) else ""
-    discarded = True
-    with app.lock:
+    discarded = False
+    with app.lock, app.active_writes.paused(world_id) as idle:
         try:
-            app.worlds.discard_preview(world_id, request.session.sub)
+            # Before anything else: whether a save is under way is not for a stranger.
+            app.worlds.require_owner(world_id, request.session.sub)
+            if idle:
+                app.worlds.discard_preview(world_id, request.session.sub)
+                discarded = True
         except PermissionError as exc:
             return handler.send_exception(exc)
         except (FileNotFoundError, ValueError):

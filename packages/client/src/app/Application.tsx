@@ -265,7 +265,12 @@ export function App() {
     },
     [figureHistory.load, manuscriptHistory.load, storyboardHistory.load],
   );
-  const session = useWorldSession(loadDocuments);
+  // A preview with a change that is unsaved or on its way must not be discarded (T-430).
+  const savesUnderway = useRef(0);
+  const session = useWorldSession(loadDocuments, () => {
+    const saves = Object.values(liveRef.current?.saves ?? {});
+    return savesUnderway.current > 0 || saves.some((save) => save.isDirty());
+  });
   const documentsReady =
     documentsLoad?.state === "loaded" && documentsLoad.worldId === session.world?.id;
   const workspace = useWorkspaceController();
@@ -396,7 +401,10 @@ export function App() {
         });
         return Promise.reject(new Error(t("saveFailed")));
       }
-      return run();
+      savesUnderway.current += 1;
+      return run().finally(() => {
+        savesUnderway.current -= 1;
+      });
     },
     [session.isSelected, t],
   );

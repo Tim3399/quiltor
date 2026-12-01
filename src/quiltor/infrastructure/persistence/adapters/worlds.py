@@ -129,6 +129,9 @@ class SQLiteWorldRepository:
             )
         )
 
+    def require_owner(self, world_id: str, owner_sub: str | None) -> None:
+        world_catalog.require_owner(world_id, owner_sub, paths=self.paths)
+
     def discard_preview(self, world_id: str, owner_sub: str | None) -> None:
         world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
 

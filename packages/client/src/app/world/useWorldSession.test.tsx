@@ -557,6 +557,41 @@ describe("useWorldSession", () => {
     expect(result.current.isSelected(lastBinding())).toBe(true);
   });
 
+  it.each([
+    { unsaved: true, discards: 0 },
+    { unsaved: false, discards: 1 },
+  ])(
+    "leaving a preview with unsaved changes: $unsaved discards it $discards times",
+    async ({ unsaved, discards }) => {
+      const preview = { ...firstWorld, origin: "example" as const, preview: true as const };
+      vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({
+        ok: true,
+        worlds: [],
+      });
+      vi.spyOn(quiltorClient.application.worlds, "openExample").mockResolvedValue({
+        ok: true,
+        world: preview,
+      });
+      const discard = vi
+        .spyOn(quiltorClient.application.worlds, "discardPreview")
+        .mockImplementation(() => {});
+      vi.spyOn(quiltorClient.application.manuscript, "load").mockResolvedValue({ chapters: [] });
+      vi.spyOn(quiltorClient.application.storyWorld, "load").mockResolvedValue(figures);
+      vi.spyOn(quiltorClient.application.storyboards, "load").mockResolvedValue(storyboards);
+
+      const { result } = renderHook(() => useWorldSession(vi.fn(), () => unsaved));
+      await waitFor(() => expect(result.current.worlds).toEqual([]));
+      await act(async () => result.current.openExample("de"));
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      expect(discard).not.toHaveBeenCalled();
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+      expect(discard).toHaveBeenCalledTimes(discards);
+      discard.mockClear();
+      act(() => result.current.close());
+      expect(discard).toHaveBeenCalledTimes(discards);
+    },
+  );
+
   it("discards an unchanged example preview when leaving it, and keeps it once it is real", async () => {
     const preview = { ...firstWorld, origin: "example" as const, preview: true as const };
     vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({

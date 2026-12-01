@@ -60,6 +60,10 @@ class WorldUseCases:
         with self._observer.observe("persistence", "create_preview"):
             return self._worlds.create_preview(title, owner_sub)
 
+    def require_owner(self, world_id: str, owner_sub: str | None) -> None:
+        """PermissionError for another account's world, FileNotFoundError for none."""
+        self._worlds.require_owner(world_id, owner_sub)
+
     def discard_preview(self, world_id: str, owner_sub: str | None) -> None:
         """Remove a preview; ValueError when the world has become real meanwhile."""
         with self._observer.observe("persistence", "discard_preview"):
