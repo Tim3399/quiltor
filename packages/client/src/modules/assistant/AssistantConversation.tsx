@@ -15,7 +15,7 @@ import { type MessageKey, useI18n } from "../../i18n";
 import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
-import { ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -182,6 +182,7 @@ function AssistantExchange({
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
+      <ExtractionMissingAnnouncement reply={reply} />
       {/* Only while the job can be cancelled: the composer's button stands there as long. */}
       {sending && entry.jobNotice && entry.jobId && !reply && !entry.error && (
         <Alert tone="warning" role="status">

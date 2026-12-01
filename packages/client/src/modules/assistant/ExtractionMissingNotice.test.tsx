@@ -7,7 +7,7 @@ import {
   translateUiMessage,
   uiLocaleStorageKey,
 } from "../../i18n";
-import { ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
 import { resolveAssistantMessage } from "./formatting";
 import type { AssistantReply, ExtractionMissing } from "./model";
 
@@ -82,9 +82,98 @@ describe("what a world extraction did not read (T-416)", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(/^Nicht alles wurde gelesen\. ?Es fehlt:/);
     expect(notice).toHaveTextContent(
-      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\.$/,
+      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht\.$/,
     );
     expect(within(notice).queryByRole("button")).toBeNull();
+  });
+
+  it.each<[string, ExtractionMissing["reason"][], string, string]>([
+    [
+      "too long",
+      ["too_long"],
+      "Ein neuer Start hilft hier nicht.",
+      "Starting again does not help here.",
+    ],
+    [
+      "world too large",
+      ["world_too_large", "world_too_large"],
+      "Ein neuer Start hilft hier nicht, weil die Welt für diese KI zu groß ist.",
+      "Starting again does not help here because the world is too large for this AI.",
+    ],
+    [
+      "both of them",
+      ["too_long", "world_too_large"],
+      "Ein neuer Start hilft hier nicht.",
+      "Starting again does not help here.",
+    ],
+    [
+      "one of them beside a timeout",
+      ["timeout", "too_long"],
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long or a world that is too large.",
+    ],
+    [
+      "a timeout",
+      ["timeout"],
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
+      "To catch up on what is missing, run “Update world” for this chapter once more.",
+    ],
+  ])("advises what can help: %s (F-416-11)", (_, reasons, de, en) => {
+    for (const [locale, text] of [
+      ["de", de],
+      ["en", en],
+    ]) {
+      localStorage.setItem(uiLocaleStorageKey, locale);
+      const { unmount } = show(
+        partial(
+          reasons.map((reason) => entry({ reason })),
+          [],
+        ),
+      );
+      const paragraphs = screen.getByRole("status").querySelectorAll("p");
+      expect(paragraphs[paragraphs.length - 1].textContent).toBe(text);
+      unmount();
+    }
+  });
+
+  it("shows five places and folds the rest (F-416-14)", () => {
+    const places = (count: number) =>
+      partial(Array.from({ length: count }, (_, i) => entry({ chapterTitle: `Kapitel ${i + 1}` })));
+    const five = show(places(5));
+    expect(lines()).toHaveLength(5);
+    expect(document.querySelector("details")).toBeNull();
+    five.unmount();
+    show(places(8));
+    const details = document.querySelector("details");
+    expect(details).not.toHaveAttribute("open");
+    expect(details?.querySelector("summary")).toHaveTextContent("und 3 weitere");
+    const folded = [...(details?.querySelectorAll("li") ?? [])].map((item) => item.textContent);
+    expect(folded[0]).toContain("Kapitel 6");
+    expect(folded).toHaveLength(3);
+    expect(document.querySelectorAll(".assistant-missing li")).toHaveLength(8);
+  });
+
+  it("is announced by a region that was there before the reply (F-416-15)", () => {
+    const at = (reply?: AssistantReply) => (
+      <I18nProvider>
+        <ExtractionMissingAnnouncement reply={reply} />
+      </I18nProvider>
+    );
+    const { rerender, unmount } = render(at());
+    const region = screen.getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+    rerender(at(partial([entry()])));
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region).toHaveTextContent("Nicht alles wurde gelesen.");
+    rerender(at({ ...partial([]), extraction: null }));
+    expect(region).toBeEmptyDOMElement();
+    unmount();
+    // Of an earlier visit, and the notice itself: to be read, not announced.
+    const old = render(at(partial([entry()])));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    old.unmount();
+    show(partial([entry()]));
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "off");
   });
 
   it("speaks of one chapter when only one has gaps, and not of proposals without any", () => {
@@ -184,9 +273,33 @@ describe("the sentence of a partial extraction", () => {
     expect(resolveAssistantMessage(partial([entry()], [PERSON, PERSON]), t)).toBe(
       "2 proposals prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
     );
+    expect(resolveAssistantMessage(partial([entry()]), t)).toBe(
+      "1 proposal prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
+    );
     expect(resolveAssistantMessage(partial([entry()], []), t)).toBe(
       "Nothing new was found in the part that was read.",
     );
+  });
+
+  it("knows one proposal, also of a complete extraction (F-416-13)", () => {
+    const summary = (proposals: AssistantReply["proposals"]) =>
+      resolveAssistantMessage(
+        {
+          ...partial([], proposals),
+          extraction: undefined,
+          messageKey: "batchSummary",
+          messageParams: { chapters: 2, groups: 2, proposals: proposals.length },
+        },
+        t,
+      );
+    expect(summary([PERSON])).toContain(
+      "2 Kapitel in 2 Gruppen verarbeitet, 1 Vorschlag vorbereitet.",
+    );
+    expect(summary([PERSON, PERSON])).toContain("verarbeitet, 2 Vorschläge vorbereitet.");
+    localStorage.setItem(uiLocaleStorageKey, "en");
+    expect(summary([PERSON])).toContain("preparing 1 proposal.");
+    localStorage.removeItem(uiLocaleStorageKey);
+    expect(resolveAssistantMessage(partial([entry()]), t)).toMatch(/^1 Vorschlag vorbereitet, /);
   });
 
   it("is the server's own for a client that does not know it", () => {

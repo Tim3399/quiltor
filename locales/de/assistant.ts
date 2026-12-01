@@ -188,11 +188,15 @@ export const assistant = {
   duplicateMomentIssue: "doppelter Zeitpunkt",
   batchSummary:
     "{chapters} Kapitel in {groups} Gruppen verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  batchSummaryOne:
+    "{chapters} Kapitel in {groups} Gruppen verarbeitet, 1 Vorschlag vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
   chapterGroupLabel: "Kapitel {index}/{total}: {titles}",
   chapterGroupPartLabel: "Kapitel {index}/{total}: {titles}, Teil {part} von {parts}",
-  // Teilergebnis einer Welt-Aktualisierung (T-416): Ein gescheiterter Teil fehlt, der Rest gilt.
+  // Partial result of a world update (T-416): a failed part is missing, the rest holds.
   batchSummaryPartial:
     "{proposals} Vorschläge vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  batchSummaryPartialOne:
+    "1 Vorschlag vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
   extractionPartialEmpty: "Im gelesenen Teil wurde nichts Neues gefunden.",
   extractionMissingTitle: "Nicht alles wurde gelesen.",
   extractionMissingLead: "Es fehlt:",
@@ -200,9 +204,15 @@ export const assistant = {
   extractionMissingFrom: "„{title}“, ab „{start} …“ bis zum Ende ({reason})",
   extractionMissingRange: "„{title}“, die Stelle ab „{start} …“ ({reason})",
   extractionMissingNote: "Notiz zu „{title}“ ({reason})",
+  extractionMissingMore: "und {count} weitere",
   extractionMissingRest: "Die Vorschläge unten gelten für den Rest.",
   extractionMissingUnknown:
     "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
+  extractionMissingNoRestart: "Ein neuer Start hilft hier nicht.",
+  extractionMissingWorldTooLarge:
+    "Ein neuer Start hilft hier nicht, weil die Welt für diese KI zu groß ist.",
+  extractionMissingSomeNoRestart:
+    "Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
   extractionMissingAgainOne:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:

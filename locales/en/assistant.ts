@@ -183,10 +183,14 @@ export const assistant = {
   duplicateMomentIssue: "duplicate moment",
   batchSummary:
     "Processed {chapters} chapters in {groups} groups, preparing {proposals} proposals. Each proposal can be reviewed and applied individually.",
+  batchSummaryOne:
+    "Processed {chapters} chapters in {groups} groups, preparing 1 proposal. Each proposal can be reviewed and applied individually.",
   chapterGroupLabel: "Chapter {index}/{total}: {titles}",
   chapterGroupPartLabel: "Chapter {index}/{total}: {titles}, part {part} of {parts}",
   batchSummaryPartial:
     "{proposals} proposals prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
+  batchSummaryPartialOne:
+    "1 proposal prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
   extractionPartialEmpty: "Nothing new was found in the part that was read.",
   extractionMissingTitle: "Not everything was read.",
   extractionMissingLead: "Missing:",
@@ -194,9 +198,15 @@ export const assistant = {
   extractionMissingFrom: "“{title}”, from “{start} …” to the end ({reason})",
   extractionMissingRange: "“{title}”, the passage from “{start} …” ({reason})",
   extractionMissingNote: "Note on “{title}” ({reason})",
+  extractionMissingMore: "and {count} more",
   extractionMissingRest: "The proposals below cover the rest.",
   extractionMissingUnknown:
     "What is missing could not be determined. Run “Update world” for your selection again.",
+  extractionMissingNoRestart: "Starting again does not help here.",
+  extractionMissingWorldTooLarge:
+    "Starting again does not help here because the world is too large for this AI.",
+  extractionMissingSomeNoRestart:
+    "That does not help with chapters that are too long or a world that is too large.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:
