@@ -28,7 +28,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from quiltor.modules.assistant.ports import (
@@ -133,6 +133,8 @@ class RelayTicketStore:
         self._engines: dict[str, dict[str, Any]] = {}
         self._runners: dict[str, str] = {}
         self._resumes: dict[str, int] = {}
+        # job id -> the loops a resume replaced; at most one per resume
+        self._retired_runners: dict[str, set[str]] = {}
         # token replaced by a resume -> job id
         self._retired_tokens: dict[str, str] = {}
         self._failures: dict[str, deque[float]] = {}
@@ -180,6 +182,7 @@ class RelayTicketStore:
             self._engines.pop(job_id, None)
             self._runners.pop(job_id, None)
             self._resumes.pop(job_id, None)
+            self._retired_runners.pop(job_id, None)
             self._expected_seq.pop(job_id, None)
             self._cancelled_jobs.discard(job_id)
             for token in [t for t, ticket in self._tickets.items() if ticket.job_id == job_id]:
@@ -284,6 +287,9 @@ class RelayTicketStore:
         None when nothing arrives in time. A job that is not this session's is refused
         like an unknown one. The first runner takes the job; any other is refused as
         expired, without a failure counted, and one replaced while it waits gets None.
+
+        The ticket is a copy: a resume that comes right after must not change the token the
+        caller is about to send to the page it replaces (F-421-9).
         """
         deadline = self._clock() + wait
         caller = JobBinding(sub, session_id, world_id)
@@ -313,7 +319,7 @@ class RelayTicketStore:
                         ticket.granted_seconds = granted
                         ticket.answer_by = picked_up + granted
                         self._condition.notify_all()
-                        return ticket
+                        return replace(ticket)
                 if job_id in self._cancelled_jobs or self._clock() >= deadline:
                     return None
                 self._condition.wait(timeout=_POLL_SECONDS)
@@ -325,8 +331,8 @@ class RelayTicketStore:
 
         The open ticket stays the one its call waits for, with a new token and the pick-up
         deadline starting again; the old token answers nothing any more. The same runner
-        once more changes nothing. An ended job, and one resumed too often, is refused as
-        expired. Another session of the same account in the same world may see the job
+        once more changes nothing. An ended job, one resumed too often, and a late request of
+        a loop already replaced are refused as expired. Another session of the same account in the same world may see the job
         anyway and is refused without a failure counted; anyone else counts as usual.
         """
         caller = JobBinding(sub, session_id, world_id)
@@ -345,8 +351,11 @@ class RelayTicketStore:
                 raise RelayTicketExpired()
             if self._runners.get(job_id) == runner:
                 return self._engines.get(job_id)
-            if self._resumes.get(job_id, 0) >= RESUME_LIMIT:
+            retired = self._retired_runners.setdefault(job_id, set())
+            if runner in retired or self._resumes.get(job_id, 0) >= RESUME_LIMIT:
                 raise RelayTicketExpired()
+            if job_id in self._runners:
+                retired.add(self._runners[job_id])
             self._resumes[job_id] = self._resumes.get(job_id, 0) + 1
             self._runners[job_id] = runner
             self._expire_overdue()
