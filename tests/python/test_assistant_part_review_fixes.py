@@ -16,7 +16,6 @@ import test_assistant_runtime as runtime_tests
 from test_assistant_budget import EXTRACTION, FIGURES, marked_chapter
 
 from quiltor.modules.assistant.budget import EXTRACTION_PART_PROPOSALS
-from quiltor.modules.assistant.jobs import classify_assistant_error
 from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
@@ -74,7 +73,7 @@ class BreaksAfterFirstPart:
 
 
 class FailedReadStepTests(unittest.TestCase):
-    def test_a_part_whose_read_step_fails_fails_the_run(self):
+    def test_a_part_whose_read_step_fails_is_missing(self):
         helper = _helper()
         manuscript, chapter_id, _ = marked_chapter(2000)
         runtime, inference = helper.relay(0.9)
@@ -88,13 +87,12 @@ class FailedReadStepTests(unittest.TestCase):
             return reply
 
         inference.invoke = answer_then_break
-        with self.assertRaises(ExtractionPartFailedError) as raised:
-            runtime.complete(
-                EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
-            )
-        self.assertIn("part 2", str(raised.exception))
-        self.assertIn("read step failed", str(raised.exception))
-        self.assertEqual(classify_assistant_error(raised.exception), "extraction_part_failed")
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertIs(result["extraction"]["complete"], False)
+        first = result["extraction"]["missing"][0]
+        self.assertEqual((first["chapterId"], first["reason"]), (chapter_id, "other"))
         self.assertEqual(len(inference.calls), 1)
 
     def test_an_extraction_whose_first_read_step_fails_does_not_complete(self):

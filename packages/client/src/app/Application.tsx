@@ -55,8 +55,10 @@ import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import {
   type DraftOwner,
   draftChanges,
-  readDraft,
+  draftKey,
   forgetAccountOnDevice,
+  keepDraft,
+  readDraft,
   removeDraft,
   type StoredDraft,
   writeDraft,
@@ -87,17 +89,34 @@ function draftOptions<T>(
   family: DocumentFamily,
   owner: () => DraftOwner | null,
   revision: () => number | undefined,
+  ownDrafts: Set<string>,
 ) {
-  return {
-    onSessionEnded: (unsaved: T) => {
-      writeDraft(owner(), family, unsaved, revision());
-    },
-    // Over the world limit the save is refused as well; the text must not be lost on reload.
-    onQuotaExceeded: (unsaved: T) => {
-      writeDraft(owner(), family, unsaved, revision());
-    },
-    onSaved: () => removeDraft(owner(), family),
+  const keep = (unsaved: T) => {
+    const current = owner();
+    writeDraft(current, family, unsaved, revision());
+    // Only a draft that is really there is this page's: a full store keeps the one before it.
+    const kept = readDraft<T>(current, family);
+    if (current && kept && JSON.stringify(kept.value) === JSON.stringify(unsaved))
+      ownDrafts.add(draftKey(current, family));
   };
+  return {
+    onSessionEnded: keep,
+    // Over the world limit the save is refused as well; the text must not be lost on reload.
+    onQuotaExceeded: keep,
+    onSaved: () => forgetOwnDraft(owner(), family, ownDrafts),
+  };
+}
+
+/**
+ * Removes the draft this page wrote or adopted. One from an earlier visit stays until the
+ * author decides about it; closing its offer decides nothing (T-429).
+ */
+function forgetOwnDraft(
+  owner: DraftOwner | null,
+  family: DocumentFamily,
+  ownDrafts: Set<string>,
+): void {
+  if (owner && ownDrafts.delete(draftKey(owner, family))) removeDraft(owner, family);
 }
 type DocumentsLoad = { worldId: string; generation: number; state: "pending" | "loaded" };
 
@@ -119,6 +138,7 @@ export function App() {
   // batch must both land (T-180).
   const latestManuscriptRef = useLatest(manuscript);
   const latestFiguresRef = useLatest(figures);
+  const latestStoryboardsRef = useLatest(storyboards);
   const changeManuscriptHistory = manuscriptHistory.change;
   const changeFigureHistory = figureHistory.change;
   const updateElementNote = useCallback(
@@ -267,17 +287,19 @@ export function App() {
       accountSub && draftWorldId ? { sub: accountSub, worldId: draftWorldId } : null,
     [accountSub, draftWorldId],
   );
+  // The drafts this page wrote or adopted, by key.
+  const [ownDrafts] = useState(() => new Set<string>());
   const manuscriptDraft = useMemo(
-    () => draftOptions<Manuscript>("manuscript", draftOwner, manuscriptRevision),
-    [draftOwner],
+    () => draftOptions<Manuscript>("manuscript", draftOwner, manuscriptRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const figuresDraft = useMemo(
-    () => draftOptions<FigureState>("figures", draftOwner, figuresRevision),
-    [draftOwner],
+    () => draftOptions<FigureState>("figures", draftOwner, figuresRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const storyboardsDraft = useMemo(
-    () => draftOptions<StoryboardState>("storyboards", draftOwner, storyboardsRevision),
-    [draftOwner],
+    () => draftOptions<StoryboardState>("storyboards", draftOwner, storyboardsRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const noteReferenceCandidates = useMemo(
     () =>
@@ -577,11 +599,12 @@ export function App() {
       }
       if (!replaced) throw new Error(t("recoveryDraftChanged"));
       // Loading the server's version is discarding the local one, a kept draft included.
-      if (recoveryFamily) removeDraft(draftOwner(), recoveryFamily);
+      if (recoveryFamily) forgetOwnDraft(draftOwner(), recoveryFamily, ownDrafts);
       if (recoveryFamily) settlePendingLoad(recoveryFamily);
     },
     [
       draftOwner,
+      ownDrafts,
       settlePendingLoad,
       figureHistory.load,
       figureSave.replace,
@@ -655,6 +678,8 @@ export function App() {
     // be told which that was: the draft stands as the unsaved local version and the recovery
     // dialog compares -- the existing conflict path, never a silent overwrite.
     const holdForDecision = () => {
+      const owner = draftOwner();
+      if (owner) ownDrafts.add(draftKey(owner, family));
       setPendingLoads([...pendingLoadsRef.current, family]);
       setDocumentsLoad((load) => load && { ...load, state: "pending" });
       history.change(draft.value);
@@ -830,7 +855,8 @@ export function App() {
   const openFreshExample = useCallback(async () => {
     setBlockedAction(null);
     if (!releaseDocuments({ clear: true })) {
-      setBlockedAction("exitWorldSaveFailed");
+      // No preview is left to save into: trying again cannot help, rescuing the text can.
+      setBlockedAction(session.previewExpired ? "examplePreviewUnsaved" : "exitWorldSaveFailed");
       return;
     }
     setRecoveryFamily(null);
@@ -845,27 +871,32 @@ export function App() {
     releaseDocuments,
     session.close,
     session.openExample,
+    session.previewExpired,
   ]);
   // Signing out once more after that: the author was told the text is unsaved, so this goes on
   // to the provider, whose session is still open. Nothing more is sent on the ended session.
   // The draft of the unsaved text is the only copy that outlives the page, so it alone stays on
-  // this device, for this account (D-102); the browser asks before the page is left.
+  // this device, for this account (D-102). It is put down before anything is forgotten: where
+  // the device refuses it, nothing is. The browser asks before the page is left either way.
   const leaveEndedSession = useCallback(
     (result: IdentityLogoutResult) => {
+      const owner = draftOwner();
       const unsaved = (
         [
-          ["manuscript", isManuscriptDirty],
-          ["figures", isFiguresDirty],
-          ["storyboards", isStoryboardsDirty],
+          ["manuscript", isManuscriptDirty, latestManuscriptRef, manuscriptRevision],
+          ["figures", isFiguresDirty, latestFiguresRef, figuresRevision],
+          ["storyboards", isStoryboardsDirty, latestStoryboardsRef, storyboardsRevision],
         ] as const
-      ).flatMap(([family, isDirty]) => {
-        const draft = isDirty() ? readDraft(draftOwner(), family) : null;
-        return draft ? [draft] : [];
-      });
+      ).filter(([, isDirty]) => isDirty());
       documentsBinding.current = null;
-      forgetAccountOnDevice(shell.account?.sub);
-      for (const draft of unsaved) {
-        writeDraft(draftOwner(), draft.family, draft.value, draft.baseRevision);
+      const kept = unsaved.every(([family, , latest, revision]) =>
+        keepDraft<unknown>(owner, family, latest.current, revision()),
+      );
+      if (kept) {
+        forgetAccountOnDevice(
+          shell.account?.sub,
+          owner ? unsaved.map(([family]) => draftKey(owner, family)) : [],
+        );
       }
       shell.leave(result);
     },

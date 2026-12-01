@@ -718,7 +718,7 @@ class _ExtractionRuntime(_RelayRuntime):
     """The first part of an extraction, with the retry the pipeline gives it (D-248)."""
 
     def complete(self, question, *args, **kwargs):
-        return _run_part(lambda: super(_ExtractionRuntime, self).complete(question), 1)
+        return _run_part(lambda: super(_ExtractionRuntime, self).complete(question))
 
 
 class ClosedTabTests(RelayRunnerCase):

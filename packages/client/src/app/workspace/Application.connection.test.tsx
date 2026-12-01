@@ -128,6 +128,18 @@ const LOGOUT_FAILED =
   "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.";
 const LOGGED_OUT_UNSAVED =
   "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.";
+const PREVIEW_UNSAVED =
+  "Diese Vorschau ist abgelaufen und lässt sich nicht mehr speichern. Rette deinen Entwurf und lade dann die Seite neu.";
+const HERE = { sub: "ada", worldId: "world-a" };
+const HERE_KEY = "quiltor.draft.v1:ada:world-a:manuscript";
+/** The device refuses this one draft, as it does when its storage is full. */
+function refuseDraft() {
+  const setItem = localStorage.setItem.bind(localStorage);
+  vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+    if (key === HERE_KEY) throw new DOMException("Full.", "QuotaExceededError");
+    setItem(key, value);
+  });
+}
 const EXIT_UNSAVED =
   "Die Welt bleibt offen, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.";
 const OTHER_WORLD = { sub: "ada", worldId: "world-b" };
@@ -440,6 +452,54 @@ describe("signing out when the request fails", () => {
     expect(save).toHaveBeenCalledTimes(sent);
   });
 
+  it("keeps exactly the unsaved text, as it is now, and its index entry", async () => {
+    // An older draft of the same family that the author has not decided on.
+    writeDraft(HERE, "manuscript", { chapters: [] }, 1);
+    writeDraft(HERE, "figures", { nodes: [], edges: [] }, 2);
+    writeDraft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
+    vi.spyOn(quiltorClient.application.manuscript, "revision").mockReturnValue(7);
+    await typeWhileSigningOut();
+    type("Anfang+");
+    const removed = vi.spyOn(localStorage, "removeItem");
+    await choose("Abmelden");
+    await waitFor(() => expect(shell.leave).toHaveBeenCalled());
+
+    expect(readDraft(HERE, "manuscript")).toMatchObject({
+      baseRevision: 7,
+      value: { chapters: [{ body: "Anfang++" }] },
+    });
+    // At no time was it gone.
+    expect(removed.mock.calls.flat()).not.toContain(HERE_KEY);
+    expect(readDraft(HERE, "figures")).toBeNull();
+    expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("quiltor.draft.v1:index:ada") ?? "[]")).toEqual([
+      HERE_KEY,
+    ]);
+  });
+
+  it.each([
+    ["nothing", false],
+    ["an older draft", true],
+  ])("forgets nothing when the device refuses the text and holds %s", async (_what, older) => {
+    if (older) writeDraft(HERE, "manuscript", { chapters: [] }, 4);
+    writeDraft(OTHER_WORLD, "figures", { nodes: [], edges: [] }, 2);
+    writeHistory();
+    refuseDraft();
+    await typeWhileSigningOut();
+    await choose("Abmelden");
+
+    // On to the provider all the same; with unsaved text the browser asks first.
+    await waitFor(() =>
+      expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/first" }),
+    );
+    expect(readDraft(OTHER_WORLD, "figures")).not.toBeNull();
+    expect(historyKept()).toBe(true);
+    expect(readDraft(HERE, "manuscript")?.value ?? null).toEqual(older ? { chapters: [] } : null);
+    const leaving = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(leaving);
+    expect(leaving.defaultPrevented).toBe(true);
+  });
+
   it("stays on the second click while the connection is gone", async () => {
     await typeWhileSigningOut();
     save.mockRejectedValue(lost());
@@ -492,7 +552,9 @@ describe("an expired example preview", () => {
     await screen.findByRole("button", { name: "Erneut versuchen" }, { timeout: 3000 });
     fireEvent.click(screen.getByRole("button", { name: "Beispielwelt öffnen" }));
 
-    expect(inNotice(EXIT_FAILED)).toBeVisible();
+    // Trying again is no way out, so the message does not offer it.
+    expect(inNotice(PREVIEW_UNSAVED)).toBeVisible();
+    expect(screen.queryByText(EXIT_FAILED)).toBeNull();
     expect(shell.openExample).not.toHaveBeenCalled();
     expect(shell.close).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();

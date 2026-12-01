@@ -1,4 +1,5 @@
 import type { ClientEngineExecutor, ClientEngineResult } from "../types";
+import { createGpuWatch, type GpuWatch, pause } from "./gpuReturn";
 import type { ModelStore } from "./modelStore";
 import type { WebllmCompletionRequest, WebllmEngine } from "./webllmTypes";
 
@@ -64,10 +65,24 @@ function webllmFailure(error: unknown): ClientEngineResult {
 const BROKEN_ENGINE =
   /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost|GPU(?:Pipeline|Validation|OutOfMemory|Internal)Error|OperationError|is invalid due to a previous error|\[Invalid [A-Z]\w*/i;
 
-function engineBroken(error: unknown): boolean {
-  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  return BROKEN_ENGINE.test(text);
+function errorText(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
+
+function engineBroken(error: unknown): boolean {
+  return BROKEN_ENGINE.test(errorText(error));
+}
+
+/**
+ * Whether a load found no GPU, or a lesser one, to load on (T-433). Through the worker only the
+ * text of an error arrives. web-llm has a class for the missing WebGPU and the missing feature,
+ * so its name is in it; tvmjs throws plain Errors for the missing adapter and the limits. A
+ * device lost while loading unloads the engine, which aborts the load with a reason of its own.
+ * Whether the GPU is there is asked of the browser, not read from here: this only tells a load
+ * worth repeating, once the GPU is there again, from one that failed for another reason.
+ */
+const GPU_GONE =
+  /WebGPUNot(?:Available|Found)Error|FeatureSupportError|ShaderF16SupportError|WebGPU is not supported|Cannot find WebGPU|requires (?:feature|WebGPU extension) |find a compatible GPU|Cannot initialize runtime because of requested max|Engine\.unload\(\) is called/i;
 
 /**
  * Answers relay tickets with the in-browser model. A model not on disk is `engine_unavailable`:
@@ -81,46 +96,82 @@ function engineBroken(error: unknown): boolean {
  */
 const RELOAD_PAUSE_MS = 3_000;
 
+/** The answer when the GPU is away and this ticket can wait no longer. */
+const GPU_NOT_BACK: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: "the GPU has not come back yet" },
+};
+
 /** What made an engine go, for whoever reads the console after a run (T-408). */
 function note(event: string, error: unknown) {
-  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  console.warn(`webllm: ${event}:`, text);
+  console.warn(`webllm: ${event}:`, errorText(error));
 }
 
 export function createWebllmExecutor(
   store: ModelStore,
-  { grammar, reloadPauseMs = RELOAD_PAUSE_MS }: { grammar: boolean; reloadPauseMs?: number },
+  {
+    grammar,
+    reloadPauseMs = RELOAD_PAUSE_MS,
+    gpu = createGpuWatch(),
+  }: { grammar: boolean; reloadPauseMs?: number; gpu?: GpuWatch },
 ): ClientEngineExecutor {
+  // An engine worked here and was dropped; `reload` while no fresh one took its place.
+  let dropped = false;
+  let reload = false;
+  const drop = (engine: WebllmEngine) => {
+    dropped = true;
+    reload = true;
+    return store.discard(engine);
+  };
+  const engineLoaded = async () => {
+    const engine = await store.engine();
+    if (engine) {
+      reload = false;
+      gpu.worked();
+    }
+    return engine;
+  };
   return {
     async execute(payload, signal) {
-      const first = await attempt(payload, signal);
+      const startedAt = performance.now();
+      const first = await attempt(payload, signal, startedAt);
       if (!("broken" in first)) return first;
       // One fresh engine per ticket: a model that fails the same way after a reload is reported,
       // not reloaded without end.
-      await store.discard(first.broken);
-      const second = await attempt(payload, signal);
+      await drop(first.broken);
+      const second = await attempt(payload, signal, startedAt);
       if (!("broken" in second)) return second;
-      await store.discard(second.broken);
+      await drop(second.broken);
       return second.result;
     },
   };
 
   type Attempt = ClientEngineResult | { broken: WebllmEngine; result: ClientEngineResult };
 
-  async function attempt(payload: Record<string, unknown>, signal: AbortSignal): Promise<Attempt> {
+  async function attempt(
+    payload: Record<string, unknown>,
+    signal: AbortSignal,
+    startedAt: number,
+  ): Promise<Attempt> {
     // An abort while a broken engine was being dropped: no loading a fresh one for it (T-411).
     signal.throwIfAborted();
     let engine: Awaited<ReturnType<ModelStore["engine"]>>;
+    // No load before the browser has a GPU again (T-433): it could only fail.
+    if (reload && (await gpu.back(signal, startedAt)) === "gone") return GPU_NOT_BACK;
     try {
-      engine = await store.engine();
+      engine = await engineLoaded();
     } catch (error) {
       note("load failed", error);
-      if (!engineBroken(error)) return webllmFailure(error);
-      // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
-      // that fails again is reported (T-408). The store does not keep a failed load.
-      await pause(reloadPauseMs, signal);
+      const found = await gpu.back(signal, startedAt);
+      if (found === "gone") return webllmFailure(error);
+      const lostHere = dropped && GPU_GONE.test(errorText(error));
+      if (found !== "returned") {
+        if (!engineBroken(error) && !lostHere) return webllmFailure(error);
+        // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
+        // that fails again is reported (T-408). The store does not keep a failed load.
+        await pause(reloadPauseMs, signal);
+      }
       try {
-        engine = await store.engine();
+        engine = await engineLoaded();
       } catch (again) {
         note("load failed again", again);
         return webllmFailure(again);
@@ -190,28 +241,11 @@ export function createWebllmExecutor(
       // dropped so the next call starts on a fresh one; this ticket keeps its own answer.
       if ("error" in result && result.error.code === "context_too_large") {
         note("engine dropped after a context overflow", error);
-        await store.discard(engine);
+        await drop(engine);
       }
       return result;
     } finally {
       signal.removeEventListener("abort", stop);
     }
   }
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  // An abort that is already past fires no event any more (T-411).
-  if (signal.aborted) return Promise.reject(signal.reason);
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    const stop = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", stop, { once: true });
-  });
 }

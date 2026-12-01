@@ -7,6 +7,10 @@ export interface PreferenceStore {
   get(key: string): string | null;
   set(key: string, value: string): void;
   remove(key: string): void;
+  /** Writes to the store that outlives the page, and only there; false when it did not stay. */
+  setDurable(key: string, value: string): boolean;
+  /** Every key of the store that outlives the page. */
+  keys(): string[];
 }
 
 export interface ClipboardGateway {

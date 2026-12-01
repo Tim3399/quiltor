@@ -286,15 +286,25 @@ class AssistantJobRunner:
         self._stop.set()
         self._wake.set()
         self._client_wake.set()
-        with self._active_lock:
-            runtimes = list(self._active_runtimes.values())
-            threads = list(self._active_threads.values())
-        for runtime in runtimes:
-            self._close_runtime(runtime)
         deadline = time.monotonic() + timeout
-        for thread in (self._thread, self._client_thread, *threads):
+        self._close_active_runtimes()  # a waiting job is released at once, not after the claimers
+        for thread in (self._thread, self._client_thread):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        # Only now is the set of job threads final: the claiming thread may have started one
+        # after the first look, and it must be released and waited for like the others.
+        self._close_active_runtimes()
+        with self._active_lock:
+            threads = list(self._active_threads.values())
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
+
+    def _close_active_runtimes(self) -> None:
+        with self._active_lock:
+            runtimes = list(self._active_runtimes.values())
+        for runtime in runtimes:
+            self._close_runtime(runtime)
 
     def submit(self, **kwargs: Any) -> tuple[dict[str, Any], bool]:
         self.start()
@@ -519,6 +529,15 @@ class AssistantJobRunner:
             terminal = self.store.finish_success(job_id, response, interaction_id)
             if terminal and terminal["status"] == "completed":
                 self.metrics.increment("assistant_jobs_completed")
+                # A partial extraction is a completed job; what failed in it is counted here.
+                for step in result.get("agentTrace") or []:
+                    if isinstance(step, dict) and step.get("step") == "extraction_failures":
+                        for failure in step.get("failures") or []:
+                            self.metrics.increment(
+                                "assistant_extraction_parts_failed",
+                                error=str(failure.get("error")),
+                                reason=str(failure.get("reason")),
+                            )
                 self.metrics.observe("assistant_job_duration_seconds", time.monotonic() - started)
                 self.structured_logger.event(
                     "info",
