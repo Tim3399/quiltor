@@ -406,6 +406,9 @@ zwei Prozessen aber nicht überall geschützt.
   Server-KI **aller** Konten an, und Abbrechen gibt sie nicht frei. Ein laufender Auftrag der KI
   im Browser sperrt nur sein Konto, höchstens gut zwei Stunden lang. Die Meldung, der andere
   Auftrag ende nach einigen Minuten von selbst, stimmt in diesem Fall nicht.
+- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update), hat nie
+  einen alleinigen Prozess. Ein liegengebliebener Auftrag der Server-KI bleibt dann über jedes
+  Update hinweg liegen. Erst beenden, dann starten.
 - **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
   Aufträge ab.
 - Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,
