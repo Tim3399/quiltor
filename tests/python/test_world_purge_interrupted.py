@@ -369,6 +369,21 @@ class NotFinishedTests(WorldCase):
         self.assertTrue(listed[world_id].get("purgeStarted"))
         self.assertTrue(listed[other].get("purgeStarted"))
 
+    def test_a_mark_that_is_no_mark_counts_for_nothing_and_breaks_nothing(self) -> None:
+        for garbage in ("not json", "[1, 2]", "null", "7", '"text"', "{}", '{"id": 5}'):
+            with self.subTest(garbage=garbage):
+                world_id = self.trashed_world()
+                with contextlib.closing(sqlite3.connect(self.database(world_id))) as connection:
+                    connection.execute(
+                        "INSERT OR REPLACE INTO meta(key,value) VALUES('purge_started',?)",
+                        (garbage,),
+                    )
+                    connection.commit()
+                listed = [w for w in self.trash() if w["id"] == world_id]
+                self.assertNotIn("purgeStarted", listed[0])
+                self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+                self.assertEqual(self.left(world_id), [])
+
     def test_a_preview_is_removed_as_before_and_never_marked(self) -> None:
         world = world_catalog.create_world(
             "Atlas", "", owner_sub=self.owner, paths=self.paths, preview=True
