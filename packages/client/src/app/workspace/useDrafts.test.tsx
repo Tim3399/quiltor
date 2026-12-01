@@ -76,7 +76,10 @@ function use(over: Partial<Parameters<typeof useDrafts>[0]> = {}) {
   const hook = renderHook((current: typeof props) => useDrafts(current), { initialProps: props });
   const keep = (value: unknown, cause: Parameters<typeof unsaved>[1] = failed()) =>
     unsaved(value, cause);
-  function unsaved(value: unknown, cause: ReturnType<typeof failed> | typeof LEAVING) {
+  function unsaved(
+    value: unknown,
+    cause: ReturnType<typeof failed> | typeof LEAVING | { kind: "pending" },
+  ) {
     act(() => hook.result.current.options.manuscript.onUnsaved(value, cause));
   }
   return { ...hook, props, held, keep, versions, drafts: () => hook.result.current };
@@ -198,6 +201,60 @@ describe("the version a draft was written on", () => {
     revision = 5;
     keep(text("neu"), LEAVING);
     expect(own(drafts().page)?.baseRevision).toBe(4);
+  });
+
+  it.each([
+    ["failed", async (lose: () => void) => lose(), failed()],
+    ["is still out", async () => undefined, LEAVING],
+  ])(
+    "goes with the mark of that very save, though the line changed while it %s (F-427-7)",
+    async (_how, end, cause) => {
+      const { keep, drafts, held } = use();
+      let lose: () => void = () => undefined;
+      const save = drafts().send("manuscript", () => {
+        mark = MARK;
+        return new Promise<never>((_resolve, reject) => {
+          lose = () => reject(lost());
+        });
+      });
+      // A takeover is answered meanwhile: its line is the page's now, and the family is held.
+      revision = 5;
+      mark = { writer: "takeover", seq: 1 };
+      held.current = true;
+      await end(lose);
+      if (cause !== LEAVING) await save.catch(() => undefined);
+      keep(text("neu"), cause);
+      expect(own(drafts().page)).toMatchObject({ baseRevision: 4, saves: [MARK] });
+    },
+  );
+
+  it("names no mark of a takeover where the page itself had sent none", async () => {
+    const { keep, drafts } = use();
+    const save = drafts().send("manuscript", () => Promise.reject(lost()));
+    revision = 5;
+    mark = { writer: "takeover", seq: 1 };
+    await save.catch(() => undefined);
+    keep(text("neu"));
+    expect(own(drafts().page)?.baseRevision).toBe(4);
+    expect(own(drafts().page)).not.toHaveProperty("saves");
+  });
+
+  it("is that of the moment the value was reported, not of the later one it is written at", async () => {
+    vi.useFakeTimers();
+    limitTo(10);
+    const { keep, drafts } = use();
+    keep(text("eins"));
+    mark = MARK;
+    keep(text("zwei"), { kind: "pending" });
+    vi.mocked(localStorage.setItem).mockRestore();
+    revision = 9;
+    mark = { writer: "writer-9", seq: 9 };
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(own(drafts().page)).toMatchObject({
+      value: text("zwei"),
+      baseRevision: 4,
+      saves: [MARK],
+    });
   });
 
   it("is today's when the page goes after an earlier save has long been confirmed", async () => {
@@ -602,6 +659,42 @@ describe("room made elsewhere", () => {
 });
 
 describe("the lock that says that this page is open", () => {
+  it("is asked for before the draft lies there (F-427-9)", () => {
+    const order: string[] = [];
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: () => {
+          order.push("lock");
+          return Promise.resolve();
+        },
+        query: () => Promise.resolve({ held: [] }),
+      },
+    });
+    const { keep } = use();
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      order.push("draft");
+      setItem(key, value);
+    });
+    keep(text("neu"));
+    expect(order.slice(0, 2)).toEqual(["lock", "draft"]);
+  });
+
+  it("is let go of with the page", () => {
+    const request = vi.fn((_name: string, run: () => Promise<void>) => run());
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request, query: () => Promise.resolve({ held: [] }) },
+    });
+    const { keep, unmount } = use();
+    keep(text("neu"));
+    const released = vi.fn();
+    void (request.mock.results[0].value as Promise<void>).then(released);
+    unmount();
+    return waitFor(() => expect(released).toHaveBeenCalled());
+  });
+
   it("is held only while the page has work put down (bfcache, T-430)", () => {
     const request = vi.fn((_name: string, run: () => Promise<void>) => run());
     Object.defineProperty(navigator, "locks", {

@@ -342,6 +342,81 @@ test("Typed while a takeover is out, whichever way: compared, neither text is lo
   await expect(compared).toContainText("Eins entwurf");
 });
 
+/** A page with an undo step behind it, offered a closed tab's draft of the version it stands on. */
+async function offeredOnOwnVersion(page: Page) {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " A");
+  await expect(notice(page)).toContainText(KEPT);
+  // A closed tab's draft, written on the version this page is just about to save.
+  await page.evaluate(() => {
+    const own = Object.keys(localStorage).find((key) => key.startsWith("quiltor.draft.v2:local:"));
+    if (!own) throw new Error("no draft to copy");
+    const draft = JSON.parse(localStorage.getItem(own) ?? "{}");
+    draft.value.chapters[0].body = "Eins entwurf";
+    draft.baseRevision = 2;
+    delete draft.saves;
+    localStorage.setItem(own.replace(/[^:]+$/, "zu"), JSON.stringify(draft));
+  });
+  await page.unroute("**/api/manuscript?*");
+  await retryButton(page).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins A");
+  await expect(offer(page)).toBeVisible();
+
+  return world;
+}
+
+test("Own save out while a takeover is answered, then lost: compared after the reload (F-427-7)", async ({
+  page,
+}) => {
+  const world = await offeredOnOwnVersion(page);
+  const puts: string[] = [];
+  let answerTakeover: () => void = () => undefined;
+  const takeoverAnswered = new Promise<void>((resolve) => {
+    answerTakeover = resolve;
+  });
+  let loseOwn: () => void = () => undefined;
+  const ownLost = new Promise<void>((resolve) => {
+    loseOwn = resolve;
+  });
+  await page.route("**/api/manuscript?*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    const body = JSON.parse(request.postData() ?? "{}").payload.chapters[0].body as string;
+    puts.push(`${request.headers()["if-match"]} ${body}`);
+    if (puts.length > 1) {
+      await ownLost;
+      return route.abort("connectionreset");
+    }
+    const response = await route.fetch();
+    await takeoverAnswered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
+  // Past the dialog, as the assistant might change the page.
+  await editor(page).evaluate((element) => (element as HTMLElement).focus());
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" neu");
+  await expect.poll(() => puts).toEqual(['"2" Eins entwurf', '"2" Eins A neu']);
+  answerTakeover();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  loseOwn();
+  await expect.poll(() => drafts(page)).toEqual(["Eins A neu"]);
+
+  await page.unroute("**/api/manuscript?*");
+  await page.reload();
+  await expect(offer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins entwurf");
+  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
+  await expect(compared).toContainText("Eins entwurf");
+  await expect(compared).toContainText("Eins A neu");
+  expect(await drafts(page)).toEqual(["Eins A neu"]);
+});
+
 test("Storage full: says so, makes room in the list, keeps the draft then", async ({ page }) => {
   await openEditor(page);
   await page.evaluate(() => {

@@ -131,8 +131,13 @@ export function createDocumentTransport<TModel extends object>(
       standOn(revision, newLine());
     return line;
   };
-  // The last saveExpected() that was not answered. Sent again word for word it is the same
-  // request, and goes on under the same writer.
+  // The saveExpected() that is out. The very same request is not sent a second time meanwhile:
+  // two saves of one writer are never out at once.
+  let out:
+    | { body: string; selection: HttpWorldSelection; answer: ReturnType<typeof put> }
+    | undefined;
+  // The last one whose answer was lost. Sent again word for word it is the same request, and
+  // goes on under the same writer.
   let unanswered: { body: string; on: Line; selection: HttpWorldSelection } | undefined;
 
   const put = async (
@@ -235,19 +240,24 @@ export function createDocumentTransport<TModel extends object>(
     const from = currentLine();
     const selection = currentWorldSelection(state);
     const body = JSON.stringify(encode(data, expectedRevision));
+    if (out?.body === body && isCurrentWorldSelection(state, out.selection)) return out.answer;
     const repeated =
       unanswered?.body === body && isCurrentWorldSelection(state, unanswered.selection);
     const on = repeated && unanswered ? unanswered.on : newLine();
-    unanswered = { body, on, selection };
+    const answer = put(body, expectedRevision, on, continues, onSent);
+    out = { body, selection, answer };
     try {
-      const result = await put(body, expectedRevision, on, continues, onSent);
+      const result = await answer;
       if (unanswered?.on === on) unanswered = undefined;
       // What was saved is the version the author goes on with, unless another came meanwhile.
       if (from === line && isCurrentWorldSelection(state, selection)) standOn(result.revision, on);
       return result;
     } catch (reason) {
-      if (isConflict(reason) && unanswered?.on === on) unanswered = undefined;
+      if (!isConflict(reason)) unanswered = { body, on, selection };
+      else if (unanswered?.on === on) unanswered = undefined;
       throw reason;
+    } finally {
+      if (out?.answer === answer) out = undefined;
     }
   };
 

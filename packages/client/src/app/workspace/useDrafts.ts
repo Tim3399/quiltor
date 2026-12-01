@@ -45,12 +45,27 @@ export interface ServerVersions {
   set(family: DocumentFamily, value: unknown): void;
 }
 
+/**
+ * What a text goes on from: the version below it, and the last save it contains. Both are taken
+ * at one moment and stay together -- a mark of another line of work, or of a later moment, would
+ * make the server store the text over one it does not contain (F-427-7).
+ */
+interface Ground {
+  baseRevision: number | undefined;
+  mark: SaveMark | undefined;
+}
+
 interface SentSave {
-  /** What the PUT expected when it left; undefined for a decision about a conflict. */
-  base: number | undefined;
+  /** Of the text that was sent; undefined for a decision about a conflict. */
+  ground: Ground | undefined;
   decision: boolean;
   underway: boolean;
 }
+
+/** A ground, and whether the save that did not get through was the author's decision. */
+type Origin = Ground & { decision: boolean };
+
+const LEAVING: UnsavedCause = { kind: "leaving" };
 
 interface Gateway {
   revision(): number | undefined;
@@ -65,6 +80,14 @@ function gateway(family: DocumentFamily): Gateway {
       ? application.storyWorld
       : application.storyboards;
 }
+
+/** Where the text on the page stands right now. */
+function groundOf(family: DocumentFamily): Ground {
+  const of = gateway(family);
+  return { baseRevision: of.revision(), mark: of.saveMark() };
+}
+
+const UNKNOWN: Ground = { baseRevision: undefined, mark: undefined };
 
 const sameText = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -109,7 +132,22 @@ export function useDrafts({
   // Only while this page has unsaved work put down: a held lock keeps a page out of the
   // back/forward cache in Firefox, and an example preview would be discarded on leaving (T-430).
   const holding = Object.values(states).some((state) => state !== undefined);
-  useEffect(() => (holding ? holdPage(page) : undefined), [holding, page]);
+  const holdRef = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    if (holding) {
+      holdRef.current ??= holdPage(page);
+      return;
+    }
+    holdRef.current?.();
+    holdRef.current = undefined;
+  }, [holding, page]);
+  useEffect(
+    () => () => {
+      holdRef.current?.();
+      holdRef.current = undefined;
+    },
+    [],
+  );
   const [decisions, setDecisions] = useState(0);
   const [postponed, setPostponed] = useState<readonly string[]>([]);
   // The session was ended and the page left; the author stayed. Nothing is sent any more, and
@@ -120,7 +158,7 @@ export function useDrafts({
     Partial<
       Record<
         DocumentFamily,
-        { at: number; slow: boolean; timer?: number; waiting?: { value: unknown } }
+        { at: number; slow: boolean; timer?: number; waiting?: { value: unknown; from: Origin } }
       >
     >
   >({});
@@ -137,49 +175,40 @@ export function useDrafts({
     setStates((current) => (current[family] === state ? current : { ...current, [family]: state }));
   }, []);
 
-  /** The version the value was edited on and the saves it contains (plan 2.6a). */
-  const origin = useCallback(
-    (
-      family: DocumentFamily,
-      cause: UnsavedCause,
-    ): { baseRevision: number | undefined; saves?: SaveMark[]; decision: boolean } => {
-      const last = sent.current[family];
-      const put = last && (cause.kind === "failed" || last.underway) ? last : undefined;
-      if (put?.decision) return { baseRevision: undefined, decision: true };
-      if (!put && liveRef.current.isHeld(family))
-        return { baseRevision: undefined, decision: false };
-      const mark = gateway(family).saveMark();
-      return {
-        baseRevision: put ? put.base : gateway(family).revision(),
-        ...(mark ? { saves: withSaveMark(undefined, mark) } : {}),
-        decision: false,
-      };
-    },
-    [],
-  );
+  /** What the value of this very moment goes on from (plan 2.6a). */
+  const origin = useCallback((family: DocumentFamily, cause: UnsavedCause): Origin => {
+    const last = sent.current[family];
+    const put = last && (cause.kind === "failed" || last.underway) ? last : undefined;
+    if (put) return { ...(put.ground ?? UNKNOWN), decision: put.decision };
+    if (liveRef.current.isHeld(family)) return { ...UNKNOWN, decision: false };
+    return { ...groundOf(family), decision: false };
+  }, []);
 
-  /** Keeps the value now. */
+  /** Keeps the value now, with what it goes on from since it was reported. */
   const keepNow = useCallback(
-    (family: DocumentFamily, value: unknown, cause: UnsavedCause): boolean => {
+    (family: DocumentFamily, value: unknown, from: Origin): boolean => {
       const slot = slotOf(family);
       if (!slot) {
         setState(family, "not-kept");
         return false;
       }
-      const { decision, ...from } = origin(family, cause);
+      const { baseRevision, mark, decision } = from;
       // The offered draft, or this page's own, holds this very text with the version it was
       // really written on. Only where it still lies there: another tab may have removed it.
       if ((decision || liveRef.current.isHeld(family)) && alreadyHeld(slot, value)) {
         setState(family, "kept");
         return true;
       }
+      // Asked for before the draft lies there for another page to find (F-427-9).
+      holdRef.current ??= holdPage(page);
       const started = Date.now();
       let characters = 0;
       const kept = keepPageDraft(
         slot,
         {
           value,
-          ...from,
+          baseRevision,
+          ...(mark ? { saves: withSaveMark(undefined, mark) } : {}),
           worldTitle: liveRef.current.worldTitle,
           ...(liveRef.current.appVersion ? { appVersion: liveRef.current.appVersion } : {}),
         },
@@ -211,7 +240,7 @@ export function useDrafts({
         );
       }
     },
-    [continued, isAlive, origin, serverVersion, setState, slotOf],
+    [continued, isAlive, page, serverVersion, setState, slotOf],
   );
 
   /** Keeps the value, or the newest one a little later where that costs too much time. */
@@ -221,19 +250,19 @@ export function useDrafts({
       const paced = pace.current[family];
       const wait = paced?.slow ? paced.at + SLOW_EVERY_MS - Date.now() : 0;
       if (cause.kind === "leaving" || wait <= 0) {
-        keepNow(family, value, cause);
+        keepNow(family, value, origin(family, cause));
         return;
       }
       if (!paced) return;
       const { worldId } = liveRef.current;
-      paced.waiting = { value };
+      paced.waiting = { value, from: origin(family, cause) };
       paced.timer ??= window.setTimeout(() => {
         paced.timer = undefined;
         if (paced.waiting && pace.current[family] === paced && liveRef.current.worldId === worldId)
-          keepNow(family, paced.waiting.value, { kind: "pending" });
+          keepNow(family, paced.waiting.value, paced.waiting.from);
       }, wait);
     },
-    [keepNow],
+    [keepNow, origin],
   );
 
   const forgetContinued = useCallback(
@@ -295,13 +324,12 @@ export function useDrafts({
   /** Sends a save, remembering what it expected: a newer version may load before it fails. */
   const send = useCallback(
     <R>(family: DocumentFamily, run: () => Promise<R>, decision = false): Promise<R> => {
-      const put: SentSave = {
-        base: decision ? undefined : gateway(family).revision(),
-        decision,
-        underway: true,
-      };
+      const put: SentSave = { ground: undefined, decision, underway: true };
       sent.current[family] = put;
-      return run().finally(() => {
+      const answer = run();
+      // Sent by now and not answered yet: the mark is this save's, the revision what it expects.
+      if (!decision) put.ground = groundOf(family);
+      return answer.finally(() => {
         put.underway = false;
       });
     },
@@ -426,7 +454,7 @@ export function useDrafts({
       const keys: string[] = [];
       for (const [family, value] of values) {
         const slot = slotOf(family);
-        if (!slot || !keepNow(family, value, { kind: "leaving" })) return null;
+        if (!slot || !keepNow(family, value, origin(family, LEAVING))) return null;
         // Where it was no longer written, another draft holds this text; that one stays.
         const holding = listDrafts(slot.holder).filter(
           (found) =>
@@ -441,7 +469,7 @@ export function useDrafts({
       }
       return keys;
     },
-    [continued, keepNow, slotOf],
+    [continued, keepNow, origin, slotOf],
   );
 
   const forgetWorld = useCallback((id: string) => {
@@ -451,11 +479,11 @@ export function useDrafts({
   /** Tries again at once, after the author or another tab has made room. True if all is kept. */
   const retry = useCallback(
     (values: readonly (readonly [DocumentFamily, unknown])[]): boolean => {
-      const kept = values.map(([family, value]) => keepNow(family, value, { kind: "leaving" }));
+      const kept = values.map(([family, value]) => keepNow(family, value, origin(family, LEAVING)));
       setDecisions((count) => count + 1);
       return kept.every(Boolean);
     },
-    [keepNow],
+    [keepNow, origin],
   );
   // Only while it matters: there is no room, and older drafts may be what takes it up.
   const full = Object.values(states).includes("no-space");

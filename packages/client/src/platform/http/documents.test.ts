@@ -982,6 +982,39 @@ describe("document HTTP v1 boundary", () => {
       expect(puts.map(({ base }) => base)).toEqual(['"1"', '"1"']);
     });
 
+    it("sends the very same request once while it is out, and again after its answer was lost", async () => {
+      let lose: (reason: unknown) => void = () => undefined;
+      answers = [
+        () => at(7),
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            lose = reject;
+          }),
+        () => ok(8),
+      ];
+      await gateway().load();
+      const onSent = vi.fn();
+      const both = [
+        gateway().saveExpected(body("Entwurf"), 6, [], onSent),
+        gateway().saveExpected(body("Entwurf"), 6, [], onSent),
+      ];
+      expect(writers()).toEqual(["A1"]);
+      expect(onSent).toHaveBeenCalledOnce();
+      lose(new TypeError("Failed to fetch"));
+      for (const one of both) await expect(one).rejects.toThrow();
+      await gateway().saveExpected(body("Entwurf"), 6, [], onSent);
+      expect(writers()).toEqual(["A1", "A2"]);
+      expect(onSent).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps another request apart while one is out", async () => {
+      answers = [() => at(7), () => new Promise<Response>(() => undefined), () => ok(8)];
+      await gateway().load();
+      void gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("anderer"), 6);
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
     it("is the same one when the same request is sent again, as it must be (T-428)", async () => {
       answers = [() => at(7), lost, () => ok(8)];
       await gateway().load();
