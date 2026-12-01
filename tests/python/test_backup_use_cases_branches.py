@@ -80,7 +80,14 @@ class RemoteRestoreTests(unittest.TestCase):
         result = ports.restore("")
         self.assertEqual(ports.history.restore.call_args.args[1]["id"], "aaa333")
         self.assertEqual(
-            result, {"ok": True, "restored": 2, "title": "", "created": "2026-01-03T00:00:00Z"}
+            result,
+            {
+                "ok": True,
+                "restored": "aaa333",
+                "files": 0,
+                "title": "",
+                "created": "2026-01-03T00:00:00Z",
+            },
         )
 
     def test_a_prefix_restores_the_newest_match(self) -> None:
@@ -98,12 +105,15 @@ class RemoteRestoreTests(unittest.TestCase):
         # Owner and revisions are stamped into the staged database, in the same step (T-436).
         options = ports.history.restore.call_args.kwargs
         options["prepare"](Path("staged"))
-        staged, owner, previous, restore_id = ports.worlds.prepare_restore.call_args.args
+        staged, owner, previous, restore_id, target, request = (
+            ports.worlds.prepare_restore.call_args.args
+        )
         self.assertEqual((staged, owner, previous), (Path("staged"), "owner", {"manuscript": 3}))
         self.assertTrue(restore_id)
+        self.assertEqual((target, request), (LOCATION.database, None))
         options["guard"](Path("world"))
         ports.worlds.check_restore_target.assert_called_once_with(
-            Path("world"), "owner", {"manuscript": 3}
+            Path("world"), "owner", {"manuscript": 3}, None
         )
         ports.worlds.refresh_mirrors.assert_called_once_with("w")
         ports.worlds.finalize_restore.assert_not_called()
@@ -117,7 +127,7 @@ class RemoteRestoreTests(unittest.TestCase):
         ports = Ports(exists=False, opened=False)
         ports.restore("")
         ports.history.commit.assert_not_called()
-        ports.worlds.paths_for.assert_called_once_with("w")
+        ports.worlds.paths_for.assert_called_with("w")
         self.assertEqual(ports.history.context.call_args.kwargs, {"title": ""})
 
     def test_the_fetch_goes_to_the_remote_with_the_same_authorization(self) -> None:

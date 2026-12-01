@@ -12,10 +12,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.backups.types import RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
-from quiltor.infrastructure.persistence.sqlite import config, revisions
-from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
+from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
 
@@ -118,11 +120,31 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
         yield StagedBackup(staged, validate_backup_documents(staged))
 
 
+def _refuse_changed_target(
+    target: Path, expected: dict[str, int], request: RestoreRequest | None
+) -> None:
+    """Refuse to write over what another process saved, or restored, meanwhile (T-446)."""
+
+    if not target.is_file():
+        return
+    with connection(target, must_exist=True) as opened:
+        restore_receipts.refuse_if_done(opened, request)
+        try:
+            current = {kind: revisions.revision(kind, opened) for kind in expected}
+        except sqlite3.OperationalError as error:
+            if "no such table" not in str(error):
+                raise
+            return  # no world here yet
+    if current != expected:
+        raise RestoreTargetChanged()
+
+
 def restore_backup(
     name: str,
     db_path: Path | None = None,
     backups_dir: Path | None = None,
     previous_revisions: dict[str, int] | None = None,
+    request: RestoreRequest | None = None,
 ) -> None:
     source_dir = backups_dir or config.BACKUPS
     with staged_backup(name, source_dir) as staged:
@@ -132,10 +154,19 @@ def restore_backup(
                 kind: revisions.revision(kind, db_path=db_path)
                 for kind in ("manuscript", "figures", "storyboards")
             }
+        target = db_path or config.DB
+        expected = previous_revisions
+
+        def confirm() -> None:
+            _refuse_changed_target(target, expected, request)
+
+        # First without the lock, so that a refusal costs no safety backup.
+        confirm()
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
+        restore_receipts.carry_receipts(staged.path, target, request)
         backup_if_due(force=True, db_path=db_path, backups_dir=source_dir)
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
-            copy_database(source, destination)
+            copy_database(source, destination, confirm=confirm)
 
 
 __all__ = ["StagedBackup", "backup_if_due", "list_backups", "restore_backup", "staged_backup"]

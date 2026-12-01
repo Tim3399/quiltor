@@ -173,6 +173,7 @@ class HistoryRouteServices:
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
+    version_restored: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -559,6 +560,7 @@ class WebApplication:
                 self.lock,
                 self.application.backups.restore_version,
                 self.application.worlds.finish_promotion,
+                self.application.backups.version_restored,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(

@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Protocol
 
+from quiltor.application.backups.types import RestoreRequest
 from quiltor.application.worlds.types import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 
 
@@ -43,9 +44,15 @@ class WorldRepository(Protocol):
         owner_sub: str,
         previous_revisions: dict[str, int],
         restore_id: str,
+        target: Path,
+        request: RestoreRequest | None = None,
     ) -> None: ...
     def check_restore_target(
-        self, database: Path, owner_sub: str, previous_revisions: dict[str, int] | None
+        self,
+        database: Path,
+        owner_sub: str,
+        previous_revisions: dict[str, int] | None,
+        request: RestoreRequest | None = None,
     ) -> None: ...
     def is_restored(self, world_id: str, restore_id: str) -> bool: ...
     def refresh_mirrors(self, world_id: str) -> bool: ...

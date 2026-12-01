@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.types import RestoreLookup, RestoreRequest
 from quiltor.infrastructure.persistence import mirror
-from quiltor.infrastructure.persistence.sqlite import restore
+from quiltor.infrastructure.persistence.sqlite import restore, restore_receipts
 
 
 class SQLiteBackupRepository:
@@ -34,13 +35,18 @@ class SQLiteBackupRepository:
         database: Path,
         backups: Path,
         previous_revisions: dict[str, int],
+        request: RestoreRequest | None = None,
     ) -> None:
         restore.restore_backup(
             name,
             db_path=database,
             backups_dir=backups,
             previous_revisions=previous_revisions,
+            request=request,
         )
+
+    def find_restore(self, database: Path, key: str, owner_sub: str | None = None) -> RestoreLookup:
+        return restore_receipts.find_restore(database, key, owner_sub)
 
     def mirror_manuscript(self, chapters: list[dict[str, Any]], destination: Path) -> None:
         mirror.mirror_text(chapters, manuscript_dir=destination)
