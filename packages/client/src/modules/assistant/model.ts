@@ -154,6 +154,8 @@ export interface AssistantJobState {
   failureCode?: ApplicationErrorCategory;
   interactionId?: string | null;
   cancelRequested: boolean;
+  /** The kind of engine the job runs on; an older server does not say. */
+  engine?: string;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

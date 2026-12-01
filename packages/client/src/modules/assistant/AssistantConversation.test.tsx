@@ -1,6 +1,8 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
 import { NetworkFailure } from "../../platform";
+import { AssistantConversation } from "./AssistantConversation";
 import {
   api,
   askQuestion,
@@ -9,8 +11,76 @@ import {
   reply,
   setup,
 } from "./AssistantDrawer.testSupport";
+import type { AssistantEntry } from "./conversationTypes";
 
 describe("assistant conversation content", () => {
+  it("shows why a running job cannot go on here and keeps it cancellable (T-421)", async () => {
+    const entry = {
+      id: "entry",
+      question: "Wer ist Ada?",
+      applied: [],
+      jobId: "job-other-session",
+      jobNotice: "assistantJobOtherSession",
+    };
+    const text =
+      "Dieser Auftrag wurde in einer anderen Sitzung gestartet und kann hier nicht weiterlaufen. Brich ihn ab und starte ihn neu.";
+    preferences.set("quiltor-assistant:world-1", JSON.stringify([entry]));
+    vi.mocked(api.wait).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(api.cancelJob).mockResolvedValue({ id: entry.jobId } as never);
+    setup();
+    expect(await screen.findByText(text)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Anfrage abbrechen" }));
+    expect(api.cancelJob).toHaveBeenCalledWith(entry.jobId);
+    cleanup();
+
+    // A job that is over says how it ended, not why it could not go on.
+    preferences.set(
+      "quiltor-assistant:world-1",
+      JSON.stringify([{ ...entry, error: "Abgebrochen." }]),
+    );
+    setup();
+    expect(await screen.findByText("Abgebrochen.")).toBeVisible();
+    expect(screen.queryByText(text)).toBeNull();
+  });
+  it.each([true, false])(
+    "shows a job's notice only beside its cancel button (sending: %s)",
+    (sending) => {
+      const entry: AssistantEntry = {
+        id: "entry",
+        question: "Wer ist Ada?",
+        applied: [],
+        jobId: "job",
+        jobNotice: "assistantJobRestartedTooOften",
+      };
+      const none = () => {};
+      render(
+        <I18nProvider>
+          <AssistantConversation
+            entries={[entry]}
+            sending={sending}
+            batchProgress={null}
+            batchProgressId="progress"
+            figures={{ nodes: [], edges: [] }}
+            endRef={{ current: null }}
+            onDraftChange={none}
+            onRetry={none}
+            onSendExplicit={none}
+            onRunBatch={none}
+            onOpenChapterPicker={none}
+            onNavigate={none}
+            onApply={none}
+            onDismiss={none}
+            onStartEdit={none}
+            onClassifyClaim={none}
+          />
+        </I18nProvider>,
+      );
+      const notice = screen.queryByText(
+        "Diese Anfrage wurde zu oft neu gestartet. Quiltor rechnet hier nicht weiter. Brich sie ab und stelle sie neu.",
+      );
+      expect(notice !== null).toBe(sending);
+    },
+  );
   it("does not start an assistant job after a failed flush and permits retry", async () => {
     const flush = vi
       .fn()

@@ -11,7 +11,11 @@ export const assistantClientAi = {
     "The AI in the browser needs WebGPU, which this browser does not offer. A current browser with WebGPU on a device with a graphics chip can run it.",
   assistantEngineOwnKey: "Own key",
   errorAssistantClientJobRunning:
-    "A job on your own engine is already running in another tab. Wait until it has finished.",
+    "A job on your own AI is already running, perhaps in another tab or browser. If that is closed, the job ends by itself after a few minutes.",
+  assistantJobOtherSession:
+    "This job was started in another session and cannot go on here. Cancel it and start it again.",
+  assistantJobRestartedTooOften:
+    "This request was restarted too often. Quiltor no longer works on it here. Cancel it and ask again.",
   errorAssistantClientAiDisabled: "On this server the assistant can only use the server AI.",
   assistantEngineErrorModelNotLoaded:
     "The model for the AI in the browser is not on this device yet. Download it first under “AI in the browser” above.",

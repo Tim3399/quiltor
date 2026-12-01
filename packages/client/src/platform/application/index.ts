@@ -44,6 +44,7 @@ export type {
   ProviderProfileId,
   RelayAnswered,
   RelayNext,
+  RelayResumed,
 } from "./assistant";
 export type { BackupGateway, BackupLoginStart, BackupLoginStatus } from "./backup";
 export type { CapabilitiesGateway } from "./capabilities";
