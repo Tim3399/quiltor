@@ -263,13 +263,19 @@ def _install_world(
     _assert_safe_tree(ctx.manuscripts)
     _assert_safe_tree(ctx.profiles)
 
+    for destination in destinations:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        _assert_no_link_or_reparse(destination.parent)
+
     with tempfile.TemporaryDirectory(prefix="quiltor-restore-") as directory:
         staged = Path(directory) / DATABASE_NAME
         staged.write_bytes(database)
         _validate_sqlite_database(staged)
         if prepare is not None:
             prepare(staged)
-        _assert_no_link_or_reparse(ctx.database)
+        # Opening the world replays its WAL, so the files beside it are checked as well.
+        for suffix in ("", "-wal", "-shm"):
+            _assert_no_link_or_reparse(Path(f"{ctx.database}{suffix}"))
         install_world(staged, ctx.database, guard=guard)
 
 

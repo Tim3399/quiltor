@@ -188,6 +188,35 @@ class BackupManifestSecurityTests(unittest.TestCase):
         )
         self.assertEqual(list(self.context.profiles.iterdir()), [])
 
+    def _restore_is_refused_as_unsafe(self, is_link) -> None:
+        entry = self._manifest()
+        by_digest = {
+            record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
+        }
+        before = self.context.database.read_bytes()
+        with (
+            patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
+            self.assertRaises(BackupContractError) as refused,
+        ):
+            self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
+        self.assertEqual(refused.exception.code, "unsafe_backup_destination")
+        self.assertEqual(self.context.database.read_bytes(), before)
+        self.assertEqual(self.store.entries(self.context), [])
+
+    def test_a_link_beside_the_database_refuses_the_write(self) -> None:
+        for suffix in ("-wal", "-shm"):
+            with self.subTest(suffix):
+                beside = Path(f"{self.context.database}{suffix}")
+                self._restore_is_refused_as_unsafe(lambda path, link=beside: path == link)
+
+    def test_a_parent_that_becomes_a_link_while_it_is_made_refuses_the_write(self) -> None:
+        # The database lies elsewhere, so only the check after mkdir can see this parent.
+        parent = self.root / "mirrors"
+        self.context = self.store.context(
+            "world-a", "", self.context.database, parent / "manuscripts", parent / "profiles"
+        )
+        self._restore_is_refused_as_unsafe(lambda path: path == parent and path.exists())
+
     def test_valid_v1_is_explicitly_supported(self) -> None:
         entry = self._manifest(version=1)
         validated = validate_manifest(entry, expected_world="world-a")
