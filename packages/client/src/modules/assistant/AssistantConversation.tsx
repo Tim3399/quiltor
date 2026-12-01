@@ -15,6 +15,7 @@ import { type MessageKey, useI18n } from "../../i18n";
 import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
+import { useEngineWaiting } from "./engines/useEngineWaiting";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -75,6 +76,7 @@ export function AssistantConversation({
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
+  const waiting = useEngineWaiting();
   return (
     <div className="assistant-messages">
       {!entries.length && (
@@ -132,12 +134,13 @@ export function AssistantConversation({
           showValue
         />
       )}
-      {sending && !batchProgress && (
+      {/* No live region here: the engine's panel announces the wait and says more about it. */}
+      {sending && (waiting || !batchProgress) && (
         <div className="assistant-thinking">
           <span />
           <span />
           <span />
-          {t("assistantSearchingWorld")}
+          {t(waiting ? "webllmWaitingShort" : "assistantSearchingWorld")}
         </div>
       )}
       <div ref={endRef} />
