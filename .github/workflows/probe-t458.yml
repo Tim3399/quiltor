@@ -1,0 +1,79 @@
+name: "NEVER MERGE: T-458 webview storage probe"
+
+permissions:
+  contents: read
+
+# NEVER MERGE. Evidence for T-458 on a throwaway branch (probe/T-458), started by hand.
+# Real pywebview windows (6.2.1 from the release lock files, hash-checked) with a tiny static
+# server, no Quiltor: does localStorage survive two starts, does a hidden second window delete
+# the first window's cookie. Every case writes a row to the artifact; the run is red only when
+# something could not be measured (a window that never loaded). An unexpected result is a
+# successful measurement.
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    name: Probe on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    # Six cases, two starts each, every start bounded to 75 s by the harness; installing the
+    # lock takes a few minutes. 25 minutes stops a hung runner early.
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            lock: distribution/desktop/windows/direct/requirements.lock
+          - os: macos-15
+            lock: distribution/desktop/macos/direct/requirements.lock
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.12.10"
+
+      # The same two commands the release jobs use, so pywebview and its backend packages are
+      # exactly what ships (pythonnet on Windows, pyobjc on macOS).
+      - name: Install the locked packages
+        shell: bash
+        env:
+          LOCK: ${{ matrix.lock }}
+        run: |
+          python -m pip install --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --require-hashes --no-build-isolation --requirement "$LOCK"
+          python -m pip show pywebview
+
+      - name: Record the web view runtime
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          if (Test-Path $key) { "WebView2 runtime: $((Get-ItemProperty $key).pv)" } else { "WebView2 runtime: key not found" }
+
+      - name: Run the probe
+        shell: bash
+        run: python probe/T-458/webview_storage_probe.py run --out probe-out
+
+      - name: Summarise
+        if: always()
+        shell: bash
+        run: |
+          if [ -f probe-out/results.md ]; then
+            cat probe-out/results.md >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "The probe wrote no results; see the step log." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: probe-t458-${{ matrix.os }}
+          if-no-files-found: warn
+          path: probe-out/
