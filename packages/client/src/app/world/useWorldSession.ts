@@ -144,7 +144,8 @@ export function useWorldSession(
     if (!previewId) return;
     const leave = (event: PageTransitionEvent) => {
       // Kept in the back/forward cache, the page may come back and needs its world. If it
-      // never does, the preview goes when it expires, like after a lost beacon.
+      // never does, the preview goes at the next start or the next time the example world is
+      // opened, once it is older than 24 hours.
       if (event.persisted || hasUnsavedChangesRef.current()) return;
       quiltorClient.application.worlds.discardPreview(previewId);
     };

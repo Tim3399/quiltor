@@ -488,6 +488,25 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
         self.assertTrue(self._world_files(young_preview["id"]))
         self.assertEqual([w["id"] for w in self._list()], [own["id"]])
 
+    def test_a_start_cleans_up_an_old_preview_and_keeps_a_young_and_a_changed_one(self):
+        old, young, changed = (self._open_example() for _ in range(3))
+        long_ago = (datetime.now().astimezone() - timedelta(hours=25)).isoformat()
+        for world in (old, changed):
+            with (
+                closing(sqlite3.connect(self.paths.worlds / f"{world['id']}.sqlite3")) as database,
+                database,
+            ):
+                aged = database.execute(
+                    "UPDATE meta SET value=? WHERE key=?", (long_ago, config.PREVIEW_KEY)
+                )
+                self.assertEqual(aged.rowcount, 1)
+        status, answer, _ = self._change_manuscript(changed["id"])
+        self.assertEqual(status, 200, answer)
+        self.server.application.prepare()  # what a start calls before it serves
+        self.assertEqual(self._world_files(old["id"]), [])
+        self.assertTrue(self._world_files(young["id"]))
+        self.assertEqual([w["id"] for w in self._list()], [changed["id"]])
+
     # ------------------------------------------------------------------ never synced, never backed up
     def test_sync_and_backups_refuse_a_preview(self):
         world = self._open_example()
