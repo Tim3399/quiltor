@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
+from quiltor.application.errors import WorldDamaged
 from quiltor.application.synchronization import (
     SyncConflict,
     SyncGatewayFailure,
@@ -239,6 +240,60 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self.assertGreater(
             self.documents.revision("manuscript", context_b.database), revision_before
         )
+
+    def _state_of(self, device):
+        context, _ = self.devices[device]
+        base = context.database.parent
+        return (
+            {
+                path: path.read_bytes()
+                for path in base.rglob("*")
+                if path.is_file() and not path.name.endswith(("-wal", "-shm"))
+            },
+            dict(self.remote.blobs),
+            json.dumps(self.remote.heads, sort_keys=True),
+            json.dumps(self.remote.snapshots_by_world, sort_keys=True),
+        )
+
+    def test_a_damaged_world_is_neither_pulled_over_nor_uploaded_nor_kept_as_a_conflict(self):
+        """F-439-1: refused in every direction, and nothing changes anywhere."""
+        self.test_initial_push_and_explicit_fresh_device_pull_link_both_devices()
+        context, service = self.devices["b"]
+
+        def attempt(*, remote_edit, local_edit, action):
+            if remote_edit:
+                self._save("a", f"Remote {action}")
+                self._sync("a")
+            if local_edit:
+                self._save("b", f"Local {action}")
+            with connection(context.database) as opened:
+                opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            healthy = service._history
+            service._history = SnapshotStore(
+                context.root.parent, self.remote, copy_health=lambda _path: "damaged"
+            )
+            before = self._state_of("b")
+            with self.assertRaises(WorldDamaged):
+                self._sync("b", action)
+            self.assertEqual(self._state_of("b"), before)
+            service._history = healthy
+
+        attempt(remote_edit=False, local_edit=True, action="sync")  # upload
+        attempt(remote_edit=True, local_edit=True, action="sync")  # conflict
+        self._sync("a")
+        status = service.status(context, "owner", self.authorization)
+        service._history = SnapshotStore(
+            context.root.parent, self.remote, copy_health=lambda _path: "damaged"
+        )
+        before = self._state_of("b")
+        with self.assertRaises(WorldDamaged):  # pull
+            self._sync(
+                "b",
+                "use-remote",
+                expected_generation=status["remote"]["generation"],
+                expected_local_fingerprint=status["localFingerprint"],
+            )
+        self.assertEqual(self._state_of("b"), before)
 
     def test_remote_validation_canonicalizes_its_trusted_temporary_root(self):
         context, service = self.devices["a"]

@@ -44,6 +44,9 @@ def _open_existing(path: Path) -> Iterator[sqlite3.Connection]:
     """A world's database, never made on the way: a missing one, or one that holds no world
     (a file removed or half-removed meanwhile), is FileNotFoundError."""
 
+    # Opening an empty file turns it into an empty database (T-439); it holds no world.
+    if path.exists() and path.stat().st_size == 0:
+        raise FileNotFoundError("This world does not exist.")
     try:
         with connection(path, must_exist=True) as database:
             yield database

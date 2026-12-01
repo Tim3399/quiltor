@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import sqlite3
 from pathlib import Path
 
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.errors import WorldDamaged
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror
@@ -18,6 +20,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 
 _log = logging.getLogger(__name__)
 
@@ -121,6 +124,14 @@ class SQLiteWorldRepository:
         return world_catalog.set_backup_url(world_id, backup_url, paths=self.paths)
 
     def open(self, world_id: str, owner_sub: str | None = None) -> OpenedWorld:
+        try:
+            return self._open(world_id, owner_sub)
+        except sqlite3.Error as error:
+            if is_damage(error):
+                raise WorldDamaged() from error
+            raise
+
+    def _open(self, world_id: str, owner_sub: str | None) -> OpenedWorld:
         if not self.is_valid_id(world_id):
             raise ValueError("Invalid world id.")
         owner = world_catalog.get_world_owner(world_id, paths=self.paths)

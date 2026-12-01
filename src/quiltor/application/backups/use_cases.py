@@ -15,6 +15,7 @@ from quiltor.application.backups.ports import (
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
+from quiltor.application.errors import WorldDamaged
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds.ports import WorldRepository
 
@@ -146,9 +147,7 @@ class BackupUseCases:
         )
         previous_revisions = self._documents.revision_checkpoint(location.database)
         if self._documents.exists(location.database):
-            self._history.commit(
-                context, "Before restore", push=False, authorization=None, kind="before-restore"
-            )
+            self._keep_before_restore(context, location)
         available = self._remote.snapshots(context, authorization)
         if not available:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
@@ -179,6 +178,16 @@ class BackupUseCases:
             "created": entry.get("created", ""),
         }
 
+    def _keep_before_restore(self, context: WorldBackupContext, location: DocumentLocation) -> None:
+        """Keep the current state. A damaged one is put aside instead of becoming the newest
+        version, and must not keep the author from restoring (T-439)."""
+        try:
+            self._history.commit(
+                context, "Before restore", push=False, authorization=None, kind="before-restore"
+            )
+        except WorldDamaged:
+            self._local.keep_damaged(location.database, location.backups)
+
     def restore_version(
         self,
         context: WorldBackupContext,
@@ -206,9 +215,7 @@ class BackupUseCases:
                 raise BackupSnapshotNotFound(params={"operation": "restore_version"})
             previous_revisions = self._documents.revision_checkpoint(location.database)
             if self._documents.exists(location.database):
-                self._history.commit(
-                    context, "Before restore", push=False, authorization=None, kind="before-restore"
-                )
+                self._keep_before_restore(context, location)
             result = self._history.restore(context, entry, fetch=None)
             self._worlds.finalize_restore(world_id, owner_sub, previous_revisions)
             answer = {

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import tempfile
@@ -16,10 +17,13 @@ from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.persistence.sqlite.health import CopyHealth, copy_health, is_damage
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
 
 MAX_BACKUPS = 40
 BACKUP_INTERVAL = 300
+DAMAGED_DIR = "damaged"
+CHECKED_NAME = "checked"
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,33 +32,85 @@ class StagedBackup:
     documents: dict[str, dict[str, Any]]
 
 
+def _due(files: list[Path], marker: Path) -> bool:
+    newest = [path.stat().st_mtime for path in (*files[-1:], marker) if path.exists()]
+    return not newest or datetime.now().timestamp() - max(newest) >= BACKUP_INTERVAL
+
+
+def keep_damaged(copy: Path, backups_dir: Path) -> None:
+    """Put a damaged copy aside, outside the rotation: the first one found and the latest.
+
+    Never in the way of a save: when it cannot be kept the copy is dropped. The marker is the
+    clock, so that a damaged world is not copied again at every save (F-439-5).
+    """
+
+    folder = backups_dir / DAMAGED_DIR
+    with contextlib.suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / CHECKED_NAME).touch()
+        first = folder / "first.sqlite3"
+        os.replace(copy, folder / "latest.sqlite3" if first.exists() else first)
+    with contextlib.suppress(OSError):
+        copy.unlink(missing_ok=True)
+
+
+def keep_damaged_world(db_path: Path, backups_dir: Path) -> None:
+    """Keep what a damaged world holds before a restore writes over it."""
+
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    temp = backups_dir / f"damaged-{datetime.now():%Y%m%d-%H%M%S-%f}.tmp"
+    try:
+        _copy(db_path, temp)
+    except sqlite3.Error as error:
+        temp.unlink(missing_ok=True)
+        if not is_damage(error):
+            raise
+        return
+    keep_damaged(temp, backups_dir)
+
+
+def _copy(db_path: Path | None, target: Path) -> None:
+    with (
+        closing(connect(db_path)) as source,
+        closing(sqlite3.connect(target)) as destination,
+        source,
+        destination,
+    ):
+        source.backup(destination)
+
+
 def backup_if_due(
     force: bool = False,
     db_path: Path | None = None,
     backups_dir: Path | None = None,
-) -> None:
+) -> CopyHealth | None:
+    """Copy the world when it is time, and say how the copy is; None when nothing was copied.
+
+    Only a healthy copy rotates older ones out.
+    """
     destination_dir = backups_dir or config.BACKUPS
     destination_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(destination_dir.glob("backup-*.sqlite3"))
-    if (
-        not force
-        and files
-        and datetime.now().timestamp() - files[-1].stat().st_mtime < BACKUP_INTERVAL
-    ):
-        return
+    if not force and not _due(files, destination_dir / DAMAGED_DIR / CHECKED_NAME):
+        return None
     target = destination_dir / f"backup-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
     temp = target.with_suffix(".tmp")
-    source = connect(db_path)
-    destination = sqlite3.connect(temp)
     try:
-        with source, destination:
-            source.backup(destination)
-    finally:
-        source.close()
-        destination.close()
+        _copy(db_path, temp)
+        health = copy_health(temp)
+    except sqlite3.Error as error:
+        temp.unlink(missing_ok=True)
+        if not is_damage(error):
+            raise
+        health = "damaged"
+    if health == "damaged":
+        keep_damaged(temp, destination_dir)
+        return health
     os.replace(temp, target)
-    for old in files[: max(0, len(files) - MAX_BACKUPS + 1)]:
-        old.unlink(missing_ok=True)
+    if health == "ok":
+        for old in files[: max(0, len(files) - MAX_BACKUPS + 1)]:
+            old.unlink(missing_ok=True)
+    return health
 
 
 def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -137,4 +193,11 @@ def restore_backup(
             source.backup(destination)
 
 
-__all__ = ["StagedBackup", "backup_if_due", "list_backups", "restore_backup", "staged_backup"]
+__all__ = [
+    "StagedBackup",
+    "backup_if_due",
+    "keep_damaged_world",
+    "list_backups",
+    "restore_backup",
+    "staged_backup",
+]

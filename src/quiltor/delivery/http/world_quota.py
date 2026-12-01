@@ -45,9 +45,11 @@ def _env_int(name: str, default: int) -> int:
     return value if value > 0 else default
 
 
-def _tree_bytes(root: Path) -> int:
+def _tree_bytes(root: Path, leave_out: Path | None = None) -> int:
     total = 0
     for entry in root.rglob("*") if root.is_dir() else ():
+        if leave_out is not None and leave_out in entry.parents:
+            continue
         try:
             if entry.is_file():
                 total += entry.stat().st_size
@@ -65,7 +67,10 @@ def _world_bytes(app, world_id: str) -> int:
             total += sibling.stat().st_size
         except OSError:
             continue
-    for folder in (documents.backups, documents.manuscript_mirrors, documents.story_world_mirrors):
+    # Copies of a damaged world are the server's, at most two per world; counted, they could
+    # refuse the save the author needs most (T-439).
+    total += _tree_bytes(documents.backups, leave_out=documents.backups / "damaged")
+    for folder in (documents.manuscript_mirrors, documents.story_world_mirrors):
         total += _tree_bytes(folder)
     # "Keep version" writes its blobs here, outside the three folders above (F-268-18).
     total += _tree_bytes(app.worlds.data_directory / "history" / world_id)

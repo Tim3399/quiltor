@@ -60,7 +60,7 @@ import webbrowser
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from quiltor.application import ApplicationError, PdfRendererError
+from quiltor.application import ApplicationError, PdfRendererError, WorldDamaged
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
@@ -921,6 +921,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             reason = "not_found"
             self.send_exception(exc)
         else:
+            self._acts_on_world = True
             # Only now is this the world the request acts on; a world the query or the
             # body merely names never reaches the context.
             request = log_schema.current_request.get()
@@ -973,6 +974,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._error_code = None
         self._bytes_out = 0
         self._request_body_read = False
+        self._acts_on_world = False
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
         # whatever the client sent.
@@ -1186,7 +1188,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 slots.release()
         else:
-            registration.handler(self, request, self.application.route_services(path))
+            try:
+                registration.handler(self, request, self.application.route_services(path))
+            except sqlite3.Error as exc:
+                # Only where the route acts on one world: other databases (the lexicon, the
+                # assistant's jobs) can be broken too, and that is not the world's damage.
+                if (
+                    self._acts_on_world
+                    and not path.startswith("/api/assistant")
+                    and self.application.is_world_damage(exc)
+                ):
+                    raise WorldDamaged() from exc
+                raise
         if not self._request_body_read:
             # A route may refuse without reading the body (POST /api/backup/login in
             # multi-user mode answers 409 straight away). The connection closes after

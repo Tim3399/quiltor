@@ -18,8 +18,11 @@ class SQLiteBackupRepository:
     def keep(self) -> int:
         return restore.MAX_BACKUPS
 
-    def backup_if_due(self, database: Path, backups: Path) -> None:
-        restore.backup_if_due(db_path=database, backups_dir=backups)
+    def backup_if_due(self, database: Path, backups: Path) -> str | None:
+        return restore.backup_if_due(db_path=database, backups_dir=backups)
+
+    def keep_damaged(self, database: Path, backups: Path) -> None:
+        restore.keep_damaged_world(database, backups)
 
     def list_local(self, backups: Path) -> list[dict[str, Any]]:
         return restore.list_backups(backups)

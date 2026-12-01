@@ -123,8 +123,11 @@ class DocumentUseCases:
                         "invalid chapter story-time reference",
                         params=params,
                     )
-            if promote:
+            health = (
                 self._local_backups.backup_if_due(location.database, location.backups)
+                if promote
+                else None
+            )
             revision = self._documents.save(
                 kind, state, expected_revision, location.database, promote=promote
             )
@@ -145,8 +148,8 @@ class DocumentUseCases:
             except Exception:  # noqa: BLE001 - committed data must still be acknowledged
                 # The authoritative document and revision have already committed. A failed
                 # derived mirror must not turn that acknowledged write into a stale retry.
-                return DocumentSaveResult(revision, ("backup.mirror_failed",))
-            return DocumentSaveResult(revision)
+                return DocumentSaveResult(revision, ("backup.mirror_failed",), health)
+            return DocumentSaveResult(revision, health=health)
 
 
 __all__ = ["DocumentUseCases", "InvalidChapterStoryTime", "InvalidDocumentState"]

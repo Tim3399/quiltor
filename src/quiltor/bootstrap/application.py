@@ -65,6 +65,7 @@ from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistan
 from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscriptImportRepository
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.sqlite.health import copy_health, is_damage
 from quiltor.infrastructure.platform.feature_availability import (
     DistributionCapabilitySource,
     HostCapabilitySource,
@@ -182,6 +183,8 @@ def build_application_services(
         lambda: worlds.data_directory / "history",
         remote_backups,
         structured_logger=observability.logger,
+        copy_health=copy_health,
+        is_damage=is_damage,
     )
     synchronization = SynchronizationUseCases(
         worlds,

@@ -33,6 +33,7 @@ from quiltor.bootstrap.application import (
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
@@ -412,6 +413,10 @@ class WebApplication:
 
     def prepare(self) -> None:
         self.application.worlds.prepare()
+
+    def is_world_damage(self, error: Exception) -> bool:
+        """Whether an error a route met on its world means the world's file is broken."""
+        return is_damage(error)
 
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
         opened = self.application.worlds.open(world_id, session.sub)
