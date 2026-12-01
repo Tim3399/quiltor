@@ -437,20 +437,28 @@ def _mark_purge_started(world_id: str, path: Path, wait: float) -> None:
 
     The fold is a condition of "the text is whole": without it the newest text can sit only in
     the `-wal` file, which is removed before the database. If it cannot be done (a reader holds
-    the log) nothing has been removed yet, the mark is taken back and the call answers "busy".
+    the log) nothing has been removed by this call, the mark is taken back if this call set it
+    and the call answers "busy". A mark an earlier call left stays: it may have removed something.
     """
 
     try:
         with contextlib.closing(connect(path, must_exist=True, timeout=wait)) as database:
             row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
-            mark = json.dumps({"id": world_id, "deletedAt": row[0] if row else ""})
+            deleted_at = row[0] if row and row[0] else ""
+            earlier = database.execute(
+                "SELECT value FROM meta WHERE key=?", (PURGE_STARTED_KEY,)
+            ).fetchone()
+            # A mark an earlier call left stays whatever this call does: something may be gone.
+            fresh = not purge_marker_fits(world_id, deleted_at, earlier[0] if earlier else None)
+            mark = json.dumps({"id": world_id, "deletedAt": deleted_at})
             database.execute(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (PURGE_STARTED_KEY, mark)
             )
             database.commit()
             if _fold_log(database):
-                database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
-                database.commit()
+                if fresh:
+                    database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
+                    database.commit()
                 raise OSError(errno.EBUSY, "The database of this world is in use.")
     except sqlite3.OperationalError as error:
         busy = _busy(error)

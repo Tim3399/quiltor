@@ -257,6 +257,28 @@ class NotFinishedTests(WorldCase):
         self.assertNotIn("purgeStarted", self.trash()[0])
         self.assertLessEqual(set(everything), set(self.left(world_id)))
 
+    def test_a_mark_an_earlier_call_left_stays_when_a_later_call_ends_busy(self) -> None:
+        # The first removal stopped after it had taken a file out of a folder. A reader (or a
+        # writer) in the way of the second must not make the world look untouched.
+        for holder in ("reader", "writer"):
+            with self.subTest(holder=holder):
+                world_id = self.trashed_world()
+                self.stop_after(world_id, "folder-half")
+                database = self.database(world_id)
+                other = sqlite3.connect(database, isolation_level=None)
+                try:
+                    other.execute("BEGIN" if holder == "reader" else "BEGIN IMMEDIATE")
+                    other.execute("SELECT * FROM chapters").fetchall()
+                    with self.assertRaises(OSError) as raised:
+                        world_catalog.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
+                finally:
+                    other.close()
+                self.assertEqual(raised.exception.errno, errno.EBUSY)
+                listed = [w for w in self.trash() if w["id"] == world_id]
+                self.assertTrue(listed[0].get("purgeStarted"))
+                restored = world_catalog.restore_world(world_id, self.owner, paths=self.paths)
+                self.assertEqual((bool(restored), restored.purge_interrupted), (True, True))
+
     def test_a_file_that_is_held_leaves_the_world_marked_in_the_trash_and_a_repeat_finishes(
         self,
     ) -> None:
