@@ -74,15 +74,12 @@ const issueDecorations = StateField.define({
     for (const effect of transaction.effects)
       if (effect.is(setIssueDecorations))
         value = Decoration.set(
-          effect.value
-            // Found in an older text than the one the author has typed by now (T-454).
-            .filter((issue) => issue.to <= transaction.newDoc.length)
-            .map((issue) =>
-              Decoration.mark({
-                class: "writing-issue",
-                attributes: { "data-writing-issue": issue.id },
-              }).range(issue.from, issue.to),
-            ),
+          effect.value.map((issue) =>
+            Decoration.mark({
+              class: "writing-issue",
+              attributes: { "data-writing-issue": issue.id },
+            }).range(issue.from, issue.to),
+          ),
           true,
         );
     return value;
@@ -97,9 +94,7 @@ const heldSelectionDecoration = StateField.define({
     for (const effect of transaction.effects) {
       if (!effect.is(setHeldSelection)) continue;
       value =
-        effect.value &&
-        effect.value.to > effect.value.from &&
-        effect.value.to <= transaction.newDoc.length
+        effect.value && effect.value.to > effect.value.from
           ? Decoration.set([
               Decoration.mark({ class: "held-selection" }).range(
                 effect.value.from,

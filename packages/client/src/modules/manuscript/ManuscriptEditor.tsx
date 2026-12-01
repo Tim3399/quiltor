@@ -202,7 +202,6 @@ export function ManuscriptEditor({
       liveMarksRef.current = marksRef.current;
     }
     if (before.epoch !== epoch || before.readOnly !== readOnly) {
-      if (before.readOnly === readOnly) guardRef.current.clear();
       outside = true;
     } else if (before.value !== value) {
       outside = !guardRef.current.settle(value);
@@ -547,8 +546,6 @@ export function ManuscriptEditor({
         ],
       }),
     });
-    // A new view starts with `value`; what an earlier one reported is not in it.
-    guardRef.current.clear();
     view.current = instance;
     editorRef.current = {
       focus: () => instance.focus(),
@@ -705,7 +702,6 @@ export function ManuscriptEditor({
       selectionRef.current(null);
     }
     wasReadOnly.current = readOnly;
-    guardRef.current.clear();
     instance.dispatch({
       effects: editableCompartment.reconfigure([
         placeholderExtension(readOnly ? "" : placeholder),
@@ -727,9 +723,8 @@ export function ManuscriptEditor({
     renderedRef.current.outside = false;
     // While a report is on its way, `value` is an older text of the author's own: the document
     // is ahead and stays. A value from outside replaces it, and what was typed since with it.
-    const apply = outside || !guardRef.current.pending;
-    if (apply && instance.state.doc.toString() !== value) {
-      guardRef.current.clear();
+    if (outside) guardRef.current.clear();
+    if (!guardRef.current.pending && instance.state.doc.toString() !== value) {
       instance.dispatch({
         changes: { from: 0, to: instance.state.doc.length, insert: value },
         selection: EditorSelection.single(anchor, head),

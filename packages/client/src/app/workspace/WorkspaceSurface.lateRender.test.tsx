@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Suspense, useEffect } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -113,6 +113,35 @@ describe("the manuscript behind an editor that is rendered late (T-454)", () => 
     expect(chapter("c2")?.body).toBe("Hallo Welt");
   });
 
+  it("leaves the other chapters alone when the reporting one is gone", async () => {
+    render(<Harness />);
+    const text = await textView();
+    act(() => {
+      history.update((latest) => ({
+        ...latest,
+        chapters: latest.chapters.filter((item) => item.id !== "c1"),
+      }));
+      append(text, " kam");
+    });
+    expect(history.value?.chapters).toEqual([start.chapters[1]]);
+    // Nothing was written at all, not even a structure.
+    expect(history.value?.structure).toBeUndefined();
+  });
+
+  it("takes the text typed in the same moment along into the trash", async () => {
+    render(<Harness />);
+    const text = await textView();
+    fireEvent.click(screen.getByRole("button", { name: "Kapitel löschen" }));
+    const confirm = within(await screen.findByRole("alertdialog")).getByRole("button", {
+      name: "Kapitel löschen",
+    });
+    act(() => {
+      append(text, " kam");
+      fireEvent.click(confirm);
+    });
+    expect(history.value?.trash?.[0].chapter.body).toBe("Der Morgen kam");
+  });
+
   it("voids the last report of an editor whose world was loaded anew", async () => {
     const view = render(<Harness />);
     const text = await textView();
@@ -174,7 +203,10 @@ describe("the manuscript behind an editor that is rendered late (T-454)", () => 
       // The whole pause passes before the owner renders.
       act(() => {
         append(text, " kam");
-        vi.advanceTimersByTime(700);
+        vi.advanceTimersByTime(400);
+        // A busy machine fires the timer late, past the window in which changes share a step.
+        vi.setSystemTime(Date.now() + 2000);
+        vi.advanceTimersByTime(300);
       });
       act(() => history.undo());
       expect(history.value?.chapters[0].body).toBe("Der Morgen");

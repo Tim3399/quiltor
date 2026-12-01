@@ -65,6 +65,7 @@ vi.mock("./WorkspaceSurface", () => ({
     documentsReady ? (
       <button
         type="button"
+        data-epoch={manuscriptHistory.epoch}
         onClick={() =>
           manuscriptHistory.change({
             ...manuscript,
@@ -75,7 +76,9 @@ vi.mock("./WorkspaceSurface", () => ({
         {manuscript.chapters[0].body}
       </button>
     ) : (
-      <p role="status">Kapitel lädt …</p>
+      <p role="status" data-epoch={manuscriptHistory.epoch}>
+        Kapitel lädt …
+      </p>
     ),
 }));
 
@@ -295,6 +298,8 @@ describe("a draft kept from an earlier visit", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Entwurf übernehmen" }));
 
     expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    // The draft replaced the text: an editor must show it (T-454).
+    expect(document.querySelector("[data-epoch]")).toHaveAttribute("data-epoch", "2");
     // Still there until the author decides in the conflict dialog.
     expect(readDraft(ADA, "manuscript")).not.toBeNull();
   });

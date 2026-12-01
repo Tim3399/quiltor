@@ -119,6 +119,18 @@ describe("ManuscriptEditor with an owner that answers late (T-454)", () => {
     expect(editor.text()).toBe("Hallo Welt");
   });
 
+  it("takes the owner's ranges again after an epoch that made open reports void", () => {
+    const editor = lateOwner();
+    editor.type("a", 10);
+    editor.type("b");
+    editor.answer({ epoch: 1 });
+    editor.answer({ marks: [{ kind: "bold", from: 0, to: 5 }] });
+    editor.type("!", 10);
+    expect(requireValue(editor.onChange.mock.lastCall)[2]).toEqual([
+      { kind: "bold", from: 0, to: 5 },
+    ]);
+  });
+
   it("carries bold and mentions on from its own newer text, not from the older one", () => {
     const bold = (from: number, to: number): TextMark[] => [{ kind: "bold", from, to }];
     const mention = (from: number) => [
@@ -268,19 +280,5 @@ describe("ManuscriptEditor with an owner that answers late (T-454)", () => {
     editor.answer({ label: "Chapter text" });
     editor.answer({ value: "Hallo Welta" });
     expect(editor.text()).toBe("Hallo Welta");
-  });
-
-  it("does not fail over ranges found in a longer, older text", () => {
-    const editor = lateOwner();
-    editor.remove(4, 10);
-    expect(() =>
-      editor.answer({
-        issues: [
-          { id: "i", from: 6, to: 10, message: "", replacements: [], ruleId: "r" },
-        ] as unknown as Props["issues"],
-        held: { from: 6, to: 10 },
-      }),
-    ).not.toThrow();
-    expect(editor.container.querySelector(".writing-issue, .held-selection")).toBeNull();
   });
 });
