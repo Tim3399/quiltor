@@ -1,4 +1,5 @@
 import type { ClientEngineExecutor, ClientEngineResult } from "../types";
+import { createGpuWatch, type GpuWatch, pause } from "./gpuReturn";
 import type { ModelStore } from "./modelStore";
 import type { WebllmCompletionRequest, WebllmEngine } from "./webllmTypes";
 
@@ -73,14 +74,12 @@ function engineBroken(error: unknown): boolean {
 }
 
 /**
- * Whether a load found no GPU to load on (T-433). After a driver reset the browser has none for
- * some seconds, or offers a lesser adapter, without the features and limits the model needs.
- * web-llm has an error class for the missing WebGPU and the missing feature; tvmjs throws plain
- * Errors for the missing adapter and the limits, so those are known by their text alone. A
+ * Whether a load found no GPU, or a lesser one, to load on (T-433). Through the worker only the
+ * text of an error arrives. web-llm has a class for the missing WebGPU and the missing feature,
+ * so its name is in it; tvmjs throws plain Errors for the missing adapter and the limits. A
  * device lost while loading unloads the engine, which aborts the load with a reason of its own.
- *
- * On a device that never had a GPU the same errors are final: only an engine that was dropped
- * before makes them a reason to wait.
+ * Whether the GPU is there is asked of the browser, not read from here: this only tells a load
+ * worth repeating, once the GPU is there again, from one that failed for another reason.
  */
 const GPU_GONE =
   /WebGPUNot(?:Available|Found)Error|FeatureSupportError|ShaderF16SupportError|WebGPU is not supported|Cannot find WebGPU|requires (?:feature|WebGPU extension) |find a compatible GPU|Cannot initialize runtime because of requested max|Engine\.unload\(\) is called/i;
@@ -97,11 +96,10 @@ const GPU_GONE =
  */
 const RELOAD_PAUSE_MS = 3_000;
 
-/**
- * How long to wait for the GPU to come back before loading again (T-433).
- * PLACEHOLDER: not measured yet; phase 2 sets it from the observed resets.
- */
-const GPU_RETURN_PAUSE_MS = 10_000;
+/** The answer when the GPU is away and this ticket can wait no longer. */
+const GPU_NOT_BACK: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: "the GPU has not come back yet" },
+};
 
 /** What made an engine go, for whoever reads the console after a run (T-408). */
 function note(event: string, error: unknown) {
@@ -113,28 +111,34 @@ export function createWebllmExecutor(
   {
     grammar,
     reloadPauseMs = RELOAD_PAUSE_MS,
-    gpuReturnPauseMs = GPU_RETURN_PAUSE_MS,
-  }: { grammar: boolean; reloadPauseMs?: number; gpuReturnPauseMs?: number },
+    gpu = createGpuWatch(),
+  }: { grammar: boolean; reloadPauseMs?: number; gpu?: GpuWatch },
 ): ClientEngineExecutor {
-  // An engine worked here and was dropped: a GPU that is missing now can come back (T-433).
+  // An engine worked here and was dropped; `reload` while no fresh one took its place.
   let dropped = false;
+  let reload = false;
   const drop = (engine: WebllmEngine) => {
     dropped = true;
+    reload = true;
     return store.discard(engine);
   };
-  /** How long to wait before loading once more; null when that would change nothing. */
-  const pauseAfter = (error: unknown): number | null => {
-    if (dropped && GPU_GONE.test(errorText(error))) return gpuReturnPauseMs;
-    return engineBroken(error) ? reloadPauseMs : null;
+  const engineLoaded = async () => {
+    const engine = await store.engine();
+    if (engine) {
+      reload = false;
+      gpu.worked();
+    }
+    return engine;
   };
   return {
     async execute(payload, signal) {
-      const first = await attempt(payload, signal);
+      const startedAt = performance.now();
+      const first = await attempt(payload, signal, startedAt);
       if (!("broken" in first)) return first;
       // One fresh engine per ticket: a model that fails the same way after a reload is reported,
       // not reloaded without end.
       await drop(first.broken);
-      const second = await attempt(payload, signal);
+      const second = await attempt(payload, signal, startedAt);
       if (!("broken" in second)) return second;
       await drop(second.broken);
       return second.result;
@@ -143,21 +147,31 @@ export function createWebllmExecutor(
 
   type Attempt = ClientEngineResult | { broken: WebllmEngine; result: ClientEngineResult };
 
-  async function attempt(payload: Record<string, unknown>, signal: AbortSignal): Promise<Attempt> {
+  async function attempt(
+    payload: Record<string, unknown>,
+    signal: AbortSignal,
+    startedAt: number,
+  ): Promise<Attempt> {
     // An abort while a broken engine was being dropped: no loading a fresh one for it (T-411).
     signal.throwIfAborted();
     let engine: Awaited<ReturnType<ModelStore["engine"]>>;
+    // No load before the browser has a GPU again (T-433): it could only fail.
+    if (reload && (await gpu.back(signal, startedAt)) === "gone") return GPU_NOT_BACK;
     try {
-      engine = await store.engine();
+      engine = await engineLoaded();
     } catch (error) {
       note("load failed", error);
-      const wait = pauseAfter(error);
-      if (wait === null) return webllmFailure(error);
-      // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
-      // that fails again is reported (T-408). The store does not keep a failed load.
-      await pause(wait, signal);
+      const found = await gpu.back(signal, startedAt);
+      if (found === "gone") return webllmFailure(error);
+      const lostHere = dropped && GPU_GONE.test(errorText(error));
+      if (found !== "returned") {
+        if (!engineBroken(error) && !lostHere) return webllmFailure(error);
+        // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
+        // that fails again is reported (T-408). The store does not keep a failed load.
+        await pause(reloadPauseMs, signal);
+      }
       try {
-        engine = await store.engine();
+        engine = await engineLoaded();
       } catch (again) {
         note("load failed again", again);
         return webllmFailure(again);
@@ -234,21 +248,4 @@ export function createWebllmExecutor(
       signal.removeEventListener("abort", stop);
     }
   }
-}
-
-function pause(ms: number, signal: AbortSignal): Promise<void> {
-  // An abort that is already past fires no event any more (T-411).
-  if (signal.aborted) return Promise.reject(signal.reason);
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    const stop = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", stop, { once: true });
-  });
 }

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createGpuWatch } from "./gpuReturn";
 import { createModelStore } from "./modelStore";
-import { probeWebGpu } from "./webgpu";
+import { type GpuState, probeWebGpu } from "./webgpu";
 import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
 import { CONTEXT_WINDOW_SIZE, createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type {
@@ -536,142 +537,292 @@ describe("webllm executor", () => {
       () => new Error("This model requires feature subgroups, which is not yet supported"),
     ],
   ];
-  const PAUSE = 10_000;
+  /** A GPU watch over a scripted browser: `missing` until `backAt` ms have passed. */
+  function watching(backAt: number, first = true, away: GpuState = "missing") {
+    const since = performance.now();
+    const state = vi.fn<() => Promise<GpuState>>(async () =>
+      performance.now() - since >= backAt ? "ready" : away,
+    );
+    return { gpu: createGpuWatch({ state, hadAdapter: async () => first }), state };
+  }
 
-  /** Runs one ticket on a faked clock whose first engine is lost; `loads` fail in order. */
+  type Run = {
+    load: ReturnType<typeof vi.fn<WebllmRuntime["load"]>>;
+    state: ReturnType<typeof vi.fn<() => Promise<GpuState>>>;
+    outcome: ReturnType<typeof vi.fn>;
+    controller: AbortController;
+    execute: (signal?: AbortSignal) => Promise<unknown>;
+  };
+
+  /** One ticket on a faked clock; its first engine is lost after `generated` ms. */
   async function afterAReset(
-    failures: (() => unknown)[],
-    check: (run: {
-      load: ReturnType<typeof vi.fn<WebllmRuntime["load"]>>;
-      outcome: ReturnType<typeof vi.fn>;
-      controller: AbortController;
-      execute: () => Promise<unknown>;
-    }) => Promise<void>,
+    { backAt = 0, generated = 0, failures = [] as unknown[], away = "missing" as GpuState },
+    check: (run: Run) => Promise<void>,
   ) {
     vi.useFakeTimers();
     try {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
       const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
-      load.mockResolvedValueOnce(engineDyingAfter(0, () => new Error("The device was lost.")));
-      for (const failure of failures) load.mockRejectedValueOnce(failure());
-      const runtime = { load, isCached: async () => true, remove: async () => {} };
-      const executor = createWebllmExecutor(createModelStore(runtime, {}), {
-        grammar: true,
-        gpuReturnPauseMs: PAUSE,
+      const lost = engineAnswering(async () => {
+        if (generated) await new Promise((resolve) => setTimeout(resolve, generated));
+        throw new Error("The device was lost.");
       });
+      load.mockResolvedValueOnce(lost);
+      for (const failure of failures) load.mockRejectedValueOnce(failure);
+      const runtime = { load, isCached: async () => true, remove: async () => {} };
+      const { gpu, state } = watching(backAt, true, away);
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
       const controller = new AbortController();
       const outcome = vi.fn();
-      const execute = () => executor.execute(PAYLOAD, new AbortController().signal);
-      executor.execute(PAYLOAD, controller.signal).then(outcome, outcome);
-      await vi.advanceTimersByTimeAsync(0);
-      await check({ load, outcome, controller, execute });
+      const execute = (signal = new AbortController().signal) => executor.execute(PAYLOAD, signal);
+      execute(controller.signal).then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(generated);
+      await check({ load, state, outcome, controller, execute });
       expect(vi.getTimerCount()).toBe(0);
     } finally {
       vi.useRealTimers();
     }
   }
+  const FRESH = { content: '{"fresh":true}', finishReason: "stop" };
 
-  it.each(GPU_GONE)("waits for the GPU after a reset and answers: %s", async (_, failure) => {
-    await afterAReset([failure], async ({ load, outcome }) => {
-      await vi.advanceTimersByTimeAsync(PAUSE - 1);
-      expect(load).toHaveBeenCalledTimes(2);
+  it("does not load before the browser has a GPU again, and then answers", async () => {
+    await afterAReset({ backAt: 120_000 }, async ({ load, outcome }) => {
+      await vi.advanceTimersByTimeAsync(119_000);
+      expect(load).toHaveBeenCalledTimes(1);
       expect(outcome).not.toHaveBeenCalled();
-      await vi.advanceTimersByTimeAsync(1);
-      expect(outcome).toHaveBeenCalledExactlyOnceWith({
-        content: '{"fresh":true}',
-        finishReason: "stop",
-      });
-      expect(load).toHaveBeenCalledTimes(3);
+      await vi.advanceTimersByTimeAsync(6_000);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH);
+      expect(load).toHaveBeenCalledTimes(2);
     });
   });
 
-  it("reports a GPU that stays away, and waits again for the next ticket", async () => {
-    const gone = GPU_GONE[0][1];
-    await afterAReset([gone, gone, gone], async ({ load, outcome, execute }) => {
-      await vi.advanceTimersByTimeAsync(PAUSE);
-      expect(outcome).toHaveBeenCalledExactlyOnceWith({
-        error: { code: "engine_unavailable", detail: expect.stringContaining("compatible GPU") },
-      });
-      expect(load).toHaveBeenCalledTimes(3);
-      const next = execute();
-      await vi.advanceTimersByTimeAsync(PAUSE);
-      await expect(next).resolves.toMatchObject({ content: '{"fresh":true}' });
-      expect(load).toHaveBeenCalledTimes(5);
+  it("asks every three seconds at first and every five after that", async () => {
+    await afterAReset({ backAt: 30_000 }, async ({ state, outcome }) => {
+      await vi.advanceTimersByTimeAsync(14_999);
+      expect(state).toHaveBeenCalledTimes(5);
+      await vi.advanceTimersByTimeAsync(15_001);
+      expect(state).toHaveBeenCalledTimes(9);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH);
     });
   });
 
-  it("reports a reset during the second load without loading on", async () => {
-    await afterAReset([GPU_GONE[0][1], GPU_GONE[7][1]], async ({ load, outcome }) => {
-      await vi.advanceTimersByTimeAsync(PAUSE * 10);
+  it("gives up once the GPU has been away for the longest refusal, also for later tickets", async () => {
+    await afterAReset({ backAt: Infinity }, async ({ load, outcome, execute }) => {
+      await vi.advanceTimersByTimeAsync(124_999);
+      expect(outcome).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(5_001);
       expect(outcome).toHaveBeenCalledExactlyOnceWith({
-        error: { code: "engine_unavailable", detail: "Engine.unload() is called." },
+        error: { code: "engine_unavailable", detail: expect.stringContaining("GPU") },
       });
-      expect(load).toHaveBeenCalledTimes(3);
+      // The time is used up together: the next ticket asks once and is answered.
+      await expect(execute()).resolves.toMatchObject({ error: { code: "engine_unavailable" } });
+      expect(load).toHaveBeenCalledTimes(1);
     });
   });
 
-  it("ends the wait for the GPU on an abort and does not load again", async () => {
-    await afterAReset([GPU_GONE[0][1]], async ({ load, outcome, controller }) => {
-      await vi.advanceTimersByTimeAsync(1_000);
+  it("answers a ticket that can no longer make it, and the next one goes on waiting", async () => {
+    // Lost 100 s into the ticket: a load may begin until 150 s, the GPU is back 90 s later.
+    await afterAReset(
+      { backAt: 190_000, generated: 100_000 },
+      async ({ load, outcome, execute }) => {
+        await vi.advanceTimersByTimeAsync(50_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: expect.any(String) },
+        });
+        const next = execute();
+        await vi.advanceTimersByTimeAsync(45_000);
+        await expect(next).resolves.toEqual(FRESH);
+        expect(load).toHaveBeenCalledTimes(2);
+      },
+    );
+  });
+
+  it("counts every absence on its own", async () => {
+    // The GPU was back in between, so a second reset is waited out in full.
+    const gone = [true];
+    vi.useFakeTimers();
+    try {
+      const gpu = createGpuWatch({
+        state: async () => (gone[0] ? "missing" : "ready"),
+        hadAdapter: async () => true,
+      });
+      const signal = new AbortController().signal;
+      for (let round = 0; round < 2; round += 1) {
+        gone[0] = true;
+        const back = gpu.back(signal, performance.now());
+        await vi.advanceTimersByTimeAsync(110_000);
+        gone[0] = false;
+        await vi.advanceTimersByTimeAsync(5_000);
+        await expect(back).resolves.toBe("returned");
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting on an abort and neither asks nor loads again", async () => {
+    await afterAReset({ backAt: Infinity }, async ({ load, state, outcome, controller }) => {
+      await vi.advanceTimersByTimeAsync(20_000);
+      const asked = state.mock.calls.length;
       controller.abort();
       await vi.advanceTimersByTimeAsync(0);
       expect(outcome).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
-      expect(load).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(200_000);
+      expect(state).toHaveBeenCalledTimes(asked);
+      expect(load).toHaveBeenCalledTimes(1);
     });
   });
 
-  it.each(GPU_GONE)("reports at once where no engine ever worked: %s", async (_, failure) => {
-    vi.useFakeTimers();
-    try {
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      const load = vi.fn<WebllmRuntime["load"]>().mockRejectedValue(failure());
-      const runtime = { load, isCached: async () => true, remove: async () => {} };
-      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
-      const outcome = vi.fn();
-      executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
-      await vi.advanceTimersByTimeAsync(0);
+  it("notices an abort while the browser is being asked", async () => {
+    const controller = new AbortController();
+    const gpu = createGpuWatch({
+      state: async () => {
+        controller.abort();
+        return "ready";
+      },
+    });
+    await expect(gpu.back(controller.signal, 0)).rejects.toBe(controller.signal.reason);
+  });
+
+  it("gives up at once on a software adapter", async () => {
+    await afterAReset({ backAt: Infinity, away: "software" }, async ({ load, outcome }) => {
       expect(outcome).toHaveBeenCalledExactlyOnceWith({
         error: { code: "engine_unavailable", detail: expect.any(String) },
       });
       expect(load).toHaveBeenCalledTimes(1);
-      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  it.each(GPU_GONE)("loads once more when the GPU is there again: %s", async (_, failure) => {
+    await afterAReset({ failures: [failure()] }, async ({ load, outcome }) => {
+      await vi.advanceTimersByTimeAsync(2_999);
+      expect(load).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH);
+      expect(load).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("waits for a GPU lost during the second load, and loads only once it is back", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      let here: GpuState = "ready";
+      const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
+      load.mockResolvedValueOnce(engineDyingAfter(0)).mockImplementationOnce(async () => {
+        here = "missing";
+        throw "Engine.unload() is called.";
+      });
+      const gpu = createGpuWatch({ state: async () => here, hadAdapter: async () => true });
+      const runtime = { load, isCached: async () => true, remove: async () => {} };
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const answer = executor.execute(PAYLOAD, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(40_000);
+      expect(load).toHaveBeenCalledTimes(2);
+      here = "ready";
+      await vi.advanceTimersByTimeAsync(5_000);
+      await expect(answer).resolves.toEqual(FRESH);
+      expect(load).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("counts an engine dropped after a context overflow as one that worked", async () => {
+  it("does not load on when a GPU lost during the second load stays away", async () => {
     vi.useFakeTimers();
     try {
       vi.spyOn(console, "warn").mockImplementation(() => {});
-      const overflowing = engineAnswering(async () => {
-        throw named("ContextWindowSizeExceededError", "9000 > 8192");
+      let here: GpuState = "ready";
+      const load = vi.fn<WebllmRuntime["load"]>().mockImplementation(async () => {
+        here = "missing";
+        throw "Engine.unload() is called.";
       });
-      const fresh = engineAnswering({ choices: [{ message: { content: "{}" } }] });
-      const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
-      load.mockResolvedValueOnce(overflowing).mockRejectedValueOnce(GPU_GONE[0][1]());
+      load.mockResolvedValueOnce(engineDyingAfter(0));
+      const gpu = createGpuWatch({ state: async () => here, hadAdapter: async () => true });
       const runtime = { load, isCached: async () => true, remove: async () => {} };
-      const executor = createWebllmExecutor(createModelStore(runtime, {}), {
-        grammar: true,
-        gpuReturnPauseMs: PAUSE,
-      });
-      const signal = new AbortController().signal;
-      await executor.execute(PAYLOAD, signal);
-      const next = executor.execute(PAYLOAD, signal);
-      await vi.advanceTimersByTimeAsync(PAUSE);
-      await expect(next).resolves.toMatchObject({ content: "{}" });
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const answer = executor.execute(PAYLOAD, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(300_000);
+      await expect(answer).resolves.toMatchObject({ error: { code: "engine_unavailable" } });
+      expect(load).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it("reports a load that fails twice, however the GPU comes and goes", async () => {
+    const gone = GPU_GONE[0][1];
+    await afterAReset({ failures: [gone(), gone()] }, async ({ load, outcome }) => {
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: expect.stringContaining("compatible GPU") },
+      });
+      expect(load).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it("waits out a first load that loses the GPU this page had", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const fresh = engineAnswering({ choices: [{ message: { content: "{}" } }] });
+      const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
+      load.mockRejectedValueOnce(GPU_GONE[0][1]());
+      const runtime = { load, isCached: async () => true, remove: async () => {} };
+      const { gpu } = watching(60_000, true);
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const answer = executor.execute(PAYLOAD, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(60_000);
+      await expect(answer).resolves.toMatchObject({ content: "{}" });
+      expect(load).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(GPU_GONE)("reports at once where there never was a GPU: %s", async (_, failure) => {
+    for (const away of ["missing", "none", "software"] as GpuState[]) {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const load = vi.fn<WebllmRuntime["load"]>().mockRejectedValue(failure());
+        const runtime = { load, isCached: async () => true, remove: async () => {} };
+        const { gpu } = watching(Infinity, false, away);
+        const executor = createWebllmExecutor(createModelStore(runtime, {}), {
+          grammar: true,
+          gpu,
+        });
+        const outcome = vi.fn();
+        executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: expect.any(String) },
+        });
+        expect(load).toHaveBeenCalledTimes(1);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
     }
   });
 
   it("does not repeat a load that failed for another reason even after a drop", async () => {
-    await afterAReset([() => new Error("Failed to fetch")], async ({ load, outcome }) => {
+    await afterAReset({ failures: [new Error("Failed to fetch")] }, async ({ load, outcome }) => {
       expect(outcome).toHaveBeenCalledExactlyOnceWith({
         error: { code: "engine_unavailable", detail: "Failed to fetch" },
       });
       expect(load).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("asks nothing while an engine is loaded", async () => {
+    await afterAReset({}, async ({ state, outcome, execute }) => {
+      expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH);
+      const asked = state.mock.calls.length;
+      await execute();
+      expect(state).toHaveBeenCalledTimes(asked);
     });
   });
 
