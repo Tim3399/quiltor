@@ -82,6 +82,7 @@ BODY_READ_DEADLINE_SECONDS = 180.0
 MAX_HANDLER_THREADS = int(os.environ.get("QUILTOR_MAX_HANDLER_THREADS", "128") or "128")
 # The relay long polls hold a thread for up to 25 s each; they get their own smaller pool
 # out of the total, so they cannot use up the threads everything else needs.
+_DOCUMENT_PATHS = frozenset({"/api/manuscript", "/api/state", "/api/storyboards"})
 RELAY_POLL_PATH = "/api/assistant/relay/next"
 MAX_RELAY_POLL_THREADS = 16
 SERVER_BUSY_RETRY_AFTER_SECONDS = 5
@@ -1198,7 +1199,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     and not path.startswith("/api/assistant")
                     and self.application.is_world_damage(exc)
                 ):
-                    raise WorldDamaged() from exc
+                    saving = table is api_routes.SAVE and path in _DOCUMENT_PATHS
+                    raise WorldDamaged(params={"operation": "save"} if saving else {}) from exc
                 raise
         if not self._request_body_read:
             # A route may refuse without reading the body (POST /api/backup/login in

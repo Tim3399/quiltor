@@ -65,6 +65,12 @@ the consumer unwraps before validation and storage. `contract`, `version`, and
 non-concurrent transports. Explicit `null` is not absence and is rejected, as
 are explicit nulls for every other non-nullable optional property.
 
+A successful save may carry `health`: `"ok"` or `"damaged"`, only when that save
+made a local backup and the copy was checked. A consumer ignores an absent or
+unknown value. An operation on a world whose file is broken fails with
+`world.damaged` (500, not retryable); `params.operation` is `save` or `version`
+where that is what failed.
+
 Payload schemas require only fields already required by the current application
 validators. The envelope is strict and rejects unknown routing or protocol
 fields. `additionalProperties: true` remains deliberate at payload and record

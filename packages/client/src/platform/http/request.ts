@@ -119,6 +119,12 @@ function localizedStructuredErrorMessage(
   if (code === "backup_content_unavailable") return messages.errorBackupContentUnavailable;
   if (code === "sync.forbidden_hosted") return messages.errorSyncForbiddenHosted;
   // A preview of the example world is not synced or backed up until it is the author's.
+  // Retrying cannot help: the file of the world is broken (T-439).
+  if (code === "world.damaged") {
+    if (params.operation === "save") return messages.errorWorldDamagedSave;
+    if (params.operation === "version") return messages.errorWorldDamagedVersion;
+    return messages.errorWorldDamaged;
+  }
   if (code === "world.preview") return messages.errorWorldPreview;
   if (code === "world.example_failed") return messages.errorExampleWorldFailed;
   // A hosted server bounds the worlds of one account, by count and by size (S268-9).

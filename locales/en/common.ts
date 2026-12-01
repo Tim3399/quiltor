@@ -33,6 +33,11 @@ export const common = {
     "The content of this version could not be retrieved. Your current state is unchanged.",
   errorSyncForbiddenHosted:
     "This server does not sync with other devices. Your versions are already stored on the server.",
+  errorWorldDamaged: "This world is damaged and can't be opened. Existing backups are kept.",
+  errorWorldDamagedSave:
+    "This world's file is damaged. Keep this window open and use “Rescue draft” to save your text.",
+  errorWorldDamagedVersion:
+    "No version was created because this world's file is damaged. Existing versions are kept.",
   errorWorldPreview:
     "The example world is only backed up and synced once you change something in it.",
   errorExampleWorldFailed: "The example world could not be opened.",

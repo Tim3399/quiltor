@@ -100,6 +100,11 @@ export const shared = {
   recoveryTitle: "Rescue unsaved draft",
   recoveryDescription:
     "Saving failed. Preserve the current draft before leaving the page or comparing saved versions.",
+  worldDamagedBar:
+    "This world's file is damaged. Quiltor makes no new backups so that the existing ones are kept.",
+  worldDamagedDownload: "Download your text now.",
+  worldTextDownload: "Download text",
+  worldTextTitle: "Download this world's text",
   recoveryCopyManuscript: "Copy manuscript text",
   recoveryDownloadManuscript: "Download manuscript text",
   recoveryDownloadAll: "Download document data as JSON",

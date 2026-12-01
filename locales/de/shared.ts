@@ -103,6 +103,11 @@ export const shared = {
   recoveryTitle: "Ungespeicherten Entwurf retten",
   recoveryDescription:
     "Das Speichern ist fehlgeschlagen. Sichere den aktuellen Stand, bevor du die Seite verlässt oder gespeicherte Fassungen vergleichst.",
+  worldDamagedBar:
+    "Die Datei dieser Welt ist beschädigt. Quiltor legt keine neuen Sicherungen an, damit die vorhandenen erhalten bleiben.",
+  worldDamagedDownload: "Lade deinen Text jetzt herunter.",
+  worldTextDownload: "Text herunterladen",
+  worldTextTitle: "Text dieser Welt herunterladen",
   recoveryCopyManuscript: "Manuskripttext kopieren",
   recoveryDownloadManuscript: "Manuskripttext herunterladen",
   recoveryDownloadAll: "Dokumentdaten als JSON herunterladen",

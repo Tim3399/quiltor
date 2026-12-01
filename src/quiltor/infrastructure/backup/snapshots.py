@@ -859,7 +859,12 @@ class SnapshotStore:
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
-        current = self._collect(ctx, verify=True)
+        try:
+            current = self._collect(ctx, verify=True)
+        except WorldDamaged as error:
+            if kind in {"manual", "automatic", "changes"}:
+                raise WorldDamaged(params={"operation": "version"}) from error
+            raise
         previous_entry = self._resolve(ctx, "HEAD")
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []

@@ -35,6 +35,12 @@ export const common = {
     "Der Inhalt dieser Version konnte nicht abgerufen werden. Dein aktueller Stand ist unverändert.",
   errorSyncForbiddenHosted:
     "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten. Deine Versionen liegen bereits auf dem Server.",
+  errorWorldDamaged:
+    "Diese Welt ist beschädigt und lässt sich nicht öffnen. Vorhandene Sicherungen bleiben erhalten.",
+  errorWorldDamagedSave:
+    "Die Datei dieser Welt ist beschädigt. Lass dieses Fenster offen und rette deinen Text mit „Entwurf retten“.",
+  errorWorldDamagedVersion:
+    "Es wurde keine Version angelegt, weil die Datei dieser Welt beschädigt ist. Vorhandene Versionen bleiben erhalten.",
   errorWorldPreview:
     "Die Beispielwelt wird erst gesichert und abgeglichen, wenn du etwas an ihr änderst.",
   errorExampleWorldFailed: "Die Beispielwelt konnte nicht geöffnet werden.",

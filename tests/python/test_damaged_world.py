@@ -143,6 +143,7 @@ class DamagedWorldRouteTests(unittest.TestCase):
         status, answer, _ = self._put("manuscript", self.good)
         self.assertEqual(status, 500)
         self.assertEqual(answer["error"]["code"], "world.damaged")
+        self.assertEqual(answer["error"]["params"], {"operation": "save"})
         self.assertFalse(answer["error"]["retryable"])
 
     def test_a_damaged_world_is_not_copied_at_every_save(self) -> None:
@@ -197,6 +198,7 @@ class DamagedWorldRouteTests(unittest.TestCase):
             "POST", "/api/backup", {"worldId": self.world, "message": "schlecht"}
         )
         self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
+        self.assertEqual(answer["error"]["params"], {"operation": "version"})
         self.assertEqual({p: p.read_bytes() for p in history.rglob("*") if p.is_file()}, before)
 
     def test_restoring_a_version_works_and_puts_the_damaged_state_aside_first(self) -> None:

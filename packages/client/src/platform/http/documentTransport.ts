@@ -1,8 +1,8 @@
 import type { WorldInfo } from "../../modules/story-world";
-import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import type { VersionedDocument, VersionedDocumentGateway } from "../application";
 import { ApplicationGatewayError } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
+import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
 import {
   currentWorldSelection,
@@ -138,6 +138,10 @@ export function createDocumentTransport<TModel extends object>(
         throw invalidDocumentResponse();
       }
     }
+    const health =
+      record.health === "ok" || record.health === "damaged"
+        ? (record.health as "ok" | "damaged")
+        : undefined;
     if (isCurrentWorldSelection(state, selection)) state.revisions[kind] = record.revision;
     return {
       ok: true as const,
@@ -145,6 +149,7 @@ export function createDocumentTransport<TModel extends object>(
       revision: record.revision,
       ...(record.warnings ? { warnings: record.warnings as Array<"backup.mirror_failed"> } : {}),
       ...(world ? { world } : {}),
+      ...(health ? { health } : {}),
     };
   };
 
