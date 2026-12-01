@@ -73,7 +73,7 @@ for (const [width, height] of [
         expect(await reachableShare(page), "the map is reachable").toBeGreaterThanOrEqual(0.7);
         expect(await dockReached(page)).toEqual([true, true, true, true, true]);
         await page.screenshot({
-          path: testInfo.outputPath(`storyboard-${width}x${height}-${theme}-zu.png`),
+          path: testInfo.outputPath(`storyboard-${width}x${height}-${theme}-closed.png`),
         });
 
         // The author's own choice: she opens it, and it stays open.
@@ -82,7 +82,7 @@ for (const [width, height] of [
         await page.waitForTimeout(800);
         await expect(library(page)).toBeVisible();
         await page.screenshot({
-          path: testInfo.outputPath(`storyboard-${width}x${height}-${theme}-offen.png`),
+          path: testInfo.outputPath(`storyboard-${width}x${height}-${theme}-open.png`),
         });
         await page.getByRole("button", { name: TOGGLE }).tap();
         await expect(library(page)).toHaveCount(0);
