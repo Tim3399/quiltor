@@ -1,11 +1,20 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, request, test } from "@playwright/test";
 
 // T-425: signing out without a connection. The session ends at the server first; until then the
 // editor, saving and what this device keeps for the account must stay as they are.
 
 const LOGOUT_FAILED =
   "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.";
+const ISSUER = `http://127.0.0.1:${Number(process.env.QUILTOR_OIDC_E2E_ISSUER_PORT || 8036)}`;
 const DRAFT_KEY = "quiltor.draft.v1:e2e-author:andere-welt:manuscript";
+
+async function signOutsAtTheIssuer() {
+  const issuer = await request.newContext();
+  const answer = await issuer.get(`${ISSUER}/test/sign-outs`);
+  const signOuts = (await answer.json()) as { ended: string[]; refused: number };
+  await issuer.dispose();
+  return signOuts;
+}
 
 async function openNewWorld(page: Page, title: string): Promise<string> {
   await page.goto("/login");
@@ -62,19 +71,32 @@ test("signing out offline keeps the editor and the account's drafts, and works l
   await expect.poll(() => kept(page).catch(() => -1)).toBe(0);
 });
 
-test("a lost answer to signing out is asked for again and leaves nothing on the device", async ({
+test("a lost answer to signing out is asked for again and ends the provider's session too", async ({
   page,
 }) => {
   await openNewWorld(page, "Antwort verloren");
+  const before = await signOutsAtTheIssuer();
   let requests = 0;
   await page.route("**/logout", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
     requests += 1;
     if (requests > 1) return route.continue();
-    // The server ends the session; only its answer never arrives.
-    await route.fetch();
+    // The server ends the session; its answer never arrives, and neither does its Set-Cookie.
+    // Not route.fetch(), which would put that cookie into the browser.
+    const sent = await fetch(route.request().url(), {
+      method: "POST",
+      headers: await route.request().allHeaders(),
+    });
+    expect(sent.status).toBe(200);
     return route.abort("connectionreset");
   });
   await signOut(page);
   await expect.poll(() => requests).toBe(2);
   await expect.poll(() => kept(page).catch(() => -1)).toBe(0);
+  await expect
+    .poll(async () => (await signOutsAtTheIssuer()).ended.length)
+    .toBe(before.ended.length + 1);
+  const after = await signOutsAtTheIssuer();
+  expect(after.ended.at(-1)).toBe("e2e-author");
+  expect(after.refused).toBe(before.refused);
 });

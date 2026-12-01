@@ -887,10 +887,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def handle_logout(self) -> None:
         session_id = self.get_cookie(SESSION_COOKIE)
-        session = self.application.identity.auth.get_session(session_id)
+        # The session ends first, whatever the provider's discovery takes. A repeated request
+        # with the same cookie -- its first answer was lost -- gets the same hint (F-425-3).
+        id_token_hint = self.application.identity.auth.sign_out(session_id)
         logout_url = (
             self.application.identity.auth.end_session_url(
-                id_token_hint=session.id_token if session is not None else None,
+                id_token_hint=id_token_hint,
                 post_logout_redirect_uri=(
                     f"{self.application.public_url}/" if self.application.public_url else None
                 ),
@@ -898,7 +900,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if self.application.identity.multi_user
             else None
         )
-        self.application.identity.auth.destroy_session(session_id)
         self._pending_cookies.append(self.cookie_header(SESSION_COOKIE, "", max_age=0))
         self._pending_cookies.append(self.cookie_header(LOGIN_STATE_COOKIE, "", max_age=0))
         return self.send_json({"ok": True, "logoutUrl": logout_url or ""})

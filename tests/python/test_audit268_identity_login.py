@@ -360,6 +360,23 @@ class CookieAndLogoutTests(HostedHarness):
         status, _, _, _ = self.json_request("GET", "/api/whoami", cookies={SESSION_COOKIE: session})
         self.assertEqual(status, 401)
 
+    def test_a_repeated_logout_names_the_same_session_to_the_provider(self) -> None:
+        # The first answer was lost with its Set-Cookie, so the browser asks again with the same
+        # cookie (F-425-3). Without the hint the provider refuses and its session stays open.
+        session = self.login("alice")
+        urls = []
+        for _ in range(2):
+            status, document, _, _ = self.json_request(
+                "POST", "/logout", {}, cookies={SESSION_COOKIE: session}
+            )
+            self.assertEqual(status, 200)
+            urls.append(document["logoutUrl"])
+        self.assertIn("id_token_hint", urls[0])
+        self.assertEqual(urls[0], urls[1])
+        # It is no session: nothing else answers to that cookie.
+        status, _, _, _ = self.json_request("GET", "/api/whoami", cookies={SESSION_COOKIE: session})
+        self.assertEqual(status, 401)
+
     def test_logout_without_a_session_still_answers_and_hints_nothing(self) -> None:
         status, document, _, _ = self.json_request("POST", "/logout", {})
         self.assertEqual(status, 200)

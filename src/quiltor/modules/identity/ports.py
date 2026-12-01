@@ -107,6 +107,13 @@ class IdentityGateway(Protocol):
 
     def destroy_session(self, session_id: str | None) -> None: ...
 
+    def sign_out(self, session_id: str | None) -> str | None:
+        """End the session and return its ID token, the hint the provider's own sign-out needs.
+
+        Asked again for a moment after that, it returns the same hint: the first answer may have
+        been lost, and the provider's session is still open then."""
+        ...
+
     def premium_confirmed(self, sub: str, role: str) -> bool:
         """True only while a session of `sub` holds `role`, confirmed by the provider
         within the last ROLE_FRESH_SECONDS. A stale confirmation is refreshed first, so a
