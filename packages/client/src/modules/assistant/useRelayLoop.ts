@@ -16,9 +16,12 @@ const RETRY_MS = 1000;
 const IDLE_FLOOR_MS = 1000;
 
 // How long an engine's error waits before it is sent. Firefox cuts a page's requests off when the
-// page starts to leave and fires `pagehide` only once the next document has arrived: reported at
-// once, the cut-off request would be the engine's failure and end the job (F-421-12).
-const ERROR_HOLD_MS = 3000;
+// page starts to leave and fires `pagehide` only once the next document answers: reported at once,
+// the cut-off request would be the engine's failure and end the job (F-421-12). Two seconds are a
+// slow answer for that small document; a real error is shown this much later, so no longer.
+const ERROR_HOLD_MS = 2000;
+// Holding back never costs the answer its deadline: this much of it stays for sending.
+const ANSWER_MARGIN_MS = 10_000;
 
 /** Why the loop stopped. After `ended` the job's own status says how it finished. */
 export type RelayLoopEnd = "ended" | "unauthorized" | "aborted";
@@ -37,9 +40,21 @@ export type RelayLoopOptions = {
   errorHoldMs?: number;
 };
 
-/** Not an answer of the provider's: the request, or the reading of its answer, may be cut off. */
-function mayBeCutOff(result: ClientEngineResult): boolean {
-  return "error" in result && (result.error.status ?? 0) < 400;
+/**
+ * How long to hold `result` back. Only what a leaving page cuts off: a provider's request, or the
+ * reading of its answer. A provider's own refusal was read whole, and WebLLM calls nobody (it waits
+ * for its retry itself, T-433): both go out at once.
+ */
+function holdFor(
+  request: RelayRequestV1,
+  result: ClientEngineResult,
+  elapsedMs: number,
+  errorHoldMs: number,
+): number {
+  if (!("error" in result) || (result.error.status ?? 0) >= 400) return 0;
+  if (request.engine.kind === "webllm") return 0;
+  const left = request.limits.answerBySeconds * 1000 - elapsedMs - ANSWER_MARGIN_MS;
+  return Math.min(errorHoldMs, left);
 }
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
@@ -104,6 +119,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
 
     const request = next.request;
     onTicket?.(request);
+    const takenAt = performance.now();
     let result: ClientEngineResult;
     try {
       result = await executor.execute(request.payload, signal);
@@ -115,7 +131,13 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
         },
       };
     }
-    if (mayBeCutOff(result)) await wait(options.errorHoldMs ?? ERROR_HOLD_MS, signal);
+    const holdMs = holdFor(
+      request,
+      result,
+      performance.now() - takenAt,
+      options.errorHoldMs ?? ERROR_HOLD_MS,
+    );
+    if (holdMs > 0) await wait(holdMs, signal);
     if (signal.aborted) break;
 
     let answered: Awaited<ReturnType<AssistantRelayGateway["relayAnswer"]>>;

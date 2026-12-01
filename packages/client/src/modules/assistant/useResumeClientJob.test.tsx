@@ -274,8 +274,7 @@ describe("taking up an open client job", () => {
     engines.available = ["cloud"];
     polls = [request];
     mount();
-    // An engine's error is held back a moment first (F-421-12).
-    await waitFor(() => expect(assistant.relayAnswer).toHaveBeenCalled(), { timeout: 5000 });
+    await waitFor(() => expect(assistant.relayAnswer).toHaveBeenCalled());
     expect(vi.mocked(assistant.relayAnswer).mock.calls[0][0]).toEqual({
       ticket: "t1",
       seq: 1,
