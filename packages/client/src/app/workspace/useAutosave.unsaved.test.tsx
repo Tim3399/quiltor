@@ -96,6 +96,22 @@ describe("a save that does not answer", () => {
     expect(onUnsaved).not.toHaveBeenCalled();
   });
 
+  it("is no longer waited for once it failed", async () => {
+    let fail: (reason: unknown) => void = () => undefined;
+    const { type, onUnsaved } = autosave(
+      () =>
+        new Promise((_resolve, reject) => {
+          fail = reject;
+        }),
+    );
+    type("neu");
+    await advance(2000);
+    await act(async () => fail(new Error("x")));
+    expect(onUnsaved).toHaveBeenCalledOnce();
+    await advance(5000);
+    expect(onUnsaved).toHaveBeenCalledOnce();
+  });
+
   it("is watched the same way when it is a decision about a conflict", async () => {
     const { rerender, result, onUnsaved } = autosave(() => Promise.resolve());
     const draft = { body: "neu" };

@@ -122,7 +122,7 @@ const soon = () => act(() => new Promise<void>((done) => setTimeout(done, 50)));
 function earlier(over: { saves?: SaveMark[] } = {}) {
   keepPageDraft(
     { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
-    { value: DRAFT, baseRevision: 4, savedAt: Date.now() - 60_000, ...over },
+    { value: DRAFT, baseRevision: 3, savedAt: Date.now() - 60_000, ...over },
     { isAlive: () => false },
   );
 }
@@ -277,7 +277,7 @@ describe("taking a draft over", () => {
       });
     renderApp();
     await adopt();
-    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(DRAFT, 4, [MARK]);
+    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(DRAFT, 3, [MARK]);
     expect(drafts()).toEqual([{ ...before, saves: [MARK, { writer: "writer-2", seq: 1 }] }]);
     await act(async () => answer(saved));
     await waitFor(() => expect(draftKeys()).toEqual([]));
@@ -302,8 +302,12 @@ describe("taking a draft over", () => {
 
   it("goes on though the device refuses to write the draft again", async () => {
     earlier();
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue(MARK);
-    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockResolvedValue(saved);
+    let sentMark: SaveMark | undefined;
+    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockImplementation(() => sentMark);
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(() => {
+      sentMark = MARK;
+      return Promise.resolve(saved);
+    });
     renderApp();
     await offer();
     const setItem = localStorage.setItem.bind(localStorage);
@@ -338,7 +342,7 @@ describe("taking a draft over", () => {
     await pause();
     expect(draftKeys()).toEqual([key]);
     expect(drafts()).toEqual([
-      { family: "manuscript", savedAt, baseRevision: 4, value: DRAFT, saves: [MARK] },
+      { family: "manuscript", savedAt, baseRevision: 3, value: DRAFT, saves: [MARK] },
     ]);
     cleanup();
 
@@ -346,7 +350,7 @@ describe("taking a draft over", () => {
     renderApp();
     await adopt();
     expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
-    expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 4, [MARK]);
+    expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 3, [MARK]);
     expect(draftKeys()).toEqual([key]);
   });
 
@@ -358,7 +362,7 @@ describe("taking a draft over", () => {
     await screen.findByRole("heading", { name: "Konflikt vergleichen" });
     act(() => void window.dispatchEvent(new Event("pagehide")));
     expect(draftKeys()).toHaveLength(1);
-    expect(drafts()[0].baseRevision).toBe(4);
+    expect(drafts()[0].baseRevision).toBe(3);
   });
 
   it("is not possible where this version cannot send it; the text can be downloaded", async () => {

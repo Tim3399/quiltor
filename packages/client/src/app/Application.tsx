@@ -614,6 +614,7 @@ export function App() {
         expectedRevision: number,
         continues?: readonly SaveMark[],
       ) => Promise<{ warnings?: readonly string[]; world?: WorldInfo }>;
+      saveMark: () => SaveMark | undefined;
     };
   const draftHistory = (family: DocumentFamily) =>
     (family === "manuscript"
@@ -646,16 +647,14 @@ export function App() {
     const baseRevision = draft.baseRevision;
     setDraftOfferStatus({ busy: true, error: "" });
     try {
-      let sent = false;
+      const before = draftGateway(family).saveMark();
       const saving = bound(
         family,
-        () => {
-          sent = true;
-          return draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves);
-        },
+        () => draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves),
         true,
       );
-      if (sent) drafts.takenOver(found);
+      // A new mark says that the save was really sent.
+      if (draftGateway(family).saveMark() !== before) drafts.takenOver(found);
       const result = await saving;
       rememberMirrorWarning(family, result);
       // Saved: shown as the persisted state, not counted as an edit to save again.

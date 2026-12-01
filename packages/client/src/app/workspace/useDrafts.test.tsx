@@ -253,6 +253,16 @@ describe("the version a draft was written on", () => {
     expect(draftKeys()).toHaveLength(2);
   });
 
+  it("makes its own draft once the offered one is gone, whoever removed it", () => {
+    const { keep, drafts, held } = use();
+    const found = earlier("alt", text("Entwurf"));
+    act(() => drafts().goOnWith(found));
+    held.current = true;
+    localStorage.removeItem(found.key);
+    keep(text("Entwurf"), LEAVING);
+    expect(own(drafts().page)?.value).toEqual(text("Entwurf"));
+  });
+
   it("has its mark taken in the same step as the value", () => {
     mark = MARK;
     const { keep, drafts } = use();

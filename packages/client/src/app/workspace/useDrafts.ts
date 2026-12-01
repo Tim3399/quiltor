@@ -4,6 +4,7 @@ import { useLatest } from "../../shared/hooks/useLatest";
 import {
   type DocumentFamily,
   type DraftHolder,
+  type DraftSlot,
   type FoundDraft,
   keepPageDraft,
   listDrafts,
@@ -156,11 +157,9 @@ export function useDrafts({
         return false;
       }
       const { decision, ...from } = origin(family, cause);
-      const elsewhere = [...continued.values()].some(
-        (found) => found.family === family && sameText(found.draft.value, value),
-      );
-      // The offered draft holds this very text, with the version it was really written on.
-      if ((decision || isHeldFamily(family)) && (elsewhere || ownHolds(family, value))) {
+      // The offered draft, or this page's own, holds this very text with the version it was
+      // really written on. Only where it still lies there: another tab may have removed it.
+      if ((decision || live.current.isHeld(family)) && alreadyHeld(slot, value)) {
         setState(family, "kept");
         return true;
       }
@@ -191,16 +190,13 @@ export function useDrafts({
         });
       return kept;
 
-      function isHeldFamily(of: DocumentFamily) {
-        return live.current.isHeld(of);
-      }
-      function ownHolds(of: DocumentFamily, text: unknown) {
-        const key = slot && pageDraftKey({ ...slot, family: of });
-        return (
-          slot !== null &&
-          listDrafts(slot.holder).some(
-            (found) => found.key === key && sameText(found.draft.value, text),
-          )
+      function alreadyHeld(own: DraftSlot, text: unknown) {
+        return listDrafts(own.holder).some(
+          (found) =>
+            (found.key === pageDraftKey(own) || continued.has(found.key)) &&
+            found.worldId === own.worldId &&
+            found.family === own.family &&
+            sameText(found.draft.value, text),
         );
       }
     },
