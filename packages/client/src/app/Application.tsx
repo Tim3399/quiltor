@@ -56,9 +56,9 @@ import {
   type DraftOwner,
   draftChanges,
   draftKey,
-  readDraft,
   forgetAccountOnDevice,
   keepDraft,
+  readDraft,
   removeDraft,
   type StoredDraft,
   writeDraft,
@@ -89,17 +89,34 @@ function draftOptions<T>(
   family: DocumentFamily,
   owner: () => DraftOwner | null,
   revision: () => number | undefined,
+  ownDrafts: Set<string>,
 ) {
-  return {
-    onSessionEnded: (unsaved: T) => {
-      writeDraft(owner(), family, unsaved, revision());
-    },
-    // Over the world limit the save is refused as well; the text must not be lost on reload.
-    onQuotaExceeded: (unsaved: T) => {
-      writeDraft(owner(), family, unsaved, revision());
-    },
-    onSaved: () => removeDraft(owner(), family),
+  const keep = (unsaved: T) => {
+    const current = owner();
+    writeDraft(current, family, unsaved, revision());
+    // Only a draft that is really there is this page's: a full store keeps the one before it.
+    const kept = readDraft<T>(current, family);
+    if (current && kept && JSON.stringify(kept.value) === JSON.stringify(unsaved))
+      ownDrafts.add(draftKey(current, family));
   };
+  return {
+    onSessionEnded: keep,
+    // Over the world limit the save is refused as well; the text must not be lost on reload.
+    onQuotaExceeded: keep,
+    onSaved: () => forgetOwnDraft(owner(), family, ownDrafts),
+  };
+}
+
+/**
+ * Removes the draft this page wrote or adopted. One from an earlier visit stays until the
+ * author decides about it; closing its offer decides nothing (T-429).
+ */
+function forgetOwnDraft(
+  owner: DraftOwner | null,
+  family: DocumentFamily,
+  ownDrafts: Set<string>,
+): void {
+  if (owner && ownDrafts.delete(draftKey(owner, family))) removeDraft(owner, family);
 }
 type DocumentsLoad = { worldId: string; generation: number; state: "pending" | "loaded" };
 
@@ -270,17 +287,19 @@ export function App() {
       accountSub && draftWorldId ? { sub: accountSub, worldId: draftWorldId } : null,
     [accountSub, draftWorldId],
   );
+  // The drafts this page wrote or adopted, by key.
+  const [ownDrafts] = useState(() => new Set<string>());
   const manuscriptDraft = useMemo(
-    () => draftOptions<Manuscript>("manuscript", draftOwner, manuscriptRevision),
-    [draftOwner],
+    () => draftOptions<Manuscript>("manuscript", draftOwner, manuscriptRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const figuresDraft = useMemo(
-    () => draftOptions<FigureState>("figures", draftOwner, figuresRevision),
-    [draftOwner],
+    () => draftOptions<FigureState>("figures", draftOwner, figuresRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const storyboardsDraft = useMemo(
-    () => draftOptions<StoryboardState>("storyboards", draftOwner, storyboardsRevision),
-    [draftOwner],
+    () => draftOptions<StoryboardState>("storyboards", draftOwner, storyboardsRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const noteReferenceCandidates = useMemo(
     () =>
@@ -580,11 +599,12 @@ export function App() {
       }
       if (!replaced) throw new Error(t("recoveryDraftChanged"));
       // Loading the server's version is discarding the local one, a kept draft included.
-      if (recoveryFamily) removeDraft(draftOwner(), recoveryFamily);
+      if (recoveryFamily) forgetOwnDraft(draftOwner(), recoveryFamily, ownDrafts);
       if (recoveryFamily) settlePendingLoad(recoveryFamily);
     },
     [
       draftOwner,
+      ownDrafts,
       settlePendingLoad,
       figureHistory.load,
       figureSave.replace,
@@ -658,6 +678,8 @@ export function App() {
     // be told which that was: the draft stands as the unsaved local version and the recovery
     // dialog compares -- the existing conflict path, never a silent overwrite.
     const holdForDecision = () => {
+      const owner = draftOwner();
+      if (owner) ownDrafts.add(draftKey(owner, family));
       setPendingLoads([...pendingLoadsRef.current, family]);
       setDocumentsLoad((load) => load && { ...load, state: "pending" });
       history.change(draft.value);
