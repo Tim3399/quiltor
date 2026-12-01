@@ -304,6 +304,11 @@ class StartTests(TwoProcessTestCase):
         job, _ = server.running_job(world)
         server.crash()
         with socket.socket() as taken:
+            if os.name != "nt":
+                # The crashed server's connections may linger in TIME_WAIT, which refuses a bind
+                # without it. A listening socket still refuses the next server. On Windows the
+                # option would let that server share the port.
+                taken.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             taken.bind(("127.0.0.1", port))
             taken.listen()
             refused = self.start(port)
