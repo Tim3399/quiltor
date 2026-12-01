@@ -34,8 +34,8 @@ rules:
       # same reason applies, and workflow_contract.py (OPTIONAL_JOBS) holds the job to exactly
       # this path. Moved down by T-341 part B (the profile input, its concurrency, the raise step
       # in plan and the macOS exclusion in Core), by the T-338 disk step and by part C (free-disk,
-      # the caches, the raise reason, the budget watcher and three macOS slots); the job is unchanged.
-      - test.yml:1283
+      # the caches, the raise reason, the budget watcher and the macOS slots' own job); the job is unchanged.
+      - test.yml:1444
       # The free-disk composite (T-338, T-341 part C) is called the same way, for the same
       # reason; workflow_contract.py (FREE_DISK_USE) holds the two calls to exactly this path:
       # the six Linux browser slots and the OIDC job.

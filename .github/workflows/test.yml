@@ -634,6 +634,7 @@ jobs:
       - visual-baseline-reach
       - cross-platform-native
       - cross-platform-browser
+      - macos-browser
       - cross-platform-smoke
       - browser-e2e-oidc
     if: always()
@@ -675,6 +676,8 @@ jobs:
           SELECTED_CROSS_PLATFORM_NATIVE: ${{ needs.plan.outputs.run_python != 'false' || needs.plan.outputs.run_rust != 'false' }}
           RESULT_CROSS_PLATFORM_BROWSER: ${{ needs['cross-platform-browser'].result }}
           SELECTED_CROSS_PLATFORM_BROWSER: ${{ needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser != 'false' }}
+          RESULT_MACOS_BROWSER: ${{ needs['macos-browser'].result }}
+          SELECTED_MACOS_BROWSER: ${{ needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser != 'false' }}
           RESULT_CROSS_PLATFORM_SMOKE: ${{ needs['cross-platform-smoke'].result }}
           SELECTED_CROSS_PLATFORM_SMOKE: ${{ needs.plan.outputs.full_matrix != 'true' && needs.plan.outputs.run_browser != 'false' }}
           RESULT_BROWSER_E2E_OIDC: ${{ needs['browser-e2e-oidc'].result }}
@@ -700,6 +703,7 @@ jobs:
           require visual-baseline-reach "$RESULT_VISUAL_BASELINE_REACH" "$SELECTED_VISUAL_BASELINE_REACH"
           require cross-platform-native "$RESULT_CROSS_PLATFORM_NATIVE" "$SELECTED_CROSS_PLATFORM_NATIVE"
           require cross-platform-browser "$RESULT_CROSS_PLATFORM_BROWSER" "$SELECTED_CROSS_PLATFORM_BROWSER"
+          require macos-browser "$RESULT_MACOS_BROWSER" "$SELECTED_MACOS_BROWSER"
           require cross-platform-smoke "$RESULT_CROSS_PLATFORM_SMOKE" "$SELECTED_CROSS_PLATFORM_SMOKE"
           require browser-e2e-oidc "$RESULT_BROWSER_E2E_OIDC" "$SELECTED_BROWSER_E2E_OIDC"
           # Full mode only: every job is selected except the reduced-only smoke test, which must
@@ -719,6 +723,7 @@ jobs:
           full_mode visual-baseline-reach "$SELECTED_VISUAL_BASELINE_REACH" true
           full_mode cross-platform-native "$SELECTED_CROSS_PLATFORM_NATIVE" true
           full_mode cross-platform-browser "$SELECTED_CROSS_PLATFORM_BROWSER" true
+          full_mode macos-browser "$SELECTED_MACOS_BROWSER" true
           full_mode cross-platform-smoke "$SELECTED_CROSS_PLATFORM_SMOKE" false
           full_mode browser-e2e-oidc "$SELECTED_BROWSER_E2E_OIDC" true
           if [ "$status" -ne 0 ]; then
@@ -851,7 +856,8 @@ jobs:
       - name: Portable core
         run: cargo --locked test --workspace --all-targets
 
-  # The full Windows and macOS matrix: the complete product and design suites on both systems.
+  # The full Windows matrix; macos-browser below is its macOS half: the complete product and
+  # design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
   # and the Windows media feature are set up once per slot instead of once per suite.
   #
@@ -864,7 +870,7 @@ jobs:
   # runner's network buffers after more than 115 product tests even with serialized browser
   # contexts. macOS runs three slots (T-321, T-341 part C): with four, Core on macos-15 and the
   # slots took all five concurrent macOS jobs of the free plan, and in four runs of 16 November
-  # macOS jobs ended exactly 15 minutes in without a step (BlobNotFound). Three leave one free;
+  # macOS jobs ended exactly 15 minutes in without a step (BlobNotFound). Two run at once;
   # with four a slot took 10 to 13 minutes, three are not measured with today's suite.
   cross-platform-browser:
     name: Browser on ${{ matrix.label }}
@@ -875,24 +881,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            system: macos
-            label: macos-15 / slot 1 of 3
-            slot: 1
-            slots: 3
-            diagnostics: macos-15-1-of-3
-          - os: macos-15
-            system: macos
-            label: macos-15 / slot 2 of 3
-            slot: 2
-            slots: 3
-            diagnostics: macos-15-2-of-3
-          - os: macos-15
-            system: macos
-            label: macos-15 / slot 3 of 3
-            slot: 3
-            slots: 3
-            diagnostics: macos-15-3-of-3
           - os: windows-2025
             system: windows
             label: windows-2025 / slot 1 of 10
@@ -953,6 +941,179 @@ jobs:
             slot: 10
             slots: 10
             diagnostics: windows-2025-10-of-10
+    env:
+      PYTHONPATH: src
+    steps:
+      # Windows hands out ephemeral TCP ports from 49152-65535 only (16384 ports, the default since
+      # Vista; Microsoft KB 929851). A browser slot opens enough short-lived connections to the
+      # server that the runner ran out of socket buffers (F2, WSAENOBUFS, docs/quality/ci.md).
+      # 10000 + 55535 ends at 65534, the largest range Windows accepts. Fails the job when refused.
+      - name: Widen the dynamic TCP port range
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          netsh int ipv4 set dynamicport tcp start=10000 num=55535
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          netsh int ipv4 show dynamicport tcp
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: "3.12.10"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - run: npm ci
+
+      # T-341 part C (P5): the browser download, keyed by the exact Playwright version of
+      # package-lock.json. The Chromium install below skips what the cache restored.
+      - name: Read the Playwright version
+        id: playwright
+        shell: bash
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/playwright-core'].version")" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/ms-playwright' || runner.os == 'macOS' && '~/Library/Caches/ms-playwright' || '~/.cache/ms-playwright' }}
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+
+      - name: Install Chromium
+        if: runner.os != 'Windows'
+        run: npx playwright install --with-deps chromium
+
+      # Windows installs the browser only: --with-deps enabled Media Foundation on every run
+      # (144-225 s per job) and the suites pass without it (T-45, docs/quality/ci.md).
+      - name: Install Chromium (Windows, browser only)
+        if: runner.os == 'Windows'
+        run: npx playwright install chromium
+
+      - name: Check that Chromium starts
+        if: runner.os == 'Windows'
+        run: node tools/dev/chromium-starts.mjs
+
+      - name: Unit tests
+        if: matrix.slot == 1
+        run: npx vitest run
+
+      - name: Install the application
+        run: python -m pip install --quiet -e .
+
+      - name: Start the application
+        shell: bash
+        run: |
+          # The structured log goes to a file the product suite reads: save-error-id.spec.ts
+          # finds the error id the editor shows in it, and fails in CI without the file.
+          export QUILTOR_LOG_FILE="$RUNNER_TEMP/quiltor-structured.log"
+          echo "PLAYWRIGHT_SERVER_LOG=$QUILTOR_LOG_FILE" >> "$GITHUB_ENV"
+          python apps/web/server.py 8010 --no-open > "$RUNNER_TEMP/quiltor-server.log" 2>&1 &
+          for _ in $(seq 1 60); do
+            curl --fail --silent http://127.0.0.1:8010/ >/dev/null && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/quiltor-server.log"
+          exit 1
+
+      # Both suites run even when the first fails; the step fails if either did.
+      # visual-baseline.spec.ts is part of the product suite and compares this system's images.
+      # Windows keeps one worker per suite: Chromium failed with ERR_NO_BUFFER_SPACE there.
+      - name: Run product and design shards
+        env:
+          PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-2025' && env.WORKERS_WINDOWS || env.WORKERS_MACOS }}
+          SYSTEM: ${{ matrix.system }}
+          SLOT: ${{ matrix.slot }}
+          SLOTS: ${{ matrix.slots }}
+        shell: bash
+        run: |
+          set +e
+          lists="$RUNNER_TEMP/test-lists"
+          if [ "$SYSTEM" = windows ]; then
+            shape=(--max-tests 100 --offset "1=186000")
+          else
+            shape=(--offset "1=150000")
+          fi
+          node tools/dev/test-shards.mjs select --os "$SYSTEM" --slots "$SLOTS" --slot "$SLOT" "${shape[@]}" --out-dir "$lists"
+          select_status=$?
+          product_status=1
+          design_status=1
+          if [ "$select_status" -eq 0 ]; then
+            echo "Product browser tests of slot $SLOT"
+            PLAYWRIGHT_FULLY_PARALLEL=1 PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/product.json \
+              npx playwright test --test-list "$lists/product.txt" --output=test-results/product --reporter=line,json
+            product_status=$?
+
+            echo "Design browser tests of slot $SLOT"
+            PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json \
+              npx playwright test --config playwright.design.config.ts \
+              --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
+            design_status=$?
+          fi
+          df -h . 2>&1
+
+          if [ "$select_status" -ne 0 ] || [ "$product_status" -ne 0 ] || [ "$design_status" -ne 0 ]; then
+            echo "::error::Browser slot failures: select=$select_status product=$product_status design=$design_status"
+            exit 1
+          fi
+
+      - name: Upload test durations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: browser-durations-${{ matrix.diagnostics }}
+          if-no-files-found: ignore
+          retention-days: 7
+          path: test-results/reports/*.json
+
+      - name: Upload browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: cross-platform-browser-${{ matrix.diagnostics }}-diagnostics
+          if-no-files-found: ignore
+          path: |
+            test-results/**
+            ${{ runner.temp }}/quiltor-server.log
+
+  # The macOS slots, a job of their own (T-341 part C) so that max-parallel holds back macOS alone:
+  # the free plan runs five macOS jobs at once, and Core on macos-15 plus two slots take three.
+  # The third slot starts when one of the two ends. The steps are those of the job above, letter
+  # for letter; workflow_contract.py compares them.
+  macos-browser:
+    name: Browser on ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - os: macos-15
+            system: macos
+            label: macos-15 / slot 1 of 3
+            slot: 1
+            slots: 3
+            diagnostics: macos-15-1-of-3
+          - os: macos-15
+            system: macos
+            label: macos-15 / slot 2 of 3
+            slot: 2
+            slots: 3
+            diagnostics: macos-15-2-of-3
+          - os: macos-15
+            system: macos
+            label: macos-15 / slot 3 of 3
+            slot: 3
+            slots: 3
+            diagnostics: macos-15-3-of-3
     env:
       PYTHONPATH: src
     steps:

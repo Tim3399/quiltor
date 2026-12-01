@@ -19,7 +19,7 @@
     "python": "backend job, and the backend suite in cross-platform-native",
     "rust": "portable-core, and cargo test in cross-platform-native",
     "client": "frontend job after npm run check: unit tests, type check, build, dist/ comparison",
-    "browser": "browser-e2e-shards, visual-baseline-reach, cross-platform-browser or cross-platform-smoke",
+    "browser": "browser-e2e-shards, visual-baseline-reach, cross-platform-browser, macos-browser or cross-platform-smoke",
     "lint": "workflow-docker-shell-lint: actionlint, hadolint, shellcheck, osv-scanner",
     "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, Linux only"
   },

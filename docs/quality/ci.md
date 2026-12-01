@@ -84,7 +84,8 @@ node tools/dev/ci-budget.mjs quota --days 30
 | `failed`       | the base's copy of the filter failed                                    |
 
 `workflow_contract.py` holds that the raise step writes exactly these and that the watcher knows
-exactly these. The Implementer runs `quota` weekly with `ci-minutes.mjs` and writes both numbers
+exactly these. The quota reads attempt 1 of each run only: a rerun that decides differently is
+not counted. The Implementer runs `quota` weekly with `ci-minutes.mjs` and writes both numbers
 here.
 
 **Docs-only runs (plan P6), measured 2026-11-23:** of the 173 manual Test runs from 23 October to
@@ -478,11 +479,12 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
 - **macOS** runs three slots (T-321, T-341 part C). With four (T-160), Core on macos-15 and the
   slots took all five macOS jobs the free plan runs at once, and in four runs of 16 November
   (43875336209, 43895655339, 43914114243, 43922822580) macOS jobs ended exactly 15 minutes in
-  without a step (BlobNotFound). Three slots leave one free; with four a slot now takes 10 to
+  without a step (BlobNotFound). With four a slot now takes 10 to
   13 minutes; how long three take with today's suite is not measured (T-160's 9 to 10.7 are older).
   Whether it ends the aborts is not shown either: the next full runs decide. `workflow_contract.py` holds full mode to at most four macOS jobs.
-  `max-parallel` is not used: the macOS and Windows slots share one matrix, and it would hold the
-  ten Windows slots back as well.
+  They are a job of their own, `macos-browser`, with `max-parallel: 2`: Core and two slots run at
+  once, and the third slot starts when one of the two ends, so the full run's macOS part takes
+  about two slots in a row. In the Windows job the limit would hold its ten slots back as well.
 
 Contracts: `tools/dev/test-shards.test.mjs` (in `npm run check` through `test:tools`)
 reads the slot shapes from test.yml, lists the current suites and checks for every system that

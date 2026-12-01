@@ -1848,7 +1848,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
         workflow_contract.validate_product_server_log(sources)
         for setting in workflow_contract.SERVER_LOG_SETTINGS:
             with self.subTest(removed=setting):
-                self.assertEqual(sources[TEST_WORKFLOW].count(setting), 3)
+                self.assertEqual(sources[TEST_WORKFLOW].count(setting), 4)
                 mutated = {TEST_WORKFLOW: sources[TEST_WORKFLOW].replace(setting, "true", 1)}
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "log file"):
                     workflow_contract.validate_product_server_log(mutated)
@@ -2283,12 +2283,21 @@ class WorkflowBoundaryTests(unittest.TestCase):
                     workflow_contract.validate_profile_raise(mutated)
 
     def test_t321_macos_leaves_one_job_free(self):
-        """Full mode starts Core and three macOS slots, one below the free plan's five."""
+        """Full mode runs Core and two macOS slots at once, below the free plan's five."""
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_full_matrix_coverage(sources)
         self.assertEqual(workflow_contract.MACOS_JOBS_PER_RUN, 4)
         four = dict(workflow_contract.FULL_MATRIX_EXPANSIONS)
-        four["cross-platform-browser"] += 1
+        four["macos-browser"] += 1
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
+            "            diagnostics: macos-15-3-of-3\n",
+            "            diagnostics: macos-15-3-of-3\n"
+            "          - os: macos-15\n            system: macos\n"
+            "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
+            "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
+            1,
+        )
         with (
             patch.object(
                 workflow_contract,
@@ -2297,17 +2306,69 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             patch.object(workflow_contract, "FULL_MATRIX_EXPANSIONS", four),
         ):
-            mutated = dict(sources)
-            mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
-                "          - os: windows-2025\n",
-                "          - os: macos-15\n            system: macos\n"
-                "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
-                "            slots: 4\n            diagnostics: macos-15-4-of-4\n"
-                "          - os: windows-2025\n",
-                1,
-            )
-            with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "one stays free"):
+            # Four slots, two at once: the limit is what runs together.
+            workflow_contract.validate_full_matrix_coverage(mutated)
+            with (
+                patch.object(workflow_contract, "MACOS_MAX_PARALLEL", 4),
+                self.assertRaisesRegex(workflow_contract.WorkflowContractError, "one stays free"),
+            ):
                 workflow_contract.validate_full_matrix_coverage(mutated)
+
+    def test_t341_max_parallel_holds_back_macos_alone(self):
+        sources = workflow_contract._workflow_sources()
+        workflow = sources[TEST_WORKFLOW]
+        limit = "      max-parallel: 2\n"
+        windows = workflow_contract._job_body(workflow, "cross-platform-browser")
+        macos = workflow_contract._job_body(workflow, "macos-browser")
+        for name, old, new, error in (
+            ("limit removed", macos, macos.replace(limit, ""), "alone sets max-parallel"),
+            (
+                "three at once",
+                macos,
+                macos.replace(limit, "      max-parallel: 3\n"),
+                "alone sets max-parallel",
+            ),
+            (
+                "Windows held back as well",
+                windows,
+                windows.replace("      fail-fast: false\n", "      fail-fast: false\n" + limit),
+                "alone sets max-parallel",
+            ),
+            (
+                "the steps drift apart",
+                macos,
+                macos.replace("      - run: npm ci\n", "      - run: npm ci --no-audit\n"),
+                "letter for letter",
+            ),
+            (
+                "a macOS slot on the Windows job",
+                windows,
+                windows.replace(
+                    "      matrix:\n        include:\n",
+                    "      matrix:\n        include:\n"
+                    "          - os: macos-15\n            system: macos\n"
+                    "            label: macos-15 / slot 1 of 3\n            slot: 1\n"
+                    "            slots: 3\n            diagnostics: macos-15-1-of-3\n",
+                ),
+                "one entry per slot",
+            ),
+            (
+                "macOS outside the full profile",
+                macos,
+                macos.replace("needs.plan.outputs.full_matrix == 'true' && ", ""),
+                "missing shard evidence",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertNotEqual(old, new)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = workflow.replace(old, new, 1)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_cross_platform_browser_sharding(mutated)
+
+    def test_t341_the_budget_watcher_is_the_only_report_job(self):
+        """A report job stands outside the verdict: another one would be a job nothing gates."""
+        self.assertEqual(workflow_contract.REPORT_JOBS, {"ci-budget"})
 
     def test_type_check_extras_follow_pyproject(self):
         sources = workflow_contract._workflow_sources()
@@ -2971,9 +3032,12 @@ FULL_JOBS = {
     "visual-baseline-reach",
     "cross-platform-native",
     "cross-platform-browser",
+    "macos-browser",
     "browser-e2e-oidc",
 }
-REDUCED_ALL_JOBS = (FULL_JOBS - {"cross-platform-browser"}) | {"cross-platform-smoke"}
+REDUCED_ALL_JOBS = (FULL_JOBS - {"cross-platform-browser", "macos-browser"}) | {
+    "cross-platform-smoke"
+}
 
 
 def _expression(line):
@@ -3342,6 +3406,7 @@ class PathFilterContractTests(unittest.TestCase):
         for job in ("frontend", "backend", "browser-e2e-shards", "cross-platform-native"):
             self.assertIn(job, running)
         self.assertNotIn("cross-platform-browser", running)
+        self.assertNotIn("macos-browser", running)
         self.assertIn("cross-platform-smoke", running)
         _, _, outputs = simulate_plan(
             self.workflow, "workflow_dispatch", "refs/heads/x", None, "integration"
@@ -3527,7 +3592,7 @@ class PathFilterContractTests(unittest.TestCase):
                 *[
                     name
                     for name in workflow_contract.FILTERED_JOBS
-                    if name != "cross-platform-browser"
+                    if name not in ("cross-platform-browser", "macos-browser")
                 ],
             ],
         )
@@ -4186,7 +4251,7 @@ def gate_values(full_matrix, selected=None, results=None):
     if full_matrix == "true":
         off = set(workflow_contract.REDUCED_ONLY)
     else:
-        off = {"cross-platform-browser"}
+        off = set(workflow_contract.CROSS_PLATFORM_JOBS)
     for name in workflow_contract.FILTERED_JOBS:
         job = workflow_contract._env_name(name)
         chosen = (selected or {}).get(name, "false" if name in off else "true")
@@ -4231,14 +4296,19 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 13},
+            {
+                "browser-e2e-shards": 6,
+                "cross-platform-native": 2,
+                "cross-platform-browser": 10,
+                "macos-browser": 3,
+            },
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
         validate = workflow_contract.validate_full_matrix_coverage
         validate(self.sources)
-        with patch.object(workflow_contract, "MACOS_JOBS_PER_RUN", 3):
-            with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "4 macOS jobs"):
+        with patch.object(workflow_contract, "MACOS_JOBS_PER_RUN", 2):
+            with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "3 macOS jobs"):
                 validate(self.sources)
 
     def test_c1_coverage_mutations(self):
@@ -4265,12 +4335,12 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "browser-e2e-shards expands to 5 jobs",
             ),
             (
-                "an include row of the cross-platform matrix dropped",
+                "an include row of the macOS matrix dropped",
                 "          - os: macos-15\n            system: macos\n"
                 "            label: macos-15 / slot 3 of 3\n            slot: 3\n"
                 "            slots: 3\n            diagnostics: macos-15-3-of-3\n",
                 "",
-                "cross-platform-browser expands to 12 jobs",
+                "macos-browser expands to 2 jobs",
             ),
             (
                 "a matrix the contract cannot count",
@@ -4625,7 +4695,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "a multi-line condition",
                 "        if: runner.os == 'Windows'\n",
                 "        if: >-\n          runner.os == 'Windows'\n",
-                6,
+                9,
             ),
         ):
             with self.subTest(name=name):

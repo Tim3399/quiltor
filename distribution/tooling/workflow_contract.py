@@ -627,16 +627,16 @@ def validate_playwright_worker_settings(sources: dict[Path, str]) -> None:
     for name, value in declared.items():
         if not re.fullmatch(r"[1-9][0-9]*", value):
             raise WorkflowContractError(f"{name} must be a positive integer, not {value!r}")
-    for job in ("browser-e2e-shards", "cross-platform-browser", "cross-platform-smoke"):
+    for job in BROWSER_JOBS:
         body = _job_body(workflow, job)
         if re.search(r"PLAYWRIGHT_WORKERS(?:=|: )\s*[\"']?[0-9]", body) or "&& '1' ||" in body:
             raise WorkflowContractError(
                 f"{job} must take its Playwright worker count from the WORKERS_* settings, "
                 "not a literal"
             )
-    if workflow.count(CROSS_PLATFORM_WORKERS_BINDING) != 2:
+    if workflow.count(CROSS_PLATFORM_WORKERS_BINDING) != 3:
         raise WorkflowContractError(
-            "the cross-platform browser slots and the smoke specs must both bind "
+            "both cross-platform browser jobs and the smoke specs must bind "
             "PLAYWRIGHT_WORKERS to the Windows and macOS settings"
         )
 
@@ -677,77 +677,97 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     """Keep the full Windows and macOS matrix complete, balanced and fail-closed."""
 
     workflow = sources[WORKFLOW_ROOT / "test.yml"]
-    browser = _job_body(workflow, "cross-platform-browser")
     product_config = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
     parallel_switch = 'fullyParallel: process.env.PLAYWRIGHT_FULLY_PARALLEL === "1"'
     if product_config.count(parallel_switch) != 1:
         raise WorkflowContractError(
             "product Playwright config must expose one exact opt-in test-level sharding switch"
         )
-    entries = re.findall(
-        r"^\s+- os: (macos-15|windows-2025)\n"
-        r"^[ \t]+system: ([^\n]+)\n"
-        r"^[ \t]+label: ([^\n]+)\n"
-        r"^[ \t]+slot: ([^\n]+)\n"
-        r"^[ \t]+slots: ([^\n]+)\n"
-        r"^[ \t]+diagnostics: ([^\n]+)$",
-        browser,
-        re.MULTILINE,
-    )
-    expected = {
-        (
-            os,
-            system,
-            f"{os} / slot {slot} of {count}",
-            str(slot),
-            str(count),
-            f"{os}-{slot}-of-{count}",
+    for job, systems in CROSS_PLATFORM_JOBS.items():
+        browser = _job_body(workflow, job)
+        entries = re.findall(
+            r"^\s+- os: (macos-15|windows-2025)\n"
+            r"^[ \t]+system: ([^\n]+)\n"
+            r"^[ \t]+label: ([^\n]+)\n"
+            r"^[ \t]+slot: ([^\n]+)\n"
+            r"^[ \t]+slots: ([^\n]+)\n"
+            r"^[ \t]+diagnostics: ([^\n]+)$",
+            browser,
+            re.MULTILINE,
         )
-        for os, system, count in CROSS_PLATFORM_SLOTS
-        for slot in range(1, count + 1)
-    }
-    if len(entries) != len(expected) or set(entries) != expected:
-        raise WorkflowContractError(
-            "the full cross-platform matrix must run slots 1..3 on macOS and 1..10 on Windows, "
-            "each with both suites, one entry per slot, with unique diagnostics"
-        )
-    if "--shard=" in browser:
-        raise WorkflowContractError(
-            "the cross-platform slots must run their duration-assigned tests, none by count"
-        )
-
-    required_evidence = (
-        "name: Browser on ${{ matrix.label }}",
-        "    needs: plan\n",
-        FULL_MATRIX_GUARD,
-        "fail-fast: false",
-        "if: matrix.slot == 1",
-        "run: npx vitest run",
-        CROSS_PLATFORM_WORKERS_BINDING,
-        "SYSTEM: ${{ matrix.system }}",
-        "SLOT: ${{ matrix.slot }}",
-        "SLOTS: ${{ matrix.slots }}",
-        "set +e",
-        'if [ "$SYSTEM" = windows ]; then',
-        'shape=(--max-tests 100 --offset "1=186000")',
-        'shape=(--offset "1=150000")',
-        'node tools/dev/test-shards.mjs select --os "$SYSTEM" --slots "$SLOTS" --slot "$SLOT" '
-        '"${shape[@]}" --out-dir "$lists"',
-        *SLOT_RUN_EVIDENCE,
-        "PLAYWRIGHT_FULLY_PARALLEL=1 PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/product.json",
-        "PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json",
-        "name: cross-platform-browser-${{ matrix.diagnostics }}-diagnostics",
-        "name: browser-durations-${{ matrix.diagnostics }}",
-        "test-results/**",
-        "${{ runner.temp }}/quiltor-server.log",
-    )
-    for evidence in required_evidence:
-        if evidence not in browser:
-            raise WorkflowContractError(
-                f"cross-platform browser matrix is missing shard evidence: {evidence}"
+        expected = {
+            (
+                os,
+                system,
+                f"{os} / slot {slot} of {count}",
+                str(slot),
+                str(count),
+                f"{os}-{slot}-of-{count}",
             )
-    if "continue-on-error" in browser:
-        raise WorkflowContractError("cross-platform browser shards must fail closed")
+            for os, system, count in CROSS_PLATFORM_SLOTS
+            if system in systems
+            for slot in range(1, count + 1)
+        }
+        if len(entries) != len(expected) or set(entries) != expected:
+            raise WorkflowContractError(
+                "the full cross-platform matrix must run slots 1..3 on macOS and 1..10 on Windows, "
+                "each with both suites, one entry per slot, with unique diagnostics"
+            )
+        if "--shard=" in browser:
+            raise WorkflowContractError(
+                "the cross-platform slots must run their duration-assigned tests, none by count"
+            )
+
+        required_evidence = (
+            "name: Browser on ${{ matrix.label }}",
+            "    needs: plan\n",
+            FULL_MATRIX_GUARD,
+            "fail-fast: false",
+            "if: matrix.slot == 1",
+            "run: npx vitest run",
+            CROSS_PLATFORM_WORKERS_BINDING,
+            "SYSTEM: ${{ matrix.system }}",
+            "SLOT: ${{ matrix.slot }}",
+            "SLOTS: ${{ matrix.slots }}",
+            "set +e",
+            'if [ "$SYSTEM" = windows ]; then',
+            'shape=(--max-tests 100 --offset "1=186000")',
+            'shape=(--offset "1=150000")',
+            'node tools/dev/test-shards.mjs select --os "$SYSTEM" --slots "$SLOTS" --slot "$SLOT" '
+            '"${shape[@]}" --out-dir "$lists"',
+            *SLOT_RUN_EVIDENCE,
+            "PLAYWRIGHT_FULLY_PARALLEL=1 PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/product.json",
+            "PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json",
+            "name: cross-platform-browser-${{ matrix.diagnostics }}-diagnostics",
+            "name: browser-durations-${{ matrix.diagnostics }}",
+            "test-results/**",
+            "${{ runner.temp }}/quiltor-server.log",
+        )
+        for evidence in required_evidence:
+            if evidence not in browser:
+                raise WorkflowContractError(
+                    f"cross-platform browser matrix is missing shard evidence: {evidence}"
+                )
+        if "continue-on-error" in browser:
+            raise WorkflowContractError("cross-platform browser shards must fail closed")
+    steps = {
+        _job_body(workflow, job).partition("\n    env:\n")[2].partition("\n  #")[0].rstrip()
+        for job in CROSS_PLATFORM_JOBS
+    }
+    if len(steps) != 1:
+        raise WorkflowContractError(
+            "cross-platform-browser and macos-browser must run the same steps, letter for letter"
+        )
+    limits = {
+        name: found
+        for name, body in _job_blocks(workflow)
+        if (found := re.findall(r"^\s*max-parallel: ([^\n]+)$", body, re.MULTILINE))
+    }
+    if limits != {MACOS_BROWSER_JOB: [str(MACOS_MAX_PARALLEL)]}:
+        raise WorkflowContractError(
+            f"{MACOS_BROWSER_JOB} alone sets max-parallel, to {MACOS_MAX_PARALLEL}: the Windows "
+            "slots must not wait for macOS"
+        )
 
 
 PLAYWRIGHT_LINUX = "tools/dev/playwright-linux.sh"
@@ -988,6 +1008,10 @@ SLOT_RUN_EVIDENCE = (
 )
 # (runner, the system name tools/dev/test-shards.mjs takes, slots)
 CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 3), ("windows-2025", "windows", 10))
+# macOS has a job of its own, the only one with max-parallel (T-341 part C).
+MACOS_BROWSER_JOB = "macos-browser"
+MACOS_MAX_PARALLEL = 2
+CROSS_PLATFORM_JOBS = {"cross-platform-browser": ("windows",), MACOS_BROWSER_JOB: ("macos",)}
 LINUX_BROWSER_GUARD = "    if: needs.plan.outputs.run_browser == 'true'"
 FULL_MATRIX_GUARD = (
     "if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'"
@@ -1155,8 +1179,9 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(
                 f"test.yml:{name} reads github.event_name; matrix decisions belong to the plan job"
             )
-    if FULL_MATRIX_GUARD not in _job_body(workflow, "cross-platform-browser"):
-        raise WorkflowContractError("the full cross-platform matrix must run on the plan decision")
+    for job in CROSS_PLATFORM_JOBS:
+        if FULL_MATRIX_GUARD not in _job_body(workflow, job):
+            raise WorkflowContractError(f"test.yml:{job} must run on the plan decision")
     if REDUCED_MATRIX_GUARD not in _job_body(workflow, "cross-platform-smoke"):
         raise WorkflowContractError("the cross-platform smoke test must run on the reduced matrix")
 
@@ -1235,6 +1260,10 @@ FILTERED_JOBS = {
         "needs.plan.outputs.run_python != 'false' || needs.plan.outputs.run_rust != 'false'",
     ),
     "cross-platform-browser": (
+        FULL_MATRIX_GUARD.removeprefix("if: "),
+        "needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser != 'false'",
+    ),
+    MACOS_BROWSER_JOB: (
         FULL_MATRIX_GUARD.removeprefix("if: "),
         "needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser != 'false'",
     ),
@@ -1368,7 +1397,7 @@ def lint_programs(workflow: str, package_json: str, tracked: list[str]) -> list[
 
 
 # The jobs of the browser group; what they run decides which tests run on which slot.
-BROWSER_JOBS = ("browser-e2e-shards", "cross-platform-browser", "cross-platform-smoke")
+BROWSER_JOBS = ("browser-e2e-shards", *CROSS_PLATFORM_JOBS, "cross-platform-smoke")
 
 
 def browser_programs(workflow: str, package_json: str, tracked: list[str]) -> list[str]:
@@ -1912,13 +1941,17 @@ REDUCED_ONLY = frozenset({"cross-platform-smoke"})
 FULL_MATRIX_EXPANSIONS = {
     "browser-e2e-shards": 6,
     "cross-platform-native": 2,
-    "cross-platform-browser": sum(count for _, _, count in CROSS_PLATFORM_SLOTS),
+    **{
+        job: sum(count for _, system, count in CROSS_PLATFORM_SLOTS if system in systems)
+        for job, systems in CROSS_PLATFORM_JOBS.items()
+    },
 }
 # The free plan runs five macOS jobs at once (T-160). In full mode test.yml starts Core on
-# macos-15 and every macOS browser slot together; Release Build's macos-direct needs the tests.
+# macos-15 and two macOS browser slots (max-parallel) together; Release Build's macos-direct
+# needs the tests.
 MACOS_CONCURRENT_LIMIT = 5
 # T-321, T-341 part C: with all five taken, macOS jobs of four runs on 16 November ended 15 minutes
-# in without a step. Full mode leaves one free: Core plus three browser slots.
+# in without a step. Full mode leaves at least one free: Core plus two browser slots at once.
 MACOS_JOBS_PER_RUN = MACOS_CONCURRENT_LIMIT - 1
 TEST_TRIGGERS = ("pull_request", "workflow_dispatch", "workflow_call")
 # T-345: the three verdicts. Only FULL_SUCCESS is release evidence. TREE_REUSED is reserved for a
@@ -2084,7 +2117,8 @@ def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
                 f"test.yml:{name} expands to {count} jobs in full mode; the contract expects "
                 f"{expected}"
             )
-    macos_jobs = 1 + sum(count for os, _, count in CROSS_PLATFORM_SLOTS if os == "macos-15")
+    slots = sum(count for os, _, count in CROSS_PLATFORM_SLOTS if os == "macos-15")
+    macos_jobs = 1 + min(slots, MACOS_MAX_PARALLEL)
     if macos_jobs > MACOS_JOBS_PER_RUN:
         raise WorkflowContractError(
             f"test.yml starts {macos_jobs} macOS jobs at once in full mode; the free plan runs "
