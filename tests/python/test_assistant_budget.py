@@ -33,11 +33,9 @@ from quiltor.modules.assistant.contract import (
     structured_world_state,
     task_contract,
 )
-from quiltor.modules.assistant.jobs import classify_assistant_error
 from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
-    ExtractionPartFailedError,
     InferenceDeadlineError,
     InferenceTimeoutError,
     InferenceUnavailableError,
@@ -720,28 +718,28 @@ class ExtractionPartsTests(CompletionBudgetTests):
         self.assertEqual(len(inference.calls), 1)
         self.assertNotIn("error", result)
 
-    def test_a_second_schema_error_in_a_later_part_fails_the_run(self):
-        manuscript, chapter_id, _ = marked_chapter(2000)
+    def test_a_second_schema_error_in_a_later_part_costs_that_part(self):
+        manuscript, chapter_id, _ = marked_chapter(4000)
         runtime, inference = self.relay(0.9)
         invoke = inference.invoke
         attempts = {"part 2": 0}
 
         def broken(payload):
-            if len(inference.calls) >= 1:
+            if len(inference.calls) >= 1 and attempts["part 2"] < 2 * PART_CALLS:
                 attempts["part 2"] += 1
                 raise InferenceValidationError("schema: $.step anyOf")
             return invoke(payload)
 
         inference.invoke = broken
-        with self.assertRaises(ExtractionPartFailedError) as raised:
-            runtime.complete(
-                EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
-            )
-        self.assertIn("part 2", str(raised.exception))
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
         self.assertEqual(attempts["part 2"], 2 * PART_CALLS)
-        self.assertEqual(classify_assistant_error(raised.exception), "extraction_part_failed")
+        self.assertGreater(len(inference.calls), 1)
+        self.assertIs(result["extraction"]["complete"], False)
+        self.assertEqual([m["reason"] for m in result["extraction"]["missing"]], ["validation"])
 
-    def test_a_later_part_that_fails_fails_the_run_and_names_the_part(self):
+    def test_a_later_part_that_fails_is_named_as_missing(self):
         manuscript, chapter_id, _ = marked_chapter(2000)
         runtime, inference = self.relay(0.9)
         invoke = inference.invoke
@@ -752,35 +750,34 @@ class ExtractionPartsTests(CompletionBudgetTests):
             return invoke(payload)
 
         inference.invoke = broken
-        with self.assertRaises(ExtractionPartFailedError) as raised:
-            runtime.complete(
-                EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
-            )
-        self.assertIn("part 2", str(raised.exception))
-        self.assertEqual(classify_assistant_error(raised.exception), "extraction_part_failed")
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertEqual(len(inference.calls), 1)
+        first = result["extraction"]["missing"][0]
+        self.assertEqual((first["chapterId"], first["reason"]), (chapter_id, "timeout"))
 
-    def test_a_part_out_of_time_ends_the_run_as_incomplete_without_a_retry(self):
-        # D-238: past the time of a part or of the job the chapter is not finished; that is
-        # extraction_incomplete, and a retry would only take the same time again.
-        manuscript, chapter_id, _ = marked_chapter(2000)
+    def test_a_part_out_of_time_is_missing_without_a_retry(self):
+        # D-238: past the time of a part a retry would only take the same time again; the next
+        # part has its own time (T-416).
+        manuscript, chapter_id, _ = marked_chapter(4000)
         runtime, inference = self.relay(0.9)
         invoke = inference.invoke
         attempts = {"part 2": 0}
 
         def late(payload):
-            if len(inference.calls) >= 1:
+            if len(inference.calls) >= 1 and not attempts["part 2"]:
                 attempts["part 2"] += 1
                 raise InferenceDeadlineError(20 * 60.0)
             return invoke(payload)
 
         inference.invoke = late
-        with self.assertRaises(ExtractionIncompleteError) as raised:
-            runtime.complete(
-                EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
-            )
-        self.assertIn("part 2", str(raised.exception))
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
         self.assertEqual(attempts["part 2"], 1)
-        self.assertEqual(classify_assistant_error(raised.exception), "extraction_incomplete")
+        self.assertGreater(len(inference.calls), 1)
+        self.assertEqual([m["reason"] for m in result["extraction"]["missing"]], ["timeout"])
 
     def test_every_part_opens_its_own_time(self):
         manuscript, chapter_id, _ = marked_chapter(2000)
@@ -933,9 +930,9 @@ class ExtractionPartsTests(CompletionBudgetTests):
         self.assertEqual([m for m in markers if m not in self.sent_text(inference)], [])
         self.assert_calls_fit(inference)
 
-    def test_the_part_limit_in_the_loop_is_an_error_when_the_estimate_falls_short(self):
+    def test_the_part_limit_in_the_loop_leaves_the_rest_missing_when_the_estimate_falls_short(self):
         # The estimate guards the limit before each call; should it ever fall short, the loop
-        # still stops with an error and never returns a part of the chapter as a result.
+        # still stops and never returns a part of the chapter as if it were complete.
         from quiltor.modules.assistant import completion
 
         manuscript, chapter_id, _ = marked_chapter(9000)
@@ -943,12 +940,16 @@ class ExtractionPartsTests(CompletionBudgetTests):
         with (
             mock.patch.object(completion, "MAX_EXTRACTION_PARTS", 2),
             mock.patch.object(completion, "_parts_needed", return_value=1),
-            self.assertRaises(ExtractionIncompleteError),
         ):
-            runtime.complete(
+            result = runtime.complete(
                 EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
             )
         self.assertEqual(len(inference.calls), 2)
+        self.assertIs(result["extraction"]["complete"], False)
+        self.assertEqual(
+            [(m["scope"], m["reason"]) for m in result["extraction"]["missing"]],
+            [("from", "too_long"), ("note", "too_long")],
+        )
 
     def test_a_cancelled_job_starts_no_further_batch_group(self):
         # Two long chapters, one group each; the job is cancelled when the first group is done,

@@ -519,6 +519,15 @@ class AssistantJobRunner:
             terminal = self.store.finish_success(job_id, response, interaction_id)
             if terminal and terminal["status"] == "completed":
                 self.metrics.increment("assistant_jobs_completed")
+                # A partial extraction is a completed job; what failed in it is counted here.
+                for step in result.get("agentTrace") or []:
+                    if isinstance(step, dict) and step.get("step") == "extraction_failures":
+                        for failure in step.get("failures") or []:
+                            self.metrics.increment(
+                                "assistant_extraction_parts_failed",
+                                error=str(failure.get("error")),
+                                reason=str(failure.get("reason")),
+                            )
                 self.metrics.observe("assistant_job_duration_seconds", time.monotonic() - started)
                 self.structured_logger.event(
                     "info",
