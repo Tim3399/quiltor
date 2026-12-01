@@ -8,9 +8,11 @@ count across the borders of its chapter groups.
 from __future__ import annotations
 
 import re
+import traceback
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import PurePath
 from typing import Any
 
 from quiltor.domain.story_world.knowledge import chapter_parts, scoped_chapters
@@ -18,6 +20,7 @@ from quiltor.modules.assistant.engines import ClientEngineFailure
 from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
+    ExtractionPartFailedError,
     IncompleteInferenceResponse,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
@@ -85,6 +88,38 @@ def reason_of(exc: Exception) -> str:
     if isinstance(exc, ExtractionIncompleteError):
         return "other"
     return "too_long" if isinstance(exc, InferenceContextTooLargeError) else "other"
+
+
+def is_expected(exc: BaseException) -> bool:
+    """A failure of the engine or of the text. Anything else is a bug in a program."""
+    return isinstance(
+        exc,
+        (
+            ExtractionPartFailedError,
+            IncompleteInferenceResponse,
+            InferenceContextTooLargeError,
+            InferenceTimeoutError,
+            InferenceUnavailableError,
+            InferenceValidationError,
+        ),
+    )
+
+
+def whereabouts(exc: BaseException) -> str:
+    """Where an unexpected exception came from: types, places and the length of its text. Never
+    the text itself, nor a source line: a KeyError or a decoder error quotes what it was given,
+    and that can be the author's manuscript (F-416-8)."""
+    chain: list[str] = []
+    current: BaseException | None = exc
+    while current is not None and len(chain) < 5:
+        frames = traceback.extract_tb(current.__traceback__)[-12:]
+        places = " < ".join(
+            f"{PurePath(frame.filename).name}:{frame.lineno} {frame.name}"
+            for frame in reversed(frames)
+        )
+        chain.append(f"{type(current).__name__} ({len(str(current))} characters) at {places}")
+        current = current.__cause__ or current.__context__
+    return " caused by ".join(chain)
 
 
 def _size(text: object) -> int:
@@ -197,6 +232,8 @@ class ExtractionRun:
     first_error: Exception | None = None
     stopped: bool = False
     _gaps: dict[str, list[tuple[int, int, str]]] = field(default_factory=dict)
+    #: What every failed part ended with, by type and reason only (F-416-8).
+    failures: list[dict[str, str]] = field(default_factory=list)
     _notes: dict[str, str] = field(default_factory=dict)
 
     def answered(self) -> None:
@@ -204,6 +241,7 @@ class ExtractionRun:
         self.failed_in_a_row = 0
 
     def failed(self, exc: Exception, part: int) -> None:
+        self.failures.append({"error": type(exc).__name__, "reason": reason_of(exc)})
         if self.first_error is None:
             self.first_error = exc
             if isinstance(exc, InferenceDeadlineError):
@@ -235,28 +273,19 @@ class ExtractionRun:
         chapter_ids: Sequence[str],
         positions: Positions,
         reason: str,
-        original: Mapping[str, object],
     ) -> None:
-        """Everything still in ``manuscript`` stays unread. The note of a chapter never begun
-        goes with the chapter."""
-        sizes = {
-            str(chapter.get("id")): _size(chapter.get("body"))
-            for chapter in scoped_chapters(original, chapter_ids)
-        }
-        notes = []
-        for chapter in scoped_chapters(manuscript, chapter_ids):
-            chapter_id = str(chapter.get("id"))
-            whole = (
-                sizes.get(chapter_id) and len(positions.get(chapter_id, [])) == sizes[chapter_id]
-            )
-            if _size(chapter.get("note")) and not whole:
-                notes.append(chapter_id)
+        """Everything still in ``manuscript`` stays unread."""
+        notes = [
+            str(chapter.get("id"))
+            for chapter in scoped_chapters(manuscript, chapter_ids)
+            if _size(chapter.get("note"))
+        ]
         self.lost(positions, notes, reason)
 
     def skip(self, manuscript: Mapping[str, object], chapter_ids: Sequence[str]) -> None:
         """A group that was never begun."""
         positions = start_positions(manuscript, chapter_ids)
-        self.lose_rest(manuscript, chapter_ids, positions, STOPPED, manuscript)
+        self.lose_rest(manuscript, chapter_ids, positions, STOPPED)
 
     def missing(
         self, manuscript: Mapping[str, object], chapter_ids: Sequence[str] | None, language: str
@@ -275,8 +304,10 @@ class ExtractionRun:
             body = str(chapter.get("body") or "")
             total = _size(body)
             gaps = sorted(self._gaps.get(chapter_id, []))
-            if gaps and sum(end - first for first, end, _ in gaps) == total:
-                # Nothing of it was read, whatever the reasons: the first one began it.
+            whole = bool(gaps) and sum(end - first for first, end, _ in gaps) == total
+            if whole:
+                # Nothing of it was read, whatever the reasons: the first one began it. Its note
+                # goes with it (F-416-7).
                 entries.append({**base, "scope": "chapter", "reason": gaps[0][2]})
                 gaps = []
             merged: list[tuple[int, int, str]] = []
@@ -294,7 +325,7 @@ class ExtractionRun:
                 }
                 for first, end, reason in merged
             )
-            if chapter_id in self._notes:
+            if chapter_id in self._notes and not whole:
                 entries.append({**base, "scope": "note", "reason": self._notes[chapter_id]})
         return entries
 
@@ -317,6 +348,10 @@ def partial_reply(count: int, language: str) -> dict[str, Any]:
             else "Im gelesenen Teil wurde nichts Neues gefunden."
         )
     return {"message": message}
+
+
+def failures_trace(failures: Sequence[Mapping[str, str]]) -> dict[str, Any]:
+    return {"step": "extraction_failures", "failures": [dict(item) for item in failures]}
 
 
 def missing_trace(missing: Sequence[Mapping[str, str]]) -> dict[str, Any]:

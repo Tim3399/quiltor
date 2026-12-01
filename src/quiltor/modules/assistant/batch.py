@@ -9,7 +9,12 @@ from collections.abc import Callable
 from typing import Any
 
 from quiltor.domain.story_world.knowledge import scoped_chapters
-from quiltor.modules.assistant.extraction_run import ExtractionRun, missing_trace, partial_reply
+from quiltor.modules.assistant.extraction_run import (
+    ExtractionRun,
+    failures_trace,
+    missing_trace,
+    partial_reply,
+)
 from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
 
@@ -462,7 +467,7 @@ def run_batches(
         raise run.first_error
     missing = run.missing(manuscript, chapter_ids, language) if run is not None else []
     if missing:
-        trace.append(missing_trace(missing))
+        trace.extend([failures_trace(run.failures if run else []), missing_trace(missing)])
     group_order = ("elements", "updates", "relationships", "timeline", "presence")
     group_for_kind = {
         "create_element": "elements",

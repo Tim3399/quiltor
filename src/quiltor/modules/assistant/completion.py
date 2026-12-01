@@ -52,7 +52,9 @@ from quiltor.modules.assistant.extraction_run import (
     ExtractionRun,
     ends_group,
     ends_job,
+    failures_trace,
     is_cancelled,
+    is_expected,
     may_retry,
     missing_trace,
     original_paragraphs,
@@ -60,6 +62,7 @@ from quiltor.modules.assistant.extraction_run import (
     reason_of,
     split_positions,
     start_positions,
+    whereabouts,
 )
 from quiltor.modules.assistant.planner import needs_planner
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
@@ -642,6 +645,8 @@ def complete_request(
                 type(failure).__name__,
                 reason_of(failure),
             )
+            if not is_expected(failure):
+                LOGGER.error("assistant: unexpected in a part: %s", whereabouts(failure))
             group_ends = ends_group(failure) or sent is None
             if ends_job(failure):
                 job.stopped = True
@@ -649,7 +654,7 @@ def complete_request(
                 job.part_failed()
             if group_ends:
                 # What was packed never went to the model: all of the rest is unread.
-                job.lose_rest(current, ids, positions, reason_of(failure), manuscript)
+                job.lose_rest(current, ids, positions, reason_of(failure))
                 break
         if sent is None:
             # Answered before any prompt was built (a clarification, a refusal): one reply.
@@ -666,7 +671,7 @@ def complete_request(
                 f"part {index}: nothing of the remaining manuscript reached the model."
             )
             job.failed(nothing, index)
-            job.lose_rest(current, ids, positions, reason_of(nothing), manuscript)
+            job.lose_rest(current, ids, positions, reason_of(nothing))
             break
         else:
             job.answered()
@@ -677,7 +682,7 @@ def complete_request(
             break
         if job.stopped or rest == current:
             reason = "stopped" if failure is None or job.stopped else reason_of(failure)
-            job.lose_rest(rest, ids, left_positions, reason, manuscript)
+            job.lose_rest(rest, ids, left_positions, reason)
             break
         if index >= MAX_EXTRACTION_PARTS:
             job.failed(
@@ -686,7 +691,7 @@ def complete_request(
                 ),
                 index,
             )
-            job.lose_rest(rest, ids, left_positions, "too_long", manuscript)
+            job.lose_rest(rest, ids, left_positions, "too_long")
             break
         current, positions = rest, left_positions
         origin = original_paragraphs(manuscript, current, ids, positions, repeated)
@@ -761,7 +766,11 @@ def _with_missing(
             "complete": False,
             "missing": missing,
         },
-        "agentTrace": [*(reply.get("agentTrace") or []), missing_trace(missing)],
+        "agentTrace": [
+            *(reply.get("agentTrace") or []),
+            failures_trace(job.failures),
+            missing_trace(missing),
+        ],
     }
 
 

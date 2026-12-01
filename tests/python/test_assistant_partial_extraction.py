@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import tempfile
 import threading
 import time
 import unittest
@@ -20,10 +21,16 @@ from unittest import mock
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
+from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant import AssistantRuntime, completion
 from quiltor.modules.assistant.engines import ClientEngineFailure
-from quiltor.modules.assistant.extraction_run import ExtractionRun, start_positions, starts_with
-from quiltor.modules.assistant.jobs import classify_assistant_error
+from quiltor.modules.assistant.extraction_run import (
+    ExtractionRun,
+    start_positions,
+    starts_with,
+    whereabouts,
+)
+from quiltor.modules.assistant.jobs import AssistantJobRunner, classify_assistant_error
 from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
@@ -42,6 +49,17 @@ from tests.python.test_assistant_budget import (
     PART_CALLS,
     REPLY,
     marked_chapter,
+)
+from tests.python.test_assistant_jobs import (
+    WORLD_ID,
+    FakeAssistant,
+    FakeInteractionLogger,
+    FakeWorldAccess,
+    SilentLogger,
+    TestMetrics,
+    create_world_file,
+    execution,
+    intent,
 )
 from tests.python.test_assistant_relay_engine import PATIENCE, _output
 from tests.python.test_assistant_relay_resume import ResumeTestCase
@@ -569,7 +587,7 @@ class LongChapterTests(unittest.TestCase):
 class MissingFormTests(unittest.TestCase):
     """F-416-2, F-416-5, F-416-6."""
 
-    def test_a_failed_part_of_two_chapters_and_a_note_is_three_entries(self):
+    def test_a_failed_part_of_two_whole_chapters_and_a_note_is_two_entries(self):
         engine = Engine({"A": late})
         engine.heavy = {body("C")}
         chapters = [
@@ -590,8 +608,6 @@ class MissingFormTests(unittest.TestCase):
             [
                 {"chapterId": "c-A", "chapterTitle": "Der Hafen", "scope": "chapter",
                  "reason": "timeout"},
-                {"chapterId": "c-A", "chapterTitle": "Der Hafen", "scope": "note",
-                 "reason": "timeout"},
                 {"chapterId": "c-B", "chapterTitle": "Ohne Titel", "scope": "chapter",
                  "reason": "timeout"},
             ],
@@ -610,6 +626,39 @@ class MissingFormTests(unittest.TestCase):
         entries = run.missing(manuscript, ["a", "b", "c"], "de")
         self.assertEqual(
             [(i["chapterId"], i["scope"]) for i in entries], [("a", "chapter"), ("b", "note")]
+        )
+
+    def test_a_chapter_lost_in_a_failed_part_with_its_note_is_named_once(self):
+        engine = Engine({"B": late})
+        engine.heavy = {body("A"), body("B")}
+        chapters = [
+            {"id": "c-A", "title": "A", "body": body("A")},
+            {"id": "c-B", "title": "B", "body": body("B"), "note": "Eine Notiz."},
+        ]
+        result = runtime_for(engine).complete(
+            EXTRACTION,
+            {"chapters": chapters},
+            {"nodes": [], "edges": [], "timeline": []},
+            chapter_ids=["c-A", "c-B"],
+            mode="world_extraction",
+            run_batches=True,
+        )
+        self.assertEqual(missing(result), [("c-B", "chapter", "timeout")])
+
+    def test_a_note_is_named_where_the_chapter_was_read_or_is_empty(self):
+        manuscript = {
+            "chapters": [
+                {"id": "a", "title": "A", "body": "Eins zwei.", "note": "Notiz."},
+                {"id": "b", "title": "B", "body": "", "note": "Notiz."},
+                {"id": "c", "title": "C", "body": "Drei vier.", "note": "Notiz."},
+            ]
+        }
+        run = ExtractionRun()
+        run.lost({"a": [], "b": [], "c": [4, 5, 6, 7, 8]}, ["a", "b", "c"], "timeout")
+        entries = run.missing(manuscript, ["a", "b", "c"], "de")
+        self.assertEqual(
+            [(i["chapterId"], i["scope"]) for i in entries],
+            [("a", "note"), ("b", "note"), ("c", "from"), ("c", "note")],
         )
 
     def test_each_of_two_chapters_in_a_failed_part_gets_its_own_place(self):
@@ -747,6 +796,111 @@ class MissingFormTests(unittest.TestCase):
             [{k: result["extraction"]["missing"][0][k] for k in ("chapterId", "scope", "reason")}],
         )
         self.assertNotIn(start, json.dumps(result["agentTrace"], ensure_ascii=False))
+
+
+class UnexpectedTests(unittest.TestCase):
+    """F-416-8."""
+
+    SECRET = "Der Morgen lag still über dem Hafen"
+
+    def failing(self, failure: Callable[[], Exception]) -> tuple[dict[str, Any], str]:
+        with self.assertLogs("quiltor", "WARNING") as logs:
+            result = extract(Engine({"B": failure}), "ABC")
+        return result, "\n".join(logs.output)
+
+    def test_a_bug_in_a_part_leaves_its_place_but_not_its_text_in_the_log(self):
+        def bug() -> Exception:
+            try:
+                try:
+                    json.loads(self.SECRET)
+                except ValueError as exc:
+                    raise KeyError(self.SECRET) from exc
+            except KeyError as exc:
+                return exc
+            raise AssertionError
+
+        result, log = self.failing(bug)
+        self.assertEqual(missing(result), [("c-B", "chapter", "other")])
+        self.assertRegex(log, r"ERROR.*unexpected in a part: KeyError \(\d+ characters\) at ")
+        self.assertRegex(log, r"completion\.py:\d+ _complete_once")
+        self.assertIn("caused by JSONDecodeError", log)
+        self.assertIn(Path(__file__).name, log)
+        for word in self.SECRET.split():
+            if len(word) > 3:
+                self.assertNotIn(word, log)
+        self.assertNotIn(self.SECRET, json.dumps(result, ensure_ascii=False))
+
+    def test_a_known_failure_logs_one_line_without_a_place(self):
+        known: list[Exception] = [
+            InferenceTimeoutError(30),
+            InferenceValidationError("schema: $"),
+            InferenceContextTooLargeError("window"),
+            ClientEngineFailure("provider_error", self.SECRET),
+            ExtractionPartFailedError("read step failed"),
+        ]
+        for failure in known:
+            with self.subTest(type(failure).__name__):
+                _, log = self.failing(lambda failure=failure: failure)
+                self.assertNotIn("unexpected", log)
+                self.assertNotIn(self.SECRET, log)
+                self.assertEqual(log.count("extraction part failed"), 1)
+
+    def test_a_long_chain_ends(self):
+        error = ValueError("a")
+        for _ in range(50):
+            following = ValueError("b")
+            following.__cause__ = error
+            error = following
+        self.assertEqual(whereabouts(error).count("ValueError"), 5)
+
+    def test_the_failed_parts_of_a_completed_job_are_counted(self):
+        result = extract(Engine({"B": late, "D": lambda: KeyError("x")}), "ABCDE")
+        steps = [s for s in result["agentTrace"] if s.get("step") == "extraction_failures"]
+        self.assertEqual(
+            [item for step in steps for item in step["failures"]],
+            [
+                {"error": "InferenceTimeoutError", "reason": "timeout"},
+                {"error": "KeyError", "reason": "other"},
+            ],
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            data = Path(directory)
+            create_world_file(data)
+            counted: list[tuple[str, dict[str, str]]] = []
+            metrics = TestMetrics()
+            metrics.increment = (  # type: ignore[method-assign]
+                lambda name, value=1, **labels: counted.append((name, labels))
+            )
+            assistant = FakeAssistant()
+            assistant.complete = lambda *_a, **_k: result  # type: ignore[method-assign]
+            runner = AssistantJobRunner(
+                assistant,
+                store_factory=lambda: AssistantJobStore(data / "assistant-jobs.sqlite3"),
+                interaction_logger=FakeInteractionLogger(),
+                world_access=FakeWorldAccess(data),
+                structured_logger=SilentLogger(),
+                metrics=metrics,
+            )
+            try:
+                job, _ = runner.submit(
+                    owner_sub="alice",
+                    world_id=WORLD_ID,
+                    idempotency_key="k",
+                    intent=intent("k"),
+                    execution=execution("k"),
+                )
+                done = runner.wait(job["id"], "alice", WORLD_ID, timeout=PATIENCE)
+            finally:
+                runner.close(PATIENCE)
+            self.assertEqual(done["status"], "completed")
+        self.assertEqual(
+            [labels for name, labels in counted if name == "assistant_extraction_parts_failed"],
+            [item for step in steps for item in step["failures"]],
+        )
+
+    def test_nothing_failed_counts_nothing(self):
+        steps = [s.get("step") for s in extract(Engine(), "AB")["agentTrace"]]
+        self.assertNotIn("extraction_failures", steps)
 
 
 class EvaluationTests(unittest.TestCase):
