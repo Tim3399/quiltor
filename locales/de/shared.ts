@@ -95,8 +95,8 @@ export const shared = {
     "Die Welt bleibt offen, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.",
   logoutSaveFailed:
     "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
-  logoutUnsaved:
-    "Abmelden ist noch nicht möglich, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.",
+  loggedOutUnsaved:
+    "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.",
   logoutFailed:
     "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
