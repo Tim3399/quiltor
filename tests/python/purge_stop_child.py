@@ -14,7 +14,7 @@ import sys
 import time
 from pathlib import Path
 
-from quiltor.infrastructure.persistence.sqlite import config, world_catalog
+from quiltor.infrastructure.persistence.sqlite import config, world_catalog, world_purge
 
 STOPS = (
     "start",
@@ -37,9 +37,9 @@ def hang(stop: str, name: str) -> None:
 
 def main(data: str, world_id: str, owner: str, stop: str) -> None:
     paths = config.SQLitePaths.from_data_directory(Path(data))
-    original_fold = world_catalog._fold_log
+    original_fold = world_purge._fold_log
     original_copies = world_catalog._purge_migration_copies
-    original_check = world_catalog._check_still_in_the_trash
+    original_check = world_purge._check_still_in_the_trash
     original_rmtree = shutil.rmtree
     original_unlink = Path.unlink
     halved = {"done": False}
@@ -75,9 +75,9 @@ def main(data: str, world_id: str, owner: str, stop: str) -> None:
         elif self.name == f"{world_id}.sqlite3":
             hang(stop, "database")
 
-    world_catalog._fold_log = fold
+    world_purge._fold_log = fold
     world_catalog._purge_migration_copies = copies
-    world_catalog._check_still_in_the_trash = check
+    world_purge._check_still_in_the_trash = check
     world_catalog.shutil.rmtree = rmtree
     Path.unlink = unlink  # type: ignore[method-assign]
     hang(stop, "start")
