@@ -20,7 +20,7 @@ export const assistantClientAi = {
   assistantEngineErrorUnavailable:
     "The AI in the browser could not answer. Try again or reload the page.",
   assistantEngineErrorGpuNotBack:
-    "The graphics card did not come back in time, so your question was not answered. Wait a moment and ask again. If that does not help, reload the page.",
+    "The graphics card did not come back in time, so your request was not answered. Wait a moment and send it again. If that does not help, reload the page.",
   assistantEngineErrorClientUnavailable:
     "This browser did not take the request. Keep the assistant's tab open and try again.",
   assistantEngineErrorProvider: "The provider refused the request. Check your key and try again.",
