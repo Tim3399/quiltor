@@ -28,6 +28,7 @@ from tests.python.test_assistant_relay_engine import (
     ALICE,
     JOB,
     PATIENCE,
+    PAYLOAD,
     Call,
     FakeClock,
     RelayTestCase,
@@ -163,10 +164,9 @@ class ResumeTests(ResumeTestCase):
         call = Call(self.engine)
         present(self.pick_up())
         self.resume("second")
-        new = present(self.look("second"))
-        token = new.token
+        token = present(self.look("second")).token
         self.assertEqual(self.resume("second"), BROWSER)
-        self.assertEqual((new.token, new.state), (token, "delivered"))
+        self.assertEqual(self.tickets._tickets[token].state, "delivered")
         self.assertEqual(self.tickets._resumes[JOB], 1)
         self.answer(token, _output("{}"))
         call.join(PATIENCE)
@@ -223,6 +223,54 @@ class ResumeTests(ResumeTestCase):
                 call = Call(self.engine)
         with self.assertRaises(RelayTicketExpired):
             self.look("first")
+
+    def test_a_late_resume_of_a_replaced_loop_changes_nothing(self):
+        """F-421-8: a request sent before the reload that arrives after the new page's."""
+        call = Call(self.engine)
+        present(self.pick_up("page-1"))
+        self.resume("page-2")
+        self.resume("page-3")
+        ticket = present(self.look("page-3"))
+        for late in ("page-1", "page-2") * 4:
+            with self.assertRaises(RelayTicketExpired):
+                self.resume(late)
+        self.assertEqual(self.failures(), 0)
+        self.assertEqual(self.tickets._runners[JOB], "page-3")
+        self.assertEqual(self.tickets._resumes[JOB], 2)
+        # The living page still answers, and the next ticket is its own too.
+        self.answer(ticket.token, _output('{"message": "page-3"}'))
+        call.join(PATIENCE)
+        self.assertEqual(call.result["message"], "page-3")
+        call = Call(self.engine)
+        self.answer(present(self.pick_up("page-3")).token, _output("{}"))
+        call.join(PATIENCE)
+        self.assertIsNone(call.error)
+
+    def test_a_ticket_handed_out_keeps_its_token_through_a_resume(self):
+        """F-421-9: what next_for returned is a copy, not the ticket the store goes on with."""
+        call = Call(self.engine)
+        old = present(self.pick_up("page-1"))
+        before = (old.token, old.granted_seconds, old.payload, old.state)
+        self.resume("page-2")
+        self.assertEqual((old.token, old.granted_seconds, old.payload, old.state), before)
+        new = present(self.look("page-2"))
+        self.assertNotEqual(new.token, old.token)
+        self.answer(new.token, _output("{}"))
+        call.join(PATIENCE)
+        self.assertIsNone(call.error)
+
+    def test_an_overdue_ticket_is_not_revived(self):
+        """F-421-10: nobody waits here, so only the resume itself can notice the deadline."""
+        for picked_up in (False, True):
+            with self.subTest(picked_up=picked_up):
+                self.setUp()
+                ticket = self.tickets.issue(JOB, PAYLOAD, engine=BROWSER, answer_seconds=300.0)
+                if picked_up:
+                    present(self.look("first"))
+                self.clock.advance(300 if picked_up else DELIVER_SECONDS)
+                self.resume("second")
+                self.assertEqual(ticket.state, "expired")
+                self.assertIsNone(self.look("second"))
 
     def test_the_eleventh_resume_is_refused_and_the_tenth_goes_on(self):
         call = Call(self.engine)
@@ -307,7 +355,12 @@ class ResumeRefusalTests(ResumeTestCase):
         with self.assertRaises(RelayTicketNotFound):
             self.answer(old_token, _output("{}"), session_id="session-b")
         self.assertEqual(self.failures("session-b"), 1)
-        for left in (self.tickets._runners, self.tickets._resumes, self.tickets._engines):
+        for left in (
+            self.tickets._runners,
+            self.tickets._resumes,
+            self.tickets._engines,
+            self.tickets._retired_runners,
+        ):
             self.assertNotIn(JOB, left)
         self.assertEqual(self.tickets._retired_tokens, {})
 
@@ -461,6 +514,50 @@ class ResumeRouteTests(RelayRouteTestCase):
         # Also once the store no longer remembers it: the job itself says it is over.
         self.tickets._finished.clear()
         self.assertEqual(self._resume({"job": job, "runner": "page-3"})[0], 410)
+
+    def test_a_resume_between_pick_up_and_answer_never_gives_the_old_page_the_new_token(self):
+        """F-421-9: the resume comes after next_for returned and before the route answers."""
+        job = self._job()
+        pick_up = self.tickets.next_for
+
+        def resumed_at_once(**caller: Any):
+            ticket = pick_up(**caller)
+            self.tickets.resume(
+                job,
+                sub=caller["sub"],
+                session_id=caller["session_id"],
+                world_id=caller["world_id"],
+                runner="page-2",
+            )
+            return ticket
+
+        self.tickets.next_for = resumed_at_once  # type: ignore[method-assign]
+        status, old = self._next_as(job, "page-1")
+        self.tickets.next_for = pick_up  # type: ignore[method-assign]
+        self.assertEqual(status, 200, old)
+        status, new = self._next_as(job, "page-2")
+        self.assertEqual(status, 200, new)
+        self.assertNotEqual(old["request"]["ticket"], new["request"]["ticket"])
+        output = {"content": json.dumps({"message": "Ja."}), "finishReason": "stop"}
+        for _ in range(6):  # refused, and never counted as a failure
+            status, _ = self._answer({"ticket": old["request"]["ticket"], "output": output})
+            self.assertEqual(status, 410)
+        status, _ = self._answer({"ticket": new["request"]["ticket"], "output": output})
+        self.assertEqual(status, 200)
+        self.assertEqual(self._job_state(job, timeout=PATIENCE)["status"], "completed")
+
+    def test_the_route_names_the_time_really_granted(self):
+        """F-421-10: shortened by the time of the part, not the engine's full 300 s."""
+        job = self._job()
+        self.assertEqual(self._next_as(job, "page-1")[0], 200)
+        (ticket,) = self.tickets._tickets.values()
+        ticket.until = time.monotonic() + 50
+        self.assertEqual(self._resume({"job": job, "runner": "page-2"})[0], 200)
+        status, body = self._next_as(job, "page-2")
+        self.assertEqual(status, 200, body)
+        granted = body["request"]["limits"]["answerBySeconds"]
+        self.assertGreater(granted, 0)
+        self.assertLessEqual(granted, 50)
 
     def test_the_engine_is_the_jobs_own(self):
         engine = {"kind": "cloud", "provider": "openai", "grammar": False}
