@@ -64,10 +64,26 @@ function webllmFailure(error: unknown): ClientEngineResult {
 const BROKEN_ENGINE =
   /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost|GPU(?:Pipeline|Validation|OutOfMemory|Internal)Error|OperationError|is invalid due to a previous error|\[Invalid [A-Z]\w*/i;
 
-function engineBroken(error: unknown): boolean {
-  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  return BROKEN_ENGINE.test(text);
+function errorText(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
+
+function engineBroken(error: unknown): boolean {
+  return BROKEN_ENGINE.test(errorText(error));
+}
+
+/**
+ * Whether a load found no GPU to load on (T-433). After a driver reset the browser has none for
+ * some seconds, or offers a lesser adapter, without the features and limits the model needs.
+ * web-llm has an error class for the missing WebGPU and the missing feature; tvmjs throws plain
+ * Errors for the missing adapter and the limits, so those are known by their text alone. A
+ * device lost while loading unloads the engine, which aborts the load with a reason of its own.
+ *
+ * On a device that never had a GPU the same errors are final: only an engine that was dropped
+ * before makes them a reason to wait.
+ */
+const GPU_GONE =
+  /WebGPUNot(?:Available|Found)Error|FeatureSupportError|ShaderF16SupportError|WebGPU is not supported|Cannot find WebGPU|requires (?:feature|WebGPU extension) |find a compatible GPU|Cannot initialize runtime because of requested max|Engine\.unload\(\) is called/i;
 
 /**
  * Answers relay tickets with the in-browser model. A model not on disk is `engine_unavailable`:
@@ -81,26 +97,46 @@ function engineBroken(error: unknown): boolean {
  */
 const RELOAD_PAUSE_MS = 3_000;
 
+/**
+ * How long to wait for the GPU to come back before loading again (T-433).
+ * PLACEHOLDER: not measured yet; phase 2 sets it from the observed resets.
+ */
+const GPU_RETURN_PAUSE_MS = 10_000;
+
 /** What made an engine go, for whoever reads the console after a run (T-408). */
 function note(event: string, error: unknown) {
-  const text = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  console.warn(`webllm: ${event}:`, text);
+  console.warn(`webllm: ${event}:`, errorText(error));
 }
 
 export function createWebllmExecutor(
   store: ModelStore,
-  { grammar, reloadPauseMs = RELOAD_PAUSE_MS }: { grammar: boolean; reloadPauseMs?: number },
+  {
+    grammar,
+    reloadPauseMs = RELOAD_PAUSE_MS,
+    gpuReturnPauseMs = GPU_RETURN_PAUSE_MS,
+  }: { grammar: boolean; reloadPauseMs?: number; gpuReturnPauseMs?: number },
 ): ClientEngineExecutor {
+  // An engine worked here and was dropped: a GPU that is missing now can come back (T-433).
+  let dropped = false;
+  const drop = (engine: WebllmEngine) => {
+    dropped = true;
+    return store.discard(engine);
+  };
+  /** How long to wait before loading once more; null when that would change nothing. */
+  const pauseAfter = (error: unknown): number | null => {
+    if (dropped && GPU_GONE.test(errorText(error))) return gpuReturnPauseMs;
+    return engineBroken(error) ? reloadPauseMs : null;
+  };
   return {
     async execute(payload, signal) {
       const first = await attempt(payload, signal);
       if (!("broken" in first)) return first;
       // One fresh engine per ticket: a model that fails the same way after a reload is reported,
       // not reloaded without end.
-      await store.discard(first.broken);
+      await drop(first.broken);
       const second = await attempt(payload, signal);
       if (!("broken" in second)) return second;
-      await store.discard(second.broken);
+      await drop(second.broken);
       return second.result;
     },
   };
@@ -115,10 +151,11 @@ export function createWebllmExecutor(
       engine = await store.engine();
     } catch (error) {
       note("load failed", error);
-      if (!engineBroken(error)) return webllmFailure(error);
+      const wait = pauseAfter(error);
+      if (wait === null) return webllmFailure(error);
       // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
       // that fails again is reported (T-408). The store does not keep a failed load.
-      await pause(reloadPauseMs, signal);
+      await pause(wait, signal);
       try {
         engine = await store.engine();
       } catch (again) {
@@ -190,7 +227,7 @@ export function createWebllmExecutor(
       // dropped so the next call starts on a fresh one; this ticket keeps its own answer.
       if ("error" in result && result.error.code === "context_too_large") {
         note("engine dropped after a context overflow", error);
-        await store.discard(engine);
+        await drop(engine);
       }
       return result;
     } finally {
