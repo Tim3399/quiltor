@@ -1,5 +1,7 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import { AssistantConversation } from "./AssistantConversation";
 import {
   api,
   askQuestion,
@@ -8,6 +10,7 @@ import {
   reply,
   setup,
 } from "./AssistantDrawer.testSupport";
+import type { AssistantEntry } from "./conversationTypes";
 
 describe("assistant conversation content", () => {
   it("shows why a running job cannot go on here and keeps it cancellable (T-421)", async () => {
@@ -38,6 +41,45 @@ describe("assistant conversation content", () => {
     expect(await screen.findByText("Abgebrochen.")).toBeVisible();
     expect(screen.queryByText(text)).toBeNull();
   });
+  it.each([true, false])(
+    "shows a job's notice only beside its cancel button (sending: %s)",
+    (sending) => {
+      const entry: AssistantEntry = {
+        id: "entry",
+        question: "Wer ist Ada?",
+        applied: [],
+        jobId: "job",
+        jobNotice: "assistantJobRestartedTooOften",
+      };
+      const none = () => {};
+      render(
+        <I18nProvider>
+          <AssistantConversation
+            entries={[entry]}
+            sending={sending}
+            batchProgress={null}
+            batchProgressId="progress"
+            figures={{ nodes: [], edges: [] }}
+            endRef={{ current: null }}
+            onDraftChange={none}
+            onRetry={none}
+            onSendExplicit={none}
+            onRunBatch={none}
+            onOpenChapterPicker={none}
+            onNavigate={none}
+            onApply={none}
+            onDismiss={none}
+            onStartEdit={none}
+            onClassifyClaim={none}
+          />
+        </I18nProvider>,
+      );
+      const notice = screen.queryByText(
+        "Diese Anfrage wurde zu oft neu gestartet. Quiltor rechnet hier nicht weiter. Brich sie ab und stelle sie neu.",
+      );
+      expect(notice !== null).toBe(sending);
+    },
+  );
   it("does not start an assistant job after a failed flush and permits retry", async () => {
     const flush = vi
       .fn()

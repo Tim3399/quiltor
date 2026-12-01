@@ -17,6 +17,8 @@ export const assistantClientAi = {
   // Hinweis am laufenden Auftrag: in einer anderen Sitzung gestartet, hier nicht fortsetzbar (T-421).
   assistantJobOtherSession:
     "Dieser Auftrag wurde in einer anderen Sitzung gestartet und kann hier nicht weiterlaufen. Brich ihn ab und starte ihn neu.",
+  assistantJobRestartedTooOften:
+    "Diese Anfrage wurde zu oft neu gestartet. Quiltor rechnet hier nicht weiter. Brich sie ab und stelle sie neu.",
   errorAssistantClientAiDisabled: "Auf diesem Server kann der Assistent nur die Server-KI nutzen.",
   // Fehler eines Auftrags auf der eigenen Engine (D-T-61-30). Der rohe Code der Engine erscheint nie im Gespräch.
   assistantEngineErrorModelNotLoaded:

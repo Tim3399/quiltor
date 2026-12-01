@@ -159,6 +159,59 @@ describe("relay loop", () => {
     expect(relay.relayNext).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    ["a request cut off", { code: "engine_unavailable", detail: "network" }],
+    ["an answer cut off", { code: "provider_error", status: 200, detail: "no content" }],
+  ] as const)("drops %s when the page leaves a moment later (F-421-12)", async (_, error) => {
+    const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    const leaving = new AbortController();
+    const end = runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: executor({ error }),
+      relay,
+      signal: leaving.signal,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(sent).toEqual([]);
+    leaving.abort();
+    expect(await end).toBe("aborted");
+    expect(sent).toEqual([]);
+  });
+
+  it("sends an error held back when the page stays, and a provider's own at once", async () => {
+    const { relay, sent } = scriptedRelay([
+      { kind: "request", request: ticket(1) },
+      { kind: "request", request: ticket(2) },
+    ]);
+    const cutOff = { code: "engine_unavailable", detail: "network" } as const;
+    const refused = { code: "provider_error", status: 400 } as const;
+    const loop = (errorHoldMs: number, ...errors: ClientEngineResult[]) =>
+      runRelayLoop({
+        jobId: "job",
+        runner: "run-1",
+        executor: executor(...errors),
+        relay,
+        signal: new AbortController().signal,
+        errorHoldMs,
+      });
+    const started = performance.now();
+    await loop(60, { error: cutOff }, { error: refused });
+    expect(performance.now() - started).toBeGreaterThan(50);
+    expect(sent.map((answer) => "error" in answer && answer.error)).toEqual([cutOff, refused]);
+
+    const direct = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    await runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: executor({ error: refused }),
+      relay: direct.relay,
+      signal: new AbortController().signal,
+      errorHoldMs: 60_000,
+    });
+    expect(direct.sent).toHaveLength(1);
+  });
+
   it("turns an executor that throws into a provider_error answer", async () => {
     const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
     const engine: ClientEngineExecutor = {
@@ -172,6 +225,7 @@ describe("relay loop", () => {
       executor: engine,
       relay,
       signal: new AbortController().signal,
+      errorHoldMs: 1,
     });
     expect(sent).toEqual([
       { ticket: "t1", seq: 1, error: { code: "provider_error", detail: "network down" } },

@@ -274,7 +274,8 @@ describe("taking up an open client job", () => {
     engines.available = ["cloud"];
     polls = [request];
     mount();
-    await waitFor(() => expect(assistant.relayAnswer).toHaveBeenCalled());
+    // An engine's error is held back a moment first (F-421-12).
+    await waitFor(() => expect(assistant.relayAnswer).toHaveBeenCalled(), { timeout: 5000 });
     expect(vi.mocked(assistant.relayAnswer).mock.calls[0][0]).toEqual({
       ticket: "t1",
       seq: 1,
@@ -369,7 +370,7 @@ describe("a job the server does not give this page", () => {
     [404, "assistantJobOtherSession"],
     [403, "errorAssistantClientAiDisabled"],
     [410, undefined],
-    [429, undefined],
+    [429, "assistantJobRestartedTooOften"],
   ])(
     "asks once on %s, also after a change of worlds, with the notice %s",
     async (status, notice) => {
@@ -487,6 +488,31 @@ describe("a job this conversation sent itself", () => {
     vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: undefined } }));
     sendOne();
     await waitFor(() => expect(assistant.relayNext).toHaveBeenCalled());
+  });
+
+  it("goes on without a lock on a page shown again, with its own job only (F-421-13)", async () => {
+    vi.stubGlobal("navigator", Object.create(navigator, { locks: { value: undefined } }));
+    const showAgain = () =>
+      act(async () => {
+        window.dispatchEvent(new Event("pagehide"));
+        window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+      });
+    const own = sendOne();
+    await waitFor(() => expect(assistant.relayNext).toHaveBeenCalledTimes(1));
+    await showAgain();
+    await waitFor(() => expect(assistant.relayNext).toHaveBeenCalledTimes(2));
+    expect(assistant.relayResume).toHaveBeenCalledTimes(1);
+    // And again, the job by now one this page took up.
+    await showAgain();
+    await waitFor(() => expect(assistant.relayNext).toHaveBeenCalledTimes(3));
+    own.unmount();
+
+    // The same job on a page that did not send it: another tab may be working it.
+    mount();
+    await settle();
+    await showAgain();
+    await settle();
+    expect(assistant.relayResume).toHaveBeenCalledTimes(2);
   });
 
   it("runs where the browser refuses the lock itself", async () => {

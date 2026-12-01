@@ -15,6 +15,11 @@ const RETRY_MS = 1000;
 // server answers (F-61-24). A ticket never waits for it.
 const IDLE_FLOOR_MS = 1000;
 
+// How long an engine's error waits before it is sent. Firefox cuts a page's requests off when the
+// page starts to leave and fires `pagehide` only once the next document has arrived: reported at
+// once, the cut-off request would be the engine's failure and end the job (F-421-12).
+const ERROR_HOLD_MS = 3000;
+
 /** Why the loop stopped. After `ended` the job's own status says how it finished. */
 export type RelayLoopEnd = "ended" | "unauthorized" | "aborted";
 
@@ -29,7 +34,13 @@ export type RelayLoopOptions = {
   onTicket?: (ticket: RelayRequestV1 | null) => void;
   retryMs?: number;
   idleFloorMs?: number;
+  errorHoldMs?: number;
 };
+
+/** Not an answer of the provider's: the request, or the reading of its answer, may be cut off. */
+function mayBeCutOff(result: ClientEngineResult): boolean {
+  return "error" in result && (result.error.status ?? 0) < 400;
+}
 
 function wait(ms: number, signal: AbortSignal): Promise<void> {
   // An abort that came first never fires its event again: without this the loop would sit out
@@ -104,6 +115,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
         },
       };
     }
+    if (mayBeCutOff(result)) await wait(options.errorHoldMs ?? ERROR_HOLD_MS, signal);
     if (signal.aborted) break;
 
     let answered: Awaited<ReturnType<AssistantRelayGateway["relayAnswer"]>>;
@@ -229,6 +241,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
       jobId: string,
       pickExecutor: (engine: RelayEngineV1) => ClientEngineExecutor,
       onRefused: (status: number) => void,
+      sentHere = false,
     ): Promise<RelayLoopEnd> => {
       const { runner, run, signal } = begin();
       const work = async (): Promise<RelayLoopEnd> => {
@@ -249,8 +262,11 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
         }
         return "aborted";
       };
-      // Without locks two tabs would take the job from each other: nobody takes it up then.
-      return holdingJobLock(jobId, signal, work) ?? Promise.resolve("ended");
+      const held = holdingJobLock(jobId, signal, work);
+      if (held) return held;
+      // Without locks two tabs would take the job from each other: nobody takes it up then but
+      // the page that sent it (F-421-13).
+      return sentHere ? work() : Promise.resolve("ended");
     },
     [begin, relay],
   );
