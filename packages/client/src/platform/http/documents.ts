@@ -20,6 +20,7 @@ import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWor
 import { saveBlob } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
 import { createDocumentTransport } from "./documentTransport";
+import { FileSaveError, saveFailureMessage } from "../fileSave";
 import { currentMessages } from "./locale";
 import {
   type HttpApplicationState,
@@ -308,7 +309,7 @@ export function createDocumentsHttpGateway(
   ): Promise<"saved" | "cancelled"> => {
     const result = await platform.files.save(fileName, blob);
     if (result.status === "saved" || result.status === "cancelled") return result.status;
-    throw new Error(result.error || currentMessages().exportFailed);
+    throw new FileSaveError(saveFailureMessage(result, currentMessages().exportFailed));
   };
 
   const previewManuscriptDocx = async (preset: ManuscriptDocxPreset) => {

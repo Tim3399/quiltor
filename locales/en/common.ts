@@ -26,6 +26,11 @@ export const common = {
     "The project is currently locked for writes. Your draft is preserved. Try again or rescue the draft.",
   errorStorageSchemaNewer:
     "This data comes from a newer version of Quiltor. Update Quiltor and try again. Your current state is unchanged.",
+  fileSaveDialogFailed: "The save dialog could not be opened. Try again.",
+  fileSaveWriteFailed:
+    "The file could not be written. Check storage space and write permissions, and try again.",
+  fileSaveNotReady: "The desktop app is not ready yet. Try again in a moment.",
+  fileSaveUnavailable: "Saving is not available in this version of the desktop app.",
   errorBackupPreviewFailed: "The backup could not be opened for preview. It may be damaged.",
   errorBackupContentIntegrity:
     "This version is damaged and cannot be restored. Your current state is unchanged.",

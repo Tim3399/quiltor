@@ -427,6 +427,24 @@ describe("document HTTP v1 boundary", () => {
     await expect(application.documents.saveBookPdf(rendered)).rejects.toThrow("disk full");
   });
 
+  it("names a desktop save failure by its code", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.dialog_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    application.worlds.select(WORLD_ID);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } }),
+        ),
+    );
+    const rendered = await application.documents.renderBookPdf();
+    await expect(application.documents.saveBookPdf(rendered)).rejects.toThrow(
+      "Der Speichern-Dialog ließ sich nicht öffnen.",
+    );
+  });
+
   it("keeps bookPdf as a render-then-save compatibility wrapper", async () => {
     const save = vi.fn().mockResolvedValue({ status: "saved" });
     application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
