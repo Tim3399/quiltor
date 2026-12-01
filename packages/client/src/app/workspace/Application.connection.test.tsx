@@ -16,7 +16,28 @@ const shell = vi.hoisted(() => ({
   logout: vi.fn<() => Promise<{ logoutUrl?: string }>>(),
   leave: vi.fn(),
   close: vi.fn(),
+  openExample: vi.fn(),
+  markPreviewExpired: vi.fn(),
+  previewExpired: false,
+  // A save that is still out when the documents are to be let go.
+  saveStillOut: false,
 }));
+
+vi.mock("./useAutosave", async (original) => {
+  const actual = await original<typeof import("./useAutosave")>();
+  return {
+    ...actual,
+    useAutosave: ((...args: Parameters<typeof actual.useAutosave>) => {
+      const save = actual.useAutosave(...args);
+      return {
+        ...save,
+        phase: shell.saveStillOut ? "saving" : save.phase,
+        discard: (options?: { onScreen?: boolean }) =>
+          shell.saveStillOut ? false : save.discard(options),
+      };
+    }) as typeof actual.useAutosave,
+  };
+});
 
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
@@ -25,7 +46,14 @@ vi.mock("../world/useWorldSession", () => ({
     }, [load]);
     return {
       worlds: [],
-      world: { id: "world-a", title: "Welt" },
+      world: {
+        id: "world-a",
+        title: "Welt",
+        ...(shell.previewExpired ? { preview: true as const } : {}),
+      },
+      previewExpired: shell.previewExpired,
+      markPreviewExpired: shell.markPreviewExpired,
+      openExample: shell.openExample,
       close: shell.close,
       isSelected: (binding: WorldBinding) => binding.worldId === "world-a",
     };
@@ -100,6 +128,8 @@ const LOGOUT_FAILED =
   "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.";
 const LOGGED_OUT_UNSAVED =
   "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.";
+const EXIT_UNSAVED =
+  "Die Welt bleibt offen, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.";
 const OTHER_WORLD = { sub: "ada", worldId: "world-b" };
 
 const writeHistory = () => writeAssistantHistory("ada", "world-b", []);
@@ -128,6 +158,9 @@ beforeEach(() => {
   shell.logout.mockReset().mockResolvedValue({});
   shell.leave.mockReset();
   shell.close.mockReset();
+  shell.openExample.mockReset();
+  shell.previewExpired = false;
+  shell.saveStillOut = false;
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
   vi.spyOn(quiltorClient.application.storyWorld, "save").mockResolvedValue(saved);
@@ -375,5 +408,62 @@ describe("signing out when the request fails", () => {
     expect(await screen.findByText(LOGGED_OUT_UNSAVED)).toBeVisible();
     expect(shell.leave).not.toHaveBeenCalled();
     expect(shell.logout).toHaveBeenCalledOnce();
+  });
+});
+
+describe("documents that cannot be let go of yet", () => {
+  it("keeps the world open and says why", async () => {
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    shell.saveStillOut = true;
+    await choose("Zur Weltauswahl");
+
+    expect(await screen.findByText(EXIT_UNSAVED)).toBeVisible();
+    expect(shell.close).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+
+    shell.saveStillOut = false;
+    await choose("Zur Weltauswahl");
+    await waitFor(() => expect(shell.close).toHaveBeenCalled());
+    expect(screen.queryByText(EXIT_UNSAVED)).toBeNull();
+  });
+
+  it("says that the session is over when only that is left of signing out", async () => {
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    shell.saveStillOut = true;
+    await choose("Abmelden");
+
+    expect(await screen.findByText(LOGGED_OUT_UNSAVED)).toBeVisible();
+    expect(shell.logout).toHaveBeenCalledOnce();
+    expect(shell.leave).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+  });
+});
+
+describe("an expired example preview", () => {
+  it("says why it stays open with unsaved text", async () => {
+    shell.previewExpired = true;
+    save.mockRejectedValue(
+      new ApplicationGatewayError("Nicht gefunden.", "not_found", { category: "not_found" }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    await screen.findByRole("button", { name: "Erneut versuchen" }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Beispielwelt öffnen" }));
+
+    expect(inNotice(EXIT_FAILED)).toBeVisible();
+    expect(shell.openExample).not.toHaveBeenCalled();
+    expect(shell.close).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
+  });
+
+  it("opens a fresh one when nothing is unsaved", async () => {
+    shell.previewExpired = true;
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    fireEvent.click(screen.getByRole("button", { name: "Beispielwelt öffnen" }));
+    await waitFor(() => expect(shell.openExample).toHaveBeenCalledWith("de"));
   });
 });
