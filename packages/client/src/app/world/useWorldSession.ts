@@ -142,8 +142,10 @@ export function useWorldSession(
   const previewId = world?.preview ? world.id : "";
   useEffect(() => {
     if (!previewId) return;
-    const leave = () => {
-      if (hasUnsavedChangesRef.current()) return;
+    const leave = (event: PageTransitionEvent) => {
+      // Kept in the back/forward cache, the page may come back and needs its world. If it
+      // never does, the preview goes when it expires, like after a lost beacon.
+      if (event.persisted || hasUnsavedChangesRef.current()) return;
       quiltorClient.application.worlds.discardPreview(previewId);
     };
     window.addEventListener("pagehide", leave);

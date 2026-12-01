@@ -411,7 +411,9 @@ describe("useWorldSession", () => {
       const { result } = renderHook(() => useWorldSession(vi.fn(), () => unsaved));
       await waitFor(() => expect(result.current.worlds).toEqual([]));
       await act(async () => result.current.openExample("de"));
-      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+      expect(discard).not.toHaveBeenCalled();
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
       expect(discard).toHaveBeenCalledTimes(discards);
       discard.mockClear();
       act(() => result.current.close());

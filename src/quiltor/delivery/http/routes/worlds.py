@@ -70,16 +70,17 @@ def discard_preview(handler, request: Request, app) -> None:
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", "")) if isinstance(payload, dict) else ""
-    discarded = True
+    discarded = False
     with app.lock, app.active_writes.paused(world_id) as idle:
-        if idle:
-            try:
+        try:
+            # Before anything else: whether a save is under way is not for a stranger.
+            app.worlds.require_owner(world_id, request.session.sub)
+            if idle:
                 app.worlds.discard_preview(world_id, request.session.sub)
-            except PermissionError as exc:
-                return handler.send_exception(exc)
-            except (FileNotFoundError, ValueError):
-                discarded = False
-        else:
+                discarded = True
+        except PermissionError as exc:
+            return handler.send_exception(exc)
+        except (FileNotFoundError, ValueError):
             discarded = False
     handler.send_json({"ok": True, "discarded": discarded})
 

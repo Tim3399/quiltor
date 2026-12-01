@@ -72,7 +72,7 @@ def get_world_owner(world_id: str, *, paths: config.SQLitePaths) -> str | None:
     return row[0] if row and row[0] else config.LOCAL_OWNER
 
 
-def _require_owner(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> None:
+def require_owner(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> None:
     owner = get_world_owner(world_id, paths=paths)
     if owner is None:
         raise FileNotFoundError("This world does not exist.")
@@ -272,7 +272,7 @@ def delete_world(
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
-    _require_owner(world_id, owner_sub, paths=paths)
+    require_owner(world_id, owner_sub, paths=paths)
     if _preview_created_at(path):
         _remove_world_files(world_id, path, paths=paths)
         return
@@ -370,7 +370,7 @@ def discard_preview_world(
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
-    _require_owner(world_id, owner_sub, paths=paths)
+    require_owner(world_id, owner_sub, paths=paths)
     if not _preview_created_at(path):
         raise ValueError("Only a preview of the example world can be discarded.")
     _remove_world_files(world_id, path, paths=paths)
@@ -484,7 +484,7 @@ def _require_trashed_world(
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
-    _require_owner(world_id, owner_sub, paths=paths)
+    require_owner(world_id, owner_sub, paths=paths)
     with _open_existing(path) as database:
         deleted_row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
     if not deleted_row or not deleted_row[0]:
@@ -507,6 +507,7 @@ __all__ = [
     "list_worlds",
     "normalize_backup_url",
     "purge_world",
+    "require_owner",
     "restore_world",
     "set_backup_url",
     "world_db_path",

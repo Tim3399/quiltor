@@ -16,12 +16,14 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import closing, nullcontext
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.application.worlds.example import ExampleWorldFailed
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
@@ -90,6 +92,17 @@ class _Server:
     ) -> tuple[int, Any, dict[str, str]]:
         status, response_headers, raw = self.request(method, path, payload, headers)
         return status, json.loads(raw) if raw else None, response_headers
+
+
+class ActiveWorldWritesTests(unittest.TestCase):
+    def test_a_write_that_raises_is_no_longer_under_way(self):
+        writes = ActiveWorldWrites()
+        with self.assertRaises(RuntimeError), writes.writing("a"):
+            with writes.paused("a") as idle:
+                self.assertFalse(idle)
+            raise RuntimeError
+        with writes.paused("a") as idle:
+            self.assertTrue(idle)
 
 
 class ExampleWorldPreviewRouteTests(unittest.TestCase):
@@ -377,6 +390,60 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
         _, answer, _ = self.server.json("POST", "/api/worlds/discard-preview", {"id": world["id"]})
         self.assertTrue(answer["discarded"])
         self.assertEqual(self._world_files(world["id"]), [])
+
+    def _wait_until_idle(self, world_id: str, expected: bool) -> None:
+        for _ in range(500):
+            with self.server.application.active_writes.paused(world_id) as idle:
+                if idle is expected:
+                    return
+            time.sleep(0.01)
+        self.fail(f"the world never became idle={expected}")
+
+    def _begin_save(self, world_id: str) -> http.client.HTTPConnection:
+        """A save whose body has only begun to arrive."""
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.server.port, timeout=REQUEST_TIMEOUT
+        )
+        connection.putrequest("PUT", f"/api/manuscript?world={world_id}")
+        connection.putheader("Content-Type", "application/json")
+        connection.putheader("Content-Length", "100000")
+        connection.endheaders(b"{")
+        self._wait_until_idle(world_id, expected=False)
+        return connection
+
+    def test_a_save_whose_connection_breaks_lets_the_preview_go_again(self):
+        world = self._open_example()
+        self._begin_save(world["id"]).close()
+        self._wait_until_idle(world["id"], expected=True)
+        _, answer, _ = self.server.json("POST", "/api/worlds/discard-preview", {"id": world["id"]})
+        self.assertTrue(answer["discarded"])
+
+    def test_only_the_world_being_written_is_kept(self):
+        written, left = self._open_example(), self._open_example()
+        connection = self._begin_save(written["id"])
+        self.addCleanup(connection.close)
+        discarded = {}
+        for world in (left, written):
+            _, answer, _ = self.server.json(
+                "POST", "/api/worlds/discard-preview", {"id": world["id"]}
+            )
+            discarded[world["id"]] = answer["discarded"]
+        self.assertEqual(discarded, {left["id"]: True, written["id"]: False})
+        connection.close()
+        self._wait_until_idle(written["id"], expected=True)
+
+    def test_a_stranger_is_refused_whether_or_not_a_save_is_under_way(self):
+        world = self._open_example()
+        database = self.paths.worlds / f"{world['id']}.sqlite3"
+        with closing(sqlite3.connect(database)) as opened, opened:
+            opened.execute("UPDATE meta SET value='somebody-else' WHERE key='owner_sub'")
+        for context in (nullcontext(), self.server.application.active_writes.writing(world["id"])):
+            with context:
+                status, _, _ = self.server.json(
+                    "POST", "/api/worlds/discard-preview", {"id": world["id"]}
+                )
+            self.assertEqual(status, 403)
+        self.assertTrue(self._world_files(world["id"]))
 
     def test_the_beacon_is_json_and_is_answered(self):
         # navigator.sendBeacon with a JSON blob; a text/plain beacon would be refused (F-214-11).
