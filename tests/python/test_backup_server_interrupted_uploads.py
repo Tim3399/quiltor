@@ -359,8 +359,7 @@ class RealProcessTests(unittest.TestCase):
         answer = b""
         with contextlib.suppress(OSError):
             answer = client.recv(200)
-        self.assertNotIn(b" 20", answer.split(b"
-")[0])
+        self.assertNotIn(b" 20", answer.partition(b"\r\n")[0])
         self.assertEqual(self.staged(), [])
         blob = self.root / "account-a" / "world-1" / "blobs" / hashlib.sha256(stored).hexdigest()
         self.assertEqual(blob.read_bytes(), stored)
