@@ -174,7 +174,7 @@ class HardStopTests(WorldCase):
             with self.subTest(stop=stop):
                 self.check(newest=False, stop=stop)
 
-    def test_ended_hard_after_every_step_with_the_newest_text_only_in_a_dead_processs_log(
+    def test_ended_hard_after_every_step_with_the_newest_text_only_in_the_log_of_a_dead_process(
         self,
     ) -> None:
         for stop in STOPS:
@@ -406,7 +406,7 @@ class NotFinishedTests(WorldCase):
             waiting.join(30)
         holder.close()
         (answer,) = outcome
-        self.assertIsInstance(answer, WorldRestore)
+        assert isinstance(answer, WorldRestore)
         self.assertEqual((bool(answer), answer.purge_interrupted), (False, False))
 
     def test_the_waits_of_a_removal_are_the_short_ones(self) -> None:

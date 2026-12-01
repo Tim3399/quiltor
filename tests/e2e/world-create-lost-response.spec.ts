@@ -1,5 +1,11 @@
 import type { Page } from "@playwright/test";
-import { createTestWorld, expect, registerTestWorld, test } from "./support/world-fixture";
+import {
+  createTestWorld,
+  expect,
+  loseNextCreateAnswer,
+  registerTestWorld,
+  test,
+} from "./support/world-fixture";
 
 /*
  * "Create a world" and "import a project" whose answer is lost (T-431): the server carries the
@@ -47,7 +53,7 @@ test.describe("create and import whose answer is lost", () => {
   test("asking again for a world gives the world the first request made", async ({ page }) => {
     const title = `Verloren ${crypto.randomUUID()}`;
     await page.goto("/");
-    await loseNextAnswer(page, "/api/worlds/create");
+    await loseNextCreateAnswer(page);
     await askForNewWorld(page, title);
     await expect(page.getByRole("alert")).toBeVisible();
     expect(await worldsTitled(page, title)).toHaveLength(1);
@@ -60,7 +66,7 @@ test.describe("create and import whose answer is lost", () => {
     const first = `Verloren ${crypto.randomUUID()}`;
     const second = `Neu ${crypto.randomUUID()}`;
     await page.goto("/");
-    await loseNextAnswer(page, "/api/worlds/create");
+    await loseNextCreateAnswer(page);
     await askForNewWorld(page, first);
     await expect(page.getByRole("alert")).toBeVisible();
     await page.getByLabel("Titel der Welt oder des Buches").fill(second);
@@ -131,7 +137,7 @@ test.describe("create and import whose answer is lost", () => {
   }) => {
     const title = `Papierkorb ${crypto.randomUUID()}`;
     await page.goto("/");
-    await loseNextAnswer(page, "/api/worlds/create");
+    await loseNextCreateAnswer(page);
     await askForNewWorld(page, title);
     await expect(page.getByRole("alert")).toBeVisible();
     const [first] = await worldsTitled(page, title);

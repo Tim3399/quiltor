@@ -109,7 +109,8 @@ class CreateWorldTests(RoutesCase):
     def test_a_key_of_the_wrong_shape_is_ignored(self) -> None:
         for bad in ("short", "has spaces in it!", "x" * 65, 12345678):
             with self.subTest(key=bad):
-                self.assertEqual(self._create(self.alice, key=bad)[0], 200)  # type: ignore[arg-type]
+                answer = self._create(self.alice, key=bad)  # pyright: ignore[reportArgumentType]
+                self.assertEqual(answer[0], 200)
         self.assertEqual(len(self._worlds(self.alice)), 4)
 
     def test_another_account_with_the_same_key_gets_a_world_of_its_own(self) -> None:

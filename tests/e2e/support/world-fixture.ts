@@ -33,6 +33,21 @@ export function registerTestWorld(page: Page, id: string): void {
   registry.workerIds.add(id);
 }
 
+/**
+ * The next "create a world" is carried out by the server and its answer is lost on the way
+ * back; the world it made is registered, like every world a test makes.
+ */
+export async function loseNextCreateAnswer(page: Page): Promise<void> {
+  let seen = 0;
+  await page.route("**/api/worlds/create", async (route) => {
+    seen += 1;
+    if (seen > 1) return route.continue();
+    const created = (await (await route.fetch()).json()) as { world?: { id?: string } };
+    if (created.world?.id) registerTestWorld(page, created.world.id);
+    return route.abort("connectionreset");
+  });
+}
+
 async function deleteRegisteredWorlds(
   request: APIRequestContext,
   ids: Iterable<string>,
