@@ -362,9 +362,14 @@ def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths)
     ):
         with contextlib.suppress(FileNotFoundError):
             _retry_while_held(lambda directory=directory: shutil.rmtree(directory))
+    # The migration copies hold the whole old world, text included. So they go first and the
+    # database goes last, because it is what marks the world as not yet removed: whatever stops this
+    # function before the end (a copy a handle still holds, a crash) leaves the world in the
+    # trash with its database, where the same call can finish the job (T-435). Removed the
+    # other way round, "database gone" read as "everything gone" and the copies stayed.
+    _purge_migration_copies(world_id, paths=paths)
     for database_file in (Path(f"{path}-wal"), Path(f"{path}-shm"), path):
         _retry_while_held(lambda database_file=database_file: database_file.unlink(missing_ok=True))
-    _purge_migration_copies(world_id, paths=paths)
 
 
 def _preview_created_at(path: Path) -> str:
@@ -486,11 +491,14 @@ def _advance_document_revisions(database: sqlite3.Connection) -> None:
 
 
 def _purge_migration_copies(world_id: str, *, paths: config.SQLitePaths) -> None:
+    # What `schema.initialize` leaves behind: the finished copy and its WAL/SHM, and the
+    # `.tmp` an interrupted migration was still writing (`schema.py`, `safety_temp`) with its
+    # journal. The id stays exact: another world's copy must never match.
     copy_name = re.compile(
         rf"{re.escape(world_id)}\.pre-migration-v[0-9]+-"
-        r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.sqlite3(?:-(?:wal|shm))?"
+        r"[0-9]{8}-[0-9]{6}-[0-9]{6}\.(?:sqlite3(?:-(?:wal|shm|journal))?|tmp(?:-journal)?)"
     )
-    for candidate in paths.worlds.glob(f"{world_id}.pre-migration-v*.sqlite3*"):
+    for candidate in paths.worlds.glob(f"{world_id}.pre-migration-v*"):
         if copy_name.fullmatch(candidate.name):
             _retry_while_held(lambda candidate=candidate: candidate.unlink(missing_ok=True))
 
