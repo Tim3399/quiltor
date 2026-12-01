@@ -13,6 +13,8 @@ export const worlds = {
     "Eine fertige Welt zum Ausprobieren. Sie wird erst zu deiner, wenn du etwas änderst.",
   examplePreviewBar: "Beispielwelt – sobald du etwas änderst, wird sie zu deiner Welt.",
   examplePreviewExpired: "Diese Vorschau ist abgelaufen.",
+  examplePreviewUnsaved:
+    "Diese Vorschau ist abgelaufen und lässt sich nicht mehr speichern. Rette deinen Entwurf und lade dann die Seite neu.",
   exampleWorldLabel: "Beispielwelt",
   lastChanged: "Zuletzt geändert",
   deleteWorld: "Welt löschen",

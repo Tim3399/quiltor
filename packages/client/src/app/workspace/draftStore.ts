@@ -127,25 +127,56 @@ export function removeDraft(owner: DraftOwner | null, family: DocumentFamily): v
   );
 }
 
-/** Signing out forgets every draft of this user on this device, in every world. */
-export function removeAllDrafts(sub: string | undefined): void {
+/**
+ * `writeDraft`, and proof that it is there: read back, it is exactly this value, and signing
+ * out would find it. An older draft of the same family is no proof (F-425-1).
+ */
+export function keepDraft<T>(
+  owner: DraftOwner | null,
+  family: DocumentFamily,
+  value: T,
+  baseRevision: number | undefined,
+): boolean {
+  if (!owner || !writeDraft(owner, family, value, baseRevision)) return false;
+  const kept = readDraft(owner, family);
+  return (
+    kept !== null &&
+    kept.baseRevision === baseRevision &&
+    JSON.stringify(kept.value) === JSON.stringify(value) &&
+    readIndex(owner.sub).includes(draftKey(owner, family))
+  );
+}
+
+/**
+ * Signing out forgets every draft of this user on this device, in every world. The drafts in
+ * `except` are not touched at any time; they stay, and so do their index entries.
+ */
+export function removeAllDrafts(sub: string | undefined, except: readonly string[] = []): void {
   if (!sub) return;
-  for (const key of readIndex(sub)) {
+  const keys = readIndex(sub);
+  for (const key of keys) {
+    if (except.includes(key)) continue;
     try {
       storage().remove(key);
     } catch {
       // See removeDraft.
     }
   }
-  writeIndex(sub, []);
+  writeIndex(
+    sub,
+    keys.filter((key) => except.includes(key)),
+  );
 }
 
 /**
  * Signing out leaves nothing of this account's work text on the device: its drafts and
  * its assistant history (T-269 S269-6), in every world.
  */
-export function forgetAccountOnDevice(sub: string | undefined): void {
-  removeAllDrafts(sub);
+export function forgetAccountOnDevice(
+  sub: string | undefined,
+  except: readonly string[] = [],
+): void {
+  removeAllDrafts(sub, except);
   removeAllAssistantHistory(sub);
 }
 

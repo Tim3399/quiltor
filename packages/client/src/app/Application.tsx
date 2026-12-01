@@ -55,8 +55,10 @@ import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import {
   type DraftOwner,
   draftChanges,
+  draftKey,
   readDraft,
   forgetAccountOnDevice,
+  keepDraft,
   removeDraft,
   type StoredDraft,
   writeDraft,
@@ -119,6 +121,7 @@ export function App() {
   // batch must both land (T-180).
   const latestManuscriptRef = useLatest(manuscript);
   const latestFiguresRef = useLatest(figures);
+  const latestStoryboardsRef = useLatest(storyboards);
   const changeManuscriptHistory = manuscriptHistory.change;
   const changeFigureHistory = figureHistory.change;
   const updateElementNote = useCallback(
@@ -830,7 +833,8 @@ export function App() {
   const openFreshExample = useCallback(async () => {
     setBlockedAction(null);
     if (!releaseDocuments({ clear: true })) {
-      setBlockedAction("exitWorldSaveFailed");
+      // No preview is left to save into: trying again cannot help, rescuing the text can.
+      setBlockedAction(session.previewExpired ? "examplePreviewUnsaved" : "exitWorldSaveFailed");
       return;
     }
     setRecoveryFamily(null);
@@ -845,27 +849,32 @@ export function App() {
     releaseDocuments,
     session.close,
     session.openExample,
+    session.previewExpired,
   ]);
   // Signing out once more after that: the author was told the text is unsaved, so this goes on
   // to the provider, whose session is still open. Nothing more is sent on the ended session.
   // The draft of the unsaved text is the only copy that outlives the page, so it alone stays on
-  // this device, for this account (D-102); the browser asks before the page is left.
+  // this device, for this account (D-102). It is put down before anything is forgotten: where
+  // the device refuses it, nothing is. The browser asks before the page is left either way.
   const leaveEndedSession = useCallback(
     (result: IdentityLogoutResult) => {
+      const owner = draftOwner();
       const unsaved = (
         [
-          ["manuscript", isManuscriptDirty],
-          ["figures", isFiguresDirty],
-          ["storyboards", isStoryboardsDirty],
+          ["manuscript", isManuscriptDirty, latestManuscriptRef, manuscriptRevision],
+          ["figures", isFiguresDirty, latestFiguresRef, figuresRevision],
+          ["storyboards", isStoryboardsDirty, latestStoryboardsRef, storyboardsRevision],
         ] as const
-      ).flatMap(([family, isDirty]) => {
-        const draft = isDirty() ? readDraft(draftOwner(), family) : null;
-        return draft ? [draft] : [];
-      });
+      ).filter(([, isDirty]) => isDirty());
       documentsBinding.current = null;
-      forgetAccountOnDevice(shell.account?.sub);
-      for (const draft of unsaved) {
-        writeDraft(draftOwner(), draft.family, draft.value, draft.baseRevision);
+      const kept = unsaved.every(([family, , latest, revision]) =>
+        keepDraft<unknown>(owner, family, latest.current, revision()),
+      );
+      if (kept) {
+        forgetAccountOnDevice(
+          shell.account?.sub,
+          owner ? unsaved.map(([family]) => draftKey(owner, family)) : [],
+        );
       }
       shell.leave(result);
     },
