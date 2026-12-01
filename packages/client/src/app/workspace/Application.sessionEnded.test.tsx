@@ -91,7 +91,7 @@ const ended = () =>
   });
 
 function renderApp() {
-  render(
+  return render(
     <I18nProvider>
       <App />
     </I18nProvider>,
@@ -225,6 +225,119 @@ describe("a draft kept from an earlier visit", () => {
     expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
     // Still there until the author decides in the conflict dialog.
     expect(readDraft(ADA, "manuscript")).not.toBeNull();
+  });
+
+  // T-429: closing the offer decides nothing.
+  const pause = () => act(() => new Promise<void>((done) => setTimeout(done, 1200)));
+  const closeOffer = async () => {
+    await screen.findByRole("heading", { name: /Ungespeicherter Entwurf/ });
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.queryByRole("button", { name: /schlie/i }) ?? document.body);
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: /Ungespeicherter Entwurf/ })).toBeNull(),
+    );
+  };
+
+  it("survives closing the offer and saving something else, and is offered again", async () => {
+    writeDraft(ADA, "manuscript", DRAFT, 4);
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+    const { unmount } = renderApp();
+    await closeOffer();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 });
+    await pause();
+    expect(readDraft(ADA, "manuscript")).toMatchObject({ baseRevision: 4, value: DRAFT });
+
+    unmount();
+    renderApp();
+    expect(await screen.findByRole("heading", { name: /Ungespeicherter Entwurf/ })).toBeVisible();
+  });
+
+  it("goes with the next save once this page wrote over it", async () => {
+    writeDraft(ADA, "manuscript", DRAFT, 4);
+    vi.spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(ended())
+      .mockResolvedValue(saved);
+    renderApp();
+    await closeOffer();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await waitFor(
+      () =>
+        expect(readDraft(ADA, "manuscript")).toMatchObject({
+          value: { chapters: [{ body: "Anfang+" }] },
+        }),
+      { timeout: 3000 },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(readDraft(ADA, "manuscript")).toBeNull());
+  });
+
+  it("survives when this page's own draft did not fit and the retry saves", async () => {
+    writeDraft(ADA, "manuscript", DRAFT, 4);
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key.startsWith("quiltor.draft.v1:ada:")) throw new DOMException("", "QuotaExceededError");
+      setItem(key, value);
+    });
+    const save = vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(ended())
+      .mockResolvedValue(saved);
+    renderApp();
+    await closeOffer();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Erneut versuchen" }, { timeout: 3000 }),
+    );
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await pause();
+    expect(readDraft(ADA, "manuscript")).toMatchObject({ value: DRAFT });
+  });
+
+  const decide = async (choice: string) => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
+    );
+    await waitFor(() => expect(screen.getByRole("button", { name: choice })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: choice }));
+  };
+  const conflict = () =>
+    new ApplicationGatewayError("Revision geändert", "document.revision_conflict", {
+      category: "conflict",
+    });
+
+  for (const choice of [
+    "Meinen Entwurf als neue Fassung speichern",
+    "Gespeicherte Fassung übernehmen",
+  ])
+    it(`goes once the author adopted it and decided the conflict: ${choice}`, async () => {
+      writeDraft(ADA, "manuscript", DRAFT, 4);
+      vi.spyOn(quiltorClient.application.manuscript, "saveExpected")
+        .mockRejectedValueOnce(conflict())
+        .mockResolvedValue(saved);
+      renderApp();
+      fireEvent.click(await screen.findByRole("button", { name: "Entwurf übernehmen" }));
+      await decide(choice);
+      await waitFor(() => expect(readDraft(ADA, "manuscript")).toBeNull());
+    });
+
+  it("survives loading the server's version over other unsaved text", async () => {
+    writeDraft(ADA, "manuscript", DRAFT, 4);
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(conflict());
+    renderApp();
+    await closeOffer();
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    await decide("Gespeicherte Fassung übernehmen");
+    await screen.findByRole("button", { name: "Serverstand" });
+    expect(readDraft(ADA, "manuscript")).toMatchObject({ value: DRAFT });
   });
 
   it("is gone after discarding it", async () => {
