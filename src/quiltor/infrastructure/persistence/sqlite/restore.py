@@ -6,7 +6,7 @@ import os
 import sqlite3
 import tempfile
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -44,15 +44,20 @@ def backup_if_due(
         return
     target = destination_dir / f"backup-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
     temp = target.with_suffix(".tmp")
-    source = connect(db_path)
-    destination = sqlite3.connect(temp)
     try:
-        with source, destination:
-            source.backup(destination)
-    finally:
-        source.close()
-        destination.close()
-    os.replace(temp, target)
+        source = connect(db_path)
+        try:
+            with closing(sqlite3.connect(temp)) as destination, source, destination:
+                source.backup(destination)
+        finally:
+            source.close()
+        os.replace(temp, target)
+    except BaseException:
+        # As large as the world; what a crash leaves is swept at a later start (T-435). The
+        # failure itself must not be hidden by one of the cleaning up.
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
+        raise
     for old in files[: max(0, len(files) - MAX_BACKUPS + 1)]:
         old.unlink(missing_ok=True)
 

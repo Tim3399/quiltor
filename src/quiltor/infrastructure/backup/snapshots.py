@@ -20,6 +20,7 @@ adding it is a format bump handled at read time.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import json
@@ -83,6 +84,7 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 # The kind of each snapshot lives beside index.jsonl, not in the manifest: the
 # manifest is hashed into the snapshot id and fail-closed for every older build.
 LABELS_NAME = "labels.jsonl"
+BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
@@ -537,10 +539,17 @@ class SnapshotStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-rename so a crash cannot leave a half-written blob that its
         # own name claims is complete content.
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
-            handle.write(zlib.compress(payload, 6))
-            staged = Path(handle.name)
-        staged.replace(target)
+        # The prefix is what the sweep of a later start knows (T-435).
+        descriptor, raw = tempfile.mkstemp(prefix=BLOB_STAGING_PREFIX, dir=target.parent)
+        staged = Path(raw)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(zlib.compress(payload, 6))
+            staged.replace(target)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                staged.unlink(missing_ok=True)
+            raise
         return digest
 
     def _read_blob(self, ctx: HistoryContext, digest: str) -> bytes:
