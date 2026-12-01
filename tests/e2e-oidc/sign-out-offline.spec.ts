@@ -13,7 +13,11 @@ const DRAFT_KEY = "quiltor.draft.v1:e2e-author:andere-welt:manuscript";
 async function signOutsAtTheIssuer() {
   const issuer = await request.newContext();
   const answer = await issuer.get(`${ISSUER}/test/sign-outs`);
-  const signOuts = (await answer.json()) as { ended: string[]; refused: number };
+  const signOuts = (await answer.json()) as {
+    ended: string[];
+    refused: number;
+    asked: number;
+  };
   await issuer.dispose();
   return signOuts;
 }
@@ -156,4 +160,18 @@ test("text typed while signing out stays, and a second click ends the provider's
   ).toBeVisible();
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(page.getByLabel("Kapiteltext")).toContainText("Ein letzter Satz.");
+});
+
+test("signing out after the session expired reaches the provider, which asks first", async ({
+  page,
+  context,
+}) => {
+  await openNewWorld(page, "Abgelaufen abmelden");
+  const before = await signOutsAtTheIssuer();
+  // The session is gone at Quiltor; the cookie is all the browser had of it.
+  await context.clearCookies();
+  await signOut(page);
+  await expect.poll(async () => (await signOutsAtTheIssuer()).asked).toBe(before.asked + 1);
+  await expect(page.getByText("Do you want to sign out?")).toBeVisible();
+  expect((await signOutsAtTheIssuer()).refused).toBe(before.refused);
 });

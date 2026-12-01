@@ -68,6 +68,8 @@ class FakeIssuer:
         #: a hint. Keycloak refuses a redirect URI without id_token_hint or client_id.
         self.ended: list[str] = []
         self.refused_sign_outs = 0
+        #: Sign-outs without a hint but naming the client: the provider asks the person first.
+        self.asked_sign_outs = 0
         self._httpd: http.server.HTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -197,7 +199,13 @@ class FakeIssuer:
                 if parts.path == "/logout":
                     return self._logout(urllib.parse.parse_qs(parts.query))
                 if parts.path == "/test/sign-outs":
-                    return self._json({"ended": issuer.ended, "refused": issuer.refused_sign_outs})
+                    return self._json(
+                        {
+                            "ended": issuer.ended,
+                            "refused": issuer.refused_sign_outs,
+                            "asked": issuer.asked_sign_outs,
+                        }
+                    )
                 if parts.path == "/jwks":
                     return self._json({"keys": [issuer.jwk()]})
                 if parts.path == "/authorize":
@@ -207,6 +215,9 @@ class FakeIssuer:
             def _logout(self, query: dict) -> None:
                 redirect = (query.get("post_logout_redirect_uri") or [""])[0]
                 hint = (query.get("id_token_hint") or [""])[0]
+                if not hint and query.get("client_id") == ["quiltor-desktop"]:
+                    issuer.asked_sign_outs += 1
+                    return self._json({"question": "Do you want to sign out?"})
                 if not hint:
                     issuer.refused_sign_outs += 1
                     return self._json({"error": "id_token_hint is required"}, 400)

@@ -873,6 +873,11 @@ class StdlibIdentityGateway:
             except ValueError:
                 return None
             params["post_logout_redirect_uri"] = redirect
+            if not id_token_hint:
+                # A provider may only return the browser to an address it can match to a
+                # client; without the hint -- the session had already ended here -- this names
+                # it (RP-Initiated Logout 1.0, section 2). Keycloak refuses the request else.
+                params["client_id"] = self.client_id
         return f"{endpoint}?{urllib.parse.urlencode(params)}" if params else str(endpoint)
 
 
