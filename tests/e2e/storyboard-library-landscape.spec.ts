@@ -91,6 +91,42 @@ for (const [width, height] of [
   });
 }
 
+/** F-449-1: turning the phone after entering the board. The start state is read once; turning
+ *  must not put the library back over the whole map unless the author chose it herself. */
+test.describe("Turning the phone in the storyboard", () => {
+  test.use({ hasTouch: true });
+
+  test("standing to lying closes a library she did not choose", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openStoryboard(page);
+    await expect(library(page)).toBeVisible();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await expect(library(page)).toHaveCount(0);
+    expect(await dockReached(page)).toEqual([true, true, true, true, true]);
+  });
+
+  test("a library she opened herself stays open when the phone is turned", async ({ page }) => {
+    await page.setViewportSize({ width: 360, height: 740 });
+    await openStoryboard(page);
+    await page.getByRole("button", { name: TOGGLE }).tap();
+    await expect(library(page)).toHaveCount(0);
+    await page.getByRole("button", { name: TOGGLE }).tap();
+    await expect(library(page)).toBeVisible();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.waitForTimeout(500);
+    await expect(library(page)).toBeVisible();
+  });
+
+  test("lying to standing does not open it again", async ({ page }) => {
+    await page.setViewportSize({ width: 740, height: 360 });
+    await openStoryboard(page);
+    await expect(library(page)).toHaveCount(0);
+    await page.setViewportSize({ width: 360, height: 740 });
+    await page.waitForTimeout(500);
+    await expect(library(page)).toHaveCount(0);
+  });
+});
+
 test.describe("The limit lies at 820x520", () => {
   test.use({ hasTouch: true });
 

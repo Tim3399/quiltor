@@ -53,6 +53,8 @@ async function dock(page: Page) {
         reached: hit === button || button.contains(hit),
         width: Math.round(r.width),
         height: Math.round(r.height),
+        top: r.top,
+        bottom: r.bottom,
       };
     });
     const pane = document.querySelector(".react-flow__pane")?.getBoundingClientRect();
@@ -85,7 +87,16 @@ async function expectDockFree(page: Page, where: string) {
   const info = `${where}: ${JSON.stringify({ ...d, buttons: d.buttons.map((b) => `${b.label}:${b.reached}`) })}`;
   expect(d.buttons.length, `five buttons, ${info}`).toBe(5);
   for (const button of d.buttons) {
-    expect(button.reached || button.disabled, `${button.label} is covered, ${info}`).toBe(true);
+    if (button.disabled) {
+      // A disabled button takes no pointer events, so the hit test cannot tell; where it lies
+      // can: wholly on the map, not under the strip (F-409-4).
+      expect(
+        button.top >= d.mapTop - 0.5 && button.bottom <= d.mapBottom + 0.5,
+        `${button.label} (disabled) lies outside the map, ${info}`,
+      ).toBe(true);
+    } else {
+      expect(button.reached, `${button.label} is covered, ${info}`).toBe(true);
+    }
   }
   // Nothing under the timeline strip or the page edge, nothing on the attribution or minimap.
   expect(d.panel.top, `dock under the strip, ${info}`).toBeGreaterThanOrEqual(d.mapTop - 0.5);
@@ -106,13 +117,19 @@ async function tapEveryButton(page: Page, touch: boolean) {
     const button = buttons.nth(i);
     if (await button.isDisabled()) continue;
     const label = (await button.getAttribute("aria-label")) ?? `#${i}`;
-    // The lock and the overview toggle change state; tap them twice to leave things as found.
-    const twice = /Anordnung|Übersichtskarte/.test(label);
+    // The lock ("Anordnen sperren" / "Anordnen freigeben") and the overview toggle change
+    // state; tap them twice to leave things as found.
+    const twice = /^Anordnen (sperren|freigeben)$|Übersichtskarte/.test(label);
     for (let n = 0; n < (twice ? 2 : 1); n++) {
       if (touch) await button.tap({ timeout: 4000 });
       else await button.click({ timeout: 4000 });
     }
   }
+  // As found: the arrangement is not left locked, the overview toggle not flipped.
+  await expect(page.getByRole("button", { name: "Anordnen sperren" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
 }
 
 for (const screen of SCREENS) {
@@ -171,10 +188,13 @@ test.describe("The dock on the other boards of a phone lying on its side", () =>
     test(`${board}: all five buttons can be tapped`, async ({ page }, testInfo) => {
       await openBoard(page, board);
       if (board === "Storyboard") {
-        // The element library opens over the whole canvas on a phone; it is its own panel and
-        // not the dock's business. Put it away to look at the dock.
-        await page.getByRole("button", { name: "Elementbibliothek ein-/ausblenden" }).tap();
-        await expect(page.getByText("Elementbibliothek", { exact: true })).toBeHidden();
+        // The element library is its own panel and not the dock's business. On a phone on its
+        // side it begins closed (T-449); where it is open, put it away to look at the dock.
+        const sheet = page.getByRole("complementary", { name: "Elementbibliothek" });
+        if (await sheet.isVisible()) {
+          await page.getByRole("button", { name: "Elementbibliothek ein-/ausblenden" }).tap();
+        }
+        await expect(sheet).toHaveCount(0);
       }
       await expectDockFree(page, `${board} landscape`);
       await tapEveryButton(page, true);

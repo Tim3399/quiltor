@@ -415,3 +415,99 @@ test.describe("At 200% zoom of a phone", () => {
     }
   });
 });
+
+/**
+ * F-409-3: turning the phone from lying to standing while the focus is in the new-moment row. The
+ * row goes away with the focus; no choice or playback step is there to hand it on, so the strip
+ * does it when the window changes.
+ */
+test.describe("Turning a phone while the new-moment field has the focus", () => {
+  test.use({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: false });
+
+  test("the focus goes to the chosen moment, not to the page", async ({ page }) => {
+    const world = await seedExampleWorld(page, { open: false });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
+    await field.focus();
+    // Chosen in the DOM, not tapped: a tap would move the focus off the field by itself.
+    await strip
+      .getByRole("button", { name: world.text("moment.t1.title") })
+      .evaluate((button) => (button as HTMLButtonElement).click());
+    await expect(strip).toHaveClass(/has-moment/);
+    await expect(field).toBeFocused();
+
+    await page.setViewportSize({ width: 360, height: 640 });
+    await expect(field).toBeHidden();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => document.activeElement?.getAttribute("aria-pressed") ?? "none"),
+      )
+      .toBe("true");
+    const focused = await page.evaluate(() => document.activeElement?.textContent ?? "");
+    expect(focused).toContain(world.text("moment.t1.title"));
+  });
+});
+
+/**
+ * F-409-1: above 640px the details are not packed (that is the phone layout), and the strip is
+ * capped at 40% of the stage and scrolls inside. There a chosen moment's details have to be
+ * brought into view as before T-409 -- scrolling the strip to its top would leave them under the
+ * edge, unseen on a touch screen. The shares are those measured on 10dd659a (the state before
+ * T-409), with a point of slack; the packed phone layout below 640px has its own tests above.
+ */
+const WIDE_SCREENS = [
+  // [width, height, touch, share of the details, share of the name field] on 10dd659a
+  [667, 320, true, 0.29, 0.62],
+  [740, 360, true, 0.33, 0.82],
+  [844, 390, true, 0.41, 1],
+  [820, 520, true, 0.65, 1],
+  [800, 600, false, 1, 1],
+  [768, 1024, true, 1, 1],
+  [1280, 800, false, 1, 1],
+] as const;
+
+for (const [width, height, touch, details, name] of WIDE_SCREENS) {
+  test.describe(`On a ${width}x${height} ${touch ? "touch " : ""}screen`, () => {
+    test.use({ viewport: { width, height }, hasTouch: touch, isMobile: false });
+
+    test("a chosen moment's details are as much in view as before T-409", async ({
+      page,
+    }, testInfo) => {
+      const world = await seedExampleWorld(page, { open: false });
+      await page.goto(`/?world=${world.id}`);
+      await page.getByRole("button", { name: "Figuren", exact: true }).click();
+      const strip = page.locator(".timeline-strip");
+      await expect(strip).toBeVisible();
+      const moment = strip.getByRole("button", { name: world.text("moment.t1.title") });
+      if (touch) await moment.tap();
+      else await moment.click();
+      await expect(strip).toHaveClass(/has-moment/);
+      await page.waitForTimeout(500);
+      await page.screenshot({ path: testInfo.outputPath(`gewaehlt-${width}x${height}.png`) });
+
+      const share = await strip.evaluate((s) => {
+        const a = s.getBoundingClientRect();
+        const of = (selector: string) => {
+          const el = s.querySelector(selector);
+          if (!el) return 0;
+          const r = el.getBoundingClientRect();
+          const visible = Math.max(0, Math.min(r.bottom, a.bottom) - Math.max(r.top, a.top));
+          return visible / r.height;
+        };
+        return {
+          details: of(".timeline-details"),
+          name: of(".timeline-details input"),
+          scrollTop: s.scrollTop,
+        };
+      });
+      expect(share.details, `details: ${JSON.stringify(share)}`).toBeGreaterThanOrEqual(
+        details - 0.01,
+      );
+      expect(share.name, `name field: ${JSON.stringify(share)}`).toBeGreaterThanOrEqual(
+        name - 0.02,
+      );
+    });
+  });
+}
