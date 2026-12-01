@@ -108,7 +108,11 @@ def _world_command(handler, request: Request, app, command: str) -> None:
             return handler.send_exception(exc)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
     # already there and says so instead of failing (T-431). `already` appears only then.
-    handler.send_json({"ok": True} if changed else {"ok": True, "already": True})
+    if not changed:
+        return handler.send_json({"ok": True, "already": True})
+    # Only the call that took a begun permanent removal back says so, and only once (T-435).
+    interrupted = getattr(changed, "purge_interrupted", False)
+    handler.send_json({"ok": True, **({"purgeInterrupted": True} if interrupted else {})})
 
 
 def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:

@@ -6,7 +6,13 @@ from pathlib import Path
 
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds.ports import WorldRepository
-from quiltor.application.worlds.types import OpenedWorld, PublicWorld, WorldPaths, WorldSummary
+from quiltor.application.worlds.types import (
+    OpenedWorld,
+    PublicWorld,
+    WorldPaths,
+    WorldRestore,
+    WorldSummary,
+)
 
 
 class WorldUseCases:
@@ -75,7 +81,7 @@ class WorldUseCases:
         with self._observer.observe("persistence", "delete_world"):
             return self._worlds.delete(world_id, owner_sub)
 
-    def restore(self, world_id: str, owner_sub: str) -> bool:
+    def restore(self, world_id: str, owner_sub: str) -> WorldRestore:
         with self._observer.observe("persistence", "restore_world"):
             return self._worlds.restore(world_id, owner_sub)
 

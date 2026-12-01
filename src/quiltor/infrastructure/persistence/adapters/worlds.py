@@ -6,7 +6,7 @@ import logging
 from pathlib import Path
 
 from quiltor.application.documents import DocumentLocation
-from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldSummary
+from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.sqlite import (
@@ -56,6 +56,7 @@ def _summary(record: dict[str, str]) -> WorldSummary:
         deleted_at=record.get("deletedAt", ""),
         origin=record.get("origin", ""),
         preview=bool(record.get("previewCreatedAt")),
+        purge_started=bool(record.get("purgeStarted")),
     )
 
 
@@ -165,7 +166,7 @@ class SQLiteWorldRepository:
     def delete(self, world_id: str, owner_sub: str) -> bool:
         return world_catalog.delete_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
-    def restore(self, world_id: str, owner_sub: str) -> bool:
+    def restore(self, world_id: str, owner_sub: str) -> WorldRestore:
         return world_catalog.restore_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
     def purge(self, world_id: str, owner_sub: str) -> bool:

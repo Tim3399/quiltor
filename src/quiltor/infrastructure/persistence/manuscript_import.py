@@ -231,6 +231,7 @@ class SQLiteManuscriptImportRepository:
                 )
                 database.execute("DELETE FROM meta WHERE key='backup_endpoint'")
                 database.execute("DELETE FROM meta WHERE key='deleted_at'")
+                database.execute("DELETE FROM meta WHERE key='purge_started'")
                 integrity = database.execute("PRAGMA quick_check").fetchall()
                 if [row[0] for row in integrity] != ["ok"]:
                     raise RuntimeError("Staged manuscript database failed integrity validation.")

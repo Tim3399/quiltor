@@ -228,6 +228,7 @@ class SQLiteProjectTransferRepository:
                     )
                 database.execute("DELETE FROM meta WHERE key='backup_endpoint'")
                 database.execute("DELETE FROM meta WHERE key='deleted_at'")
+                database.execute("DELETE FROM meta WHERE key='purge_started'")
             _verify_staged(staged)
             with connection(staged) as database:
                 database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
