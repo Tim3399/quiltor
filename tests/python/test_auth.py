@@ -300,6 +300,28 @@ class IdentityRuntimeTests(unittest.TestCase):
                 ids.append(session)
             self.assertEqual([self.runtime.sign_out(i) for i in ids], [None, "two", "three"])
 
+    def test_the_logout_url_names_the_client_only_where_nothing_else_does(self) -> None:
+        endpoint = "https://issuer.test/logout"
+        app = "post_logout_redirect_uri=https%3A%2F%2Fapp.test"
+        url = self.runtime.end_session_url
+        # With the hint it is what it always was, to the byte.
+        self.assertEqual(url("hint", "https://app.test/"), f"{endpoint}?id_token_hint=hint&{app}")
+        self.assertEqual(url("hint"), f"{endpoint}?id_token_hint=hint")
+        for missing in (None, ""):
+            self.assertEqual(
+                url(missing, "https://app.test/"), f"{endpoint}?{app}&client_id=quiltor-demo"
+            )
+        # No address to come back to, none that is allowed, a hint out of bounds: unchanged.
+        self.assertEqual(url(), endpoint)
+        self.assertIsNone(url(None, "http://app.test/"))
+        self.assertIsNone(url("x" * (64 * 1024 + 1), "https://app.test/"))
+
+    def test_a_provider_without_a_logout_has_no_logout_url(self) -> None:
+        with patch.object(self.runtime, "discover", return_value={}):
+            self.assertIsNone(self.runtime.end_session_url(None, "https://app.test/"))
+        with patch.object(self.runtime, "discover", side_effect=ValueError):
+            self.assertIsNone(self.runtime.end_session_url(None, "https://app.test/"))
+
     def test_logout_url_comes_from_discovery(self) -> None:
         url = self.runtime.end_session_url(post_logout_redirect_uri="https://app.test/")
         assert url is not None

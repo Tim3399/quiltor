@@ -377,6 +377,28 @@ class CookieAndLogoutTests(HostedHarness):
         status, _, _, _ = self.json_request("GET", "/api/whoami", cookies={SESSION_COOKIE: session})
         self.assertEqual(status, 401)
 
+    def test_a_logout_after_the_session_expired_is_accepted_by_the_provider(self) -> None:
+        session = self.login("alice")
+        self.clock.advance(24 * 3600 + 1)
+        status, document, _, _ = self.json_request(
+            "POST", "/logout", {}, cookies={SESSION_COOKIE: session}
+        )
+        self.assertEqual(status, 200)
+        query = _query(document["logoutUrl"])
+        self.assertNotIn("id_token_hint", query)
+        self.assertEqual(query["post_logout_redirect_uri"], PUBLIC_URL)
+        self.assertEqual(self.provider.end_session(document["logoutUrl"]), "asks")
+
+    def test_a_logout_in_time_ends_the_providers_session_without_asking(self) -> None:
+        session = self.login("alice")
+        _, document, _, _ = self.json_request(
+            "POST", "/logout", {}, cookies={SESSION_COOKIE: session}
+        )
+        self.assertEqual(
+            list(_query(document["logoutUrl"])), ["id_token_hint", "post_logout_redirect_uri"]
+        )
+        self.assertEqual(self.provider.end_session(document["logoutUrl"]), "ended")
+
     def test_logout_without_a_session_still_answers_and_hints_nothing(self) -> None:
         status, document, _, _ = self.json_request("POST", "/logout", {})
         self.assertEqual(status, 200)
