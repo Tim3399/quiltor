@@ -332,6 +332,10 @@ cuts the suites finer:
 - **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts Core on
   macos-15 plus every macOS browser slot (`MACOS_CONCURRENT_LIMIT`) and fails above five.
   Release Build's `macos-direct` needs the tests, so it never overlaps.
+- **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
+  the release's locked desktop packages and starts the real app five times in the system's web view
+  (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
+  never loads is red; whether the book PDF came out is printed only.
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
   `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.

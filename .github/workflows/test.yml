@@ -660,6 +660,21 @@ jobs:
       - name: Portable core
         run: cargo --locked test --workspace --all-targets
 
+      # Last, because the lock replaces the packages the steps above installed. The same two
+      # commands as the release jobs, so the web view's packages are exactly what ships. Not a
+      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md).
+      - name: Install the desktop packages
+        shell: bash
+        env:
+          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
+        run: |
+          python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+
+      - name: Desktop window
+        timeout-minutes: 15
+        run: python tests/desktop/window_smoke.py
+
   # The full Windows and macOS matrix: the complete product and design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
   # and the Windows media feature are set up once per slot instead of once per suite.

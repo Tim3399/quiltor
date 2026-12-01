@@ -1,0 +1,293 @@
+"""The desktop app in a real window: what it keeps, and that a PDF leaves it signed in (T-458).
+
+Starts the real `quiltor.hosts.desktop.app.main()` of this checkout, one process per start, in the
+system's own web view. Nothing in the product knows about it: this process wraps `webview.start`
+to get a thread that drives the page, and nothing else.
+
+  A  what the page stored is there after closing and starting again, and the old process's cookie
+     does not stand in the way of signing in
+  C  on another port (8843 is taken) the window does not see it, and it is still there afterwards
+  E  95 s after a book PDF -- longer than a render session lives -- the page still saves
+
+A window that never loads is a failure too: nothing was measured. Whether the PDF itself came out
+is printed, not judged (T-459).
+
+    python tests/desktop/window_smoke.py [--watch-seconds 95]
+
+Needs pywebview (the release's requirements.lock), a session that can show windows and a free
+port 8843. Not a unittest module: the backend suite must run without any of these.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import traceback
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+USUAL_PORT = 8843
+KEY = "quiltor-window-smoke"
+VALUE = "kept"
+LOAD_SECONDS = 90
+START_SECONDS = 180
+PDF_SECONDS = 130
+#: The store is written behind; a window closed at once could lose what any browser would lose.
+SETTLE_SECONDS = 3
+
+
+class NotMeasured(Exception):
+    """The window, not the product, was in the way."""
+
+
+# ------------------------------------------------------------------ the window process
+
+
+class Page:
+    """The page in the window: scripts and requests of its own, with its own cookies."""
+
+    def __init__(self, window: Any) -> None:
+        self.window = window
+        self.calls = 0
+
+    def evaluate(self, script: str) -> Any:
+        value = self.window.evaluate_js(script)
+        if isinstance(value, str):
+            with suppress(ValueError):
+                return json.loads(value)
+        return value
+
+    def wait_for(self, script: str, seconds: float) -> Any:
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            value = None
+            # The page is still loading; asked again.
+            with suppress(Exception):
+                value = self.evaluate(script)
+            if value:
+                return value
+            time.sleep(0.4)
+        return None
+
+    def call(self, method: str, url: str, body: object = None, seconds: float = 30) -> dict:
+        self.calls += 1
+        name = json.dumps(f"call-{self.calls}")
+        options: dict[str, Any] = {"method": method}
+        if body is not None:
+            options["headers"] = {"Content-Type": "application/json"}
+            options["body"] = json.dumps(body)
+        self.evaluate(
+            "(function () { window.__smoke = window.__smoke || {};"
+            f"fetch({json.dumps(url)}, {json.dumps(options)}).then(async function (r) {{"
+            "var json = (r.headers.get('Content-Type') || '').indexOf('json') >= 0;"
+            "var body = await r.arrayBuffer();"
+            f"window.__smoke[{name}] = {{ status: r.status, bytes: body.byteLength,"
+            "text: json ? new TextDecoder().decode(body) : null };"
+            "}).catch(function (e) {"
+            f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
+        )
+        answer = self.wait_for(
+            f"JSON.stringify((window.__smoke || {{}})[{name}] || null)", seconds
+        ) or {"error": f"no answer within {seconds:.0f} s"}
+        text = answer.pop("text", None)
+        return {**answer, "json": json.loads(text) if text else None}
+
+    def status(self, method: str, url: str, body: object = None) -> object:
+        answer = self.call(method, url, body)
+        return answer.get("status") or answer.get("error")
+
+
+def wait_until_loaded(page: Page) -> None:
+    ready = page.wait_for(
+        "!!(document.getElementById('root') && document.body.innerText.length > 20"
+        " && location.search.indexOf('code=') < 0)",
+        LOAD_SECONDS,
+    )
+    if not ready:
+        raise NotMeasured("the window never showed the app")
+
+
+def look(page: Page, result: dict[str, Any], store: bool) -> None:
+    result["origin"] = page.evaluate("location.origin")
+    result["whoami"] = page.status("GET", "/api/whoami")
+    result["value"] = page.evaluate(f"localStorage.getItem({json.dumps(KEY)}) || ''")
+    if store:
+        page.evaluate(f"localStorage.setItem({json.dumps(KEY)}, {json.dumps(VALUE)}); true")
+        result["stored"] = page.evaluate(f"localStorage.getItem({json.dumps(KEY)})")
+        time.sleep(SETTLE_SECONDS)
+
+
+def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
+    created = page.call("POST", "/api/worlds/create", {"title": "Fenster"})
+    world = str((((created["json"] or {}).get("world")) or {}).get("id", ""))
+    if not world:
+        raise NotMeasured(f"no world was made: {created}")
+    path = f"/api/manuscript?world={world}"
+    document = page.call("GET", path)["json"] or {}
+
+    def save() -> dict:
+        answer = page.call("PUT", path, document)
+        if answer.get("status") == 200:
+            document["revision"] = answer["json"]["revision"]
+        return answer
+
+    before = save()
+    if before.get("status") != 200:
+        raise NotMeasured(f"saving failed before any PDF: {before}")
+    answer = page.call("POST", "/api/book.pdf", {"worldId": world}, PDF_SECONDS)
+    result["pdf"] = answer.get("status") or answer.get("error")
+    result["pdfBytes"] = answer.get("bytes")
+    time.sleep(watch_seconds)
+    result["saveAfter"] = save().get("status")
+    result["whoamiAfter"] = page.status("GET", "/api/whoami")
+
+
+def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
+    result: dict[str, Any] = {}
+    try:
+        page = Page(window)
+        wait_until_loaded(page)
+        look(page, result, store=step == "store")
+        if step == "export":
+            export(page, result, watch_seconds)
+        result["finished"] = True
+    except NotMeasured as error:
+        result["notMeasured"] = str(error)
+    except Exception:
+        result["notMeasured"] = traceback.format_exc()
+    finally:
+        report.write_text(json.dumps(result), encoding="utf-8")
+        # A window that does not close must not hold the run up.
+        watchdog = threading.Timer(30, lambda: os._exit(0))
+        watchdog.daemon = True
+        watchdog.start()
+        window.destroy()
+
+
+def window_main(step: str, report: Path, watch_seconds: float) -> None:
+    sys.path.insert(0, str(ROOT / "src"))
+    import webview  # pyright: ignore[reportMissingImports] -- desktop extra
+
+    from quiltor.hosts.desktop import app
+
+    start = webview.start
+
+    def watched(*args: Any, **kwargs: Any) -> None:
+        # Whatever the product passes is passed on.
+        start(drive, (webview.windows[0], step, report, watch_seconds), *args, **kwargs)
+
+    webview.start = watched
+    app.main()
+    report.with_suffix(".closed").touch()
+
+
+# ---------------------------------------------------------------------- the harness
+
+
+def kill_tree(process: subprocess.Popen[bytes]) -> None:
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False
+        )
+    process.kill()
+    process.wait(20)
+
+
+def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[str, Any]:
+    report = home.parent / f"{name}.json"
+    environment = os.environ | {"QUILTOR_HOME": str(home), "PYTHONUTF8": "1"}
+    environment.pop("QUILTOR_DATA_DIR", None)
+    command = [sys.executable, str(Path(__file__).resolve()), "--window", step]
+    command += ["--report", str(report), "--watch-seconds", str(watch_seconds)]
+    process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL)
+    limit = START_SECONDS + (PDF_SECONDS + watch_seconds if step == "export" else 0)
+    try:
+        process.wait(limit)
+    except subprocess.TimeoutExpired:
+        kill_tree(process)
+    result: dict[str, Any] = {"notMeasured": "the window process reported nothing"}
+    with suppress(OSError, ValueError):
+        result = json.loads(report.read_text(encoding="utf-8"))
+    result["closed"] = report.with_suffix(".closed").exists()
+    print(f"{name}: {json.dumps(result)}", flush=True)
+    time.sleep(3)  # the web view's own processes end a moment later
+    return result
+
+
+def taken_port() -> socket.socket:
+    holder = socket.socket()
+    holder.bind(("127.0.0.1", USUAL_PORT))
+    holder.listen()
+    return holder
+
+
+def check(failures: list[str], condition: bool, message: str) -> None:
+    print(("ok    " if condition else "FAIL  ") + message, flush=True)
+    if not condition:
+        failures.append(message)
+
+
+def run(watch_seconds: float) -> int:
+    failures: list[str] = []
+    usual = f"http://127.0.0.1:{USUAL_PORT}"
+    with taken_port():
+        pass  # proves that nobody else has it
+    folder = Path(tempfile.mkdtemp(prefix="quiltor-smoke-"))
+    home = folder / "home"
+    try:
+        first = start_once(home, "1-store", "store", watch_seconds)
+        second = start_once(home, "2-read", "read", watch_seconds)
+        with taken_port():
+            other = start_once(home, "3-other-port", "read", watch_seconds)
+        third = start_once(home, "4-read-again", "read", watch_seconds)
+        exported = start_once(home, "5-export", "export", watch_seconds)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+    for name, result in (
+        ("first start", first),
+        ("second start", second),
+        ("start on another port", other),
+        ("start after that", third),
+        ("start with the export", exported),
+    ):
+        reason = result.get("notMeasured")
+        check(failures, not reason, f"{name}: measured{f' -- {reason}' if reason else ''}")
+        check(failures, result.get("whoami") == 200, f"{name}: signed in")
+        check(failures, result["closed"], f"{name}: the window closed and the app ended")
+    check(failures, first.get("stored") == VALUE, "A: the page could store something")
+    check(failures, second.get("origin") == first.get("origin") == usual, "A: both on 8843")
+    check(failures, second.get("value") == VALUE, "A: it is there after closing and starting")
+    check(failures, other.get("origin") not in (None, usual), "C: the window took another port")
+    check(failures, other.get("value") == "", "C: the other port does not see it")
+    check(failures, third.get("value") == VALUE, "C: it is still there on 8843 afterwards")
+    check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
+    check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
+    print(f"note  the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes")
+    return 1 if failures else 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--watch-seconds", type=float, default=95)
+    parser.add_argument("--window", choices=["store", "read", "export"], help=argparse.SUPPRESS)
+    parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
+    arguments = parser.parse_args()
+    if arguments.window:
+        window_main(arguments.window, arguments.report, arguments.watch_seconds)
+        return 0
+    return run(arguments.watch_seconds)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -35,4 +35,4 @@ rules:
       # this path.
       # Re-justified for D-392 and D-443: unchanged; the eleventh and twelfth Windows slots
       # moved it down by 6 each.
-      - test.yml:1022
+      - test.yml:1037

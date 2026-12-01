@@ -68,6 +68,7 @@
         "src/quiltor/hosts/desktop/**",
         "src/quiltor/hosts/mcp/**",
         "tests/__init__.py",
+        "tests/desktop/**",
         "tests/python/**",
         "tests/fixtures/**",
         "services/**",
