@@ -73,6 +73,8 @@ class SweepTests(unittest.TestCase):
                 ORPHAN[:-1],
                 ORPHAN + ".json",
                 ORPHAN.upper(),
+                ".quiltor-upload-AB12CD34",
+                ".quiltor-upload-ab.2cd34",
                 "x" + ORPHAN,
                 ".quiltor-uploadab12",
                 ".quiltor-other",
@@ -143,9 +145,17 @@ class SweepTests(unittest.TestCase):
             with self.subTest(link=link.name):
                 link.parent.mkdir(parents=True, exist_ok=True)
                 make_directory_link(self, link, pointing_to)
-                self.sweep()
+                self.assertEqual(self.sweep(), (0, 0))
                 self.assertTrue(target.exists())
                 self.assertTrue(os.path.lexists(link))
+
+    def test_a_world_linked_after_the_first_look_is_refused_and_counted(self):
+        target = self.write(self.outside / "world-1" / "blobs" / ORPHAN)
+        link = self.root / "account-a" / "world-linked"
+        make_directory_link(self, link, self.outside / "world-1")
+        with patch.object(self.server, "_is_linked", return_value=False):
+            self.assertEqual(self.sweep(), (0, 3))
+        self.assertTrue(target.exists())
 
     def test_a_file_symlink_stays_and_so_does_its_target(self):
         target = self.write(self.outside / "precious")

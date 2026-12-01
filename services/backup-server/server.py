@@ -1279,6 +1279,15 @@ def _unlinked_mode(path: Path) -> int | None:
     return info.st_mode
 
 
+def _is_linked(path: Path) -> bool:
+    """True for a link or reparse point; what cannot be read is left to the listing."""
+
+    try:
+        return _unlinked_mode(path) is None
+    except OSError:
+        return False
+
+
 def _sweep_interrupted_uploads() -> tuple[int, int]:
     """Remove the staging files a killed server left behind; returns (removed, failed).
 
@@ -1313,6 +1322,10 @@ def _sweep_interrupted_uploads() -> tuple[int, int]:
             if not NAME_RE.fullmatch(world.name):
                 continue
             for below in STAGING_DIRECTORIES:
+                # A link is skipped without a word, not a failure to report on every start.
+                # _safe_storage_path refuses it too, should one appear in between.
+                if _is_linked(world) or _is_linked(world.joinpath(*below)):
+                    continue
                 try:
                     directory = _safe_storage_path(account.name, world.name, *below)
                 except BackupContractError:
