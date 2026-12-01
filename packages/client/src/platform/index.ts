@@ -39,6 +39,7 @@ export {
   MANUSCRIPT_IMPORT_MAX_BYTES,
 } from "./application";
 export { validateNoteMarks } from "./contracts/v1/noteMark";
+export { isDocumentV1 } from "./contracts/v1/documentCheck";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
 export { saveTextFile } from "./fileSave";

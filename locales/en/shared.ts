@@ -100,7 +100,10 @@ export const shared = {
   saveSignInNewTab: "Sign in in a new tab",
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:
-    "This device holds a draft from {time} that could not be saved any more. Affected: {items}.",
+    "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",
+  draftOfferUnreadable:
+    "This draft comes from another version of Quiltor and can't be restored. You can download the text.",
+  draftListDownload: "Download draft",
   draftOfferMore: "and {n} more",
   draftOfferAdopt: "Adopt draft",
   draftOfferDiscard: "Discard draft",

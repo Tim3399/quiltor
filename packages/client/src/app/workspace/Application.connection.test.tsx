@@ -7,12 +7,14 @@ import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import { readDraft, writeDraft } from "./draftStore";
+import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 // T-425: the connection drops while the author works.
 
 const shell = vi.hoisted(() => ({
+  holder: { kind: "user", sub: "ada" } as { kind: "user"; sub: string } | { kind: "local" } | null,
+  askAgain: vi.fn(),
   logout: vi.fn<() => Promise<{ logoutUrl?: string }>>(),
   leave: vi.fn(),
   close: vi.fn(),
@@ -62,6 +64,9 @@ vi.mock("../world/useWorldSession", () => ({
 vi.mock("../shell/useShellStatus", () => ({
   useShellStatus: () => ({
     account: { sub: "ada", email: "ada@example.org" },
+    holder: shell.holder,
+    askAgain: shell.askAgain,
+    version: "3.26.3",
     logout: shell.logout,
     leave: shell.leave,
   }),
@@ -131,12 +136,13 @@ const LOGGED_OUT_UNSAVED =
 const PREVIEW_UNSAVED =
   "Diese Vorschau ist abgelaufen und lässt sich nicht mehr speichern. Rette deinen Entwurf und lade dann die Seite neu.";
 const HERE = { sub: "ada", worldId: "world-a" };
-const HERE_KEY = "quiltor.draft.v1:ada:world-a:manuscript";
+/** This page's own draft, under an id nobody knows beforehand. */
+const OWN_KEY = /^quiltor\.draft\.v2:user:ada:world-a:manuscript:[0-9a-f]{32}$/;
 /** The device refuses this one draft, as it does when its storage is full. */
 function refuseDraft() {
   const setItem = localStorage.setItem.bind(localStorage);
   vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
-    if (key === HERE_KEY) throw new DOMException("Full.", "QuotaExceededError");
+    if (OWN_KEY.test(key)) throw new DOMException("Full.", "QuotaExceededError");
     setItem(key, value);
   });
 }
@@ -289,7 +295,7 @@ describe("signing out with unsaved text", () => {
 
 describe("signing out when the request fails", () => {
   it("keeps the editor, the drafts and saving, and says that it did not work", async () => {
-    writeDraft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
+    seedV1Draft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
     writeHistory();
     shell.logout.mockRejectedValue(lost());
     renderApp();
@@ -298,7 +304,7 @@ describe("signing out when the request fails", () => {
 
     expect(await screen.findByText(LOGOUT_FAILED)).toBeVisible();
     expect(shell.leave).not.toHaveBeenCalled();
-    expect(readDraft(OTHER_WORLD, "manuscript")).not.toBeNull();
+    expect(keptDraft(OTHER_WORLD, "manuscript")).not.toBeNull();
     expect(historyKept()).toBe(true);
 
     // The very first edit counts, and it is saved.
@@ -319,12 +325,12 @@ describe("signing out when the request fails", () => {
     await waitFor(() =>
       expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/" }),
     );
-    expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
+    expect(keptDraft(OTHER_WORLD, "manuscript")).toBeNull();
     expect(historyKept()).toBe(false);
   });
 
   it("forgets nothing before the server has ended the session", async () => {
-    writeDraft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
+    seedV1Draft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
     let end: (result: { logoutUrl?: string }) => void = () => undefined;
     shell.logout.mockReturnValue(
       new Promise((resolve) => {
@@ -335,7 +341,7 @@ describe("signing out when the request fails", () => {
     await screen.findByRole("button", { name: "Anfang" });
     await choose("Abmelden");
     await waitFor(() => expect(shell.logout).toHaveBeenCalled());
-    expect(readDraft(OTHER_WORLD, "manuscript")).not.toBeNull();
+    expect(keptDraft(OTHER_WORLD, "manuscript")).not.toBeNull();
     expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
 
     // A second click while it runs does not ask twice.
@@ -345,7 +351,7 @@ describe("signing out when the request fails", () => {
 
     await act(async () => end({}));
     await waitFor(() => expect(shell.leave).toHaveBeenCalled());
-    expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
+    expect(keptDraft(OTHER_WORLD, "manuscript")).toBeNull();
   });
 
   async function typeWhileSigningOut() {
@@ -430,7 +436,7 @@ describe("signing out when the request fails", () => {
   });
 
   it("goes on to the provider on the second click and keeps only the unsaved draft", async () => {
-    writeDraft(OTHER_WORLD, "figures", { nodes: [], edges: [] }, 2);
+    seedV1Draft(OTHER_WORLD, "figures", { nodes: [], edges: [] }, 2);
     writeHistory();
     await typeWhileSigningOut();
     await choose("Abmelden");
@@ -439,9 +445,9 @@ describe("signing out when the request fails", () => {
       expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/first" }),
     );
     expect(shell.logout).toHaveBeenCalledOnce();
-    expect(readDraft(OTHER_WORLD, "figures")).toBeNull();
+    expect(keptDraft(OTHER_WORLD, "figures")).toBeNull();
     expect(historyKept()).toBe(false);
-    expect(readDraft({ sub: "ada", worldId: "world-a" }, "manuscript")).toMatchObject({
+    expect(keptDraft({ sub: "ada", worldId: "world-a" }, "manuscript")).toMatchObject({
       value: { chapters: [{ body: "Anfang+" }] },
     });
 
@@ -454,9 +460,9 @@ describe("signing out when the request fails", () => {
 
   it("keeps exactly the unsaved text, as it is now, and its index entry", async () => {
     // An older draft of the same family that the author has not decided on.
-    writeDraft(HERE, "manuscript", { chapters: [] }, 1);
-    writeDraft(HERE, "figures", { nodes: [], edges: [] }, 2);
-    writeDraft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
+    seedV1Draft(HERE, "manuscript", { chapters: [] }, 1);
+    seedV1Draft(HERE, "figures", { nodes: [], edges: [] }, 2);
+    seedV1Draft(OTHER_WORLD, "manuscript", { chapters: [] }, 2);
     vi.spyOn(quiltorClient.application.manuscript, "revision").mockReturnValue(7);
     await typeWhileSigningOut();
     type("Anfang+");
@@ -464,25 +470,23 @@ describe("signing out when the request fails", () => {
     await choose("Abmelden");
     await waitFor(() => expect(shell.leave).toHaveBeenCalled());
 
-    expect(readDraft(HERE, "manuscript")).toMatchObject({
+    expect(keptDraft(HERE, "manuscript")).toMatchObject({
       baseRevision: 7,
       value: { chapters: [{ body: "Anfang++" }] },
     });
     // At no time was it gone.
-    expect(removed.mock.calls.flat()).not.toContain(HERE_KEY);
-    expect(readDraft(HERE, "figures")).toBeNull();
-    expect(readDraft(OTHER_WORLD, "manuscript")).toBeNull();
-    expect(JSON.parse(localStorage.getItem("quiltor.draft.v1:index:ada") ?? "[]")).toEqual([
-      HERE_KEY,
-    ]);
+    expect(removed.mock.calls.flat().filter((key) => OWN_KEY.test(key))).toEqual([]);
+    expect(keptDraft(HERE, "figures")).toBeNull();
+    expect(keptDraft(OTHER_WORLD, "manuscript")).toBeNull();
+    expect(draftKeys()).toEqual([expect.stringMatching(OWN_KEY)]);
   });
 
   it.each([
     ["nothing", false],
     ["an older draft", true],
   ])("forgets nothing when the device refuses the text and holds %s", async (_what, older) => {
-    if (older) writeDraft(HERE, "manuscript", { chapters: [] }, 4);
-    writeDraft(OTHER_WORLD, "figures", { nodes: [], edges: [] }, 2);
+    if (older) seedV1Draft(HERE, "manuscript", { chapters: [] }, 4);
+    seedV1Draft(OTHER_WORLD, "figures", { nodes: [], edges: [] }, 2);
     writeHistory();
     refuseDraft();
     await typeWhileSigningOut();
@@ -492,9 +496,9 @@ describe("signing out when the request fails", () => {
     await waitFor(() =>
       expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/first" }),
     );
-    expect(readDraft(OTHER_WORLD, "figures")).not.toBeNull();
+    expect(keptDraft(OTHER_WORLD, "figures")).not.toBeNull();
     expect(historyKept()).toBe(true);
-    expect(readDraft(HERE, "manuscript")?.value ?? null).toEqual(older ? { chapters: [] } : null);
+    expect(keptDraft(HERE, "manuscript")?.value ?? null).toEqual(older ? { chapters: [] } : null);
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(true);

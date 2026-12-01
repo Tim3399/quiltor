@@ -102,7 +102,10 @@ export const shared = {
   saveSignInNewTab: "In neuem Tab anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:
-    "Auf diesem Gerät liegt ein Entwurf vom {time}, der nicht mehr gespeichert werden konnte. Betroffen: {items}.",
+    "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",
+  draftOfferUnreadable:
+    "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+  draftListDownload: "Entwurf herunterladen",
   draftOfferMore: "und {n} weitere",
   draftOfferAdopt: "Entwurf übernehmen",
   draftOfferDiscard: "Entwurf verwerfen",
