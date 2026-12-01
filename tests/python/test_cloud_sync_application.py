@@ -184,6 +184,8 @@ class _FailingPrepareWorlds(_Worlds):
 class _BusyWorlds(_Worlds):
     """Somebody changed the world after it was kept as a version."""
 
+    changed: Callable[[], None]
+
     def check_restore_target(self, database, owner_sub, previous_revisions):
         del database, owner_sub
         if previous_revisions is not None:

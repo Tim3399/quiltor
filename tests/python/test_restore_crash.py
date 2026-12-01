@@ -169,7 +169,8 @@ class CrashMatrixTests(unittest.TestCase):
             if process.poll() is None:
                 process.kill()
             process.wait(timeout=30)
-            process.stdout.close()
+            if process.stdout is not None:
+                process.stdout.close()
 
     def sound(self, home: Path, expected: str, *, kept: str | None, floor: dict[str, int]) -> None:
         app = services(home, self.endpoint)

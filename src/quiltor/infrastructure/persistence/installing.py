@@ -173,8 +173,7 @@ def _set_orphans_aside(target: Path) -> None:
 
 
 def _sync_directory(directory: Path) -> None:
-    if os.name == "nt":
-        return
+    # Windows does not open a directory; there it is OSError as well.
     with contextlib.suppress(OSError):
         descriptor = os.open(directory, os.O_RDONLY)
         try:
