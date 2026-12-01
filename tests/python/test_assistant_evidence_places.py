@@ -7,9 +7,12 @@ import math
 import re
 import unittest
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
+from unittest import mock
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
+from quiltor.modules.assistant import completion
 from quiltor.modules.assistant.extraction_run import (
     original_paragraphs,
     split_positions,
@@ -117,8 +120,6 @@ class EvidencePlaceTests(unittest.TestCase):
         self.assertGreater(len(engine.prompts), 2)
 
     def test_two_chapters_in_one_group(self):
-        from unittest import mock
-
         from quiltor.modules.assistant import batch
 
         chapters = [
@@ -159,6 +160,31 @@ class EvidencePlaceTests(unittest.TestCase):
         again = {"x": left["x"][:4]}
         self.assertEqual(original_paragraphs(book, rest, ["x"], left, again), {"x": [[1]]})
         self.assertEqual(original_paragraphs(book, rest, ["x"], left, {}), {"x": [[0, 1]]})
+
+    def test_a_cut_right_behind_the_last_word_of_a_piece(self):
+        # The second part ends with the last word of original piece 0, so the third repeats that
+        # word before piece 1: the repeated word must not decide where its evidence points.
+        words = words_of(1000)
+        text = "\n\n".join(" ".join(words[i : i + 50]) for i in range(0, 1000, 50))
+        last = chapter_parts(text)[0].split()[-1]
+        pack = completion.pack_chunks
+        cuts: list[str] = []
+
+        def packed(chunks: list[Any], *args: Any) -> list[Any]:
+            first = next(chunk for chunk in chunks if chunk.kind == "chapter")
+            start = first.text.split()[0]
+            end = {words[0]: words[49], words[49]: last}.get(start)
+            if end is None:
+                return pack(chunks, *args)
+            cuts.append(end)
+            return [replace(first, text=first.text[: first.text.index(end) + len(end)])]
+
+        with mock.patch.object(completion, "pack_chunks", side_effect=packed):
+            engine = self.check([{"id": "a", "title": "A", "body": text}])
+        self.assertEqual(set(cuts), {words[49], last})
+        # The third part does begin with the repeated word.
+        third = CHUNK.findall(engine.prompts[2])[0][1]
+        self.assertEqual(json.loads(third).split()[0], last)
 
     def test_the_trace_names_the_pieces_a_part_carried(self):
         manuscript, chapter_id, _ = marked_chapter(6000)
