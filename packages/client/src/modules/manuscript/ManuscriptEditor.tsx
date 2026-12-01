@@ -14,6 +14,7 @@ import {
 import { useEffect, useInsertionEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
+import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
 import type { VersionDiffProjection } from "../history";
@@ -390,6 +391,8 @@ export function ManuscriptEditor({
               },
             };
           }),
+          // Ctrl+End, Ctrl+Home, Page Up and Down work on the document, not on the drawn lines.
+          keymap.of(editorNavigationKeymap),
           // Formatting belongs to the editor, not to the window: App.tsx's global handler
           // would fire in every field of the app, including ones where bold means nothing.
           keymap.of([

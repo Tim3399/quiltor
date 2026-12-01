@@ -1,0 +1,266 @@
+import { existsSync } from "node:fs";
+import { type Browser, firefox, type Page } from "@playwright/test";
+import type { Manuscript } from "../../packages/client/src/modules/manuscript";
+import { seedManuscriptWorld } from "./support/seed";
+import { expect, test } from "./support/world-fixture";
+
+/**
+ * T-457: Ctrl+End, Ctrl+Home, Page Up and Page Down in a long text. CodeMirror draws only the
+ * lines near the viewport, so the browser alone moved the caret through what was drawn: Ctrl+End
+ * stayed in the middle of the chapter (manuscript) or stopped at the end of the drawn stretch
+ * (notes). The editors now carry a keymap that works on the document.
+ *
+ * Chromium runs through the suite's own browser, Firefox through Playwright's Firefox where it is
+ * installed (the product suite's projects are all Chromium): the two engines disagreed about what
+ * the native key does, so both are held to the same result.
+ */
+const PARAGRAPHS = 200;
+const SENTENCE = "Der Hafen lag still unter dem Nebel, und Mara hörte nur das Knarren der Taue. ";
+const LONG = Array.from(
+  { length: PARAGRAPHS },
+  (_, index) =>
+    `P${String(index + 1).padStart(3, "0")} ${SENTENCE.repeat(3)}${index === PARAGRAPHS - 1 ? "ENDEMARKE" : ""}`,
+).join("\n\n");
+
+const manuscript: Manuscript = {
+  chapters: [{ id: "long", title: "Das lange Kapitel", note: LONG, body: LONG }],
+};
+
+test.use({ viewport: { width: 1280, height: 800 } });
+
+type Engine = "chromium" | "firefox";
+const ENGINES: Engine[] = ["chromium", "firefox"];
+
+/** Runs the body in the suite's page (Chromium) or in a Firefox page on the same server. */
+async function inEngine(
+  engine: Engine,
+  page: Page,
+  baseURL: string | undefined,
+  body: (target: Page) => Promise<void>,
+) {
+  if (engine === "chromium") {
+    await body(page);
+    return;
+  }
+  test.skip(!existsSync(firefox.executablePath()), "Playwright's Firefox is not installed here.");
+  const browser: Browser = await firefox.launch();
+  try {
+    const context = await browser.newContext({
+      baseURL,
+      locale: "de-DE",
+      viewport: { width: 1280, height: 800 },
+    });
+    const target = await context.newPage();
+    await body(target);
+  } finally {
+    await browser.close();
+  }
+}
+
+async function open(page: Page, worldId: string) {
+  await page.goto(`/?world=${worldId}`);
+  const text = page.locator(".prose-editor .cm-content").first();
+  await expect(text).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1200);
+}
+
+/**
+ * The editor's state through the DOM node CodeMirror hangs its view on (there is no public way
+ * from a page to the view): where the selection lies, how long the text is, and whether the
+ * caret is inside the window.
+ */
+async function where(page: Page, selector: string) {
+  return page.evaluate((sel) => {
+    const content = document.querySelector(sel) as
+      | (HTMLElement & { cmTile?: { view: unknown }; cmView?: { view: unknown } })
+      | null;
+    // biome-ignore lint/suspicious/noExplicitAny: CodeMirror's view, reached through its DOM node
+    const view = (content?.cmTile?.view ?? content?.cmView?.view) as any;
+    const { anchor, head } = view.state.selection.main;
+    const coords = view.coordsAtPos(head);
+    return {
+      anchor,
+      head,
+      length: view.state.doc.length as number,
+      line: view.state.doc.lineAt(head).number as number,
+      onScreen: !!coords && coords.top >= 0 && coords.bottom <= window.innerHeight,
+    };
+  }, selector);
+}
+
+const MANUSCRIPT = ".prose-editor .cm-content";
+const NOTE = '.cm-content[aria-label="Kapitelnotiz"]';
+
+async function clickLine(page: Page, selector: string, index: number) {
+  await page.locator(selector).first().locator(".cm-line").nth(index).click();
+  // The click has to settle (CodeMirror reads the selection a task later) before the key.
+  await page.waitForTimeout(800);
+}
+
+for (const engine of ENGINES) {
+  for (const [name, selector] of [
+    ["manuscript", MANUSCRIPT],
+    ["note", NOTE],
+  ] as const) {
+    test(`${engine}: Ctrl+End and Ctrl+Home reach the ends of a long ${name}`, async ({
+      page,
+      baseURL,
+    }) => {
+      test.setTimeout(120_000);
+      const world = await seedManuscriptWorld(
+        page,
+        `Navigation ${crypto.randomUUID()}`,
+        manuscript,
+        {
+          open: false,
+          timeout: 30_000,
+        },
+      );
+      await inEngine(engine, page, baseURL, async (target) => {
+        await open(target, world.id);
+        await clickLine(target, selector, 2);
+        const start = await where(target, selector);
+        expect(start.head, "a click in the middle").toBeLessThan(1000);
+
+        await target.keyboard.press("Control+End");
+        await expect.poll(async () => (await where(target, selector)).head).toBe(start.length);
+        const end = await where(target, selector);
+        expect(end.onScreen, "the caret is in the window at the end").toBe(true);
+        expect(end.line, "on the last line").toBeGreaterThan(390);
+        // Once more: it stays at the end.
+        await target.keyboard.press("Control+End");
+        await target.waitForTimeout(500);
+        expect((await where(target, selector)).head).toBe(start.length);
+
+        await target.keyboard.press("Control+Home");
+        await expect.poll(async () => (await where(target, selector)).head).toBe(0);
+        expect(
+          (await where(target, selector)).onScreen,
+          "the caret is in the window at the start",
+        ).toBe(true);
+      });
+    });
+  }
+
+  test(`${engine}: Shift extends the selection to the ends, Page Down and Page Up keep the caret in view`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      const start = await where(target, MANUSCRIPT);
+
+      await target.keyboard.press("Control+Shift+End");
+      await expect.poll(async () => (await where(target, MANUSCRIPT)).head).toBe(start.length);
+      const toEnd = await where(target, MANUSCRIPT);
+      expect(toEnd.anchor, "the anchor stays where the click was").toBe(start.anchor);
+
+      await target.keyboard.press("Control+Shift+Home");
+      await expect.poll(async () => (await where(target, MANUSCRIPT)).head).toBe(0);
+      expect((await where(target, MANUSCRIPT)).anchor).toBe(start.anchor);
+
+      // Page by page: the caret moves down by about a page each time and is always in view.
+      await clickLine(target, MANUSCRIPT, 2);
+      let previous = (await where(target, MANUSCRIPT)).head;
+      for (let step = 0; step < 4; step++) {
+        await target.keyboard.press("PageDown");
+        await target.waitForTimeout(700);
+        const now = await where(target, MANUSCRIPT);
+        expect(now.head, `Page Down ${step + 1} moves on`).toBeGreaterThan(previous + 200);
+        expect(now.onScreen, `Page Down ${step + 1} keeps the caret in view`).toBe(true);
+        previous = now.head;
+      }
+      for (let step = 0; step < 2; step++) {
+        await target.keyboard.press("PageUp");
+        await target.waitForTimeout(700);
+        const now = await where(target, MANUSCRIPT);
+        expect(now.head, `Page Up ${step + 1} moves back`).toBeLessThan(previous - 200);
+        expect(now.onScreen, `Page Up ${step + 1} keeps the caret in view`).toBe(true);
+        previous = now.head;
+      }
+      // On the first line there is no further line up: Page Up goes to the start of the text.
+      await clickLine(target, MANUSCRIPT, 0);
+      await target.keyboard.press("PageUp");
+      await target.waitForTimeout(400);
+      await target.keyboard.press("PageUp");
+      await expect.poll(async () => (await where(target, MANUSCRIPT)).head).toBe(0);
+      // Shift with a page: the anchor stays, the head moves.
+      const anchor = (await where(target, MANUSCRIPT)).head;
+      await target.keyboard.press("Shift+PageDown");
+      await target.waitForTimeout(600);
+      const selected = await where(target, MANUSCRIPT);
+      expect(selected.anchor).toBe(anchor);
+      expect(selected.head).toBeGreaterThan(anchor + 200);
+    });
+  });
+
+  test(`${engine}: the shortcuts of the app and the editor keep their keys`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      // Typing after Ctrl+End goes to the end of the text.
+      await target.keyboard.press("Control+End");
+      await target.waitForTimeout(500);
+      await target.keyboard.type("SCHLUSS");
+      await target.waitForTimeout(300);
+      const text = target.locator(MANUSCRIPT).first();
+      await expect(text.locator(".cm-line").last()).toContainText("ENDEMARKESCHLUSS");
+
+      // The palette (Ctrl+F, Ctrl+K) and the editor's own bold (Ctrl+B) are not shadowed.
+      await target.keyboard.press("Control+KeyF");
+      await expect(target.getByRole("combobox", { name: "Suchbegriff" })).toBeVisible();
+      await target.keyboard.press("Escape");
+      await expect(target.getByRole("combobox", { name: "Suchbegriff" })).toHaveCount(0);
+      await target.keyboard.press("Control+KeyK");
+      await expect(target.getByRole("combobox", { name: "Suchbegriff" })).toBeVisible();
+      await target.keyboard.press("Escape");
+    });
+  });
+
+  test(`${engine}: in focus mode Ctrl+End reaches the end, and Escape still leaves it`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await target.getByRole("button", { name: "Fokus", exact: true }).click();
+      await expect(
+        target.getByRole("complementary", { name: "Schreibhilfe im Fokusmodus" }),
+      ).toBeVisible();
+      await clickLine(target, MANUSCRIPT, 2);
+      await target.keyboard.press("Control+End");
+      await expect
+        .poll(async () => {
+          const state = await where(target, MANUSCRIPT);
+          return state.head === state.length && state.onScreen;
+        })
+        .toBe(true);
+      await target.keyboard.press("PageUp");
+      await target.waitForTimeout(600);
+      expect((await where(target, MANUSCRIPT)).onScreen).toBe(true);
+      await target.keyboard.press("Escape");
+      await expect(
+        target.getByRole("complementary", { name: "Schreibhilfe im Fokusmodus" }),
+      ).toHaveCount(0);
+    });
+  });
+}

@@ -21,8 +21,9 @@ import {
 } from "react";
 import { Button, DropdownMenu, Field, IconButton, MenuItem, Popover } from "../../design";
 import { useI18n } from "../../i18n";
-import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import type { NoteHeadingLevel, NoteMark, NoteReference } from "../../shared";
+import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
+import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
 import {
@@ -448,6 +449,7 @@ export function ReferenceTextEditor({
           placeholderExtension(placeholder),
           referenceState,
           noteMarkState,
+          keymap.of(editorNavigationKeymap),
           keymap.of([
             {
               key: "Mod-b",
