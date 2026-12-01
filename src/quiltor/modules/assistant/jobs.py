@@ -256,6 +256,11 @@ class AssistantJobRunner:
         self._active_lock = threading.Lock()
         self._active_threads: dict[str, threading.Thread] = {}
         self._active_runtimes: dict[str, Any] = {}
+        # Client jobs this process took in and has not started (T-437).
+        self._unstarted: set[str] = set()
+        #: Whether `start` may touch jobs an earlier process left open: not while another
+        #: process runs on the same data folder (T-437).
+        self.recover_on_start = True
 
     @property
     def store(self) -> AssistantJobStore:
@@ -265,11 +270,16 @@ class AssistantJobRunner:
                     self._store = self._store_factory()
         return self._store
 
+    def prepare_store(self) -> None:
+        """Make the queue's database now, while only one process is starting (T-437)."""
+        _ = self.store
+
     def start(self) -> None:
         with self._start_lock:
             if self._thread is not None and self._thread.is_alive():
                 return
-            self.store.recover_interrupted()
+            if self.recover_on_start:
+                self.store.recover_interrupted()
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._run, name="quiltor-assistant-jobs", daemon=True
@@ -299,6 +309,20 @@ class AssistantJobRunner:
         for thread in threads:
             if thread.is_alive():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        self._release_unstarted()
+
+    def _release_unstarted(self) -> None:
+        """Fail the client jobs taken in here and never started (T-437).
+
+        Only after the threads: a job one of them computes ends with it, and one that outlives
+        the wait stays `running` until a process starts alone.
+        """
+        with self._active_lock:
+            job_ids, self._unstarted = self._unstarted, set()
+        if not job_ids:
+            return
+        with suppress(Exception):
+            self.store.release_unstarted_client_jobs(job_ids)
 
     def _close_active_runtimes(self) -> None:
         with self._active_lock:
@@ -311,6 +335,9 @@ class AssistantJobRunner:
         result = self.store.submit(**kwargs)
         if result[1]:
             self.metrics.increment("assistant_jobs_submitted")
+            if result[0].get("engine", SERVER) != SERVER:
+                with self._active_lock:
+                    self._unstarted.add(str(result[0]["id"]))
         self._wake.set()
         self._client_wake.set()
         return result
@@ -392,6 +419,7 @@ class AssistantJobRunner:
                 daemon=True,
             )
             with self._active_lock:
+                self._unstarted.discard(job_id)
                 self._active_threads[job_id] = thread
             thread.start()
 
@@ -416,6 +444,7 @@ class AssistantJobRunner:
             with self._active_lock:
                 self._active_runtimes.pop(job_id, None)
                 self._active_threads.pop(job_id, None)
+                self._unstarted.discard(job_id)  # claimed before submit could note it
             if runtime is not None:
                 self._close_runtime(runtime)
             self._client_slots.release()

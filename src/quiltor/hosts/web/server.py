@@ -57,6 +57,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from collections.abc import Callable
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -1214,7 +1215,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already served.
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
     # How many connections may wait before the operating system refuses the next one.
@@ -1232,6 +1234,13 @@ class Server(socketserver.ThreadingTCPServer):
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
         super().__init__(server_address, handler_class)
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            # Nobody else binds this port either, an older Quiltor with SO_REUSEADDR included.
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
@@ -1286,17 +1295,27 @@ class Server(socketserver.ThreadingTCPServer):
         )
 
 
+class PortUnavailable(SystemExit):
+    """The port could not be bound; the desktop tries another one."""
+
+
 def run(
     port: int = 8000,
     no_open: bool = False,
     print_token: bool = False,
     *,
     application: WebApplication | None = None,
+    on_listening: Callable[[], None] = lambda: None,
 ) -> None:
     force_utf8_streams()
     app = application or build_web_application()
-    app.prepare()
-    app.assistant_jobs.start()
+    try:
+        with app.starting():
+            app.prepare()
+            app.assistant_jobs.prepare_store()
+    except BaseException:
+        app.close()
+        raise
     url = f"http://localhost:{port}/"
 
     print()
@@ -1347,12 +1366,25 @@ def run(
         # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
         # loopback interface isn't reachable through Docker's port forwarding at all
         # — the reverse proxy in front of it is what actually restricts exposure.
-        with Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app) as httpd:
-            httpd.serve_forever()
+        httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
     except OSError as exc:
         print(f"  ! Port {port} is unavailable ({exc}).")
         print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
-        sys.exit(1)
+        app.close()
+        raise PortUnavailable(1) from None
+    except BaseException:
+        app.close()
+        raise
+    try:
+        with httpd as listening:
+            # Only a process that has its port touches jobs an earlier one left (T-437).
+            try:
+                app.assistant_jobs.start()
+            except (OSError, sqlite3.Error) as exc:
+                print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
+                sys.exit(1)
+            on_listening()
+            listening.serve_forever()
     except KeyboardInterrupt:
         print("\n  Stopped. Your work is stored in data/\n")
     finally:
