@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from quiltor.infrastructure.persistence.sqlite import config, world_catalog
+from quiltor.infrastructure.persistence.sqlite import config, world_catalog, world_purge
 from tests.python.purge_stop_child import STOPS
 from tests.python.test_example_world_preview import _Server
 
@@ -222,14 +222,14 @@ class NotFinishedTests(WorldCase):
         reader.execute("BEGIN")
         reader.execute("SELECT * FROM chapters").fetchall()
         waits: list[float] = []
-        real_connect = world_catalog.connect
+        real_connect = world_purge.connect
 
         def connect(path=None, **kwargs):
             waits.append(kwargs["timeout"])
             return real_connect(path, **kwargs)
 
         try:
-            with patch.object(world_catalog, "connect", connect):
+            with patch.object(world_purge, "connect", connect):
                 with self.assertRaises(OSError) as raised:
                     world_catalog.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
         finally:
@@ -373,7 +373,7 @@ class NotFinishedTests(WorldCase):
         world = world_catalog.create_world(
             "Atlas", "", owner_sub=self.owner, paths=self.paths, preview=True
         )
-        with patch.object(world_catalog, "_mark_purge_started") as marked:
+        with patch.object(world_purge, "_mark_purge_started") as marked:
             world_catalog.discard_preview_world(world["id"], self.owner, paths=self.paths)
             again = world_catalog.create_world(
                 "Atlas", "", owner_sub=self.owner, paths=self.paths, preview=True
@@ -446,7 +446,7 @@ class RouteTests(WorldCase):
         writer = sqlite3.connect(self.database(world_id), isolation_level=None)
         writer.execute("BEGIN IMMEDIATE")
         try:
-            with patch.object(world_catalog, "_PURGE_WAIT_SECONDS", 0.2):
+            with patch.object(world_purge, "_PURGE_WAIT_SECONDS", 0.2):
                 status, document, _ = self.server.json(
                     "POST", "/api/worlds/purge", {"id": world_id}
                 )
