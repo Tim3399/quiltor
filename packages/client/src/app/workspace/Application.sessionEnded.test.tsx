@@ -162,6 +162,31 @@ describe("typing after the session ended", () => {
   });
 });
 
+describe("typing over the world limit", () => {
+  it("keeps a draft, and the retry that saves lets go of it (F-429-1)", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(
+        new ApplicationGatewayError("Kontingent erreicht", "world.quota", {
+          category: "forbidden",
+        }),
+      )
+      .mockResolvedValue(saved);
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await waitFor(
+      () =>
+        expect(readDraft(ADA, "manuscript")).toMatchObject({
+          baseRevision: 4,
+          value: { chapters: [{ body: "Anfang+" }] },
+        }),
+      { timeout: 3000 },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(readDraft(ADA, "manuscript")).toBeNull());
+  });
+});
+
 describe("a manuscript larger than the device's storage", () => {
   it("keeps the hint and the text on the page when the draft does not fit", async () => {
     // localStorage holds about 5 MB per origin. A draft beyond that is refused with
