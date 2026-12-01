@@ -96,7 +96,7 @@ export function useDrafts({
 }) {
   const [page] = useState(newPageId);
   useEffect(() => holdPage(page), [page]);
-  const live = useLatest({ holder, worldId, worldTitle, appVersion, isHeld, onConfirmed });
+  const liveRef = useLatest({ holder, worldId, worldTitle, appVersion, isHeld, onConfirmed });
   // Null until asked: then every other page counts as open, so that nothing of it is removed.
   const openRef = useRef<ReadonlySet<string> | null>(null);
   const isAlive = useCallback(
@@ -124,7 +124,7 @@ export function useDrafts({
 
   const slotOf = useCallback(
     (family: DocumentFamily) => {
-      const { holder, worldId } = live.current;
+      const { holder, worldId } = liveRef.current;
       return holder && worldId ? { holder, worldId, family, page } : null;
     },
     [page],
@@ -143,7 +143,8 @@ export function useDrafts({
       const last = sent.current[family];
       const put = last && (cause.kind === "failed" || last.underway) ? last : undefined;
       if (put?.decision) return { baseRevision: undefined, decision: true };
-      if (!put && live.current.isHeld(family)) return { baseRevision: undefined, decision: false };
+      if (!put && liveRef.current.isHeld(family))
+        return { baseRevision: undefined, decision: false };
       const mark = gateway(family).saveMark();
       return {
         baseRevision: put ? put.base : gateway(family).revision(),
@@ -165,7 +166,7 @@ export function useDrafts({
       const { decision, ...from } = origin(family, cause);
       // The offered draft, or this page's own, holds this very text with the version it was
       // really written on. Only where it still lies there: another tab may have removed it.
-      if ((decision || live.current.isHeld(family)) && alreadyHeld(slot, value)) {
+      if ((decision || liveRef.current.isHeld(family)) && alreadyHeld(slot, value)) {
         setState(family, "kept");
         return true;
       }
@@ -176,8 +177,8 @@ export function useDrafts({
         {
           value,
           ...from,
-          worldTitle: live.current.worldTitle,
-          ...(live.current.appVersion ? { appVersion: live.current.appVersion } : {}),
+          worldTitle: liveRef.current.worldTitle,
+          ...(liveRef.current.appVersion ? { appVersion: liveRef.current.appVersion } : {}),
         },
         {
           isAlive,
@@ -221,11 +222,11 @@ export function useDrafts({
         return;
       }
       if (!paced) return;
-      const { worldId } = live.current;
+      const { worldId } = liveRef.current;
       paced.waiting = { value };
       paced.timer ??= window.setTimeout(() => {
         paced.timer = undefined;
-        if (paced.waiting && pace.current[family] === paced && live.current.worldId === worldId)
+        if (paced.waiting && pace.current[family] === paced && liveRef.current.worldId === worldId)
           keepNow(family, paced.waiting.value, { kind: "pending" });
       }, wait);
     },
@@ -235,7 +236,7 @@ export function useDrafts({
   const forgetContinued = useCallback(
     (family: DocumentFamily) => {
       for (const [key, found] of continued) {
-        if (found.family !== family || found.worldId !== live.current.worldId) continue;
+        if (found.family !== family || found.worldId !== liveRef.current.worldId) continue;
         removeFoundDraft(found);
         continued.delete(key);
       }
@@ -259,20 +260,30 @@ export function useDrafts({
     [forgetContinued, serverVersion, setState, slotOf],
   );
 
-  const options = useMemo(() => {
-    const of = (family: DocumentFamily) => ({
-      onUnsaved: (value: unknown, cause: UnsavedCause) => keep(family, value, cause),
-      onSaved: (value: unknown) => {
-        release(family, value);
-        live.current.onConfirmed();
+  const confirmed = useCallback(
+    (family: DocumentFamily, value: unknown) => {
+      release(family, value);
+      liveRef.current.onConfirmed();
+    },
+    [release],
+  );
+  const options = useMemo(
+    () => ({
+      manuscript: {
+        onUnsaved: (value: unknown, cause: UnsavedCause) => keep("manuscript", value, cause),
+        onSaved: (value: unknown) => confirmed("manuscript", value),
       },
-    });
-    return {
-      manuscript: of("manuscript"),
-      figures: of("figures"),
-      storyboards: of("storyboards"),
-    };
-  }, [keep, release]);
+      figures: {
+        onUnsaved: (value: unknown, cause: UnsavedCause) => keep("figures", value, cause),
+        onSaved: (value: unknown) => confirmed("figures", value),
+      },
+      storyboards: {
+        onUnsaved: (value: unknown, cause: UnsavedCause) => keep("storyboards", value, cause),
+        onSaved: (value: unknown) => confirmed("storyboards", value),
+      },
+    }),
+    [confirmed, keep],
+  );
 
   /** A save begins; nothing of it has been sent yet. */
   const begin = useCallback((family: DocumentFamily) => {
@@ -433,7 +444,7 @@ export function useDrafts({
   );
 
   const forgetWorld = useCallback((id: string) => {
-    if (live.current.holder) removeWorldDrafts(live.current.holder, id);
+    if (liveRef.current.holder) removeWorldDrafts(liveRef.current.holder, id);
   }, []);
 
   /** Tries again at once, after the author or another tab has made room. True if all is kept. */
