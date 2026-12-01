@@ -209,4 +209,7 @@ export interface WorldInfo {
   origin?: "example";
   /** An unchanged preview of the example world; the first saved change makes it real. */
   preview?: true;
+  /** In the trash, and its permanent removal began and stopped (T-435): text whole, older
+   * versions and backups may be missing. Only the trash lists it. */
+  purgeStarted?: true;
 }

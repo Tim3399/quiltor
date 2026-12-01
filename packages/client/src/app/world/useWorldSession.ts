@@ -263,13 +263,14 @@ export function useWorldSession(
   const restore = useCallback(async (id: string) => {
     setTrashError("");
     try {
-      await quiltorClient.application.worlds.restore(id);
+      const restored = await quiltorClient.application.worlds.restore(id);
       const [listed, trashed] = await Promise.all([
         quiltorClient.application.worlds.list(),
         quiltorClient.application.worlds.listTrash(),
       ]);
       setWorlds(listed.worlds);
       setTrash(trashed.worlds);
+      return { purgeInterrupted: restored.purgeInterrupted === true };
     } catch (error) {
       setTrashError(applicationErrorMessage(error));
       await refreshAfterFailure(setWorlds, setTrash, { worlds: true, trash: true });

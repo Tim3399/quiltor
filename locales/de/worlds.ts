@@ -28,6 +28,9 @@ export const worlds = {
   trashEmpty: "Der Papierkorb ist leer.",
   retryTrash: "Erneut laden",
   deletedAt: "Gelöscht am",
+  trashPurgeInterrupted: "Löschen wurde abgebrochen",
+  worldRestoredAfterPurgeBegan:
+    "Die Welt ist wieder da. Das endgültige Löschen war schon begonnen: Der Text ist vollständig, ältere Versionen und Sicherungen können fehlen.",
   restoreWorld: "Wiederherstellen",
   purgeWorld: "Endgültig löschen",
   purgeWorldTitle: "Welt endgültig löschen",

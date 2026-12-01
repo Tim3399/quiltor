@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import json
 import re
 import shutil
 import sqlite3
@@ -13,8 +14,9 @@ from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
@@ -26,7 +28,21 @@ EXAMPLE_ORIGIN = "example"
 # An unchanged preview left behind (a crash, a lost beacon) is removed after this long (F20).
 PREVIEW_LIFETIME = timedelta(hours=24)
 MAX_TITLE_LENGTH = 100
-_LISTED_KEYS = ("world_title", "backup_endpoint", "owner_sub", "deleted_at", ORIGIN_KEY)
+# Set when a permanent removal begins, so that one that stopped halfway can be told from a world
+# that was only put in the trash. It names the world and the moment it went to the trash; a
+# value that does not fit the database it sits in counts for nothing (T-435).
+PURGE_STARTED_KEY = "purge_started"
+_LISTED_KEYS = (
+    "world_title",
+    "backup_endpoint",
+    "owner_sub",
+    "deleted_at",
+    ORIGIN_KEY,
+    PURGE_STARTED_KEY,
+)
+# How long a lock held by someone else is waited for while the application lock is held for a
+# permanent removal: a request behind it must not stand still for the 15 s a save may wait.
+_PURGE_WAIT_SECONDS = 2.0
 
 
 def world_db_path(world_id: str, *, paths: config.SQLitePaths) -> Path:
@@ -115,7 +131,7 @@ def list_worlds(
             with _open_existing(path) as database:
                 meta = dict(
                     database.execute(
-                        "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?)",
+                        "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?,?)",
                         (*_LISTED_KEYS, config.PREVIEW_KEY),
                     ).fetchall()
                 )
@@ -131,6 +147,9 @@ def list_worlds(
         if preview is not None and bool(preview_created_at) != preview:
             continue
         origin = meta.get(ORIGIN_KEY) or ""
+        purge_started = bool(deleted_at) and purge_marker_fits(
+            world_id, deleted_at, meta.get(PURGE_STARTED_KEY)
+        )
         result.append(
             {
                 "id": world_id,
@@ -139,6 +158,7 @@ def list_worlds(
                 "updated": updated,
                 **({"deletedAt": deleted_at} if deleted_at else {}),
                 **({"origin": origin} if origin else {}),
+                **({"purgeStarted": True} if purge_started else {}),
                 **({"previewCreatedAt": preview_created_at} if preview_created_at else {}),
             }
         )
@@ -326,20 +346,51 @@ def restore_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
-) -> bool:
+) -> WorldRestore:
     """Restore a trashed world without changing its identity or resources.
 
-    A world that is not in the trash is already restored: returns False and writes nothing.
-    A world that is gone for good stays FileNotFoundError, because it cannot come back.
+    A world that is not in the trash is already restored: nothing changed, nothing written. A
+    world that is gone for good stays FileNotFoundError, because it cannot come back.
+
+    `purge_interrupted` is true for the call that took a begun permanent removal back: the
+    mark goes in the same transaction as the trash mark, so exactly one call can say so.
     """
 
     path = _require_world(world_id, owner_sub, paths=paths)
-    if not _is_trashed(path):
-        return False
     with connection(path) as database:
+        row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
+        deleted_at = row[0] if row and row[0] else ""
+        if not deleted_at:
+            return WorldRestore(False)
+        marker = database.execute(
+            "SELECT value FROM meta WHERE key=?", (PURGE_STARTED_KEY,)
+        ).fetchone()
+        interrupted = purge_marker_fits(world_id, deleted_at, marker[0] if marker else None)
         database.execute("DELETE FROM meta WHERE key='deleted_at'")
+        database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
         _advance_document_revisions(database)
-    return True
+    return WorldRestore(True, interrupted)
+
+
+def purge_marker_fits(world_id: str, deleted_at: str, value: str | None) -> bool:
+    """Whether a purge mark belongs to this world in the trash as it went there.
+
+    A mark that names another id (a database copied from another world) or another moment (the
+    world was restored by a version that does not know the mark, and trashed again) counts for
+    nothing.
+    """
+
+    if not value:
+        return False
+    try:
+        mark = json.loads(value)
+    except ValueError:
+        return False
+    return (
+        isinstance(mark, dict)
+        and mark.get("id") == world_id
+        and mark.get("deletedAt") == deleted_at
+    )
 
 
 def purge_world(
@@ -347,11 +398,17 @@ def purge_world(
     owner_sub: str | None = None,
     *,
     paths: config.SQLitePaths,
+    wait: float = _PURGE_WAIT_SECONDS,
 ) -> bool:
     """Permanently remove a trashed world and all of its local resources.
 
     A world that is already gone is where the caller wanted it: returns False. A world that
     is alive (not in the trash) is never removed here and stays a ValueError.
+
+    The order is what makes a removal that stops halfway harmless (T-435): the world is marked,
+    its write-ahead log is folded into the database, then the folders and migration copies go,
+    and the database goes last. Whatever ends the call before the end leaves the world in the
+    trash with all of its text; the same call finishes the job, and restoring says it was begun.
     """
 
     if not WORLD_ID_RE.fullmatch(world_id):
@@ -359,8 +416,88 @@ def purge_world(
     if not world_db_path(world_id, paths=paths).exists():
         return False
     path = _require_trashed_world(world_id, owner_sub, paths=paths)
-    _remove_world_files(world_id, path, paths=paths)
+    _mark_purge_started(world_id, path, wait)
+    _remove_world_folders(world_id, paths=paths)
+    _purge_migration_copies(world_id, paths=paths)
+    _check_still_in_the_trash(world_id, path, wait)
+    _remove_database_files(path)
     return True
+
+
+def _busy(error: sqlite3.OperationalError) -> OSError | None:
+    """A lock someone else holds, as the 503 "busy" the API knows; None for any other error."""
+
+    if "locked" in str(error) or "busy" in str(error):
+        return OSError(errno.EBUSY, "The database of this world is in use.")
+    return None
+
+
+def _mark_purge_started(world_id: str, path: Path, wait: float) -> None:
+    """Step 1 and 2: the mark, committed, and the log folded into the database.
+
+    The fold is a condition of "the text is whole": without it the newest text can sit only in
+    the `-wal` file, which is removed before the database. If it cannot be done (a reader holds
+    the log) nothing has been removed yet, the mark is taken back and the call answers "busy".
+    """
+
+    try:
+        with contextlib.closing(connect(path, must_exist=True, timeout=wait)) as database:
+            row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
+            mark = json.dumps({"id": world_id, "deletedAt": row[0] if row else ""})
+            database.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (PURGE_STARTED_KEY, mark)
+            )
+            database.commit()
+            if _fold_log(database):
+                database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
+                database.commit()
+                raise OSError(errno.EBUSY, "The database of this world is in use.")
+    except sqlite3.OperationalError as error:
+        busy = _busy(error)
+        if busy is None:
+            raise
+        raise busy from error
+
+
+def _fold_log(database: sqlite3.Connection) -> bool:
+    """Fold the write-ahead log into the database and empty it; True when a reader kept it."""
+
+    return bool(database.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0])
+
+
+def _check_still_in_the_trash(world_id: str, path: Path, wait: float) -> None:
+    """Step 4: another process may have restored the world while the folders were removed.
+
+    Then the database stays, with its text, and this call ends as "busy". The window that is
+    left (between this check and the removal) is a few milliseconds.
+    """
+
+    try:
+        with contextlib.closing(connect(path, must_exist=True, timeout=wait)) as database:
+            database.execute("BEGIN IMMEDIATE")
+            rows = dict(
+                database.execute(
+                    "SELECT key,value FROM meta WHERE key IN ('deleted_at', ?)",
+                    (PURGE_STARTED_KEY,),
+                ).fetchall()
+            )
+            database.rollback()
+    except sqlite3.OperationalError as error:
+        busy = _busy(error)
+        if busy is None:
+            raise
+        raise busy from error
+    deleted_at = rows.get("deleted_at") or ""
+    if not deleted_at or not purge_marker_fits(world_id, deleted_at, rows.get(PURGE_STARTED_KEY)):
+        raise OSError(errno.EBUSY, "This world was restored while it was being removed.")
+
+
+def _remove_database_files(path: Path) -> None:
+    """The log and the shared-memory file, then the database itself: last, because it is what
+    keeps a removal that stopped before here finishable and the world's text whole."""
+
+    for database_file in (Path(f"{path}-wal"), Path(f"{path}-shm"), path):
+        _retry_while_held(lambda database_file=database_file: database_file.unlink(missing_ok=True))
 
 
 def _retry_while_held(action: Callable[[], None]) -> None:
@@ -381,7 +518,7 @@ def _retry_while_held(action: Callable[[], None]) -> None:
             time.sleep(delay)
 
 
-def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths) -> None:
+def _remove_world_folders(world_id: str, *, paths: config.SQLitePaths) -> None:
     for directory in (
         paths.backups / world_id,
         paths.data / "history" / world_id,
@@ -390,14 +527,18 @@ def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths)
     ):
         with contextlib.suppress(FileNotFoundError):
             _retry_while_held(lambda directory=directory: shutil.rmtree(directory))
+
+
+def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths) -> None:
+    """Everything of a world that holds none of the author's work (a preview): folders, then
+    the migration copies, then the database files, the database last."""
+    _remove_world_folders(world_id, paths=paths)
     # The migration copies hold the whole old world, text included. So they go first and the
-    # database goes last, because it is what marks the world as not yet removed: whatever stops this
-    # function before the end (a copy a handle still holds, a crash) leaves the world in the
-    # trash with its database, where the same call can finish the job (T-435). Removed the
-    # other way round, "database gone" read as "everything gone" and the copies stayed.
+    # database goes last, because it is what marks the world as not yet removed: whatever stops
+    # this function before the end (a copy a handle still holds, a crash) leaves the world in the
+    # trash with its database, where the same call can finish the job (T-435).
     _purge_migration_copies(world_id, paths=paths)
-    for database_file in (Path(f"{path}-wal"), Path(f"{path}-shm"), path):
-        _retry_while_held(lambda database_file=database_file: database_file.unlink(missing_ok=True))
+    _remove_database_files(path)
 
 
 def _preview_created_at(path: Path) -> str:

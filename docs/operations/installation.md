@@ -137,6 +137,15 @@ On Windows, use `py -3.12 apps/web/server.py 8010 --no-open`.
 `QUILTOR_API_PORT` and `QUILTOR_DEV_PORT` override the development launcher ports;
 `PLAYWRIGHT_BASE_URL` overrides the product test target.
 
+### One data folder, one process
+
+Quiltor expects one running process per data folder. Permanently deleting a world is safe against a
+stop at any point (a crash, a closed window): the world stays in the trash with its text and the
+next attempt finishes the job. With two processes on the same folder one window remains: a world
+that the second process restores in the few milliseconds between the last check and the removal of
+the database can still be removed. On Windows a file the second process holds open prevents this;
+elsewhere nothing does. That setup is not supported.
+
 ## Desktop app
 
 Quiltor can be built as a standalone macOS or Windows desktop application, with a native window and no separate Python installation required on the target machine. Direct build profiles currently target macOS arm64 and Windows x86_64.
