@@ -272,6 +272,7 @@ export function App() {
   const drafts = useDrafts({
     holder: shell.holder ?? null,
     worldId: session.world?.id,
+    worldTitle: session.world?.title,
     appVersion: shell.version,
     ready: documentsReady && !recoveryFamily,
     isHeld,

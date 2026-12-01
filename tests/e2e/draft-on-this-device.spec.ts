@@ -172,7 +172,9 @@ test("Two tabs without a connection: both drafts are offered, one after the othe
   await second.close();
   const third = await context.newPage();
   await third.goto(`/?world=${world.id}`);
-  await adopt(third, "Eins B");
+  await expect(offer(third)).toBeVisible();
+  await third.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(editor(third)).toHaveText("Eins B");
   // The older one was written on a version that is gone by now: it is compared, not saved over.
   await expect(offer(third)).toBeVisible();
   await third.getByRole("button", { name: "Entwurf übernehmen" }).click();
@@ -277,7 +279,7 @@ test("Storage full: says so, makes room in the list, keeps the draft then", asyn
   );
   await notice(page).getByRole("button", { name: "Entwürfe ansehen" }).click();
   const list = page.getByRole("dialog", { name: "Entwürfe in diesem Browser" });
-  await expect(list).toContainText("Manuskript in „unbekannte Welt“");
+  await expect(list).toContainText("Manuskript in einer unbekannten Welt, ");
   await list.getByRole("button", { name: /^Entwurf löschen/ }).click();
   await page
     .getByRole("alertdialog")

@@ -119,7 +119,7 @@ export const shared = {
   draftListBody:
     "Lade einen Entwurf herunter oder lösche ihn, um Platz zu schaffen. Beim nächsten Öffnen seiner Welt wird dir ein Entwurf wieder angeboten.",
   draftListItem: "{family} in „{world}“, {time}",
-  draftListUnknownWorld: "unbekannte Welt",
+  draftListItemUnknownWorld: "{family} in einer unbekannten Welt, {time}",
   draftListDownload: "Entwurf herunterladen",
   draftListDelete: "Entwurf löschen",
   draftListDeleteConfirm:

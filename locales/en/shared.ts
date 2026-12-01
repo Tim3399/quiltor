@@ -117,7 +117,7 @@ export const shared = {
   draftListBody:
     "Download a draft or delete it to make room. A draft is offered again the next time you open its world.",
   draftListItem: "{family} in “{world}”, {time}",
-  draftListUnknownWorld: "unknown world",
+  draftListItemUnknownWorld: "{family} in an unknown world, {time}",
   draftListDownload: "Download draft",
   draftListDelete: "Delete draft",
   draftListDeleteConfirm: "This draft will be deleted from this browser. This can't be undone.",

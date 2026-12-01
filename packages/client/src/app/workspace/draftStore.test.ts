@@ -192,6 +192,29 @@ describe("save marks", () => {
   });
 });
 
+describe("the title of a draft's world", () => {
+  const title = () => listDrafts(ADA)[0].draft.worldTitle;
+
+  it("is kept with it, shortened", () => {
+    keepPageDraft(slot(), { value: 1, worldTitle: " Hafen " }, { isAlive: nobody });
+    expect(title()).toBe("Hafen");
+    keepPageDraft(slot(), { value: 1, worldTitle: "x".repeat(300) }, { isAlive: nobody });
+    expect(localStorage.getItem(pageDraftKey(slot()))).toContain(`"${"x".repeat(200)}"`);
+  });
+
+  it.each([
+    ["not a text", 7, undefined],
+    ["empty", "  ", undefined],
+    ["too long", "x".repeat(300), "x".repeat(200)],
+  ])("is not taken as it is when it is %s", (_name, stored, read) => {
+    localStorage.setItem(
+      pageDraftKey(slot()),
+      JSON.stringify({ family: "manuscript", savedAt: NOW, value: 1, worldTitle: stored }),
+    );
+    expect(title()).toBe(read);
+  });
+});
+
 describe("a v1 draft", () => {
   it("is found beside the new ones and goes with its index entry", () => {
     const owner = { sub: "ada", worldId: "world-a" };

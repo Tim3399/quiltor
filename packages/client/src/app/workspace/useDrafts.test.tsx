@@ -64,6 +64,7 @@ function use(over: Partial<Parameters<typeof useDrafts>[0]> = {}) {
   const props = {
     holder: ADA,
     worldId: "world-a",
+    worldTitle: "Hafen",
     appVersion: "3.26.3",
     ready: true,
     isHeld: () => held.current,
@@ -376,6 +377,27 @@ describe("the offer", () => {
     earlier("zu", text("zwei"));
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("zu"));
+  });
+
+  it("looks again at a page that is only just closed, and not for ever", async () => {
+    vi.useFakeTimers();
+    openAre("gleich zu");
+    earlier("gleich zu", text("eins"));
+    const hook = use();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(offered(hook)).toBeUndefined();
+    openAre();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(offered(hook)).toBe("gleich zu");
+
+    openAre("lebt");
+    earlier("lebt", text("zwei"));
+    const other = use();
+    act(() => other.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    openAre();
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(offered(other)).toBeUndefined();
   });
 
   it("takes every page for closed where the browser cannot say", async () => {

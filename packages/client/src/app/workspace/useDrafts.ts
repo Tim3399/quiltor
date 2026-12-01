@@ -28,6 +28,9 @@ import { keepsDraft, type UnsavedCause } from "./useAutosave";
 const SLOW_CHARACTERS = 2_500_000;
 const SLOW_EVERY_MS = 5000;
 
+/** A page that was just closed or reloaded may still be held for open; looked at again after. */
+const LOOK_AGAIN_MS = [300, 700, 1500, 2500];
+
 /** What became of the newest try to keep a family's unsaved value. */
 export type DraftState = "kept" | "no-space" | "not-kept";
 
@@ -68,6 +71,7 @@ const sameText = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringif
 export function useDrafts({
   holder,
   worldId,
+  worldTitle,
   appVersion,
   ready,
   isHeld,
@@ -78,6 +82,7 @@ export function useDrafts({
   /** Null while the server has not said whose work this is: nothing is kept or offered. */
   holder: DraftHolder | null;
   worldId: string | undefined;
+  worldTitle: string | undefined;
   appVersion: string;
   /** The documents of `worldId` are loaded and no decision about them is open. */
   ready: boolean;
@@ -91,7 +96,7 @@ export function useDrafts({
 }) {
   const [page] = useState(newPageId);
   useEffect(() => holdPage(page), [page]);
-  const live = useLatest({ holder, worldId, appVersion, isHeld, onConfirmed });
+  const live = useLatest({ holder, worldId, worldTitle, appVersion, isHeld, onConfirmed });
   // Null until asked: then every other page counts as open, so that nothing of it is removed.
   const openRef = useRef<ReadonlySet<string> | null>(null);
   const isAlive = useCallback(
@@ -171,6 +176,7 @@ export function useDrafts({
         {
           value,
           ...from,
+          worldTitle: live.current.worldTitle,
           ...(live.current.appVersion ? { appVersion: live.current.appVersion } : {}),
         },
         {
@@ -302,17 +308,23 @@ export function useDrafts({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `decisions` re-reads the device's store after a decision; the holder is compared by value.
   useEffect(() => {
     let current = true;
-    void (async () => {
+    let timer: number | undefined;
+    const look = async (again: readonly number[]) => {
       const open = await openPages();
       if (!current) return;
       openRef.current = open;
+      let ofOpenPage = false;
       if (!holder || !worldId || !ready) {
         setOffer(null);
         return;
       }
       removeExpiredDrafts(holder, isAlive);
       for (const found of listDrafts(holder)) {
-        if (found.worldId !== worldId || isAlive(found.page)) continue;
+        if (found.worldId !== worldId) continue;
+        if (isAlive(found.page)) {
+          ofOpenPage ||= found.page !== page;
+          continue;
+        }
         // Unsaved work of this very page comes first.
         if (unsaved[found.family] || postponed.includes(found.key) || continued.has(found.key))
           continue;
@@ -326,9 +338,13 @@ export function useDrafts({
         return;
       }
       setOffer(null);
-    })();
+      if (ofOpenPage && again.length > 0)
+        timer = window.setTimeout(() => void look(again.slice(1)), again[0]);
+    };
+    void look(LOOK_AGAIN_MS);
     return () => {
       current = false;
+      clearTimeout(timer);
     };
   }, [
     holderKey,
@@ -342,6 +358,7 @@ export function useDrafts({
     isAlive,
     continued,
     serverVersion,
+    page,
   ]);
 
   const decided = useCallback(() => {

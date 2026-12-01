@@ -440,10 +440,10 @@ describe("a draft that does not fit (F-427-1)", () => {
     Reflect.deleteProperty(navigator, "locks");
   });
 
-  function inWorld(worldId: string, page: string, savedAt = Date.now() - 60_000) {
+  function inWorld(worldId: string, page: string, worldTitle?: string) {
     keepPageDraft(
       { holder: ADA, worldId, family: "manuscript", page },
-      { value: DRAFT, baseRevision: 4, savedAt },
+      { value: DRAFT, baseRevision: 4, savedAt: Date.now() - 60_000, worldTitle },
       { isAlive: () => false },
     );
   }
@@ -505,6 +505,7 @@ describe("a draft that does not fit (F-427-1)", () => {
   it("shows the account's other drafts; deleting one makes room, after a question", async () => {
     inWorld("world-b", "b1");
     inWorld("world-weg", "b2");
+    inWorld("world-papierkorb", "b3", "Alte Welt");
     localStorage.setItem(
       "quiltor.draft.v2:user:ben:world-b:manuscript:fremd",
       JSON.stringify({ family: "manuscript", savedAt: Date.now(), value: DRAFT }),
@@ -518,8 +519,9 @@ describe("a draft that does not fit (F-427-1)", () => {
     const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
     expect(list).toHaveTextContent("Lade einen Entwurf herunter oder lösche ihn");
     expect(list).toHaveTextContent("Manuskript in „Zweite Welt“");
-    expect(list).toHaveTextContent("Manuskript in „unbekannte Welt“");
-    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
+    expect(list).toHaveTextContent("Manuskript in einer unbekannten Welt, ");
+    expect(list).toHaveTextContent("Manuskript in „Alte Welt“");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
     expect(within(list).queryByRole("button", { name: /übernehmen/ })).toBeNull();
 
     const remove = await within(list).findByRole("button", {
@@ -530,8 +532,9 @@ describe("a draft that does not fit (F-427-1)", () => {
     expect(question).toHaveTextContent(
       "Dieser Entwurf wird aus diesem Browser gelöscht. Das lässt sich nicht rückgängig machen.",
     );
+    expect(question).toHaveTextContent("Manuskript in „Zweite Welt“, ");
     fireEvent.click(within(question).getByRole("button", { name: "Abbrechen" }));
-    expect(draftKeys()).toHaveLength(3);
+    expect(draftKeys()).toHaveLength(4);
     remove.focus();
     fireEvent.click(remove);
     fireEvent.click(
@@ -543,8 +546,10 @@ describe("a draft that does not fit (F-427-1)", () => {
     // The button it was deleted with is gone; the keyboard stays in the list.
     expect(list).toContainElement(document.activeElement as HTMLElement);
     expect(notice()).toHaveTextContent(FREED);
-    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+", "Entwurf"]);
-    expect(draftKeys()).toHaveLength(3);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+", "Entwurf", "Entwurf"]);
+    expect(draftKeys()).toHaveLength(4);
+    // What was just kept names its world itself.
+    expect(drafts()[0].worldTitle).toBe("Welt");
   });
 
   it("offers no deleting of a page's draft that is still open, its own included", async () => {

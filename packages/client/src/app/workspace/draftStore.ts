@@ -127,6 +127,8 @@ const FAMILIES: readonly DocumentFamily[] = ["manuscript", "figures", "storyboar
 export const DRAFT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 /** How many sent saves a draft names; T-428 fills them. */
 const MAX_SAVES = 4;
+/** A title is there to be recognised; a draft must not grow by it. */
+const MAX_WORLD_TITLE = 200;
 
 /** Whose drafts: a signed-in user's, or the one person of a local server. */
 export type DraftHolder = { kind: "user"; sub: string } | { kind: "local" };
@@ -146,6 +148,8 @@ export interface PageDraft<T = unknown> extends StoredDraft<T> {
   saves?: SaveMark[];
   /** The app that wrote it; another one may hold documents in another shape. */
   appVersion?: string;
+  /** What the world was called, for where nothing else can say. */
+  worldTitle?: string;
 }
 
 export interface FoundDraft extends DraftSlot {
@@ -235,6 +239,10 @@ export function withSaveMark(saves: readonly SaveMark[] | undefined, mark: SaveM
   return [...(saves ?? []), mark].slice(-MAX_SAVES);
 }
 
+function worldTitleOf(value: unknown): string {
+  return typeof value === "string" ? value.trim().slice(0, MAX_WORLD_TITLE) : "";
+}
+
 function readKey(key: string, family: DocumentFamily): PageDraft | null {
   try {
     const raw = storage().get(key);
@@ -248,9 +256,14 @@ function readKey(key: string, family: DocumentFamily): PageDraft | null {
     ) {
       return null;
     }
-    const { saves, ...draft } = parsed as PageDraft;
+    const { saves, worldTitle, ...draft } = parsed as PageDraft;
     const marks = Array.isArray(saves) ? saves.filter(isSaveMark).slice(-MAX_SAVES) : [];
-    return marks.length > 0 ? { ...draft, saves: marks } : draft;
+    const title = worldTitleOf(worldTitle);
+    return {
+      ...draft,
+      ...(marks.length > 0 ? { saves: marks } : {}),
+      ...(title ? { worldTitle: title } : {}),
+    };
   } catch {
     return null;
   }
@@ -360,7 +373,14 @@ export function keepPageDraft(
   },
 ): boolean {
   const key = pageDraftKey(slot);
-  const content: PageDraft = { ...draft, family: slot.family, savedAt: draft.savedAt ?? now };
+  const { worldTitle, ...rest } = draft;
+  const title = worldTitleOf(worldTitle);
+  const content: PageDraft = {
+    ...rest,
+    ...(title ? { worldTitle: title } : {}),
+    family: slot.family,
+    savedAt: draft.savedAt ?? now,
+  };
   let raw: string;
   try {
     raw = JSON.stringify(content);

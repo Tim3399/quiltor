@@ -52,12 +52,14 @@ export function DraftListDialog({
       current = false;
     };
   }, []);
-  const label = ({ family, worldId, draft }: FoundDraft) =>
-    t("draftListItem", {
+  const label = ({ family, worldId, draft }: FoundDraft) => {
+    const item = {
       family: t(DRAFT_FAMILY_LABELS[family]),
-      world: worlds.find(({ id }) => id === worldId)?.title ?? t("draftListUnknownWorld"),
       time: new Date(draft.savedAt).toLocaleString(locale),
-    });
+    };
+    const world = worlds.find(({ id }) => id === worldId)?.title ?? draft.worldTitle;
+    return world ? t("draftListItem", { ...item, world }) : t("draftListItemUnknownWorld", item);
+  };
   const download = ({ family, draft }: FoundDraft) => {
     setDownloadFailed(false);
     downloadDraft(family, draft).catch(() => setDownloadFailed(true));
