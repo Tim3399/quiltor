@@ -39,6 +39,7 @@ export function TimelineStrip({
   const [draftDate, setDraftDate] = useState("");
   const trackRef = useRef<HTMLDivElement>(null);
   const detailsRef = useRef<HTMLDivElement>(null);
+  const addRef = useRef<HTMLDivElement>(null);
   const add = () => {
     const title = draft.trim();
     if (!title) return;
@@ -64,17 +65,28 @@ export function TimelineStrip({
   }, [activeId, playing]);
 
   // At hand width the strip's row is capped and scrolls inside, and a touch screen shows no
-  // scrollbar: a chosen moment's details opened under the edge, unseen (F-328-7). Bring them
-  // in once per choice; where they already fit, "nearest" moves nothing.
+  // scrollbar. While a moment is chosen the new-moment row steps aside and the details are
+  // packed so that heading, track and details fit together (F-328-7, F-328-8): after a choice
+  // the strip starts at its top, so the heading and the track stay in view. Where everything
+  // fits already, or on a wide strip that does not scroll, this moves nothing.
   useEffect(() => {
     if (playing || !activeId) return;
-    detailsRef.current?.scrollIntoView?.({ block: "nearest" });
+    detailsRef.current?.parentElement?.scrollTo?.({ top: 0 });
+    // The new-moment row is hidden at hand width while a moment is chosen; a field in it that
+    // had the focus (playback can choose a moment under a typing author) would drop it to the
+    // page. The chosen moment's own button is the nearest place that still exists.
+    const addRow = addRef.current;
+    if (addRow?.contains(document.activeElement) && getComputedStyle(addRow).display === "none") {
+      trackRef.current
+        ?.querySelector<HTMLElement>(`[data-timeline-moment-id="${CSS.escape(activeId)}"] button`)
+        ?.focus();
+    }
   }, [activeId, playing]);
 
   return (
     <section
       ref={rootRef}
-      className={`timeline-strip ${playing ? "is-playing" : ""}`}
+      className={`timeline-strip ${playing ? "is-playing" : ""} ${active ? "has-moment" : ""}`}
       aria-label={t("timelineStripLabel")}
     >
       <div className="timeline-heading">
@@ -116,7 +128,7 @@ export function TimelineStrip({
           </div>
         ))}
       </ScrollArea>
-      <div className="timeline-add">
+      <div ref={addRef} className="timeline-add">
         <TextField
           fieldClassName="timeline-title-field"
           className="timeline-title"

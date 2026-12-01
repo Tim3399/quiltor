@@ -1,3 +1,4 @@
+import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
 import { seedExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/world-fixture";
@@ -219,3 +220,198 @@ for (const viewport of [
     });
   });
 }
+
+/**
+ * F-328-8: on a phone a chosen moment used to roll the heading and the track out of the strip
+ * (scrollIntoView on the details). Now the new-moment row steps aside while a moment is
+ * chosen and the details are packed, so heading, track and details fit the strip together and
+ * the strip starts at its top. "Gesamtsicht" brings the new-moment row back.
+ */
+type Share = { share: number; top: number; bottom: number } | null;
+
+async function stripState(page: Page) {
+  return page.locator(".timeline-strip").evaluate((strip) => {
+    const a = strip.getBoundingClientRect();
+    const share = (selector: string) => {
+      const el = strip.querySelector(selector);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      if (r.height === 0) return null;
+      const visible = Math.max(0, Math.min(r.bottom, a.bottom) - Math.max(r.top, a.top));
+      return { share: visible / r.height, top: r.top, bottom: r.bottom };
+    };
+    return {
+      scrollTop: strip.scrollTop,
+      overflow: strip.scrollHeight - strip.clientHeight,
+      heading: share(".timeline-heading"),
+      track: share(".timeline-track"),
+      add: share(".timeline-add"),
+      details: share(".timeline-details"),
+      deleteBlocked: share(".timeline-delete-blocked"),
+    };
+  });
+}
+
+function whole(part: Share, what: string, state: unknown) {
+  expect(part?.share ?? 0, `${what}: ${JSON.stringify(state)}`).toBeGreaterThanOrEqual(0.995);
+}
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 360, height: 740 },
+  { width: 360, height: 640 },
+]) {
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(`On a ${viewport.width}x${viewport.height} touch screen in the ${theme} theme`, () => {
+      test.use({ viewport, hasTouch: true, isMobile: true, colorScheme: theme });
+
+      test("choosing a moment keeps heading, track and details whole in view without scrolling", async ({
+        page,
+      }) => {
+        await page.addInitScript((selected) => {
+          localStorage.setItem("quiltor-theme", selected);
+        }, theme);
+        const world = await seedExampleWorld(page, { open: false, include: ["base", "edge"] });
+        await page.goto(`/?world=${world.id}`);
+        await page.getByRole("button", { name: "Figuren", exact: true }).click();
+        const strip = page.locator(".timeline-strip");
+        await expect(strip).toBeVisible();
+        // The delete note ("used by a chapter") is the tallest state of the details.
+        await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
+        await expect(strip).toHaveClass(/has-moment/);
+        await expect(strip.locator(".timeline-delete-blocked")).toBeVisible();
+
+        await expect
+          .poll(async () => (await stripState(page)).scrollTop, { message: "strip scroll offset" })
+          .toBe(0);
+        const state = await stripState(page);
+        whole(state.heading, "heading", state);
+        whole(state.track, "track", state);
+        whole(state.details, "details", state);
+        whole(state.deleteBlocked, "delete note", state);
+        expect(
+          state.overflow,
+          `the strip needs no scrolling: ${JSON.stringify(state)}`,
+        ).toBeLessThanOrEqual(1);
+        // The new-moment row is not in the way: hidden, so neither seen nor focusable.
+        await expect(strip.locator(".timeline-add")).toBeHidden();
+        await expect(strip.getByRole("textbox", { name: "Neuer Zeitpunkt" })).toHaveCount(0);
+
+        await page.screenshot({
+          path: test.info().outputPath(`chosen-${viewport.width}x${viewport.height}-${theme}.png`),
+        });
+        const axe = await new AxeBuilder({ page }).include(".timeline-strip").analyze();
+        expect(axe.violations.map((v) => `${v.id}: ${v.nodes.length}`)).toEqual([]);
+
+        // "Gesamtsicht" brings the new-moment row back, and the focus stays on that button.
+        await strip.getByRole("button", { name: "Gesamtsicht" }).tap();
+        await expect(strip).not.toHaveClass(/has-moment/);
+        await expect(strip.locator(".timeline-add")).toBeVisible();
+        await expect(strip.getByRole("textbox", { name: "Neuer Zeitpunkt" })).toBeVisible();
+        await expect(strip.getByRole("button", { name: "Gesamtsicht" })).toBeFocused();
+      });
+    });
+  }
+}
+
+test.describe("On a phone with a chosen moment", () => {
+  test.use({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
+
+  test("a long name and a long date stay readable and inside the strip", async ({ page }) => {
+    const world = await seedExampleWorld(page, { open: false, include: ["base", "edge"] });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    await strip.getByRole("button", { name: world.text("moment.x-t4.title") }).tap();
+    const name = strip.locator(".timeline-details input").first();
+    const date = strip.locator(".timeline-details input[type=date]");
+    await name.fill("Die lange Überfahrt der Seeschwalbe durch die gesperrte Hafeneinfahrt");
+    await date.fill("2026-11-30");
+    const fits = await strip.evaluate((s) => {
+      const bounds = s.getBoundingClientRect();
+      return Array.from(s.querySelectorAll<HTMLInputElement>(".timeline-details input")).map(
+        (input) => {
+          const r = input.getBoundingClientRect();
+          return {
+            type: input.type,
+            inside: r.left >= bounds.left - 1 && r.right <= bounds.right + 1,
+            width: Math.round(r.width),
+            // The date's own segments are clipped when the field is narrower than its text.
+            clipped: input.type === "date" ? input.scrollWidth > input.clientWidth + 1 : false,
+          };
+        },
+      );
+    });
+    for (const input of fits) {
+      expect(input.inside, `inside the strip: ${JSON.stringify(fits)}`).toBe(true);
+      expect(input.clipped, `date clipped: ${JSON.stringify(fits)}`).toBe(false);
+    }
+    await expect(name).toHaveValue(/Seeschwalbe/);
+  });
+
+  test("a chosen moment that hides the focused new-moment field hands the focus on", async ({
+    page,
+  }) => {
+    const world = await seedExampleWorld(page, { open: false });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
+    await field.focus();
+    await expect(field).toBeFocused();
+    // Playback chooses a moment under the typing author; the field hides, the focus moves on.
+    // Clicked in the DOM, not tapped: a tap would move the focus off the field by itself.
+    await strip
+      .getByRole("button", { name: world.text("moment.t1.title") })
+      .evaluate((button) => (button as HTMLButtonElement).click());
+    await expect(strip).toHaveClass(/has-moment/);
+    await expect(field).toBeHidden();
+    const focused = await page.evaluate(() => document.activeElement?.tagName);
+    expect(focused, "focus must not fall back to the page").not.toBe("BODY");
+  });
+});
+
+test.describe("At 200% zoom of a phone", () => {
+  // 200% of 390x844 is a 195x422 viewport; the strip scrolls there, but nothing is lost.
+  test.use({ viewport: { width: 195, height: 422 }, hasTouch: true, isMobile: true });
+
+  test("every part of a chosen moment stays reachable by scrolling the strip", async ({ page }) => {
+    const world = await seedExampleWorld(page, { open: false });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
+    await expect(strip).toHaveClass(/has-moment/);
+    // The fields stack instead of leaving the name a sliver beside the date.
+    for (const selector of [".timeline-details input", ".timeline-details input[type=date]"]) {
+      const width = await strip
+        .locator(selector)
+        .first()
+        .evaluate((el) => el.getBoundingClientRect().width);
+      expect(width, `${selector} is wide enough to type in`).toBeGreaterThanOrEqual(100);
+    }
+    for (const selector of [
+      ".timeline-heading",
+      ".timeline-track",
+      ".timeline-details input",
+      ".timeline-details input[type=date]",
+      ".timeline-details .note-editor",
+      ".timeline-delete-action",
+    ]) {
+      const target = strip.locator(selector).first();
+      await target.scrollIntoViewIfNeeded();
+      const reached = await target.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const s = (el.closest(".timeline-strip") as HTMLElement).getBoundingClientRect();
+        return (
+          r.width > 0 &&
+          r.top >= s.top - 1 &&
+          r.bottom <= s.bottom + 1 &&
+          r.left >= s.left - 1 &&
+          r.right <= s.right + 1
+        );
+      });
+      expect(reached, `${selector} reachable inside the strip`).toBe(true);
+    }
+  });
+});

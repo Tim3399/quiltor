@@ -10,6 +10,7 @@ const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(Element.prototype, "scrollTo");
   if (originalScrollIntoView) {
     Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoView);
   } else {
@@ -130,6 +131,8 @@ describe("TimelineStrip", () => {
       configurable: true,
       value: scrollIntoView,
     });
+    const scrollTo = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: scrollTo });
     let reducedMotion = false;
     const matchMedia = vi.fn((query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)" && reducedMotion,
@@ -166,10 +169,10 @@ describe("TimelineStrip", () => {
         <TimelineStrip {...props} activeId="betrayal" playing={false} />
       </I18nProvider>,
     );
-    // A chosen moment does not center the track; only its details are brought into view,
-    // which at hand width sit under the capped strip's edge otherwise (F-328-7).
-    expect(scrollIntoView).not.toHaveBeenCalledWith(expect.objectContaining({ inline: "center" }));
-    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    // A chosen moment does not center the track and no longer scrolls its details into view:
+    // the strip goes back to its top, so heading and track stay in sight (F-328-8).
+    expect(scrollIntoView).not.toHaveBeenCalled();
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 });
 
     rerender(
       <I18nProvider>
@@ -193,5 +196,29 @@ describe("TimelineStrip", () => {
       block: "nearest",
       inline: "center",
     });
+  });
+
+  it("marks the strip while a moment is chosen, so a phone can fold the new-moment row away", () => {
+    const props = {
+      timeline: [{ id: "arrival", title: "Ankunft" }],
+      playing: false,
+      onPlay: vi.fn(),
+      onSelect: vi.fn(),
+      onAdd: vi.fn(),
+      onPatch: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const { container, rerender } = render(
+      <I18nProvider>
+        <TimelineStrip {...props} activeId={null} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".timeline-strip")).not.toHaveClass("has-moment");
+    rerender(
+      <I18nProvider>
+        <TimelineStrip {...props} activeId="arrival" />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".timeline-strip")).toHaveClass("has-moment");
   });
 });
