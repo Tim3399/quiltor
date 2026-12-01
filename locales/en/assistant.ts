@@ -195,6 +195,8 @@ export const assistant = {
   extractionMissingRange: "“{title}”, the passage from “{start} …” ({reason})",
   extractionMissingNote: "Note on “{title}” ({reason})",
   extractionMissingRest: "The proposals below cover the rest.",
+  extractionMissingUnknown: "Which passages are missing cannot be shown.",
+  extractionMissingAgain: "To catch up on what is missing, run “Update world” once more.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:

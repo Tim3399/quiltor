@@ -51,8 +51,9 @@ function line(item: ExtractionMissing, t: Translate): string {
  */
 export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
   const { t } = useI18n();
-  const missing = reply.extraction?.complete === false ? (reply.extraction.missing ?? []) : [];
-  if (!missing.length) return null;
+  if (reply.extraction?.complete !== false) return null;
+  const { missing = [], missingUnreadable } = reply.extraction;
+  const unknown = missing.length === 0 || missingUnreadable;
   const chapters = new Set(missing.map((item) => item.chapterId));
   return (
     <Alert
@@ -61,16 +62,23 @@ export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
       role="status"
       title={t("extractionMissingTitle")}
     >
-      <p>{t("extractionMissingLead")}</p>
-      <ul>
-        {missing.map((item, index) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: the list of one reply never changes.
-          <li key={index}>{line(item, t)}</li>
-        ))}
-      </ul>
+      {missing.length > 0 && (
+        <>
+          <p>{t("extractionMissingLead")}</p>
+          <ul>
+            {missing.map((item, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: the list of one reply never changes.
+              <li key={index}>{line(item, t)}</li>
+            ))}
+          </ul>
+        </>
+      )}
       <p>
-        {reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
-        {t(chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany")}
+        {unknown && `${t("extractionMissingUnknown")} `}
+        {missing.length > 0 && reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
+        {unknown
+          ? t("extractionMissingAgain")
+          : t(chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany")}
       </p>
     </Alert>
   );

@@ -104,7 +104,15 @@ function decodeMissing(value: unknown): ExtractionMissing[] {
 function decodeExtraction(wire: AssistantReplyWireV1["extraction"]): AssistantReply["extraction"] {
   if (!wire) return wire;
   const { complete, missing, ...rest } = wire;
-  return complete === false ? { ...rest, complete, missing: decodeMissing(missing) } : rest;
+  if (complete !== false) return rest;
+  const decoded = decodeMissing(missing);
+  const unreadable = Array.isArray(missing) && decoded.length < missing.length;
+  return {
+    ...rest,
+    complete,
+    missing: decoded,
+    ...(unreadable ? { missingUnreadable: true as const } : {}),
+  };
 }
 
 export function decodeAssistantReplyV1(wire: AssistantReplyWireV1): AssistantReply {

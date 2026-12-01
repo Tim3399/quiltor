@@ -135,6 +135,39 @@ describe("what a world extraction did not read (T-416)", () => {
     ]);
   });
 
+  it.each([
+    [
+      "de",
+      /^Nicht alles wurde gelesen\. ?Welche Stellen fehlen, lässt sich nicht anzeigen\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ noch einmal\.$/,
+    ],
+    [
+      "en",
+      /^Not everything was read\. ?Which passages are missing cannot be shown\. To catch up on what is missing, run “Update world” once more\.$/,
+    ],
+  ])("says so when it cannot name the places (%s)", (locale, text) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    const reply = partial([]);
+    const none = show(reply);
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+    expect(screen.queryByRole("list")).toBeNull();
+    none.unmount();
+    const absent = { ...reply, extraction: { ...partial([]).extraction, missing: undefined } };
+    show(absent as AssistantReply);
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+  });
+
+  it("lists what is readable and says that more is missing", () => {
+    const reply = partial([entry()]);
+    show({
+      ...reply,
+      extraction: { ...reply.extraction, missingUnreadable: true },
+    } as AssistantReply);
+    expect(lines()).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Welche Stellen fehlen, lässt sich nicht anzeigen\. Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ noch einmal\.$/,
+    );
+  });
+
   it("shows nothing for a complete reply", () => {
     const complete = partial([entry()]);
     const { container } = show({
