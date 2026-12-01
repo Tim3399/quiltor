@@ -532,6 +532,7 @@ describe("a draft that does not fit (F-427-1)", () => {
     );
     fireEvent.click(within(question).getByRole("button", { name: "Abbrechen" }));
     expect(draftKeys()).toHaveLength(3);
+    remove.focus();
     fireEvent.click(remove);
     fireEvent.click(
       within(await screen.findByRole("alertdialog")).getByRole("button", {
@@ -539,6 +540,8 @@ describe("a draft that does not fit (F-427-1)", () => {
       }),
     );
     await waitFor(() => expect(list).toHaveTextContent(FREED));
+    // The button it was deleted with is gone; the keyboard stays in the list.
+    expect(list).toContainElement(document.activeElement as HTMLElement);
     expect(notice()).toHaveTextContent(FREED);
     expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+", "Entwurf"]);
     expect(draftKeys()).toHaveLength(3);

@@ -1,5 +1,5 @@
 import { Download, Trash2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Alert, Button, ConfirmDialog, Dialog } from "../../design";
 import { useI18n } from "../../i18n";
 import { DRAFT_FAMILY_LABELS } from "./DraftOfferDialog";
@@ -36,6 +36,12 @@ export function DraftListDialog({
   // Null until the browser has answered: then every page counts as open.
   const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
   const [toDelete, setToDelete] = useState<FoundDraft | null>(null);
+  // The button that had the focus is gone with its row.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [deleted, setDeleted] = useState(0);
+  useEffect(() => {
+    if (deleted > 0) listRef.current?.focus();
+  }, [deleted]);
   const [downloadFailed, setDownloadFailed] = useState(false);
   useEffect(() => {
     let current = true;
@@ -64,7 +70,7 @@ export function DraftListDialog({
         onClose={onClose}
         size="wide"
       >
-        <div className="draft-list">
+        <div ref={listRef} className="draft-list" tabIndex={-1}>
           <p>{t("draftListBody")}</p>
           {freed && (
             <Alert tone="success" role="status">
@@ -114,6 +120,7 @@ export function DraftListDialog({
             removeFoundDraft(toDelete);
             onDeleted();
             setFound(listDrafts(holder));
+            setDeleted((count) => count + 1);
           }}
         />
       )}
