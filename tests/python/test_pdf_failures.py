@@ -117,6 +117,7 @@ class NoUrlOrTokenTests(unittest.TestCase):
         logger = StdlibStructuredLogger(name="quiltor.test.pdf", stream=stream)
         return SimpleNamespace(
             issue_render_token=lambda sub: TOKEN,
+            keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
             observability=SimpleNamespace(logger=logger),
         )

@@ -94,6 +94,8 @@ class DocumentRouteServices:
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     # The PDF route logs its failure category (F-269-13).
     observability: ObservabilityServices | None = None
+    # The render may have cost the window its cookie (T-458).
+    keep_signed_in: Callable[[Any], None] = lambda _handler: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -496,6 +498,7 @@ class WebApplication:
                 self.issue_render_token,
                 self.application.worlds.finish_promotion,
                 self.observability,
+                self.identity.keep_signed_in,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(

@@ -267,6 +267,7 @@ class BookDocumentContractTests(unittest.TestCase):
 
         app = SimpleNamespace(
             issue_render_token=lambda sub: f"token-for-{sub}",
+            keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
         )
         request = Request("/api/book.pdf", session=SimpleNamespace(sub="author"))
