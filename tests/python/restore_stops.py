@@ -101,7 +101,8 @@ def install_stops(point: str, which: str = "world", turn: int = 1) -> None:
             state["looks"] += 1
             if state["looks"] == 10:
                 stop("copying")
-            return 0.0
+            # At the point "locked" time flies, so a writer is given up on at once.
+            return 4.0 * state["looks"] if point == "locked" else 0.0
 
         state["looks"] = 0
         real_copy(source, destination, clock=clock)

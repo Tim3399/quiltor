@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.request
 from contextlib import closing
 from pathlib import Path
@@ -120,11 +121,10 @@ class CrashMatrixTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, home, True)
         return home
 
-    def ended(self, home: Path, caller: str, point: str, **job: Any) -> None:
-        """Restore in a process of its own and kill it at the point."""
-        log = tempfile.TemporaryFile("w+")  # noqa: SIM115 - closed by the clean-up
-        self.addCleanup(log.close)
-        process = subprocess.Popen(
+    def _start(
+        self, home: Path, caller: str, point: str, log: Any, **job: Any
+    ) -> subprocess.Popen[str]:
+        return subprocess.Popen(
             [
                 sys.executable,
                 "-m",
@@ -154,6 +154,12 @@ class CrashMatrixTests(unittest.TestCase):
                 "QUILTOR_DATA_DIR": str(home),
             },
         )
+
+    def ended(self, home: Path, caller: str, point: str, **job: Any) -> None:
+        """Restore in a process of its own and kill it at the point."""
+        log = tempfile.TemporaryFile("w+")  # noqa: SIM115 - closed by the clean-up
+        self.addCleanup(log.close)
+        process = self._start(home, caller, point, log, **job)
         if caller == "http":
             threading.Thread(
                 target=self._restore_over_http, args=(job["port"],), daemon=True
@@ -297,21 +303,52 @@ class CrashMatrixTests(unittest.TestCase):
                 expected = NEWEST if point in BEFORE_WRITING else OLD
                 self.sound(home, expected, kept=NEWEST, floor=floor)
 
-    def _restore_over_http(self, port: int) -> None:
+    def test_a_writer_that_never_ends_is_answered_with_storage_locked(self):
+        home = self.device("http-locked", knows=True)
+        app = services(home, self.endpoint)
+        app.worlds.assign_owner(self.world, config.LOCAL_OWNER)
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        process = self._start(home, "http", "locked", subprocess.DEVNULL, port=port)
+        try:
+            self._wait_for(port)
+            database = home / "worlds" / f"{self.world}.sqlite3"
+            with closing(sqlite3.connect(database, isolation_level=None)) as writer:
+                writer.execute("BEGIN IMMEDIATE")
+                with self.assertRaises(urllib.error.HTTPError) as refused:
+                    urllib.request.urlopen(self._request(port), timeout=60)
+                writer.execute("ROLLBACK")
+            with refused.exception as answer:
+                self.assertEqual(answer.code, 503)
+                self.assertEqual(json.load(answer)["error"]["code"], "storage.locked")
+        finally:
+            process.kill()
+            process.wait(timeout=30)
+            if process.stdout is not None:
+                process.stdout.close()
+        self.assertEqual(self.text(app, self.world), NEWEST)
+
+    def _wait_for(self, port: int) -> None:
         for _ in range(240):
             with contextlib.suppress(OSError):
                 urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=2).close()
-                break
+                return
             time.sleep(0.25)
-        request = urllib.request.Request(
+
+    def _request(self, port: int) -> urllib.request.Request:
+        return urllib.request.Request(
             f"http://127.0.0.1:{port}/api/history/restore?world={self.world}",
             data=json.dumps({"id": self.entry}).encode(),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+
+    def _restore_over_http(self, port: int) -> None:
+        self._wait_for(port)
         # The server dies in the middle of it.
         with contextlib.suppress(OSError, http.client.HTTPException):
-            urllib.request.urlopen(request, timeout=60).close()
+            urllib.request.urlopen(self._request(port), timeout=60).close()
 
     def test_the_points_are_reached_in_the_order_they_are_named(self):
         self.assertEqual(

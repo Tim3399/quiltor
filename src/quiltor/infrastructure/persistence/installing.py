@@ -30,6 +30,8 @@ from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
 _log = logging.getLogger(__name__)
 
+_OPEN_SECONDS = 1.0
+
 
 def restore_failed() -> BackupContractError:
     return BackupContractError(
@@ -82,7 +84,8 @@ def _open_readable(target: Path) -> sqlite3.Connection:
             raise restore_failed()
     connection: sqlite3.Connection | None = None
     try:
-        connection = connect(target, must_exist=True)
+        # Its wait comes on top of the copy's own, all of it under the application lock.
+        connection = connect(target, must_exist=True, timeout=_OPEN_SECONDS)
         if [row[0] for row in connection.execute("PRAGMA quick_check").fetchall()] != ["ok"]:
             raise restore_failed()
         return connection

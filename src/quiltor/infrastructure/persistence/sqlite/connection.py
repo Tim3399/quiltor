@@ -10,7 +10,9 @@ from pathlib import Path
 from quiltor.infrastructure.persistence.sqlite import config
 
 
-def connect(path: Path | None = None, *, must_exist: bool = False) -> sqlite3.Connection:
+def connect(
+    path: Path | None = None, *, must_exist: bool = False, timeout: float = 15
+) -> sqlite3.Connection:
     """Open a database connection whose lifetime is owned by the caller.
 
     `must_exist` refuses to make the file: sqlite3 otherwise creates an empty database where
@@ -20,9 +22,9 @@ def connect(path: Path | None = None, *, must_exist: bool = False) -> sqlite3.Co
     database = config.DB if path is None else path
     if must_exist:
         uri = f"{Path(database).resolve().as_uri()}?mode=rw"
-        conn = sqlite3.connect(uri, timeout=15, uri=True)
+        conn = sqlite3.connect(uri, timeout=timeout, uri=True)
     else:
-        conn = sqlite3.connect(database, timeout=15)
+        conn = sqlite3.connect(database, timeout=timeout)
     try:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")

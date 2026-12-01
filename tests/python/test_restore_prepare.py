@@ -228,6 +228,7 @@ class BlobTests(RestoreCase):
         names = [i for i, what in enumerate(order) if what == "name"]
         self.assertTrue(names)
         for index in names:
+            self.assertGreater(index, 0)
             self.assertEqual(order[index - 1], "fsync")
 
 

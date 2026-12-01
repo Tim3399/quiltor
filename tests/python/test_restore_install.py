@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from contextlib import closing
 from functools import partial
@@ -204,6 +205,56 @@ class WriteIntoTests(InstallCase):
         self.assertGreater(clock.now, 100)
         self.assertEqual(text_of(self.target), "neu")
 
+    def test_what_lands_is_one_state_even_when_the_source_changes_between_two_steps(self):
+        seen: list[str] = []
+
+        def clock() -> float:
+            looks = len(seen)
+            seen.append("")
+            if looks == 5:
+                with (
+                    closing(sqlite3.connect(self.staged)) as writer,
+                    closing(sqlite3.connect(self.target)) as reader,
+                ):
+                    # The world is still the old one, as a whole.
+                    seen[-1] = reader.execute("SELECT x FROM t LIMIT 1").fetchone()[0]
+                    writer.execute("UPDATE t SET x = 'geändert ' || x")
+                    writer.commit()
+            return 0.0
+
+        with patch("quiltor.infrastructure.persistence.sqlite.copying._PAGES_PER_STEP", 8):
+            install_world(self.staged, self.target, clock=clock)
+        self.assertTrue(any(text.startswith("alt ") for text in seen))
+        self.assertEqual(text_of(self.target), "geändert")
+
+    def test_a_writer_that_ends_in_time_costs_the_copy_nothing_of_its_patience(self):
+        writer = sqlite3.connect(self.target, isolation_level=None)
+        self.addCleanup(writer.close)
+        writer.execute("BEGIN IMMEDIATE")
+        looks = [0]
+
+        def clock() -> float:
+            looks[0] += 1
+            if looks[0] == 2:
+                writer.execute("ROLLBACK")
+            return looks[0] * 6.0
+
+        with patch("quiltor.infrastructure.persistence.sqlite.copying._PAGES_PER_STEP", 8):
+            install_world(self.staged, self.target, clock=clock)
+        self.assertGreater(looks[0], 10)
+        self.assertEqual(text_of(self.target), "neu")
+
+    def test_the_whole_wait_for_a_writer_is_little_more_than_the_patience(self):
+        with closing(sqlite3.connect(self.target, isolation_level=None)) as writer:
+            # Without a WAL even opening it has to wait.
+            writer.execute("PRAGMA journal_mode = DELETE")
+            writer.execute("BEGIN EXCLUSIVE")
+            started = time.monotonic()
+            with self.assertRaises((OSError, sqlite3.OperationalError)):
+                install_world(self.staged, self.target, stalled_after=0.2)
+            self.assertLess(time.monotonic() - started, 5)
+            writer.execute("ROLLBACK")
+
     def test_another_page_size_is_taken_over_from_the_world(self):
         self.target.unlink()
         make(self.target, "alt", page_size=8192)
@@ -267,6 +318,17 @@ class UnreadableTargetTests(InstallCase):
         self.target.write_bytes(bytes(content))
         self.refused()
 
+    def test_damage_that_only_the_check_finds_is_not_touched(self):
+        make(self.target, "alt")
+        content = bytearray(self.target.read_bytes())
+        # One more free byte than the leaf really has: readable, but not sound.
+        content[4096 * 4 + 7] = 60
+        self.target.write_bytes(bytes(content))
+        with closing(sqlite3.connect(self.target)) as database:
+            database.execute("SELECT count(*) FROM t").fetchone()
+            self.assertNotEqual(database.execute("PRAGMA quick_check").fetchall(), [("ok",)])
+        self.refused()
+
     def test_damaged_pages_are_not_touched(self):
         make(self.target, "alt")
         content = bytearray(self.target.read_bytes())
@@ -280,6 +342,18 @@ class PublishTests(InstallCase):
         install_world(self.staged, self.target, guard=self.fail)
         self.assertEqual(text_of(self.target), "neu")
         self.assertEqual(self.names(), ["world.sqlite3"])
+
+    def test_what_is_only_in_the_staged_wal_is_published_as_well(self):
+        self.ended_at_its_stop(
+            """
+            database = sqlite3.connect(staged, isolation_level=None)
+            database.execute("PRAGMA wal_autocheckpoint = 0")
+            database.execute("UPDATE t SET x = 'WAL ' || x")
+            stop()
+            """
+        )
+        install_world(self.staged, self.target)
+        self.assertEqual(text_of(self.target), "WAL")
 
     def test_a_hard_end_before_publishing_leaves_no_world_and_after_it_a_whole_one(self):
         for moment, expected in (("before", None), ("after", "neu")):
@@ -384,8 +458,11 @@ class LocalRestoreTests(InstallCase):
             closing(connect(self.target)) as destination,
         ):
             writer.execute("BEGIN IMMEDIATE")
+            started = time.monotonic()
             with self.assertRaises(OSError):
                 copy_database(source, destination, clock=SteppingClock(4.0))
+            # Not the connection's own 15 s in every step.
+            self.assertLess(time.monotonic() - started, 8)
             writer.execute("ROLLBACK")
         self.assertIs(restore.copy_database, copy_database)
         self.assertEqual(text_of(self.target), "alt")
