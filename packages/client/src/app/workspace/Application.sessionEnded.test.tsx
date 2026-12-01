@@ -269,7 +269,7 @@ describe("a draft kept from an earlier visit", () => {
     fireEvent.click(screen.getByRole("button", { name: "Entwurf übernehmen" }));
 
     expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
-    expect(saveExpected).toHaveBeenCalledWith(DRAFT, 4, undefined);
+    expect(saveExpected).toHaveBeenCalledWith(DRAFT, 4, undefined, expect.any(Function));
     expect(keptDraft(ADA, "manuscript")).toBeNull();
   });
 

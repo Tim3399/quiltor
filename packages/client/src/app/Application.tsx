@@ -633,8 +633,8 @@ export function App() {
         data: unknown,
         expectedRevision: number,
         continues?: readonly SaveMark[],
+        onSent?: (mark: SaveMark) => void,
       ) => Promise<{ warnings?: readonly string[]; world?: WorldInfo }>;
-      saveMark: () => SaveMark | undefined;
     };
   const draftHistory = (family: DocumentFamily) =>
     (family === "manuscript"
@@ -649,6 +649,8 @@ export function App() {
     if (unreadable) return;
     const { family, draft } = found;
     const history = draftHistory(family);
+    // The offer covers the page while it is being taken over, but not every way to change it.
+    const typedMeanwhile = saveByFamily[family].isDirty;
     // The server holds another version than the one the draft was written on, or it cannot
     // be told which that was: the draft stands as the unsaved local version and the recovery
     // dialog compares -- the existing conflict path, never a silent overwrite.
@@ -660,14 +662,7 @@ export function App() {
       setRecoveryFamily(family);
       setDraftOfferStatus({ busy: false, error: "" });
     };
-    // This page has saved something else since it was loaded. The server takes a page's saves
-    // for one line of work, each containing the one before; this draft does not contain that
-    // one, so it must not look like its successor.
-    const before = draftGateway(family).saveMark();
-    const contained = draft.saves?.some(
-      ({ writer, seq }) => writer === before?.writer && seq === before.seq,
-    );
-    if (draft.baseRevision === undefined || (before && !contained)) {
+    if (draft.baseRevision === undefined) {
       holdForDecision();
       return;
     }
@@ -676,20 +671,37 @@ export function App() {
     try {
       const saving = bound(
         family,
-        () => draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves),
+        () =>
+          draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) =>
+            drafts.takenOver(found, mark),
+          ),
         true,
       );
-      // A new mark says that the save was really sent.
-      if (draftGateway(family).saveMark() !== before) drafts.takenOver(found);
       const result = await saving;
       rememberMirrorWarning(family, result);
+      if (typedMeanwhile()) {
+        // The server has the draft, the page has other text: both stand until the author has
+        // compared them.
+        drafts.loaded(family, draft.value);
+        drafts.discard(found);
+        setPendingLoads([...pendingLoadsRef.current, family]);
+        setDocumentsLoad((load) => load && { ...load, state: "pending" });
+        setRecoveryFamily(family);
+        setDraftOfferStatus({ busy: false, error: "" });
+        return;
+      }
       // Saved: shown as the persisted state, not counted as an edit to save again.
       saveByFamily[family].accept(draft.value as never);
       history.load(draft.value);
       drafts.loaded(family, draft.value);
       drafts.discard(found);
     } catch (reason) {
-      if (reason instanceof ApplicationGatewayError && reason.category === "conflict") {
+      // Text typed meanwhile is not put aside for the draft, which is offered again after it.
+      if (
+        reason instanceof ApplicationGatewayError &&
+        reason.category === "conflict" &&
+        !typedMeanwhile()
+      ) {
         holdForDecision();
         return;
       }

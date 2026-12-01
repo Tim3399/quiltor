@@ -203,7 +203,12 @@ describe("a save the server did not confirm", () => {
     renderApp();
     await adopt();
     await screen.findByRole("button", { name: "Anfang+" });
-    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(expect.anything(), 4, undefined);
+    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      4,
+      undefined,
+      expect.any(Function),
+    );
     await waitFor(() => expect(draftKeys()).toEqual([]));
   });
 
@@ -273,19 +278,17 @@ describe("taking a draft over", () => {
     earlier({ saves: [MARK] });
     const [before] = drafts();
     let answer!: (result: typeof saved) => void;
-    let sentMark: SaveMark | undefined;
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockImplementation(() => sentMark);
     const saveExpected = vi
       .spyOn(quiltorClient.application.manuscript, "saveExpected")
-      .mockImplementation(() => {
-        sentMark = { writer: "writer-2", seq: 1 };
+      .mockImplementation((_data, _revision, _continues, onSent) => {
+        onSent?.({ writer: "writer-2", seq: 1 });
         return new Promise((resolve) => {
           answer = resolve;
         });
       });
     renderApp();
     await adopt();
-    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(DRAFT, 3, [MARK]);
+    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(DRAFT, 3, [MARK], expect.any(Function));
     expect(drafts()).toEqual([{ ...before, saves: [MARK, { writer: "writer-2", seq: 1 }] }]);
     await act(async () => answer(saved));
     await waitFor(() => expect(draftKeys()).toEqual([]));
@@ -294,7 +297,6 @@ describe("taking a draft over", () => {
   it("writes nothing down when nothing was sent", async () => {
     earlier({ saves: [MARK] });
     const before = drafts();
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue(MARK);
     const saveExpected = vi.spyOn(quiltorClient.application.manuscript, "saveExpected");
     renderApp();
     await offer();
@@ -305,29 +307,14 @@ describe("taking a draft over", () => {
     expect(drafts()).toEqual(before);
   });
 
-  // The server takes the saves of one page for one line of work.
-  it.each([
-    ["something else", { writer: "writer-2", seq: 3 }],
-    ["something after what the draft contains", { writer: "writer-1", seq: 4 }],
-  ])("compares instead once this page has saved %s", async (_what, own) => {
-    earlier({ saves: [MARK] });
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue(own);
-    const saveExpected = vi.spyOn(quiltorClient.application.manuscript, "saveExpected");
-    renderApp();
-    await adopt();
-    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
-    expect(saveExpected).not.toHaveBeenCalled();
-    expect(drafts()[0].saves).toEqual([MARK]);
-  });
-
   it("goes on though the device refuses to write the draft again", async () => {
     earlier();
-    let sentMark: SaveMark | undefined;
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockImplementation(() => sentMark);
-    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(() => {
-      sentMark = MARK;
-      return Promise.resolve(saved);
-    });
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(
+      (_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return Promise.resolve(saved);
+      },
+    );
     renderApp();
     await offer();
     const setItem = localStorage.setItem.bind(localStorage);
@@ -344,12 +331,10 @@ describe("taking a draft over", () => {
     earlier();
     const [{ savedAt }] = drafts();
     const key = draftKeys()[0];
-    let sentMark: SaveMark | undefined;
-    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockImplementation(() => sentMark);
     const saveExpected = vi
       .spyOn(quiltorClient.application.manuscript, "saveExpected")
-      .mockImplementationOnce(() => {
-        sentMark = MARK;
+      .mockImplementationOnce((_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
         return Promise.reject(lost());
       });
     const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
@@ -370,7 +355,7 @@ describe("taking a draft over", () => {
     renderApp();
     await adopt();
     expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
-    expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 3, [MARK]);
+    expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 3, [MARK], expect.any(Function));
     expect(draftKeys()).toEqual([key]);
   });
 
@@ -383,6 +368,65 @@ describe("taking a draft over", () => {
     act(() => void window.dispatchEvent(new Event("pagehide")));
     expect(draftKeys()).toHaveLength(1);
     expect(drafts()[0].baseRevision).toBe(3);
+  });
+
+  it("cannot be turned away from while it is under way", async () => {
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    renderApp();
+    await adopt();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
+    const backdrop = screen.getByRole("dialog").parentElement as HTMLElement;
+    fireEvent.pointerDown(backdrop);
+    await soon();
+    await offer();
+  });
+
+  it("is followed by the comparison when the page changed in the meantime", async () => {
+    earlier();
+    let answer!: (result: typeof saved) => void;
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save");
+    renderApp();
+    await adopt();
+    await type("Anfang");
+    await act(async () => answer(saved));
+    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    // Neither text is gone: one is on the page, the other is what the server has.
+    expect(screen.getByText("Kapitel lädt …")).toBeInTheDocument();
+    await pause();
+    expect(save).not.toHaveBeenCalled();
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(drafts().map(({ value, baseRevision }) => [body(value), baseRevision])).toEqual([
+      ["Anfang+", undefined],
+    ]);
+  });
+
+  it("does not put aside what was typed meanwhile when it is refused; it is offered again", async () => {
+    earlier();
+    let refuse!: (reason: unknown) => void;
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+    renderApp();
+    await adopt();
+    await type("Anfang");
+    await act(async () => refuse(conflict()));
+    expect(screen.queryByRole("heading", { name: "Konflikt vergleichen" })).toBeNull();
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 });
+    expect(body(save.mock.calls[0][0])).toBe("Anfang+");
+    await offer();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
   });
 
   it("is not possible where this version cannot send it; the text can be downloaded", async () => {

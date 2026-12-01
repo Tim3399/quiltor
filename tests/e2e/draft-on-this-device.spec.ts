@@ -256,6 +256,72 @@ test("Taken over, answer lost, offer closed, something else saved: still offered
   expect(await stored(page, world.id)).toBe("Eins anders");
 });
 
+/** Leaves a draft "Eins entwurf" of an earlier visit, and slows the answer to what comes next. */
+async function slowTakeover(page: Page) {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " entwurf");
+  await expect(notice(page)).toContainText(KEPT);
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await expect(offer(page)).toBeVisible();
+  const puts: string[] = [];
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/manuscript?*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    const first = puts.push("out") === 1;
+    const at = puts.length - 1;
+    const response = await route.fetch();
+    const text = JSON.parse(request.postData() ?? "{}").payload.chapters[0].body as string;
+    puts[at] = `${request.headers()["if-match"]} ${text} ${response.status()}`;
+    if (first) await answered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => puts.length).toBe(1);
+  return { world, puts, answer };
+}
+
+test("Taking over cannot be turned away from; typing goes on afterwards", async ({ page }) => {
+  const { world, answer } = await slowTakeover(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Dialog schließen" })).toBeDisabled();
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(300);
+  await expect(offer(page)).toBeVisible();
+  answer();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(editor(page)).toHaveText("Eins entwurf");
+  await type(page, " neu");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf neu");
+});
+
+test("Typed while a takeover is out, whichever way: compared, neither text is lost", async ({
+  page,
+}) => {
+  const { world, puts, answer } = await slowTakeover(page);
+  await expect.poll(() => puts[0]).toContain("Eins entwurf 200");
+  // Past the dialog, as a shortcut or the assistant might change the page.
+  await editor(page).evaluate((element) => (element as HTMLElement).focus());
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" neu");
+  await expect.poll(() => puts).toHaveLength(2);
+  await expect.poll(() => puts[1]).toMatch(/Eins neu 409$/);
+  // The same expected version twice: only whose line of work it is tells them apart.
+  expect(puts[1].split(" ")[0]).toBe(puts[0].split(" ")[0]);
+  answer();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins entwurf");
+  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
+  await expect(compared).toContainText("Eins neu");
+  await expect(compared).toContainText("Eins entwurf");
+});
+
 test("Storage full: says so, makes room in the list, keeps the draft then", async ({ page }) => {
   await openEditor(page);
   await page.evaluate(() => {

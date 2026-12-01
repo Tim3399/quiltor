@@ -486,30 +486,22 @@ describe("a draft that has been sent to be taken over", () => {
     const { drafts } = use();
     await waitFor(() => expect(drafts().offer).not.toBeNull());
     mark = { writer: "writer-2", seq: 1 };
-    act(() => drafts().takenOver(drafts().offer?.found as FoundDraft));
+    act(() => drafts().takenOver(drafts().offer?.found as FoundDraft, mark as SaveMark));
     expect(draftKeys()).toEqual([before.key]);
     expect(own("alt")).toEqual({ ...before.draft, saves: [MARK, mark] });
     const first = mark;
     mark = { writer: "writer-2", seq: 2 };
-    act(() => drafts().takenOver(drafts().offer?.found as FoundDraft));
+    act(() => drafts().takenOver(drafts().offer?.found as FoundDraft, mark as SaveMark));
     expect(own("alt")?.saves).toEqual([MARK, first, mark]);
-  });
-
-  it("is left as it is where no save was named", async () => {
-    const before = earlier("alt", text("eins"));
-    const { drafts } = use();
-    act(() => drafts().takenOver(before));
-    expect(own("alt")).toEqual(before.draft);
   });
 
   it("goes on though the device refuses to write it again", () => {
     const before = earlier("alt", text("eins"));
     const { drafts } = use();
-    mark = MARK;
     vi.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new DOMException("", "QuotaExceededError");
     });
-    act(() => drafts().takenOver(before));
+    act(() => drafts().takenOver(before, MARK));
     expect(own("alt")).toEqual(before.draft);
   });
 });
@@ -606,6 +598,27 @@ describe("room made elsewhere", () => {
     hook.keep(text("neu"));
     expect(hook.drafts().states).toEqual({ manuscript: "no-space" });
     expect(own("lebt")).toBeDefined();
+  });
+});
+
+describe("the lock that says that this page is open", () => {
+  it("is held only while the page has work put down (bfcache, T-430)", () => {
+    const request = vi.fn((_name: string, run: () => Promise<void>) => run());
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request, query: () => Promise.resolve({ held: [] }) },
+    });
+    const { keep, drafts } = use();
+    expect(request).not.toHaveBeenCalled();
+    keep(text("neu"));
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      `quiltor-draft:${drafts().page}`,
+      expect.any(Function),
+    );
+    const released = vi.fn();
+    void (request.mock.results[0].value as Promise<void>).then(released);
+    act(() => drafts().options.manuscript.onSaved(text("neu")));
+    return waitFor(() => expect(released).toHaveBeenCalled());
   });
 });
 

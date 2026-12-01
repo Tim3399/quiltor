@@ -59,6 +59,7 @@ export function DraftOfferDialog({
       closeLabel={t("closeDialog")}
       describedById={descriptionId}
       onClose={onClose}
+      closeDisabled={busy}
       footer={
         <>
           <Button appearance="secondary" disabled={busy} onClick={onDiscard}>

@@ -95,7 +95,6 @@ export function useDrafts({
   onConfirmed: () => void;
 }) {
   const [page] = useState(newPageId);
-  useEffect(() => holdPage(page), [page]);
   const liveRef = useLatest({ holder, worldId, worldTitle, appVersion, isHeld, onConfirmed });
   // Null until asked: then every other page counts as open, so that nothing of it is removed.
   const openRef = useRef<ReadonlySet<string> | null>(null);
@@ -107,6 +106,10 @@ export function useDrafts({
   // Drafts of earlier pages that this page goes on with: they go once their text is saved.
   const [continued] = useState(() => new Map<string, FoundDraft>());
   const [states, setStates] = useState<Partial<Record<DocumentFamily, DraftState>>>({});
+  // Only while this page has unsaved work put down: a held lock keeps a page out of the
+  // back/forward cache in Firefox, and an example preview would be discarded on leaving (T-430).
+  const holding = Object.values(states).some((state) => state !== undefined);
+  useEffect(() => (holding ? holdPage(page) : undefined), [holding, page]);
   const [decisions, setDecisions] = useState(0);
   const [postponed, setPostponed] = useState<readonly string[]>([]);
   // The session was ended and the page left; the author stayed. Nothing is sent any more, and
@@ -400,9 +403,7 @@ export function useDrafts({
    * The save that takes the draft over has been sent: its mark goes into the draft, in the same
    * step, so that a lost answer is no conflict after the next reload (plan 2.6b).
    */
-  const takenOver = useCallback((found: FoundDraft) => {
-    const mark = gateway(found.family).saveMark();
-    if (!mark) return;
+  const takenOver = useCallback((found: FoundDraft, mark: SaveMark) => {
     const saves = withSaveMark(found.draft.saves, mark);
     rewriteDraft(found, saves);
     // Taken over once more from the same offer, it names this save as well.
