@@ -383,6 +383,9 @@ processes.
   and cancelling it does not free it. A running job of the in-browser AI blocks only its own
   account, for a little over two hours at most. The message that the other job ends on its own
   after a few minutes is not true in this case.
+- **If you always start the new Quiltor before ending the old one** (rolling update), no process
+  is ever alone. A server AI job left behind then stays through every update. End the old one
+  first, then start.
 - **An older version beside it** does not know this rule. When it starts, it aborts running jobs.
 - Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
   file locks the rule does not apply: every start aborts the running jobs there. Do not delete
