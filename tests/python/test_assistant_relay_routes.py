@@ -227,6 +227,8 @@ class RelayRouteTests(RelayRouteTestCase):
                 )
                 self.assertEqual(answer.status, 413, answer.body[:200])
                 self.assertEqual(answer.json()["error"]["code"], "relay.answer_too_large")
+                # "Without waiting": what the client's own five seconds used to say.
+                self.assertLess(answer.elapsed, 5.0)
 
     def test_an_answer_that_is_no_json_or_has_the_wrong_shape_is_400(self):
         job = self._job()
