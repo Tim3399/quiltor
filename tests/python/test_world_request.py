@@ -366,6 +366,20 @@ class RequestedWorldTests(unittest.TestCase):
         ):
             self._create()
 
+    def test_a_world_whose_permanent_removal_has_begun_is_read_as_in_the_trash(self) -> None:
+        # The mark only ever sits on a world in the trash (T-435): the request is told "claimed",
+        # as for any world there, and a new key makes a new world.
+        first = self._create()
+        world_catalog.delete_world(first["id"], "alice", paths=self.paths)
+        path = world_catalog.world_db_path(first["id"], paths=self.paths)
+        world_catalog._mark_purge_started(first["id"], path, 1.0)
+        self.assertTrue(
+            world_catalog.list_worlds("alice", paths=self.paths, deleted=True)[0]["purgeStarted"]
+        )
+        with self.assertRaises(WorldRequestClaimed):
+            self._create()
+        self.assertNotEqual(self._create(key=OTHER_KEY)["id"], first["id"])
+
     def test_the_other_kind_of_request_does_not_find_it(self) -> None:
         self._create()
         self.assertIsNone(
