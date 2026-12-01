@@ -17,7 +17,7 @@ const WITHOUT_WRAPPER: Record<string, number> = {
   // The wrapper itself.
   "platform/http/request.ts": 1,
   // Retried by the relay loop, then worded by the job's code.
-  "platform/http/assistantRelay.ts": 2,
+  "platform/http/assistantRelay.ts": 3,
   // Answers `{ kind: "network" }`, worded by the engine.
   "platform/http/providerCall.ts": 1,
   // Leaving the page: silent on purpose.

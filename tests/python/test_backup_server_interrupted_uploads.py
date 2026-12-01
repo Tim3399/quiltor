@@ -92,7 +92,7 @@ class SweepTests(unittest.TestCase):
             self.write(world / (ORPHAN + ".json")),
             self.write(world / "snapshots" / ("x" + ORPHAN)),
         ]
-        directory = self.write(world / ".quiltor-upload-directry" / "content")
+        directory = self.write(world / ".quiltor-upload-folder_1" / "content")
         self.assertEqual(self.sweep(), (2, 0))
         self.assertEqual([path for path in orphans if path.exists()], [])
         self.assertTrue(all(path.exists() for path in [*kept, directory]))
