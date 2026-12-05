@@ -208,6 +208,11 @@ def main() -> None:
 
     keep_pywebview_downloads_off(webview)
 
+    # Before the page can ask: a window on another port, or one whose folder is thrown away,
+    # must not tell the author that a draft stays on this device (T-458).
+    storage = window_storage(app_dirs, lasting=port == DEFAULT_PORT)
+    web_application.window_store_kept = not storage.disposable
+
     # The page hands its exports to this instead of downloading them itself.
     native_bridge = NativeBridge(web_application.capabilities)
     # A one-time open code in the first URL (S269-4, F-269-11): the server answers with
@@ -238,7 +243,6 @@ def main() -> None:
         else None
     )
 
-    storage = window_storage(app_dirs, lasting=port == DEFAULT_PORT)
     webview.start(**storage.start_arguments())  # blocks until the window closes
 
     if tray is not None:

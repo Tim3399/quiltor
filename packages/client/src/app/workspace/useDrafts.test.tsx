@@ -114,6 +114,17 @@ function limitTo(characters: number) {
 }
 
 describe("keeping", () => {
+  it("keeps nothing where the device forgets its store with the window (T-458)", () => {
+    earlier("other-page", text("früher"));
+    const before = draftKeys();
+    const { keep, drafts } = use({ keeps: false });
+    keep(text("neu"));
+    expect(drafts().states).toEqual({ manuscript: "not-kept" });
+    expect(draftKeys()).toEqual(before);
+    act(() => drafts().keepForLeaving([["manuscript", text("neu")]]));
+    expect(draftKeys()).toEqual(before);
+  });
+
   it("keeps what failed with its version, its marks and the app, under this page's id", () => {
     mark = MARK;
     const { keep, drafts } = use();

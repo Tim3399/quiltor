@@ -207,6 +207,8 @@ class CapabilitiesRouteServices:
     client_ai: bool = False
     # QUILTOR_TEST_HOOKS=1 only: the client may offer its test profile (T-61 part 6/8).
     test_hooks: bool = False
+    # Set by the desktop host only: whether its window keeps local storage beyond itself (T-458).
+    window_store_kept: bool | None = None
 
 
 DEFAULT_ASSISTANT_MAX_OPEN_JOBS = 3
@@ -391,6 +393,9 @@ class WebApplication:
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
     # Who else runs on this data folder; None until `starting` (T-437).
     presence: ProcessPresence | None = None
+    # Whether the desktop window keeps what the page stores beyond itself; only the desktop host
+    # knows, after its server listens (T-458). None everywhere else: a browser keeps it.
+    window_store_kept: bool | None = None
 
     @property
     def installable(self) -> bool:
@@ -579,6 +584,7 @@ class WebApplication:
                 self.identity.is_premium,
                 client_ai=self.assistant_client_ai,
                 test_hooks=self.test_hooks,
+                window_store_kept=self.window_store_kept,
             )
         return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
 

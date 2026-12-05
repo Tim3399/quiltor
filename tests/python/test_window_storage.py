@@ -454,6 +454,22 @@ class WiringTests(unittest.TestCase):
             ast.unparse(call), "window_storage(app_dirs, lasting=port == DEFAULT_PORT)"
         )
 
+    def test_the_page_learns_whether_its_store_is_kept_before_the_window_opens(self):
+        """F-458-2: from `disposable`, never from the port; after the server listens."""
+        settings = [
+            node
+            for node in ast.walk(self.main)
+            if isinstance(node, ast.Assign)
+            and ast.unparse(node.targets[0]) == "web_application.window_store_kept"
+        ]
+        self.assertEqual([ast.unparse(node.value) for node in settings], ["not storage.disposable"])
+        (server,) = self.calls("_start_server")
+        (chosen,) = self.calls("window_storage")
+        (window,) = self.calls("webview.create_window")
+        self.assertLess(server.lineno, chosen.lineno)
+        self.assertLess(chosen.lineno, settings[0].lineno)
+        self.assertLess(settings[0].lineno, window.lineno)
+
     def test_the_window_is_started_with_exactly_that_storage_and_it_is_released_after(self):
         (start,) = self.calls("webview.start")
         self.assertEqual(ast.unparse(start), "webview.start(**storage.start_arguments())")

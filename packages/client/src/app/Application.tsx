@@ -283,6 +283,7 @@ export function App() {
     unsaved: unsavedFamilies,
     serverVersion: serverVersions,
     onConfirmed: shell.askAgain,
+    keeps: capabilities?.windowStoreKept !== false,
   });
   const noteReferenceCandidates = useMemo(
     () =>
