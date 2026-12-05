@@ -195,11 +195,15 @@ function StoryboardWorkspaceInner({
   // The board that is shown changes (switcher, a new board, a jump to a card or board on another
   // one): the same rule as at the start, for the board now shown. The start value was read for the
   // first board; a target on another board, or any later change, left it standing (F-449-2).
-  // Her own choice stays.
+  // Her own choice stays. An empty board opens it; where it would hide the board it closes; where
+  // it hides nothing the state stays as it is, because placing a card closes it by itself on a
+  // narrow window and a change of board must not undo that (F-466-1).
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the shown board changes, not when its cards do
   useEffect(() => {
     if (libraryChosen.current) return;
-    setLibraryOpen(!libraryCoversMap() || boardIsEmptyRef.current);
+    if (boardIsEmptyRef.current) setLibraryOpen(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the change of board arrives through several paths (switcher, new board, jump to a card or board, undo, deletion), each calling setActiveBoardId; the rule reads the window (matchMedia) and whether the shown board is empty after the commit, and her own choice lives in a ref a render may not read, so it cannot be derived in render or hung on one event handler
+    else if (libraryCoversMap()) setLibraryOpen(false);
   }, [currentBoardId]);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
     setSelectedId(null);
