@@ -53,10 +53,11 @@ export function currentGpuState(): Promise<GpuState> {
   return gpuState(pageGpu());
 }
 
-let probe: Promise<boolean> | null = null;
+// After a driver reset Chromium may refuse this host a GPU for two minutes (T-433). PLACEHOLDERS,
+// derived from Chromium's source and not measured: phase 2 sets them, here for gpuReturn and the
+// page's state alike (T-448).
 
-/** The probe for this page's navigator.gpu, run once. */
-export function browserWebGpu(): Promise<boolean> {
-  probe ??= probeWebGpu(pageGpu());
-  return probe;
-}
+/** Chromium forgets a reset after 120 s; with a reserve, longer than that is not the refusal. */
+export const GPU_RETURN_LIMIT_MS = 130_000;
+/** Where only the device was lost the GPU is back within seconds. */
+export const QUICK_MS = 15_000;
