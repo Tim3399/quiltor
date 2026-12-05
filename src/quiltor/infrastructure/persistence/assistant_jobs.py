@@ -91,6 +91,11 @@ def _abandoned_before() -> str:
     return moment.isoformat()
 
 
+def _still_claimed(row: sqlite3.Row, claimed_at: str | None) -> bool:
+    """Whether a result may still be written for the claim made at `claimed_at`."""
+    return claimed_at is None or (row["status"] == "running" and row["started_at"] == claimed_at)
+
+
 def _request_hash(intent: dict[str, Any]) -> str:
     canonical = json.dumps(
         intent,
@@ -106,6 +111,9 @@ class AssistantJobStore:
 
     def __init__(self, path: Path):
         self.path = path
+        #: The presence file of this process, written with every job it claims; empty when it
+        #: has none (no locks, or the start lock timed out). Set by the job runner (T-453).
+        self.runner = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         retry_colliding_start(self._create)
         self.prune()
@@ -121,6 +129,15 @@ class AssistantJobStore:
                     "ALTER TABLE assistant_jobs ADD COLUMN engine_kind TEXT NOT NULL "
                     "DEFAULT 'server'"
                 )
+            # Which process runs a job, and how often a neighbour has released one (T-453).
+            # With defaults: an older version beside inserts with a fixed list of columns.
+            for column, definition in (
+                ("runner", "TEXT NOT NULL DEFAULT ''"),
+                ("runner_started_at", "TEXT NOT NULL DEFAULT ''"),
+                ("replays", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE assistant_jobs ADD COLUMN {column} {definition}")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
@@ -362,9 +379,11 @@ class AssistantJobStore:
                 conn.rollback()
                 return None
 
+            started = _now()
             conn.execute(
-                "UPDATE assistant_jobs SET status='running', started_at=? WHERE id=?",
-                (_now(), row["id"]),
+                "UPDATE assistant_jobs SET status='running', started_at=?, runner=?, "
+                "runner_started_at=? WHERE id=?",
+                (started, self.runner, started, row["id"]),
             )
             claimed = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
@@ -426,16 +445,22 @@ class AssistantJobStore:
         job_id: str,
         result: dict[str, Any],
         interaction_id: str,
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None:
-        """Commit success unless cancellation won the race at the boundary."""
+        """Commit success unless cancellation won the race at the boundary.
+
+        With `claimed_at`, only while the job is still the one claimed then: a job another
+        process has released meanwhile keeps what happened to it since (T-453).
+        """
 
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT cancel_requested FROM assistant_jobs WHERE id=?",
+                "SELECT cancel_requested, status, started_at FROM assistant_jobs WHERE id=?",
                 (job_id,),
             ).fetchone()
-            if row is None:
+            if row is None or not _still_claimed(row, claimed_at):
                 conn.rollback()
                 return None
             if row["cancel_requested"]:
@@ -477,16 +502,19 @@ class AssistantJobStore:
         error_type: str,
         http_status: int,
         interaction_id: str = "",
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None:
-        """Commit failure unless cancellation won the race at the boundary."""
+        """Commit failure unless cancellation won the race at the boundary; `claimed_at` as in
+        finish_success."""
 
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT cancel_requested FROM assistant_jobs WHERE id=?",
+                "SELECT cancel_requested, status, started_at FROM assistant_jobs WHERE id=?",
                 (job_id,),
             ).fetchone()
-            if row is None:
+            if row is None or not _still_claimed(row, claimed_at):
                 conn.rollback()
                 return None
             if row["cancel_requested"]:
@@ -533,6 +561,61 @@ class AssistantJobStore:
                 """,
                 [(_now(), job_id) for job_id in job_ids],
             )
+
+    def release_runner(self, runner: str) -> int:
+        """Release the jobs a process that has ended left running (T-453). How many.
+
+        Only rows that process claimed itself: an older version beside sets `started_at` but no
+        `runner`, so a row whose `runner_started_at` is not its `started_at` is not that
+        process's. A server job runs once more and fails the time after: a job that ends its
+        process would otherwise take every neighbour down in turn. A client job's browser is
+        gone with the process.
+        """
+
+        if not runner:
+            return 0
+        now = _now()
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            released = conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='cancelled', finished_at=?, request_json='{}'
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND cancel_requested=1
+                """,
+                (now, runner),
+            ).rowcount
+            released += conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='failed', finished_at=?, request_json='{}',
+                    error='The browser computing this job is no longer connected.',
+                    error_type='client_unavailable', http_status=503
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind!='server'
+                """,
+                (now, runner),
+            ).rowcount
+            released += conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='failed', finished_at=?, request_json='{}',
+                    error='The process computing this job ended twice.',
+                    error_type='runtime_unavailable', http_status=503
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind='server' AND replays>=1
+                """,
+                (now, runner),
+            ).rowcount
+            released += conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='queued', started_at=NULL, runner='', runner_started_at='',
+                    replays=replays+1
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind='server'
+                """,
+                (runner,),
+            ).rowcount
+            conn.commit()
+        return released
 
     def recover_interrupted(self) -> None:
         """Recover rows left `running` by a previous process.

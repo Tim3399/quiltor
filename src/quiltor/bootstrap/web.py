@@ -432,6 +432,10 @@ class WebApplication:
             self.presence = ProcessPresence(self.data_directory)
             self.presence.join(held)
             self.assistant_jobs.recover_on_start = self.presence.state != OTHERS
+            presence = self.presence
+            jobs = self.assistant_jobs
+            jobs.runner = presence.name
+            jobs.release_ended = lambda: presence.release_ended(jobs.store.release_runner)
             yield
 
     def prepare(self) -> None:

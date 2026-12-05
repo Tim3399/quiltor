@@ -71,12 +71,13 @@ class PresenceTests(_TempTestCase):
         self.assertEqual(self.process_files(), [])
         self.assertEqual(self.join().state, ALONE)
 
-    def test_a_fresh_unlocked_file_is_a_dead_process_and_goes(self):
+    def test_a_fresh_unlocked_file_is_a_dead_process_and_stays_until_its_jobs_are_released(self):
         self.folder.mkdir(parents=True)
         dead = self.folder / f"{'a' * 32}.lock"
         dead.touch()
         self.assertEqual(self.join().state, ALONE)
-        self.assertFalse(dead.exists())
+        # Removed only by release_ended, once its jobs are given back (T-453).
+        self.assertTrue(dead.exists())
 
     def test_a_dead_file_that_cannot_be_deleted_changes_nothing(self):
         self.folder.mkdir(parents=True)
