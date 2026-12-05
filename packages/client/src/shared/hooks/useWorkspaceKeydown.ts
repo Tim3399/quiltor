@@ -15,8 +15,8 @@ export function modalDialogOpen(): boolean {
 /**
  * The key is aimed at something behind the topmost modal dialog (F-462-1).
  *
- * One key still reaches the workspace from inside the topmost dialog: undo and redo, aimed at
- * a note editor there. The note focus mode and the compact note sheets are modal, and their
+ * Three keys still reach the workspace from inside the topmost dialog: undo, redo and save,
+ * aimed at a note editor there (saving changes nothing she did not write; D-507). The note focus mode and the compact note sheets are modal, and their
  * editor has no history of its own; undo is the application's (T-177). Every other key, and
  * undo anywhere else in a dialog, stays shut off, as does everything aimed behind it.
  */
@@ -25,8 +25,10 @@ function keyBehindDialog(event: KeyboardEvent): boolean {
   const dialogs = document.querySelectorAll('[aria-modal="true"]');
   const topmost = dialogs[dialogs.length - 1];
   const target = event.target;
-  const undoOrRedo = (event.ctrlKey || event.metaKey) && /^z$/i.test(event.key);
-  if (!undoOrRedo || !(target instanceof Element)) return true;
+  const modifier = event.ctrlKey || event.metaKey;
+  const undoOrRedo = modifier && /^z$/i.test(event.key);
+  const save = modifier && !event.shiftKey && /^s$/i.test(event.key);
+  if (!(undoOrRedo || save) || !(target instanceof Element)) return true;
   const editor = target.closest("[data-note-owner]");
   return !(editor !== null && topmost.contains(editor));
 }
@@ -43,7 +45,7 @@ export interface WorkspaceKeydownOptions {
  * The one way a workspace listens for its keyboard shortcuts.
  *
  * While a modal dialog is open the listener is not called for a key aimed behind it: no
- * shortcut of the page behind it deletes, undoes, saves, searches or ends a mode. Undo and redo
+ * shortcut of the page behind it deletes, undoes, saves, searches or ends a mode. Undo, redo and save
  * in a note editor of the topmost dialog run on (F-462-1). Pass `null` to stop listening.
  */
 export function useWorkspaceKeydown(

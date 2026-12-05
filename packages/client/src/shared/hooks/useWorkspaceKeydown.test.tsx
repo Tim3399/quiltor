@@ -43,7 +43,7 @@ describe("useWorkspaceKeydown", () => {
     expect(behindDialog).toHaveBeenCalledOnce();
   });
 
-  it("lets undo in a note editor of the topmost dialog through, and nothing else (F-462-1)", () => {
+  it("lets undo and save in a note editor of the topmost dialog through, and nothing else (F-462-1)", () => {
     const listener = vi.fn();
     const behindDialog = vi.fn();
     render(
@@ -55,9 +55,13 @@ describe("useWorkspaceKeydown", () => {
     fireEvent.keyDown(editor, { key: "z", ctrlKey: true });
     expect(listener).toHaveBeenCalledOnce();
     fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    expect(listener).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(editor, { key: "k", ctrlKey: true });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "z", ctrlKey: true });
-    expect(listener).toHaveBeenCalledOnce();
-    expect(behindDialog).toHaveBeenCalledTimes(2);
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "s", ctrlKey: true });
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(behindDialog).toHaveBeenCalledTimes(4);
   });
 
   it("does not listen while it is given no listener", () => {

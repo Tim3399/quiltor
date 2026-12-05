@@ -79,6 +79,26 @@ describe("undo inside a note dialog", () => {
     expect(handlers.undoManuscript).toHaveBeenCalledOnce();
   });
 
+  it("saves from the editor of the note focus mode, not from the dialog or a field of it", () => {
+    const handlers = makeHandlers();
+    render(
+      <I18nProvider>
+        <FocusPage handlers={handlers} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Im Fokus öffnen" }));
+    const content = screen.getByRole("textbox", { name: "Notiz im Fokus" });
+    fireEvent.keyDown(content, { key: "s", ctrlKey: true });
+    expect(handlers.flushAll).toHaveBeenCalledOnce();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "s", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Schließen" }), {
+      key: "s",
+      ctrlKey: true,
+    });
+    expect(handlers.flushAll).toHaveBeenCalledOnce();
+    expect(handlers.openOverlay).not.toHaveBeenCalled();
+  });
+
   it("still keeps the page behind the dialog shut", () => {
     const handlers = makeHandlers();
     render(
