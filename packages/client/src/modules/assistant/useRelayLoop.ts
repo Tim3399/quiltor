@@ -122,7 +122,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
     const takenAt = performance.now();
     let result: ClientEngineResult;
     try {
-      result = await executor.execute(request.payload, signal);
+      result = await executor.execute(request.payload, signal, request.limits);
     } catch (error) {
       result = {
         error: {

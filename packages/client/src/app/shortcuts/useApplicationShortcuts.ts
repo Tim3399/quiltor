@@ -3,6 +3,16 @@ import type { VersionsOpenOptions } from "../../modules/history";
 import { noteOwnerFamily } from "../../modules/notes";
 import type { Workspace } from "../../shared";
 
+function isField(target: EventTarget | null): boolean {
+  return /input|textarea|select/i.test((target as HTMLElement | null)?.tagName || "");
+}
+
+/** A dialog that must be seen to its end is on top: nothing behind it changes meanwhile. */
+function pageIsLocked(): boolean {
+  const top = [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
+  return top?.hasAttribute("data-close-disabled") ?? false;
+}
+
 export function useApplicationShortcuts({
   focus,
   setFocus,
@@ -34,6 +44,13 @@ export function useApplicationShortcuts({
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const modifier = event.metaKey || event.ctrlKey;
+      if (pageIsLocked()) {
+        // Not the browser's own save, search or undo either; that one reaches the editor behind
+        // the dialog. Undo in a field belongs to the field.
+        const ofField = /^z$/i.test(event.key) && isField(event.target);
+        if (modifier && !ofField && /^[sfkz]$/i.test(event.key)) event.preventDefault();
+        return;
+      }
       if (event.key === "Escape" && focus) {
         event.preventDefault();
         setFocus(false);
@@ -53,7 +70,7 @@ export function useApplicationShortcuts({
         event.preventDefault();
         openOverlay("palette");
       }
-      const inField = /input|textarea|select/i.test((event.target as HTMLElement)?.tagName || "");
+      const inField = isField(event.target);
       if (modifier && !inField && event.key.toLowerCase() === "z") {
         event.preventDefault();
         // In a note editor, undo belongs to the family that holds the note, not to the

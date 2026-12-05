@@ -10,6 +10,7 @@ import type { useHistoryState } from "./useHistoryState";
 const shell = vi.hoisted(() => ({ syncAvailable: true as boolean | null }));
 vi.mock("../shell/useShellStatus", () => ({
   useShellStatus: () => ({
+    askAgain: () => undefined,
     account: { email: "author@example.org" },
     logout: vi.fn(),
   }),

@@ -9,14 +9,13 @@ import {
   keepPageDraft,
   listDrafts,
   pageDraftKey,
-  readDraft,
   removeAllDrafts,
   removeExpiredDrafts,
   removeFoundDraft,
   removeWorldDrafts,
   withSaveMark,
-  writeDraft,
 } from "./draftStore";
+import { keptDraft, seedV1Draft } from "./draftTestSupport";
 
 // T-427: the drafts of a page, in the store that outlives it.
 
@@ -173,30 +172,57 @@ describe("save marks", () => {
     expect(listDrafts(ADA)[0].draft.saves).toEqual([mark(2), mark(3), mark(4), mark(5)]);
   });
 
+  it.each([
+    ["of a writer", "abc-DEF-123", 1, true],
+    ["of the longest writer", "a".repeat(64), 1, true],
+    ["of a writer that is too short", "a".repeat(7), 1, false],
+    ["of a writer that is too long", "a".repeat(65), 1, false],
+    ["that would break out of its header", "writer-1\r\nX-Evil: 1", 1, false],
+    ["with a blank", "writer 12", 1, false],
+    ["that counts from nothing", "writer-12", 0, false],
+    ["that counts in fractions", "writer-12", 1.5, false],
+  ])("%s are read as the server takes them", (_name, writer, seq, taken) => {
+    keepPageDraft(slot(), { value: 1, saves: [{ writer, seq }] }, { isAlive: nobody });
+    expect(listDrafts(ADA)[0].draft.saves).toEqual(taken ? [{ writer, seq }] : undefined);
+  });
+
   it("are absent from a v1 draft", () => {
-    writeDraft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
+    seedV1Draft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
     expect(listDrafts(ADA)[0].draft).not.toHaveProperty("saves");
+  });
+});
+
+describe("the title of a draft's world", () => {
+  const title = () => listDrafts(ADA)[0].draft.worldTitle;
+
+  it("is kept with it, shortened", () => {
+    keepPageDraft(slot(), { value: 1, worldTitle: " Hafen " }, { isAlive: nobody });
+    expect(title()).toBe("Hafen");
+    keepPageDraft(slot(), { value: 1, worldTitle: "x".repeat(300) }, { isAlive: nobody });
+    expect(localStorage.getItem(pageDraftKey(slot()))).toContain(`"${"x".repeat(200)}"`);
+  });
+
+  it.each([
+    ["not a text", 7, undefined],
+    ["empty", "  ", undefined],
+    ["too long", "x".repeat(300), "x".repeat(200)],
+  ])("is not taken as it is when it is %s", (_name, stored, read) => {
+    localStorage.setItem(
+      pageDraftKey(slot()),
+      JSON.stringify({ family: "manuscript", savedAt: NOW, value: 1, worldTitle: stored }),
+    );
+    expect(title()).toBe(read);
   });
 });
 
 describe("a v1 draft", () => {
   it("is found beside the new ones and goes with its index entry", () => {
     const owner = { sub: "ada", worldId: "world-a" };
-    writeDraft(owner, "manuscript", "alt", 2);
+    seedV1Draft(owner, "manuscript", "alt", 2);
     const [found] = listDrafts(ADA);
     expect(found).toMatchObject({ worldId: "world-a", family: "manuscript", page: "" });
     removeFoundDraft(found);
     expect(localStorage.length).toBe(0);
-  });
-
-  it("is not reported as kept when the browser refused it, and the one before stays", () => {
-    const owner = { sub: "ada", worldId: "world-a" };
-    writeDraft(owner, "manuscript", "alt", 2);
-    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new DOMException("", "QuotaExceededError");
-    });
-    expect(writeDraft(owner, "manuscript", "neu", 3)).toBe(false);
-    expect(readDraft(owner, "manuscript")?.value).toBe("alt");
   });
 });
 
@@ -204,7 +230,7 @@ describe("signing out", () => {
   it("leaves nothing of the account, v1 without an index included, and nothing else goes", () => {
     keep({ holder: ADA });
     keep({ holder: ADA, worldId: "world-b", family: "figures" });
-    writeDraft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
+    seedV1Draft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 2);
     localStorage.removeItem("quiltor.draft.v1:index:ada");
     localStorage.setItem(pageDraftKey(slot({ page: "broken" })), "{");
     keep({ holder: BEN }, "ben");
@@ -219,7 +245,7 @@ describe("signing out", () => {
     const long: DraftHolder = { kind: "user", sub: "ada:world-a" };
     keep({ holder: ADA }, "ada");
     keep({ holder: long, worldId: "w" }, "lang");
-    writeDraft({ sub: "ada:world-a", worldId: "w" }, "manuscript", "alt", 1);
+    seedV1Draft({ sub: "ada:world-a", worldId: "w" }, "manuscript", "alt", 1);
     removeAllDrafts("ada");
     expect(values(ADA)).toEqual([]);
     expect(values(long).sort()).toEqual(["alt", "lang"]);
@@ -233,9 +259,9 @@ describe("signing out", () => {
   ])("all go but the one that is to be kept, %s (F-427-4)", (_what, lost) => {
     const here = { sub: "ada", worldId: "world-a" };
     const kept = draftKey(here, "manuscript");
-    writeDraft(here, "manuscript", "ungespeichert", 4);
-    writeDraft(here, "figures", "alt", 1);
-    writeDraft({ sub: "ada", worldId: "world-b" }, "manuscript", "alt", 1);
+    seedV1Draft(here, "manuscript", "ungespeichert", 4);
+    seedV1Draft(here, "figures", "alt", 1);
+    seedV1Draft({ sub: "ada", worldId: "world-b" }, "manuscript", "alt", 1);
     keep({ page: "page-1" }, "alt");
     keep({ holder: BEN }, "ben");
     if (lost) localStorage.removeItem("quiltor.draft.v1:index:ada");
@@ -244,7 +270,7 @@ describe("signing out", () => {
 
     expect(values(ADA)).toEqual(["ungespeichert"]);
     expect(values(BEN)).toEqual(["ben"]);
-    expect(readDraft(here, "manuscript")).toMatchObject({
+    expect(keptDraft(here, "manuscript")).toMatchObject({
       value: "ungespeichert",
       baseRevision: 4,
     });
@@ -252,7 +278,7 @@ describe("signing out", () => {
   });
 
   it("of an account named index leaves the other accounts' index alone", () => {
-    writeDraft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 1);
+    seedV1Draft({ sub: "ada", worldId: "world-a" }, "manuscript", "alt", 1);
     removeAllDrafts("index");
     expect(localStorage.getItem("quiltor.draft.v1:index:ada")).not.toBeNull();
   });
@@ -289,6 +315,8 @@ describe("a world that is gone for good", () => {
   });
 });
 
+const body = (text: string) => ({ chapters: [{ id: "c1", title: "", body: text, note: "" }] });
+
 describe("no room", () => {
   const old = NOW - DRAFT_LIFETIME_MS - 1;
 
@@ -320,9 +348,10 @@ describe("no room", () => {
   });
 
   it("is made by a draft that holds nothing but the server's version", () => {
-    keep({ page: "twin" }, "Serverstand");
+    keep({ page: "twin" }, body("Serverstand"));
     withRoomFor(1);
-    expect(keep({}, "neu", { loaded: "Serverstand" })).toBe(true);
+    const loaded = { chapters: [{ note: "", body: "Serverstand", title: "", id: "c1" }] };
+    expect(keep({}, body("neu"), { loaded })).toBe(true);
     expect(pages()).toEqual(["page-1"]);
   });
 
@@ -362,15 +391,15 @@ describe("no room", () => {
   });
 
   it.each<[string, Partial<DraftSlot>, unknown, (page: string) => boolean]>([
-    ["undecided text", { page: "other" }, "anders", nobody],
-    ["another world's", { page: "other", worldId: "world-b" }, "Serverstand", nobody],
-    ["another family's", { page: "other", family: "figures" }, "Serverstand", nobody],
-    ["another account's", { page: "other", holder: BEN }, "Serverstand", nobody],
-    ["an open page's", { page: "other" }, "Serverstand", (page) => page === "other"],
+    ["undecided text", { page: "other" }, body("anders"), nobody],
+    ["another world's", { page: "other", worldId: "world-b" }, body("Serverstand"), nobody],
+    ["another family's", { page: "other", family: "figures" }, body("Serverstand"), nobody],
+    ["another account's", { page: "other", holder: BEN }, body("Serverstand"), nobody],
+    ["an open page's", { page: "other" }, body("Serverstand"), (page) => page === "other"],
   ])("is never made by %s", (_name, over, value, isAlive) => {
     keep(over, value);
     withRoomFor(1);
-    expect(keep({}, "neu", { isAlive, loaded: "Serverstand" })).toBe(false);
+    expect(keep({}, "neu", { isAlive, loaded: body("Serverstand") })).toBe(false);
     expect(values(over.holder ?? ADA)).toEqual([value]);
   });
 

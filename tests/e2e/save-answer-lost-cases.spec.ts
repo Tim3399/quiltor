@@ -1,4 +1,5 @@
 // T-428: more of save-answer-lost.spec.ts, in the wide project only.
+import type { Page } from "@playwright/test";
 import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { seedExampleWorld } from "./support/example-world";
 import {
@@ -61,6 +62,35 @@ test("Two tabs, A's answer lost, B saves, A retries: conflict", async ({ page, c
     "Konflikt vergleichen",
   );
   expect(await stored(page, world.id)).toBe("Eins A B");
+});
+
+test("Two pages on the same state, both name their save: the second gets a conflict", async ({
+  page,
+  context,
+}) => {
+  const world = await openEditor(page);
+  const second = await context.newPage();
+  await second.goto(`/?world=${world.id}`);
+  await expect(editor(second)).toHaveText("Eins");
+  const put = (tab: Page) =>
+    tab.waitForResponse(
+      (response) =>
+        response.url().includes("/api/manuscript?") && response.request().method() === "PUT",
+    );
+  const [firstPut, secondPut] = [put(page), put(second)];
+  await type(page, " A");
+  const first = await firstPut;
+  expect(first.status()).toBe(200);
+  await type(second, " B");
+  const other = await secondPut;
+  // The same expected revision and a mark on both: only whose mark it is tells them apart.
+  const [a, b] = [first.request().headers(), other.request().headers()];
+  expect(b["if-match"]).toBe(a["if-match"]);
+  expect(a["quiltor-save"]).toMatch(/^[A-Za-z0-9-]+:\d+$/);
+  expect(b["quiltor-save"]).toMatch(/^[A-Za-z0-9-]+:\d+$/);
+  expect(b["quiltor-save"]).not.toBe(a["quiltor-save"]);
+  expect(other.status()).toBe(409);
+  expect(await stored(page, world.id)).toBe("Eins A");
 });
 
 test.describe("the other documents", () => {

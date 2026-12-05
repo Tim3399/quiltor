@@ -268,6 +268,10 @@ export function WorldGate({
                   description={`${world.origin === "example" ? `${t("exampleWorldLabel")} · ` : ""}${t(
                     "lastChanged",
                   )} ${new Date(world.updated).toLocaleDateString(locale)}`}
+                  // The date is information, not decoration: at 360px with a two-digit day and
+                  // month it no longer fits one line beside the 10px the list keeps for its
+                  // scrollbar, and an ellipsis cut it to "1.12..." (T-444). It breaks instead.
+                  descriptionLayout="wrap"
                   leading={<BookOpen />}
                   indicator={<ChevronRight />}
                   disabled={busy}
