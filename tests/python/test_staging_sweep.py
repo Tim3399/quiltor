@@ -35,6 +35,16 @@ BLOB = ".quiltor-blob-ab12_x9z"
 OLD = staging_sweep.MIN_AGE_SECONDS + 60
 
 
+class OsWith:
+    """`os` as the sweep module sees it, with some names replaced; `os` itself stays whole."""
+
+    def __init__(self, **replaced: Any) -> None:
+        self.__dict__.update(replaced)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+
 class SweepTestCase(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
@@ -379,7 +389,9 @@ class LinkedFolderTests(SweepTestCase):
         def blind(path):
             return os.stat(path) if Path(path) == self.worlds else real(path)
 
-        with patch.object(staging_sweep.os, "lstat", blind):
+        # Blind the sweep's own lstat only: os.path.realpath on POSIX asks os.lstat whether a
+        # part is a link, and patching os itself took the real-path check away too (D-T-435-5).
+        with patch.object(staging_sweep, "os", OsWith(lstat=blind)):
             self.assertEqual(self.sweep(), (0, 0))
         self.assertTrue(orphan.exists())
 
