@@ -985,8 +985,8 @@ export function App() {
 
   // A world that is gone for good takes the drafts of it along; one in the trash may come back.
   const purgeWorld = useCallback(
-    async (id: string) => {
-      const purged = await session.purge(id);
+    async (id: string, deletedAt?: string) => {
+      const purged = await session.purge(id, deletedAt);
       drafts.forgetWorld(id);
       return purged;
     },

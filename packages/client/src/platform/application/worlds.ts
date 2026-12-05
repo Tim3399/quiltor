@@ -23,7 +23,11 @@ export interface WorldsGateway {
   delete(id: string): Promise<{ ok: boolean; already?: boolean }>;
   /** `purgeInterrupted`: this call took a permanent removal back that had begun (T-435). */
   restore(id: string): Promise<{ ok: boolean; already?: boolean; purgeInterrupted?: boolean }>;
-  purge(id: string): Promise<{ ok: boolean; already?: boolean }>;
+  /**
+   * `deletedAt` names the trash entry meant (D-410): a request that arrives after the world was
+   * restored, or restored and trashed again, changes nothing and answers `already`.
+   */
+  purge(id: string, deletedAt?: string): Promise<{ ok: boolean; already?: boolean }>;
   /** A fresh preview of the example world in `lang` (the server falls back to German). */
   openExample(lang: string): Promise<{ ok: boolean; world: WorldInfo }>;
   /**

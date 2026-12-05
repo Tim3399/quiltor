@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from contextlib import closing, redirect_stdout
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -74,6 +75,35 @@ class SweepTestCase(unittest.TestCase):
     def assert_all_stay(self, paths: list[Path], result: tuple[int, int] = (0, 0)) -> None:
         self.assertEqual(self.sweep(), result)
         self.assertEqual([path for path in paths if not os.path.lexists(path)], [])
+
+
+class SetAsideLogTests(SweepTestCase):
+    """T-441: a log restoring set aside goes only with its world gone, and by the moment in its
+    name, since setting it aside keeps its old modification time (F-441-1)."""
+
+    def orphan(self, moment_age: float, kind: str = "wal", mtime_age: float = 3 * OLD) -> Path:
+        moment = datetime.fromtimestamp(self.now - moment_age).strftime("%Y%m%d-%H%M%S-%f")
+        return self.write(self.worlds / f"{WORLD}.sqlite3-{kind}.orphan-{moment}", mtime_age)
+
+    def test_an_old_log_of_a_world_that_is_gone_goes(self):
+        orphans = [self.orphan(OLD), self.orphan(OLD, "journal")]
+        self.assertEqual(self.sweep(), (2, 0))
+        self.assertEqual([path for path in orphans if path.exists()], [])
+
+    def test_a_log_set_aside_just_now_stays_although_the_file_is_old(self):
+        self.assert_all_stay([self.orphan(60)])
+
+    def test_a_log_whose_file_was_changed_just_now_stays(self):
+        self.assert_all_stay([self.orphan(OLD, mtime_age=60)])
+
+    def test_the_log_of_a_world_that_is_there_stays(self):
+        self.write(self.worlds / f"{WORLD}.sqlite3")
+        self.assert_all_stay([self.orphan(OLD)])
+
+    def test_a_log_with_a_moment_that_is_no_date_stays(self):
+        self.assert_all_stay(
+            [self.write(self.worlds / f"{WORLD}.sqlite3-wal.orphan-20261399-101112-123456")]
+        )
 
 
 class SweepTests(SweepTestCase):

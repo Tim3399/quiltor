@@ -6,6 +6,10 @@ and only in groups whose newest file is older than a day. The caller makes sure 
 process is on the data folder; the age covers what that cannot see (an older version, a network
 drive whose locks do not reach). Everything else stays, `.claim`, `.quiltor-restore-*`, `*.part`
 and migration copies above all: those may be the only copy of something.
+
+A log or journal that restoring set aside (`<id>.sqlite3-wal.orphan-<moment>`) may hold text too.
+It goes only when its world is gone, and its age is the moment in its name: setting it aside
+renames it, and a rename keeps the old modification time (T-441, F-441-1).
 """
 
 from __future__ import annotations
@@ -16,6 +20,7 @@ import stat
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 #: The largest import takes about an hour; a day leaves room for a machine that slept.
@@ -32,6 +37,20 @@ class _Area:
 
     levels: tuple[str | re.Pattern[str], ...]
     name: re.Pattern[str]
+    #: Whether a group found here must stay although it is old enough, given its folder, the
+    #: match of its main file and the clock.
+    keep: Callable[[Path, re.Match[str], float], bool] | None = None
+
+
+def _orphan_stays(folder: Path, match: re.Match[str], now: float) -> bool:
+    """A set-aside log stays while its world is there, and for a day after its moment."""
+    if (folder / f"{match.group(2)}.sqlite3").exists():
+        return True
+    try:
+        moment = datetime.strptime(match.group(3), "%Y%m%d-%H%M%S-%f").timestamp()
+    except ValueError:
+        return True
+    return now - moment < MIN_AGE_SECONDS
 
 
 _AREAS = (
@@ -49,6 +68,14 @@ _AREAS = (
     _Area(
         ("history", _WORLD, "blobs", re.compile(r"[0-9a-f]{2}")),
         re.compile(r"(\.quiltor-blob-[A-Za-z0-9_]{8})()?"),
+    ),
+    # A log or journal that restoring set aside beside no database (persistence/installing.py).
+    _Area(
+        ("worlds",),
+        re.compile(
+            r"(([0-9a-f]{32})\.sqlite3-(?:wal|journal)\.orphan-([0-9]{8}-[0-9]{6}-[0-9]{6}))"
+        ),
+        keep=_orphan_stays,
     ),
 )
 
@@ -99,6 +126,7 @@ class _Sweep:
         self.now = now
         self.stopped = stopped
         self.result = Swept()
+        self.unreadable: set[Path] = set()
 
     def names(self, folder: Path) -> list[str]:
         try:
@@ -109,7 +137,10 @@ class _Sweep:
         except (FileNotFoundError, NotADirectoryError):
             return []
         except OSError:
-            self.result.failed += 1
+            # Two areas read `worlds/`: a folder that cannot be read counts once.
+            if folder not in self.unreadable:
+                self.unreadable.add(folder)
+                self.result.failed += 1
             return []
 
     def folders(self, levels: tuple[str | re.Pattern[str], ...]) -> Iterator[Path]:
@@ -130,13 +161,17 @@ class _Sweep:
     def area(self, area: _Area) -> None:
         for folder in self.folders(area.levels):
             groups: dict[str, list[str]] = {}
+            mains: dict[str, re.Match[str]] = {}
             for name in self.names(folder):
                 match = area.name.fullmatch(name)
                 if match:
                     groups.setdefault(match.group(1), []).append(name)
+                    mains.setdefault(match.group(1), match)
             for main, members in groups.items():
                 if self.stopped():
                     return
+                if area.keep is not None and area.keep(folder, mains[main], self.now()):
+                    continue
                 # The main file first: while it cannot go, neither may what belongs to it.
                 self.group(folder, sorted(members, key=lambda name: (name != main, name)))
 

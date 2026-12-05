@@ -202,7 +202,8 @@ describe("WorldGate", () => {
         try {
           fireEvent.pointerDown(purge, { pointerId: 1 });
           await vi.advanceTimersByTimeAsync(1600);
-          expect(onPurge).toHaveBeenCalledWith("paper");
+          // The trash entry it was asked for goes along (D-410).
+          expect(onPurge).toHaveBeenCalledWith("paper", "2026-08-24T12:00:00Z");
         } finally {
           vi.useRealTimers();
         }

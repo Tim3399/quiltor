@@ -107,8 +107,13 @@ def _world_command(handler, request: Request, app, command: str) -> None:
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
     with app.lock:
+        # A permanent removal names the trash entry it was asked for (D-410); "" is no entry.
+        entry = payload.get("deletedAt") if command == "purge" else None
+        extra = (entry,) if isinstance(entry, str) and entry else ()
         try:
-            changed = getattr(app.worlds, command)(str(payload.get("id", "")), request.session.sub)
+            changed = getattr(app.worlds, command)(
+                str(payload.get("id", "")), request.session.sub, *extra
+            )
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             return handler.send_exception(exc)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
