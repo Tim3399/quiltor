@@ -151,10 +151,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     await page.goto(`/?world=${world.id}`);
     // The writing view, not the selection: the page shows the opening state until it is there.
-    await expect(page.getByLabel("Kapiteltext")).toContainText(
-      local.chapters[0].body,
-      REAL_ANSWER,
-    );
+    await expect(page.getByLabel("Kapiteltext")).toContainText(local.chapters[0].body, REAL_ANSWER);
     const currentTheme = await page.locator("html").getAttribute("data-theme");
     if (currentTheme !== theme) {
       await page.getByRole("button", { name: "Mehr", exact: true }).click();

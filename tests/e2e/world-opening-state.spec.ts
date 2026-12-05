@@ -17,13 +17,13 @@ test("The world from the address is opening, not offered for selection, while it
     release = resolve;
   });
   let asked = false;
-  await page.route("**/api/worlds/open", async (route) => {
+  await page.route("**/api/state?*", async (route) => {
     asked = true;
     await held;
     await route.continue().catch(() => {});
   });
   await page.goto(`/?world=${world.id}`);
-  // The catalog is in and the world is not: exactly the stretch that showed the selection.
+  // The catalog is in and the world is chosen but not loaded: the stretch that showed the selection.
   await expect.poll(() => asked).toBe(true);
   await expect(page.getByText("Werkstatt wird geöffnet …")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Welt öffnen", exact: true })).toHaveCount(0);
