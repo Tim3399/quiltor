@@ -215,7 +215,7 @@ Das Desktop-Fenster behält seinen lokalen Speicher (Darstellung, Sprache, Anord
 
 Mit `QUILTOR_HOME` ist es `<QUILTOR_HOME>/webview`. Der Ordner gehört nicht zu den Sicherungen und Exporten von Quiltor, enthält Text unverschlüsselt wie jedes Browserprofil und bleibt bei der Deinstallation liegen. `QUILTOR_HOME` nicht auf eine Netzwerkfreigabe oder in einen synchronisierten Ordner legen: Die Web-Ansicht unterstützt Freigaben nicht, und was das Fenster behält, würde mitkopiert.
 
-Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Programm), läuft das Fenster auf einem anderen Port, sieht das für 8843 Behaltene nicht und vergisst unter Windows und Linux beim Schließen, was es selbst behalten hat. Verloren ist nichts: Beim nächsten Start auf 8843 ist es wieder da. Zwei Quiltor gleichzeitig teilen unter macOS eine Anmeldung und sind nicht unterstützt.
+Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Programm), läuft das Fenster auf einem anderen Port, sieht das für 8843 Behaltene nicht und legt selbst keinen Entwurf ab, der das Schließen überdauert. Verloren ist nichts: Beim nächsten Start auf 8843 ist es wieder da. Zwei Quiltor gleichzeitig teilen unter macOS eine Anmeldung und sind nicht unterstützt.
 
 Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
 

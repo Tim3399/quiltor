@@ -110,6 +110,20 @@ class ChoiceTests(_Folders):
                     self.assertFalse(chosen.disposable)
         self.assertFalse(self.home.exists())
 
+    def test_on_macos_only_the_usual_port_keeps_drafts_for_a_later_start(self):
+        """T-476: the store is the application's, but bound to the port; any other port is new."""
+        for value in ("", module.TEMPORARY):
+            with self.subTest(value=value):
+                os.environ[module.STORAGE_VARIABLE] = value
+                self.assertTrue(self.storage(lasting=True, os_name="macos").kept)
+                self.assertFalse(self.storage(lasting=False, os_name="macos").kept)
+
+    def test_elsewhere_what_is_kept_follows_the_folder(self):
+        self.assertTrue(self.storage(lasting=True).kept)
+        self.assertFalse(self.storage(lasting=False).kept)
+        os.environ[module.STORAGE_VARIABLE] = module.TEMPORARY
+        self.assertFalse(self.storage(lasting=True).kept)
+
     def test_the_variable_gives_the_usual_window_a_disposable_folder(self):
         os.environ[module.STORAGE_VARIABLE] = module.TEMPORARY
         self.assert_disposable(self.storage(lasting=True))
@@ -563,14 +577,14 @@ class WiringTests(unittest.TestCase):
         )
 
     def test_the_page_learns_whether_its_store_is_kept_before_the_window_opens(self):
-        """F-458-2: from `disposable`, never from the port; after the server listens."""
+        """F-458-2, T-476: from the storage chosen, never from the port; after the server listens."""
         settings = [
             node
             for node in ast.walk(self.main)
             if isinstance(node, ast.Assign)
             and ast.unparse(node.targets[0]) == "web_application.window_store_kept"
         ]
-        self.assertEqual([ast.unparse(node.value) for node in settings], ["not storage.disposable"])
+        self.assertEqual([ast.unparse(node.value) for node in settings], ["storage.kept"])
         (server,) = self.calls("_start_server")
         (chosen,) = self.calls("window_storage")
         (window,) = self.calls("webview.create_window")

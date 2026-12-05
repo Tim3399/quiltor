@@ -218,8 +218,8 @@ Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the 
 support shares, and what the window keeps would be copied along.
 
 The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
-window runs on another port, does not see what is kept for 8843, and on Windows and Linux forgets its
-own when it closes. Nothing is lost: it is there again with the next start on 8843. Two Quiltor at
+window runs on another port, does not see what is kept for 8843, and puts down no draft of its own
+that outlasts closing. Nothing is lost: it is there again with the next start on 8843. Two Quiltor at
 the same time on macOS share one sign-in and are not supported.
 
 A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it

@@ -10,7 +10,8 @@ port; any other window gets a disposable one, deleted when it closes. Storage is
 origin, port included, so a window on another port could not see what is kept here anyway.
 
 macOS has one store per application and pywebview takes no path there. Never private either: its
-private mode empties that whole store, the usual port's drafts included.
+private mode empties that whole store, the usual port's drafts included. What a window on another
+port stores stays on disk there, but under a port no later start gets again: it is not kept (T-476).
 
 Nothing in here may keep the window from opening. What goes wrong costs the lasting folder, not
 the start.
@@ -59,7 +60,14 @@ class WindowStorage:
     #: Gone when the window closes; what is written there is not kept.
     disposable: bool
     private_mode: bool = False
+    #: macOS off the usual port: written to the application's store, under a port that changes.
+    port_of_its_own: bool = False
     _lock: int | None = None
+
+    @property
+    def kept(self) -> bool:
+        """A later start finds what the page stores now: what the page is told (T-476)."""
+        return not self.disposable and not self.port_of_its_own
 
     def __post_init__(self) -> None:
         if self.private_mode and self.path is not None:
@@ -92,7 +100,7 @@ def window_storage(
 ) -> WindowStorage:
     """`lasting`: this process listens on the usual port, so the lasting folder is its own."""
     if (os_name or system.os_name()) == "macos":
-        return WindowStorage(None, disposable=False)
+        return WindowStorage(None, disposable=False, port_of_its_own=not lasting)
     # Beside the logs: on this machine only, and outside the data folder people copy as a backup.
     base = directories.logs.parent
     if lasting and os.environ.get(STORAGE_VARIABLE, "").strip() != TEMPORARY:
