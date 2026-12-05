@@ -24,9 +24,9 @@ The German half, in full:
   `tools/evaluation/` — those are a German author's material, used as input.
 - Skip reasons and assertion strings that quote a German view by name.
 
-Test titles are English in all three suites — unit, design and product. The product suite
-was the last holdout at 70 of 74; a title is read by whoever is debugging a red run, so it
-belongs on the developer's side however German the interface it describes.
+Test titles are English in all three suites — unit, design and product. A title is read by
+whoever is debugging a red run, so it belongs on the developer's side however German the
+interface it describes.
 
 The test world is kept in both languages; the German text leads, the English one is its
 translation, and both change in the same commit.
@@ -172,12 +172,26 @@ verification and remaining gaps.
 
 ## Gates
 
-- `npm run check` — contracts, architecture, design, design system, i18n, platform
-  boundaries, formatting. Fast, and it catches most things before CI.
-- `npx vitest run` — client unit tests.
+Two tiers. The full suites run once, when a version goes to acceptance; running them per
+task once left 68 node processes and a seven-hour queue on one machine.
+
+For every task and every merge:
+
+- the TypeScript check and `npm run check` — contracts, architecture, design, design
+  system, i18n, platform boundaries, formatting, Markdown links. Fast, and it catches most
+  things before CI.
+- the tests of the files you changed: `npx vitest run <file>`, a single Playwright spec, a
+  single Python test module.
+- the counter-check from "Proving a fix" for every fix.
+- after a merge, a search for conflict markers.
+
+Only for the acceptance of a version, on the frozen state:
+
+- `npx vitest run` — all client unit tests.
 - `npx playwright test` — product suite; needs the server on `:8010` and a fresh `dist/`.
 - `npx playwright test --config playwright.design.config.ts` — design suite.
 - `py -3.12 -m unittest discover -s tests/python -t tests/python` — backend.
+- the CI matrix and the Linux and macOS probe runs.
 
 `npm run check` does **not** run the Python suite. Contract breaks in
 `tests/python/test_release.py` only show up when you run it or when CI does.
