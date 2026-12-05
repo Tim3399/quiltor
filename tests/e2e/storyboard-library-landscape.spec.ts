@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { mockExampleWorld } from "./support/example-world";
+import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 /**
@@ -147,6 +148,40 @@ test.describe("Turning the phone in the storyboard", () => {
     await expect(library(page)).toBeVisible();
     await page.setViewportSize({ width: 740, height: 360 });
     await page.waitForTimeout(500);
+    await expect(library(page)).toBeVisible();
+  });
+});
+
+/** F-449-2: the start state was read for the first board. Another board is judged by the same
+ *  rule: an empty one keeps the library open, one with cards closes it, her own choice stays. */
+test.describe("Changing the board in the storyboard", () => {
+  test.use({ hasTouch: true });
+
+  test("an empty board opens the library, the board with cards closes it again", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openStoryboard(page);
+    await expect(library(page)).toHaveCount(0);
+
+    await openToolbarOverflow(page, "Storyboard-Werkzeuge", "Storyboard hinzufügen");
+    await expect(page.getByRole("combobox", { name: "Storyboard auswählen" })).toContainText(
+      "Neues Storyboard",
+    );
+    await expect(library(page)).toBeVisible();
+
+    await page.getByRole("combobox", { name: "Storyboard auswählen" }).click();
+    await page.getByRole("option", { name: "Der Weg durch den Nebel", exact: true }).click();
+    await expect(library(page)).toHaveCount(0);
+  });
+
+  test("a library she opened herself stays over a change of board", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openStoryboard(page);
+    await page.getByRole("button", { name: TOGGLE }).tap();
+    await expect(library(page)).toBeVisible();
+    await page.getByRole("combobox", { name: "Storyboard auswählen" }).click();
+    await page.getByRole("option", { name: "Die Überfahrt", exact: true }).click();
     await expect(library(page)).toBeVisible();
   });
 });
