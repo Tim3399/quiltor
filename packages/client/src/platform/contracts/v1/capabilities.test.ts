@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import desktopFixture from "../../../../../../contracts/fixtures/application-api/capabilities/desktop.v1.json";
+import desktopDisposableFixture from "../../../../../../contracts/fixtures/application-api/capabilities/desktop-disposable.v1.json";
 import hostedFixture from "../../../../../../contracts/fixtures/application-api/capabilities/hosted.v1.json";
 import hostedPremiumFixture from "../../../../../../contracts/fixtures/application-api/capabilities/hosted-premium.v1.json";
 import localFixture from "../../../../../../contracts/fixtures/application-api/capabilities/local.v1.json";
@@ -9,6 +10,7 @@ describe("capabilities v1 decoder", () => {
   it.each([
     ["local", localFixture],
     ["desktop", desktopFixture],
+    ["desktop with a disposable window store", desktopDisposableFixture],
     ["hosted", hostedFixture],
     ["hosted-premium", hostedPremiumFixture],
   ])("reads every flag of the %s fixture", (_, fixture) => {

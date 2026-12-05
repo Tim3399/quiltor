@@ -100,6 +100,13 @@ def owner_url(port: int, identity) -> str:
 def _free_port(preferred: int = DEFAULT_PORT) -> int:
     for port in (preferred, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if os.name != "nt":
+                # Asked the way the server binds (allow_reuse_address on POSIX). Without it the
+                # connections of a window closed a moment ago, in TIME_WAIT for up to a minute,
+                # made the usual port look taken: the next start went elsewhere and saw none of
+                # what its window keeps (T-458, measured on macOS). A listening socket still
+                # refuses the bind. On Windows the option would let two servers share the port.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(("127.0.0.1", port))
                 return probe.getsockname()[1]
@@ -204,8 +211,14 @@ def main() -> None:
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
     from quiltor.hosts.desktop.bridge import NativeBridge
+    from quiltor.hosts.desktop.window_storage import window_storage
 
     keep_pywebview_downloads_off(webview)
+
+    # Before the page can ask: a window on another port, or one whose folder is thrown away,
+    # must not tell the author that a draft stays on this device (T-458).
+    storage = window_storage(app_dirs, lasting=port == DEFAULT_PORT)
+    web_application.window_store_kept = not storage.disposable
 
     # The page hands its exports to this instead of downloading them itself.
     native_bridge = NativeBridge(web_application.capabilities)
@@ -237,11 +250,12 @@ def main() -> None:
         else None
     )
 
-    webview.start()  # blocks until the window closes
+    webview.start(**storage.start_arguments())  # blocks until the window closes
 
     if tray is not None:
         tray.stop()
     web_application.close()
+    storage.release()
 
 
 if __name__ == "__main__":

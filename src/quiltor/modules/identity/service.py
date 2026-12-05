@@ -124,9 +124,13 @@ class Identity:
         log in for itself.
         """
         session = self.auth.get_session(handler.get_cookie(SESSION_COOKIE))
-        if session is not None:
-            return session
         token = (query_of(handler).get("renderToken") or [""])[0]
+        if session is not None:
+            if token:
+                # The desktop's print window shares the window's cookies and needs no session
+                # from it. Spent all the same: the address stays in the window's history.
+                self._render_tokens.redeem(token)
+            return session
         if not token:
             return None
         sub = self._render_tokens.redeem(token)
@@ -140,6 +144,9 @@ class Identity:
         self._remember_render_session(session_id, ttl)
         queue_session_cookie(handler, session_id, max_age=ttl)
         return self.auth.get_session(session_id)
+
+    def keep_signed_in(self, handler) -> None:
+        """Hand the request's own proof of identity back, where a render may have cost it."""
 
 
 class OidcIdentity(Identity):
@@ -375,6 +382,27 @@ class LocalIdentity(Identity):
         session_id, session = self.auth.owner_session(self.master_sub)
         self._queue_owner_cookie(handler, session_id)
         return session
+
+    def keep_signed_in(self, handler) -> None:
+        """The owner's cookie once more, on the answer to a request that carried it (T-458).
+
+        The desktop prints through a second window of the same browser profile. If that one
+        clears the cookies, or takes a render session in their place, the answer to the export
+        puts the window's own cookie back; without it the next save would be a 401, and a
+        desktop window has no way to sign in again. Only a cookie this process gave its owner
+        goes back, and only to whoever sent it, so nobody gains anything by asking.
+        """
+        cookie = handler.get_cookie(SESSION_COOKIE)
+        if not cookie:
+            return
+        with self._lock:
+            known = _digest(cookie) in self._owner_cookies
+        # This request may have been given a newer one already (_renewed, _revived).
+        answered = any(
+            value.startswith(f"{SESSION_COOKIE}=") for _, value in handler._pending_cookies
+        )
+        if known and not answered:
+            queue_session_cookie(handler, cookie, max_age=OWNER_COOKIE_MAX_AGE)
 
     def _queue_owner_cookie(self, handler, session_id: str) -> None:
         if self.trust_loopback:

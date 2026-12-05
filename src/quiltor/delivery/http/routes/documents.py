@@ -238,4 +238,7 @@ def book_pdf(handler, request: Request, app) -> None:
                 exit_code=error.exit_code,
             )
         raise
+    finally:
+        # On a failure's answer too: the print window was open either way.
+        app.keep_signed_in(handler)
     handler.send_pdf(body)

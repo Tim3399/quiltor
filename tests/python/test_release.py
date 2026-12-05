@@ -2989,8 +2989,8 @@ class PathFilterContractTests(unittest.TestCase):
             ),
             (
                 "the crash fallback forgets a group",
+                "for group in checks python rust client browser lint oidc desktop; do",
                 "for group in checks python rust client browser lint oidc; do",
-                "for group in checks python rust client browser lint; do",
                 "path filter step is missing",
             ),
             (

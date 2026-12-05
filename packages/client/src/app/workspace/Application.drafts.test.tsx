@@ -21,6 +21,8 @@ const shell = vi.hoisted(() => ({
 }));
 // Whether the selected world is still the one the documents were loaded for.
 const selected = vi.hoisted(() => ({ here: true }));
+// What the server says beyond the three flags every test needs (T-458: windowStoreKept).
+const capabilities = vi.hoisted(() => ({ more: {} as Record<string, boolean> }));
 
 // Every change a history is given, with its options (T-454: a value from outside replaces the
 // editor's text instead of being merged into what the author is typing).
@@ -68,7 +70,7 @@ vi.mock("../shell/useShellStatus", () => ({
 }));
 vi.mock("../shell/useCapabilities", () => ({
   useCapabilities: () => ({
-    instance: { multiUser: true, signOut: true, deviceSync: true },
+    instance: { multiUser: true, signOut: true, deviceSync: true, ...capabilities.more },
   }),
 }));
 vi.mock("../shell/useTheme", () => ({
@@ -586,6 +588,37 @@ describe("a draft that does not fit (F-427-1)", () => {
     expect(document.querySelector(".app-save-status")).toHaveTextContent(
       "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
     );
+  });
+
+  it("tells a window that forgets its store to stay open, and keeps nothing there", async () => {
+    // A desktop window on another port, or with a disposable folder (T-458). Other drafts lie
+    // in the store, so it is not empty: it must not be taken for one that is full either.
+    inWorld("world-b", "b1");
+    const before = draftKeys();
+    capabilities.more = { windowStoreKept: false };
+    try {
+      await typeWhere(lost());
+      expect(notice()).toHaveTextContent(
+        "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+      );
+      expect(notice()).not.toHaveTextContent(NO_SPACE);
+      expect(draftKeys()).toEqual(before);
+    } finally {
+      capabilities.more = {};
+    }
+  });
+
+  it("keeps the draft where the desktop window says it keeps its store", async () => {
+    capabilities.more = { windowStoreKept: true };
+    try {
+      await typeWhere(lost());
+      expect(document.querySelector(".app-save-status")).toHaveTextContent(
+        "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.",
+      );
+      expect(draftKeys().length).toBeGreaterThan(0);
+    } finally {
+      capabilities.more = {};
+    }
   });
 
   it("is not what a blocked store is called", async () => {

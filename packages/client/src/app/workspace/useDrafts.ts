@@ -101,6 +101,7 @@ export function useDrafts({
   unsaved,
   serverVersion,
   onConfirmed,
+  keeps = true,
 }: {
   /** Null while the server has not said whose work this is: nothing is kept or offered. */
   holder: DraftHolder | null;
@@ -116,9 +117,23 @@ export function useDrafts({
   /** The version of each family the server confirmed last, as this page holds it. */
   serverVersion: ServerVersions;
   onConfirmed: () => void;
+  /**
+   * Whether this device keeps what is put down beyond this window. The desktop app says no on
+   * another port or with a disposable folder (T-458): nothing is kept there, so the author is
+   * told to keep the window open instead of being told a draft stays.
+   */
+  keeps?: boolean;
 }) {
   const [page] = useState(newPageId);
-  const liveRef = useLatest({ holder, worldId, worldTitle, appVersion, isHeld, onConfirmed });
+  const liveRef = useLatest({
+    holder,
+    worldId,
+    worldTitle,
+    appVersion,
+    isHeld,
+    onConfirmed,
+    keeps,
+  });
   // Null until asked: then every other page counts as open, so that nothing of it is removed.
   const openRef = useRef<ReadonlySet<string> | null>(null);
   const isAlive = useCallback(
@@ -178,7 +193,7 @@ export function useDrafts({
   const keepNow = useCallback(
     (family: DocumentFamily, value: unknown, from: Origin): boolean => {
       const slot = slotOf(family);
-      if (!slot) {
+      if (!slot || !liveRef.current.keeps) {
         setState(family, "not-kept");
         return false;
       }
