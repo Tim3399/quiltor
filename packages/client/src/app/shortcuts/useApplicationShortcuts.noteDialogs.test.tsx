@@ -23,8 +23,8 @@ function makeHandlers() {
 }
 type Handlers = ReturnType<typeof makeHandlers>;
 
-function FocusPage({ handlers }: { handlers: Handlers }) {
-  useApplicationShortcuts({ focus: false, workspace: "storyboard", ...handlers });
+function FocusPage({ handlers, focus = false }: { handlers: Handlers; focus?: boolean }) {
+  useApplicationShortcuts({ focus, workspace: "storyboard", ...handlers });
   return (
     <NoteEditor
       owner={{ kind: "chapter", id: "k1" }}
@@ -97,6 +97,20 @@ describe("undo inside a note dialog", () => {
     });
     expect(handlers.flushAll).toHaveBeenCalledOnce();
     expect(handlers.openOverlay).not.toHaveBeenCalled();
+  });
+
+  it("closes the note focus mode with Escape, by the dialog itself and not by the page behind", () => {
+    const handlers = makeHandlers();
+    render(
+      <I18nProvider>
+        <FocusPage handlers={handlers} focus />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Im Fokus öffnen" }));
+    const content = screen.getByRole("textbox", { name: "Notiz im Fokus" });
+    fireEvent.keyDown(content, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(handlers.setFocus).not.toHaveBeenCalled();
   });
 
   it("still keeps the page behind the dialog shut", () => {
