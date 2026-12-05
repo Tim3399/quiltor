@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from quiltor.hosts.desktop import window_storage as module
 from quiltor.hosts.desktop.window_storage import WindowStorage, window_storage
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.directories import from_legacy_home
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -24,7 +25,7 @@ APP_SOURCE = ROOT / "src" / "quiltor" / "hosts" / "desktop" / "app.py"
 
 def link_to(link: Path, target: Path) -> None:
     """What leads elsewhere: a symbolic link, or on Windows a junction, which needs no right."""
-    if sys.platform == "win32":
+    if system.os_name() == "windows":
         import _winapi
 
         _winapi.CreateJunction(str(target), str(link))

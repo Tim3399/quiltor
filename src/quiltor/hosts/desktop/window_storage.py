@@ -23,7 +23,6 @@ import os
 import re
 import shutil
 import stat
-import sys
 import tempfile
 import time
 import uuid
@@ -209,9 +208,12 @@ def _sweep(parent: Path) -> None:
 
 
 def _ours(path: Path) -> bool:
-    """The system's temporary folder is everybody's; another user's files are not touched."""
-    info = path.lstat()
-    return sys.platform == "win32" or info.st_uid == os.getuid()
+    """The system's temporary folder is everybody's; another user's files are not touched.
+
+    Where there are no user ids (Windows), the temporary folder is the user's own.
+    """
+    user = getattr(os, "getuid", None)
+    return user is None or path.lstat().st_uid == user()
 
 
 def _sweep_one(lock: Path, folder: Path) -> None:

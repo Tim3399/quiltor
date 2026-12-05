@@ -37,6 +37,10 @@ from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "src"))
+from quiltor.infrastructure.platform import system  # noqa: E402 -- the checkout's own sources
+
+WINDOWS = system.os_name() == "windows"
 USUAL_PORT = 8843
 KEY = "quiltor-window-smoke"
 VALUE = "kept"
@@ -220,7 +224,7 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
 
 
 def kill_tree(process: subprocess.Popen[bytes]) -> None:
-    if sys.platform == "win32":
+    if WINDOWS:
         subprocess.run(
             ["taskkill", "/F", "/T", "/PID", str(process.pid)], capture_output=True, check=False
         )
@@ -253,7 +257,7 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
 
 def diagnose(name: str) -> None:
     """Before a start: who holds the usual port, in which state, and which Pythons still run."""
-    if sys.platform == "win32":
+    if WINDOWS:
         commands = [
             ["netstat", "-ano", "-p", "TCP"],
             ["tasklist", "/FI", "IMAGENAME eq python.exe"],
@@ -343,7 +347,7 @@ def run(watch_seconds: float) -> int:
         f"the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes,"
         f" {exported.get('pdfPages')} pages"
     )
-    if sys.platform == "win32":
+    if WINDOWS:
         check(failures, pdf, f"E: the book comes out as a PDF of several pages ({summary})")
     else:
         # Until a macOS runner has printed: then the PDF of the Mac app is a documented limit.
