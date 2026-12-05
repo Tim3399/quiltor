@@ -12,6 +12,7 @@ import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
+import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
@@ -111,6 +112,11 @@ export function AssistantDrawer({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
+
+  // Opening it is worth asking whether a missing GPU is back (T-448).
+  useEffect(() => {
+    if (open) gpuOccasion();
+  }, [open]);
 
   // Closing the assistant discards an open chapter picker and, as it did before the edit
   // moved up here, an open proposal edit.

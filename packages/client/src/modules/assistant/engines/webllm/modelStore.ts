@@ -7,7 +7,11 @@ import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 export type ModelState =
   | { phase: "unknown" }
   | { phase: "absent" }
-  /** `quiet`: not told, because an engine was lost and a wait for the GPU says it all (T-433). */
+  /**
+   * `quiet`: not told. Set when an engine is dropped -- for a lost GPU, a context overflow or a
+   * second broken engine alike, where the job's own error or the wait says what happened -- and
+   * at the end of a wait whose absence is not over (T-433). Kept until the phase changes.
+   */
   | { phase: "cached"; quiet?: boolean }
   | { phase: "downloading"; progress: number }
   | { phase: "ready" }
