@@ -35,7 +35,10 @@ test("A world whose documents never answer offers the way back to the world sele
   page,
 }) => {
   const world = await createTestWorld(page, `Hängt ${crypto.randomUUID()}`);
-  await page.clock.install();
+  // The clock stands still until the test moves it: the ten seconds of the product count from
+  // the catalog, and a loaded machine must not be able to use them up on its own.
+  await page.clock.install({ time: new Date("2026-01-01T10:00:00") });
+  await page.clock.pauseAt(new Date("2026-01-01T10:00:01"));
   let asked = false;
   await page.route("**/api/manuscript?*", async (route) => {
     asked = true;
@@ -47,8 +50,9 @@ test("A world whose documents never answer offers the way back to the world sele
   await expect.poll(() => asked).toBe(true);
   await expect(page.getByText("Werkstatt wird geöffnet …")).toBeVisible();
   const back = page.getByRole("button", { name: "Zur Weltauswahl", exact: true });
+  await page.clock.runFor(9_000);
   await expect(back).toHaveCount(0);
-  await page.clock.fastForward(30_000);
+  await page.clock.runFor(2_000);
   await expect(back).toBeVisible();
   await back.click();
   await expect(page.getByRole("heading", { name: "Welt öffnen", exact: true })).toBeVisible();
