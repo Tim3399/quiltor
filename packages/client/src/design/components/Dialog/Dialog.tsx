@@ -65,7 +65,8 @@ export function Dialog({
         aria-describedby={describedById}
         tabIndex={-1}
       >
-        <header className="ui-dialog__header">
+        {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; inside role="dialog" it would be a page banner (T-452). */}
+        <header className="ui-dialog__header" role="presentation">
           <h2 id={titleId} className="ui-dialog__title">
             {title}
           </h2>

@@ -61,7 +61,13 @@ export const SheetHeader = forwardRef<HTMLElement, SheetHeaderProps>(function Sh
   ref,
 ) {
   return (
-    <header {...props} ref={ref} className={`ui-sheet__header ${className}`.trim()}>
+    // biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; inside role="dialog" it would be a page banner (T-452).
+    <header
+      role="presentation"
+      {...props}
+      ref={ref}
+      className={`ui-sheet__header ${className}`.trim()}
+    >
       <h2>{title}</h2>
       <div className="ui-sheet__header-actions">
         {actions}

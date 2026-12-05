@@ -54,6 +54,8 @@ const singleViewportSpecs = [
   // Every test sets its own size and touch (test.use or setViewportSize) to look at the library's
   // starting state at one window size; the project's viewport never reaches it (T-449).
   "**/storyboard-library-landscape.spec.ts",
+  // Sets the phone and desktop size it measures itself (T-452).
+  "**/overlay-landmarks.spec.ts",
 ];
 
 export default defineConfig({

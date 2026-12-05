@@ -76,6 +76,7 @@ describe("Dialog", () => {
       </Dialog>,
     );
 
+    expect(screen.queryByRole("banner")).toBeNull();
     expect(screen.getByRole("dialog")).toHaveClass("ui-dialog--wide");
     expect(screen.getByRole("button", { name: "Speichern" }).parentElement).toHaveClass(
       "ui-dialog__footer",
