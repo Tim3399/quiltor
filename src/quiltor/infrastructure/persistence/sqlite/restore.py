@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sqlite3
-import tempfile
 from collections.abc import Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
@@ -18,6 +17,7 @@ from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
+from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 MAX_BACKUPS = 40
 BACKUP_INTERVAL = 300
@@ -91,7 +91,7 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
     # Stage the selected snapshot before the safety backup rotates old files.
     # Keeping the source open through rotation would also prevent deletion on Windows.
     # Read-only mode must never recreate a source that disappears before it is opened.
-    with tempfile.TemporaryDirectory(prefix="quiltor-local-restore-") as directory:
+    with restore_staging("quiltor-local-restore-") as directory:
         staged = Path(directory) / "world.sqlite3"
         # Safety snapshots are complete standalone databases. Immutable mode also
         # prevents SQLite from creating WAL/SHM sidecars beside a read-only source.

@@ -69,6 +69,7 @@ from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
 TEXT_DIRS = ("manuscripts", "profiles")
@@ -274,7 +275,7 @@ def _install_world(
         destination.parent.mkdir(parents=True, exist_ok=True)
         _assert_no_link_or_reparse(destination.parent)
 
-    with tempfile.TemporaryDirectory(prefix="quiltor-restore-") as directory:
+    with restore_staging("quiltor-restore-") as directory:
         staged = Path(directory) / DATABASE_NAME
         staged.write_bytes(database)
         _validate_sqlite_database(staged)

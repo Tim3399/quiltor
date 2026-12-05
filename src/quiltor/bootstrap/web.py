@@ -43,6 +43,7 @@ from quiltor.infrastructure.platform.process_presence import (
     ProcessPresence,
     start_lock,
 )
+from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
 from quiltor.modules.identity.auth import SessionData
@@ -443,6 +444,9 @@ class WebApplication:
             self.presence = ProcessPresence(self.data_directory)
             self.presence.join(held)
             self.assistant_jobs.recover_on_start = self.presence.state != OTHERS
+            start_restore_sweep(
+                lambda level, name, fields: self.observability.logger.event(level, name, **fields)
+            )
             yield
 
     def prepare(self) -> None:
