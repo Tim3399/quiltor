@@ -181,12 +181,13 @@ function StoryboardWorkspaceInner({
   );
   // The window changes into the range where the library hides the board: close it, unless the
   // author chose it herself or the board is empty.
-  const boardIsEmpty = useLatest(activeNodes.length === 0);
+  const boardIsEmptyRef = useLatest(activeNodes.length === 0);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia(LIBRARY_COVERS_MAP_QUERY);
     const follow = () => {
-      if (media.matches && !libraryChosen.current && !boardIsEmpty.current) setLibraryOpen(false);
+      if (media.matches && !libraryChosen.current && !boardIsEmptyRef.current)
+        setLibraryOpen(false);
     };
     media.addEventListener?.("change", follow);
     return () => media.removeEventListener?.("change", follow);
