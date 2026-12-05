@@ -1205,8 +1205,10 @@ export function App() {
                       roomMade={roomMade}
                       adoptedLate={adoptedLate !== null}
                       onDismiss={() => {
-                        setBlockedAction(null);
-                        setAdoptedLate(null);
+                        // Only the message shown: a blocked action stands in front of the hint,
+                        // which is still to be read once it is closed (F-427-16).
+                        if (blockedAction) setBlockedAction(null);
+                        else setAdoptedLate(null);
                       }}
                     />
                   </>

@@ -795,6 +795,29 @@ describe("a takeover that is not answered (T-427-3)", () => {
     expect(notice()?.textContent ?? "").not.toContain(LATE);
   });
 
+  it("keeps its hint when another message in front of it is closed (F-427-16)", async () => {
+    const logout = shell.logout;
+    shell.logout = () => Promise.reject(new TypeError("Failed to fetch"));
+    try {
+      await takeOverAndWait(30_000);
+      fireEvent.click(close());
+      await act(async () => answer(saved));
+      await soon();
+      expect(notice()).toHaveTextContent(LATE);
+      // Signing out fails; that message comes first, and the author closes it.
+      fireEvent.click(screen.getByRole("button", { name: /Mehr|Menü|Weitere/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Abmelden" }));
+      await waitFor(() => expect(notice()?.textContent ?? "").toContain("Abmelden"));
+      expect(notice()?.textContent ?? "").not.toContain(LATE);
+      fireEvent.click(
+        within(notice() as HTMLElement).getByRole("button", { name: "Meldung schließen" }),
+      );
+      expect(notice()).toHaveTextContent(LATE);
+    } finally {
+      shell.logout = logout;
+    }
+  });
+
   it("is given up when closed: a later refusal does nothing", async () => {
     await takeOverAndWait(30_000);
     fireEvent.click(close());
