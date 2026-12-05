@@ -402,13 +402,14 @@ nimmt keinen belegten Port, gleichzeitiges Speichern, Wiederherstellen und Lösc
 zwei Prozessen aber nicht überall geschützt.
 
 - **Stürzt einer ab, während ein anderer läuft, bleiben seine KI-Aufträge liegen,** bis ein
-  Quiltor allein startet. Bis dahin blockieren sie: Ein laufender Auftrag der Server-KI hält die
-  Server-KI **aller** Konten an, und Abbrechen gibt sie nicht frei. Ein laufender Auftrag der KI
-  im Browser sperrt nur sein Konto, höchstens gut zwei Stunden lang. Die Meldung, der andere
-  Auftrag ende nach einigen Minuten von selbst, stimmt in diesem Fall nicht.
-- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update), hat nie
-  einen alleinigen Prozess. Ein liegengebliebener Auftrag der Server-KI bleibt dann über jedes
-  Update hinweg liegen. Erst beenden, dann starten.
+  Quiltor neu startet; auch ein Start neben dem lebenden gibt sie frei. Bis dahin blockieren sie: Ein
+  laufender Auftrag der Server-KI hält die Server-KI **aller** Konten an, und Abbrechen gibt sie
+  nicht frei. Ein laufender Auftrag der KI im Browser sperrt nur sein Konto, höchstens gut zwei
+  Stunden lang. Die Meldung, der andere Auftrag ende nach einigen Minuten von selbst, stimmt in
+  diesem Fall nicht. Ein so freigegebener Auftrag der Server-KI läuft einmal neu; stürzt auch
+  dieser Prozess ab, scheitert er.
+- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update): Der
+  nächste Start gibt einen liegengebliebenen Auftrag frei, ohne Neustart bleibt er liegen.
 - **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
   Aufträge ab.
 - Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,

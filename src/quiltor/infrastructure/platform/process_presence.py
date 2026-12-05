@@ -122,6 +122,10 @@ class ProcessPresence:
             self.state = OTHERS if self._others(folder) else ALONE
         except OSError:
             self.state = UNKNOWN
+            if self._descriptor is not None:
+                with suppress(OSError):
+                    os.close(self._descriptor)
+                self._descriptor = None
 
     def _others(self, folder: Path) -> bool:
         # Judges only: a file of an ended process stays until release_ended has given its

@@ -40,6 +40,7 @@ from quiltor.infrastructure.platform.startup_limits import (
     DESKTOP_READY_SECONDS,
     START_LOCK_SECONDS,
 )
+from tests.python.narrowing import present
 
 
 class _TempTestCase(unittest.TestCase):
@@ -286,6 +287,14 @@ class StartOrderTests(_TempTestCase):
                 self.assertFalse(self._free())
                 self.assertIs(application.assistant_jobs.recover_on_start, recover)
             self.assertTrue(self._free())
+
+    def test_the_runner_is_named_after_this_processs_file(self):
+        application = self._build()
+        with application.starting():
+            presence = present(application.presence)
+            self.addCleanup(presence.leave)
+            self.assertEqual(len(presence.name), 32)
+            self.assertEqual(application.assistant_jobs.runner, presence.name)
 
     def _run(self, *, bind=None, start=None) -> tuple[list[str], MagicMock, BaseException | None]:
         steps: list[str] = []

@@ -152,6 +152,10 @@ class StoreTests(unittest.TestCase):
         # The claim that is the job's now writes.
         present(self.store.claim_next_server())
         now = row(self.store, job)["started_at"]
+        # Running again, but under another claim: the old one still does not write.
+        self.assertNotEqual(now, claimed_at)
+        self.assertIsNone(self.store.finish_success(job, {"ok": True}, "i", claimed_at=claimed_at))
+        self.assertEqual(row(self.store, job)["status"], "running")
         self.assertIsNotNone(self.store.finish_success(job, {"ok": True}, "i", claimed_at=now))
         self.assertEqual(row(self.store, job)["status"], "completed")
 
@@ -310,6 +314,27 @@ class FileTests(unittest.TestCase):
             holder.wait(timeout=20)
             if holder.stdout:
                 holder.stdout.close()
+
+    def test_its_own_file_is_never_released_even_where_its_lock_looks_free(self):
+        # A POSIX lock belongs to the process, so its own file looks free to it there.
+        me = self.joined()
+        released: list[str] = []
+        with patch.object(presence, "_wait_for_lock", return_value=True):
+            me.release_ended(released.append)
+        self.assertEqual(released, [])
+        self.assertTrue((self.folder / f"{me.name}.lock").exists())
+
+    def test_a_file_that_could_not_be_made_gives_no_name(self):
+        for failing in ("open", "lock"):
+            me = ProcessPresence(self.data)
+            self.addCleanup(me.leave)
+            if failing == "open":
+                stub = patch.object(presence.os, "open", side_effect=OSError("refused"))
+            else:
+                stub = patch.object(presence, "_try_lock", return_value=False)
+            with stub:
+                me.join(True)
+            self.assertEqual((me.state, me.name), (presence.UNKNOWN, ""), failing)
 
     def test_without_a_file_of_its_own_a_process_releases_nothing(self):
         dead = self.dead()
