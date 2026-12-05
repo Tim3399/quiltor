@@ -165,7 +165,8 @@ export function AssistantDrawer({
 
   const content = (
     <>
-      <header>
+      {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; in the compact sheet it would be a page banner (T-452). */}
+      <header role="presentation">
         <div>
           <Sparkles />
           <span>

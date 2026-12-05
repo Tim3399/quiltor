@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
 import { toolbarRowFindings } from "../audit/support/toolbar-row";
+import { WORLD } from "../world/ids.generated";
+import type { WorldPart } from "../world/index.mjs";
 import { mockExampleWorld } from "./support/example-world";
 import {
   closePlaceSheet,
@@ -10,8 +12,6 @@ import {
 } from "./support/expanded-map-fixture";
 import { waitForSettledLayout } from "./support/layout-settled";
 import { expect, test } from "./support/transient-network";
-import { WORLD } from "../world/ids.generated";
-import type { WorldPart } from "../world/index.mjs";
 
 /*
  * Geometry invariants.
@@ -721,11 +721,26 @@ test("Storyboard: a connection inside a group can be reached", async ({ page }) 
       `.react-flow__edge[data-id="${id}"] .react-flow__edge-interaction`,
     );
     if (!path) return null;
-    const point = path.getPointAtLength(path.getTotalLength() / 2);
     const screen = path.getScreenCTM();
     if (!screen) return null;
-    const at = point.matrixTransform(screen);
-    const hit = document.elementFromPoint(at.x, at.y);
+    // From the middle outwards, the first point where the connection itself is on top. A card's
+    // handle lies on the path at the card's own edge (the cards are small when the whole board
+    // is fitted onto a phone), and the middle of a short path can fall right on it: a handle is
+    // not what hides a connection. A group that covered the connection would hide every point,
+    // so no point would be found and the middle is measured, as before.
+    const total = path.getTotalLength();
+    let at = path.getPointAtLength(total / 2).matrixTransform(screen);
+    let hit = document.elementFromPoint(at.x, at.y);
+    for (let step = 0; step <= 16; step += 1) {
+      const fraction = 0.5 + (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * 0.04;
+      const candidate = path.getPointAtLength(total * fraction).matrixTransform(screen);
+      const element = document.elementFromPoint(candidate.x, candidate.y);
+      if (element?.closest(".react-flow__edge") && !element.closest(".react-flow__node")) {
+        at = candidate;
+        hit = element;
+        break;
+      }
+    }
     return {
       x: at.x,
       y: at.y,

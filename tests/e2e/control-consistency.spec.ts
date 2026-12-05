@@ -19,6 +19,12 @@ async function storedImportant(page: Page, worldId: string, figureId: string, im
     .toBe(important);
 }
 
+/** The story world as the server holds it; the timeline's moments are part of it. */
+async function storedWorld(page: Page, worldId: string) {
+  const response = await page.request.get(`/api/state?world=${worldId}`);
+  return JSON.stringify((await response.json()).payload);
+}
+
 async function visualState(page: Page, accessibleName: string) {
   return page.getByRole("button", { name: accessibleName }).evaluate((button) => {
     const style = getComputedStyle(button);
@@ -77,6 +83,7 @@ test("priority and timeline controls keep visible states and usable targets", as
     await expect
       .poll(() => addEnd.evaluate((button) => button.getBoundingClientRect().height))
       .toBeGreaterThanOrEqual(expectedHeight);
+    const beforeEnd = await storedWorld(page, world.id);
     await addEnd.focus();
     await page.keyboard.press("Space");
     const removeEnd = page.getByRole("button", { name: "Ende entfernen" });
@@ -84,5 +91,11 @@ test("priority and timeline controls keep visible states and usable targets", as
     await expect
       .poll(() => removeEnd.evaluate((button) => button.getBoundingClientRect().height))
       .toBeGreaterThanOrEqual(expectedHeight);
+    // As with the favourite: the pass takes its change back and waits until the server holds
+    // that. A reload with the change unsaved keeps it as a draft and offers it (T-427).
+    await expect.poll(() => storedWorld(page, world.id)).not.toBe(beforeEnd);
+    await removeEnd.click();
+    await expect(addEnd).toBeVisible();
+    await expect.poll(() => storedWorld(page, world.id)).toBe(beforeEnd);
   }
 });

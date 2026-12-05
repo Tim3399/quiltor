@@ -181,16 +181,26 @@ function StoryboardWorkspaceInner({
   );
   // The window changes into the range where the library hides the board: close it, unless the
   // author chose it herself or the board is empty.
-  const boardIsEmpty = useLatest(activeNodes.length === 0);
+  const boardIsEmptyRef = useLatest(activeNodes.length === 0);
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia(LIBRARY_COVERS_MAP_QUERY);
     const follow = () => {
-      if (media.matches && !libraryChosen.current && !boardIsEmpty.current) setLibraryOpen(false);
+      if (media.matches && !libraryChosen.current && !boardIsEmptyRef.current)
+        setLibraryOpen(false);
     };
     media.addEventListener?.("change", follow);
     return () => media.removeEventListener?.("change", follow);
   }, []);
+  // The board that is shown changes (switcher, a new board, a jump to a card or board on another
+  // one): the same rule as at the start, for the board now shown. The start value was read for the
+  // first board; a target on another board, or any later change, left it standing (F-449-2).
+  // Her own choice stays.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the shown board changes, not when its cards do
+  useEffect(() => {
+    if (libraryChosen.current) return;
+    setLibraryOpen(!libraryCoversMap() || boardIsEmptyRef.current);
+  }, [currentBoardId]);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
     setSelectedId(null);
     setSelectedEdgeId(edgeId);
