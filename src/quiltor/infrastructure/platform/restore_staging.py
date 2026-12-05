@@ -4,8 +4,9 @@ A restore copies a whole world database into a `quiltor-restore-*` or `quiltor-l
 folder in the system temp. `TemporaryDirectory` removes it on the way out, but a killed process
 never gets there. The folder is shared with every other program, so the sweep is narrow: a
 folder goes only if it carries our marker, is older than a day, and the process named in the
-marker is gone. A folder without a marker (Quiltor 3.26.2 and 3.26.3 made those) stays and is
-logged: nothing proves it is ours.
+marker is gone. A folder without a marker (Quiltor 3.26.2 and 3.26.3 made those) goes only after
+a week: nobody else uses these prefixes, no restore runs that long, and leaving it would leave
+a whole world database readable in the shared temp for everyone the old versions hit.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
 MARKER = "quiltor-owner.json"
 #: A restore takes minutes; a day leaves room for a machine that slept.
 MIN_AGE_SECONDS = 24 * 60 * 60
+#: Folders from before the marker: a week rules out a restore that is still running.
+UNMARKED_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 def _windows_start(pid: int) -> str | None:
@@ -94,6 +97,7 @@ def restore_staging(prefix: str) -> Iterator[str]:
 class Swept:
     removed: list[str] = field(default_factory=list)
     unmarked: list[str] = field(default_factory=list)
+    removed_unmarked: list[str] = field(default_factory=list)
     failed: int = 0
 
 
@@ -121,7 +125,11 @@ def sweep_restore_staging(
                 continue
             marker = folder / MARKER
             if not marker.is_file():
-                result.unmarked.append(name)
+                if now() - info.st_mtime < UNMARKED_MIN_AGE_SECONDS:
+                    result.unmarked.append(name)
+                    continue
+                shutil.rmtree(folder)
+                result.removed_unmarked.append(name)
                 continue
             owner = json.loads(marker.read_text(encoding="utf-8"))
             if not isinstance(owner, dict) or alive(owner):
@@ -147,6 +155,8 @@ def start_restore_sweep(log: Callable[[str, str, dict[str, object]], None]) -> t
                     "storage.restore_staging_swept",
                     {"removed": len(swept.removed), "failed": swept.failed},
                 )
+            for name in swept.removed_unmarked:
+                log("info", "storage.restore_staging_unmarked_removed", {"folder": name})
             if swept.unmarked:
                 log("info", "storage.restore_staging_unmarked", {"kept": len(swept.unmarked)})
         except Exception as exc:  # noqa: BLE001 -- housekeeping never ends a server
@@ -161,6 +171,7 @@ __all__ = [
     "MARKER",
     "MIN_AGE_SECONDS",
     "PREFIXES",
+    "UNMARKED_MIN_AGE_SECONDS",
     "Swept",
     "process_start",
     "restore_staging",

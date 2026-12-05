@@ -16,6 +16,7 @@ from quiltor.infrastructure.platform import restore_staging
 from quiltor.infrastructure.platform.restore_staging import (
     MARKER,
     MIN_AGE_SECONDS,
+    UNMARKED_MIN_AGE_SECONDS,
     process_start,
     start_restore_sweep,
     sweep_restore_staging,
@@ -91,6 +92,29 @@ class RestoreStagingTests(unittest.TestCase):
         self.assertEqual(len(swept.unmarked), 2)
         self.assertEqual(len(list(self.temp.iterdir())), 2)
 
+    def test_an_unmarked_folder_older_than_a_week_goes(self):
+        for prefix in ("quiltor-restore-", "quiltor-local-restore-"):
+            self.age(
+                Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp)), UNMARKED_MIN_AGE_SECONDS + 60
+            )
+        swept = sweep_restore_staging(self.temp)
+        self.assertEqual(len(swept.removed_unmarked), 2)
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_an_unmarked_folder_younger_than_a_week_stays(self):
+        folder = Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp))
+        self.age(folder, UNMARKED_MIN_AGE_SECONDS - 600)
+        self.assertEqual(sweep_restore_staging(self.temp).removed_unmarked, [])
+        self.assertTrue(folder.exists())
+
+    def test_an_old_unmarked_folder_of_another_prefix_stays(self):
+        for prefix in ("quiltor-suite-", "quiltor-restorex-", "other-quiltor-restore-"):
+            self.age(
+                Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp)), UNMARKED_MIN_AGE_SECONDS + 60
+            )
+        self.assertEqual(sweep_restore_staging(self.temp).removed_unmarked, [])
+        self.assertEqual(len(list(self.temp.iterdir())), 3)
+
     def test_the_folder_of_a_live_process_stays(self):
         folder = self.marked(
             "quiltor-restore-", {"pid": os.getpid(), "started": process_start(os.getpid())}
@@ -130,6 +154,8 @@ class RestoreStagingTests(unittest.TestCase):
         left = self.hard_end("quiltor-restore-")
         self.age(left)
         self.age(Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp)))
+        old = Path(tempfile.mkdtemp(prefix="quiltor-local-restore-", dir=self.temp))
+        self.age(old, UNMARKED_MIN_AGE_SECONDS + 60)
         real = sweep_restore_staging
         with patch.object(restore_staging, "sweep_restore_staging", lambda: real(self.temp)):
             start_restore_sweep(lambda *event: events.append(event)).join(30)
@@ -137,6 +163,7 @@ class RestoreStagingTests(unittest.TestCase):
             events,
             [
                 ("info", "storage.restore_staging_swept", {"removed": 1, "failed": 0}),
+                ("info", "storage.restore_staging_unmarked_removed", {"folder": old.name}),
                 ("info", "storage.restore_staging_unmarked", {"kept": 1}),
             ],
         )
