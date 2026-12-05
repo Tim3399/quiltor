@@ -192,6 +192,8 @@ export function App() {
       },
     };
   });
+  // A draft whose takeover was given up arrived on the server after all.
+  const [adoptedLate, setAdoptedLate] = useState<DocumentFamily | null>(null);
   const loadDocuments = useCallback(
     (
       {
@@ -212,6 +214,8 @@ export function App() {
         (family) => sameWorld && (saves?.[family].isDirty() ?? false),
       );
       documentsBinding.current = binding;
+      // Said of the documents that were shown; these may well hold the draft (F-427-15).
+      setAdoptedLate(null);
       // Also where rule 2 holds it back: it is what the server has.
       serverVersions.set("manuscript", loadedManuscript);
       serverVersions.set("figures", loadedFigures);
@@ -626,8 +630,6 @@ export function App() {
   // The family whose draft is being taken over, until the answer, giving up, or 30 s: no save of
   // it is tried again on its own meanwhile (F-427-11).
   const [adopting, setAdopting] = useState<DocumentFamily | null>(null);
-  // A draft whose takeover was given up arrived on the server after all.
-  const [adoptedLate, setAdoptedLate] = useState<DocumentFamily | null>(null);
   const liveRecoveryRef = useLatest(recoveryFamily);
   const adoptingRef = useLatest(adopting);
   // A save that failed for want of a server is tried again on its own (T-427, plan 2.7) -- not

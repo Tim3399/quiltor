@@ -21,6 +21,10 @@ const shell = vi.hoisted(() => ({
 }));
 // Whether the selected world is still the one the documents were loaded for.
 const selected = vi.hoisted(() => ({ here: true }));
+// The session's load, to load other documents as opening a world does.
+const session = vi.hoisted(() => ({
+  load: null as null | ((documents: LoadedWorldDocuments, binding: WorldBinding) => void),
+}));
 
 // Every change a history is given, with its options (T-454: a value from outside replaces the
 // editor's text instead of being merged into what the author is typing).
@@ -45,6 +49,7 @@ vi.mock("./useHistoryState", async (original) => {
 
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
+    session.load = load;
     useEffect(() => {
       load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
     }, [load]);
@@ -775,6 +780,19 @@ describe("a takeover that is not answered (T-427-3)", () => {
     await type("Anfang");
     await wait(1_000);
     await waitFor(() => expect(notice()?.textContent ?? "").not.toContain(LATE));
+  });
+
+  it("says no more that it was saved once other documents are loaded (F-427-15)", async () => {
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    await act(async () => answer(saved));
+    await soon();
+    expect(notice()).toHaveTextContent(LATE);
+    await act(async () =>
+      session.load?.(documents("Woanders"), { worldId: "world-b", generation: 2, source: "open" }),
+    );
+    await soon();
+    expect(notice()?.textContent ?? "").not.toContain(LATE);
   });
 
   it("is given up when closed: a later refusal does nothing", async () => {
