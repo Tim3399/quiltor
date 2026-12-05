@@ -67,7 +67,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+// Time passes on a virtual clock (T-475). The autosave debounce (800 ms) and the pauses that
+// prove "nothing was saved" used to be slept in real time, which was 2 to 3.6 s of a test that
+// otherwise needs a few hundred ms. `shouldAdvanceTime` keeps the clock moving with real time,
+// so findBy and waitFor still poll as before; `wait` jumps it forward and fires every timer due.
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 // The world the gateway pointed at when each save left; "" means no world was selected.
 let saves: { family: string; world: string; body?: string }[];
@@ -75,6 +79,7 @@ let selected: string;
 let holdManuscriptB: ReturnType<typeof deferred<void>> | null;
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   saves = [];
   selected = "";
   holdManuscriptB = null;
@@ -122,6 +127,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   history.replaceState(null, "", "/");
 });
@@ -239,14 +245,9 @@ async function restoreBackupBehindReload() {
   await screen.findByText("Sicherung");
   fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
   const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
-  vi.useFakeTimers();
-  try {
-    const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
-    fireEvent.pointerDown(confirm, { pointerId: 1 });
-    await vi.advanceTimersByTimeAsync(3000);
-  } finally {
-    vi.useRealTimers();
-  }
+  const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+  fireEvent.pointerDown(confirm, { pointerId: 1 });
+  await vi.advanceTimersByTimeAsync(3000);
   return screen.findByRole("button", { name: "Quiltor neu laden" });
 }
 
@@ -265,14 +266,9 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     await screen.findByText("Sicherung");
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
     const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
-    vi.useFakeTimers();
-    try {
-      const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
-      fireEvent.pointerDown(confirm, { pointerId: 1 });
-      await vi.advanceTimersByTimeAsync(3000);
-    } finally {
-      vi.useRealTimers();
-    }
+    const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+    fireEvent.pointerDown(confirm, { pointerId: 1 });
+    await vi.advanceTimersByTimeAsync(3000);
     const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
     expect(restore).toHaveBeenCalledOnce();
 
