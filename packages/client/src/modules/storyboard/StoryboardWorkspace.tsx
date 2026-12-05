@@ -192,6 +192,15 @@ function StoryboardWorkspaceInner({
     media.addEventListener?.("change", follow);
     return () => media.removeEventListener?.("change", follow);
   }, []);
+  // The board that is shown changes (switcher, a new board, a jump to a card or board on another
+  // one): the same rule as at the start, for the board now shown. The start value was read for the
+  // first board; a target on another board, or any later change, left it standing (F-449-2).
+  // Her own choice stays.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the shown board changes, not when its cards do
+  useEffect(() => {
+    if (libraryChosen.current) return;
+    setLibraryOpen(!libraryCoversMap() || boardIsEmptyRef.current);
+  }, [currentBoardId]);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
     setSelectedId(null);
     setSelectedEdgeId(edgeId);
