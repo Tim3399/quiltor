@@ -194,13 +194,13 @@ class Hanging:
 
 
 class Present:
-    def exists(self, *_args: Any) -> bool:
+    def exists(self, owner_sub: str, world_id: str) -> bool:
         return True
 
-    def revisions(self, *_args: Any) -> dict[str, int]:
+    def revisions(self, owner_sub: str, world_id: str) -> dict[str, int]:
         return {}
 
-    def revision(self, *_args: Any) -> int:
+    def revision(self, owner_sub: str, world_id: str) -> int:
         return 0
 
 
@@ -210,6 +210,9 @@ class Quiet:
     def increment(self, *_args: Any, **_kwargs: Any) -> None: ...
 
     def observe(self, *_args: Any, **_kwargs: Any) -> None: ...
+
+    def snapshot(self) -> dict[str, Any]:
+        return {}
 
     def record(self, *_args: Any, **_kwargs: Any) -> str:
         return "interaction"
@@ -424,6 +427,7 @@ class NeighbourProcessTests(TwoProcessTestCase):
             owner_sub="konto-b", world_id=WORLD, idempotency_key="b", intent={}, execution={}
         )
         deadline = time.monotonic() + 30
+        waiting = -1
         while time.monotonic() < deadline:
             with store._connection() as conn:
                 waiting = conn.execute(

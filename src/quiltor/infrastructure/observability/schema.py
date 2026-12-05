@@ -119,6 +119,8 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "file": _text(),
     "transfer_encoding_present": _boolean,
     "roles_claim_present": _boolean,
+    # An assistant job's id, a random hex string (T-453).
+    "job_id": _matching(_REQUEST_ID_RE, 64),
 }
 
 _REQUEST = frozenset({"request_id", "method", "route"})
@@ -188,6 +190,10 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, when another start on the same data folder holds the start lock too
     # long: which of the two places waited (build or run); the start goes on (T-437).
     "startup.lock_timeout": frozenset({"operation"}),
+    # modules/assistant/jobs.py, when a job was released while this process computed it
+    # (an orderly end, or a start that took it for an ended neighbour's): its result is not
+    # written (T-453).
+    "assistant.result_discarded": frozenset({"job_id"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

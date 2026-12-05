@@ -288,7 +288,7 @@ class StartOrderTests(_TempTestCase):
                 self.assertIs(application.assistant_jobs.recover_on_start, recover)
             self.assertTrue(self._free())
 
-    def test_the_runner_is_named_after_this_processs_file(self):
+    def test_the_runner_is_named_after_the_file_of_this_process(self):
         application = self._build()
         with application.starting():
             presence = present(application.presence)
