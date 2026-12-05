@@ -46,6 +46,7 @@ export const worlds = {
   createWorld: "Create world",
   loadingWorlds: "Loading worlds …",
   openingWorkshop: "Opening workshop …",
+  openingSlow: "This is taking longer than usual.",
   unreachable: "Workshop unavailable",
   restartServerHint: "Start the local server with {code} and reload the page.",
   languageChoice: "Language",

@@ -1029,6 +1029,7 @@ export function App() {
         needsSignIn={session.needsSignIn}
         authError={session.authError}
         opening={session.opening}
+        onLeaveOpening={session.close}
         loadError={session.loadError}
         ready={Boolean(session.world && manuscript && figures && storyboards)}
         theme={preference}

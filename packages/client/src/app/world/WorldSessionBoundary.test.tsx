@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -44,6 +44,23 @@ describe("WorldSessionBoundary", () => {
     renderBoundary({ opening: true });
     expect(screen.getByText("Werkstatt wird geöffnet …")).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Welt öffnen" })).toBeNull();
+  });
+
+  it("offers the way back to the selection once the opening takes long", () => {
+    vi.useFakeTimers();
+    try {
+      const leave = vi.fn();
+      renderBoundary({ opening: true, onLeaveOpening: leave });
+      expect(screen.queryByRole("button", { name: "Zur Weltauswahl" })).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(screen.getByText("Das dauert länger als sonst.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Zur Weltauswahl" }));
+      expect(leave).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows the world selection when no world is on its way", () => {
