@@ -22,6 +22,27 @@ const shell = vi.hoisted(() => ({
 // Whether the selected world is still the one the documents were loaded for.
 const selected = vi.hoisted(() => ({ here: true }));
 
+// Every change a history is given, with its options (T-454: a value from outside replaces the
+// editor's text instead of being merged into what the author is typing).
+const changes = vi.hoisted(() => [] as { value: unknown; options: unknown }[]);
+vi.mock("./useHistoryState", async (original) => {
+  const actual = await original<typeof import("./useHistoryState")>();
+  return {
+    ...actual,
+    useHistoryState: (() => {
+      const history = actual.useHistoryState();
+      const { change } = history;
+      return {
+        ...history,
+        change: ((value: never, options?: never) => {
+          changes.push({ value, options });
+          return change(value, options);
+        }) as typeof change,
+      };
+    }) as typeof actual.useHistoryState,
+  };
+});
+
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
     useEffect(() => {
@@ -358,6 +379,26 @@ describe("taking a draft over", () => {
     expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 3, [MARK], expect.any(Function));
     expect(draftKeys()).toEqual([key]);
   });
+
+  it.each([
+    ["the server moved on", conflict(), 3],
+    ["the version it was written on is not known", undefined, undefined],
+  ])(
+    "replaces the text on the page when %s and the author has to decide",
+    async (_n, refusal, base) => {
+      keepPageDraft(
+        { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
+        { value: DRAFT, baseRevision: base, savedAt: Date.now() - 60_000 },
+        { isAlive: () => false },
+      );
+      vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockRejectedValue(refusal);
+      changes.length = 0;
+      renderApp();
+      await adopt();
+      await screen.findByRole("heading", { name: "Konflikt vergleichen" });
+      expect(changes).toEqual([{ value: DRAFT, options: { replacesText: true } }]);
+    },
+  );
 
   it("makes no second draft of it while the author has to decide", async () => {
     earlier();

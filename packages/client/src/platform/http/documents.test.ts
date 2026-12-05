@@ -1025,6 +1025,17 @@ describe("document HTTP v1 boundary", () => {
       expect(writers()).toEqual(["A1", "A2"]);
     });
 
+    it("is a new one once the same request, lost before, was stored", async () => {
+      answers = [() => at(7), lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "A2", "B1"]);
+    });
+
     it.each([
       ["another text", lost, body("anderer Entwurf"), 6],
       ["another expected version", lost, body("Entwurf"), 5],
