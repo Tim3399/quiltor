@@ -55,7 +55,8 @@ export async function startCloudEndpoint(): Promise<CloudEndpoint> {
   };
   const stop = async () => {
     await Promise.all(children.map(terminate));
-    rmSync(scratch, { recursive: true, force: true });
+    // As in test-hooks-server.ts: the locks of a dead process are freed a moment late on Windows.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   const output = () => logs.join("").slice(-4000);
 

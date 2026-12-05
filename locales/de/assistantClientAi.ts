@@ -40,7 +40,7 @@ export const assistantClientAi = {
   assistantErrorExtractionIncomplete:
     "Das Kapitel ließ sich nicht vollständig auswerten, zum Beispiel weil die Zeit für einen Teil oder den ganzen Auftrag abgelaufen ist. Es wurde nichts übernommen.",
   assistantErrorExtractionPartFailed:
-    "Die Auswertung brach in einem späteren Teil des Kapitels ab. Es wurde nichts übernommen; ein neuer Versuch beginnt wieder beim ersten Teil.",
+    "Von der Auswahl konnte kein Teil ausgewertet werden. Es wurde nichts übernommen. Versuche es noch einmal.",
   assistantEngineErrorUnknown: "Die eigene Engine konnte den Auftrag nicht ausführen.",
   webllmTitle: "KI im Browser",
   webllmChecking: "Prüfe, ob das Modell schon auf diesem Gerät liegt …",

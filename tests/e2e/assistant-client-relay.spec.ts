@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page, Request, Route } from "@playwright/test";
 import { ROOT } from "./support/python-process";
+import { seedManuscriptWorld } from "./support/seed";
 import { startTestHooksServer, type TestHooksServer } from "./support/test-hooks-server";
 import { test as base, createTestWorld, expect } from "./support/world-fixture";
 
@@ -443,4 +445,73 @@ test("A job of another session says so and can be cancelled", async ({ page }) =
   await drawer.getByRole("button", { name: "Anfrage abbrechen" }).click();
   await cancelled;
   await expect(notice).toHaveCount(0);
+});
+
+// T-416: a part that fails costs its own stretch, not the whole job.
+test("A failed part leaves the rest and a note on what is missing", async ({ page }) => {
+  // Each chapter fills more than half of a group's budget, so each is a group, and a call, of
+  // its own. The second chapter's call and its one retry get a 400.
+  const body = "Der Morgen lag still über dem Hafen. ".repeat(160);
+  const chapters = ["Ankunft", "Der Nebel", "Abfahrt"].map((title, index) => ({
+    id: `c${index + 1}`,
+    title,
+    body,
+    note: "",
+  }));
+  const world = await seedManuscriptWorld(
+    page,
+    "Teilergebnis",
+    { chapters, folders: [], activeChapterId: "c1" } as never,
+    { open: false },
+  );
+  let calls = 0;
+  await page.route(PROVIDER, (route) => {
+    if (route.request().method() === "OPTIONS")
+      return route.fulfill({ status: 204, headers: CORS });
+    calls += 1;
+    if (calls === 2 || calls === 3)
+      return route.fulfill({ status: 400, headers: CORS, json: { error: { code: "refused" } } });
+    const answer = completion("");
+    answer.json.choices[0].message.content = JSON.stringify({
+      proposals: [
+        {
+          kind: "create_element",
+          tempId: `new:p${calls}`,
+          element: { type: "person", name: calls === 1 ? "Ada Brandt" : "Igor Stein" },
+        },
+      ],
+      citations: [],
+      message: "Eine neue Figur.",
+    });
+    return route.fulfill(answer);
+  });
+  const drawer = await openAssistant(page, world.id);
+  await drawer
+    .getByRole("button", { name: "Manuskriptbereich" })
+    .or(drawer.getByRole("combobox", { name: "Manuskriptbereich" }))
+    .click();
+  await page.getByRole("option", { name: "den Kapiteln im Buch" }).click();
+  await drawer.getByRole("button", { name: "Welt aktualisieren" }).click();
+
+  const note = drawer.locator(".assistant-missing");
+  const line = "„Der Nebel“, das ganze Kapitel (die KI war nicht erreichbar)";
+  const expectPartialResult = async () => {
+    await expect(note).toContainText("Nicht alles wurde gelesen.");
+    await expect(note.getByRole("listitem")).toHaveText([line]);
+    await expect(note).toContainText("für dieses Kapitel noch einmal.");
+    await expect(
+      drawer.getByText("2 Vorschläge vorbereitet, aber nicht alles wurde gelesen."),
+    ).toBeVisible();
+    await expect(drawer.getByText("Ada Brandt").first()).toBeVisible();
+    await expect(drawer.getByText("Igor Stein").first()).toBeVisible();
+  };
+  await expectPartialResult();
+  expect(calls).toBe(4);
+  const accessibility = await new AxeBuilder({ page }).include(".assistant-missing").analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await page.reload();
+  await showAssistant(page);
+  await expectPartialResult();
+  expect(calls).toBe(4);
 });
