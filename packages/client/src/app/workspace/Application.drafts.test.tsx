@@ -806,20 +806,21 @@ describe("a takeover that is not answered (T-427-3)", () => {
       { isAlive: () => false },
     );
     // The answers in the order the takeovers were sent, whichever family is offered first.
-    const answers: ((result: unknown) => void)[] = [];
-    for (const gateway of [
-      quiltorClient.application.manuscript,
-      quiltorClient.application.storyWorld,
-    ]) {
-      vi.spyOn(gateway, "saveExpected").mockImplementation(
-        (_data, _revision, _continues, onSent) => {
-          onSent?.(MARK);
-          return new Promise((resolve) => {
-            answers.push(resolve as (result: unknown) => void);
-          });
-        },
-      );
-    }
+    type Answer = Awaited<ReturnType<typeof quiltorClient.application.manuscript.saveExpected>>;
+    const answers: ((result: Answer) => void)[] = [];
+    const hold = (
+      _data: unknown,
+      _revision: number,
+      _continues?: readonly SaveMark[],
+      onSent?: (mark: SaveMark) => void,
+    ) => {
+      onSent?.(MARK);
+      return new Promise<Answer>((resolve) => {
+        answers.push(resolve);
+      });
+    };
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(hold);
+    vi.spyOn(quiltorClient.application.storyWorld, "saveExpected").mockImplementation(hold);
     await takeOverAndWait(30_000);
     // The first takeover is given up; the other draft is offered and taken over.
     fireEvent.click(close());
