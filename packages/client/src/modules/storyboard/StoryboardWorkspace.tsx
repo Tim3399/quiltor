@@ -202,6 +202,7 @@ function StoryboardWorkspaceInner({
   useEffect(() => {
     if (libraryChosen.current) return;
     if (boardIsEmptyRef.current) setLibraryOpen(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the change of board arrives through several paths (switcher, new board, jump to a card or board, undo, deletion), each calling setActiveBoardId; the rule reads the window (matchMedia) and whether the shown board is empty after the commit, and her own choice lives in a ref a render may not read, so it cannot be derived in render or hung on one event handler
     else if (libraryCoversMap()) setLibraryOpen(false);
   }, [currentBoardId]);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
