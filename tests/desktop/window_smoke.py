@@ -234,6 +234,8 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     environment.pop("QUILTOR_DATA_DIR", None)
     command = [sys.executable, str(Path(__file__).resolve()), "--window", step]
     command += ["--report", str(report), "--watch-seconds", str(watch_seconds)]
+    if os.environ.get("SMOKE_DIAGNOSE") == "1":
+        diagnose(name)
     process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL)
     limit = START_SECONDS + (PDF_SECONDS + watch_seconds if step == "export" else 0)
     try:
@@ -249,8 +251,42 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     return result
 
 
+def diagnose(name: str) -> None:
+    """Before a start: who holds the usual port, in which state, and which Pythons still run."""
+    if sys.platform == "win32":
+        commands = [
+            ["netstat", "-ano", "-p", "TCP"],
+            ["tasklist", "/FI", "IMAGENAME eq python.exe"],
+        ]
+    else:
+        commands = [
+            ["lsof", "-nP", f"-iTCP:{USUAL_PORT}"],
+            ["netstat", "-an", "-p", "tcp"],
+            ["ps", "-axo", "pid,ppid,stat,etime,command"],
+        ]
+    for command in commands:
+        try:
+            done = subprocess.run(command, capture_output=True, text=True, timeout=20, check=False)
+            lines = done.stdout.splitlines()
+        except (OSError, subprocess.SubprocessError) as error:
+            lines = [f"{command[0]} failed: {error!r}"]
+        if command[0] in ("netstat", "lsof"):
+            lines = [line for line in lines if str(USUAL_PORT) in line]
+        if command[0] in ("ps", "tasklist"):
+            lines = [
+                line for line in lines if "python" in line.lower() or "quiltor" in line.lower()
+            ]
+        print(f"diagnose before {name}: {' '.join(command)}", flush=True)
+        for line in lines[:40]:
+            print(f"  {line}", flush=True)
+
+
 def taken_port() -> socket.socket:
     holder = socket.socket()
+    if os.name != "nt":
+        # As the app asks: beside the last window's connections in TIME_WAIT (POSIX only; on
+        # Windows the option would let the app share the port with this holder).
+        holder.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     holder.bind(("127.0.0.1", USUAL_PORT))
     holder.listen()
     return holder

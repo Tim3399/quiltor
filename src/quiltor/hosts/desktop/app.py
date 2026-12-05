@@ -100,6 +100,13 @@ def owner_url(port: int, identity) -> str:
 def _free_port(preferred: int = DEFAULT_PORT) -> int:
     for port in (preferred, 0):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            if os.name != "nt":
+                # Asked the way the server binds (allow_reuse_address on POSIX). Without it the
+                # connections of a window closed a moment ago, in TIME_WAIT for up to a minute,
+                # made the usual port look taken: the next start went elsewhere and saw none of
+                # what its window keeps (T-458, measured on macOS). A listening socket still
+                # refuses the bind. On Windows the option would let two servers share the port.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(("127.0.0.1", port))
                 return probe.getsockname()[1]

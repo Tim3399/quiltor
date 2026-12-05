@@ -79,6 +79,8 @@ def _print(window, target: Path, timeout: int, paper_mm: tuple[float, float]) ->
         return core.PrintToPdfAsync(str(target), settings)
 
     task = _on_window_thread(form, start)
+    if task is None:
+        raise RuntimeError("WebView2 started no print.")
     deadline = time.monotonic() + timeout
     while not task.IsCompleted:
         if time.monotonic() > deadline:
