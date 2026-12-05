@@ -1,11 +1,13 @@
 import type { Page } from "@playwright/test";
 import { mockExampleWorld } from "./support/example-world";
-import { expect, test } from "./support/world-fixture";
+import { createTestWorld, expect, test } from "./support/world-fixture";
 
 /**
- * T-449: on a phone on its side the storyboard's element library is a sheet over the whole map
- * (flat landscape, up to 820x520). It used to open at the start and hid the board and its dock;
- * now it begins closed there, and everywhere else it begins open as before.
+ * T-449, D-385: up to 820px wide the storyboard's element library is a sheet over the map. Up to
+ * 980px high it hides at least one button of the map's dock, and up to 520px high it takes the
+ * whole map. It used to open at the start and hid the board; now it begins closed there, whether
+ * the phone lies or stands, and the toolbar's button opens it. Everywhere else it begins open as
+ * before. An empty storyboard keeps it open: the library is where the first card comes from.
  */
 
 const TOGGLE = "Elementbibliothek ein-/ausblenden";
@@ -17,6 +19,15 @@ async function openStoryboard(page: Page, theme: "light" | "dark" = "light") {
   }, theme);
   await mockExampleWorld(page, { include: ["base", "edge"] });
   await page.goto("/?world=example-world");
+  await page.getByRole("button", { name: "Storyboard", exact: true }).click();
+  await expect(page.locator(".react-flow__pane")).toBeVisible();
+  await page.waitForTimeout(500);
+}
+
+/** A world whose storyboard has no card yet. */
+async function openEmptyStoryboard(page: Page) {
+  const world = await createTestWorld(page, `Leeres Storyboard ${crypto.randomUUID()}`);
+  await page.goto(`/?world=${world.id}`);
   await page.getByRole("button", { name: "Storyboard", exact: true }).click();
   await expect(page.locator(".react-flow__pane")).toBeVisible();
   await page.waitForTimeout(500);
@@ -56,12 +67,16 @@ async function dockReached(page: Page) {
   );
 }
 
-for (const [width, height] of [
-  [667, 320],
-  [740, 360],
-  [820, 520],
+for (const [width, height, how] of [
+  [667, 320, "on its side"],
+  [740, 360, "on its side"],
+  [820, 520, "on its side"],
+  [360, 640, "standing"],
+  [360, 740, "standing"],
+  [390, 844, "standing"],
+  [768, 900, "a small tablet standing"],
 ] as const) {
-  test.describe(`On a ${width}x${height} touch screen on its side`, () => {
+  test.describe(`On a ${width}x${height} touch screen, ${how}`, () => {
     test.use({ viewport: { width, height }, hasTouch: true });
 
     for (const theme of ["light", "dark"] as const) {
@@ -92,12 +107,13 @@ for (const [width, height] of [
 }
 
 /** F-449-1: turning the phone after entering the board. The start state is read once; turning
- *  must not put the library back over the whole map unless the author chose it herself. */
+ *  must not put the library back over the board unless the author chose it herself. */
 test.describe("Turning the phone in the storyboard", () => {
   test.use({ hasTouch: true });
 
-  test("standing to lying closes a library she did not choose", async ({ page }) => {
-    await page.setViewportSize({ width: 360, height: 740 });
+  test("a window that becomes low closes a library she did not choose", async ({ page }) => {
+    // High enough for the library to begin open (the tall end of a tablet's range).
+    await page.setViewportSize({ width: 600, height: 1000 });
     await openStoryboard(page);
     await expect(library(page)).toBeVisible();
     await page.setViewportSize({ width: 740, height: 360 });
@@ -108,7 +124,6 @@ test.describe("Turning the phone in the storyboard", () => {
   test("a library she opened herself stays open when the phone is turned", async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await openStoryboard(page);
-    await page.getByRole("button", { name: TOGGLE }).tap();
     await expect(library(page)).toHaveCount(0);
     await page.getByRole("button", { name: TOGGLE }).tap();
     await expect(library(page)).toBeVisible();
@@ -125,16 +140,40 @@ test.describe("Turning the phone in the storyboard", () => {
     await page.waitForTimeout(500);
     await expect(library(page)).toHaveCount(0);
   });
+
+  test("an empty storyboard keeps it open when the window becomes low", async ({ page }) => {
+    await page.setViewportSize({ width: 600, height: 1000 });
+    await openEmptyStoryboard(page);
+    await expect(library(page)).toBeVisible();
+    await page.setViewportSize({ width: 740, height: 360 });
+    await page.waitForTimeout(500);
+    await expect(library(page)).toBeVisible();
+  });
 });
 
-test.describe("The limit lies at 820x520", () => {
+test.describe("An empty storyboard begins with the library open", () => {
+  test.use({ hasTouch: true });
+
+  for (const [width, height] of [
+    [390, 844], // standing
+    [667, 320], // on its side
+  ] as const) {
+    test(`${width}x${height}`, async ({ page }) => {
+      await page.setViewportSize({ width, height });
+      await openEmptyStoryboard(page);
+      await expect(library(page)).toBeVisible();
+    });
+  }
+});
+
+test.describe("The limit lies at 820x980", () => {
   test.use({ hasTouch: true });
 
   for (const [width, height, closed] of [
-    [820, 520, true],
-    [821, 520, false],
-    [820, 521, false],
-    [667, 521, false],
+    [820, 980, true],
+    [821, 980, false],
+    [820, 981, false],
+    [667, 981, false],
   ] as const) {
     test(`${width}x${height}: the library begins ${closed ? "closed" : "open"}`, async ({
       page,
@@ -146,14 +185,13 @@ test.describe("The limit lies at 820x520", () => {
   }
 });
 
-test.describe("Where the library does not hide the whole map it begins open as before", () => {
+test.describe("Where the library hides nothing it begins open as before", () => {
   test.use({ hasTouch: true });
 
   for (const [width, height] of [
     [844, 390], // beside the map, a column of its own
-    [768, 1024], // tablet
+    [768, 1024], // tablet: the sheet ends above the dock
     [1280, 800], // desktop
-    [390, 844], // phone upright, a sheet over part of the map
   ] as const) {
     test(`${width}x${height}`, async ({ page }) => {
       await page.setViewportSize({ width, height });

@@ -68,13 +68,18 @@ import {
 import "./StoryboardWorkspace.css";
 
 /**
- * Where the element library is a sheet over the whole map: the same limits as the stylesheet's
- * flat-landscape rule (`max-width: 820px` and `max-height: 520px`, StoryboardWorkspace.css),
- * where the sheet takes the map's full size. A library that opens there at the start hides the
- * board and its dock (T-449); it begins closed, and the toolbar's button opens it. Elsewhere it
- * begins open as before: beside the map, or as a sheet over part of it.
+ * Where the element library is a sheet over the map and hides part of the board or of its dock.
+ * Up to 820px wide it is a sheet (StoryboardWorkspace.css); the sheet ends at 705px at most
+ * (685px from 768px wide), and the dock's tower of five buttons begins 276px above the bottom of
+ * the window, so below 981px of height at least one button lies under the sheet, and below 521px
+ * the sheet takes the whole map (T-449, D-385: measured in dev/D-T-449-1.md). A library that is
+ * open at the start hides the board there; it begins closed, and the toolbar's button opens it.
+ * Beside the map (wider than 820px) and in a window that is high enough it begins open as before.
+ *
+ * An empty storyboard keeps it open: the library is where the first card comes from, and the
+ * map has nothing to be hidden.
  */
-const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 520px)";
+const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 980px)";
 
 function libraryCoversMap(): boolean {
   return (
@@ -142,19 +147,16 @@ function StoryboardWorkspaceInner({
   const [boardTrail, setBoardTrail] = useState<string[]>([activeBoardId]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [libraryOpen, setLibraryOpen] = useState(() => !libraryCoversMap());
+  // Closed at the start where it would hide the board, unless the board is empty (see
+  // LIBRARY_COVERS_MAP_QUERY).
+  const [libraryOpen, setLibraryOpen] = useState(
+    () =>
+      !libraryCoversMap() ||
+      !state.nodes.some((node) => node.boardId === (boards[0]?.id ?? DEFAULT_STORYBOARD_ID)),
+  );
   // Whether the author opened or closed the library herself; only then is her choice kept when
   // the window turns. Until then it follows the window (F-449-1).
   const libraryChosen = useRef(false);
-  useEffect(() => {
-    if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia(LIBRARY_COVERS_MAP_QUERY);
-    const follow = () => {
-      if (media.matches && !libraryChosen.current) setLibraryOpen(false);
-    };
-    media.addEventListener?.("change", follow);
-    return () => media.removeEventListener?.("change", follow);
-  }, []);
   const [minimapVisible, setMinimapVisible] = useState(true);
   const { interactive, setInteractive, arrangementProps } = useArrangementLock();
   const [query, setQuery] = useState("");
@@ -177,6 +179,18 @@ function StoryboardWorkspaceInner({
     () => state.edges.filter((edge) => edge.boardId === currentBoardId),
     [currentBoardId, state.edges],
   );
+  // The window changes into the range where the library hides the board: close it, unless the
+  // author chose it herself or the board is empty.
+  const boardIsEmpty = useLatest(activeNodes.length === 0);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(LIBRARY_COVERS_MAP_QUERY);
+    const follow = () => {
+      if (media.matches && !libraryChosen.current && !boardIsEmpty.current) setLibraryOpen(false);
+    };
+    media.addEventListener?.("change", follow);
+    return () => media.removeEventListener?.("change", follow);
+  }, []);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
     setSelectedId(null);
     setSelectedEdgeId(edgeId);
