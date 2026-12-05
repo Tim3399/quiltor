@@ -1394,6 +1394,7 @@ def run(
             except (OSError, sqlite3.Error) as exc:
                 print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
                 sys.exit(1)
+            app.sweep_staging()
             on_listening()
             listening.serve_forever()
     except KeyboardInterrupt:

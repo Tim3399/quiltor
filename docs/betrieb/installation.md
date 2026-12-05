@@ -414,6 +414,10 @@ zwei Prozessen aber nicht überall geschützt.
 - Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,
   das keine Dateisperren kennt, gilt die Regel nicht: Dort bricht jeder Start die laufenden
   Aufträge ab. Den Ordner nicht löschen, solange ein Quiltor läuft.
+- **Reste abgebrochener Importe und Sicherungen** räumt ein Quiltor, das beim Start allein am
+  Datenordner war, im Hintergrund weg, sobald sie älter als 24 Stunden sind. Im Log steht dann
+  `storage.staging_swept` mit der Anzahl. Neben einem anderen Quiltor, auf einem Laufwerk ohne
+  Dateisperren oder in verlinkten Unterordnern des Datenordners räumt es nichts weg.
 - Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
   danach weiter, ist für spätere Starts aber nicht sichtbar.
 

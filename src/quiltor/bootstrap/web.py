@@ -35,8 +35,14 @@ from quiltor.bootstrap.application import (
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
 from quiltor.infrastructure.platform.ports import AppDirectories
-from quiltor.infrastructure.platform.process_presence import OTHERS, ProcessPresence, start_lock
+from quiltor.infrastructure.platform.process_presence import (
+    ALONE,
+    OTHERS,
+    ProcessPresence,
+    start_lock,
+)
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
 from quiltor.modules.identity.auth import SessionData
@@ -44,6 +50,8 @@ from quiltor.modules.identity.service import Identity, LocalIdentity
 from quiltor.modules.writing_assistance import WritingAssistanceService
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+#: How long an ending server waits for its sweep; that looks for the stop between two files.
+SWEEP_STOP_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,6 +397,9 @@ class WebApplication:
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
     # Who else runs on this data folder; None until `starting` (T-437).
     presence: ProcessPresence | None = None
+    # The sweep of `sweep_staging`, while it runs (T-435).
+    sweeping: threading.Thread | None = None
+    stop_sweeping: threading.Event = field(default_factory=threading.Event)
 
     @property
     def installable(self) -> bool:
@@ -437,6 +448,35 @@ class WebApplication:
     def prepare(self) -> None:
         self.application.worlds.prepare()
 
+    def sweep_staging(self) -> None:
+        """Remove staging files a killed process left, beside the server (T-435).
+
+        Only a process that was surely alone on the data folder when it started sweeps. It never
+        delays or fails a start.
+        """
+        if self.presence is None or self.presence.state != ALONE:
+            return
+
+        def sweep() -> None:
+            try:
+                swept = sweep_orphaned_staging(
+                    self.data_directory, stopped=self.stop_sweeping.is_set
+                )
+                if swept.removed or swept.failed:
+                    self.observability.logger.event(
+                        "info",
+                        "storage.staging_swept",
+                        removed=swept.removed,
+                        failed=swept.failed,
+                    )
+            except Exception as exc:  # noqa: BLE001 -- housekeeping never ends a server
+                self.observability.logger.event(
+                    "warning", "storage.staging_swept", error_type=type(exc).__name__
+                )
+
+        self.sweeping = threading.Thread(target=sweep, name="staging-sweep", daemon=True)
+        self.sweeping.start()
+
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
         opened = self.application.worlds.open(world_id, session.sub)
         location = opened.paths.documents
@@ -474,6 +514,10 @@ class WebApplication:
         self.assistant_jobs.close()
         self.assistant.close()
         self.writing_assistance.close()
+        # The sweep ends before others may take this data folder for free.
+        self.stop_sweeping.set()
+        if self.sweeping is not None:
+            self.sweeping.join(timeout=SWEEP_STOP_SECONDS)
         if self.presence is not None:
             self.presence.leave()
 

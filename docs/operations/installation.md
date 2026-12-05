@@ -399,6 +399,10 @@ processes.
 - Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
   file locks the rule does not apply: every start aborts the running jobs there. Do not delete
   the folder while a Quiltor runs.
+- **What interrupted imports and backups leave behind** is removed in the background by a
+  Quiltor that was alone on the data folder when it started, once it is older than 24 hours. The
+  log then says `storage.staging_swept` with the count. Beside another Quiltor, on a drive
+  without file locks or in linked subfolders of the data folder it removes nothing.
 - If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
   on, but later starts do not see it.
 
