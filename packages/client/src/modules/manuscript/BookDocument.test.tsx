@@ -159,6 +159,11 @@ describe("BookDocument in a page nobody sees (T-459)", () => {
     await flushPromises();
     expect(noFrames).toHaveBeenCalled();
     expect(status(view)).toBe("false");
+
+    // Pagination runs one book at a time, for the whole module: a book left waiting here would
+    // hold up every later test in this file. Hand it the frames it asked for and let it finish.
+    for (const [run] of noFrames.mock.calls) act(() => run(performance.now()));
+    await vi.waitFor(() => expect(status(view)).toBe("true"), { timeout: 2000 });
   });
 });
 
