@@ -16,6 +16,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -33,6 +34,8 @@ UNMARKED_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 
 
 def _windows_start(pid: int) -> str | None:
+    if sys.platform != "win32":
+        return None
     import ctypes
     from ctypes import wintypes
 
@@ -62,7 +65,7 @@ def _windows_start(pid: int) -> str | None:
 def process_start(pid: int) -> str | None:
     """When process `pid` started, as an opaque token; None if no such process is running."""
     try:
-        if os.name == "nt":
+        if sys.platform == "win32":
             return _windows_start(pid)
         proc = Path(f"/proc/{pid}/stat")
         if Path("/proc/self/stat").exists():

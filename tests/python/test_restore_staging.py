@@ -205,6 +205,7 @@ class WiringTests(unittest.TestCase):
         app.observability.logger.event.assert_called_once_with(
             "info", "storage.restore_staging_unmarked", kept=2
         )
+        assert app.presence is not None
         app.presence.leave()
 
     def temp_root(self) -> str:
