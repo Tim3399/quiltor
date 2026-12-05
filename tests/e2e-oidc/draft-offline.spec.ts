@@ -46,6 +46,11 @@ const draftTexts = (page: Page) =>
       .filter((key) => key.startsWith("quiltor.draft.v2:user:"))
       .map((key) => JSON.parse(localStorage.getItem(key) ?? "{}").value.chapters[0].body as string),
   );
+async function cutOff(page: Page) {
+  await page.route("**/api/manuscript?*", (route) =>
+    route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
+  );
+}
 async function signOut(page: Page) {
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Abmelden" }).click();
@@ -87,8 +92,12 @@ test.describe("leaving on purpose", () => {
     expect(await draftKeys(page)).toEqual([
       expect.stringMatching(/^quiltor\.draft\.v2:user:e2e-author:/),
     ]);
+    // The server stays out of reach until the reload: once the browser is online again, the
+    // page would save the text on its own before (T-427-3).
+    await cutOff(page);
     await context.setOffline(false);
     await page.reload();
+    await page.unroute("**/api/manuscript?*");
     await expect(offer(page)).toBeVisible();
     await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
     await expect(page.getByLabel("Kapiteltext")).toContainText("Der Morgen lag still");
@@ -104,8 +113,12 @@ test.describe("leaving on purpose", () => {
     await context.setOffline(true);
     await type(page, "Entwurf.");
     await expect(page.locator(".app-notice")).toContainText(KEPT);
+    // The server stays out of reach until the reload: once the browser is online again, the
+    // page would save the text on its own before (T-427-3).
+    await cutOff(page);
     await context.setOffline(false);
     await page.reload();
+    await page.unroute("**/api/manuscript?*");
     await expect(offer(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(offer(page)).toHaveCount(0);
@@ -216,9 +229,7 @@ test.describe("T-427-3", () => {
     await context.setOffline(true);
     await type(page, "Entwurf.");
     await expect(page.locator(".app-notice")).toContainText(KEPT);
-    await page.route("**/api/manuscript?*", (route) =>
-      route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
-    );
+    await cutOff(page);
     await context.setOffline(false);
     await page.reload();
     await page.unroute("**/api/manuscript?*");
