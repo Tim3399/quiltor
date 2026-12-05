@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { Alert, Button, Dialog, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import {
+  ApplicationGatewayError,
   applicationErrorMessage,
   type ProjectTransferPreview,
   quiltorClient,
@@ -21,6 +22,10 @@ export function ProjectImportDialog({
 }) {
   const { t } = useI18n();
   const generation = useRef(0);
+  // The key of this file's import: the repeat of an import whose answer was lost carries the
+  // same one and gets the world the first made (T-431). A new file or a finished import
+  // starts a new key, so importing the same file again stays a second copy.
+  const requestKey = useRef<string | null>(null);
   const [archive, setArchive] = useState<File | null>(null);
   const [preview, setPreview] = useState<ProjectTransferPreview | null>(null);
   const [error, setError] = useState("");
@@ -30,6 +35,7 @@ export function ProjectImportDialog({
 
   const inspect = async (file: File) => {
     const nextGeneration = ++generation.current;
+    requestKey.current = null;
     setArchive(file);
     setPreview(null);
     setError("");
@@ -48,6 +54,21 @@ export function ProjectImportDialog({
     }
   };
 
+  const importFile = async (file: File) => {
+    const { projectTransfer } = quiltorClient.application;
+    requestKey.current ??= projectTransfer.createRequestKey();
+    try {
+      return await projectTransfer.importProject(file, requestKey.current);
+    } catch (reason) {
+      // An earlier attempt of this import blocks it: one more try under a new key.
+      if (!(reason instanceof ApplicationGatewayError) || reason.code !== "world.request_claimed") {
+        throw reason;
+      }
+      requestKey.current = projectTransfer.createRequestKey();
+      return await projectTransfer.importProject(file, requestKey.current);
+    }
+  };
+
   const importArchive = async () => {
     if ((!archive || !preview) && !committedWorld) return;
     if (importing) return;
@@ -57,9 +78,8 @@ export function ProjectImportDialog({
     setError("");
     let importCommitted = Boolean(committedWorld);
     try {
-      const world = committedWorld
-        ? committedWorld
-        : (await quiltorClient.application.projectTransfer.importProject(selected as File)).world;
+      const world = committedWorld ? committedWorld : (await importFile(selected as File)).world;
+      requestKey.current = null;
       if (!committedWorld && (archive !== selected || preview !== authorizedPreview)) return;
       setCommittedWorld(world);
       importCommitted = true;

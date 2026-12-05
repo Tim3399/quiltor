@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manuscriptFixture from "../../../../../contracts/fixtures/application-api/manuscript/wire.v1.json";
 import manuscriptExportFixture from "../../../../../contracts/fixtures/application-api/manuscript-export/preview.v1.json";
+import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
 import type {
@@ -535,7 +536,9 @@ describe("document HTTP v1 boundary", () => {
 
     expect(failure).toBeInstanceOf(NetworkFailure);
     expect(failure).toBeInstanceOf(TypeError);
-    expect(failure.message).toBe("Load failed");
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
     expect(failure.cause).toBe(original);
   });
 
@@ -726,6 +729,100 @@ describe("document HTTP v1 boundary", () => {
     expect((fetchMock.mock.calls[2][1] as RequestInit).headers).toEqual(
       expect.objectContaining({ "If-Match": '"7"' }),
     );
+  });
+
+  describe("naming the save (T-428)", () => {
+    const headersOf = (mock: ReturnType<typeof vi.fn>, call: number) =>
+      (mock.mock.calls[call][1] as RequestInit).headers as Record<string, string>;
+    const families = [
+      ["manuscript", () => application.manuscript, manuscriptFixture],
+      ["storyboards", () => application.storyboards, storyboardsFixture],
+      ["story world", () => application.storyWorld, storyWorldFixture],
+    ] as const;
+
+    it.each(families)("marks every %s save, also after a failed one", async (_n, gateway, wire) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(response(wire, { ETag: `"${wire.revision}"` }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 99 }))
+        .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:01", revision: 100 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const target = gateway();
+      expect(target.saveMark()).toBeUndefined();
+      const document = (await target.load()) as never;
+
+      await expect(target.save(document)).rejects.toThrow();
+      await target.save(document);
+      await target.save(document);
+
+      const sent = [1, 2, 3].map((call) => headersOf(fetchMock, call));
+      const [writer] = sent[0]["Quiltor-Save"].split(":");
+      expect(writer).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+      expect(sent.map((headers) => headers["Quiltor-Save"])).toEqual([
+        `${writer}:1`,
+        `${writer}:2`,
+        `${writer}:3`,
+      ]);
+      // The lost answer never moved the revision; the confirmed one did.
+      expect(sent.map((headers) => headers["If-Match"])).toEqual([
+        `"${wire.revision}"`,
+        `"${wire.revision}"`,
+        '"99"',
+      ]);
+      expect(sent.every((headers) => !("Quiltor-Save-Continues" in headers))).toBe(true);
+    });
+
+    it("is another writer in every gateway", async () => {
+      const fetchMock = vi.fn(async () => response({ ok: true, zeit: "12:00:00", revision: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const other = createHttpApplicationGateway(createPlatformGateway());
+      other.worlds.select(WORLD_ID);
+      await application.manuscript.saveExpected({ chapters: [] }, 0);
+      await other.manuscript.saveExpected({ chapters: [] }, 0);
+      expect(application.manuscript.saveMark()?.writer).not.toBe(
+        other.manuscript.saveMark()?.writer,
+      );
+    });
+
+    it("knows the mark as soon as the promise exists, and before any answer", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      void application.manuscript.saveExpected({ chapters: [] }, 0);
+      const first = application.manuscript.saveMark();
+      expect(first?.seq).toBe(1);
+      expect(headersOf(fetchMock, 0)["Quiltor-Save"]).toBe(`${first?.writer}:1`);
+      void application.manuscript.save({ chapters: [] });
+      expect(application.manuscript.saveMark()).toEqual({ writer: first?.writer, seq: 2 });
+    });
+
+    it("keeps the mark when the data cannot be encoded, and sends nothing", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      void application.manuscript.saveExpected({ chapters: [] }, 0);
+      const before = application.manuscript.saveMark();
+      const cyclic: Record<string, unknown> = {};
+      cyclic.self = cyclic;
+      const broken = { chapters: [], extension: cyclic } as never;
+      await expect(application.manuscript.saveExpected(broken, 0)).rejects.toThrow();
+      expect(application.manuscript.saveMark()).toEqual(before);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the saves a taken-over draft continues, and no header for none", async () => {
+      const fetchMock = vi.fn(async () => response({ ok: true, zeit: "12:00:00", revision: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const marks = [
+        { writer: "writer-aaaa", seq: 3 },
+        { writer: "writer-bbbb", seq: 1 },
+      ];
+      await application.manuscript.saveExpected({ chapters: [] }, 0, marks);
+      await application.manuscript.saveExpected({ chapters: [] }, 1, []);
+      expect(headersOf(fetchMock, 0)["Quiltor-Save-Continues"]).toBe(
+        "writer-aaaa:3, writer-bbbb:1",
+      );
+      expect("Quiltor-Save-Continues" in headersOf(fetchMock, 1)).toBe(false);
+    });
   });
 
   it("revalidates an explicitly reviewed revision when resolving a conflict", async () => {

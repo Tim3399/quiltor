@@ -110,7 +110,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
                 sub, "premium"
             ),
         )
-        self.addCleanup(self.runner.close)
+        self.close_before_teardown(self.runner.close)
 
     # S268-100: the role used to be checked only when the job was submitted. The worker
     # now asks the identity port (premium_confirmed) before it computes a server job.
@@ -166,7 +166,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
             metrics=TestMetrics(),
             server_job_gate=lambda sub: gateway.premium_confirmed(sub, "gold"),
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         for sub, roles, expected in (
             ("user-gold", ("gold",), "completed"),
             ("user-plain", ("premium",), "failed"),
@@ -191,7 +191,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
             structured_logger=SilentLogger(),
             metrics=TestMetrics(),
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         job, _ = runner.submit(
             owner_sub="local",
             world_id="a" * 32,
@@ -214,7 +214,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
             client_runtime_factory=lambda job, request: self.assistant,
             server_job_gate=lambda sub: gate_calls.append(sub) or False,
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         job, _ = runner.submit(
             owner_sub="user-premium",
             world_id="a" * 32,

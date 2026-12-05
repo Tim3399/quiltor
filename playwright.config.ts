@@ -35,6 +35,15 @@ const singleViewportSpecs = [
   // Every test sets its own size and touch (test.use or setViewportSize) to look at the library's
   // starting state at one window size; the project's viewport never reaches it (T-449).
   "**/storyboard-library-landscape.spec.ts",
+  // The answer of a world command is lost between server and page (T-431): what is sent, kept
+  // and asked again is the same at every viewport.
+  "**/world-create-lost-response.spec.ts",
+  "**/world-lost-response.spec.ts",
+  // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
+  // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
+  "**/save-answer-lost-cases.spec.ts",
+  // Keys against late renders (T-454): what the editor keeps does not depend on the viewport.
+  "**/editor-late-render.spec.ts",
 ];
 
 export default defineConfig({

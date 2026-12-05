@@ -32,7 +32,7 @@ import { ManuscriptExportDialog } from "./ManuscriptExportDialog";
 import { ManuscriptInspector, type ManuscriptInspectorRegister } from "./ManuscriptInspector";
 import { ManuscriptToolbar } from "./ManuscriptToolbar";
 import { markdownBody } from "./marks";
-import type { Chapter } from "./model";
+import type { Chapter, Manuscript, ManuscriptStructure } from "./model";
 import { PrintPreviewWorkspace } from "./PrintPreviewWorkspace";
 import { SelectionActions } from "./SelectionActions";
 import { manuscriptShortcut } from "./shortcuts";
@@ -47,6 +47,14 @@ import { WritingAidInspector } from "./WritingAidInspector";
 import type { TextWorkspaceProps } from "./workspaceTypes";
 import "./TextWorkspace.css";
 
+/** Whether the chapter already holds everything the patch would set. */
+function samePatch(chapter: Chapter, patch: Partial<Chapter>) {
+  return (Object.keys(patch) as Array<keyof Chapter>).every(
+    (key) =>
+      chapter[key] === patch[key] || JSON.stringify(chapter[key]) === JSON.stringify(patch[key]),
+  );
+}
+
 export function TextWorkspace({
   worldTitle,
   documentsReady = true,
@@ -54,6 +62,8 @@ export function TextWorkspace({
   figures,
   orphanedMentions = 0,
   onChange,
+  onUpdate,
+  epoch = 0,
   onOpenEntity,
   currentChapterId,
   onCurrentChapterId,
@@ -155,26 +165,53 @@ export function TextWorkspace({
   if (lastDeletedId && !manuscript.trash?.some((entry) => entry.chapter.id === lastDeletedId)) {
     setLastDeletedId("");
   }
-  const commitManuscript = (nextChapters: Chapter[], nextStructure = structure) => {
-    const byId = new Map(nextChapters.map((chapter) => [chapter.id, chapter]));
-    const ordered = flattenChapterIds(nextStructure).map((id) => {
-      const chapter = byId.get(id);
-      if (!chapter) throw new Error(`Binder references missing chapter ${id}`);
-      return chapter;
+  // Every change is made from the state as it is, not as it was rendered: a text typed since
+  // the last render must survive a note or a chapter moved in the same moment (T-454).
+  const update = (next: (manuscript: Manuscript) => Manuscript, onlyInEpoch?: number) =>
+    onUpdate
+      ? onUpdate(next, onlyInEpoch === undefined ? undefined : { onlyInEpoch })
+      : onChange(next(manuscript));
+  const commitStructure = (nextStructure: ManuscriptStructure, added: Chapter[] = []) =>
+    update((latest) => {
+      const byId = new Map(
+        [...latest.chapters, ...added].map((chapter) => [chapter.id, chapter] as const),
+      );
+      const ordered: Chapter[] = [];
+      for (const id of flattenChapterIds(nextStructure)) {
+        const chapter = byId.get(id);
+        // The chapter left meanwhile; a structure that still names it is out of date.
+        if (!chapter) return latest;
+        ordered.push(chapter);
+      }
+      return { ...latest, chapters: ordered, structure: nextStructure };
     });
-    onChange({ ...manuscript, chapters: ordered, structure: nextStructure });
-  };
-  const setChapters = (nextChapters: Chapter[]) => commitManuscript(nextChapters);
-  const patchCurrent = (patch: Partial<Chapter>) =>
-    current &&
-    setChapters(
-      chapters.map((chapter) => (chapter.id === current.id ? { ...chapter, ...patch } : chapter)),
+  // `again` repeats a report the editor has not got back. It changes nothing when it did arrive,
+  // and is void once another text was loaded.
+  const patchCurrent = (patch: Partial<Chapter>, again = false) => {
+    if (!current) return;
+    const { id } = current;
+    update(
+      (latest) => {
+        const chapter = latest.chapters.find((candidate) => candidate.id === id);
+        if (!chapter || (again && samePatch(chapter, patch))) return latest;
+        return {
+          ...latest,
+          // As before: in the order of the structure, which names every chapter.
+          structure: manuscriptStructure(latest),
+          chapters: orderedChapters(latest).map((candidate) =>
+            candidate.id === id ? { ...candidate, ...patch } : candidate,
+          ),
+        };
+      },
+      again ? epoch : undefined,
     );
+  };
   // While the versions panel is open the editor shows a historical text, so only the writing
   // paths (body, title, writing aid) are held back. The chapter's metadata -- note, story time,
   // "in the book" -- is not part of that comparison and stays editable; dropping it here would
   // lose what the author typed without a word (T-180).
-  const updateCurrent = (patch: Partial<Chapter>) => !history.open && patchCurrent(patch);
+  const updateCurrent = (patch: Partial<Chapter>, again = false) =>
+    !history.open && patchCurrent(patch, again);
   const writing = useWritingAssistance({
     selectionKey: currentId,
     current,
@@ -261,15 +298,21 @@ export function TextWorkspace({
       body: "",
       note: "",
     };
-    commitManuscript([...chapters, chapter], addChapterItem(structure, chapter.id, uid("tree")));
+    commitStructure(addChapterItem(structure, chapter.id, uid("tree")), [chapter]);
     setCurrentId(chapter.id);
   };
   const removeChapter = () => {
     if (!current) return;
+    const deletedAt = new Date().toISOString();
     const index = chapters.indexOf(current);
     const nextChapters = chapters.filter((chapter) => chapter.id !== current.id);
     setCurrentId(nextChapters[Math.min(index, nextChapters.length - 1)]?.id ?? "");
-    onChange(moveChapterToTrash(manuscript, current.id));
+    const { id } = current;
+    update((latest) =>
+      latest.chapters.some((chapter) => chapter.id === id)
+        ? moveChapterToTrash(latest, id, deletedAt)
+        : latest,
+    );
     setLastDeletedId(current.id);
     setDeleteOpen(false);
   };
@@ -336,11 +379,11 @@ ${markdownBody(current.body, current.marks)}
         canMoveDown: placement.canMoveDown,
         onMoveUp: () => {
           const next = placement.move(-1);
-          if (next) commitManuscript(chapters, next);
+          if (next) commitStructure(next);
         },
         onMoveDown: () => {
           const next = placement.move(1);
-          if (next) commitManuscript(chapters, next);
+          if (next) commitStructure(next);
         },
         onExport: exportCurrent,
         inBook: isChapterInBook(current),
@@ -368,7 +411,7 @@ ${markdownBody(current.body, current.marks)}
             }
           : setCurrentId
       }
-      onStructureChange={(nextStructure) => commitManuscript(chapters, nextStructure)}
+      onStructureChange={(nextStructure) => commitStructure(nextStructure)}
       onOpenTrash={() => setTrashOpen(true)}
       chapterFilter={chapterFilter}
       onChapterFilter={setChapterFilter}
@@ -410,26 +453,28 @@ ${markdownBody(current.body, current.marks)}
       onInstallGrammar={writing.installGrammar}
       onSelectIssue={writing.setSelectedIssue}
       onApplyIssue={writing.applyIssue}
-      onGrammarMode={(grammarMode) => onChange({ ...manuscript, language: "de-DE", grammarMode })}
+      onGrammarMode={(grammarMode) =>
+        update((latest) => ({ ...latest, language: "de-DE", grammarMode }))
+      }
       onInsertEntity={writing.insertEntity}
       onResolveAmbiguous={writing.resolveAmbiguous}
       onManageTerms={() => writing.setTermsOpen(true)}
       onManageElements={() => writing.setElementsOpen(true)}
       onInsert={writing.insert}
       onToggleSymbol={(symbol, active) =>
-        onChange({
-          ...manuscript,
+        update((latest) => ({
+          ...latest,
           activeSymbols: active
-            ? (manuscript.activeSymbols || []).filter((item) => item !== symbol)
-            : [...(manuscript.activeSymbols || []), symbol],
-        })
+            ? (latest.activeSymbols || []).filter((item) => item !== symbol)
+            : [...(latest.activeSymbols || []), symbol],
+        }))
       }
     />
   ) : null;
   const inspector = preview ? (
     <BookLayoutInspector
       settings={resolveBookLayout(manuscript.bookLayout)}
-      onChange={(bookLayout) => onChange({ ...manuscript, bookLayout })}
+      onChange={(bookLayout) => update((latest) => ({ ...latest, bookLayout }))}
       onClose={() => setInspectorOpen(false)}
     />
   ) : current && chapterActions ? (
@@ -553,6 +598,7 @@ ${markdownBody(current.body, current.marks)}
                 onNavigateChapter={setCurrentId}
                 onUpdateTitle={(title) => updateCurrent({ title })}
                 onEditorChange={writing.onEditorChange}
+                epoch={epoch}
                 onSelection={writing.onSelection}
                 onSelectionMenu={writing.onSelectionMenu}
                 onIssue={writing.onIssue}

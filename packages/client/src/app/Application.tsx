@@ -34,13 +34,19 @@ import {
   workspaceTargetForBacklink,
   workspaceTargetForReference,
 } from "../modules/world-references";
-import { ApplicationGatewayError, quiltorClient } from "../platform";
+import {
+  ApplicationGatewayError,
+  type IdentityLogoutResult,
+  NetworkFailure,
+  quiltorClient,
+} from "../platform";
 import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
 import { useLatest } from "../shared/hooks/useLatest";
 import { AppShell } from "./AppShell";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
+import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
 import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
 import { useTheme } from "./shell/useTheme";
@@ -49,14 +55,17 @@ import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import {
   type DraftOwner,
   draftChanges,
-  readDraft,
+  draftKey,
   forgetAccountOnDevice,
+  keepDraft,
+  readDraft,
   removeDraft,
   type StoredDraft,
   writeDraft,
 } from "./workspace/draftStore";
 import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
-import { useHistoryState } from "./workspace/useHistoryState";
+import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
+import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import {
@@ -80,17 +89,34 @@ function draftOptions<T>(
   family: DocumentFamily,
   owner: () => DraftOwner | null,
   revision: () => number | undefined,
+  ownDrafts: Set<string>,
 ) {
-  return {
-    onSessionEnded: (unsaved: T) => {
-      writeDraft(owner(), family, unsaved, revision());
-    },
-    // Over the world limit the save is refused as well; the text must not be lost on reload.
-    onQuotaExceeded: (unsaved: T) => {
-      writeDraft(owner(), family, unsaved, revision());
-    },
-    onSaved: () => removeDraft(owner(), family),
+  const keep = (unsaved: T) => {
+    const current = owner();
+    writeDraft(current, family, unsaved, revision());
+    // Only a draft that is really there is this page's: a full store keeps the one before it.
+    const kept = readDraft<T>(current, family);
+    if (current && kept && JSON.stringify(kept.value) === JSON.stringify(unsaved))
+      ownDrafts.add(draftKey(current, family));
   };
+  return {
+    onSessionEnded: keep,
+    // Over the world limit the save is refused as well; the text must not be lost on reload.
+    onQuotaExceeded: keep,
+    onSaved: () => forgetOwnDraft(owner(), family, ownDrafts),
+  };
+}
+
+/**
+ * Removes the draft this page wrote or adopted. One from an earlier visit stays until the
+ * author decides about it; closing its offer decides nothing (T-429).
+ */
+function forgetOwnDraft(
+  owner: DraftOwner | null,
+  family: DocumentFamily,
+  ownDrafts: Set<string>,
+): void {
+  if (owner && ownDrafts.delete(draftKey(owner, family))) removeDraft(owner, family);
 }
 type DocumentsLoad = { worldId: string; generation: number; state: "pending" | "loaded" };
 
@@ -112,7 +138,8 @@ export function App() {
   // batch must both land (T-180).
   const latestManuscriptRef = useLatest(manuscript);
   const latestFiguresRef = useLatest(figures);
-  const changeManuscriptHistory = manuscriptHistory.change;
+  const latestStoryboardsRef = useLatest(storyboards);
+  const updateManuscriptHistory = manuscriptHistory.update;
   const changeFigureHistory = figureHistory.change;
   const updateElementNote = useCallback(
     (
@@ -123,11 +150,9 @@ export function App() {
     ) => {
       const note = { text, noteReferences, noteMarks };
       if (target.kind === "chapter") {
-        const current = latestManuscriptRef.current;
-        const next = current && withChapterNote(current, target.id, note);
-        if (!next) return;
-        latestManuscriptRef.current = next;
-        changeManuscriptHistory(next);
+        updateManuscriptHistory(
+          (manuscript) => withChapterNote(manuscript, target.id, note) ?? manuscript,
+        );
         return;
       }
       const current = latestFiguresRef.current;
@@ -136,7 +161,13 @@ export function App() {
       latestFiguresRef.current = next;
       changeFigureHistory(next);
     },
-    [changeFigureHistory, changeManuscriptHistory],
+    [changeFigureHistory, updateManuscriptHistory],
+  );
+  // Writes chapter texts from outside the editor, which must show them (T-454).
+  const replaceManuscriptText = useCallback(
+    (next: (manuscript: Manuscript) => Manuscript) =>
+      updateManuscriptHistory(next, { replacesText: true }),
+    [updateManuscriptHistory],
   );
   const [orphanedMentions, setOrphanedMentions] = useState(0);
   const [pendingRename, setPendingRename] = useState<PendingEntityRename | null>(null);
@@ -238,7 +269,12 @@ export function App() {
     },
     [figureHistory.load, manuscriptHistory.load, storyboardHistory.load],
   );
-  const session = useWorldSession(loadDocuments);
+  // A preview with a change that is unsaved or on its way must not be discarded (T-430).
+  const savesUnderway = useRef(0);
+  const session = useWorldSession(loadDocuments, () => {
+    const saves = Object.values(liveRef.current?.saves ?? {});
+    return savesUnderway.current > 0 || saves.some((save) => save.isDirty());
+  });
   const documentsReady =
     documentsLoad?.state === "loaded" && documentsLoad.worldId === session.world?.id;
   const workspace = useWorkspaceController();
@@ -260,17 +296,19 @@ export function App() {
       accountSub && draftWorldId ? { sub: accountSub, worldId: draftWorldId } : null,
     [accountSub, draftWorldId],
   );
+  // The drafts this page wrote or adopted, by key.
+  const [ownDrafts] = useState(() => new Set<string>());
   const manuscriptDraft = useMemo(
-    () => draftOptions<Manuscript>("manuscript", draftOwner, manuscriptRevision),
-    [draftOwner],
+    () => draftOptions<Manuscript>("manuscript", draftOwner, manuscriptRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const figuresDraft = useMemo(
-    () => draftOptions<FigureState>("figures", draftOwner, figuresRevision),
-    [draftOwner],
+    () => draftOptions<FigureState>("figures", draftOwner, figuresRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const storyboardsDraft = useMemo(
-    () => draftOptions<StoryboardState>("storyboards", draftOwner, storyboardsRevision),
-    [draftOwner],
+    () => draftOptions<StoryboardState>("storyboards", draftOwner, storyboardsRevision, ownDrafts),
+    [draftOwner, ownDrafts],
   );
   const noteReferenceCandidates = useMemo(
     () =>
@@ -367,7 +405,10 @@ export function App() {
         });
         return Promise.reject(new Error(t("saveFailed")));
       }
-      return run();
+      savesUnderway.current += 1;
+      return run().finally(() => {
+        savesUnderway.current -= 1;
+      });
     },
     [session.isSelected, t],
   );
@@ -412,6 +453,15 @@ export function App() {
     figures: figureSave,
     storyboards: storyboardSave,
   };
+  const saves = [manuscriptSave, figureSave, storyboardSave];
+  const connectionLost = useConnectionLost(saves);
+  // Leaving the world or signing out that did not happen, until it is dismissed, tried again,
+  // or no longer true because everything got saved.
+  const [blockedAction, setBlockedAction] = useState<BlockedAction | null>(null);
+  if (blockedAction && blockedAction !== "logoutFailed" && allSaved(saves)) setBlockedAction(null);
+  // The server has ended the session, but text typed meanwhile is still unsaved here (F-425-1).
+  const [endedSession, setEndedSession] = useState<IdentityLogoutResult | null>(null);
+  if (endedSession && allSaved(saves)) setEndedSession(null);
   const workspaceSave =
     workspace.workspace === "text"
       ? manuscriptSave
@@ -561,11 +611,12 @@ export function App() {
       }
       if (!replaced) throw new Error(t("recoveryDraftChanged"));
       // Loading the server's version is discarding the local one, a kept draft included.
-      if (recoveryFamily) removeDraft(draftOwner(), recoveryFamily);
+      if (recoveryFamily) forgetOwnDraft(draftOwner(), recoveryFamily, ownDrafts);
       if (recoveryFamily) settlePendingLoad(recoveryFamily);
     },
     [
       draftOwner,
+      ownDrafts,
       settlePendingLoad,
       figureHistory.load,
       figureSave.replace,
@@ -629,7 +680,7 @@ export function App() {
         ? figureHistory
         : storyboardHistory) as unknown as {
       load: (value: unknown) => void;
-      change: (value: unknown) => void;
+      change: (value: unknown, options?: HistoryChangeOptions) => void;
     };
   const adoptDraft = async () => {
     if (!draftOffer) return;
@@ -639,9 +690,11 @@ export function App() {
     // be told which that was: the draft stands as the unsaved local version and the recovery
     // dialog compares -- the existing conflict path, never a silent overwrite.
     const holdForDecision = () => {
+      const owner = draftOwner();
+      if (owner) ownDrafts.add(draftKey(owner, family));
       setPendingLoads([...pendingLoadsRef.current, family]);
       setDocumentsLoad((load) => load && { ...load, state: "pending" });
-      history.change(draft.value);
+      history.change(draft.value, { replacesText: true });
       setRecoveryFamily(family);
       setDraftOfferStatus({ busy: false, error: "" });
     };
@@ -793,13 +846,18 @@ export function App() {
     releaseDocuments({ clear: false, force: true });
   }, [releaseDocuments]);
   const returnToWorldSelection = useCallback(async () => {
+    setBlockedAction(null);
     try {
       await flushAll();
     } catch {
       // Keep the drafts and their histories open; SaveStatus exposes the failed stream.
+      setBlockedAction("exitWorldSaveFailed");
       return;
     }
-    if (!releaseDocuments({ clear: true })) return;
+    if (!releaseDocuments({ clear: true })) {
+      setBlockedAction("exitWorldUnsaved");
+      return;
+    }
     setRecoveryFamily(null);
     overlays.close();
     overlays.closeAssistant();
@@ -807,7 +865,12 @@ export function App() {
   }, [flushAll, overlays.close, overlays.closeAssistant, releaseDocuments, session.close]);
   // The preview is gone, so there is nothing to save: release it and open a fresh one.
   const openFreshExample = useCallback(async () => {
-    if (!releaseDocuments({ clear: true })) return;
+    setBlockedAction(null);
+    if (!releaseDocuments({ clear: true })) {
+      // No preview is left to save into: trying again cannot help, rescuing the text can.
+      setBlockedAction(session.previewExpired ? "examplePreviewUnsaved" : "exitWorldSaveFailed");
+      return;
+    }
     setRecoveryFamily(null);
     overlays.close();
     overlays.closeAssistant();
@@ -820,19 +883,97 @@ export function App() {
     releaseDocuments,
     session.close,
     session.openExample,
+    session.previewExpired,
   ]);
+  // Signing out once more after that: the author was told the text is unsaved, so this goes on
+  // to the provider, whose session is still open. Nothing more is sent on the ended session.
+  // The draft of the unsaved text is the only copy that outlives the page, so it alone stays on
+  // this device, for this account (D-102). It is put down before anything is forgotten: where
+  // the device refuses it, nothing is. The browser asks before the page is left either way.
+  const leaveEndedSession = useCallback(
+    (result: IdentityLogoutResult) => {
+      const owner = draftOwner();
+      const unsaved = (
+        [
+          ["manuscript", isManuscriptDirty, latestManuscriptRef, manuscriptRevision],
+          ["figures", isFiguresDirty, latestFiguresRef, figuresRevision],
+          ["storyboards", isStoryboardsDirty, latestStoryboardsRef, storyboardsRevision],
+        ] as const
+      ).filter(([, isDirty]) => isDirty());
+      documentsBinding.current = null;
+      const kept = unsaved.every(([family, , latest, revision]) =>
+        keepDraft<unknown>(owner, family, latest.current, revision()),
+      );
+      if (kept) {
+        forgetAccountOnDevice(
+          shell.account?.sub,
+          owner ? unsaved.map(([family]) => draftKey(owner, family)) : [],
+        );
+      }
+      shell.leave(result);
+    },
+    [
+      draftOwner,
+      isFiguresDirty,
+      isManuscriptDirty,
+      isStoryboardsDirty,
+      shell.account?.sub,
+      shell.leave,
+    ],
+  );
+  const signingOut = useRef(false);
   const logout = useCallback(async () => {
+    if (signingOut.current) return;
+    signingOut.current = true;
+    setBlockedAction(null);
     try {
       await flushAll();
-    } catch {
+    } catch (reason) {
+      signingOut.current = false;
+      if (!endedSession) setBlockedAction("logoutSaveFailed");
+      else if (isSessionEnded(reason)) leaveEndedSession(endedSession);
+      else setBlockedAction("loggedOutUnsaved");
       return;
     }
-    if (!releaseDocuments({ clear: false })) return;
+    // The session first: until the server has ended it, the author is signed in, the documents
+    // stay bound to their world, and what this device keeps for the account stays (T-425).
+    let result: IdentityLogoutResult;
+    try {
+      result = await shell.logout();
+    } catch {
+      setBlockedAction("logoutFailed");
+      return;
+    } finally {
+      signingOut.current = false;
+    }
+    try {
+      // What was typed while the request was out. The session is gone by now, so this fails
+      // where an edit is left over: the save status then offers to sign in again and the text
+      // stays, rather than being dropped with the page.
+      await flushAll();
+    } catch {
+      setEndedSession(result);
+      setBlockedAction("loggedOutUnsaved");
+      return;
+    }
+    if (!releaseDocuments({ clear: false })) {
+      setEndedSession(result);
+      setBlockedAction("loggedOutUnsaved");
+      return;
+    }
     // Drafts and assistant history belong to the person signed in on this device;
     // signing out leaves none behind.
     forgetAccountOnDevice(shell.account?.sub);
-    shell.logout();
-  }, [flushAll, releaseDocuments, shell.account?.sub, shell.logout]);
+    shell.leave(result);
+  }, [
+    endedSession,
+    flushAll,
+    leaveEndedSession,
+    releaseDocuments,
+    shell.account?.sub,
+    shell.logout,
+    shell.leave,
+  ]);
 
   const changeFigures = useCallback(
     (next: FigureState) => {
@@ -915,7 +1056,11 @@ export function App() {
               onWorkspace={workspace.selectWorkspace}
               phase={activeSave.phase}
               savedAt={activeSave.savedAt}
-              error={activeSave.error}
+              error={
+                activeSave.failure instanceof NetworkFailure
+                  ? t("saveUnreachable")
+                  : activeSave.error
+              }
               errorId={activeSave.errorId}
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
               retry={activeSave.retry}
@@ -937,11 +1082,20 @@ export function App() {
               version={shell.version}
               summary={summary}
               notice={
-                session.world.preview ? (
-                  <ExamplePreviewNotice
-                    expired={session.previewExpired}
-                    onOpenNew={() => void openFreshExample()}
-                  />
+                session.world.preview || blockedAction || connectionLost ? (
+                  <>
+                    {session.world.preview && (
+                      <ExamplePreviewNotice
+                        expired={session.previewExpired}
+                        onOpenNew={() => void openFreshExample()}
+                      />
+                    )}
+                    <ShellNotice
+                      blocked={blockedAction}
+                      connectionLost={connectionLost}
+                      onDismiss={() => setBlockedAction(null)}
+                    />
+                  </>
                 ) : undefined
               }
             >
@@ -1063,7 +1217,7 @@ export function App() {
               syncAvailable={capabilities?.deviceSync === true}
               versionsAvailable={versionsAvailable}
               pendingRename={pendingRename}
-              onManuscriptChange={manuscriptHistory.change}
+              onManuscriptReplace={replaceManuscriptText}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();

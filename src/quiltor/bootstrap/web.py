@@ -7,8 +7,9 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -17,6 +18,7 @@ from quiltor import resources
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.bootstrap.application import (
     ApplicationServices,
     AssistantServices,
@@ -34,6 +36,7 @@ from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAutho
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.process_presence import OTHERS, ProcessPresence, start_lock
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
 from quiltor.modules.identity.auth import SessionData
@@ -51,6 +54,8 @@ class WebWorldContext:
     # An unchanged preview of the example world (T-214-5a). The first change a route writes
     # makes it real; sync and backups refuse it until then.
     preview: bool = False
+    # The catalogue entry the request was resolved from.
+    summary: Mapping[str, Any] | None = None
 
     @property
     def db_path(self) -> Path:
@@ -75,6 +80,8 @@ class WorldRouteServices:
     lock: threading.Lock
     syncable: bool = True
     example_worlds: Any = None
+    # A preview a save is on its way to is not discarded (T-430).
+    active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
 
 
 @dataclass(frozen=True, slots=True)
@@ -379,6 +386,9 @@ class WebApplication:
     content_security_policy: tuple[str, str] | None = None
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
+    active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    # Who else runs on this data folder; None until `starting` (T-437).
+    presence: ProcessPresence | None = None
 
     @property
     def installable(self) -> bool:
@@ -410,6 +420,20 @@ class WebApplication:
     def backups_directory(self) -> Path:
         return self.data_directory / "backups"
 
+    @contextmanager
+    def starting(self) -> Iterator[None]:
+        """One start at a time on this data folder, and who else runs here (T-437).
+
+        The databases are made inside; whether jobs may be recovered is settled here too.
+        """
+        with start_lock(
+            self.data_directory, on_timeout=lambda: _lock_timed_out(self.observability, "run")
+        ) as held:
+            self.presence = ProcessPresence(self.data_directory)
+            self.presence.join(held)
+            self.assistant_jobs.recover_on_start = self.presence.state != OTHERS
+            yield
+
     def prepare(self) -> None:
         self.application.worlds.prepare()
 
@@ -422,7 +446,13 @@ class WebApplication:
             location,
             title=opened.summary.title,
         )
-        return WebWorldContext(world_id, location, context, preview=opened.summary.preview)
+        return WebWorldContext(
+            world_id,
+            location,
+            context,
+            preview=opened.summary.preview,
+            summary=opened.summary.public(),
+        )
 
     def issue_render_token(self, subject: str) -> str:
         return self.identity.issue_render_token(subject)
@@ -444,6 +474,8 @@ class WebApplication:
         self.assistant_jobs.close()
         self.assistant.close()
         self.writing_assistance.close()
+        if self.presence is not None:
+            self.presence.leave()
 
     def route_services(self, path: str):
         """Expose only the capabilities owned by the selected route context."""
@@ -454,6 +486,7 @@ class WebApplication:
                 self.lock,
                 self.syncable,
                 self.application.example_worlds,
+                self.active_writes,
             )
         if path in {"/api/state", "/api/manuscript", "/api/storyboards", "/api/book.pdf"}:
             return DocumentRouteServices(
@@ -573,6 +606,10 @@ def _validated_public_url(identity: Identity) -> str:
     return public_url
 
 
+def _lock_timed_out(observability: ObservabilityServices, operation: str) -> None:
+    observability.logger.event("warning", "startup.lock_timeout", operation=operation)
+
+
 def build_web_application(
     *,
     identity: Identity | None = None,
@@ -613,25 +650,30 @@ def build_web_application(
     installation = build_assistant_installation(capabilities, runtime_home)
     if ensure_assistant_installed:
         installation.ensure_installed()
-    assistant = build_assistant_services(
-        base=runtime_home,
-        data=application.worlds.data_directory,
-        assistant=application.assistant,
-        lock=lock,
-        observability=observability,
-        capabilities=capabilities,
-        inference=inference,
-        # Hosted accounts only; a single local owner has no role to lose (S268-100).
-        server_job_gate=(
-            (
-                lambda sub: selected_identity.auth.premium_confirmed(
-                    sub, selected_identity.premium_role
+    data = application.worlds.data_directory
+    # The progress store and the move of the writing assistance's files meet another start
+    # here already, before anything runs (T-437).
+    with start_lock(data, on_timeout=lambda: _lock_timed_out(observability, "build")):
+        assistant = build_assistant_services(
+            base=runtime_home,
+            data=data,
+            assistant=application.assistant,
+            lock=lock,
+            observability=observability,
+            capabilities=capabilities,
+            inference=inference,
+            # Hosted accounts only; a single local owner has no role to lose (S268-100).
+            server_job_gate=(
+                (
+                    lambda sub: selected_identity.auth.premium_confirmed(
+                        sub, selected_identity.premium_role
+                    )
                 )
-            )
-            if selected_identity.multi_user
-            else None
-        ),
-    )
+                if selected_identity.multi_user
+                else None
+            ),
+        )
+        writing_assistance = build_writing_assistance_service(data, capabilities)
     backup_authorizer = build_backup_authorizer(application.backups)
     version_file = resources.version_file()
     version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "dev"
@@ -646,9 +688,7 @@ def build_web_application(
         identity=selected_identity,
         assistant_services=assistant,
         assistant_installation=installation,
-        writing_assistance=build_writing_assistance_service(
-            application.worlds.data_directory, capabilities
-        ),
+        writing_assistance=writing_assistance,
         observability=observability,
         backup_authorizer=backup_authorizer,
         render_pdf=render_pdf or unavailable.render,

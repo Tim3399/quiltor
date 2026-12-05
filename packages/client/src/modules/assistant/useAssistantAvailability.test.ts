@@ -135,7 +135,7 @@ describe("assistant status polling", () => {
 
   it("words a lost connection in the status instead of the browser's text", async () => {
     const status = serve();
-    status.mockRejectedValue(new NetworkFailure(new TypeError("Failed to fetch")));
+    status.mockRejectedValue(new NetworkFailure("general", new TypeError("Failed to fetch")));
     const { result } = renderHook(() => useAssistantAvailability(true));
     await act(async () => {});
     expect(result.current.status?.reason).toBe(

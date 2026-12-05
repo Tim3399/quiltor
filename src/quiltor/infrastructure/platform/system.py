@@ -26,6 +26,7 @@ def _select():
 _impl = _select()
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = _impl.TRAY_SUPPORTS_BACKGROUND_THREAD
+RENAME_REFUSES_EXISTING_TARGET = _impl.RENAME_REFUSES_EXISTING_TARGET
 app_directories = _impl.app_directories
 reveal_in_file_manager = _impl.reveal_in_file_manager
 spawn_flags = _impl.spawn_flags
@@ -47,6 +48,7 @@ def force_utf8_streams() -> None:
 
 __all__ = [
     "APP_NAME",
+    "RENAME_REFUSES_EXISTING_TARGET",
     "TRAY_SUPPORTS_BACKGROUND_THREAD",
     "app_directories",
     "bind_child_lifetime",

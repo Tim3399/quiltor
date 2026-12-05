@@ -18,6 +18,8 @@ export const common = {
     "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.",
   errorInvalidRequest: "Die Anfrage ist ungültig.",
   errorInvalidResponse: "Quiltor hat eine ungültige Antwort erhalten.",
+  errorUnreachable:
+    "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
   errorUnavailable: "Quiltor ist vorübergehend nicht erreichbar. Versuche es gleich erneut.",
   errorStorageReadOnly:
     "Speicher ist schreibgeschützt. Rette den Entwurf, prüfe die Schreibrechte und versuche es erneut.",
@@ -40,6 +42,8 @@ export const common = {
   errorExampleWorldFailed: "Die Beispielwelt konnte nicht geöffnet werden.",
   errorWorldQuota:
     "Du hast die Höchstzahl an Welten oder den Speicherplatz für deine Welten erreicht. Lösche eine Welt und leere den Papierkorb („Endgültig löschen“), dann ist wieder Platz. Eine Welt im Papierkorb zählt noch mit.",
+  errorWorldRequestClaimed:
+    "Ein früherer Versuch wurde nicht abgeschlossen und blockiert diesen. Schau in der Weltauswahl nach, ob die Welt schon da ist. Wenn nicht, lade die Seite neu und versuche es noch einmal.",
   errorServerBusy: "Der Server ist gerade ausgelastet. Versuche es gleich erneut.",
   errorInstallForbiddenHosted:
     "Auf diesem Server richtet der Betreiber Erweiterungen ein. Hier lässt sich nichts nachinstallieren.",

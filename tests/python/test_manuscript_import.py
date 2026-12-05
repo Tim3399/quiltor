@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import io
-import os
 import tempfile
 import unittest
 import uuid
@@ -587,7 +586,10 @@ class ManuscriptImportRepositoryTests(unittest.TestCase):
                 "alice",
             )
         with (
-            patch.object(os, "link", side_effect=OSError("disk failure")),
+            patch(
+                "quiltor.infrastructure.persistence.manuscript_import.publish_exclusively",
+                side_effect=OSError("disk failure"),
+            ),
             self.assertRaises(ManuscriptPublicationFailed),
         ):
             self.repository.publish(

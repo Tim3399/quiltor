@@ -11,6 +11,8 @@
 }
 .app-notice {
   min-width: 0;
+  display: grid;
+  gap: var(--space-8);
   padding: var(--space-8) var(--space-12) 0;
 }
 .app-workspace {

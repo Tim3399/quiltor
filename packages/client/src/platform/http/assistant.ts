@@ -3,12 +3,12 @@ import type { AssistantGateway } from "../application";
 import { createAssistantJobsHttpGateway } from "./assistantJobs";
 import { createAssistantRelayHttpGateway } from "./assistantRelay";
 import { createProviderCallGateway } from "./providerCall";
-import { type HttpApplicationState, requestJsonOrNetworkFailure, withWorldQuery } from "./request";
+import { type HttpApplicationState, requestJson, withWorldQuery } from "./request";
 
 export function createAssistantHttpGateway(state: HttpApplicationState): AssistantGateway {
   return {
     status: () =>
-      requestJsonOrNetworkFailure<{
+      requestJson<{
         ok: boolean;
         available: boolean;
         mode: string;
@@ -20,13 +20,13 @@ export function createAssistantHttpGateway(state: HttpApplicationState): Assista
         model?: string;
       }>(withWorldQuery(state, "/api/assistant/status")),
     install: () =>
-      requestJsonOrNetworkFailure<{ ok: boolean; started: boolean }>("/api/assistant/install", {
+      requestJson<{ ok: boolean; started: boolean }>("/api/assistant/install", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: "{}",
       }),
     installStatus: () =>
-      requestJsonOrNetworkFailure<{
+      requestJson<{
         ok: boolean;
         running: boolean;
         phase: string;
@@ -37,7 +37,7 @@ export function createAssistantHttpGateway(state: HttpApplicationState): Assista
     ...createAssistantRelayHttpGateway(state),
     ...createProviderCallGateway(),
     progress: (id: string) =>
-      requestJsonOrNetworkFailure<{
+      requestJson<{
         ok: boolean;
         progress: {
           total: number;

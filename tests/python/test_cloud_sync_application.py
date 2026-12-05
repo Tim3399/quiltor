@@ -15,6 +15,7 @@ from unittest.mock import MagicMock, patch
 
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.synchronization import (
     SyncConflict,
     SyncGatewayFailure,
@@ -59,6 +60,27 @@ class _Worlds:
     def finalize_restore(self, world_id, owner_sub, previous_revisions):
         del world_id, owner_sub
         revisions.advance_restore_revisions(previous_revisions, db_path=self.database)
+
+    def prepare_restore(self, staged, owner_sub, previous_revisions, restore_id):
+        del owner_sub
+        revisions.advance_restore_revisions(previous_revisions, db_path=staged)
+        with connection(staged) as database:
+            database.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('restore_id',?)", (restore_id,)
+            )
+
+    def check_restore_target(self, database, owner_sub, previous_revisions):
+        del database, owner_sub, previous_revisions
+
+    def is_restored(self, world_id, restore_id):
+        del world_id
+        with connection(self.database) as database:
+            row = database.execute("SELECT value FROM meta WHERE key='restore_id'").fetchone()
+        return bool(row) and row[0] == restore_id
+
+    def refresh_mirrors(self, world_id):
+        del world_id
+        return True
 
 
 class _Remote:
@@ -153,10 +175,22 @@ class _FailingFinalSaveState:
         self.delegate.save(world_id, endpoint, account_id, state)
 
 
-class _FailingFinalizeWorlds(_Worlds):
-    def finalize_restore(self, world_id, owner_sub, previous_revisions):
-        del world_id, owner_sub, previous_revisions
-        raise OSError("finalize failed")
+class _FailingPrepareWorlds(_Worlds):
+    def prepare_restore(self, staged, owner_sub, previous_revisions, restore_id):
+        del staged, owner_sub, previous_revisions, restore_id
+        raise OSError("prepare failed")
+
+
+class _BusyWorlds(_Worlds):
+    """Somebody changed the world after it was kept as a version."""
+
+    changed: Callable[[], None]
+
+    def check_restore_target(self, database, owner_sub, previous_revisions):
+        del database, owner_sub
+        if previous_revisions is not None:
+            self.changed()
+            raise RestoreTargetChanged()
 
 
 class CloudSyncApplicationTest(unittest.TestCase):
@@ -544,10 +578,133 @@ class CloudSyncApplicationTest(unittest.TestCase):
         recovered = restarted.status(context_b, "owner", self.authorization)
         self.assertEqual(recovered["state"], "synced")
 
-    def test_finalize_failure_rolls_back_active_world_and_revision(self):
+    def test_a_world_changed_meanwhile_is_neither_pulled_over_nor_rolled_back(self):
         self._sync("a")
         context_b, _ = self.devices["b"]
-        worlds = _FailingFinalizeWorlds()
+        worlds = _BusyWorlds()
+        worlds.database = context_b.database
+        worlds.context = context_b
+
+        def changed():
+            state = self.documents.load("manuscript", context_b.database)
+            state.pop("structure", None)
+            state["chapters"] = [
+                {"id": "c1", "title": "Eins", "body": "Von einem zweiten Prozess", "note": ""}
+            ]
+            self.documents.save("manuscript", state, None, context_b.database)
+
+        worlds.changed = changed
+        state_store = JsonSyncStateStore(context_b.database.parent / "busy-sync")
+        service = SynchronizationUseCases(
+            cast(WorldRepository, worlds),
+            self.documents,
+            SnapshotStore(context_b.root.parent, self.remote),
+            self.remote,
+            state_store,
+        )
+        with self.assertRaises(RestoreTargetChanged):
+            service.synchronize(
+                context_b,
+                "owner",
+                self.authorization,
+                "use-remote",
+                expected_generation=1,
+                expected_local_fingerprint=service.fingerprint(context_b),
+            )
+        self.assertEqual(
+            self.documents.load("manuscript", context_b.database)["chapters"][0]["body"],
+            "Von einem zweiten Prozess",
+        )
+
+    def test_the_way_back_never_lowers_a_revision(self):
+        self._sync("a")
+        context_b, _ = self.devices["b"]
+        worlds = _Worlds()
+        worlds.database = context_b.database
+        worlds.context = context_b
+        history = SnapshotStore(context_b.root.parent, self.remote)
+        service = SynchronizationUseCases(
+            cast(WorldRepository, worlds),
+            self.documents,
+            history,
+            self.remote,
+            JsonSyncStateStore(context_b.database.parent / "way-back-sync"),
+        )
+        before = self.documents.load("manuscript", context_b.database)
+        seen: list[dict[str, int]] = []
+        original_append = history._append_entry
+
+        def fail_remote_append(ctx, entry):
+            if (
+                ctx.root == context_b.root
+                and entry["id"] == self.remote.sync_head(context_b, None)["snapshotId"]
+            ):
+                seen.append(self.documents.revision_checkpoint(context_b.database))
+                raise OSError("append failed after the world was written")
+            original_append(ctx, entry)
+
+        with (
+            patch.object(history, "_append_entry", side_effect=fail_remote_append),
+            self.assertRaises(OSError),
+        ):
+            service.synchronize(
+                context_b,
+                "owner",
+                self.authorization,
+                "use-remote",
+                expected_generation=1,
+                expected_local_fingerprint=service.fingerprint(context_b),
+            )
+        self.assertEqual(self.documents.load("manuscript", context_b.database), before)
+        after = self.documents.revision_checkpoint(context_b.database)
+        pulled = seen[-1]
+        for kind, value in pulled.items():
+            self.assertGreater(after[kind], value)
+
+    def test_a_crash_after_the_pull_is_acknowledged_without_raising_the_revisions_again(self):
+        """F-436-4: a tab that loaded the pulled world in between must not meet a conflict."""
+        self._sync("a")
+        context_b, _ = self.devices["b"]
+        worlds = _Worlds()
+        worlds.database = context_b.database
+        worlds.context = context_b
+        history = SnapshotStore(context_b.root.parent, self.remote)
+        store = JsonSyncStateStore(context_b.database.parent / "crash-sync")
+
+        class _Crash(BaseException):
+            pass
+
+        def crash(world_id):
+            raise _Crash
+
+        service = SynchronizationUseCases(
+            cast(WorldRepository, worlds), self.documents, history, self.remote, store
+        )
+        with (
+            patch.object(worlds, "refresh_mirrors", side_effect=crash),
+            self.assertRaises(_Crash),
+        ):
+            service.synchronize(
+                context_b,
+                "owner",
+                self.authorization,
+                "use-remote",
+                expected_generation=1,
+                expected_local_fingerprint=service.fingerprint(context_b),
+            )
+        loaded_by_a_tab = self.documents.revision_checkpoint(context_b.database)
+        restarted = SynchronizationUseCases(
+            cast(WorldRepository, worlds), self.documents, history, self.remote, store
+        )
+        self.assertEqual(
+            restarted.status(context_b, "owner", self.authorization)["state"], "synced"
+        )
+        self.assertEqual(self.documents.revision_checkpoint(context_b.database), loaded_by_a_tab)
+
+    def test_a_failed_preparation_leaves_the_active_world_and_revision(self):
+        self._sync("a")
+        context_b, _ = self.devices["b"]
+        worlds = _FailingPrepareWorlds()
         worlds.database = context_b.database
         worlds.context = context_b
         service = SynchronizationUseCases(
@@ -555,7 +712,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
             self.documents,
             SnapshotStore(context_b.root.parent, self.remote),
             self.remote,
-            JsonSyncStateStore(context_b.database.parent / "failed-finalize-sync"),
+            JsonSyncStateStore(context_b.database.parent / "failed-prepare-sync"),
         )
         before = self.documents.load("manuscript", context_b.database)
         revision_before = self.documents.revision("manuscript", context_b.database)
@@ -634,10 +791,10 @@ class CloudSyncApplicationTest(unittest.TestCase):
                 raise OSError("append failed after active swap")
             original_append(ctx, entry)
 
-        def fail_safety_rollback(ctx, entry, fetch=None):
+        def fail_safety_rollback(ctx, entry, fetch=None, **options):
             if ctx.root == active_root and entry["id"] != remote_id:
                 raise OSError("safety rollback failed")
-            return original_restore(ctx, entry, fetch)
+            return original_restore(ctx, entry, fetch, **options)
 
         with (
             patch.object(history, "_append_entry", side_effect=fail_remote_append),

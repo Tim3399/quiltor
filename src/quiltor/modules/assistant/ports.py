@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -169,6 +169,8 @@ class AssistantJobStore(Protocol):
         http_status: int,
         interaction_id: str = "",
     ) -> dict[str, Any] | None: ...
+
+    def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None: ...
 
     def recover_interrupted(self) -> None: ...
 

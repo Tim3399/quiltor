@@ -15,6 +15,10 @@ import socket
 import time
 from dataclasses import dataclass
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
+
+# Only for `trickle`, whose sending it ends. `send` waits like every other test client: under
+# load an answer takes longer, and a test about time states its own bound on `elapsed` (T-450).
 DEADLINE_SECONDS = 5.0
 
 
@@ -48,7 +52,7 @@ def send(
     if length is not None:
         lines.append(f"Content-Length: {length}")
     head = ("\r\n".join(lines) + "\r\n\r\n").encode()
-    with socket.create_connection(("127.0.0.1", port), timeout=DEADLINE_SECONDS) as client:
+    with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT) as client:
         started = time.monotonic()
         client.sendall(head)
         time.sleep(pause)
