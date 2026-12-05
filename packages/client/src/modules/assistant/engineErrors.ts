@@ -1,5 +1,6 @@
 import { type MessageKey, readUiLocale, type Translate, translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, applicationErrorMessage, NetworkFailure } from "../../platform";
+import { GPU_NOT_BACK } from "./engines/webllm/gpuReturn";
 import type { AssistantEngineError } from "./model";
 
 // The codes a job on the user's own engine fails with (CLIENT_FAILURE_CODES on the server).
@@ -72,6 +73,9 @@ export function assistantErrorMessage(error: unknown, t: Translate): string {
   if (engineError.detail) console.warn("assistant engine:", engineError.code, engineError.detail);
   if (engineError.code === "engine_unavailable" && engineError.detail === MODEL_NOT_LOADED) {
     return t("assistantEngineErrorModelNotLoaded");
+  }
+  if (engineError.code === "engine_unavailable" && engineError.detail === GPU_NOT_BACK) {
+    return t("assistantEngineErrorGpuNotBack");
   }
   return t(MESSAGES[engineError.code] ?? "assistantEngineErrorUnknown");
 }

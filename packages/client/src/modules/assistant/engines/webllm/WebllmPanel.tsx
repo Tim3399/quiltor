@@ -55,8 +55,20 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         </div>
       );
     }
+    // Told once per absence: a later wait, and the time between two, are shown and not told.
+    const silent =
+      (state.phase === "waiting" && state.again) || (state.phase === "cached" && state.quiet);
     return (
-      <Alert className="webllm-panel" tone="info" icon={<Cpu />} title={t("webllmTitle")}>
+      <Alert
+        className="webllm-panel"
+        tone="info"
+        icon={<Cpu />}
+        title={t("webllmTitle")}
+        // Waiting asks nothing of the author, so it is told politely.
+        role={state.phase === "waiting" || silent ? "status" : "alert"}
+        aria-live={silent ? "off" : undefined}
+      >
+        {state.phase === "waiting" && <p>{t("webllmWaiting")}</p>}
         {state.phase === "unknown" && <p>{t("webllmChecking")}</p>}
         {state.phase === "absent" && (
           <>

@@ -504,6 +504,36 @@ describe("StoryboardWorkspace interactions", () => {
     expect(screen.getByLabelText("Flow-Auswahl")).toHaveTextContent('["reference-ada"]');
   });
 
+  it("begins with the library closed where it would cover the whole map, and open elsewhere (T-449)", () => {
+    const asked: string[] = [];
+    const matchMedia = (matches: boolean) =>
+      vi.fn((query: string) => {
+        asked.push(query);
+        // Only the library's own query answers `matches`; the compact layout's stays false.
+        return {
+          matches: matches && query.includes("max-height: 520px"),
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        } as unknown as MediaQueryList;
+      });
+    try {
+      for (const [matches, open] of [
+        [true, false],
+        [false, true],
+      ] as const) {
+        vi.stubGlobal("matchMedia", matchMedia(matches));
+        const view = render(<Harness candidates={[ada]} onChange={vi.fn()} />);
+        expect(!!screen.queryByRole("complementary", { name: "Elementbibliothek" })).toBe(open);
+        view.unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // The limits are the stylesheet's flat-landscape rule, where the sheet takes the map's size.
+    expect(asked).toContain("(max-width: 820px) and (max-height: 520px)");
+  });
+
   it("places a world reference from search and opens its original on double click", () => {
     const onOpenReference = vi.fn();
     const onChange = vi.fn();

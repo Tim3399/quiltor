@@ -67,6 +67,23 @@ import {
 } from "./storyboardCanvasModel";
 import "./StoryboardWorkspace.css";
 
+/**
+ * Where the element library is a sheet over the whole map: the same limits as the stylesheet's
+ * flat-landscape rule (`max-width: 820px` and `max-height: 520px`, StoryboardWorkspace.css),
+ * where the sheet takes the map's full size. A library that opens there at the start hides the
+ * board and its dock (T-449); it begins closed, and the toolbar's button opens it. Elsewhere it
+ * begins open as before: beside the map, or as a sheet over part of it.
+ */
+const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 520px)";
+
+function libraryCoversMap(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(LIBRARY_COVERS_MAP_QUERY).matches
+  );
+}
+
 export type StoryboardWorkspaceProps = {
   state: StoryboardState;
   /** The open world: the element library remembers its folded groups per world. */
@@ -125,7 +142,19 @@ function StoryboardWorkspaceInner({
   const [boardTrail, setBoardTrail] = useState<string[]>([activeBoardId]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [libraryOpen, setLibraryOpen] = useState(true);
+  const [libraryOpen, setLibraryOpen] = useState(() => !libraryCoversMap());
+  // Whether the author opened or closed the library herself; only then is her choice kept when
+  // the window turns. Until then it follows the window (F-449-1).
+  const libraryChosen = useRef(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(LIBRARY_COVERS_MAP_QUERY);
+    const follow = () => {
+      if (media.matches && !libraryChosen.current) setLibraryOpen(false);
+    };
+    media.addEventListener?.("change", follow);
+    return () => media.removeEventListener?.("change", follow);
+  }, []);
   const [minimapVisible, setMinimapVisible] = useState(true);
   const { interactive, setInteractive, arrangementProps } = useArrangementLock();
   const [query, setQuery] = useState("");
@@ -766,7 +795,10 @@ function StoryboardWorkspaceInner({
         onAddBoard={addBoard}
         onAddNote={() => addNote()}
         onAddGroup={addGroup}
-        onLibraryOpenChange={setLibraryOpen}
+        onLibraryOpenChange={(open) => {
+          libraryChosen.current = true;
+          setLibraryOpen(open);
+        }}
         onUndo={onUndo}
         onRedo={onRedo}
         onMoveForward={() => moveSelectedInLayer("forward")}

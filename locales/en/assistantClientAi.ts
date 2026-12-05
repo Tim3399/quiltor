@@ -21,6 +21,8 @@ export const assistantClientAi = {
     "The model for the AI in the browser is not on this device yet. Download it first under “AI in the browser” above.",
   assistantEngineErrorUnavailable:
     "The AI in the browser could not answer. Try again or reload the page.",
+  assistantEngineErrorGpuNotBack:
+    "The graphics card did not come back in time, so your request was not answered. Wait a moment and send it again. If that does not help, reload the page.",
   assistantEngineErrorClientUnavailable:
     "This browser did not take the request. Keep the assistant's tab open and try again.",
   assistantEngineErrorProvider: "The provider refused the request. Check your key and try again.",
@@ -46,5 +48,8 @@ export const assistantClientAi = {
   webllmReadyStatus: "In the browser · loaded",
   webllmModelActions: "Model actions",
   webllmRemoveModel: "Remove model",
+  webllmWaiting:
+    "The graphics card is not available right now. Quiltor is waiting and goes on by itself; this can take a little over two minutes. You can cancel the request.",
+  webllmWaitingShort: "Waiting for the graphics card …",
   webllmError: "The model could not be loaded: {error}",
 };
