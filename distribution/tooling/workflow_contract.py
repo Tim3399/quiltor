@@ -1086,7 +1086,7 @@ PATH_FILTER_COMMAND = (
     '            python "$base/distribution/tooling/path_filter.py" plan --repository .'
     ' --merge HEAD --output "$GITHUB_OUTPUT" || {\n'
     '              echo "::warning::the path filter failed, running everything"\n'
-    "              for group in checks python rust client browser lint oidc; do\n"
+    "              for group in checks python rust client browser lint oidc desktop; do\n"
     '                echo "run_$group=true" >> "$GITHUB_OUTPUT"\n'
     "              done\n"
     "            }\n"

@@ -7,10 +7,11 @@ to get a thread that drives the page, and nothing else.
   A  what the page stored is there after closing and starting again, and the old process's cookie
      does not stand in the way of signing in
   C  on another port (8843 is taken) the window does not see it, and it is still there afterwards
-  E  95 s after a book PDF -- longer than a render session lives -- the page still saves
+  E  a book of two chapters comes out as a PDF of several pages (Windows; reported only on
+     macOS until a runner has printed), and 95 s later -- longer than a render session lives --
+     the page still saves
 
-A window that never loads is a failure too: nothing was measured. Whether the PDF itself came out
-is printed, not judged (T-459).
+A window that never loads is a failure too: nothing was measured.
 
     python tests/desktop/window_smoke.py [--watch-seconds 95]
 
@@ -89,9 +90,15 @@ class Page:
         self.evaluate(
             "(function () { window.__smoke = window.__smoke || {};"
             f"fetch({json.dumps(url)}, {json.dumps(options)}).then(async function (r) {{"
-            "var json = (r.headers.get('Content-Type') || '').indexOf('json') >= 0;"
+            "var type = r.headers.get('Content-Type') || '';"
+            "var json = type.indexOf('json') >= 0;"
             "var body = await r.arrayBuffer();"
+            # A PDF is read by the page itself: its head and its pages, never handed over.
+            "var pdf = type.indexOf('pdf') >= 0"
+            " ? new TextDecoder('latin1').decode(body) : '';"
             f"window.__smoke[{name}] = {{ status: r.status, bytes: body.byteLength,"
+            "head: pdf.slice(0, 5),"
+            "pages: pdf ? (pdf.match(/\\/Type\\s*\\/Page(?![a-zA-Z])/g) || []).length : 0,"
             "text: json ? new TextDecoder().decode(body) : null };"
             "}).catch(function (e) {"
             f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
@@ -134,6 +141,22 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
         raise NotMeasured(f"no world was made: {created}")
     path = f"/api/manuscript?world={world}"
     document = page.call("GET", path)["json"] or {}
+    # A book with something in it: two chapters of about a thousand words each. The new world's
+    # structure names the chapter these replace, so it goes.
+    payload = {
+        key: value for key, value in document.get("payload", {}).items() if key != "structure"
+    }
+    payload["chapters"] = [
+        {"id": f"kapitel-{number}", "title": title, "body": body * 125, "note": ""}
+        for number, (title, body) in enumerate(
+            (
+                ("Am Hafen", "Der Morgen lag still über dem Hafen, und die Boote schliefen noch. "),
+                ("Die Fahrt", "Gegen Mittag kam Wind auf, und sie setzten die Segel zur Insel. "),
+            ),
+            start=1,
+        )
+    ]
+    document["payload"] = payload
 
     def save() -> dict:
         answer = page.call("PUT", path, document)
@@ -147,6 +170,8 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
     answer = page.call("POST", "/api/book.pdf", {"worldId": world}, PDF_SECONDS)
     result["pdf"] = answer.get("status") or answer.get("error")
     result["pdfBytes"] = answer.get("bytes")
+    result["pdfHead"] = answer.get("head")
+    result["pdfPages"] = answer.get("pages")
     time.sleep(watch_seconds)
     result["saveAfter"] = save().get("status")
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
@@ -273,7 +298,20 @@ def run(watch_seconds: float) -> int:
     check(failures, third.get("value") == VALUE, "C: it is still there on 8843 afterwards")
     check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
     check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
-    print(f"note  the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes")
+    pdf = (
+        exported.get("pdf") == 200
+        and exported.get("pdfHead") == "%PDF-"
+        and (exported.get("pdfPages") or 0) > 1
+    )
+    summary = (
+        f"the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes,"
+        f" {exported.get('pdfPages')} pages"
+    )
+    if sys.platform == "win32":
+        check(failures, pdf, f"E: the book comes out as a PDF of several pages ({summary})")
+    else:
+        # Until a macOS runner has printed: then the PDF of the Mac app is a documented limit.
+        print(f"note  {summary}")
     return 1 if failures else 0
 
 

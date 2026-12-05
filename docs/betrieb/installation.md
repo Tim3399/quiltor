@@ -219,6 +219,8 @@ Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Progr
 
 Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
 
+Das Buch-PDF der Desktop-App druckt die Web-Ansicht des Fensters selbst: unter Windows WebView2 (in CI geprüft), unter macOS WKWebView. Unter Linux ist der PDF-Export der Desktop-App nie gelaufen und eine bekannte Grenze; `QUILTOR_PDF_RENDERER=system_browser` nimmt stattdessen ein installiertes Chrome.
+
 PDF-Export nutzt einen vorhandenen Systembrowser bzw. die jeweilige Plattformimplementierung, statt unnötig einen vollständigen Browser mit jedem Desktop-Build auszuliefern.
 
 Weitere Details und die vollständige Zielmatrix: [`distribution/README.md`](../../distribution/README.md)

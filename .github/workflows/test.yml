@@ -82,6 +82,7 @@ jobs:
       run_browser: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_browser == 'false' && 'false' || 'true') }}
       run_lint: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_lint == 'false' && 'false' || 'true') }}
       run_oidc: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_oidc == 'false' && 'false' || 'true') }}
+      run_desktop: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_desktop == 'false' && 'false' || 'true') }}
     steps:
       - id: decide
         env:
@@ -121,7 +122,7 @@ jobs:
             # itself stays green; later lines of $GITHUB_OUTPUT win over earlier ones.
             python "$base/distribution/tooling/path_filter.py" plan --repository . --merge HEAD --output "$GITHUB_OUTPUT" || {
               echo "::warning::the path filter failed, running everything"
-              for group in checks python rust client browser lint oidc; do
+              for group in checks python rust client browser lint oidc desktop; do
                 echo "run_$group=true" >> "$GITHUB_OUTPUT"
               done
             }
@@ -662,8 +663,10 @@ jobs:
 
       # Last, because the lock replaces the packages the steps above installed. The same two
       # commands as the release jobs, so the web view's packages are exactly what ships. Not a
-      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md).
+      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
+      # the desktop group is selected: the window costs minutes, and most changes do not reach it.
       - name: Install the desktop packages
+        if: needs.plan.outputs.run_desktop == 'true'
         shell: bash
         env:
           LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
@@ -672,6 +675,7 @@ jobs:
           python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
 
       - name: Desktop window
+        if: needs.plan.outputs.run_desktop == 'true'
         timeout-minutes: 15
         run: python tests/desktop/window_smoke.py
 

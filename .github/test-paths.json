@@ -8,19 +8,20 @@
     "client": "frontend job after npm run check: unit tests, type check, build, dist/ comparison",
     "browser": "browser-e2e-shards, visual-baseline-reach, cross-platform-browser or cross-platform-smoke",
     "lint": "workflow-docker-shell-lint: actionlint, hadolint, shellcheck, osv-scanner",
-    "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, Linux only"
+    "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, Linux only",
+    "desktop": "the two desktop-window steps of cross-platform-native: the real app in the system's web view (tests/desktop/window_smoke.py)"
   },
   "rules": [
     {
       "name": "filter",
       "patterns": [".github/test-paths.json", "distribution/tooling/path_filter.py"],
-      "groups": ["checks", "python", "rust", "client", "browser", "lint", "oidc"],
+      "groups": ["checks", "python", "rust", "client", "browser", "lint", "oidc", "desktop"],
       "reason": "A change to the filter itself is checked by running everything it could switch off. The plan job evaluates the base's copy of both files, so these are the rules that judge such a change, whatever the pull request writes into them."
     },
     {
       "name": "test-workflow",
       "patterns": [".github/workflows/test.yml"],
-      "groups": ["checks", "python", "rust", "client", "browser", "lint", "oidc"],
+      "groups": ["checks", "python", "rust", "client", "browser", "lint", "oidc", "desktop"],
       "reason": "A changed job is only proven by running it."
     },
     {
@@ -40,7 +41,7 @@
         ".env.example"
       ],
       "reason": "Versions, dependencies and toolchains every job installs or compares.",
-      "groups": ["checks", "python", "rust", "client", "browser", "lint", "oidc"]
+      "groups": ["checks", "python", "rust", "client", "browser", "lint", "oidc", "desktop"]
     },
     {
       "name": "server",
@@ -171,6 +172,23 @@
       ],
       "groups": ["checks", "oidc"],
       "reason": "Sign-in, sessions and the autosave that must survive an ended session (T-58 P7b, D-103), and the OIDC browser suite with its stack: the fake issuer, its Playwright config and the programs the job runs. The full matrix always runs it."
+    },
+    {
+      "name": "desktop-window",
+      "patterns": [
+        "src/quiltor/hosts/desktop/**",
+        "src/quiltor/infrastructure/pdf/**",
+        "src/quiltor/modules/identity/**",
+        "tests/desktop/**",
+        "packages/client/src/modules/manuscript/Book*",
+        "packages/client/src/modules/manuscript/bookPagination*",
+        "packages/client/src/modules/manuscript/bookFonts*",
+        "packages/client/src/modules/manuscript/bookLayout*",
+        "packages/client/src/modules/manuscript/framesWhileHidden*",
+        "package-lock.json"
+      ],
+      "groups": ["python", "desktop"],
+      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window and the Paged.js the lock pins (T-458, T-459). python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
     },
     {
       "name": "playwright-config-read-by-backend",

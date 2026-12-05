@@ -335,7 +335,10 @@ cuts the suites finer:
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
   the release's locked desktop packages and starts the real app five times in the system's web view
   (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
-  never loads is red; whether the book PDF came out is printed only.
+  never loads is red. The two steps run only when the plan selects the `desktop` group (desktop
+  host, PDF renderers, sign-in, the book's pagination, `package-lock.json`); `dist/` alone does not
+  select it. Under Windows the book PDF must come out with more than one page; under macOS it is
+  reported only until a runner has printed (T-459).
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
   `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.
