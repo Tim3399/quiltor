@@ -85,7 +85,9 @@ function byPage(forward: boolean, extend: boolean): Command {
       // The target is past the drawn lines. Scroll that far first so they are drawn and measured,
       // then ask again: the step stays a page.
       own.scrollTop += forward ? distance : -distance;
-      view.measure();
+      // `measure` is CodeMirror's synchronous layout pass; it is not in the typings (marked
+      // internal), and where it is missing the halving below still bounds the step.
+      (view as EditorView & { measure?: () => void }).measure?.();
       moved = view.moveVertically(main, forward, distance);
     }
     // Only a step that really lies beyond the box is asked for again, at half the distance.
