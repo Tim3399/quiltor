@@ -97,6 +97,7 @@ export function AppShell({
   warning,
   retry,
   signInRequired = false,
+  draftKept = false,
   onSignIn,
   onRecover,
   theme,
@@ -126,6 +127,8 @@ export function AppShell({
   retry: () => void;
   /** The last save failed because the session ended (T-58 P7b). */
   signInRequired?: boolean;
+  /** Everything unsaved is kept as a draft in this browser. */
+  draftKept?: boolean;
   onSignIn?: () => void;
   onRecover?: () => void;
   theme: Theme;
@@ -279,7 +282,11 @@ export function AppShell({
             className="app-save-status"
             phase={phase}
             label={saveLabel}
-            error={signInRequired ? t("saveSessionEnded") : error || warning}
+            error={
+              signInRequired
+                ? t(draftKept ? "saveSessionEnded" : "saveSessionEndedNotKept")
+                : error || warning
+            }
             errorId={phase === "error" ? errorId : undefined}
             errorIdLabel={errorId ? t("saveErrorId", { id: errorId }) : undefined}
             retryLabel={t("retry")}

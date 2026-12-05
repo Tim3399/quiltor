@@ -35,6 +35,25 @@ const singleViewportSpecs = [
   // Lost answers to saves (T-428): what is sent and what the server decides do not depend on
   // the viewport. The two main cases run at every width in save-answer-lost.spec.ts.
   "**/save-answer-lost-cases.spec.ts",
+  // Keys against late renders (T-454): what the editor keeps does not depend on the viewport.
+  "**/editor-late-render.spec.ts",
+  // Jumping through a 50 000-character text with Ctrl+End, Ctrl+Home and Page Up and Down
+  // (T-457): the window is set in the spec (1280x800) and the variable is the browser engine,
+  // not the project's viewport, so the three projects would repeat the same long runs.
+  "**/editor-navigation-keys.spec.ts",
+  // Drafts on this device (T-427): what is kept, offered and sent does not depend on the
+  // viewport either.
+  "**/draft-on-this-device.spec.ts",
+  // Sets its own size (320 and 360px) and touch in every test to see the world list's date line
+  // at the width where it was cut off (T-444); the project's viewport never reaches it.
+  "**/world-list-description.spec.ts",
+  // Every test sets its own screen (size, touch, and for the phones the mobile flag) through
+  // test.use, from 320x640 to the desktop; the project's viewport and device never reach it, so
+  // the three projects ran the same tests three times (T-409, D-358).
+  "**/graph-dock-low-map.spec.ts",
+  // Every test sets its own size and touch (test.use or setViewportSize) to look at the library's
+  // starting state at one window size; the project's viewport never reaches it (T-449).
+  "**/storyboard-library-landscape.spec.ts",
 ];
 
 export default defineConfig({

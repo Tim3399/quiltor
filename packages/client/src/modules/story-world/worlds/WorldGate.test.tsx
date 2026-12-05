@@ -112,6 +112,13 @@ describe("WorldGate", () => {
     expect(screen.queryByLabelText("Cloud-Backup (optional)")).not.toBeInTheDocument();
   });
 
+  it("lets a world's date line break instead of ending in an ellipsis (T-444)", () => {
+    renderGate([world("paper")]);
+
+    const card = screen.getByText(/Zuletzt geändert/).closest(".selection-card");
+    expect(card).toHaveClass("selection-card--wrap-description");
+  });
+
   it("offers an explicit close action in the creation sheet", () => {
     renderGate([]);
     fireEvent.click(screen.getByRole("button", { name: "Neue Welt" }));

@@ -16,6 +16,7 @@ from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
 
 MAX_BACKUPS = 40
@@ -139,7 +140,7 @@ def restore_backup(
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         backup_if_due(force=True, db_path=db_path, backups_dir=source_dir)
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
-            source.backup(destination)
+            copy_database(source, destination)
 
 
 __all__ = ["StagedBackup", "backup_if_due", "list_backups", "restore_backup", "staged_backup"]

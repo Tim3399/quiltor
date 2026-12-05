@@ -1,0 +1,508 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isDocumentV1, isSameDocumentV1, quiltorClient } from "../../platform";
+import { useLatest } from "../../shared/hooks/useLatest";
+import {
+  type DocumentFamily,
+  type DraftHolder,
+  type DraftSlot,
+  type FoundDraft,
+  hasOtherDrafts,
+  keepPageDraft,
+  listDrafts,
+  pageDraftKey,
+  removeExpiredDrafts,
+  removeFoundDraft,
+  removeStoredDraft,
+  removeWorldDrafts,
+  rewriteDraft,
+  type SaveMark,
+  storeIsOpen,
+  withSaveMark,
+} from "./draftStore";
+import { holdPage, newPageId, openPages } from "./openPages";
+import { keepsDraft, type UnsavedCause } from "./useAutosave";
+
+/** Drafts of unsaved work: when they are kept, offered and let go of (T-427). */
+
+/** Beyond this size, and where it does not fit, keeping costs time that typing would feel. */
+const SLOW_CHARACTERS = 2_500_000;
+const SLOW_EVERY_MS = 5000;
+
+/** A page that was just closed or reloaded may still be held for open; looked at again after. */
+const LOOK_AGAIN_MS = [300, 700, 1500, 2500];
+
+/** What became of the newest try to keep a family's unsaved value. */
+export type DraftState = "kept" | "no-space" | "not-kept";
+
+export interface DraftOffer {
+  found: FoundDraft;
+  /** Written by another version, in a shape this one cannot send. */
+  unreadable: boolean;
+}
+
+export interface ServerVersions {
+  get(family: DocumentFamily): unknown;
+  set(family: DocumentFamily, value: unknown): void;
+}
+
+/**
+ * What a text goes on from: the version below it, and the last save it contains. Both are taken
+ * at one moment and stay together -- a mark of another line of work, or of a later moment, would
+ * make the server store the text over one it does not contain (F-427-7).
+ */
+interface Ground {
+  baseRevision: number | undefined;
+  mark: SaveMark | undefined;
+}
+
+interface SentSave {
+  /** Of the text that was sent; undefined for a decision about a conflict. */
+  ground: Ground | undefined;
+  decision: boolean;
+  underway: boolean;
+}
+
+/** A ground, and whether the save that did not get through was the author's decision. */
+type Origin = Ground & { decision: boolean };
+
+const LEAVING: UnsavedCause = { kind: "leaving" };
+
+interface Gateway {
+  revision(): number | undefined;
+  saveMark(): SaveMark | undefined;
+}
+
+function gateway(family: DocumentFamily): Gateway {
+  const { application } = quiltorClient;
+  return family === "manuscript"
+    ? application.manuscript
+    : family === "figures"
+      ? application.storyWorld
+      : application.storyboards;
+}
+
+/** Where the text on the page stands right now. */
+function groundOf(family: DocumentFamily): Ground {
+  const of = gateway(family);
+  return { baseRevision: of.revision(), mark: of.saveMark() };
+}
+
+const UNKNOWN: Ground = { baseRevision: undefined, mark: undefined };
+
+const sameText = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+export function useDrafts({
+  holder,
+  worldId,
+  worldTitle,
+  appVersion,
+  ready,
+  isHeld,
+  unsaved,
+  serverVersion,
+  onConfirmed,
+}: {
+  /** Null while the server has not said whose work this is: nothing is kept or offered. */
+  holder: DraftHolder | null;
+  worldId: string | undefined;
+  worldTitle: string | undefined;
+  appVersion: string;
+  /** The documents of `worldId` are loaded and no decision about them is open. */
+  ready: boolean;
+  /** A newer version of the family waits for the author's decision. */
+  isHeld: (family: DocumentFamily) => boolean;
+  /** Families with unsaved work of this very page. */
+  unsaved: Record<DocumentFamily, boolean>;
+  /** The version of each family the server confirmed last, as this page holds it. */
+  serverVersion: ServerVersions;
+  onConfirmed: () => void;
+}) {
+  const [page] = useState(newPageId);
+  const liveRef = useLatest({ holder, worldId, worldTitle, appVersion, isHeld, onConfirmed });
+  // Null until asked: then every other page counts as open, so that nothing of it is removed.
+  const openRef = useRef<ReadonlySet<string> | null>(null);
+  const isAlive = useCallback(
+    (other: string) => other === page || (openRef.current?.has(other) ?? true),
+    [page],
+  );
+  const sent = useRef<Partial<Record<DocumentFamily, SentSave | undefined>>>({});
+  // Drafts of earlier pages that this page goes on with: they go once their text is saved.
+  const [continued] = useState(() => new Map<string, FoundDraft>());
+  const [states, setStates] = useState<Partial<Record<DocumentFamily, DraftState>>>({});
+  // Only while this page has unsaved work put down: a held lock keeps a page out of the
+  // back/forward cache in Firefox, and an example preview would be discarded on leaving (T-430).
+  const [putDown] = useState(() => new Set<DocumentFamily>());
+  const holdRef = useRef<(() => void) | undefined>(undefined);
+  const letGo = useCallback(() => {
+    holdRef.current?.();
+    holdRef.current = undefined;
+  }, []);
+  useEffect(() => letGo, [letGo]);
+  const [decisions, setDecisions] = useState(0);
+  const [postponed, setPostponed] = useState<readonly string[]>([]);
+  // The session was ended and the page left; the author stayed. Nothing is sent any more, and
+  // everything typed goes into the draft (D-359).
+  const leftRef = useRef(false);
+
+  const pace = useRef<
+    Partial<
+      Record<
+        DocumentFamily,
+        { at: number; slow: boolean; timer?: number; waiting?: { value: unknown; from: Origin } }
+      >
+    >
+  >({});
+
+  const slotOf = useCallback(
+    (family: DocumentFamily) => {
+      const { holder, worldId } = liveRef.current;
+      return holder && worldId ? { holder, worldId, family, page } : null;
+    },
+    [page],
+  );
+
+  const setState = useCallback((family: DocumentFamily, state: DraftState | undefined) => {
+    setStates((current) => (current[family] === state ? current : { ...current, [family]: state }));
+  }, []);
+
+  /** What the value of this very moment goes on from (plan 2.6a). */
+  const origin = useCallback((family: DocumentFamily, cause: UnsavedCause): Origin => {
+    const last = sent.current[family];
+    const put = last && (cause.kind === "failed" || last.underway) ? last : undefined;
+    if (put) return { ...(put.ground ?? UNKNOWN), decision: put.decision };
+    if (liveRef.current.isHeld(family)) return { ...UNKNOWN, decision: false };
+    return { ...groundOf(family), decision: false };
+  }, []);
+
+  /** Keeps the value now, with what it goes on from since it was reported. */
+  const keepNow = useCallback(
+    (family: DocumentFamily, value: unknown, from: Origin): boolean => {
+      const slot = slotOf(family);
+      if (!slot) {
+        setState(family, "not-kept");
+        return false;
+      }
+      const { baseRevision, mark, decision } = from;
+      // The offered draft, or this page's own, holds this very text with the version it was
+      // really written on. Only where it still lies there: another tab may have removed it.
+      if ((decision || liveRef.current.isHeld(family)) && alreadyHeld(slot, value)) {
+        setState(family, "kept");
+        return true;
+      }
+      // Asked for before the draft lies there for another page to find (F-427-9).
+      putDown.add(family);
+      holdRef.current ??= holdPage(page);
+      const started = Date.now();
+      let characters = 0;
+      const kept = keepPageDraft(
+        slot,
+        {
+          value,
+          baseRevision,
+          ...(mark ? { saves: withSaveMark(undefined, mark) } : {}),
+          worldTitle: liveRef.current.worldTitle,
+          ...(liveRef.current.appVersion ? { appVersion: liveRef.current.appVersion } : {}),
+        },
+        {
+          isAlive,
+          loaded: serverVersion.get(family),
+          measured: (length) => {
+            characters = length;
+          },
+        },
+      );
+      clearTimeout(pace.current[family]?.timer);
+      pace.current[family] = { at: started, slow: !kept || characters > SLOW_CHARACTERS };
+      setState(family, kept ? "kept" : storeIsOpen() ? "no-space" : "not-kept");
+      // Who is open now decides what may make room at the next try.
+      if (!kept)
+        void openPages().then((open) => {
+          openRef.current = open;
+        });
+      return kept;
+
+      function alreadyHeld(own: DraftSlot, text: unknown) {
+        return listDrafts(own.holder).some(
+          (found) =>
+            (found.key === pageDraftKey(own) || continued.has(found.key)) &&
+            found.worldId === own.worldId &&
+            found.family === own.family &&
+            sameText(found.draft.value, text),
+        );
+      }
+    },
+    [continued, isAlive, page, putDown, serverVersion, setState, slotOf],
+  );
+
+  /** Keeps the value, or the newest one a little later where that costs too much time. */
+  const keep = useCallback(
+    (family: DocumentFamily, value: unknown, cause: UnsavedCause): void => {
+      if (cause.kind === "failed" && !keepsDraft(cause.reason) && !leftRef.current) return;
+      const paced = pace.current[family];
+      const wait = paced?.slow ? paced.at + SLOW_EVERY_MS - Date.now() : 0;
+      if (cause.kind === "leaving" || wait <= 0) {
+        keepNow(family, value, origin(family, cause));
+        return;
+      }
+      if (!paced) return;
+      const { worldId } = liveRef.current;
+      paced.waiting = { value, from: origin(family, cause) };
+      paced.timer ??= window.setTimeout(() => {
+        paced.timer = undefined;
+        if (paced.waiting && pace.current[family] === paced && liveRef.current.worldId === worldId)
+          keepNow(family, paced.waiting.value, paced.waiting.from);
+      }, wait);
+    },
+    [keepNow, origin],
+  );
+
+  const forgetContinued = useCallback(
+    (family: DocumentFamily) => {
+      for (const [key, found] of continued) {
+        if (found.family !== family || found.worldId !== liveRef.current.worldId) continue;
+        removeFoundDraft(found);
+        continued.delete(key);
+      }
+    },
+    [continued],
+  );
+
+  /** The unsaved work of this page is saved, or given up for the server's version. */
+  const release = useCallback(
+    (family: DocumentFamily, value?: unknown) => {
+      clearTimeout(pace.current[family]?.timer);
+      pace.current[family] = undefined;
+      if (value !== undefined) serverVersion.set(family, value);
+      const slot = slotOf(family);
+      if (slot) removeStoredDraft(pageDraftKey(slot));
+      putDown.delete(family);
+      if (putDown.size === 0) letGo();
+      // Only what this page goes on with. A draft from an earlier visit stays until the author
+      // decides about it, and so does one whose taking over was never answered (F-428-1).
+      forgetContinued(family);
+      setState(family, undefined);
+    },
+    [forgetContinued, letGo, putDown, serverVersion, setState, slotOf],
+  );
+
+  const confirmed = useCallback(
+    (family: DocumentFamily, value: unknown) => {
+      release(family, value);
+      liveRef.current.onConfirmed();
+    },
+    [release],
+  );
+  const options = useMemo(
+    () => ({
+      manuscript: {
+        onUnsaved: (value: unknown, cause: UnsavedCause) => keep("manuscript", value, cause),
+        onSaved: (value: unknown) => confirmed("manuscript", value),
+      },
+      figures: {
+        onUnsaved: (value: unknown, cause: UnsavedCause) => keep("figures", value, cause),
+        onSaved: (value: unknown) => confirmed("figures", value),
+      },
+      storyboards: {
+        onUnsaved: (value: unknown, cause: UnsavedCause) => keep("storyboards", value, cause),
+        onSaved: (value: unknown) => confirmed("storyboards", value),
+      },
+    }),
+    [confirmed, keep],
+  );
+
+  /** A save begins; nothing of it has been sent yet. */
+  const begin = useCallback((family: DocumentFamily) => {
+    sent.current[family] = undefined;
+  }, []);
+  /** Sends a save, remembering what it expected: a newer version may load before it fails. */
+  const send = useCallback(
+    <R>(family: DocumentFamily, run: () => Promise<R>, decision = false): Promise<R> => {
+      const put: SentSave = { ground: undefined, decision, underway: true };
+      sent.current[family] = put;
+      const answer = run();
+      // Sent by now and not answered yet: the mark is this save's, the revision what it expects.
+      if (!decision) put.ground = groundOf(family);
+      return answer.finally(() => {
+        put.underway = false;
+      });
+    },
+    [],
+  );
+
+  const loaded = useCallback(
+    (family: DocumentFamily, value: unknown) => {
+      serverVersion.set(family, value);
+    },
+    [serverVersion],
+  );
+
+  // -- The offer -----------------------------------------------------------------------------
+
+  const [offer, setOffer] = useState<DraftOffer | null>(null);
+  const holderKey = holder ? (holder.kind === "local" ? "local" : `user:${holder.sub}`) : "";
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `decisions` re-reads the device's store after a decision; the holder is compared by value.
+  useEffect(() => {
+    let current = true;
+    let timer: number | undefined;
+    const look = async (again: readonly number[]) => {
+      const open = await openPages();
+      if (!current) return;
+      openRef.current = open;
+      let ofOpenPage = false;
+      if (!holder || !worldId || !ready) {
+        setOffer(null);
+        return;
+      }
+      removeExpiredDrafts(holder, isAlive);
+      for (const found of listDrafts(holder)) {
+        if (found.worldId !== worldId) continue;
+        if (isAlive(found.page)) {
+          ofOpenPage ||= found.page !== page;
+          continue;
+        }
+        // Unsaved work of this very page comes first.
+        if (unsaved[found.family] || postponed.includes(found.key) || continued.has(found.key))
+          continue;
+        const server = serverVersion.get(found.family);
+        // Only its answer was lost: the server has this text.
+        if (isSameDocumentV1(found.family, found.draft.value, server)) {
+          removeFoundDraft(found);
+          continue;
+        }
+        setOffer({ found, unreadable: !isDocumentV1(found.family, found.draft.value) });
+        return;
+      }
+      setOffer(null);
+      if (ofOpenPage && again.length > 0)
+        timer = window.setTimeout(() => void look(again.slice(1)), again[0]);
+    };
+    void look(LOOK_AGAIN_MS);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
+  }, [
+    holderKey,
+    worldId,
+    ready,
+    postponed,
+    decisions,
+    unsaved.manuscript,
+    unsaved.figures,
+    unsaved.storyboards,
+    isAlive,
+    continued,
+    serverVersion,
+    page,
+  ]);
+
+  const decided = useCallback(() => {
+    setOffer(null);
+    setDecisions((count) => count + 1);
+  }, []);
+  /** Closing the offer decides nothing; it returns at the next visit. */
+  const postpone = useCallback((found: FoundDraft) => {
+    setOffer(null);
+    setPostponed((current) => [...current, found.key]);
+  }, []);
+  const discard = useCallback(
+    (found: FoundDraft) => {
+      removeFoundDraft(found);
+      decided();
+    },
+    [decided],
+  );
+  /** The draft stands as this page's unsaved version until the author has decided. */
+  const goOnWith = useCallback(
+    (found: FoundDraft) => {
+      continued.set(found.key, found);
+      setOffer(null);
+    },
+    [continued],
+  );
+  /**
+   * The save that takes the draft over has been sent: its mark goes into the draft, in the same
+   * step, so that a lost answer is no conflict after the next reload (plan 2.6b).
+   */
+  const takenOver = useCallback((found: FoundDraft, mark: SaveMark) => {
+    const saves = withSaveMark(found.draft.saves, mark);
+    rewriteDraft(found, saves);
+    // Taken over once more from the same offer, it names this save as well.
+    setOffer((current) =>
+      current?.found.key === found.key
+        ? { ...current, found: { ...found, draft: { ...found.draft, saves } } }
+        : current,
+    );
+  }, []);
+
+  // -- Leaving -------------------------------------------------------------------------------
+
+  /**
+   * Puts down every unsaved family before anything is forgotten (T-425). The keys that are to
+   * stay, or null where the device refused one: then nothing may be forgotten.
+   */
+  const keepForLeaving = useCallback(
+    (values: readonly (readonly [DocumentFamily, unknown])[]): string[] | null => {
+      leftRef.current = true;
+      const keys: string[] = [];
+      for (const [family, value] of values) {
+        const slot = slotOf(family);
+        if (!slot || !keepNow(family, value, origin(family, LEAVING))) return null;
+        // Where it was no longer written, another draft holds this text; that one stays.
+        const holding = listDrafts(slot.holder).filter(
+          (found) =>
+            found.worldId === slot.worldId &&
+            found.family === family &&
+            sameText(found.draft.value, value),
+        );
+        const own = holding.find((found) => found.key === pageDraftKey(slot)) ?? holding[0];
+        if (!own) return null;
+        keys.push(own.key);
+        continued.set(own.key, own);
+      }
+      return keys;
+    },
+    [continued, keepNow, origin, slotOf],
+  );
+
+  const forgetWorld = useCallback((id: string) => {
+    if (liveRef.current.holder) removeWorldDrafts(liveRef.current.holder, id);
+  }, []);
+
+  /** Tries again at once, after the author or another tab has made room. True if all is kept. */
+  const retry = useCallback(
+    (values: readonly (readonly [DocumentFamily, unknown])[]): boolean => {
+      const kept = values.map(([family, value]) => keepNow(family, value, origin(family, LEAVING)));
+      setDecisions((count) => count + 1);
+      return kept.every(Boolean);
+    },
+    [keepNow, origin],
+  );
+  // Only while it matters: there is no room, and older drafts may be what takes it up.
+  const full = Object.values(states).includes("no-space");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `decisions` re-reads the device's store; the holder is compared by value.
+  const othersKept = useMemo(
+    () => full && holder !== null && hasOtherDrafts(holder, page),
+    [full, holderKey, page, decisions],
+  );
+
+  return {
+    options,
+    begin,
+    send,
+    loaded,
+    release,
+    states,
+    offer,
+    postpone,
+    discard,
+    decided,
+    goOnWith,
+    takenOver,
+    keepForLeaving,
+    forgetWorld,
+    retry,
+    othersKept,
+    page,
+  };
+}

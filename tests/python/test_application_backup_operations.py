@@ -39,13 +39,18 @@ class _FreshWorlds:
             )
         )
 
-    def finalize_restore(
+    def prepare_restore(
         self,
-        world_id: str,
+        staged: Path,
         owner_sub: str,
         previous_revisions: dict[str, int],
+        restore_id: str,
     ) -> None:
-        self.finalized = (world_id, owner_sub, previous_revisions)
+        assert restore_id
+        self.finalized = (staged.name, owner_sub, previous_revisions)
+
+    def refresh_mirrors(self, world_id: str) -> bool:
+        return True
 
 
 class _Snapshots:
@@ -65,8 +70,12 @@ class _Snapshots:
             Path("history"), database, manuscripts, profiles, endpoint_url, title
         )
 
-    def restore(self, context: WorldBackupContext, entry: dict, fetch=None) -> dict:
+    def restore(
+        self, context: WorldBackupContext, entry: dict, fetch=None, *, prepare=None, guard=None
+    ) -> dict:
         self.restored = (context, entry, fetch)
+        assert prepare is not None and guard is not None
+        prepare(Path("staged.sqlite3"))
         return {"snapshot": entry["id"]}
 
     def commit(self, context, message, push, authorization=None, *, kind="manual") -> dict:
@@ -121,7 +130,7 @@ class ApplicationBackupOperationTests(unittest.TestCase):
             self.assertEqual(
                 worlds.finalized,
                 (
-                    "remote-world",
+                    "staged.sqlite3",
                     "restoring-owner",
                     {"manuscript": 0, "figures": 0},
                 ),

@@ -504,6 +504,48 @@ describe("StoryboardWorkspace interactions", () => {
     expect(screen.getByLabelText("Flow-Auswahl")).toHaveTextContent('["reference-ada"]');
   });
 
+  it("begins with the library closed where it would hide the board, and open elsewhere or on an empty board (T-449, D-385)", () => {
+    const asked: string[] = [];
+    const matchMedia = (matches: boolean) =>
+      vi.fn((query: string) => {
+        asked.push(query);
+        // Only the library's own query answers `matches`; the compact layout's stays false.
+        return {
+          matches: matches && query.includes("max-height: 980px"),
+          media: query,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        } as unknown as MediaQueryList;
+      });
+    try {
+      for (const [matches, withCards, open] of [
+        [true, true, false],
+        [true, false, true], // an empty storyboard keeps it open
+        [false, true, true],
+        [false, false, true],
+      ] as const) {
+        vi.stubGlobal("matchMedia", matchMedia(matches));
+        const view = render(
+          <Harness
+            initialState={withCards ? connectedStoryboardState() : createDefaultStoryboardState()}
+            candidates={[ada]}
+            onChange={vi.fn()}
+          />,
+        );
+        expect(
+          !!screen.queryByRole("complementary", { name: "Elementbibliothek" }),
+          `matches ${matches}, cards ${withCards}`,
+        ).toBe(open);
+        view.unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    // Up to 820px wide the library is a sheet, and below 981px of height it hides part of the
+    // dock's tower (dev/D-T-449-1.md).
+    expect(asked).toContain("(max-width: 820px) and (max-height: 980px)");
+  });
+
   it("places a world reference from search and opens its original on double click", () => {
     const onOpenReference = vi.fn();
     const onChange = vi.fn();

@@ -1,0 +1,485 @@
+// T-427: unsaved work is kept on this device whenever the server did not confirm it, offered
+// again and taken over. Local mode; the multi-user twin is tests/e2e-oidc/draft-offline.spec.ts.
+import type { BrowserContext, Page } from "@playwright/test";
+import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
+import {
+  chapters,
+  editor,
+  loseAnswers,
+  openEditor,
+  retryButton,
+  stored,
+  type,
+} from "./support/lost-answers";
+import { putVersioned } from "./support/seed";
+import { expect, test } from "./support/world-fixture";
+
+const KEPT =
+  "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
+const notice = (page: Page) => page.locator(".app-notice");
+const offer = (page: Page) =>
+  page.getByRole("heading", { name: "Ungespeicherter Entwurf gefunden: Manuskript" });
+const drafts = (page: Page) =>
+  page.evaluate(() =>
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith("quiltor.draft.v2:local:"))
+      .map((key) => JSON.parse(localStorage.getItem(key) ?? "{}").value.chapters[0].body as string),
+  );
+
+/** Nothing of the world gets through any more, while the page itself still does. */
+async function cutOff(page: Page) {
+  await page.route("**/api/manuscript?*", (route) =>
+    route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
+  );
+}
+async function hang(page: Page) {
+  await page.route("**/api/manuscript?*", (route) =>
+    route.request().method() === "PUT" ? undefined : route.fallback(),
+  );
+}
+
+/** Opens the world in a fresh tab of the same browser and takes the offered draft over. */
+async function adoptInNewTab(context: BrowserContext, worldId: string, text: string) {
+  const again = await context.newPage();
+  await again.goto(`/?world=${worldId}`);
+  await adopt(again, text);
+  return again;
+}
+async function adopt(page: Page, text: string) {
+  await expect(offer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(editor(page)).toHaveText(text);
+}
+
+test.beforeEach(({ page }) => {
+  // Leaving with unsaved text asks first; these tests leave on purpose.
+  page.on("dialog", (dialog) => void dialog.accept());
+});
+
+test("Typed offline, reloaded: offered, taken over, saved, nothing left", async ({
+  page,
+  context,
+}) => {
+  const world = await openEditor(page);
+  await context.setOffline(true);
+  await type(page, " offline");
+  await expect(notice(page)).toContainText(KEPT);
+  await context.setOffline(false);
+  await page.reload();
+  await adopt(page, "Eins offline");
+  expect(await stored(page, world.id)).toBe("Eins offline");
+  await expect.poll(() => drafts(page)).toEqual([]);
+  await page.reload();
+  await expect(editor(page)).toHaveText("Eins offline");
+  await expect(offer(page)).toHaveCount(0);
+});
+
+for (const runBeforeUnload of [false, true])
+  test(`Typed without a connection, tab closed ${runBeforeUnload ? "after the question" : "without a question"}: offered in the next one`, async ({
+    page,
+    context,
+  }) => {
+    const world = await openEditor(page);
+    await cutOff(page);
+    await type(page, " zu");
+    await expect(notice(page)).toContainText(KEPT);
+    const closed = page.waitForEvent("close");
+    await page.close({ runBeforeUnload });
+    await closed;
+    const again = await adoptInNewTab(context, world.id, "Eins zu");
+    expect(await stored(again, world.id)).toBe("Eins zu");
+    expect(await drafts(again)).toEqual([]);
+  });
+
+test("Reloaded within the first moment after typing: not lost", async ({ page }) => {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " sofort");
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await adopt(page, "Eins sofort");
+  expect(await stored(page, world.id)).toBe("Eins sofort");
+});
+
+test("A save that hangs: kept after three seconds, with what is typed meanwhile", async ({
+  page,
+  context,
+}) => {
+  const world = await openEditor(page);
+  await hang(page);
+  await type(page, " hängt");
+  await expect.poll(() => drafts(page), { timeout: 10_000 }).toEqual(["Eins hängt"]);
+  await type(page, " weiter");
+  await expect.poll(() => drafts(page)).toEqual(["Eins hängt weiter"]);
+  await page.close();
+  const again = await adoptInNewTab(context, world.id, "Eins hängt weiter");
+  expect(await stored(again, world.id)).toBe("Eins hängt weiter");
+});
+
+test("Browser back while a save hangs: offered when the world is opened again", async ({
+  page,
+}) => {
+  const world = await openEditor(page);
+  // A document of its own before it, to go back to.
+  await page.goto("about:blank");
+  await page.goto(`/?world=${world.id}`);
+  await expect(editor(page)).toHaveText("Eins");
+  await hang(page);
+  const sent = page.waitForRequest((request) => request.method() === "PUT");
+  await type(page, " zurück");
+  await sent;
+  await page.goBack();
+  await page.unroute("**/api/manuscript?*");
+  await page.goto(`/?world=${world.id}`);
+  await adopt(page, "Eins zurück");
+  expect(await stored(page, world.id)).toBe("Eins zurück");
+});
+
+test("The draft of a tab that is still open is offered once it is closed", async ({
+  page,
+  context,
+}) => {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " lebt");
+  await expect(notice(page)).toContainText(KEPT);
+  const second = await context.newPage();
+  await second.goto(`/?world=${world.id}`);
+  await expect(editor(second)).toHaveText("Eins");
+  await second.waitForTimeout(500);
+  await expect(offer(second)).toHaveCount(0);
+  await page.close();
+  await second.reload();
+  await adopt(second, "Eins lebt");
+});
+
+test("Two tabs without a connection: both drafts are offered, one after the other", async ({
+  page,
+  context,
+}) => {
+  const world = await openEditor(page);
+  const second = await context.newPage();
+  await second.goto(`/?world=${world.id}`);
+  await expect(editor(second)).toHaveText("Eins");
+  for (const tab of [page, second]) await cutOff(tab);
+  await type(page, " A");
+  await expect(notice(page)).toContainText(KEPT);
+  await type(second, " B");
+  await expect(notice(second)).toContainText(KEPT);
+  expect((await drafts(page)).sort()).toEqual(["Eins A", "Eins B"]);
+  await page.close();
+  await second.close();
+  const third = await context.newPage();
+  await third.goto(`/?world=${world.id}`);
+  await expect(offer(third)).toBeVisible();
+  await third.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(editor(third)).toHaveText("Eins B");
+  // The older one was written on a version that is gone by now: it is compared, not saved over.
+  await expect(offer(third)).toBeVisible();
+  await third.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(third.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(third, world.id)).toBe("Eins B");
+});
+
+test("Saved, then a draft on the same version taken over: compared", async ({ page, context }) => {
+  const world = await openEditor(page);
+  const second = await context.newPage();
+  await second.goto(`/?world=${world.id}`);
+  await expect(editor(second)).toHaveText("Eins");
+  await cutOff(second);
+  await type(second, " B");
+  await expect(notice(second)).toContainText(KEPT);
+  // Closed first, so that the one save below is the page's only one, and the offer follows it.
+  await second.close();
+  await type(page, " A");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins A");
+  await expect(offer(page)).toBeVisible({ timeout: 10_000 });
+  const taken = page.waitForResponse((answer) => answer.request().method() === "PUT");
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  expect((await taken).status()).toBe(409);
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins A");
+});
+
+test("Answer lost, typed on, reloaded, taken over: no conflict", async ({ page }) => {
+  const world = await openEditor(page);
+  const statuses = await loseAnswers(page, 1);
+  await type(page, " A");
+  await expect(retryButton(page)).toBeVisible();
+  await page.unroute("**/api/manuscript?*");
+  await cutOff(page);
+  await type(page, "B");
+  await expect.poll(() => drafts(page)).toEqual(["Eins AB"]);
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await adopt(page, "Eins AB");
+  expect(statuses).toEqual([200]);
+  expect(await stored(page, world.id)).toBe("Eins AB");
+});
+
+test("Answer lost, another tab wrote something newer, taken over: compared", async ({ page }) => {
+  const world = await openEditor(page);
+  await loseAnswers(page, 1);
+  await type(page, " A");
+  await expect(retryButton(page)).toBeVisible();
+  await page.unroute("**/api/manuscript?*");
+  await putVersioned(page, `/api/manuscript?world=${world.id}`, (revision) =>
+    encodeManuscriptV1(chapters("Anderer Tab"), revision),
+  );
+  await page.reload();
+  await expect(offer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Anderer Tab");
+});
+
+test("Only the answer was lost, then reloaded: the server has it, no offer", async ({ page }) => {
+  await openEditor(page);
+  await loseAnswers(page, 1);
+  await type(page, " A");
+  await expect(retryButton(page)).toBeVisible();
+  await page.unroute("**/api/manuscript?*");
+  await page.reload();
+  await expect(editor(page)).toHaveText("Eins A");
+  await expect.poll(() => drafts(page)).toEqual([]);
+  await expect(offer(page)).toHaveCount(0);
+});
+
+test("Taken over, answer lost, offer closed, something else saved: still offered, then compared", async ({
+  page,
+}) => {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " Entwurf");
+  await expect(notice(page)).toContainText(KEPT);
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await expect(offer(page)).toBeVisible();
+  // The save that takes it over never reaches the server; only then is what follows a conflict.
+  await cutOff(page);
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Dialog schließen" }).click();
+  await page.unroute("**/api/manuscript?*");
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.ok(),
+  );
+  await type(page, " anders");
+  await saved;
+  await expect(page.locator(".app-save-status")).toContainText("Gespeichert");
+  expect(await drafts(page)).toEqual(["Eins Entwurf"]);
+  await page.reload();
+  await expect(offer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins anders");
+});
+
+/** Leaves a draft "Eins entwurf" of an earlier visit, and slows the answer to what comes next. */
+async function slowTakeover(page: Page) {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " entwurf");
+  await expect(notice(page)).toContainText(KEPT);
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await expect(offer(page)).toBeVisible();
+  const puts: string[] = [];
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  await page.route("**/api/manuscript?*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    const first = puts.push("out") === 1;
+    const at = puts.length - 1;
+    const response = await route.fetch();
+    const text = JSON.parse(request.postData() ?? "{}").payload.chapters[0].body as string;
+    puts[at] = `${request.headers()["if-match"]} ${text} ${response.status()}`;
+    if (first) await answered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => puts.length).toBe(1);
+  return { world, puts, answer };
+}
+
+test("Taking over cannot be turned away from; typing goes on afterwards", async ({ page }) => {
+  const { world, answer } = await slowTakeover(page);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Dialog schließen" })).toBeDisabled();
+  await page.mouse.click(5, 5);
+  await page.waitForTimeout(300);
+  await expect(offer(page)).toBeVisible();
+  answer();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(editor(page)).toHaveText("Eins entwurf");
+  await type(page, " neu");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf neu");
+});
+
+test("Typed while a takeover is out, whichever way: compared, neither text is lost", async ({
+  page,
+}) => {
+  const { world, puts, answer } = await slowTakeover(page);
+  await expect.poll(() => puts[0]).toContain("Eins entwurf 200");
+  // Past the dialog, as a shortcut or the assistant might change the page.
+  await editor(page).evaluate((element) => (element as HTMLElement).focus());
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" neu");
+  await expect.poll(() => puts).toHaveLength(2);
+  await expect.poll(() => puts[1]).toMatch(/Eins neu 409$/);
+  // The same expected version twice: only whose line of work it is tells them apart.
+  expect(puts[1].split(" ")[0]).toBe(puts[0].split(" ")[0]);
+  answer();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins entwurf");
+  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
+  await expect(compared).toContainText("Eins neu");
+  await expect(compared).toContainText("Eins entwurf");
+});
+
+/** A page with an undo step behind it, offered a closed tab's draft of the version it stands on. */
+async function offeredOnOwnVersion(page: Page) {
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " A");
+  await expect(notice(page)).toContainText(KEPT);
+  // A closed tab's draft, written on the version this page is just about to save.
+  await page.evaluate(() => {
+    const own = Object.keys(localStorage).find((key) => key.startsWith("quiltor.draft.v2:local:"));
+    if (!own) throw new Error("no draft to copy");
+    const draft = JSON.parse(localStorage.getItem(own) ?? "{}");
+    draft.value.chapters[0].body = "Eins entwurf";
+    draft.baseRevision = 2;
+    delete draft.saves;
+    localStorage.setItem(own.replace(/[^:]+$/, "zu"), JSON.stringify(draft));
+  });
+  await page.unroute("**/api/manuscript?*");
+  await retryButton(page).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins A");
+  await expect(offer(page)).toBeVisible();
+
+  return world;
+}
+
+test("Own save out while a takeover is answered, then lost: compared after the reload (F-427-7)", async ({
+  page,
+}) => {
+  const world = await offeredOnOwnVersion(page);
+  const puts: string[] = [];
+  let answerTakeover: () => void = () => undefined;
+  const takeoverAnswered = new Promise<void>((resolve) => {
+    answerTakeover = resolve;
+  });
+  let loseOwn: () => void = () => undefined;
+  const ownLost = new Promise<void>((resolve) => {
+    loseOwn = resolve;
+  });
+  await page.route("**/api/manuscript?*", async (route) => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.fallback();
+    const body = JSON.parse(request.postData() ?? "{}").payload.chapters[0].body as string;
+    puts.push(`${request.headers()["if-match"]} ${body}`);
+    if (puts.length > 1) {
+      await ownLost;
+      return route.abort("connectionreset");
+    }
+    const response = await route.fetch();
+    await takeoverAnswered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
+  // Past the dialog, as the assistant might change the page.
+  await editor(page).evaluate((element) => (element as HTMLElement).focus());
+  await page.keyboard.press("Control+End");
+  await page.keyboard.type(" neu");
+  await expect.poll(() => puts).toEqual(['"2" Eins entwurf', '"2" Eins A neu']);
+  answerTakeover();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  loseOwn();
+  await expect.poll(() => drafts(page)).toEqual(["Eins A neu"]);
+
+  await page.unroute("**/api/manuscript?*");
+  await page.reload();
+  await expect(offer(page)).toBeVisible();
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+  expect(await stored(page, world.id)).toBe("Eins entwurf");
+  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
+  await expect(compared).toContainText("Eins entwurf");
+  await expect(compared).toContainText("Eins A neu");
+  expect(await drafts(page)).toEqual(["Eins A neu"]);
+});
+
+test("Undo does not reach the page behind a draft being taken over", async ({ page }) => {
+  const world = await offeredOnOwnVersion(page);
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let puts = 0;
+  await page.route("**/api/manuscript?*", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    puts += 1;
+    const response = await route.fetch();
+    await answered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+k");
+  // Longer than the page waits before it saves an edit.
+  await page.waitForTimeout(1200);
+  await expect(offer(page)).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(1);
+  expect(puts).toBe(1);
+  answer();
+  await expect(offer(page)).toHaveCount(0);
+  await expect(editor(page)).toHaveText("Eins entwurf");
+});
+
+test("Storage full: says so, makes room in the list, keeps the draft then", async ({ page }) => {
+  await openEditor(page);
+  await page.evaluate(() => {
+    const old = {
+      family: "manuscript",
+      savedAt: Date.now() - 60_000,
+      value: { chapters: [{ id: "c", title: "Alt", body: "x".repeat(1_000_000), note: "" }] },
+    };
+    localStorage.setItem("quiltor.draft.v2:local:andere-welt:manuscript:alt", JSON.stringify(old));
+    for (let size = 4_000_000; size >= 1; size = Math.floor(size / 2))
+      try {
+        for (let i = 0; i < 10; i += 1) localStorage.setItem(`voll-${size}-${i}`, "x".repeat(size));
+      } catch {
+        // Full at this size; go on with half of it.
+      }
+  });
+  await cutOff(page);
+  await type(page, " passt nicht");
+  await expect(notice(page)).toContainText(
+    "Deine letzten Änderungen passen nicht mehr als Entwurf in diesen Browser. Lass dieses Fenster offen, sonst können sie verloren gehen. Ältere Entwürfe belegen Platz.",
+  );
+  await notice(page).getByRole("button", { name: "Entwürfe ansehen" }).click();
+  const list = page.getByRole("dialog", { name: "Entwürfe in diesem Browser" });
+  await expect(list).toContainText("Manuskript in einer unbekannten Welt, ");
+  await list.getByRole("button", { name: /^Entwurf löschen/ }).click();
+  await page
+    .getByRole("alertdialog")
+    .getByRole("button", { name: "Entwurf löschen", exact: true })
+    .click();
+  await expect(list).toContainText(
+    "Deine letzten Änderungen liegen jetzt als Entwurf in diesem Browser.",
+  );
+  await list.getByRole("button", { name: "Dialog schließen" }).click();
+  expect(await drafts(page)).toEqual(["Eins passt nicht"]);
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await adopt(page, "Eins passt nicht");
+});
