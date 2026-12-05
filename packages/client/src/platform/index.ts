@@ -42,7 +42,7 @@ export {
   MANUSCRIPT_IMPORT_MAX_BYTES,
   NetworkFailure,
 } from "./application";
-export { isOutcomeUnknown, RestoreKeys } from "./application/requestKeys";
+export { RestoreKeys } from "./application/requestKeys";
 export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
 export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";

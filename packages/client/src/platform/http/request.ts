@@ -2,7 +2,7 @@ import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { currentMessages } from "./locale";
 
-export { isOutcomeUnknown, newRequestKey } from "../application/requestKeys";
+export { newRequestKey } from "../application/requestKeys";
 
 export type HttpApplicationState = {
   activeWorldId: string;
