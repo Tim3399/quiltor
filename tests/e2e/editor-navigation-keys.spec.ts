@@ -98,6 +98,12 @@ async function where(page: Page, selector: string) {
         !!coords &&
         coords.top >= view.scrollDOM.getBoundingClientRect().top - 1 &&
         coords.bottom <= view.scrollDOM.getBoundingClientRect().bottom + 1,
+      // The pinned search bar of the manuscript: the caret must not stand behind it.
+      belowBar: (() => {
+        const bar = document.querySelector(".text-search-navigation")?.getBoundingClientRect();
+        return !bar || !coords || coords.top >= bar.bottom - 1;
+      })(),
+      hasBar: !!document.querySelector(".text-search-navigation"),
       // Where the caret's line stands in the text, in pixels from its top.
       y: coords ? Math.round(coords.top - view.documentTop) : null,
       scrollTop: Math.round(view.scrollDOM.scrollTop),
@@ -236,7 +242,7 @@ for (const engine of ENGINES) {
       expect(start.boxHeight, "a box lower than the window").toBeLessThan(400);
 
       let previous = start;
-      for (let step = 0; step < 5; step++) {
+      for (let step = 0; step < 6; step++) {
         await target.keyboard.press("PageDown");
         await target.waitForTimeout(600);
         const now = await where(target, NOTE);
@@ -245,6 +251,12 @@ for (const engine of ENGINES) {
           (now.y as number) - (previous.y as number),
           `Page Down ${step + 1} moves by at most one box (${now.boxHeight}px): ${JSON.stringify([previous, now])}`,
         ).toBeLessThanOrEqual(now.boxHeight);
+        // Not a page short of one either: a step is a page, also where CodeMirror's drawn lines
+        // end (T-457, F-457-4).
+        expect(
+          (now.y as number) - (previous.y as number),
+          `Page Down ${step + 1} moves by most of a box: ${JSON.stringify([previous, now])}`,
+        ).toBeGreaterThanOrEqual(Math.round(now.boxHeight * 0.6));
         expect(now.inBox, `Page Down ${step + 1} keeps the caret in the box`).toBe(true);
         previous = now;
       }
@@ -257,9 +269,54 @@ for (const engine of ENGINES) {
           (previous.y as number) - (now.y as number),
           `Page Up ${step + 1} moves by at most one box (${now.boxHeight}px)`,
         ).toBeLessThanOrEqual(now.boxHeight);
+        expect(
+          (previous.y as number) - (now.y as number),
+          `Page Up ${step + 1} moves by most of a box`,
+        ).toBeGreaterThanOrEqual(Math.round(now.boxHeight * 0.6));
         expect(now.inBox, `Page Up ${step + 1} keeps the caret in the box`).toBe(true);
         previous = now;
       }
+    });
+  });
+
+  test(`${engine}: with the search bar open Page Up and Arrow Up keep the caret below it`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      await target.keyboard.press("Control+KeyF");
+      await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
+      await target.keyboard.press("Enter");
+      await expect(target.locator(".text-search-navigation")).toBeVisible();
+      // Back into the text, far down; the bar is pinned to the top of the scrolling manuscript.
+      await clickLine(target, MANUSCRIPT, 2);
+      await target.keyboard.press("Control+End");
+      await expect
+        .poll(async () => {
+          const state = await where(target, MANUSCRIPT);
+          return state.head === state.length;
+        })
+        .toBe(true);
+      expect((await where(target, MANUSCRIPT)).hasBar, "the search bar is there").toBe(true);
+
+      for (let step = 0; step < 4; step++) {
+        await target.keyboard.press("PageUp");
+        await target.waitForTimeout(500);
+        const now = await where(target, MANUSCRIPT);
+        expect(now.belowBar, `Page Up ${step + 1} keeps the caret below the search bar`).toBe(true);
+      }
+      for (let step = 0; step < 4; step++) {
+        await target.keyboard.press("ArrowUp");
+        await target.waitForTimeout(200);
+      }
+      expect((await where(target, MANUSCRIPT)).belowBar, "Arrow Up as well").toBe(true);
     });
   });
 

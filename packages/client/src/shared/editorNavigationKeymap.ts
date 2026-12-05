@@ -70,15 +70,30 @@ function byPage(forward: boolean, extend: boolean): Command {
     // On the first or last line there is no further line, and CodeMirror takes the caret to the
     // start or end of the text.
     let moved = view.moveVertically(main, forward, distance);
-    // In a note's own box, past the lines that are drawn CodeMirror guesses how tall the text is,
-    // and the jump can be well over the distance asked for (the box showed 144px and the caret
-    // went 252px). Where the target is not drawn or lies too far, ask for half the distance and
-    // try again: the next page then starts from a viewport that has caught up. (The manuscript
-    // draws far more than a page ahead.)
-    const from = scrollsItself(view) ? view.coordsAtPos(main.head) : null;
-    for (let attempt = 0; from && attempt < 4 && distance > line; attempt++) {
-      const to = view.coordsAtPos(moved.head);
-      if (to && Math.abs(to.top - from.top) <= distance + line) break;
+    // In a note's own box CodeMirror draws only the lines near the box. Past them it guesses how
+    // tall the text is and where its rows break, and the jump can be well over the distance asked
+    // for (the box showed 144px and the caret went 252px). The manuscript draws far more than a
+    // page ahead, so none of this applies to it.
+    const own = scrollsItself(view) && view.coordsAtPos(main.head) ? view.scrollDOM : null;
+    // How far the caret went, in pixels: known only while both lines are drawn.
+    const reach = (range: SelectionRange) => {
+      const origin = view.coordsAtPos(main.head);
+      const target = view.coordsAtPos(range.head);
+      return origin && target ? Math.abs(target.top - origin.top) : null;
+    };
+    if (own && reach(moved) === null) {
+      // The target is past the drawn lines. Scroll that far first so they are drawn and measured,
+      // then ask again: the step stays a page.
+      own.scrollTop += forward ? distance : -distance;
+      // `measure` is CodeMirror's synchronous layout pass; it is not in the typings (marked
+      // internal), and where it is missing the halving below still bounds the step.
+      (view as EditorView & { measure?: () => void }).measure?.();
+      moved = view.moveVertically(main, forward, distance);
+    }
+    // Only a step that really lies beyond the box is asked for again, at half the distance.
+    for (let attempt = 0; own && attempt < 4 && distance > line; attempt++) {
+      const travelled = reach(moved);
+      if (travelled !== null && travelled <= own.clientHeight) break;
       distance = Math.max(line, distance / 2);
       moved = view.moveVertically(main, forward, distance);
     }
