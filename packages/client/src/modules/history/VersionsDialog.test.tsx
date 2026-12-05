@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { quiltorClient } from "../../platform";
+import { httpResponseError } from "../../platform/http/request";
 import type { Manuscript } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
@@ -40,6 +41,24 @@ const beforeRestore: SnapshotInfo = {
   subject: "Before restore",
   kind: "before-restore",
 };
+
+// A 409 the server answers a restore with, as the HTTP layer turns it into an error (T-472).
+function restoreConflict(code: string) {
+  return httpResponseError({ status: 409, headers: new Headers() } as Response, {
+    error: { code, params: {}, retryable: false },
+  });
+}
+
+const RESTORE_CONFLICTS = [
+  [
+    "backup.conflicting_request",
+    "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+  [
+    "backup.restore_target_changed",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Es wurde nichts wiederhergestellt. Lade die Seite neu und versuche es erneut.",
+  ],
+] as const;
 
 const history = quiltorClient.application.history;
 
@@ -347,6 +366,21 @@ describe("VersionsDialog, restoring a version", () => {
     expect(restore).not.toHaveBeenCalled();
     expect(onDocumentsReplaced).not.toHaveBeenCalled();
   });
+
+  it.each(RESTORE_CONFLICTS)(
+    "shows its own advice when a version restore is refused with %s",
+    async (code, text) => {
+      restore.mockRejectedValueOnce(restoreConflict(code));
+      renderDialog();
+      await chooseManualVersion();
+      fireEvent.click(screen.getByRole("button", { name: "Diese Version wiederherstellen" }));
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Wiederherstellen" }),
+      );
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(screen.queryByText(/Bewahre deinen Entwurf auf/)).toBeNull();
+    },
+  );
 
   it("restores once, however often the confirmation is pressed", async () => {
     let finish!: () => void;

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { quiltorClient } from "../../platform";
+import { httpResponseError } from "../../platform/http/request";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
 
@@ -28,6 +29,24 @@ const previewDocuments = (title: string): BackupPreviewDocuments => ({
   figures: { nodes: [{ id: "mara", x: 0, y: 0, name: "Mara" }], edges: [] },
   storyboards: { boards: [{ id: "board", title: "Akt Eins" }], nodes: [], edges: [] },
 });
+
+// A 409 the server answers a restore with, as the HTTP layer turns it into an error (T-472).
+function restoreConflict(code: string) {
+  return httpResponseError({ status: 409, headers: new Headers() } as Response, {
+    error: { code, params: {}, retryable: false },
+  });
+}
+
+const RESTORE_CONFLICTS = [
+  [
+    "backup.conflicting_request",
+    "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+  [
+    "backup.restore_target_changed",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Es wurde nichts wiederhergestellt. Lade die Seite neu und versuche es erneut.",
+  ],
+] as const;
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -286,6 +305,38 @@ describe("BackupDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  it.each(RESTORE_CONFLICTS)(
+    "shows its own advice when a restore is refused with %s",
+    async (code, text) => {
+      vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+        ok: true,
+        backups: [backups[0]],
+      });
+      vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+        ok: true,
+        documents: previewDocuments("Konflikt"),
+      });
+      vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(
+        restoreConflict(code),
+      );
+      renderDialog();
+      fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+      await screen.findByText("Konflikt");
+      fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+      const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+      vi.useFakeTimers();
+      try {
+        const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+        fireEvent.pointerDown(confirm, { pointerId: 1 });
+        await vi.advanceTimersByTimeAsync(3000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await screen.findByRole("alert")).toHaveTextContent(text);
+      expect(screen.queryByText(/Bewahre deinen Entwurf auf/)).toBeNull();
+    },
+  );
 
   it("keeps the close action accessible and reports list failures", async () => {
     vi.spyOn(quiltorClient.application.backup, "list").mockRejectedValue(new Error("offline"));

@@ -129,6 +129,9 @@ function localizedStructuredErrorMessage(
   if (code === "backup.preview_failed") return messages.errorBackupPreviewFailed;
   if (code === "backup_content_integrity") return messages.errorBackupContentIntegrity;
   if (code === "backup_content_unavailable") return messages.errorBackupContentUnavailable;
+  // A 409 of a restore has nothing to compare, unlike a save: its own advice (T-472).
+  if (code === "backup.conflicting_request") return messages.errorBackupConflictingRequest;
+  if (code === "backup.restore_target_changed") return messages.errorBackupRestoreTargetChanged;
   if (code === "sync.forbidden_hosted") return messages.errorSyncForbiddenHosted;
   // A preview of the example world is not synced or backed up until it is the author's.
   if (code === "world.preview") return messages.errorWorldPreview;
