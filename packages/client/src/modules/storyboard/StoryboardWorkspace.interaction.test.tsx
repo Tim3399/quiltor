@@ -546,6 +546,101 @@ describe("StoryboardWorkspace interactions", () => {
     expect(asked).toContain("(max-width: 820px) and (max-height: 980px)");
   });
 
+  describe("the library is judged again for the board that is shown (T-466, F-449-2)", () => {
+    /** The window where the library would cover the board (390x844): its own query matches. */
+    function coveringWindow() {
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn(
+          (query: string) =>
+            ({
+              matches: query.includes("max-height: 980px"),
+              media: query,
+              addEventListener: vi.fn(),
+              removeEventListener: vi.fn(),
+            }) as unknown as MediaQueryList,
+        ),
+      );
+    }
+    const note = (id: string, boardId: string) =>
+      ({ id, boardId, kind: "note", x: 40, y: 80, text: id }) as StoryboardState["nodes"][number];
+    const boards = [
+      { id: "main-storyboard", title: "Hauptboard" },
+      { id: "second-board", title: "Zweiter Akt" },
+    ];
+    const library = () => screen.queryByRole("complementary", { name: "Elementbibliothek" });
+    const showBoard = (title: string) => {
+      fireEvent.click(screen.getByRole("combobox", { name: "Storyboard auswählen" }));
+      fireEvent.click(screen.getByRole("option", { name: title }));
+    };
+    afterEach(() => vi.unstubAllGlobals());
+
+    it("opens it on an empty board and closes it again on a board with cards", () => {
+      coveringWindow();
+      render(
+        <Harness
+          initialState={{ boards, nodes: [note("a", "main-storyboard")], edges: [] }}
+          candidates={[ada]}
+        />,
+      );
+      expect(library(), "a board with cards: closed").toBeNull();
+      showBoard("Zweiter Akt");
+      expect(library(), "an empty board: open").not.toBeNull();
+      showBoard("Hauptboard");
+      expect(library(), "back on the board with cards: closed").toBeNull();
+    });
+
+    it("keeps her own choice over a change of board", () => {
+      coveringWindow();
+      render(
+        <Harness
+          initialState={{
+            boards,
+            nodes: [note("a", "main-storyboard"), note("b", "second-board")],
+            edges: [],
+          }}
+          candidates={[ada]}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Elementbibliothek ein-/ausblenden" }));
+      expect(library()).not.toBeNull();
+      showBoard("Zweiter Akt");
+      expect(library(), "she opened it: it stays").not.toBeNull();
+    });
+
+    it("closes it when the target is a card on another board and the first board is empty", () => {
+      coveringWindow();
+      render(
+        <Harness
+          initialState={{ boards, nodes: [note("target", "second-board")], edges: [] }}
+          candidates={[ada]}
+          targetId="target"
+          targetRequestId={1}
+        />,
+      );
+      expect(screen.getByRole("combobox", { name: "Storyboard auswählen" })).toHaveTextContent(
+        "Zweiter Akt",
+      );
+      expect(library()).toBeNull();
+    });
+
+    it("opens it when the target is an empty board and the first board has cards", () => {
+      coveringWindow();
+      render(
+        <Harness
+          initialState={{ boards, nodes: [note("a", "main-storyboard")], edges: [] }}
+          candidates={[ada]}
+          targetId="second-board"
+          targetRequestId={1}
+        />,
+      );
+      expect(screen.getByRole("combobox", { name: "Storyboard auswählen" })).toHaveTextContent(
+        "Zweiter Akt",
+      );
+      expect(library()).not.toBeNull();
+    });
+  });
+
   it("places a world reference from search and opens its original on double click", () => {
     const onOpenReference = vi.fn();
     const onChange = vi.fn();
