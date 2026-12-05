@@ -13,7 +13,7 @@ import urllib.request
 from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from quiltor.application.backups import repeats
@@ -469,7 +469,7 @@ class VersionRouteTests(unittest.TestCase):
             session=SimpleNamespace(sub="alice"),
         )
         with patch.object(history_routes, "refuse_growth_over_quota", return_value=full):
-            history_routes.restore(handler, request, app)
+            history_routes.restore(handler, cast(Any, request), app)
         return handler, app
 
     def test_a_repeat_is_answered_although_the_account_is_full_by_now(self):

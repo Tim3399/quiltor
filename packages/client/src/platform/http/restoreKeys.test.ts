@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isOutcomeUnknown, RestoreKeys } from "../application/requestKeys";
 import { createBackupHttpGateway } from "./backup";
 import { createHistoryHttpGateway } from "./history";
-import { createHttpApplicationState, isOutcomeUnknown } from "./request";
-import { RestoreKeys } from "./restoreKeys";
+import { createHttpApplicationState } from "./request";
 
 let fetchMock: ReturnType<typeof vi.fn>;
 const sentKeys = () =>

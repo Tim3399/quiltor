@@ -2,6 +2,8 @@ import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { currentMessages } from "./locale";
 
+export { isOutcomeUnknown, newRequestKey } from "../application/requestKeys";
+
 export type HttpApplicationState = {
   activeWorldId: string;
   selectionGeneration: number;
@@ -54,18 +56,6 @@ export function withWorldBody<T extends object>(
   data: T,
 ): T & { worldId?: string } {
   return state.activeWorldId ? { ...data, worldId: state.activeWorldId } : data;
-}
-
-/** The key of one create or import request: a repeat of it, after a lost answer, carries the same one (T-431). */
-export function newRequestKey(): string {
-  const id = globalThis.crypto?.randomUUID?.();
-  if (id) return id;
-  const bytes = new Uint8Array(16);
-  globalThis.crypto?.getRandomValues?.(bytes);
-  if (!bytes.some(Boolean)) {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
-  }
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function applicationCodeForHttpStatus(
@@ -237,19 +227,6 @@ export function httpResponseError(response: Response, data: unknown): Applicatio
       retryable: structured?.retryable ?? response.status >= 500,
       requestId: bodyRequestId(data) ?? validRequestId(response.headers?.get("X-Request-Id")),
     },
-  );
-}
-
-/**
- * Whether the server may have done what was asked although the call failed: the connection was
- * lost, the answer came from something in between (a 5xx without a code of the server), or it
- * could not be read. A failure the server names itself is a known outcome (T-446, T-447).
- */
-export function isOutcomeUnknown(reason: unknown): boolean {
-  if (reason instanceof NetworkFailure) return true;
-  return (
-    reason instanceof ApplicationGatewayError &&
-    (reason.code === "unavailable" || reason.code === "invalid_response")
   );
 }
 

@@ -7,8 +7,12 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
-from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreTargetChanged
+from quiltor.application.backups.ports import BackupRepository
+from quiltor.application.backups.types import RestoreReceipt
+from quiltor.application.documents.ports import DocumentRepository
 
 _KEPT = 64
 _KEPT_SECONDS = 3600.0
@@ -44,4 +48,40 @@ class FirstSights:
             raise RestoreTargetChanged()
 
 
-__all__ = ["FirstSights", "restore_what"]
+class RestoreRepeats:
+    """What a restore asked for with a key starts from: its receipt, or revisions to check."""
+
+    def __init__(self, local: BackupRepository, documents: DocumentRepository) -> None:
+        self._local = local
+        self._documents = documents
+        self._first_sights = FirstSights()
+
+    def begin(
+        self, database: Path, key: str | None, what: str, owner_sub: str | None = None
+    ) -> tuple[RestoreReceipt | None, dict[str, int]]:
+        if key is not None:
+            found = self._local.find_restore(database, key, owner_sub)
+            if found.receipt is not None:
+                if found.receipt.what != what:
+                    raise ConflictingRestoreRequest()
+                return found.receipt, found.revisions or {}
+            if found.revisions is not None:
+                self._first_sights.check(database, key, found.revisions)
+                return None, found.revisions
+        return None, self._documents.revision_checkpoint(database)
+
+    def receipt(self, database: Path, key: str | None, what: str) -> RestoreReceipt | None:
+        """Only the receipt, nothing remembered: the look before a route decides anything."""
+        found = self._local.find_restore(database, key).receipt if key is not None else None
+        if found is not None and found.what != what:
+            raise ConflictingRestoreRequest()
+        return found
+
+
+def restore_answer(entry: dict[str, Any]) -> dict[str, Any]:
+    """What a restore answers, known before it begins: the receipt is written with the world."""
+
+    return {"ok": True, "restored": entry["id"], "files": len(entry.get("files", {}))}
+
+
+__all__ = ["FirstSights", "RestoreRepeats", "restore_answer", "restore_what"]

@@ -9,7 +9,6 @@ from typing import Any
 
 from quiltor.application.backups.errors import (
     BackupSnapshotNotFound,
-    ConflictingRestoreRequest,
     RestoreAlreadyDone,
 )
 from quiltor.application.backups.ports import (
@@ -18,7 +17,7 @@ from quiltor.application.backups.ports import (
     RemoteBackupGateway,
     SnapshotHistory,
 )
-from quiltor.application.backups.repeats import FirstSights, restore_what
+from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
 from quiltor.application.backups.types import (
     BackupAuthorization,
     RestoreReceipt,
@@ -49,7 +48,7 @@ class BackupUseCases:
         self._remote = remote
         self._login = login
         self._observer = observer
-        self._first_sights = FirstSights()
+        self._repeats = RestoreRepeats(local_backups, documents)
 
     def list_local(self, backups: Path) -> list[dict[str, Any]]:
         return self._local.list_local(backups)
@@ -70,27 +69,12 @@ class BackupUseCases:
             "keep": self._local.keep,
         }
 
-    def _begin_restore(
-        self, database: Path, key: str | None, what: str, owner_sub: str | None = None
-    ) -> tuple[RestoreReceipt | None, dict[str, int]]:
-        """The receipt of this very request, or the revisions the restore starts from (T-446)."""
-        if key is not None:
-            found = self._local.find_restore(database, key, owner_sub)
-            if found.receipt is not None:
-                if found.receipt.what != what:
-                    raise ConflictingRestoreRequest()
-                return found.receipt, found.revisions or {}
-            if found.revisions is not None:
-                self._first_sights.check(database, key, found.revisions)
-                return None, found.revisions
-        return None, self._documents.revision_checkpoint(database)
-
     def restore_local(
         self, name: str, location: DocumentLocation, request_key: str | None = None
     ) -> dict[str, Any]:
         with self._observer.observe("backup", "restore_local"):
             what = restore_what("local", name)
-            receipt, checkpoint = self._begin_restore(location.database, request_key, what)
+            receipt, checkpoint = self._repeats.begin(location.database, request_key, what)
             if receipt is not None:
                 return dict(receipt.answer)
             request = RestoreRequest(request_key, what, {"ok": True}) if request_key else None
@@ -187,7 +171,7 @@ class BackupUseCases:
     ) -> dict[str, Any]:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
-        receipt, previous_revisions = self._begin_restore(database, request_key, what, owner_sub)
+        receipt, previous_revisions = self._repeats.begin(database, request_key, what, owner_sub)
         if receipt is not None:
             return self._remote_answer(world_id, owner_sub, receipt)
         try:
@@ -223,7 +207,7 @@ class BackupUseCases:
         )
         if entry is None:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
-        answer = {**_answer_of(entry), "created": entry.get("created", "")}
+        answer = {**restore_answer(entry), "created": entry.get("created", "")}
         request = RestoreRequest(request_key, what, answer) if request_key else None
         self._history.restore(
             context,
@@ -250,12 +234,8 @@ class BackupUseCases:
         self, location: DocumentLocation, revision_id: str, request_key: str | None
     ) -> RestoreReceipt | None:
         """The receipt of this very request, for what a route does before a restore begins."""
-        if request_key is None:
-            return None
-        found = self._local.find_restore(location.database, request_key).receipt
-        if found is not None and found.what != restore_what("version", revision_id):
-            raise ConflictingRestoreRequest()
-        return found
+        what = restore_what("version", revision_id)
+        return self._repeats.receipt(location.database, request_key, what)
 
     def restore_version(
         self,
@@ -275,7 +255,7 @@ class BackupUseCases:
         """
         with self._observer.observe("backup", "restore_version"):
             what = restore_what("version", revision_id)
-            receipt, previous_revisions = self._begin_restore(
+            receipt, previous_revisions = self._repeats.begin(
                 location.database, request_key, what, owner_sub
             )
             if receipt is not None:
@@ -294,7 +274,7 @@ class BackupUseCases:
                 self._history.commit(
                     context, "Before restore", push=False, authorization=None, kind="before-restore"
                 )
-            answer = _answer_of(entry)
+            answer = restore_answer(entry)
             request = RestoreRequest(request_key, what, answer, promote) if request_key else None
             try:
                 self._history.restore(
@@ -335,12 +315,6 @@ class BackupUseCases:
 
     def access_token(self, endpoint: str) -> str:
         return self._login.access_token(endpoint)
-
-
-def _answer_of(entry: dict[str, Any]) -> dict[str, Any]:
-    """What a restore answers, known before it begins: the receipt is written with the world."""
-
-    return {"ok": True, "restored": entry["id"], "files": len(entry.get("files", {}))}
 
 
 __all__ = ["BackupUseCases"]
