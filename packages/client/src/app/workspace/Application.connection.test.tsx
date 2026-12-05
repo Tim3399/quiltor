@@ -477,10 +477,12 @@ describe("signing out when the request fails", () => {
       value: { chapters: [{ body: "Anfang+" }] },
     });
 
-    // Nothing more goes out on the ended session, even if the page stays open.
+    // Nothing more goes out on the ended session, even if the page stays open, and nothing is
+    // tried again on its own either (T-427, plan 2.7).
     const sent = save.mock.calls.length;
     type("Anfang+");
     await act(() => new Promise<void>((done) => setTimeout(done, 1100)));
+    act(() => void window.dispatchEvent(new Event("online")));
     expect(save).toHaveBeenCalledTimes(sent);
     // It goes into the draft instead: the author may have declined to leave (D-359).
     expect(keptDraft(HERE, "manuscript")).toMatchObject({

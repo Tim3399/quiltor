@@ -72,6 +72,7 @@ import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
 import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/useDrafts";
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
+import { useSaveRetry } from "./workspace/useSaveRetry";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import {
@@ -622,8 +623,23 @@ export function App() {
   });
   // The takeover under way: answered, given up by closing the offer, or neither (T-427-3).
   const adoptionRef = useRef<{ abandoned: boolean; binding: WorldBinding | null } | null>(null);
+  // The family whose draft is being taken over, until the answer, giving up, or 30 s: no save of
+  // it is tried again on its own meanwhile (F-427-11).
+  const [adopting, setAdopting] = useState<DocumentFamily | null>(null);
   // A draft whose takeover was given up arrived on the server after all.
   const [adoptedLate, setAdoptedLate] = useState<DocumentFamily | null>(null);
+  const liveRecoveryRef = useLatest(recoveryFamily);
+  const adoptingRef = useLatest(adopting);
+  // A save that failed for want of a server is tried again on its own (T-427, plan 2.7) -- not
+  // while a newer version waits for the author, a comparison is open, or a draft of the family
+  // is being taken over. After the session was left nothing is tried either: `bound` refuses
+  // every save then, which is no failure to try again.
+  useSaveRetry(
+    saveByFamily,
+    (family) =>
+      !isHeld(family) && liveRecoveryRef.current === null && adoptingRef.current !== family,
+  );
+
   const busyPhases = new Set(["dirty", "saving", "error"]);
   const unsavedNow = {
     manuscript: busyPhases.has(manuscriptSave.phase),
@@ -703,6 +719,7 @@ export function App() {
     const stillHere = () =>
       adoptionRef.current === attempt && !attempt.abandoned && sameDocuments();
     status({ busy: true });
+    setAdopting(family);
     let overdue: number | undefined;
     try {
       const saving = bound(
@@ -711,6 +728,7 @@ export function App() {
           draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) => {
             drafts.takenOver(found, mark);
             overdue = window.setTimeout(() => {
+              setAdopting((current) => (current === family ? null : current));
               if (stillHere()) status({ busy: true, overdue: true });
             }, ADOPT_WAIT_MS);
           }),
@@ -766,6 +784,7 @@ export function App() {
       return;
     } finally {
       clearTimeout(overdue);
+      setAdopting((current) => (current === family ? null : current));
       if (adoptionRef.current === attempt) adoptionRef.current = null;
     }
     status();
@@ -781,6 +800,7 @@ export function App() {
     if (attempt) {
       attempt.abandoned = true;
       draftGateway(found.family).leaveLine();
+      setAdopting(null);
     }
     drafts.postpone(found);
     setDraftOfferStatus({ busy: false, overdue: false, error: "" });

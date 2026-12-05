@@ -888,3 +888,69 @@ describe("the author's own version, saved from the comparison", () => {
     expect(save).not.toHaveBeenCalled();
   });
 });
+
+describe("a save tried again on its own (T-427, plan 2.7)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const failingOnce = () =>
+    vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(lost())
+      .mockResolvedValue(saved);
+
+  it("saves without the author's doing once there is a server again", async () => {
+    const save = failingOnce();
+    renderApp();
+    await type("Anfang");
+    await screen.findByRole("button", { name: "Erneut versuchen" }, { timeout: 3000 });
+    await wait(5_000);
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull(),
+    );
+  });
+
+  it("is not tried while a comparison is open", async () => {
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(lost());
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    await screen.findByRole("dialog");
+    save.mockClear();
+    await wait(100_000);
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("is not tried while a draft of the family is being taken over, until 30 s are over", async () => {
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(
+      (_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return new Promise(() => undefined);
+      },
+    );
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(lost());
+    renderApp();
+    await adopt();
+    // Past the offer: the family fails to save while its draft is out.
+    await type("Anfang");
+    await wait(1_000);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    save.mockClear();
+    await wait(27_000);
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(save).not.toHaveBeenCalled();
+    await wait(3_000);
+    act(() => void window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+  });
+});
