@@ -305,11 +305,14 @@ test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)",
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  for (const key of ["Delete", "Backspace", "ControlOrMeta+z"]) await page.keyboard.press(key);
-  await page.waitForTimeout(1500);
-  await expect(note).toBeVisible();
-  const stored = await loadedStoryboard(page, world.id);
-  expect(stored.payload.nodes.map((node) => node.id)).toContain(noteId);
+  // One key at a time: an undo after a delete would hide the delete.
+  for (const key of ["Delete", "Backspace", "ControlOrMeta+z"]) {
+    await page.keyboard.press(key);
+    await page.waitForTimeout(1500);
+    await expect(note, `after ${key}`).toBeVisible();
+    const stored = await loadedStoryboard(page, world.id);
+    expect(stored.payload.nodes.map((node) => node.id), `after ${key}`).toContain(noteId);
+  }
 
   // The card was still selected all along: once the dialog is gone, Delete removes it.
   await page.keyboard.press("Escape");
