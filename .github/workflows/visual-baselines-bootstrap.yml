@@ -20,7 +20,7 @@ name: Generate visual baselines
 
 on:
   push:
-    branches-ignore: [main]
+    branches-ignore: [main, "probe/**"]
   workflow_dispatch:
     inputs:
       branch:
