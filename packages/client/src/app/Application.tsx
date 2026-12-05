@@ -631,13 +631,13 @@ export function App() {
   const liveRecoveryRef = useLatest(recoveryFamily);
   const adoptingRef = useLatest(adopting);
   // A save that failed for want of a server is tried again on its own (T-427, plan 2.7) -- not
-  // while a newer version waits for the author, a comparison is open, or a draft of the family
-  // is being taken over. After the session was left nothing is tried either: `bound` refuses
-  // every save then, which is no failure to try again.
+  // while a comparison is open, which it always is while a newer version waits for the author
+  // (it cannot be closed then), and not while a draft of the family is being taken over. After
+  // the session was left nothing is tried either: `bound` refuses every save then, which is no
+  // failure to try again.
   useSaveRetry(
     saveByFamily,
-    (family) =>
-      !isHeld(family) && liveRecoveryRef.current === null && adoptingRef.current !== family,
+    (family) => liveRecoveryRef.current === null && adoptingRef.current !== family,
   );
 
   const busyPhases = new Set(["dirty", "saving", "error"]);
@@ -800,7 +800,6 @@ export function App() {
     if (attempt) {
       attempt.abandoned = true;
       draftGateway(found.family).leaveLine();
-      setAdopting(null);
     }
     drafts.postpone(found);
     setDraftOfferStatus({ busy: false, overdue: false, error: "" });

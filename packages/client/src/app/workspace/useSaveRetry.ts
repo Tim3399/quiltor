@@ -18,19 +18,6 @@ const AFTER_MS = [5_000, 15_000, 30_000];
 const THEN_EVERY_MS = 60_000;
 const GATEWAY_STATUS = new Set([502, 503, 504]);
 
-const ids = new WeakMap<object, number>();
-let lastId = 0;
-function idOf(failure: unknown): number {
-  if (typeof failure !== "object" || failure === null) return 0;
-  let id = ids.get(failure);
-  if (id === undefined) {
-    lastId += 1;
-    id = lastId;
-    ids.set(failure, id);
-  }
-  return id;
-}
-
 export function isRetryableFailure(reason: unknown): boolean {
   return (
     reason instanceof NetworkFailure ||
@@ -54,8 +41,8 @@ export function useSaveRetry<F extends string>(
   const failing = (Object.keys(saves) as F[]).filter(
     (family) => saves[family].phase === "error" && isRetryableFailure(saves[family].failure),
   );
-  // A new failure, also of a retry, starts the next wait.
-  const key = failing.map((family) => `${family}:${idOf(saves[family].failure)}`).join(",");
+  // A save that failed again waits on; one that was edited in between begins anew.
+  const key = failing.join(",");
   const latestRef = useLatest({ saves, mayRetry });
   const attempt = useRef(0);
 
@@ -64,7 +51,7 @@ export function useSaveRetry<F extends string>(
       attempt.current = 0;
       return;
     }
-    const families = key.split(",").map((entry) => entry.split(":")[0]) as F[];
+    const families = key.split(",") as F[];
     const tryAgain = () => {
       if (document.visibilityState !== "visible") return;
       const { saves: current, mayRetry: may } = latestRef.current;
@@ -80,15 +67,13 @@ export function useSaveRetry<F extends string>(
       }, AFTER_MS[attempt.current] ?? THEN_EVERY_MS);
     };
     schedule();
-    const shown = () => {
-      if (document.visibilityState === "visible") tryAgain();
-    };
     window.addEventListener("online", tryAgain);
-    document.addEventListener("visibilitychange", shown);
+    // Shown again; being hidden tries nothing.
+    document.addEventListener("visibilitychange", tryAgain);
     return () => {
       clearTimeout(timer);
       window.removeEventListener("online", tryAgain);
-      document.removeEventListener("visibilitychange", shown);
+      document.removeEventListener("visibilitychange", tryAgain);
     };
   }, [key]);
 }
