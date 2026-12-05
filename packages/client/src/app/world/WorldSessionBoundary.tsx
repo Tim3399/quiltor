@@ -12,6 +12,7 @@ export function WorldSessionBoundary({
   world,
   needsSignIn,
   authError,
+  opening = false,
   loadError,
   ready,
   theme,
@@ -33,6 +34,8 @@ export function WorldSessionBoundary({
   world: WorldInfo | null;
   needsSignIn: boolean;
   authError: string | null;
+  /** The address names a world that is not open yet; the selection must not show meanwhile. */
+  opening?: boolean;
   loadError: string;
   ready: boolean;
   theme: ThemePreference;
@@ -61,6 +64,8 @@ export function WorldSessionBoundary({
 
   if (needsSignIn) return <SignInGate authError={authError} />;
   if (worlds === null) return loading(t("loadingWorlds"));
+  // The address names a world that is still being opened: not the selection (T-469).
+  if (!world && opening) return loading(t("openingWorkshop"));
   if (!world)
     return (
       <WorldGate

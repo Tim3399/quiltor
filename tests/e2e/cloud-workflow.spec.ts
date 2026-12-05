@@ -127,7 +127,13 @@ for (const theme of ["light", "dark"] as const) {
       });
     });
     await page.goto(`/?world=${world.id}`);
-    await expect(page.getByLabel("Kapiteltext")).toContainText(local.chapters[0].body);
+    // Starting is the catalog, then the world, then its three documents, one after the other
+    // against a server that may be busy: the 5 s of an ordinary assertion is not what a start
+    // takes under load (T-469, a trace showed the catalog alone taking 2.7 s). The page shows
+    // the opening state meanwhile, never the selection, so this waits for the writing view.
+    await expect(page.getByLabel("Kapiteltext")).toContainText(local.chapters[0].body, {
+      timeout: 20_000,
+    });
     const currentTheme = await page.locator("html").getAttribute("data-theme");
     if (currentTheme !== theme) {
       await page.getByRole("button", { name: "Mehr", exact: true }).click();

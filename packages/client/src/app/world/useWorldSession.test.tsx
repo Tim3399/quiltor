@@ -259,6 +259,57 @@ describe("useWorldSession", () => {
     expect(location.search).toBe("");
   });
 
+  it("reports the requested URL world as opening until its documents are loaded, not as a world selection", async () => {
+    history.replaceState(null, "", `/?world=${firstWorld.id}`);
+    vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({
+      ok: true,
+      worlds: [firstWorld],
+    });
+    vi.spyOn(quiltorClient.application.worlds, "open").mockResolvedValue({
+      ok: true,
+      world: firstWorld,
+    });
+    const manuscriptLoad = deferred<ReturnType<typeof manuscript>>();
+    vi.spyOn(quiltorClient.application.manuscript, "load").mockReturnValue(manuscriptLoad.promise);
+    vi.spyOn(quiltorClient.application.storyWorld, "load").mockResolvedValue(figures);
+    vi.spyOn(quiltorClient.application.storyboards, "load").mockResolvedValue(storyboards);
+
+    const { result } = renderHook(() => useWorldSession(vi.fn()));
+    expect(result.current.opening).toBe(true);
+    // The catalog is in, the world is not: the author is waiting for the world, and the
+    // selection must not be what the page shows meanwhile.
+    await waitFor(() => expect(result.current.worlds).toEqual([firstWorld]));
+    expect(result.current.world).toBeNull();
+    expect(result.current.opening).toBe(true);
+
+    await act(async () => manuscriptLoad.resolve(manuscript("A")));
+    await waitFor(() => expect(result.current.world).toEqual(firstWorld));
+    expect(result.current.opening).toBe(false);
+  });
+
+  it("stops reporting a requested URL world as opening when it fails to load, or the author leaves", async () => {
+    history.replaceState(null, "", `/?world=${firstWorld.id}`);
+    vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({
+      ok: true,
+      worlds: [firstWorld],
+    });
+    vi.spyOn(quiltorClient.application.worlds, "open").mockRejectedValue(
+      new Error("world.not_found"),
+    );
+    const failing = renderHook(() => useWorldSession(vi.fn()));
+    await waitFor(() => expect(failing.result.current.loadError).not.toBe(""));
+    expect(failing.result.current.opening).toBe(false);
+    failing.unmount();
+
+    history.replaceState(null, "", `/?world=${firstWorld.id}`);
+    const list = deferred<{ ok: boolean; worlds: (typeof firstWorld)[] }>();
+    vi.spyOn(quiltorClient.application.worlds, "list").mockReturnValue(list.promise);
+    const leaving = renderHook(() => useWorldSession(vi.fn()));
+    expect(leaving.result.current.opening).toBe(true);
+    act(() => leaving.result.current.close());
+    expect(leaving.result.current.opening).toBe(false);
+  });
+
   it("does not publish an initial catalog error after a newer session action", async () => {
     const initialList = deferred<{ ok: boolean; worlds: (typeof firstWorld)[] }>();
     vi.spyOn(quiltorClient.application.worlds, "list")
