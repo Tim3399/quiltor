@@ -5,18 +5,20 @@ The sweep deletes files, so most tests here are about what it must leave alone.
 
 from __future__ import annotations
 
+import io
 import os
 import sqlite3
 import tempfile
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
 from quiltor.bootstrap import web
+from quiltor.hosts.web import server
 from quiltor.infrastructure.backup.snapshots import BackupContext, SnapshotStore
 from quiltor.infrastructure.persistence import staging_sweep
 from quiltor.infrastructure.persistence.sqlite import restore
@@ -197,6 +199,49 @@ class SweepTests(SweepTestCase):
 
         with patch.object(staging_sweep.os, "lstat", lstat):
             self.assertEqual(self.sweep(), (0, 0))
+        self.assertTrue(orphan.exists())
+
+    def changed_at_the_second_look(self, watched: Path, change) -> None:
+        """Run the sweep; `change` runs when the second look at `watched` begins."""
+        real = os.lstat
+        seen = 0
+
+        def lstat(path):
+            nonlocal seen
+            if Path(path) == watched:
+                seen += 1
+                if seen == 2:
+                    change()
+            return real(path)
+
+        with patch.object(staging_sweep.os, "lstat", lstat):
+            self.assertEqual(self.sweep(), (0, 0))
+
+    def test_a_wal_written_between_the_two_looks_keeps_the_whole_group(self):
+        main = self.write(self.worlds / IMPORT)
+        wal = self.write(self.worlds / f"{IMPORT}-wal")
+        info = os.lstat(wal)
+        # SQLite overwrites pages in place: same size, only the time moves.
+        self.changed_at_the_second_look(
+            main,
+            lambda: os.utime(wal, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000)),
+        )
+        self.assertTrue(main.exists())
+        self.assertTrue(wal.exists())
+
+    def test_a_file_replaced_by_another_between_the_two_looks_stays(self):
+        orphan = self.write(self.worlds / IMPORT)
+        info = os.lstat(orphan)
+
+        def replace() -> None:
+            other = self.write(self.worlds / "other")
+            os.utime(other, ns=(info.st_atime_ns, info.st_mtime_ns))
+            os.replace(other, orphan)
+
+        self.changed_at_the_second_look(orphan, replace)
+        again = os.lstat(orphan)
+        self.assertEqual((again.st_size, again.st_mtime_ns), (info.st_size, info.st_mtime_ns))
+        self.assertNotEqual(again.st_ino, info.st_ino)
         self.assertTrue(orphan.exists())
 
     def test_a_folder_of_that_name_stays_with_its_content(self):
@@ -463,6 +508,43 @@ class StartTests(SweepTestCase):
         self.events(app).assert_called_once_with(
             "warning", "storage.staging_swept", error_type="RuntimeError"
         )
+
+
+class BindOrderTests(unittest.TestCase):
+    """The sweep starts only once the port is this process's own (T-468, F-435-8)."""
+
+    def run_server(self, bind, order: list[str] | None = None) -> list[str]:
+        order = [] if order is None else order
+        app = MagicMock()
+        app.version = "test"
+        app.sweep_staging.side_effect = lambda: order.append("sweep")
+
+        def bound(*_args, **_kwargs):
+            order.append("bind")
+            return bind(order)
+
+        with (
+            patch.object(server, "Server", side_effect=bound),
+            patch.object(server, "force_utf8_streams"),
+            redirect_stdout(io.StringIO()),
+        ):
+            try:
+                server.run(port=1, no_open=True, application=app)
+            except server.PortUnavailable:
+                order.append("refused")
+        return order
+
+    def test_a_start_whose_port_is_refused_sweeps_nothing(self):
+        def refuse(_order):
+            raise OSError("taken")
+
+        self.assertEqual(self.run_server(refuse), ["bind", "refused"])
+
+    def test_a_start_sweeps_after_the_bind_and_before_it_serves(self):
+        order: list[str] = []
+        httpd = MagicMock()
+        httpd.__enter__.return_value.serve_forever.side_effect = lambda: order.append("serve")
+        self.assertEqual(self.run_server(lambda _order: httpd, order), ["bind", "sweep", "serve"])
 
 
 # The sweep hangs until it is told to stop.

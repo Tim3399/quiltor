@@ -153,9 +153,13 @@ class _Sweep:
             newest = max(info.st_mtime for _, info in found)
             if self.now() - newest < MIN_AGE_SECONDS:
                 return
+            # The second look takes in the whole group before anything goes: a commit to the
+            # WAL changes the WAL alone, and the main file must not go without it.
             for path, first in found:
-                again = os.lstat(path)
-                if not _same(first, again) or not _plain_path(folder, self.root):
+                if not _same(first, os.lstat(path)):
+                    return
+            for path, _ in found:
+                if not _plain_path(folder, self.root):
                     return
                 path.unlink()
                 self.result.removed += 1
