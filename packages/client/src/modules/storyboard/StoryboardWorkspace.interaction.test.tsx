@@ -590,6 +590,45 @@ describe("StoryboardWorkspace interactions", () => {
       expect(library(), "back on the board with cards: closed").toBeNull();
     });
 
+    it("does not open again on a change of board what placing a card closed where it hides nothing (T-470, F-466-1)", () => {
+      // 768x1024: narrow enough that placing a card closes the sheet, high enough that it does
+      // not cover the board, so the window's own rule does not close it at the start.
+      vi.stubGlobal(
+        "matchMedia",
+        vi.fn(
+          (query: string) =>
+            ({
+              matches: false,
+              media: query,
+              addEventListener: vi.fn(),
+              removeEventListener: vi.fn(),
+            }) as unknown as MediaQueryList,
+        ),
+      );
+      const innerWidth = vi.spyOn(window, "innerWidth", "get").mockReturnValue(768);
+      try {
+        render(
+          <Harness
+            initialState={{
+              boards,
+              nodes: [note("a", "main-storyboard"), note("b", "second-board")],
+              edges: [],
+            }}
+            candidates={[ada]}
+          />,
+        );
+        expect(library(), "it begins open where it hides nothing").not.toBeNull();
+        fireEvent.click(
+          screen.getByRole("button", { name: "Leere Notiz auf dem Storyboard platzieren" }),
+        );
+        expect(library(), "placing a card closes it").toBeNull();
+        showBoard("Zweiter Akt");
+        expect(library(), "a change to a board with cards does not open it again").toBeNull();
+      } finally {
+        innerWidth.mockRestore();
+      }
+    });
+
     it("keeps her own choice over a change of board", () => {
       coveringWindow();
       render(
