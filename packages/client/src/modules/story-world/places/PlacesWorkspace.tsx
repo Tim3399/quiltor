@@ -5,6 +5,7 @@ import { useI18n } from "../../../i18n";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
 import type { Workspace } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
+import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { prunePresence } from "../figures/presence";
 import type { FigureNode, FigureState, MapScale } from "../model";
 import { storyShortcutLabel } from "../shortcutLabels";
@@ -451,36 +452,33 @@ function PlacesWorkspaceInner({
     media.addEventListener("change", updateCompact);
     return () => media.removeEventListener("change", updateCompact);
   }, []);
-  useEffect(() => {
-    if (!measuring) return;
-    const closeMeasurement = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setMeasuring(false);
-      setMeasureTargets([]);
-    };
-    document.addEventListener("keydown", closeMeasurement);
-    return () => document.removeEventListener("keydown", closeMeasurement);
-  }, [measuring]);
-  useEffect(() => {
-    if (!adjustingId) return;
-    const finishCrop = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      setAdjustingId(undefined);
-    };
-    // Modal overlays consume Escape at document level. Window bubbling lets
-    // those handlers finish first, regardless of when the crop was entered.
-    window.addEventListener("keydown", finishCrop);
-    return () => window.removeEventListener("keydown", finishCrop);
-  }, [adjustingId]);
-
-  useEffect(() => {
-    if (!calibrating) return;
-    const cancelCalibration = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCalibration(null);
-    };
-    document.addEventListener("keydown", cancelCalibration);
-    return () => document.removeEventListener("keydown", cancelCalibration);
-  }, [calibrating]);
+  useWorkspaceKeydown(
+    measuring
+      ? (event) => {
+          if (event.key !== "Escape") return;
+          setMeasuring(false);
+          setMeasureTargets([]);
+        }
+      : null,
+  );
+  // A handler at document level that consumes Escape finishes first through window
+  // bubbling, regardless of when the crop was entered. Modal overlays never reach it.
+  useWorkspaceKeydown(
+    adjustingId
+      ? (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          setAdjustingId(undefined);
+        }
+      : null,
+    { on: "window" },
+  );
+  useWorkspaceKeydown(
+    calibrating
+      ? (event) => {
+          if (event.key === "Escape") setCalibration(null);
+        }
+      : null,
+  );
 
   const stopMeasuring = () => {
     setMeasuring(false);

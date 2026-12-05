@@ -16,6 +16,7 @@ import { Button, EmptyState, ScrollArea } from "../../design";
 import { useI18n } from "../../i18n";
 import type { NoteMark, NoteReference, WorldReferenceTarget } from "../../shared";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { useWorkspaceKeydown } from "../../shared/hooks/useWorkspaceKeydown";
 import {
   cardKindColor,
   GraphViewportChrome,
@@ -670,16 +671,16 @@ function StoryboardWorkspaceInner({
     setSelectedEdgeId(null);
   }, [changeFromLatest, selectedEdgeId, selectedId]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!selectedId && !selectedEdgeId) return;
-      if (!isGraphDeleteShortcut(event)) return;
-      event.preventDefault();
-      deleteSelected();
-    };
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [deleteSelected, selectedEdgeId, selectedId]);
+  useWorkspaceKeydown(
+    selectedId || selectedEdgeId
+      ? (event) => {
+          if (!isGraphDeleteShortcut(event)) return;
+          event.preventDefault();
+          deleteSelected();
+        }
+      : null,
+    { capture: true },
+  );
 
   const moveSelectedInLayer = useCallback(
     (direction: StoryboardLayerMoveDirection) => {

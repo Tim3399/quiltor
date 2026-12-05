@@ -12,6 +12,7 @@ import {
 } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
+import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
 import { GraphEdgeInspector, graphEdgeLineStyle, graphRelationshipKind } from "../../graph";
 import type { Manuscript } from "../../manuscript";
@@ -136,16 +137,12 @@ function FigureWorkspaceInner({
   // Read only, by the navigation-target effect.
   const centerOnNodeRef = useLatest(canvas.centerOnNode);
 
-  useEffect(() => {
-    const closeModes = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setConnecting(false);
-      setNodeMenu(null);
-      setSelectedEdgeId(null);
-    };
-    document.addEventListener("keydown", closeModes);
-    return () => document.removeEventListener("keydown", closeModes);
-  }, []);
+  useWorkspaceKeydown((event) => {
+    if (event.key !== "Escape") return;
+    setConnecting(false);
+    setNodeMenu(null);
+    setSelectedEdgeId(null);
+  });
   useEffect(() => {
     // The ID is an event identity: a newer request must replay selection even when its target is
     // textually identical to the previous request.

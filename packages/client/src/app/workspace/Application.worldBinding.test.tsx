@@ -40,19 +40,28 @@ vi.mock("./WorkspaceSurface", () => ({
     manuscript: Manuscript;
     manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
   }) => (
-    <button
-      type="button"
-      onClick={() =>
-        manuscriptHistory.change({
-          ...manuscript,
-          chapters: manuscript.chapters.map((chapter, index) =>
-            index === 0 ? { ...chapter, body: "Entwurf in A" } : chapter,
-          ),
-        })
-      }
-    >
-      {manuscript.chapters[0]?.body}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          manuscriptHistory.change({
+            ...manuscript,
+            chapters: manuscript.chapters.map((chapter, index) =>
+              index === 0 ? { ...chapter, body: "Entwurf in A" } : chapter,
+            ),
+          })
+        }
+      >
+        {manuscript.chapters[0]?.body}
+      </button>
+      {/* Undo and redo without the keyboard: no shortcut reaches the page behind a dialog. */}
+      <button type="button" onClick={manuscriptHistory.undo}>
+        Test-Rückgängig
+      </button>
+      <button type="button" onClick={manuscriptHistory.redo}>
+        Test-Wiederholen
+      </button>
+    </>
   ),
 }));
 
@@ -177,15 +186,14 @@ async function openWorldAndSaveOnce() {
   expect(saves).toHaveLength(1);
 }
 
-async function undoAndSaveBehind(focused: HTMLElement) {
-  focused.focus();
+// The dialog asking for the reload stays open. Shortcuts do not reach the page behind it
+// (T-462), so the edits are made there directly: the save must be refused all the same.
+async function undoAndSaveBehind() {
   // Undo and redo are both edits at the released binding; each save attempt must be refused.
-  fireEvent.keyDown(focused, { key: "z", ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Test-Rückgängig" }));
   await wait(50);
-  fireEvent.keyDown(focused, { key: "z", ctrlKey: true, shiftKey: true });
-  await wait(1000);
-  fireEvent.keyDown(focused, { key: "s", ctrlKey: true });
-  await wait(100);
+  fireEvent.click(screen.getByRole("button", { name: "Test-Wiederholen" }));
+  await wait(1100);
 }
 
 function mockBackupRestore() {
@@ -273,10 +281,10 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     } finally {
       vi.useRealTimers();
     }
-    const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
+    await screen.findByRole("button", { name: "Quiltor neu laden" });
     expect(restore).toHaveBeenCalledOnce();
 
-    await undoAndSaveBehind(reload);
+    await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
   });
@@ -285,11 +293,10 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mockBackupRestore();
     await openWorldAndSaveOnce();
-    const reload = await restoreBackupBehindReload();
+    await restoreBackupBehindReload();
 
     // One edit only: the documents stay on screen, so it is a change, not a fresh load.
-    reload.focus();
-    fireEvent.keyDown(reload, { key: "z", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Test-Rückgängig" }));
     await wait(1000);
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
@@ -342,9 +349,9 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
     await openVersionsTab("Mit anderen Geräten abgleichen");
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
-    const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
+    await screen.findByRole("button", { name: "Quiltor neu laden" });
 
-    await undoAndSaveBehind(reload);
+    await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
   });
