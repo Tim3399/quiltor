@@ -65,8 +65,12 @@ test("Typed offline, reloaded: offered, taken over, saved, nothing left", async 
   await context.setOffline(true);
   await type(page, " offline");
   await expect(notice(page)).toContainText(KEPT);
+  // The server stays out of reach while the browser is online again: no retry gets through
+  // before the reload (a retry that does is the test further down).
+  await cutOff(page);
   await context.setOffline(false);
   await page.reload();
+  await page.unroute("**/api/manuscript?*");
   await adopt(page, "Eins offline");
   expect(await stored(page, world.id)).toBe("Eins offline");
   await expect.poll(() => drafts(page)).toEqual([]);
