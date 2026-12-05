@@ -48,6 +48,7 @@ export const worlds = {
   createWorld: "Welt erstellen",
   loadingWorlds: "Welten werden geladen …",
   openingWorkshop: "Werkstatt wird geöffnet …",
+  openingSlow: "Das dauert länger als sonst.",
   unreachable: "Werkstatt nicht erreichbar",
   restartServerHint: "Starte den lokalen Server mit {code} und lade die Seite neu.",
   languageChoice: "Sprache",

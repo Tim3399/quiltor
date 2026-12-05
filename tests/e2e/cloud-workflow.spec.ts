@@ -4,15 +4,24 @@ import { encodeStoryWorldV1 } from "../../packages/client/src/platform/contracts
 import { encodeStoryboardsV1 } from "../../packages/client/src/platform/contracts/v1/storyboards";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
+// Opening a world is the catalog, then the world, then its three documents, one answer after
+// the other from a server that may be busy (T-469: the catalog alone took 2.7 s in a trace, and
+// the sync tab's own request 2.3 s). The tests wait for the state they need, the writing view or
+// the tab's answer; this is only how long a real answer from a loaded server may take, where an
+// ordinary assertion allows 5 s.
+const REAL_ANSWER = { timeout: 20_000 };
+
 test("Unconfigured cloud leaves the actual local writing workflow available", async ({ page }) => {
   const world = await createTestWorld(page, `Ohne Cloud ${crypto.randomUUID()}`);
   await page.goto(`/?world=${world.id}`);
-  await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible(
+    REAL_ANSWER,
+  );
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
   await dialog.getByRole("tab", { name: "Mit anderen Geräten abgleichen", exact: true }).click();
-  await expect(dialog).toContainText("Keine Cloud eingerichtet");
+  await expect(dialog).toContainText("Keine Cloud eingerichtet", REAL_ANSWER);
   await expect(dialog).toContainText("ohne Cloud nutzbar");
   await expect(
     dialog.getByRole("button", { name: "Jetzt synchronisieren", exact: true }),
@@ -74,6 +83,20 @@ for (const theme of ["light", "dark"] as const) {
       }),
     );
     await page.route("**/api/sync?*", (route) => route.fulfill({ json: status }));
+    // The tab asks for the target before it shows its buttons; a real answer from a loaded
+    // server kept the "Lokale Fassung übernehmen" button away for more than 5 s (T-469). The
+    // remote side is stubbed here anyway, so the target is the stubbed endpoint.
+    await page.route("**/api/sync/target?*", (route) =>
+      route.fulfill({
+        json: {
+          ok: true,
+          backupUrl: status.endpoint,
+          source: "world",
+          worldUrl: status.endpoint,
+          operatorUrl: "",
+        },
+      }),
+    );
     await page.route("**/api/sync/preview?*", (route) =>
       route.fulfill({
         json: {
@@ -127,7 +150,8 @@ for (const theme of ["light", "dark"] as const) {
       });
     });
     await page.goto(`/?world=${world.id}`);
-    await expect(page.getByLabel("Kapiteltext")).toContainText(local.chapters[0].body);
+    // The writing view, not the selection: the page shows the opening state until it is there.
+    await expect(page.getByLabel("Kapiteltext")).toContainText(local.chapters[0].body, REAL_ANSWER);
     const currentTheme = await page.locator("html").getAttribute("data-theme");
     if (currentTheme !== theme) {
       await page.getByRole("button", { name: "Mehr", exact: true }).click();
@@ -230,7 +254,9 @@ test("Signing out of the sync endpoint works from the technical details and asks
     }),
   );
   await page.goto(`/?world=${world.id}`);
-  await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible(
+    REAL_ANSWER,
+  );
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
