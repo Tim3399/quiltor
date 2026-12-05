@@ -30,13 +30,14 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
-from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups import BackupGatewayError, CopyCheck
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence.sqlite import restore as restore_module
 from tests.python.test_server_logging import _LiveServer
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
@@ -509,6 +510,24 @@ class _PrivacyServer(_LiveServer):
         with patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": "off"}):
             pdf_package.warn_if_sandbox_disabled(self.application.observability.logger)
 
+    def scenario_damaged_copy(self):
+        # A copy that is damaged and one that cannot be checked, each with the author's text
+        # and a world-named path in the error: the lines carry the reason and the codes only.
+        text, path = CANARIES["exception"], CANARIES["file_path"]
+        broken = sqlite3.DatabaseError(f"{text} {path}")
+        broken.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        broken.sqlite_errorname = "SQLITE_CORRUPT"
+        checks = [
+            CopyCheck("damaged", "quick_check", broken),
+            CopyCheck("unknown", "open", OSError(errno.EACCES, text, path)),
+        ]
+        for check in checks:
+            with (
+                patch.object(restore_module, "_due", return_value=True),
+                patch.object(restore_module, "check_copy", return_value=check),
+            ):
+                self.request("PUT", self.manuscript_path(), self.envelope())
+
     SCENARIOS = (
         "scenario_content",
         "scenario_rejected_saves",
@@ -525,6 +544,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_backup_label",
         "scenario_pdf",
+        "scenario_damaged_copy",
     )
 
 
