@@ -91,6 +91,17 @@ async function where(page: Page, selector: string) {
       goal: view.state.selection.main.goalColumn as number | undefined,
       x: coords ? Math.round(coords.left) : null,
       onScreen: !!coords && coords.top >= 0 && coords.bottom <= window.innerHeight,
+      // CodeMirror's own scroller: the box of a note, which scrolls in itself.
+      boxHeight: view.scrollDOM.clientHeight as number,
+      boxScrolls: view.scrollDOM.scrollHeight > view.scrollDOM.clientHeight,
+      inBox:
+        !!coords &&
+        coords.top >= view.scrollDOM.getBoundingClientRect().top - 1 &&
+        coords.bottom <= view.scrollDOM.getBoundingClientRect().bottom + 1,
+      // Where the caret's line stands in the text, in pixels from its top.
+      y: coords ? Math.round(coords.top - view.documentTop) : null,
+      scrollTop: Math.round(view.scrollDOM.scrollTop),
+      top: coords ? Math.round(coords.top) : null,
     };
   }, selector);
 }
@@ -204,6 +215,51 @@ for (const engine of ENGINES) {
       const selected = await where(target, MANUSCRIPT);
       expect(selected.anchor).toBe(anchor);
       expect(selected.head).toBeGreaterThan(anchor + 200);
+    });
+  });
+
+  test(`${engine}: in a long note Page Down and Page Up move by at most a box and keep the caret in the box`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(120_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, NOTE, 2);
+      const start = await where(target, NOTE);
+      // The note scrolls in its own box, which is much lower than the window: a page is the box.
+      expect(start.boxScrolls, "the note scrolls in its own box").toBe(true);
+      expect(start.boxHeight, "a box lower than the window").toBeLessThan(400);
+
+      let previous = start;
+      for (let step = 0; step < 5; step++) {
+        await target.keyboard.press("PageDown");
+        await target.waitForTimeout(600);
+        const now = await where(target, NOTE);
+        expect(now.head, `Page Down ${step + 1} moves on`).toBeGreaterThan(previous.head);
+        expect(
+          (now.y as number) - (previous.y as number),
+          `Page Down ${step + 1} moves by at most one box (${now.boxHeight}px): ${JSON.stringify([previous, now])}`,
+        ).toBeLessThanOrEqual(now.boxHeight);
+        expect(now.inBox, `Page Down ${step + 1} keeps the caret in the box`).toBe(true);
+        previous = now;
+      }
+      for (let step = 0; step < 3; step++) {
+        await target.keyboard.press("PageUp");
+        await target.waitForTimeout(600);
+        const now = await where(target, NOTE);
+        expect(now.head, `Page Up ${step + 1} moves back`).toBeLessThan(previous.head);
+        expect(
+          (previous.y as number) - (now.y as number),
+          `Page Up ${step + 1} moves by at most one box (${now.boxHeight}px)`,
+        ).toBeLessThanOrEqual(now.boxHeight);
+        expect(now.inBox, `Page Up ${step + 1} keeps the caret in the box`).toBe(true);
+        previous = now;
+      }
     });
   });
 
