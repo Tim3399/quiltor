@@ -38,6 +38,7 @@ vi.mock("../world/useWorldSession", () => ({
 }));
 vi.mock("../shell/useShellStatus", () => ({
   useShellStatus: () => ({
+    askAgain: () => undefined,
     account: { email: "author@example.org" },
     logout: actions.logout,
     leave: vi.fn(),
