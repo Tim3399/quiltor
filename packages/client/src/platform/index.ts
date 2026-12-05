@@ -1,9 +1,14 @@
 export type {
+  AssistantProviderGateway,
+  AssistantRelayGateway,
   BackupLoginStatus,
+  ChapterTimelineEntry,
+  ChapterTimelinePage,
   CloudSyncAction,
   CloudSyncPreview,
   CloudSyncState,
   CloudSyncStatus,
+  ExpectedSaveResult,
   IdentityLogoutResult,
   ManuscriptDocxPreset,
   ManuscriptDocxPreview,
@@ -16,8 +21,11 @@ export type {
   ManuscriptImportSource,
   ManuscriptImportWarningCode,
   ProjectTransferPreview,
-  ChapterTimelineEntry,
-  ChapterTimelinePage,
+  ProviderAnswer,
+  ProviderProfileId,
+  RelayAnswered,
+  RelayNext,
+  RelayResumed,
   SnapshotChangesWire,
   SnapshotChapterRecord,
   SnapshotKindWire,
@@ -28,18 +36,16 @@ export type {
   WritingAssistanceStatus,
   WritingInstalledSource,
 } from "./application";
-export type { AssistantRelayGateway, RelayAnswered, RelayNext, RelayResumed } from "./application";
-export type { AssistantProviderGateway, ProviderAnswer, ProviderProfileId } from "./application";
-export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
 export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
-  NetworkFailure,
   MANUSCRIPT_IMPORT_MAX_BYTES,
+  NetworkFailure,
 } from "./application";
-export { validateNoteMarks } from "./contracts/v1/noteMark";
+export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
 export { isDocumentV1, isSameDocumentV1 } from "./contracts/v1/documentCheck";
+export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
 export { saveTextFile } from "./fileSave";

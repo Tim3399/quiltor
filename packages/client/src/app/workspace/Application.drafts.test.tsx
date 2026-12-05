@@ -709,3 +709,182 @@ describe("a draft that does not fit (F-427-1)", () => {
     expect(notice()).toHaveTextContent(NO_SPACE);
   });
 });
+
+describe("a takeover that is not answered (T-427-3)", () => {
+  const UNCLEAR = "Quiltor antwortet nicht. Ob dein Entwurf übernommen wurde, ist unklar.";
+  const LATE = "Quiltor hat deinen Entwurf inzwischen gespeichert.";
+  let answer: (result: unknown) => void;
+  let refuse: (reason: unknown) => void;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(
+      (_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return new Promise((resolve, reject) => {
+          answer = resolve as (result: unknown) => void;
+          refuse = reject;
+        });
+      },
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const close = () => screen.getByRole("button", { name: "Dialog schließen" });
+  const notice = () => document.querySelector(".app-notice");
+  const takeOverAndWait = async (ms: number) => {
+    renderApp();
+    await adopt();
+    await wait(ms);
+  };
+
+  it("cannot be closed for 30 s, then can, says why, and keeps adopting and discarding locked", async () => {
+    await takeOverAndWait(29_000);
+    expect(close()).toBeDisabled();
+    expect(screen.queryByText(new RegExp(UNCLEAR))).toBeNull();
+    await wait(1_000);
+    expect(close()).toBeEnabled();
+    expect(screen.getByText(new RegExp(UNCLEAR))).toBeVisible();
+    expect(screen.getByRole("button", { name: "Entwurf übernehmen" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Entwurf verwerfen" })).toBeDisabled();
+  });
+
+  it("is not given up while the offer stays open: an answer after 40 s takes it over", async () => {
+    await takeOverAndWait(40_000);
+    await act(async () => answer(saved));
+    expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+
+  it("is given up when closed: a later 200 leaves the page as it is, says so, and keeps the draft", async () => {
+    const leave = vi.spyOn(quiltorClient.application.manuscript, "leaveLine");
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    expect(leave).toHaveBeenCalledOnce();
+    await waitFor(noOffer);
+    await act(async () => answer(saved));
+    await soon();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(notice()).toHaveTextContent(LATE);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+    // Gone once the comparison it announces has come.
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(conflict());
+    await type("Anfang");
+    await wait(1_000);
+    await waitFor(() => expect(notice()?.textContent ?? "").not.toContain(LATE));
+  });
+
+  it("is given up when closed: a later refusal does nothing", async () => {
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    await act(async () => refuse(conflict()));
+    await soon();
+    expect(screen.queryByRole("heading", { name: "Konflikt vergleichen" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(notice()).toBeNull();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("changes nothing when its answer comes after another world was chosen", async () => {
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    selected.here = false;
+    await act(async () => answer(saved));
+    await soon();
+    expect(notice()).toBeNull();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("changes nothing when the answer comes after another world was chosen with the offer open", async () => {
+    await takeOverAndWait(1_000);
+    selected.here = false;
+    await act(async () => answer(saved));
+    await soon();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("is given up where the page cannot go on from it (F-427-10)", async () => {
+    await takeOverAndWait(1_000);
+    await act(async () => answer({ ...saved, goOn: () => false }));
+    await soon();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("goes on from it once it is shown", async () => {
+    const goOn = vi.fn(() => true);
+    await takeOverAndWait(1_000);
+    await act(async () => answer({ ...saved, goOn }));
+    expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
+    expect(goOn).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the author's own version, saved from the comparison", () => {
+  it("is gone on from before what was typed meanwhile is saved (F-427-10)", async () => {
+    const order: string[] = [];
+    vi.spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(conflict())
+      .mockImplementation(async () => {
+        order.push("save");
+        return saved;
+      });
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(async () => {
+      order.push("decision");
+      return { ...saved, goOn: () => Boolean(order.push("goOn")) };
+    });
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
+    );
+    const decide = () =>
+      screen.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" });
+    await waitFor(() => expect(decide()).toBeEnabled());
+    fireEvent.click(decide());
+    await type("Anfang+");
+    await pause();
+    expect(order.slice(0, 2)).toEqual(["decision", "goOn"]);
+  });
+
+  it("has no time limit, and nothing typed after closing the comparison is saved meanwhile", async () => {
+    const save = vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(conflict());
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
+    );
+    const decide = () =>
+      screen.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" });
+    await waitFor(() => expect(decide()).toBeEnabled());
+    fireEvent.click(decide());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.queryByRole("button", { name: "Dialog schließen" }) ?? document.body);
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Konflikt vergleichen" })).toBeNull(),
+    );
+    save.mockClear();
+    await type("Anfang+");
+    await pause();
+    expect(save).not.toHaveBeenCalled();
+  });
+});

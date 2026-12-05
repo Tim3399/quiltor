@@ -105,7 +105,12 @@ export type {
   SynchronizationGateway,
   SyncTarget,
 } from "./synchronization";
-export type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "./versionedDocument";
+export type {
+  ExpectedSaveResult,
+  SaveMark,
+  VersionedDocument,
+  VersionedDocumentGateway,
+} from "./versionedDocument";
 export type { WorldsGateway } from "./worlds";
 export type {
   GrammarStatus,
