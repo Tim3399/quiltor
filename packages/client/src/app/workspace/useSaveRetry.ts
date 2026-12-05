@@ -41,16 +41,20 @@ export function useSaveRetry<F extends string>(
   const failing = (Object.keys(saves) as F[]).filter(
     (family) => saves[family].phase === "error" && isRetryableFailure(saves[family].failure),
   );
-  // A save that failed again waits on; one that was edited in between begins anew.
+  // A save that failed again waits on; one that was saved or edited in between begins anew. A
+  // retry passes through "saving" on its way to failing again: that keeps the count (F-427-13).
   const key = failing.join(",");
+  const settled =
+    !key && !(Object.keys(saves) as F[]).some((family) => saves[family].phase === "saving");
   const latestRef = useLatest({ saves, mayRetry });
   const attempt = useRef(0);
 
   useEffect(() => {
-    if (!key) {
-      attempt.current = 0;
-      return;
-    }
+    if (settled) attempt.current = 0;
+  }, [settled]);
+
+  useEffect(() => {
+    if (!key) return;
     const families = key.split(",") as F[];
     const tryAgain = () => {
       if (document.visibilityState !== "visible") return;

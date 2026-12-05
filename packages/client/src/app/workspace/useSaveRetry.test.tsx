@@ -1,6 +1,9 @@
 import { act, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
 import { ApplicationGatewayError, NetworkFailure } from "../../platform";
+import { useAutosave } from "./useAutosave";
 import { isRetryableFailure, type RetryableSave, useSaveRetry } from "./useSaveRetry";
 
 // T-427, plan 2.7: a save that failed for want of a server is tried again on its own.
@@ -143,5 +146,56 @@ describe("the retry", () => {
     await wait(200_000);
     window.dispatchEvent(new Event("online"));
     expect(retry).not.toHaveBeenCalled();
+  });
+});
+
+// F-427-13: every retry goes through the autosave's "saving". With the real autosave, not a
+// stand-in that goes from one failure straight to the next.
+describe("the retry with the real autosave", () => {
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <I18nProvider>{children}</I18nProvider>
+  );
+
+  function lostServer() {
+    const sentAt: number[] = [];
+    const start = Date.now();
+    const save = vi.fn(async () => {
+      sentAt.push(Date.now() - start);
+      // The answer takes a moment, as any request does.
+      await new Promise((done) => setTimeout(done, 50));
+      throw lost();
+    });
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const hook = renderHook(
+      ({ value }: { value: { text: string } }) => {
+        const manuscript = useAutosave(value, save);
+        useSaveRetry({ manuscript }, () => true);
+        return manuscript;
+      },
+      { wrapper, initialProps: { value: { text: "a" } } },
+    );
+    hook.rerender({ value: { text: "ab" } });
+    const gaps = () => sentAt.slice(1).map((at, index) => Math.round((at - sentAt[index]) / 1000));
+    return { ...hook, sentAt, gaps };
+  }
+  // Step by step: React commits, and the hook's effect runs, between the steps.
+  const run = async (ms: number) => {
+    for (let step = 0; step < ms / 100; step++) await wait(100);
+  };
+
+  it("waits 5, 15, 30 and then 60 s while the server stays away", async () => {
+    const { gaps } = lostServer();
+    await run(200_000);
+    expect(gaps()).toEqual([5, 15, 30, 60, 60]);
+  });
+
+  it("begins with 5 s again once the author typed", async () => {
+    const { gaps, rerender } = lostServer();
+    await run(60_000);
+    expect(gaps()).toEqual([5, 15, 30]);
+    rerender({ value: { text: "abc" } });
+    await run(30_000);
+    // The typing is saved after the autosave's delay; that save is tried again 5 and 15 s on.
+    expect(gaps().slice(4)).toEqual([5, 15]);
   });
 });
