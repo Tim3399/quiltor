@@ -170,6 +170,17 @@ class RestoreLeftoverTests(LeftoverCase):
             self.purge(world_id)
         self.assertTrue(leftover.exists())
 
+    def test_a_set_aside_database_two_worlds_share_stays(self) -> None:
+        mine = self.world("Der Hafen")
+        twin = world_catalog.create_world("Zwilling", "", owner_sub=OWNER, paths=self.paths)["id"]
+        shutil.copyfile(self.database(mine), self.database(twin))
+        self.mirror(twin, "Ein anderer Spiegel.")
+        self.snapshot(twin, "Before restore", "before-restore")
+        leftover = self.set_aside_database(mine)
+        with self.assertLogs(LOG, logging.WARNING):
+            self.purge(mine)
+        self.assertTrue(leftover.exists())
+
     def test_a_database_matching_only_an_ordinary_snapshot_stays(self) -> None:
         world_id = world_catalog.create_world("Ohne", "", owner_sub=OWNER, paths=self.paths)["id"]
         self.mirror(world_id, "Text")
