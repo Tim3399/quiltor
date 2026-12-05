@@ -417,7 +417,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         error = http_errors.for_status(code, code=error_code, retryable=retryable)
         self.send_json(error.payload(), error.status)
 
+    def _damaged_operation(self) -> dict[str, str]:
+        """What a damaged world kept the author from; the client words the answer by it."""
+        path = self.path.split("?", 1)[0]
+        if path in _DOCUMENT_PATHS:
+            return {"operation": "open" if self.command == "GET" else "save"}
+        operation = {"/api/worlds/open": "open", "/api/backup": "version"}.get(path)
+        return {"operation": operation} if operation and self.command == "POST" else {}
+
     def send_exception(self, error: Exception) -> None:
+        if isinstance(error, WorldDamaged):
+            error = WorldDamaged(params=self._damaged_operation())
         response = http_errors.from_exception(error)
         if response.log_fields:
             self.application.observability.logger.event(
@@ -1199,8 +1209,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     and not path.startswith("/api/assistant")
                     and self.application.is_world_damage(exc)
                 ):
-                    saving = table is api_routes.SAVE and path in _DOCUMENT_PATHS
-                    raise WorldDamaged(params={"operation": "save"} if saving else {}) from exc
+                    self.application.observability.logger.event(
+                        "warning",
+                        "world.damaged",
+                        reason="route",
+                        world_id=getattr(log_schema.current_request.get(), "world_id", None),
+                        error_type=type(exc).__name__,
+                        sqlite_code=getattr(exc, "sqlite_errorcode", None),
+                    )
+                    raise WorldDamaged from exc
                 raise
         if not self._request_body_read:
             # A route may refuse without reading the body (POST /api/backup/login in

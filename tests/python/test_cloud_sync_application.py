@@ -14,7 +14,7 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 from quiltor.application.backup_manifest import BackupContractError
-from quiltor.application.backups import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
 from quiltor.application.errors import WorldDamaged
 from quiltor.application.synchronization import (
     SyncConflict,
@@ -270,7 +270,9 @@ class CloudSyncApplicationTest(unittest.TestCase):
                 opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             healthy = service._history
             service._history = SnapshotStore(
-                context.root.parent, self.remote, copy_health=lambda _path: "damaged"
+                context.root.parent,
+                self.remote,
+                check_copy=lambda _path: CopyCheck("damaged", "quick_check"),
             )
             before = self._state_of("b")
             with self.assertRaises(WorldDamaged):
@@ -283,7 +285,9 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self._sync("a")
         status = service.status(context, "owner", self.authorization)
         service._history = SnapshotStore(
-            context.root.parent, self.remote, copy_health=lambda _path: "damaged"
+            context.root.parent,
+            self.remote,
+            check_copy=lambda _path: CopyCheck("damaged", "quick_check"),
         )
         before = self._state_of("b")
         with self.assertRaises(WorldDamaged):  # pull

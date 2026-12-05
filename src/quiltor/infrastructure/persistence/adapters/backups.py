@@ -5,11 +5,29 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.types import CopyCheck
+from quiltor.application.observability import StructuredLogger
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.sqlite import restore
 
 
 class SQLiteBackupRepository:
+    def __init__(self, structured_logger: StructuredLogger | None = None) -> None:
+        self._structured_logger = structured_logger
+        # Worlds whose copies could not be checked: said once per start, not at every save.
+        self._unchecked: set[str] = set()
+
+    def _report(self, world_id: str, check: CopyCheck) -> None:
+        if self._structured_logger is None or check.health == "ok":
+            return
+        name = "world.damaged"
+        if check.health == "unknown":
+            if world_id in self._unchecked:
+                return
+            self._unchecked.add(world_id)
+            name = "backup.check_failed"
+        self._structured_logger.event("warning", name, world_id=world_id, **check.log_fields())
+
     @property
     def interval_seconds(self) -> int:
         return restore.BACKUP_INTERVAL
@@ -19,7 +37,11 @@ class SQLiteBackupRepository:
         return restore.MAX_BACKUPS
 
     def backup_if_due(self, database: Path, backups: Path) -> str | None:
-        return restore.backup_if_due(db_path=database, backups_dir=backups)
+        return restore.backup_if_due(
+            db_path=database,
+            backups_dir=backups,
+            report=lambda check: self._report(database.stem, check),
+        )
 
     def keep_damaged(self, database: Path, backups: Path) -> None:
         restore.keep_damaged_world(database, backups)
@@ -43,6 +65,7 @@ class SQLiteBackupRepository:
             db_path=database,
             backups_dir=backups,
             previous_revisions=previous_revisions,
+            report=lambda check: self._report(database.stem, check),
         )
 
     def mirror_manuscript(self, chapters: list[dict[str, Any]], destination: Path) -> None:

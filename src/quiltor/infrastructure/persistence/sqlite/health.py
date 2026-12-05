@@ -11,12 +11,13 @@ from __future__ import annotations
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from typing import Literal
+from typing import cast
 
-from quiltor.application.document_wire_v1 import encode_document_v1
+from quiltor.application.backups.types import CopyCheck
+from quiltor.application.document_wire_v1 import DocumentKind, encode_document_v1
 from quiltor.infrastructure.persistence.sqlite import manuscript, story_world, storyboards
+from quiltor.infrastructure.persistence.sqlite.connection import immutable_uri
 
-CopyHealth = Literal["ok", "damaged", "unknown"]
 _DAMAGE_CODES = frozenset({sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB})
 
 
@@ -31,24 +32,30 @@ def is_damage(error: BaseException) -> bool:
     ) in _DAMAGE_CODES or "Could not decode to UTF-8" in str(error)
 
 
-def copy_health(path: Path) -> CopyHealth:
-    """Check a finished copy. "unknown" is a check that could not be made, not damage."""
+def check_copy(path: Path) -> CopyCheck:
+    """Check a finished copy. "unknown" is a check that could not be made, not damage.
 
-    # immutable: nothing writes the copy, and no -wal/-shm may appear beside it.
-    uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
+    The reason names the step that failed, never what the world holds.
+    """
+
+    step = "open"
     try:
-        with closing(sqlite3.connect(uri, uri=True)) as database:
+        with closing(sqlite3.connect(immutable_uri(path), uri=True)) as database:
             database.row_factory = sqlite3.Row
+            step = "quick_check"
             if [row[0] for row in database.execute("PRAGMA quick_check")] != ["ok"]:
-                return "damaged"
-            encode_document_v1("manuscript", manuscript.load(conn=database))
-            encode_document_v1("figures", story_world.load(conn=database))
-            encode_document_v1("storyboards", storyboards.load(conn=database))
+                return CopyCheck("damaged", step)
+            for step, load in (
+                ("manuscript", manuscript.load),
+                ("figures", story_world.load),
+                ("storyboards", storyboards.load),
+            ):
+                encode_document_v1(cast(DocumentKind, step), load(conn=database))
     except (sqlite3.Error, OSError) as error:
-        return "damaged" if is_damage(error) else "unknown"
-    except (ValueError, TypeError, KeyError):
-        return "damaged"
-    return "ok"
+        return CopyCheck("damaged" if is_damage(error) else "unknown", step, error)
+    except (ValueError, TypeError, KeyError) as error:
+        return CopyCheck("damaged", step, error)
+    return CopyCheck("ok")
 
 
-__all__ = ["CopyHealth", "copy_health", "is_damage"]
+__all__ = ["check_copy", "is_damage"]

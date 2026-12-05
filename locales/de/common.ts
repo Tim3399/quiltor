@@ -36,6 +36,8 @@ export const common = {
   errorSyncForbiddenHosted:
     "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten. Deine Versionen liegen bereits auf dem Server.",
   errorWorldDamaged:
+    "Die Datei dieser Welt ist beschädigt. Vorhandene Sicherungen bleiben erhalten.",
+  errorWorldDamagedOpen:
     "Diese Welt ist beschädigt und lässt sich nicht öffnen. Vorhandene Sicherungen bleiben erhalten.",
   errorWorldDamagedSave:
     "Die Datei dieser Welt ist beschädigt. Lass dieses Fenster offen und rette deinen Text mit „Entwurf retten“.",

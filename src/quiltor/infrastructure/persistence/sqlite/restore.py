@@ -6,18 +6,19 @@ import contextlib
 import os
 import sqlite3
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.types import CopyCheck
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connect
-from quiltor.infrastructure.persistence.sqlite.health import CopyHealth, copy_health, is_damage
+from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
 
 MAX_BACKUPS = 40
@@ -27,6 +28,9 @@ BACKUP_INTERVAL = 300
 DAILY_BACKUPS = 7
 DAMAGED_DIR = "damaged"
 CHECKED_NAME = "checked"
+# Names the newest backup a check found healthy. While checks cannot be made, backups rotate
+# as ever, but never this one out.
+VERIFIED_NAME = "verified"
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,11 +47,11 @@ def _taken_at(path: Path) -> datetime | None:
         return None
 
 
-def expired_backups(files: list[Path]) -> list[Path]:
-    """The backups to remove so that MAX_BACKUPS stay; never the newest one.
+def expired_backups(files: list[Path], verified: Path | None = None) -> list[Path]:
+    """The backups to remove so that MAX_BACKUPS stay; never the newest one nor `verified`.
 
     Kept are the newest, and among them room for the newest of each of the last DAILY_BACKUPS
-    days, counted back from the newest backup. Places no day needs go to the newest. A file
+    days that have one, so a pause costs nothing. Places no day needs go to the newest. A file
     whose name is not a backup's is left alone and takes no place.
     """
 
@@ -56,12 +60,12 @@ def expired_backups(files: list[Path]) -> list[Path]:
     )
     if len(dated) <= MAX_BACKUPS:
         return []
-    newest_day = dated[0][0].date()
-    kept = {path for _, path in dated[: MAX_BACKUPS - DAILY_BACKUPS]}
+    kept = {path for _, path in dated if path == verified}
+    kept |= {path for _, path in dated[: MAX_BACKUPS - DAILY_BACKUPS - len(kept)]}
     days = set()
     for taken, path in dated:
         day = taken.date()
-        if day not in days and (newest_day - day).days < DAILY_BACKUPS:
+        if day not in days and len(days) < DAILY_BACKUPS:
             days.add(day)
             kept.add(path)
     for _, path in dated:
@@ -122,10 +126,11 @@ def backup_if_due(
     force: bool = False,
     db_path: Path | None = None,
     backups_dir: Path | None = None,
-) -> CopyHealth | None:
+    report: Callable[[CopyCheck], None] | None = None,
+) -> str | None:
     """Copy the world when it is time, and say how the copy is; None when nothing was copied.
 
-    Only a healthy copy rotates older ones out.
+    A damaged copy rotates nothing out; one that could not be checked never the last verified.
     """
     destination_dir = backups_dir or config.BACKUPS
     destination_dir.mkdir(parents=True, exist_ok=True)
@@ -136,20 +141,35 @@ def backup_if_due(
     temp = target.with_suffix(".tmp")
     try:
         _copy(db_path, temp)
-        health = copy_health(temp)
+        check = check_copy(temp)
     except sqlite3.Error as error:
         temp.unlink(missing_ok=True)
         if not is_damage(error):
             raise
-        health = "damaged"
-    if health == "damaged":
+        check = CopyCheck("damaged", "copy", error)
+    if report is not None:
+        report(check)
+    if check.health == "damaged":
         keep_damaged(temp, destination_dir)
-        return health
+        return check.health
     os.replace(temp, target)
-    if health == "ok":
-        for old in expired_backups([*files, target]):
-            old.unlink(missing_ok=True)
-    return health
+    if check.health == "ok":
+        _remember_verified(target)
+    for old in expired_backups([*files, target], _last_verified(destination_dir)):
+        old.unlink(missing_ok=True)
+    return check.health
+
+
+def _remember_verified(backup: Path) -> None:
+    with contextlib.suppress(OSError):
+        (backup.parent / VERIFIED_NAME).write_text(backup.name, encoding="utf-8")
+
+
+def _last_verified(backups_dir: Path) -> Path | None:
+    try:
+        return backups_dir / (backups_dir / VERIFIED_NAME).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
 
 
 def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -217,6 +237,7 @@ def restore_backup(
     db_path: Path | None = None,
     backups_dir: Path | None = None,
     previous_revisions: dict[str, int] | None = None,
+    report: Callable[[CopyCheck], None] | None = None,
 ) -> None:
     source_dir = backups_dir or config.BACKUPS
     with staged_backup(name, source_dir) as staged:
@@ -227,7 +248,7 @@ def restore_backup(
                 for kind in ("manuscript", "figures", "storyboards")
             }
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
-        backup_if_due(force=True, db_path=db_path, backups_dir=source_dir)
+        backup_if_due(force=True, db_path=db_path, backups_dir=source_dir, report=report)
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
             source.backup(destination)
 

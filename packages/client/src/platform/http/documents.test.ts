@@ -492,8 +492,9 @@ describe("document HTTP v1 boundary", () => {
   });
 
   it.each([
+    [{}, "Die Datei dieser Welt ist beschädigt. Vorhandene Sicherungen bleiben erhalten."],
     [
-      {},
+      { operation: "open" },
       "Diese Welt ist beschädigt und lässt sich nicht öffnen. Vorhandene Sicherungen bleiben erhalten.",
     ],
     [

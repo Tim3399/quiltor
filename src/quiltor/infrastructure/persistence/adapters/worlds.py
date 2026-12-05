@@ -6,8 +6,10 @@ import logging
 import sqlite3
 from pathlib import Path
 
+from quiltor.application.backups.types import CopyCheck
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.errors import WorldDamaged
+from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror
@@ -63,8 +65,11 @@ def _summary(record: dict[str, str]) -> WorldSummary:
 
 
 class SQLiteWorldRepository:
-    def __init__(self, paths: config.SQLitePaths) -> None:
+    def __init__(
+        self, paths: config.SQLitePaths, structured_logger: StructuredLogger | None = None
+    ) -> None:
         self.paths = paths
+        self._structured_logger = structured_logger
 
     @property
     def data_directory(self) -> Path:
@@ -128,6 +133,13 @@ class SQLiteWorldRepository:
             return self._open(world_id, owner_sub)
         except sqlite3.Error as error:
             if is_damage(error):
+                if self._structured_logger is not None:
+                    self._structured_logger.event(
+                        "warning",
+                        "world.damaged",
+                        world_id=world_id,
+                        **CopyCheck("damaged", "open", error).log_fields(),
+                    )
                 raise WorldDamaged() from error
             raise
 

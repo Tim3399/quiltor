@@ -17,10 +17,12 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 from quiltor.application import decode_document_v1
+from quiltor.application.backups import CopyCheck
+from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.errors import WorldDamaged
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import world_quota
@@ -32,9 +34,13 @@ from quiltor.infrastructure.persistence.sqlite import (
     restore,
     revisions,
     schema,
+    story_world,
+    storyboards,
 )
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connection, immutable_uri
+from tests.python.test_audit268_backupserver_support import BackupServerCase
 from tests.python.test_example_world_preview import _Server
+from tests.python.test_storage import LEGACY_V3_FIGURE_SCHEMA
 
 ROOT = Path(__file__).resolve().parents[2]
 TEXT = "Nebel lag ueber dem Hafen. " * 400
@@ -54,6 +60,17 @@ def _damage_text(database: Path) -> None:
     database.write_bytes(payload)
     for suffix in ("-wal", "-shm"):
         Path(f"{database}{suffix}").unlink(missing_ok=True)
+
+
+def _health(path: Path) -> str:
+    return health.check_copy(path).health
+
+
+def _broken() -> sqlite3.DatabaseError:
+    error = sqlite3.DatabaseError("malformed")
+    error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+    error.sqlite_errorname = "SQLITE_CORRUPT"
+    return error
 
 
 def _break_utf8(database: Path) -> None:
@@ -173,14 +190,143 @@ class DamagedWorldRouteTests(unittest.TestCase):
         self.assertEqual(self._put("storyboards", self.boards)[1]["health"], "ok")
         self.assertNotIn("health", self._put("storyboards", self.boards)[1])
 
-    def test_a_check_that_cannot_be_made_is_not_damage_and_rotates_nothing(self) -> None:
+    def test_checks_that_cannot_be_made_rotate_but_never_the_last_verified_backup(self) -> None:
+        good = self._fill_rotation()
+        unchecked = CopyCheck("unknown", "open", OSError())
+        with patch.object(restore, "check_copy", return_value=unchecked):
+            for _ in range(restore.MAX_BACKUPS + 5):
+                self._elapse()
+                status, answer, _ = self._put("storyboards", self.boards)
+                self.assertEqual(status, 200)
+                self.assertNotIn("health", answer)
+                self.assertEqual(len(self._names()), restore.MAX_BACKUPS)
+        self.assertEqual(self._names() & good, {max(good)})
+        # The next one that passes the check takes its place, and the old one may go.
+        self._elapse()
+        self._put("storyboards", self.boards)
+        self.assertNotIn(max(good), self._names())
+
+    def test_a_note_of_the_verified_backup_that_is_lost_or_wrong_costs_nothing(self) -> None:
+        self._fill_rotation()
+        marker = self.backups / restore.VERIFIED_NAME
+        unchecked = CopyCheck("unknown", "open", OSError())
+        for note in (None, b"\xff\xfe", b"", b"backup-gone.sqlite3"):
+            marker.unlink(missing_ok=True)
+            if note is not None:
+                marker.write_bytes(note)
+            self._elapse()
+            with patch.object(restore, "check_copy", return_value=unchecked):
+                self.assertEqual(self._put("storyboards", self.boards)[0], 200)
+            self.assertEqual(len(self._names()), restore.MAX_BACKUPS)
+
+    def _events(self, name: str) -> Any:
+        logger = self.server.application.observability.logger
+        seen: list[dict[str, Any]] = []
+        original = logger.event
+
+        def event(level: str, event_name: str, **fields: Any) -> None:
+            if event_name == name:
+                seen.append({"level": level, **fields})
+            original(level, event_name, **fields)
+
+        patcher = patch.object(type(logger), "event", staticmethod(event))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_damage_is_logged_with_the_world_and_the_step_but_no_content(self) -> None:
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        self._elapse()
+        self.assertEqual(self._put("storyboards", self.boards)[0], 200)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual((seen[0]["level"], seen[0]["world_id"]), ("warning", self.world))
+        self.assertEqual(seen[0]["reason"], "quick_check")
+        self._put("manuscript", self.good)
+        self.assertEqual((seen[-1]["reason"], seen[-1]["world_id"]), ("route", self.world))
+        self.assertEqual(seen[-1]["sqlite_code"] & 0xFF, sqlite3.SQLITE_CORRUPT)
+        self.server.json("POST", "/api/backup", {"worldId": self.world, "message": "x"})
+        self.assertEqual((seen[-1]["reason"], seen[-1]["world_id"]), ("quick_check", self.world))
+        self.database.write_bytes(b"no database at all" * 100)
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.database}{suffix}").unlink(missing_ok=True)
+        self.server.json("POST", "/api/worlds/open", {"id": self.world})
+        self.assertEqual((seen[-1]["reason"], seen[-1]["world_id"]), ("open", self.world))
+        self.assertNotIn("Nebel", repr(seen))
+        self.assertNotIn("Kaputt", repr(seen))
+
+    def test_checks_that_can_never_be_made_are_logged_once_per_start(self) -> None:
+        seen = self._events("backup.check_failed")
+        unchecked = CopyCheck("unknown", "open", OSError())
+        with patch.object(restore, "check_copy", return_value=unchecked):
+            for _ in range(3):
+                self._elapse()
+                self.assertEqual(self._put("storyboards", self.boards)[0], 200)
+        self.assertEqual(
+            seen,
+            [
+                {
+                    "level": "warning",
+                    "world_id": self.world,
+                    "reason": "open",
+                    "error_type": "OSError",
+                    "sqlite_code": None,
+                }
+            ],
+        )
+
+    def test_damage_met_by_the_copy_itself_is_damage_too(self) -> None:
         good = self._fill_rotation()
         self._elapse()
-        with patch.object(restore, "copy_health", return_value="unknown"):
+        with patch.object(restore, "_copy", side_effect=_broken()):
             status, answer, _ = self._put("storyboards", self.boards)
-        self.assertEqual(status, 200)
-        self.assertNotIn("health", answer)
-        self.assertLess(good, self._names())
+        self.assertEqual((status, answer["health"]), (200, "damaged"))
+        self.assertEqual(self._names(), good)
+        self._elapse()
+        with patch.object(restore, "_copy", side_effect=sqlite3.OperationalError("disk I/O")):
+            self.assertEqual(self._put("storyboards", self.boards)[0], 500)
+
+    def test_only_a_broken_world_is_called_one(self) -> None:
+        for method, path, body, code in (
+            ("GET", f"/api/manuscript?world={self.world}", None, "world.damaged"),
+            # No world in it: some other database is broken.
+            ("GET", "/api/worlds", None, "application.internal_error"),
+            # Acts on a world, but works with the assistant's own database.
+            ("GET", f"/api/assistant/progress?world={self.world}", None, None),
+        ):
+            with (
+                self.subTest(path=path),
+                patch.object(
+                    type(self.server.application), "route_services", side_effect=_broken()
+                ),
+            ):
+                _, answer, _ = self.server.json(method, path, body)
+                if code is None:
+                    self.assertNotEqual(answer["error"]["code"], "world.damaged")
+                else:
+                    self.assertEqual(answer["error"]["code"], code)
+
+    def test_the_answer_says_what_the_damage_kept_the_author_from(self) -> None:
+        self.database.write_bytes(b"no database at all" * 100)
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.database}{suffix}").unlink(missing_ok=True)
+        for method, path, body, params in (
+            ("POST", "/api/worlds/open", {"id": self.world}, {"operation": "open"}),
+            ("GET", f"/api/manuscript?world={self.world}", None, {"operation": "open"}),
+            ("PUT", f"/api/manuscript?world={self.world}", self.good, {"operation": "save"}),
+            (
+                "POST",
+                "/api/backup",
+                {"worldId": self.world, "message": "x"},
+                {"operation": "version"},
+            ),
+            ("GET", f"/api/project-transfer/export?world={self.world}", None, {}),
+            ("GET", f"/api/history?world={self.world}", None, {}),
+            ("GET", f"/api/sync?world={self.world}", None, {}),
+        ):
+            _, answer, _ = self.server.json(method, path, body)
+            self.assertEqual(answer["error"]["code"], "world.damaged", path)
+            self.assertEqual(answer["error"].get("params", {}), params, path)
 
     def test_a_healthy_world_rotates_as_before(self) -> None:
         before = self._fill_rotation()
@@ -213,7 +359,7 @@ class DamagedWorldRouteTests(unittest.TestCase):
         )
         self.assertEqual(status, 200, answer)
         self.assertEqual(self._evidence(), {"first.sqlite3"})
-        self.assertEqual(health.copy_health(self.backups / "damaged" / "first.sqlite3"), "damaged")
+        self.assertEqual(_health(self.backups / "damaged" / "first.sqlite3"), "damaged")
         self.assertEqual(self._get("manuscript")["payload"]["chapters"][0]["body"], TEXT)
         _, after, _ = self.server.json("GET", f"/api/history?world={self.world}")
         self.assertEqual(len(after["commits"]), len(versions["commits"]))
@@ -262,21 +408,6 @@ class DamagedWorldRouteTests(unittest.TestCase):
             self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"), path)
         self.assertEqual(self.database.read_bytes(), bytes(payload))
 
-    def test_syncing_a_damaged_world_is_refused_and_changes_nothing(self) -> None:
-        _damage_text(self.database)
-        files = {p: p.read_bytes() for p in self.paths.data.rglob("*") if p.is_file()}
-        for action in ("sync", "use-local", "use-remote"):
-            status, answer, _ = self.server.json(
-                "POST", "/api/sync", {"worldId": self.world, "action": action}
-            )
-            self.assertIn(answer["error"]["code"], {"world.damaged", "sync.unconfigured"})
-        status, answer, _ = self.server.json("GET", f"/api/sync?world={self.world}")
-        self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
-        kept = {p: p.read_bytes() for p in files if not p.name.endswith(("-shm", "-wal"))}
-        self.assertEqual(
-            kept, {p: b for p, b in files.items() if not p.name.endswith(("-shm", "-wal"))}
-        )
-
     def test_evidence_does_not_count_against_the_accounts_bytes(self) -> None:
         services = SimpleNamespace(worlds=self.server.application.application.worlds)
         self._elapse()
@@ -303,6 +434,108 @@ class DamagedWorldRouteTests(unittest.TestCase):
         self.server.json("POST", "/api/worlds/delete", {"id": self.world})
         self.assertEqual(self.server.json("POST", "/api/worlds/purge", {"id": self.world})[0], 200)
         self.assertFalse(self.backups.exists())
+
+
+class DamagedWorldAtTheBackupServerTests(BackupServerCase):
+    """The same world with a real backup server: nothing damaged goes up, a restore works."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.issuer.grant("token-a")
+        self.data = tempfile.TemporaryDirectory()
+        self.addCleanup(self.data.cleanup)
+        self.endpoint = f"http://127.0.0.1:{self.port}"
+        environment = patch.dict(
+            os.environ,
+            {
+                "QUILTOR_HOST": "127.0.0.1",
+                "QUILTOR_PUBLIC_URL": "",
+                "QUILTOR_BACKUP_URL": self.endpoint,
+                "QUILTOR_BACKUP_TOKEN": "token-a",
+            },
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.server = _Server(Path(self.data.name))
+        self.addCleanup(self.server.close)
+        self.paths = config.SQLitePaths.from_data_directory(Path(self.data.name))
+        _, answer, _ = self.server.json(
+            "POST", "/api/worlds/create", {"title": "Kaputt", "backupUrl": self.endpoint}
+        )
+        self.world = answer["world"]["id"]
+        self.database = self.paths.worlds / f"{self.world}.sqlite3"
+        self._write(TEXT)
+
+    def _write(self, text: str) -> None:
+        manuscript.save(
+            {"chapters": [{"id": "k", "title": "K", "body": text, "note": ""}]},
+            db_path=self.database,
+        )
+
+    def _upload(self) -> tuple[int, Any]:
+        status, answer, _ = self.server.json(
+            "POST", "/api/backup", {"worldId": self.world, "message": "Stand", "push": True}
+        )
+        return status, answer
+
+    def _stored(self) -> dict[str, bytes]:
+        return {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_no_damaged_version_reaches_the_backup_server(self) -> None:
+        self.assertEqual(self._upload()[0], 200)
+        before = self._stored()
+        self.assertTrue(before)
+        _damage_text(self.database)
+        status, answer = self._upload()
+        self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
+        self.assertEqual(self._stored(), before)
+
+    def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
+        self.assertEqual(self._upload()[0], 200)
+        _damage_text(self.database)
+        status, answer, _ = self.server.json(
+            "POST",
+            "/api/backup/restore",
+            {"worldId": self.world, "endpoint": self.endpoint},
+        )
+        self.assertEqual(status, 200, answer)
+        evidence = self.paths.backups / self.world / "damaged" / "first.sqlite3"
+        self.assertEqual(_health(evidence), "damaged")
+        self.assertEqual(
+            manuscript.load(self.database)["chapters"][0]["body"],
+            TEXT,
+        )
+
+    def test_syncing_a_damaged_world_is_refused_and_changes_nothing(self) -> None:
+        status, answer, _ = self.server.json(
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
+        )
+        self.assertEqual(status, 200, answer)
+        self._write(TEXT + "Nebel")
+        _damage_text(self.database)
+
+        def kept() -> dict[str, bytes]:
+            return {
+                str(p): p.read_bytes()
+                for p in self.paths.data.rglob("*")
+                if p.is_file() and not p.name.endswith(("-shm", "-wal", ".log"))
+            }
+
+        files, stored = kept(), self._stored()
+        for action in ("sync", "keep-local", "use-remote"):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/sync",
+                {
+                    "worldId": self.world,
+                    "action": action,
+                    "expectedGeneration": 1,
+                    "expectedLocalFingerprint": "a" * 64,
+                },
+            )
+            self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"), action)
+            self.assertEqual(answer["error"].get("params", {}), {}, action)
+        self.assertEqual((kept(), self._stored()), (files, stored))
 
 
 class RotationTests(unittest.TestCase):
@@ -363,6 +596,27 @@ class RotationTests(unittest.TestCase):
         gone = restore.expired_backups(files)
         self.assertEqual(sorted(gone), sorted(files[1:6]))
 
+    def test_days_without_backups_do_not_count(self) -> None:
+        days = [datetime(2026, 10, 1, 18, 0) + timedelta(days=3 * step) for step in range(6)]
+        back = datetime(2026, 11, 20, 9, 0)
+        kept = self._run([*days, *(back + timedelta(minutes=5 * step) for step in range(60))])
+        self.assertLessEqual(set(days), set(kept))
+        self.assertEqual(len(kept), 40)
+
+    def test_the_verified_backup_takes_one_of_the_places(self) -> None:
+        start = datetime(2026, 11, 1, 9, 0)
+        moments = [start + timedelta(days=day, minutes=5 * n) for day in range(9) for n in range(9)]
+        files = [self.folder / f"backup-{m:%Y%m%d-%H%M%S-%f}.sqlite3" for m in moments]
+        gone = restore.expired_backups(files, files[3])
+        self.assertNotIn(files[3], gone)
+        self.assertNotIn(files[-1], gone)
+        self.assertEqual(len(files) - len(gone), restore.MAX_BACKUPS)
+        # One that is not among them takes no place.
+        self.assertEqual(
+            len(files) - len(restore.expired_backups(files, self.folder / "gone")),
+            restore.MAX_BACKUPS,
+        )
+
     def test_damage_no_check_sees_leaves_the_days_before(self) -> None:
         good = [datetime(2026, 11, 14 + day, 18, 0) for day in range(6)]
         bad = [datetime(2026, 11, 20, 9, 0) + timedelta(minutes=5 * step) for step in range(100)]
@@ -386,18 +640,18 @@ class CopyHealthTests(unittest.TestCase):
         return self.path
 
     def test_damaged_pages_and_text_that_is_not_utf8_are_found(self) -> None:
-        self.assertEqual(health.copy_health(self._world()), "ok")
+        self.assertEqual(_health(self._world()), "ok")
         _break_utf8(self.path)
         with connection(self.path) as opened:
             opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self.assertEqual(opened.execute("PRAGMA quick_check").fetchone()[0], "ok")
-        self.assertEqual(health.copy_health(self.path), "damaged")
+        self.assertEqual(_health(self.path), "damaged")
         self.path.unlink()
         self._world()
         _damage_text(self.path)
-        self.assertEqual(health.copy_health(self.path), "damaged")
+        self.assertEqual(_health(self.path), "damaged")
         self.path.write_bytes(b"no database at all" * 100)
-        self.assertEqual(health.copy_health(self.path), "damaged")
+        self.assertEqual(_health(self.path), "damaged")
 
     def test_damage_outside_the_documents_is_found_too(self) -> None:
         # A picture's pages: the documents still load, only the page check sees it.
@@ -416,10 +670,10 @@ class CopyHealthTests(unittest.TestCase):
         self.path.write_bytes(payload)
         with connection(self.path) as opened:
             self.assertEqual(manuscript.load(conn=opened)["chapters"][0]["body"], TEXT)
-        self.assertEqual(health.copy_health(self.path), "damaged")
+        self.assertEqual(_health(self.path), "damaged")
 
     def test_a_file_that_cannot_be_opened_is_not_damage(self) -> None:
-        self.assertEqual(health.copy_health(self.path), "unknown")
+        self.assertEqual(_health(self.path), "unknown")
 
     def test_what_opens_passes_even_if_a_save_would_refuse_it(self) -> None:
         # A dangling story time anchor: the save validators refuse it, the reader hands it out.
@@ -433,10 +687,78 @@ class CopyHealthTests(unittest.TestCase):
                     manuscript.load(conn=opened), {"nodes": [], "edges": [], "timeline": []}
                 )
             )
-        self.assertEqual(health.copy_health(self.path), "ok")
+        self.assertEqual(_health(self.path), "ok")
+
+    def test_what_a_reader_cannot_make_sense_of_is_damage(self) -> None:
+        self._world()
+        with connection(self.path) as opened:
+            opened.execute("UPDATE manuscript_settings SET words_json='{not json'")
+        with connection(self.path) as opened:
+            opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        check = health.check_copy(self.path)
+        self.assertEqual((check.health, check.reason), ("damaged", "manuscript"))
+        self.assertIsInstance(check.error, ValueError)
+
+    def test_the_address_of_a_network_path_has_no_host(self) -> None:
+        class NetworkPath:
+            def resolve(self) -> NetworkPath:
+                return self
+
+            def as_uri(self) -> str:
+                return "file://server/share/Meine%20Welten/w.sqlite3"
+
+        self.assertEqual(
+            immutable_uri(cast(Path, NetworkPath())),
+            "file:////server/share/Meine%20Welten/w.sqlite3?mode=ro&immutable=1",
+        )
+
+    @unittest.skipUnless(os.name == "nt", "network paths are a Windows matter")
+    def test_a_copy_on_a_network_path_is_checked(self) -> None:
+        drive, rest = os.path.splitdrive(self._world().resolve())
+        path = Path(f"\\\\localhost\\{drive[0]}${rest}")
+        if not path.exists():
+            self.skipTest("the administrative share cannot be reached")
+        self.assertEqual(health.check_copy(path).health, "ok")
+        _damage_text(self.path)
+        self.assertEqual(health.check_copy(path).health, "damaged")
+
+    def test_the_contract_fixtures_are_healthy(self) -> None:
+        self._world()
+        for kind, folder in (
+            ("figures", "story-world"),
+            ("manuscript", "manuscript"),
+            ("storyboards", "storyboards"),
+        ):
+            fixture = ROOT / f"contracts/fixtures/application-api/{folder}/wire.v1.json"
+            wire = decode_document_v1(
+                cast(DocumentKind, kind), json.loads(fixture.read_text(encoding="utf-8"))
+            )
+            if kind == "figures":
+                # The manuscript fixture names a second moment, of a world of its own.
+                timeline = wire.payload["timeline"]
+                timeline.append({**timeline[0], "id": "departure", "time": timeline[0]["time"] + 1})
+            # Straight into the tables: the fixtures belong to no common world.
+            _STORES[kind].save(wire.payload, db_path=self.path)
+        with connection(self.path) as opened:
+            opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.assertEqual(health.check_copy(self.path), CopyCheck("ok"))
+
+    def test_an_old_world_is_healthy_once_it_has_been_opened(self) -> None:
+        with contextlib.closing(sqlite3.connect(self.path)) as old, old:
+            old.executescript(LEGACY_V3_FIGURE_SCHEMA)
+            old.execute("INSERT INTO meta(key,value) VALUES('schema_version','3')")
+            old.execute(
+                "INSERT INTO figures(id,position,x,y,kind,name,extra_json) "
+                "VALUES('p',0,1,2,'person','Mara','{}')"
+            )
+        schema.initialize(self.path)
+        with connection(self.path) as opened:
+            opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        self.assertEqual(story_world.load(self.path)["nodes"][0]["name"], "Mara")
+        self.assertEqual(health.check_copy(self.path), CopyCheck("ok"))
 
     def test_the_check_leaves_nothing_beside_the_copy(self) -> None:
-        health.copy_health(self._world())
+        _health(self._world())
         self.assertEqual([p.name for p in self.path.parent.iterdir()], [self.path.name])
 
     def test_no_world_of_the_test_world_is_taken_for_damaged(self) -> None:
@@ -463,7 +785,7 @@ class CopyHealthTests(unittest.TestCase):
                     revisions.save_with_revision(kind, wire.payload, None, db_path=path)
                 with connection(path) as opened:
                     opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-                self.assertEqual(health.copy_health(path), "ok")
+                self.assertEqual(_health(path), "ok")
 
     def test_only_a_broken_file_counts_as_damage(self) -> None:
         self.assertFalse(health.is_damage(sqlite3.OperationalError("database is locked")))
@@ -477,6 +799,11 @@ class CopyHealthTests(unittest.TestCase):
         self.assertEqual((answer.status, answer.retryable), (500, False))
 
 
+_STORES: dict[str, Any] = {
+    "figures": story_world,
+    "manuscript": manuscript,
+    "storyboards": storyboards,
+}
 _CONTRACTS = {
     "manuscript": "quiltor.manuscript",
     "figures": "quiltor.story-world",

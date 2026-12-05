@@ -65,7 +65,7 @@ from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistan
 from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscriptImportRepository
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
-from quiltor.infrastructure.persistence.sqlite.health import copy_health, is_damage
+from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.platform.feature_availability import (
     DistributionCapabilitySource,
     HostCapabilitySource,
@@ -145,9 +145,11 @@ def build_mcp_application_services(
     observability: ObservabilityServices,
     persistence_paths: SQLitePaths | None = None,
 ) -> McpApplicationServices:
-    worlds = SQLiteWorldRepository(persistence_paths or SQLitePaths.from_environment())
+    worlds = SQLiteWorldRepository(
+        persistence_paths or SQLitePaths.from_environment(), observability.logger
+    )
     documents = SQLiteDocumentRepository()
-    local_backups = SQLiteBackupRepository()
+    local_backups = SQLiteBackupRepository(observability.logger)
     observer = UseCaseObserver(observability.logger, observability.metrics)
     return McpApplicationServices(
         worlds=WorldUseCases(worlds, observer),
@@ -162,9 +164,9 @@ def build_application_services(
     persistence_paths: SQLitePaths | None = None,
 ) -> ApplicationServices:
     selected_paths = persistence_paths or SQLitePaths.from_environment()
-    worlds = SQLiteWorldRepository(selected_paths)
+    worlds = SQLiteWorldRepository(selected_paths, observability.logger)
     documents = SQLiteDocumentRepository()
-    local_backups = SQLiteBackupRepository()
+    local_backups = SQLiteBackupRepository(observability.logger)
     observer = UseCaseObserver(observability.logger, observability.metrics)
     remote_backups = HttpRemoteBackupGateway(
         lambda: os.environ.get("QUILTOR_BACKUP_URL", ""),
@@ -183,7 +185,7 @@ def build_application_services(
         lambda: worlds.data_directory / "history",
         remote_backups,
         structured_logger=observability.logger,
-        copy_health=copy_health,
+        check_copy=check_copy,
         is_damage=is_damage,
     )
     synchronization = SynchronizationUseCases(
