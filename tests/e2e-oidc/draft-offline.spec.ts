@@ -186,3 +186,63 @@ test("after a declined question on leaving, what is typed goes into the draft on
   await expect.poll(() => draftTexts(page)).toEqual(["Ein letzter Satz. Und noch einer."]);
   expect(puts).toEqual([]);
 });
+
+test.describe("T-427-3", () => {
+  test.beforeEach(({ page }) => {
+    page.on("dialog", (dialog) => void dialog.accept());
+  });
+
+  test("typed offline, back online: saved on its own, with no draft left", async ({
+    page,
+    context,
+  }) => {
+    await page.clock.install();
+    const worldId = await openNewWorld(page, "Von selbst gespeichert");
+    await context.setOffline(true);
+    await type(page, "Der Hafen lag still.");
+    await expect(page.locator(".app-notice")).toContainText(KEPT);
+    await context.setOffline(false);
+    await page.clock.fastForward("00:06");
+    await expect.poll(() => stored(page, worldId)).toContain("Der Hafen lag still.");
+    await expect.poll(() => draftKeys(page)).toEqual([]);
+  });
+
+  test("a takeover unanswered for 30 s is given up; its late answer changes nothing on the page", async ({
+    page,
+    context,
+  }) => {
+    await page.clock.install();
+    const worldId = await openNewWorld(page, "Spaete Antwort");
+    await context.setOffline(true);
+    await type(page, "Entwurf.");
+    await expect(page.locator(".app-notice")).toContainText(KEPT);
+    await page.route("**/api/manuscript?*", (route) =>
+      route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
+    );
+    await context.setOffline(false);
+    await page.reload();
+    await page.unroute("**/api/manuscript?*");
+    await expect(offer(page)).toBeVisible();
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    await page.route("**/api/manuscript?*", async (route) => {
+      if (route.request().method() !== "PUT") return route.fallback();
+      const response = await route.fetch();
+      await answered;
+      return route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+    await expect.poll(() => stored(page, worldId)).toContain("Entwurf.");
+    await page.clock.fastForward("00:31");
+    await page.getByRole("button", { name: "Dialog schließen" }).click();
+    await expect(offer(page)).toHaveCount(0);
+    answer();
+    await expect(page.locator(".app-notice")).toContainText(
+      "Quiltor hat deinen Entwurf inzwischen gespeichert.",
+    );
+    await expect(page.getByLabel("Kapiteltext")).not.toContainText("Entwurf.");
+    expect(await draftTexts(page)).toEqual(["Entwurf."]);
+  });
+});
