@@ -58,7 +58,7 @@ The application API is independent of its transport. HTTP and native hosts
 implement the same operation names and response semantics.
 
 A document `PUT` may carry two optional headers (T-428). `Quiltor-Save: <writer>:<seq>`
-names the page that sends it (8 to 64 characters of `[A-Za-z0-9-]`, random and kept in memory
+names a line of work (8 to 64 characters of `[A-Za-z0-9-]`, random and kept in memory
 only) and its save number (1 to 2^53 - 1, one higher with every save, answered or not). When the
 expected revision is not the current one, but the current one is this writer's own last save
 on the same expected revision, the answer to that save was lost: a higher number is stored on
@@ -68,6 +68,20 @@ whose saves the document contains; the own mark decides first. Everything else i
 `document.revision_conflict` as before. An unusable value reads as absent and never prevents a
 save. The answer to a continued or repeated save carries `world`, the world's current entry,
 because the lost answer may have been the one that made a preview a real world.
+
+A writer is one line of work: every save under it must contain the text of the one before,
+answered or not, because the server stores the next one on top of it without a comparison. A
+client therefore begins a new line, with a new writer and number 1, whenever the version it works
+on changes by anything other than its own next save: a version loaded or adopted, another world,
+a conflict, and every save against an expected version, such as a draft taken over or a conflict
+resolved. Only the very same request, sent again after its answer was lost, keeps its writer. The
+answer to a save of an earlier line changes nothing for the line that came after it. The HTTP
+client does this in one place, `documentTransport.ts`. Two saves of one writer must never be out
+at the same time.
+
+Between the selection of a world and the load of its documents, only the client keeps the
+documents of the world before from being saved into it (`bound` in the application): the server
+takes every save that expects the right revision.
 
 `GET` and `PUT` on document routes exchange the explicit `quiltor.story-world`,
 `quiltor.manuscript`, or `quiltor.storyboards` v1 wire envelope. Persistence

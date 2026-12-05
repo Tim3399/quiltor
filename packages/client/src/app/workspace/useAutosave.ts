@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import { ApplicationGatewayError } from "../../platform/application/errors";
+import { ApplicationGatewayError, NetworkFailure } from "../../platform/application/errors";
 import type { SavePhase } from "../../shared";
 import { useLatest } from "../../shared/hooks/useLatest";
 
@@ -33,19 +33,36 @@ function isWorldQuota(reason: unknown): boolean {
   return reason instanceof ApplicationGatewayError && reason.code === "world.quota";
 }
 
+/**
+ * Whether a refused or unanswered save is one to keep a draft for (T-427): the session ended,
+ * the account is over its limit, the connection is gone, or the server -- or a proxy without
+ * one behind it -- answers with an error of its own. Not a conflict: that has its comparison.
+ */
+export function keepsDraft(reason: unknown): boolean {
+  return (
+    isSessionEnded(reason) ||
+    isWorldQuota(reason) ||
+    reason instanceof NetworkFailure ||
+    (reason instanceof ApplicationGatewayError && reason.category === "unavailable")
+  );
+}
+
+/** Why this is a moment to keep the unsaved value on the device. */
+export type UnsavedCause =
+  | { kind: "failed"; reason: unknown }
+  /** A save has been out for long, and what is typed meanwhile is nowhere else. */
+  | { kind: "pending" }
+  /** The page is going or hidden; nothing may be awaited any more. */
+  | { kind: "leaving" };
+
+/** A save that has not answered by then may never do so: a hanging connection fails nothing. */
+const KEEP_AFTER_PENDING_MS = 3000;
+
 export interface AutosaveOptions<T> {
-  /**
-   * A save was refused because the session ended. `unsaved` is the newest unsaved value; it
-   * stays in memory and dirty, and this is the moment to keep it on the device (T-58 P7b).
-   */
-  onSessionEnded?: (unsaved: T) => void;
-  /**
-   * A save was refused because the account is over its world limit. The value stays dirty
-   * in memory, and it is kept on the device as well until space has been freed.
-   */
-  onQuotaExceeded?: (unsaved: T) => void;
+  /** `unsaved` is the newest value the server has not confirmed; it stays in memory and dirty. */
+  onUnsaved?: (unsaved: T, cause: UnsavedCause) => void;
   /** Everything is saved: a draft kept on the device is no longer needed. */
-  onSaved?: () => void;
+  onSaved?: (saved: T) => void;
 }
 
 export function useAutosave<T>(
@@ -81,21 +98,47 @@ export function useAutosave<T>(
 
   const settled = useCallback(() => {
     setSignInRequired(false);
-    optionsRef.current.onSaved?.();
+    if (latest.current) optionsRef.current.onSaved?.(latest.current);
   }, []);
+  const overdue = useRef(false);
+  const overdueTimer = useRef<number | undefined>(undefined);
+  const changeTimer = useRef<number | undefined>(undefined);
+  const reportUnsaved = useCallback((cause: UnsavedCause) => {
+    if (latest.current && dirty.current) optionsRef.current.onUnsaved?.(latest.current, cause);
+  }, []);
+  const stopWaiting = useCallback(() => {
+    clearTimeout(overdueTimer.current);
+    clearTimeout(changeTimer.current);
+    changeTimer.current = undefined;
+    overdue.current = false;
+  }, []);
+  /** `run`, with the unsaved value reported once it takes too long, and after that its changes. */
+  const watched = useCallback(
+    async (run: () => Promise<unknown>) => {
+      stopWaiting();
+      overdueTimer.current = window.setTimeout(() => {
+        overdue.current = true;
+        reportUnsaved({ kind: "pending" });
+      }, KEEP_AFTER_PENDING_MS);
+      try {
+        await run();
+      } finally {
+        stopWaiting();
+      }
+    },
+    [reportUnsaved, stopWaiting],
+  );
+  useEffect(() => stopWaiting, [stopWaiting]);
   const failed = useCallback(
     (reason: unknown) => {
       reportSaveFailure(reason);
       setError(reason instanceof Error ? reason.message : t("saveFailed"));
       setFailure(reason);
       setPhase("error");
-      const ended = isSessionEnded(reason);
-      setSignInRequired(ended);
-      if (ended && latest.current) optionsRef.current.onSessionEnded?.(latest.current);
-      if (isWorldQuota(reason) && latest.current)
-        optionsRef.current.onQuotaExceeded?.(latest.current);
+      setSignInRequired(isSessionEnded(reason));
+      reportUnsaved({ kind: "failed", reason });
     },
-    [t],
+    [t, reportUnsaved],
   );
 
   const flush = useCallback((): Promise<void> => {
@@ -111,7 +154,7 @@ export function useAutosave<T>(
           setPhase("saving");
           setError("");
           setFailure(null);
-          await save(snapshot);
+          await watched(() => save(snapshot));
           if (latest.current === snapshot) dirty.current = false;
         }
         setSavedAt(Date.now());
@@ -125,7 +168,7 @@ export function useAutosave<T>(
       }
     });
     return pending.current;
-  }, [save, settled, failed]);
+  }, [save, settled, failed, watched]);
   // Read only, by the debounce timer, which must run the flush of the latest render.
   const flushRef = useLatest(flush);
 
@@ -142,10 +185,29 @@ export function useAutosave<T>(
     }
     dirty.current = true;
     setPhase("dirty");
+    if (overdue.current && changeTimer.current === undefined) {
+      changeTimer.current = window.setTimeout(() => {
+        changeTimer.current = undefined;
+        reportUnsaved({ kind: "pending" });
+      }, delay);
+    }
     clearTimeout(timer.current);
     timer.current = window.setTimeout(() => void flushRef.current().catch(() => undefined), delay);
     return () => clearTimeout(timer.current);
-  }, [value, delay]);
+  }, [value, delay, reportUnsaved]);
+
+  useEffect(() => {
+    const leaving = () => reportUnsaved({ kind: "leaving" });
+    const hidden = () => {
+      if (document.visibilityState === "hidden") leaving();
+    };
+    window.addEventListener("pagehide", leaving);
+    document.addEventListener("visibilitychange", hidden);
+    return () => {
+      window.removeEventListener("pagehide", leaving);
+      document.removeEventListener("visibilitychange", hidden);
+    };
+  }, [reportUnsaved]);
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => {
@@ -167,11 +229,11 @@ export function useAutosave<T>(
           setPhase("saving");
           setError("");
           setFailure(null);
-          await saveExpected(snapshot);
+          await watched(() => saveExpected(snapshot));
           if (latest.current === snapshot) dirty.current = false;
           while (latest.current && dirty.current) {
             const next = latest.current;
-            await save(next);
+            await watched(() => save(next));
             if (latest.current === next) dirty.current = false;
           }
           setSavedAt(Date.now());
@@ -186,7 +248,7 @@ export function useAutosave<T>(
       });
       return pending.current;
     },
-    [save, settled, failed, t],
+    [save, settled, failed, watched, t],
   );
   const replace = useCallback((expected: T, persisted: T): boolean => {
     if (pending.current || latest.current !== expected) return false;

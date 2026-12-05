@@ -48,6 +48,21 @@ describe("Dialog", () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it("cannot be closed in any way while closing is disabled", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog title="Titel" closeLabel="Schließen" closeDisabled onClose={onClose}>
+        Inhalt
+      </Dialog>,
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(screen.getByRole("button", { name: "Schließen" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    if (dialog.parentElement) fireEvent.pointerDown(dialog.parentElement);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("renders a typed size and an optional action footer", () => {
     render(
       <Dialog

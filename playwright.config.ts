@@ -37,6 +37,9 @@ const singleViewportSpecs = [
   "**/save-answer-lost-cases.spec.ts",
   // Keys against late renders (T-454): what the editor keeps does not depend on the viewport.
   "**/editor-late-render.spec.ts",
+  // Drafts on this device (T-427): what is kept, offered and sent does not depend on the
+  // viewport either.
+  "**/draft-on-this-device.spec.ts",
 ];
 
 export default defineConfig({
