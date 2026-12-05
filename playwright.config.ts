@@ -37,6 +37,10 @@ const singleViewportSpecs = [
   "**/save-answer-lost-cases.spec.ts",
   // Keys against late renders (T-454): what the editor keeps does not depend on the viewport.
   "**/editor-late-render.spec.ts",
+  // Jumping through a 50 000-character text with Ctrl+End, Ctrl+Home and Page Up and Down
+  // (T-457): the window is set in the spec (1280x800) and the variable is the browser engine,
+  // not the project's viewport, so the three projects would repeat the same long runs.
+  "**/editor-navigation-keys.spec.ts",
   // Drafts on this device (T-427): what is kept, offered and sent does not depend on the
   // viewport either.
   "**/draft-on-this-device.spec.ts",
