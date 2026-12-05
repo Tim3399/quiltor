@@ -1,8 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
-import { httpResponseError } from "../../platform/http/request";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
@@ -42,11 +41,10 @@ const beforeRestore: SnapshotInfo = {
   kind: "before-restore",
 };
 
-// A 409 the server answers a restore with, as the HTTP layer turns it into an error (T-472).
-function restoreConflict(code: string) {
-  return httpResponseError({ status: 409, headers: new Headers() } as Response, {
-    error: { code, params: {}, retryable: false },
-  });
+// What the HTTP gateway makes of the server's 409 to a restore; request.test.ts holds that
+// mapping, here it is what the view must show (T-472).
+function restoreConflict(code: string, text: string) {
+  return new ApplicationGatewayError(text, code, { category: "conflict" });
 }
 
 const RESTORE_CONFLICTS = [
@@ -56,7 +54,7 @@ const RESTORE_CONFLICTS = [
   ],
   [
     "backup.restore_target_changed",
-    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Es wurde nichts wiederhergestellt. Lade die Seite neu und versuche es erneut.",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
   ],
 ] as const;
 
@@ -370,7 +368,7 @@ describe("VersionsDialog, restoring a version", () => {
   it.each(RESTORE_CONFLICTS)(
     "shows its own advice when a version restore is refused with %s",
     async (code, text) => {
-      restore.mockRejectedValueOnce(restoreConflict(code));
+      restore.mockRejectedValueOnce(restoreConflict(code, text));
       renderDialog();
       await chooseManualVersion();
       fireEvent.click(screen.getByRole("button", { name: "Diese Version wiederherstellen" }));

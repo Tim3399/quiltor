@@ -35,7 +35,7 @@ export const common = {
   errorBackupConflictingRequest:
     "This request belongs to a different restore. Your current state is unchanged. Reload the page and try again.",
   errorBackupRestoreTargetChanged:
-    "The world was changed in the meantime, for example in another window. Nothing was restored. Reload the page and try again.",
+    "The world was changed in the meantime, for example in another window. Your current state is unchanged. Reload the page and try again.",
   errorSyncForbiddenHosted:
     "This server does not sync with other devices. Your versions are already stored on the server.",
   errorWorldPreview:

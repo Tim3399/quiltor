@@ -38,7 +38,7 @@ export const common = {
   errorBackupConflictingRequest:
     "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
   errorBackupRestoreTargetChanged:
-    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Es wurde nichts wiederhergestellt. Lade die Seite neu und versuche es erneut.",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
   errorSyncForbiddenHosted:
     "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten. Deine Versionen liegen bereits auf dem Server.",
   errorWorldPreview:

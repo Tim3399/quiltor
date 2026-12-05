@@ -1,8 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
-import { httpResponseError } from "../../platform/http/request";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
 
@@ -30,11 +29,10 @@ const previewDocuments = (title: string): BackupPreviewDocuments => ({
   storyboards: { boards: [{ id: "board", title: "Akt Eins" }], nodes: [], edges: [] },
 });
 
-// A 409 the server answers a restore with, as the HTTP layer turns it into an error (T-472).
-function restoreConflict(code: string) {
-  return httpResponseError({ status: 409, headers: new Headers() } as Response, {
-    error: { code, params: {}, retryable: false },
-  });
+// What the HTTP gateway makes of the server's 409 to a restore; request.test.ts holds that
+// mapping, here it is what the view must show (T-472).
+function restoreConflict(code: string, text: string) {
+  return new ApplicationGatewayError(text, code, { category: "conflict" });
 }
 
 const RESTORE_CONFLICTS = [
@@ -44,7 +42,7 @@ const RESTORE_CONFLICTS = [
   ],
   [
     "backup.restore_target_changed",
-    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Es wurde nichts wiederhergestellt. Lade die Seite neu und versuche es erneut.",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
   ],
 ] as const;
 
@@ -318,7 +316,7 @@ describe("BackupDialog", () => {
         documents: previewDocuments("Konflikt"),
       });
       vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(
-        restoreConflict(code),
+        restoreConflict(code, text),
       );
       renderDialog();
       fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));

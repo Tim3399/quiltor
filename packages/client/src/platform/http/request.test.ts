@@ -145,6 +145,9 @@ describe("HTTP application errors", () => {
   it.each([
     ["backup_content_integrity", "Diese Version ist beschädigt"],
     ["backup_content_unavailable", "Der Inhalt dieser Version konnte nicht abgerufen werden"],
+    // A restore has nothing to compare: reload and try again (T-472).
+    ["backup.conflicting_request", "Diese Anfrage gehört zu einer anderen Wiederherstellung"],
+    ["backup.restore_target_changed", "Die Welt wurde in der Zwischenzeit geändert"],
   ])("gives %s a text of its own instead of the document conflict", async (code, text) => {
     vi.stubGlobal(
       "fetch",
