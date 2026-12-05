@@ -28,7 +28,8 @@ def link_to(link: Path, target: Path) -> None:
     if system.os_name() == "windows":
         import _winapi
 
-        _winapi.CreateJunction(str(target), str(link))
+        # Windows only; os_name() does not narrow the platform for pyright.
+        _winapi.CreateJunction(str(target), str(link))  # pyright: ignore[reportAttributeAccessIssue]
     else:
         link.symlink_to(target, target_is_directory=True)
 
