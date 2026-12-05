@@ -12,6 +12,25 @@ export function modalDialogOpen(): boolean {
   return typeof document !== "undefined" && document.querySelector('[aria-modal="true"]') !== null;
 }
 
+/**
+ * The key is aimed at something behind the topmost modal dialog (F-462-1).
+ *
+ * One key still reaches the workspace from inside the topmost dialog: undo and redo, aimed at
+ * a note editor there. The note focus mode and the compact note sheets are modal, and their
+ * editor has no history of its own; undo is the application's (T-177). Every other key, and
+ * undo anywhere else in a dialog, stays shut off, as does everything aimed behind it.
+ */
+function keyBehindDialog(event: KeyboardEvent): boolean {
+  if (!modalDialogOpen()) return false;
+  const dialogs = document.querySelectorAll('[aria-modal="true"]');
+  const topmost = dialogs[dialogs.length - 1];
+  const target = event.target;
+  const undoOrRedo = (event.ctrlKey || event.metaKey) && /^z$/i.test(event.key);
+  if (!undoOrRedo || !(target instanceof Element)) return true;
+  const editor = target.closest("[data-note-owner]");
+  return !(editor !== null && topmost.contains(editor));
+}
+
 export interface WorkspaceKeydownOptions {
   /** Where the listener sits; the phase decides what runs before it. Default: the document. */
   on?: "window" | "document";
@@ -23,9 +42,9 @@ export interface WorkspaceKeydownOptions {
 /**
  * The one way a workspace listens for its keyboard shortcuts.
  *
- * While a modal dialog is open the listener is not called: no shortcut of the page behind it
- * deletes, undoes, saves, searches or ends a mode. Keys inside the dialog are the dialog's
- * own and are not routed through here. Pass `null` to stop listening.
+ * While a modal dialog is open the listener is not called for a key aimed behind it: no
+ * shortcut of the page behind it deletes, undoes, saves, searches or ends a mode. Undo and redo
+ * in a note editor of the topmost dialog run on (F-462-1). Pass `null` to stop listening.
  */
 export function useWorkspaceKeydown(
   listener: ((event: KeyboardEvent) => void) | null,
@@ -39,7 +58,7 @@ export function useWorkspaceKeydown(
     const target = on === "window" ? window : document;
     const onKeyDown = (event: Event) => {
       const keyEvent = event as KeyboardEvent;
-      if (modalDialogOpen()) {
+      if (keyBehindDialog(keyEvent)) {
         behindDialogRef.current?.(keyEvent);
         return;
       }

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Sheet } from "../../design";
 import { modalDialogOpen, useWorkspaceKeydown } from "./useWorkspaceKeydown";
@@ -9,7 +10,9 @@ function Listener({
   listener,
   behindDialog,
   sheet = false,
+  children = "Inhalt",
 }: {
+  children?: ReactNode;
   listener: ((event: KeyboardEvent) => void) | null;
   behindDialog?: (event: KeyboardEvent) => void;
   sheet?: boolean;
@@ -17,7 +20,7 @@ function Listener({
   useWorkspaceKeydown(listener, { on: "window", behindDialog });
   return (
     <Sheet open={sheet} label="Blatt" onClose={() => undefined}>
-      Inhalt
+      {children}
     </Sheet>
   );
 }
@@ -38,6 +41,23 @@ describe("useWorkspaceKeydown", () => {
     fireEvent.keyDown(document.body, { key: "Delete" });
     expect(listener).toHaveBeenCalledOnce();
     expect(behindDialog).toHaveBeenCalledOnce();
+  });
+
+  it("lets undo in a note editor of the topmost dialog through, and nothing else (F-462-1)", () => {
+    const listener = vi.fn();
+    const behindDialog = vi.fn();
+    render(
+      <Listener listener={listener} behindDialog={behindDialog} sheet>
+        <div data-testid="note-editor" data-note-owner="chapter:k1" />
+      </Listener>,
+    );
+    const editor = screen.getByTestId("note-editor");
+    fireEvent.keyDown(editor, { key: "z", ctrlKey: true });
+    expect(listener).toHaveBeenCalledOnce();
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "z", ctrlKey: true });
+    expect(listener).toHaveBeenCalledOnce();
+    expect(behindDialog).toHaveBeenCalledTimes(2);
   });
 
   it("does not listen while it is given no listener", () => {
