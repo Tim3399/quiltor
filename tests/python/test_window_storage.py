@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -201,6 +202,111 @@ class NothingStopsTheStartTests(_Folders):
         with patch.object(module, "_sweep_one", stuck):
             self.assert_disposable(self.storage(lasting=False))
         self.assertFalse(second.exists())
+
+
+class NoTemporaryFolderTests(_Folders):
+    """F-458-7: a system without a usable temporary folder still opens the window."""
+
+    def no_temporary_folder(self):
+        return patch.object(
+            module.tempfile,
+            "gettempdir",
+            side_effect=FileNotFoundError("No usable temporary directory found"),
+        )
+
+    def test_the_disposable_folders_own_place_still_serves(self):
+        with self.no_temporary_folder():
+            path = self.assert_disposable(self.storage(lasting=False))
+        self.assertEqual(path.parent, self.parent)
+
+    def test_without_the_lock_either_pywebview_is_left_to_it(self):
+        with self.no_temporary_folder(), self.without_lock():
+            chosen = self.storage(lasting=False)
+        self.assertEqual(chosen.start_arguments(), {"private_mode": True})
+
+    def without_lock(self):
+        return patch(
+            "quiltor.infrastructure.platform.process_presence._wait_for_lock", side_effect=OSError
+        )
+
+
+class GoneLockFileTests(_Folders):
+    """F-458-8: a lock file another start removed while this one opened it is not trusted."""
+
+    def test_a_lock_on_a_file_that_is_gone_is_not_taken_for_one(self):
+        real = module.try_lock
+
+        def swept_away_meanwhile(descriptor):
+            # What a sweeper may do between this start's open and its lock: the file it judged
+            # empty and unlocked goes. Windows refuses the unlink of an open file, so the file is
+            # made to look gone instead.
+            for lock in self.temporary.glob("quiltor-window-*.lock"):
+                if os.name == "nt":
+                    stat_of_others.add(str(lock))
+                else:
+                    lock.unlink()
+            return real(descriptor)
+
+        stat_of_others: set[str] = set()
+        real_stat = module.os.stat
+
+        def looked_at(path, *args, **kwargs):
+            if str(path) in stat_of_others:
+                raise FileNotFoundError(path)
+            return real_stat(path, *args, **kwargs)
+
+        with (
+            patch(
+                "quiltor.infrastructure.platform.process_presence._wait_for_lock",
+                side_effect=OSError,
+            ),
+            patch.object(module, "try_lock", swept_away_meanwhile),
+            patch.object(module.os, "stat", looked_at),
+        ):
+            chosen = self.storage(lasting=False)
+        path = self.assert_disposable(chosen)
+        lock = path.with_name(f"{path.name}.lock")
+        # Either a locked folder whose lock file is really there, or the last way out: a
+        # temporary folder of a name that is never swept, without a lock file.
+        if re.fullmatch(r"quiltor-window-[0-9a-f]{32}", path.name):
+            self.assertNotIn(
+                str(lock), stat_of_others, "a folder whose lock file is gone is never cleared away"
+            )
+            self.assertTrue(lock.exists())
+        else:
+            self.assertFalse(lock.exists())
+
+
+class ReplacedLockFileTests(_Folders):
+    """F-458-8, second form: the name now belongs to another file than the one locked."""
+
+    def test_a_lock_on_a_file_that_was_replaced_is_not_taken_for_one(self):
+        other = self.home.parent / "another-file"
+        other.write_text("someone else's", encoding="utf-8")
+        replaced: set[str] = set()
+        real_stat = module.os.stat
+        real_lock = module.try_lock
+
+        def locked(descriptor):
+            for lock in self.temporary.glob("quiltor-window-*.lock"):
+                replaced.add(str(lock))
+            return real_lock(descriptor)
+
+        def looked_at(path, *args, **kwargs):
+            if str(path) in replaced:
+                return real_stat(other)
+            return real_stat(path, *args, **kwargs)
+
+        with (
+            patch(
+                "quiltor.infrastructure.platform.process_presence._wait_for_lock",
+                side_effect=OSError,
+            ),
+            patch.object(module, "try_lock", locked),
+            patch.object(module.os, "stat", looked_at),
+        ):
+            path = self.assert_disposable(self.storage(lasting=False))
+        self.assertNotIn(str(path.with_name(f"{path.name}.lock")), replaced)
 
 
 class SweepTests(_Folders):

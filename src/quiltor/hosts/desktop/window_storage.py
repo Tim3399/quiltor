@@ -138,7 +138,10 @@ def _disposable(parent: Path) -> WindowStorage:
     folder is made in the system's temporary folder; a later start that has the lock looks there
     too. Where no file can be locked at all, a window that is killed leaves its folder for good.
     """
-    temporary = Path(tempfile.gettempdir())
+    # A system may have no usable temporary folder at all (F-458-7); the window opens anyway.
+    temporary: Path | None = None
+    with suppress(OSError):
+        temporary = Path(tempfile.gettempdir())
     with suppress(OSError):
         parent.mkdir(parents=True, exist_ok=True)
         _require_plain_folder(parent)
@@ -146,14 +149,17 @@ def _disposable(parent: Path) -> WindowStorage:
             if held:
                 storage = _locked_folder(parent)
                 _sweep(parent)
-                _sweep(temporary)
+                if temporary is not None:
+                    _sweep(temporary)
                 return storage
-    # Outside the lock, and safe all the same: the file is locked before there is a folder, and
-    # only a folder with an unlocked file beside it is ever cleared away.
-    with suppress(OSError):
-        return _locked_folder(temporary)
-    with suppress(OSError):
-        return WindowStorage(Path(tempfile.mkdtemp(prefix=_NAME)), disposable=True)
+    if temporary is not None:
+        # Outside the lock, and safe all the same: the file is locked before there is a folder,
+        # only a folder with an unlocked file beside it is ever cleared away, and a lock on a file
+        # a sweeper removed meanwhile is not taken for one (_locked_folder).
+        with suppress(OSError):
+            return _locked_folder(temporary)
+        with suppress(OSError):
+            return WindowStorage(Path(tempfile.mkdtemp(prefix=_NAME)), disposable=True)
     # Not even a temporary folder: what pywebview makes of it is the last resort.
     return WindowStorage(None, disposable=True, private_mode=True)
 
@@ -168,6 +174,11 @@ def _locked_folder(parent: Path) -> WindowStorage:
     try:
         if not try_lock(descriptor):
             raise OSError(errno.ENOLCK, "The lock of a fresh file was refused.")
+        # F-458-8: between the open and the lock a sweeper may have judged the file unlocked and
+        # removed it. On POSIX the lock then holds a file nobody can find, and the folder would
+        # never be cleared away. Only a lock on the file that is still there counts.
+        if not _still_there(descriptor, _lock_path(folder)):
+            raise OSError(errno.ENOENT, "The lock file went before it was locked.")
         folder.mkdir()
         _only_for_this_user(folder)
     except OSError:
@@ -176,6 +187,15 @@ def _locked_folder(parent: Path) -> WindowStorage:
             _lock_path(folder).unlink()
         raise
     return WindowStorage(folder, disposable=True, _lock=descriptor)
+
+
+def _still_there(descriptor: int, path: Path) -> bool:
+    """Whether `path` is still the file `descriptor` has open."""
+    try:
+        found = os.stat(path)
+    except FileNotFoundError:
+        return False
+    return os.path.samestat(os.fstat(descriptor), found)
 
 
 def _sweep(parent: Path) -> None:
