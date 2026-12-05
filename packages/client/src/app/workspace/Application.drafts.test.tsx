@@ -795,6 +795,43 @@ describe("a takeover that is not answered (T-427-3)", () => {
     expect(notice()?.textContent ?? "").not.toContain(LATE);
   });
 
+  it("leaves a takeover begun since locked when the one given up is answered (F-427-14)", async () => {
+    keepPageDraft(
+      { holder: ADA, worldId: "world-a", family: "figures", page: "alt-2" },
+      {
+        value: { nodes: [{ id: "ada", x: 0, y: 0, name: "Ada", type: "person" }], edges: [] },
+        baseRevision: 3,
+        savedAt: Date.now() - 30_000,
+      },
+      { isAlive: () => false },
+    );
+    // The answers in the order the takeovers were sent, whichever family is offered first.
+    const answers: ((result: unknown) => void)[] = [];
+    for (const gateway of [
+      quiltorClient.application.manuscript,
+      quiltorClient.application.storyWorld,
+    ]) {
+      vi.spyOn(gateway, "saveExpected").mockImplementation(
+        (_data, _revision, _continues, onSent) => {
+          onSent?.(MARK);
+          return new Promise((resolve) => {
+            answers.push(resolve as (result: unknown) => void);
+          });
+        },
+      );
+    }
+    await takeOverAndWait(30_000);
+    // The first takeover is given up; the other draft is offered and taken over.
+    fireEvent.click(close());
+    await adopt();
+    expect(answers).toHaveLength(2);
+    expect(close()).toBeDisabled();
+    await act(async () => answers[0](saved));
+    await soon();
+    expect(close()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Entwurf verwerfen" })).toBeDisabled();
+  });
+
   it("keeps its hint when another message in front of it is closed (F-427-16)", async () => {
     const logout = shell.logout;
     shell.logout = () => Promise.reject(new TypeError("Failed to fetch"));
