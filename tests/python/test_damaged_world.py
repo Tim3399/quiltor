@@ -322,6 +322,8 @@ class DamagedWorldRouteTests(unittest.TestCase):
             ),
             ("GET", f"/api/project-transfer/export?world={self.world}", None, {}),
             ("GET", f"/api/history?world={self.world}", None, {}),
+            # Reading the versions keeps none: no "version" for a GET.
+            ("GET", f"/api/backup?world={self.world}", None, {}),
             ("GET", f"/api/sync?world={self.world}", None, {}),
         ):
             _, answer, _ = self.server.json(method, path, body)
