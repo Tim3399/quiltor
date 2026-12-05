@@ -257,7 +257,9 @@ test("Signing out of the sync endpoint works from the technical details and asks
     }),
   );
   await page.goto(`/?world=${world.id}`);
-  await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible();
+  await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible(
+    REAL_ANSWER,
+  );
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
