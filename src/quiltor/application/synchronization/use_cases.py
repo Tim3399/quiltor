@@ -6,6 +6,7 @@ import hashlib
 import json
 import tempfile
 import threading
+import uuid
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -174,7 +175,17 @@ class SynchronizationUseCases:
                     current_fingerprint = self.fingerprint(current)
                     if current_fingerprint != target_fingerprint:
                         return saved
-                    self._worlds.finalize_restore(context.root.name, owner_sub, previous_revisions)
+                    restore_id = pending_pull.get("restoreId")
+                    if not (
+                        isinstance(restore_id, str)
+                        and self._worlds.is_restored(context.root.name, restore_id)
+                    ):
+                        # A pull an older version left half done. One of this version carries
+                        # its revisions and owner in the world itself; raising them again
+                        # would refuse a tab that loaded the world in between (F-436-4).
+                        self._worlds.finalize_restore(
+                            context.root.name, owner_sub, previous_revisions
+                        )
                     completed = self._baseline(head, current_fingerprint, last_synced_at=_now())
                     self._state.save(context.root.name, context.endpoint_url, account_id, completed)
                 return completed
@@ -542,9 +553,11 @@ class SynchronizationUseCases:
             saved_before = (
                 self._state.load(context.root.name, context.endpoint_url, account_id) or {}
             )
+            restore_id = uuid.uuid4().hex
             pending_state = {
                 **saved_before,
                 "pendingPull": {
+                    "restoreId": restore_id,
                     "generation": head["generation"],
                     "snapshotId": snapshot_id,
                     "targetFingerprint": target_fingerprint,
@@ -558,15 +571,48 @@ class SynchronizationUseCases:
                     context,
                     entry,
                     fetch=lambda digest: cached_blobs[digest],
+                    prepare=lambda staged: self._worlds.prepare_restore(
+                        staged, owner_sub, previous_revisions, restore_id
+                    ),
+                    guard=lambda database: self._worlds.check_restore_target(
+                        database, owner_sub, previous_revisions
+                    ),
                 )
-                self._worlds.finalize_restore(context.root.name, owner_sub, previous_revisions)
+                self._refresh_mirrors(context)
                 restored_context = replace(context, title=str(entry.get("title", context.title)))
                 local = self.fingerprint(restored_context)
                 if local != target_fingerprint:
                     raise ValueError("Restored cloud content did not match staged content.")
             except Exception:
                 try:
-                    self._history.restore(context, safety_entry)
+                    written = self._worlds.is_restored(context.root.name, restore_id)
+                except Exception as unreadable:
+                    raise SyncGatewayFailure("sync.recovery_required", status=503) from unreadable
+                if not written:
+                    # Nothing was written: the world is what it was, or what somebody changed
+                    # it to meanwhile. A way back would overwrite exactly that (T-436).
+                    with suppress(OSError):
+                        self._state.save(
+                            context.root.name, context.endpoint_url, account_id, saved_before
+                        )
+                    raise
+                try:
+                    # The way back raises the revisions as well: what the pull wrote in
+                    # between may have been loaded, and its numbers must not come again.
+                    self._history.restore(
+                        context,
+                        safety_entry,
+                        prepare=lambda staged: self._worlds.prepare_restore(
+                            staged,
+                            owner_sub,
+                            self._documents.revision_checkpoint(context.database),
+                            uuid.uuid4().hex,
+                        ),
+                        guard=lambda database: self._worlds.check_restore_target(
+                            database, owner_sub, None
+                        ),
+                    )
+                    self._refresh_mirrors(context)
                 except Exception as rollback_error:
                     restored_context = replace(
                         context, title=str(entry.get("title", context.title))
@@ -625,6 +671,11 @@ class SynchronizationUseCases:
         if warnings:
             response["warnings"] = warnings
         return response
+
+    def _refresh_mirrors(self, context: WorldBackupContext) -> None:
+        # Derived files; what fails here is written when the world is opened.
+        with suppress(Exception):
+            self._worlds.refresh_mirrors(context.root.name)
 
     def preview(
         self,

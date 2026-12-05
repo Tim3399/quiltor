@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from quiltor.application.documents.types import DocumentWriter, StoredDocument
 from quiltor.application.errors import ApplicationConflict
 
 DocumentKind = Literal["manuscript", "figures", "storyboards"]
@@ -55,7 +56,8 @@ class DocumentRepository(Protocol):
         database: Path,
         *,
         promote: bool = True,
-    ) -> int:
+        writer: DocumentWriter | None = None,
+    ) -> StoredDocument:
         """`promote=False` keeps a preview of the example world a preview (T-214-5a)."""
         ...
 

@@ -234,7 +234,7 @@ test("the workflow names a slot shape for every system", () => {
     workflowShapes().map(({ os, slots, maxTests }) => [os, slots, maxTests]),
     [
       ["linux", 6, Infinity],
-      ["windows", 11, 100],
+      ["windows", 12, 100],
       ["macos", 4, Infinity],
     ],
   );

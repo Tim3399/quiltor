@@ -921,10 +921,7 @@ class DocumentWireV1Tests(unittest.TestCase):
         documents._write(writer, request, app, kind="manuscript")
 
         operations.save_with_status.assert_called_once_with(
-            "manuscript",
-            fixture["payload"],
-            fixture["revision"],
-            "world-location",
+            "manuscript", fixture["payload"], fixture["revision"], "world-location", writer=None
         )
         writer.send_json.assert_called_once()
 

@@ -13,8 +13,10 @@ import threading
 import time
 import unittest
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import patch
 
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant.engines import CLOUD, SERVER, WEBLLM, ClientEngineFailure
@@ -25,6 +27,7 @@ from quiltor.modules.assistant.ports import (
     ExtractionIncompleteError,
     ExtractionPartFailedError,
     InferenceContextTooLargeError,
+    TooManyOpenJobs,
     WorldTooLargeError,
 )
 from tests.python.narrowing import present
@@ -163,6 +166,66 @@ class ClientJobStoreTests(unittest.TestCase):
         self.assertEqual(present(store.claim_next_server())["id"], "old")
 
 
+class AbandonedClientJobTests(unittest.TestCase):
+    """F-437-9: a job whose process is gone does not block its account for ever."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "assistant-jobs.sqlite3"
+        self.store = AssistantJobStore(self.path)
+
+    def _started(self, job_id: str, *, hours: float) -> None:
+        moment = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+        with closing(sqlite3.connect(self.path)) as database, database:
+            database.execute("UPDATE assistant_jobs SET started_at=? WHERE id=?", (moment, job_id))
+
+    def _open(self, *, hours: float) -> dict[str, Any]:
+        job = _submit(self.store, "alice", f"old-{hours}")
+        present(self.store.claim_next_client())
+        self._started(job["id"], hours=hours)
+        return job
+
+    def test_past_every_deadline_it_is_passed_over_and_left_as_it_is(self):
+        old = self._open(hours=3)
+        new = _submit(self.store, "alice", "new")
+        self.assertEqual(present(self.store.claim_next_client())["id"], new["id"])
+        self.assertEqual(present(self.store.get(old["id"], "alice", WORLD_ID))["status"], "running")
+
+    def test_at_the_end_of_its_time_it_still_blocks(self):
+        old = self._open(hours=2.1)
+        with self.assertRaises(ClientJobRunning) as refused:
+            _submit(self.store, "alice", "new")
+        self.assertEqual(refused.exception.job_id, old["id"])
+
+    def test_a_queued_job_waits_behind_one_within_its_time(self):
+        old = self._open(hours=3)
+        _submit(self.store, "alice", "new")
+        self._started(old["id"], hours=1)
+        self.assertIsNone(self.store.claim_next_client())
+
+    def test_it_does_not_count_as_open_but_a_server_job_always_does(self):
+        self._open(hours=3)
+        server = _submit(self.store, "alice", "server", SERVER)
+        present(self.store.claim_next_server())
+        self._started(server["id"], hours=30)
+
+        def submit(limit: int) -> None:
+            self.store.submit(
+                owner_sub="alice",
+                world_id=WORLD_ID,
+                idempotency_key=f"limit-{limit}",
+                intent=intent("x"),
+                execution=execution("x"),
+                max_open=limit,
+                engine_kind=WEBLLM,
+            )
+
+        with self.assertRaises(TooManyOpenJobs):
+            submit(1)
+        submit(2)
+
+
 class _BlockingRuntime:
     """A runtime that holds its job until released, and records that it started."""
 
@@ -229,6 +292,67 @@ class ClientJobRunnerTests(unittest.TestCase):
                 return
             time.sleep(0.02)
         self.fail(f"the client job of {owner} never started")
+
+    def test_an_end_frees_its_own_waiting_jobs_and_nothing_else(self):
+        """F-437-10: after the threads; a job still computed and a neighbour's stay."""
+        runner = self._runner()
+        runner._client_slots = threading.BoundedSemaphore(1)
+        running = _submit(runner, "alice", "running")
+        self._wait_started("alice")
+        waiting = _submit(runner, "bob", "waiting")
+        other_process = AssistantJobStore(self.data / "assistant-jobs.sqlite3")
+        foreign = _submit(other_process, "carol", "foreign")
+        server = _submit(other_process, "dave", "server", SERVER)
+        seen: list[bool] = []
+        release = runner.store.release_unstarted_client_jobs
+
+        def watched(job_ids):
+            seen.append(any(t is not None and t.is_alive() for t in (runner._client_thread,)))
+            return release(job_ids)
+
+        with patch.object(runner.store, "release_unstarted_client_jobs", watched):
+            runner.close(timeout=3.0)
+        self.assertEqual(seen, [False])
+
+        def state(job: dict[str, Any], owner: str) -> tuple[str, str]:
+            now = present(other_process.get(job["id"], owner, WORLD_ID))
+            return now["status"], now["errorType"]
+
+        self.assertEqual(state(running, "alice")[0], "running")
+        self.assertEqual(state(waiting, "bob"), ("failed", "client_unavailable"))
+        self.assertEqual(state(foreign, "carol")[0], "queued")
+        self.assertIn(state(server, "dave")[0], {"queued", "running"})
+
+    def test_a_job_another_process_has_claimed_is_not_freed(self):
+        runner = self._runner()
+        runner.store.release_unstarted_client_jobs([])
+        job = _submit(runner.store, "alice", "claimed")
+        present(runner.store.claim_next_client())
+        runner.store.release_unstarted_client_jobs([job["id"]])
+        self.assertEqual(
+            present(runner.store.get(job["id"], "alice", WORLD_ID))["status"], "running"
+        )
+
+    def test_an_end_never_fails_on_the_queue(self):
+        runner = self._runner()
+        runner._unstarted.add("job")
+        with patch.object(
+            runner.store,
+            "release_unstarted_client_jobs",
+            side_effect=sqlite3.OperationalError("database is locked"),
+        ):
+            runner.close()
+
+    def test_only_a_start_that_may_recover_does(self):
+        store = AssistantJobStore(self.data / "assistant-jobs.sqlite3")
+        job = _submit(store, "alice", "left")
+        present(store.claim_next_client())
+        for recover, status in ((False, "running"), (True, "failed")):
+            runner = self._runner()
+            runner.recover_on_start = recover
+            runner.start()
+            runner.close()
+            self.assertEqual(present(store.get(job["id"], "alice", WORLD_ID))["status"], status)
 
     def test_two_accounts_compute_at_the_same_time(self):
         runner = self._runner()

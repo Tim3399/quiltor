@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 
 @dataclass(frozen=True)
@@ -22,9 +22,37 @@ class VersionedDocument:
 
 
 @dataclass(frozen=True)
+class DocumentWriter:
+    """The page that sends a save, and the marks of earlier pages whose draft it carries."""
+
+    writer: str
+    seq: int
+    continues: tuple[tuple[str, int], ...] = ()
+
+
+SaveOutcome = Literal["stored", "continued", "repeated"]
+
+
+@dataclass(frozen=True)
+class StoredDocument:
+    revision: int
+    # "continued": stored on top of the writer's own save whose answer was lost.
+    # "repeated": the same request again, nothing was written.
+    outcome: SaveOutcome = "stored"
+
+
+@dataclass(frozen=True)
 class DocumentSaveResult:
     revision: int
     warnings: tuple[str, ...] = ()
+    outcome: SaveOutcome = "stored"
 
 
-__all__ = ["DocumentLocation", "DocumentSaveResult", "VersionedDocument"]
+__all__ = [
+    "DocumentLocation",
+    "DocumentSaveResult",
+    "DocumentWriter",
+    "SaveOutcome",
+    "StoredDocument",
+    "VersionedDocument",
+]

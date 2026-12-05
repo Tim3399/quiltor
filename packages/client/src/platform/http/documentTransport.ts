@@ -1,8 +1,8 @@
 import type { WorldInfo } from "../../modules/story-world";
-import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
-import type { VersionedDocument, VersionedDocumentGateway } from "../application";
+import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
 import { ApplicationGatewayError } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
+import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
 import {
   currentWorldSelection,
@@ -42,6 +42,17 @@ function responseRevision(response: Response): number | undefined {
   const revision = Number(match[1]);
   if (!Number.isSafeInteger(revision) || revision < 0) throw invalidDocumentResponse();
   return revision;
+}
+
+/** A random id of this page. `randomUUID` exists on secure origins only, `getRandomValues` always. */
+function writerId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function formatMark({ writer, seq }: SaveMark): string {
+  return `${writer}:${seq}`;
 }
 
 export function createDocumentTransport<TModel extends object>(
@@ -93,7 +104,20 @@ export function createDocumentTransport<TModel extends object>(
     };
   };
 
-  const saveExpected = async (data: TModel, expectedRevision: number) => {
+  // Only in memory: a reloaded or duplicated tab is another writer, as it has to be.
+  const writer = writerId();
+  let lastMark: SaveMark | undefined;
+
+  const saveExpected = async (
+    data: TModel,
+    expectedRevision: number,
+    continues: readonly SaveMark[] = [],
+  ) => {
+    // Everything up to the fetch runs before the first await, so saveMark() names this save
+    // as soon as the caller has its promise. Encoding first: what throws was never sent.
+    const body = JSON.stringify(encode(data, expectedRevision));
+    const mark: SaveMark = { writer, seq: (lastMark?.seq ?? 0) + 1 };
+    lastMark = mark;
     const selection = currentWorldSelection(state);
     const response = await fetchOrFail(withSelectedWorldQuery(selection, url), {
       method: "PUT",
@@ -101,8 +125,12 @@ export function createDocumentTransport<TModel extends object>(
         Accept: DOCUMENT_MEDIA_TYPE_V1,
         "Content-Type": "application/json",
         "If-Match": `"${expectedRevision}"`,
+        "Quiltor-Save": formatMark(mark),
+        ...(continues.length > 0
+          ? { "Quiltor-Save-Continues": continues.map(formatMark).join(", ") }
+          : {}),
       },
-      body: JSON.stringify(encode(data, expectedRevision)),
+      body,
     });
     const result = await readJson(response);
     if (!response.ok) throw httpResponseError(response, result);
@@ -168,5 +196,6 @@ export function createDocumentTransport<TModel extends object>(
     save: (data) => saveExpected(data, state.revisions[kind]),
     revision: () => state.revisions[kind],
     saveExpected,
+    saveMark: () => lastMark,
   };
 }

@@ -65,7 +65,7 @@ import {
 } from "./workspace/draftStore";
 import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
 import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
-import { useHistoryState } from "./workspace/useHistoryState";
+import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import {
@@ -139,7 +139,7 @@ export function App() {
   const latestManuscriptRef = useLatest(manuscript);
   const latestFiguresRef = useLatest(figures);
   const latestStoryboardsRef = useLatest(storyboards);
-  const changeManuscriptHistory = manuscriptHistory.change;
+  const updateManuscriptHistory = manuscriptHistory.update;
   const changeFigureHistory = figureHistory.change;
   const updateElementNote = useCallback(
     (
@@ -150,11 +150,9 @@ export function App() {
     ) => {
       const note = { text, noteReferences, noteMarks };
       if (target.kind === "chapter") {
-        const current = latestManuscriptRef.current;
-        const next = current && withChapterNote(current, target.id, note);
-        if (!next) return;
-        latestManuscriptRef.current = next;
-        changeManuscriptHistory(next);
+        updateManuscriptHistory(
+          (manuscript) => withChapterNote(manuscript, target.id, note) ?? manuscript,
+        );
         return;
       }
       const current = latestFiguresRef.current;
@@ -163,7 +161,13 @@ export function App() {
       latestFiguresRef.current = next;
       changeFigureHistory(next);
     },
-    [changeFigureHistory, changeManuscriptHistory],
+    [changeFigureHistory, updateManuscriptHistory],
+  );
+  // Writes chapter texts from outside the editor, which must show them (T-454).
+  const replaceManuscriptText = useCallback(
+    (next: (manuscript: Manuscript) => Manuscript) =>
+      updateManuscriptHistory(next, { replacesText: true }),
+    [updateManuscriptHistory],
   );
   const [orphanedMentions, setOrphanedMentions] = useState(0);
   const [pendingRename, setPendingRename] = useState<PendingEntityRename | null>(null);
@@ -676,7 +680,7 @@ export function App() {
         ? figureHistory
         : storyboardHistory) as unknown as {
       load: (value: unknown) => void;
-      change: (value: unknown) => void;
+      change: (value: unknown, options?: HistoryChangeOptions) => void;
     };
   const adoptDraft = async () => {
     if (!draftOffer) return;
@@ -690,7 +694,7 @@ export function App() {
       if (owner) ownDrafts.add(draftKey(owner, family));
       setPendingLoads([...pendingLoadsRef.current, family]);
       setDocumentsLoad((load) => load && { ...load, state: "pending" });
-      history.change(draft.value);
+      history.change(draft.value, { replacesText: true });
       setRecoveryFamily(family);
       setDraftOfferStatus({ busy: false, error: "" });
     };
@@ -1213,7 +1217,7 @@ export function App() {
               syncAvailable={capabilities?.deviceSync === true}
               versionsAvailable={versionsAvailable}
               pendingRename={pendingRename}
-              onManuscriptChange={manuscriptHistory.change}
+              onManuscriptReplace={replaceManuscriptText}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();

@@ -149,10 +149,6 @@ class RestoreTest(unittest.TestCase):
             fetch=lambda digest: remote.fetch_blob(ctx_b, digest, self.authorization),
         )
 
-        self.assertEqual(
-            (ctx_b.manuscripts / "01 - Kapitel.md").read_text(encoding="utf-8"),
-            "Der Sturm kam schnell.\n",
-        )
         conn = sqlite3.connect(ctx_b.database)
         self.assertEqual(conn.execute("SELECT text FROM note").fetchone()[0], "original")
         conn.close()
@@ -185,13 +181,14 @@ class RestoreTest(unittest.TestCase):
             )
         self.assertEqual(len(store_b.history(ctx_b)), 1)
 
-    def test_restore_removes_files_the_snapshot_does_not_contain(self):
-        """Otherwise a chapter deleted before the backup would quietly come back."""
+    def test_the_store_leaves_the_mirror_folders_to_whoever_writes_them(self):
+        """The database alone is the world. The mirrors are written from it afterwards
+        (T-436), so nothing of the author's in those folders is swapped away here."""
         self._seed_and_upload()
         store_b, home_b = self._machine("machine-b")
         ctx_b = self._world(store_b, home_b)
-        stray = ctx_b.manuscripts / "02 - Fremd.md"
-        stray.write_text("gehoert nicht dazu\n", encoding="utf-8")
+        own = ctx_b.manuscripts / "eigene.md"
+        own.write_text("von Hand\n", encoding="utf-8")
 
         entry = remote.snapshots(ctx_b, self.authorization)[-1]
         store_b.restore(
@@ -199,7 +196,7 @@ class RestoreTest(unittest.TestCase):
             entry,
             fetch=lambda digest: remote.fetch_blob(ctx_b, digest, self.authorization),
         )
-        self.assertFalse(stray.exists())
+        self.assertEqual(own.read_text(encoding="utf-8"), "von Hand\n")
 
     def test_restore_clears_a_stale_write_ahead_log(self):
         """A leftover -wal would be replayed on top of the database we just wrote,
@@ -242,14 +239,24 @@ class RestoreTest(unittest.TestCase):
         on the same machine never touches the network."""
         store, home = self._machine("machine-a")
         ctx = self._world(store, home)
-        (ctx.manuscripts / "01 - Kapitel.md").write_text("alt\n", encoding="utf-8")
+
+        def note(text):
+            conn = sqlite3.connect(ctx.database)
+            conn.execute("DELETE FROM note")
+            conn.execute("INSERT INTO note VALUES(?)", (text,))
+            conn.commit()
+            conn.close()
+
+        note("alt")
         store.commit(ctx, "alt", push=False)
         first = store.entries(ctx)[-1]
-        (ctx.manuscripts / "01 - Kapitel.md").write_text("neu\n", encoding="utf-8")
+        note("neu")
         store.commit(ctx, "neu", push=False)
 
         store.restore(ctx, first)
-        self.assertEqual((ctx.manuscripts / "01 - Kapitel.md").read_text(encoding="utf-8"), "alt\n")
+        conn = sqlite3.connect(ctx.database)
+        self.assertEqual(conn.execute("SELECT text FROM note").fetchall(), [("alt",)])
+        conn.close()
 
 
 if __name__ == "__main__":

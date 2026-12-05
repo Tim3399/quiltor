@@ -225,6 +225,7 @@ Quiltor reads that metadata before sign-in.
 - Every world keeps local version history.
 - Snapshots are content-addressed, so unchanged chapters do not need to be stored repeatedly.
 - Remote backup is optional.
+- If restoring a missing world keeps failing and the log names a file `.<world-id>.claim`, it is left over from an interrupted attempt (only on file systems without hard links): stop Quiltor, delete the file in `data/worlds/` and restore again.
 - World content, models, backups, and history are excluded from public version control.
 
 ### Notes for upgrading older versions

@@ -374,6 +374,16 @@ class RelayTicketStore:
             self._condition.notify_all()
             return self._engines.get(job_id)
 
+    def job_of(self, token: str, *, sub: str, session_id: str, world_id: str) -> str | None:
+        """The job of the caller's own ticket, or None. It only reads: nothing is counted."""
+        with self._condition:
+            ticket = self._tickets.get(token)
+            if ticket is None:
+                return None
+            if self._bindings.get(ticket.job_id) != JobBinding(sub, session_id, world_id):
+                return None
+            return ticket.job_id
+
     def answer(
         self,
         token: str,

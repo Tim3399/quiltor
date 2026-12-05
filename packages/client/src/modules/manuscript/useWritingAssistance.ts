@@ -25,7 +25,7 @@ interface WritingAssistanceOptions {
   manuscript: Manuscript;
   figures: FigureState;
   onChange: (manuscript: Manuscript) => void;
-  onUpdateCurrent: (patch: Partial<Chapter>) => void;
+  onUpdateCurrent: (patch: Partial<Chapter>, again?: boolean) => void;
   onInspectorOpen: (open: boolean) => void;
   /**
    * Show the writing aid -- not merely open the control column.
@@ -388,7 +388,12 @@ export function useWritingAssistance({
     : ["lookup", "insert"];
   const activeMode: HelperMode = helperModes.includes(helperMode) ? helperMode : "lookup";
 
-  const onEditorChange = (body: string, mentions: EntityMention[], marks: TextMark[]) => {
+  const onEditorChange = (
+    body: string,
+    mentions: EntityMention[],
+    marks: TextMark[],
+    again = false,
+  ) => {
     if (current && body !== current.body) {
       setWritingSelection(null);
       setGrammarIssues([]);
@@ -396,11 +401,13 @@ export function useWritingAssistance({
       grammarRequest.current?.abort();
       setGrammarPause(null);
     }
-    onUpdateCurrent({
+    const patch = {
       body,
       mentions: addDeterministicMentions(body, mentions, figures.nodes),
       marks,
-    });
+    };
+    if (again) onUpdateCurrent(patch, true);
+    else onUpdateCurrent(patch);
   };
 
   return {

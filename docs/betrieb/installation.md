@@ -393,6 +393,30 @@ Sitzungen liegen im Prozessspeicher. Ein Container-Neustart meldet Web-Nutzer da
 
 Wo das Server-Log liegt, wie man eine Fehler-ID darin findet und wie man Log-Level und Logdatei setzt, steht in [`docs/operations/logging.md`](../operations/logging.md) (englisch).
 
+### Zwei Quiltor am selben Datenordner
+
+Zwei Quiltor am selben Datenordner sind nicht unterstützt, im Zweifel alle beenden und einen
+starten. Das gilt auch für die Desktop-App neben einem Server und für einen neuen Container, der
+startet, während der alte noch läuft. Ein zweiter Start zerstört keine laufenden Aufträge und
+nimmt keinen belegten Port, gleichzeitiges Speichern, Wiederherstellen und Löschen ist zwischen
+zwei Prozessen aber nicht überall geschützt.
+
+- **Stürzt einer ab, während ein anderer läuft, bleiben seine KI-Aufträge liegen,** bis ein
+  Quiltor allein startet. Bis dahin blockieren sie: Ein laufender Auftrag der Server-KI hält die
+  Server-KI **aller** Konten an, und Abbrechen gibt sie nicht frei. Ein laufender Auftrag der KI
+  im Browser sperrt nur sein Konto, höchstens gut zwei Stunden lang. Die Meldung, der andere
+  Auftrag ende nach einigen Minuten von selbst, stimmt in diesem Fall nicht.
+- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update), hat nie
+  einen alleinigen Prozess. Ein liegengebliebener Auftrag der Server-KI bleibt dann über jedes
+  Update hinweg liegen. Erst beenden, dann starten.
+- **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
+  Aufträge ab.
+- Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,
+  das keine Dateisperren kennt, gilt die Regel nicht: Dort bricht jeder Start die laufenden
+  Aufträge ab. Den Ordner nicht löschen, solange ein Quiltor läuft.
+- Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
+  danach weiter, ist für spätere Starts aber nicht sichtbar.
+
 ### Fertige Container-Images
 
 Ein Versions-Bump in `VERSION` auf `main` löst die Release-Pipeline aus. Images werden unter:
