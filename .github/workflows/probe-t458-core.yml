@@ -50,4 +50,7 @@ jobs:
 
       - name: Desktop window
         timeout-minutes: 15
+        env:
+          # Who holds 8843 before each start, and which Pythons still run (T-458, macOS).
+          SMOKE_DIAGNOSE: "1"
         run: python tests/desktop/window_smoke.py
