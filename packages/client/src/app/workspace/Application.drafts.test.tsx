@@ -807,6 +807,22 @@ describe("a takeover that is not answered (T-427-3)", () => {
     expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
   });
 
+  it.each([
+    ["an answer", () => answer(saved)],
+    ["a refusal", () => refuse(conflict())],
+  ])(
+    "leaves the offer usable when %s comes for documents no longer shown (F-427-14)",
+    async (_name, reply) => {
+      await takeOverAndWait(1_000);
+      expect(close()).toBeDisabled();
+      selected.here = false;
+      await act(async () => reply());
+      await soon();
+      expect(close()).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Entwurf verwerfen" })).toBeEnabled();
+    },
+  );
+
   it("is given up where the page cannot go on from it (F-427-10)", async () => {
     await takeOverAndWait(1_000);
     await act(async () => answer({ ...saved, goOn: () => false }));

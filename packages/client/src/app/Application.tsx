@@ -718,6 +718,11 @@ export function App() {
       session.isSelected(attempt.binding);
     const stillHere = () =>
       adoptionRef.current === attempt && !attempt.abandoned && sameDocuments();
+    // An answer that decides nothing here still ends the wait of its offer, unless another
+    // takeover has begun since (F-427-14).
+    const endWait = () => {
+      if (adoptionRef.current === attempt) status();
+    };
     status({ busy: true });
     setAdopting(family);
     let overdue: number | undefined;
@@ -739,6 +744,7 @@ export function App() {
         // Given up: the page stands on a line of its own and decides nothing here. Saved after
         // all, the author is told so -- unless the documents changed in the meantime.
         if (attempt.abandoned && sameDocuments()) setAdoptedLate(family);
+        endWait();
         return;
       }
       rememberMirrorWarning(family, result);
@@ -764,7 +770,10 @@ export function App() {
       drafts.loaded(family, draft.value);
       drafts.discard(found);
     } catch (reason) {
-      if (!stillHere()) return;
+      if (!stillHere()) {
+        endWait();
+        return;
+      }
       // Text typed meanwhile is not put aside for the draft, which is offered again after it.
       if (
         reason instanceof ApplicationGatewayError &&
