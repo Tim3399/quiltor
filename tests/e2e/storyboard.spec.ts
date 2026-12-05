@@ -311,7 +311,10 @@ test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)",
     await page.waitForTimeout(1500);
     await expect(note, `after ${key}`).toBeVisible();
     const stored = await loadedStoryboard(page, world.id);
-    expect(stored.payload.nodes.map((node) => node.id), `after ${key}`).toContain(noteId);
+    expect(
+      stored.payload.nodes.map((node) => node.id),
+      `after ${key}`,
+    ).toContain(noteId);
   }
 
   // The card was still selected all along: once the dialog is gone, Delete removes it.
