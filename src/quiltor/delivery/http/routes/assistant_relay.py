@@ -2,7 +2,8 @@
 
 A job on a client engine is computed in the user's browser. The server builds the
 request and hands it out as a one-time ticket (`relay/next`); the browser runs it and
-posts back only the model's text or an error code (`relay/answer`). The world is named in
+posts back only the model's text or an error code (`relay/answer`). A page that comes back
+asks to go on with the job (`relay/resume`, T-421). The world is named in
 the query, so the dispatch resolves and refuses it before any body is read (D-38).
 
 Nothing of a body is logged. An answer is read only up to 256 KiB, and only its known
@@ -29,6 +30,10 @@ LONG_POLL_SECONDS = 25.0
 #: How much of a browser's error text reaches the job's own owner.
 MAX_DETAIL_CHARS = 200
 FINISH_REASONS = frozenset({"stop", "length"})
+#: The name one loop of a page gives itself; random, never logged (T-421).
+_RUNNER = re.compile(r"[A-Za-z0-9-]{1,64}")
+#: The statuses of a job that is over.
+_ENDED = frozenset({"completed", "failed", "cancelled"})
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
@@ -63,6 +68,10 @@ def relay_next(handler, request: Request, app) -> None:
     job_id = request.param("job")
     if not job_id:
         return handler.send_api_error(400, error_code="assistant.job_id_invalid")
+    # A page that does not know runners sends none and is one runner of its own.
+    runner = request.param("runner")
+    if "runner" in request.query and not _RUNNER.fullmatch(runner):
+        return handler.send_api_error(400, error_code="relay.runner_invalid", retryable=False)
     job = app.assistant_jobs.get(job_id, request.session.sub, request.world.id)
     # A server job is not the browser's business: it looks like no job at all.
     if job is None or job.get("engine") == "server":
@@ -75,6 +84,7 @@ def relay_next(handler, request: Request, app) -> None:
             world_id=request.world.id,
             job_id=job_id,
             wait=LONG_POLL_SECONDS,
+            runner=runner,
         )
     except (RelayTicketNotFound, RelayTicketExpired, RelayTooManyFailures) as refused:
         return _refuse_relay(handler, refused)
@@ -92,11 +102,46 @@ def relay_next(handler, request: Request, app) -> None:
                 "payload": ticket.payload,
                 "limits": {
                     "maxOutputBytes": MAX_ANSWER_BYTES,
-                    "answerBySeconds": ticket.answer_seconds,
+                    "answerBySeconds": ticket.granted_seconds,
                 },
             },
         }
     )
+
+
+@save("/api/assistant/relay/resume", world=True)
+def relay_resume(handler, request: Request, app) -> None:
+    """Go on with one of the caller's open client jobs in another loop of its page (T-421)."""
+
+    if not _client_ai_or_refuse(handler, app):
+        return
+    try:
+        payload = handler._read_json_body()
+    except (ValueError, RecursionError):
+        payload = None
+    job_id = payload.get("job") if isinstance(payload, dict) else None
+    runner = payload.get("runner") if isinstance(payload, dict) else None
+    if not isinstance(job_id, str) or not job_id:
+        return handler.send_api_error(400, error_code="assistant.job_id_invalid")
+    if not isinstance(runner, str) or not _RUNNER.fullmatch(runner):
+        return handler.send_api_error(400, error_code="relay.runner_invalid", retryable=False)
+    job = app.assistant_jobs.get(job_id, request.session.sub, request.world.id)
+    if job is None or job.get("engine") == "server":
+        return handler.send_api_error(404, error_code="assistant.job_not_found")
+    if job.get("status") in _ENDED:
+        # The store forgets an ended job after a while; the job itself still says so.
+        return _refuse_relay(handler, RelayTicketExpired())
+    try:
+        engine = app.relay_tickets.resume(
+            job_id,
+            sub=request.session.sub,
+            session_id=session_key(request.session),
+            world_id=request.world.id,
+            runner=runner,
+        )
+    except (RelayTicketNotFound, RelayTicketExpired, RelayTooManyFailures) as refused:
+        return _refuse_relay(handler, refused)
+    handler.send_json({"ok": True, "engine": engine or {"kind": job["engine"], "grammar": False}})
 
 
 def _invalid(handler) -> None:
@@ -163,11 +208,21 @@ def relay_answer(handler, request: Request, app) -> None:
     if parsed is None:
         return _invalid(handler)
     token, answer = parsed
+    session_id = session_key(request.session)
+    # Before the answer is taken: the last one ends its job within milliseconds and would be
+    # refused for the end it brought about. Another process may have ended the job (T-437).
+    job_id = app.relay_tickets.job_of(
+        token, sub=request.session.sub, session_id=session_id, world_id=request.world.id
+    )
+    if job_id is not None:
+        job = app.assistant_jobs.get(job_id, request.session.sub, request.world.id)
+        if job is not None and job.get("status") in _ENDED:
+            return _refuse_relay(handler, RelayTicketExpired())
     try:
         app.relay_tickets.answer(
             token,
             sub=request.session.sub,
-            session_id=session_key(request.session),
+            session_id=session_id,
             world_id=request.world.id,
             answer=answer,
         )

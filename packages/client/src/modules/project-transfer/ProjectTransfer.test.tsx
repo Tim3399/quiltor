@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { ProjectExportDialog } from "./ProjectExportDialog";
 import { ProjectImportDialog } from "./ProjectImportDialog";
 
@@ -29,6 +29,105 @@ function choose(file: File) {
 }
 
 describe("project import", () => {
+  describe("the key of an import (T-431)", () => {
+    const imported = {
+      id: "new-world",
+      title: "Sicher geprüft",
+      backupUrl: "",
+      updated: "2026-09-19T12:00:00Z",
+    };
+
+    function arrange() {
+      vi.spyOn(quiltorClient.application.projectTransfer, "preview").mockResolvedValue({
+        ok: true,
+        preview: preview(imported.title),
+      });
+      let counter = 0;
+      vi.spyOn(quiltorClient.application.projectTransfer, "createRequestKey").mockImplementation(
+        () => `key-${++counter}-abcdef`,
+      );
+      return vi.spyOn(quiltorClient.application.projectTransfer, "importProject");
+    }
+
+    async function importOnce() {
+      fireEvent.click(await screen.findByRole("button", { name: "Als neues Projekt importieren" }));
+    }
+
+    it("sends the same key again after a lost answer", async () => {
+      const publish = arrange();
+      publish
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce({ ok: true, world: imported });
+      render(
+        <I18nProvider>
+          <ProjectImportDialog
+            onImported={vi.fn().mockResolvedValue(undefined)}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      choose(new File(["archive"], "project.quiltor"));
+      await importOnce();
+      expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+      await importOnce();
+      await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+      expect(publish.mock.calls.map((call) => call[1])).toEqual(["key-1-abcdef", "key-1-abcdef"]);
+    });
+
+    it("takes a new key for another file", async () => {
+      const publish = arrange();
+      publish
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce({ ok: true, world: imported });
+      render(
+        <I18nProvider>
+          <ProjectImportDialog
+            onImported={vi.fn().mockResolvedValue(undefined)}
+            onClose={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      choose(new File(["one"], "one.quiltor"));
+      await importOnce();
+      await screen.findByRole("alert");
+      choose(new File(["two"], "two.quiltor"));
+      await importOnce();
+      await waitFor(() => expect(publish).toHaveBeenCalledTimes(2));
+      expect(publish.mock.calls.map((call) => call[1])).toEqual(["key-1-abcdef", "key-2-abcdef"]);
+    });
+
+    it("takes a new key once when an earlier attempt blocks the import", async () => {
+      const publish = arrange();
+      publish
+        .mockRejectedValueOnce(new ApplicationGatewayError("blockiert", "world.request_claimed"))
+        .mockResolvedValueOnce({ ok: true, world: imported });
+      const onImported = vi.fn().mockResolvedValue(undefined);
+      render(
+        <I18nProvider>
+          <ProjectImportDialog onImported={onImported} onClose={vi.fn()} />
+        </I18nProvider>,
+      );
+      choose(new File(["archive"], "project.quiltor"));
+      await importOnce();
+      await waitFor(() => expect(onImported).toHaveBeenCalledWith(imported));
+      expect(publish.mock.calls.map((call) => call[1])).toEqual(["key-1-abcdef", "key-2-abcdef"]);
+    });
+
+    it("tries only once more when the import stays blocked", async () => {
+      const publish = arrange();
+      publish.mockRejectedValue(new ApplicationGatewayError("blockiert", "world.request_claimed"));
+      render(
+        <I18nProvider>
+          <ProjectImportDialog onImported={vi.fn()} onClose={vi.fn()} />
+        </I18nProvider>,
+      );
+      choose(new File(["archive"], "project.quiltor"));
+      await importOnce();
+      expect(await screen.findByRole("alert")).toHaveTextContent("blockiert");
+      expect(publish).toHaveBeenCalledTimes(2);
+    });
+  });
+
   it("rejects an oversized archive before sending it for preview", async () => {
     const inspect = vi.spyOn(quiltorClient.application.projectTransfer, "preview");
     render(

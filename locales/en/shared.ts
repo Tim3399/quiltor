@@ -85,10 +85,42 @@ export const shared = {
   saveFailed: "Save failed",
   saveErrorId: "Error ID: {id}",
   saveSessionEnded: "Your sign-in has expired. Sign in again in a new tab; your text stays here.",
+  saveSessionEndedNotKept:
+    "Your session has ended. Sign in again in a new tab and keep this window open, or your latest changes may be lost.",
+  saveUnreachable:
+    "No connection to Quiltor. Your latest changes are kept as a draft in this browser.",
+  saveUnreachableNotKept:
+    "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
+  exitWorldSaveFailed:
+    "The world stays open because saving didn't work. Try again or rescue your draft.",
+  exitWorldUnsaved:
+    "The world stays open because not everything is saved yet. Try again in a moment.",
+  logoutSaveFailed:
+    "You can't log out yet because saving didn't work. Try again or rescue your draft.",
+  logoutSaveFailedDraftKept: "A draft stays in this browser until you have been able to log out.",
+  loggedOutUnsaved:
+    "You are signed out, but your latest text has not been saved yet. Rescue your draft or sign in again in a new tab.",
+  logoutFailed:
+    "Logging out didn't work, so you are probably still logged in. Check your connection and try again.",
   saveSignInNewTab: "Sign in in a new tab",
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:
-    "This device holds a draft from {time} that could not be saved any more. Affected: {items}.",
+    "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",
+  draftOfferUnreadable:
+    "This draft comes from another version of Quiltor and can't be restored. You can download the text.",
+  draftNoSpace:
+    "Your latest changes no longer fit in this browser as a draft. Keep this window open, or they may be lost.",
+  draftNoSpaceOthers: "Older drafts are taking up space.",
+  draftNoSpaceManage: "View drafts",
+  draftSpaceFreed: "Your latest changes are now kept as a draft in this browser.",
+  draftListTitle: "Drafts in this browser",
+  draftListBody:
+    "Download a draft or delete it to make room. A draft is offered again the next time you open its world.",
+  draftListItem: "{family} in “{world}”, {time}",
+  draftListItemUnknownWorld: "{family} in an unknown world, {time}",
+  draftListDownload: "Download draft",
+  draftListDelete: "Delete draft",
+  draftListDeleteConfirm: "This draft will be deleted from this browser. This can't be undone.",
   draftOfferMore: "and {n} more",
   draftOfferAdopt: "Adopt draft",
   draftOfferDiscard: "Discard draft",

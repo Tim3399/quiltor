@@ -11,6 +11,8 @@ export const worlds = {
   exampleWorldHint: "A finished world to try out. It only becomes yours once you change something.",
   examplePreviewBar: "Example world – as soon as you change something, it becomes your world.",
   examplePreviewExpired: "This preview has expired.",
+  examplePreviewUnsaved:
+    "This preview has expired and can no longer be saved. Rescue your draft, then reload the page.",
   exampleWorldLabel: "Example world",
   lastChanged: "Last changed",
   deleteWorld: "Delete world",
@@ -26,6 +28,9 @@ export const worlds = {
   trashEmpty: "Trash is empty.",
   retryTrash: "Try again",
   deletedAt: "Deleted on",
+  trashPurgeInterrupted: "Deletion was interrupted",
+  worldRestoredAfterPurgeBegan:
+    "The world is back. Permanent deletion had already begun: the text is complete, but older versions and backups may be missing.",
   restoreWorld: "Restore",
   purgeWorld: "Delete permanently",
   purgeWorldTitle: "Delete world permanently",
@@ -41,6 +46,7 @@ export const worlds = {
   createWorld: "Create world",
   loadingWorlds: "Loading worlds …",
   openingWorkshop: "Opening workshop …",
+  openingSlow: "This is taking longer than usual.",
   unreachable: "Workshop unavailable",
   restartServerHint: "Start the local server with {code} and reload the page.",
   languageChoice: "Language",

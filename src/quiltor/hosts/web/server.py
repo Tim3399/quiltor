@@ -57,6 +57,7 @@ import threading
 import time
 import traceback
 import webbrowser
+from collections.abc import Callable
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -898,10 +899,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def handle_logout(self) -> None:
         session_id = self.get_cookie(SESSION_COOKIE)
-        session = self.application.identity.auth.get_session(session_id)
+        # The session ends first, whatever the provider's discovery takes. A repeated request
+        # with the same cookie -- its first answer was lost -- gets the same hint (F-425-3).
+        id_token_hint = self.application.identity.auth.sign_out(session_id)
         logout_url = (
             self.application.identity.auth.end_session_url(
-                id_token_hint=session.id_token if session is not None else None,
+                id_token_hint=id_token_hint,
                 post_logout_redirect_uri=(
                     f"{self.application.public_url}/" if self.application.public_url else None
                 ),
@@ -909,7 +912,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if self.application.identity.multi_user
             else None
         )
-        self.application.identity.auth.destroy_session(session_id)
         self._pending_cookies.append(self.cookie_header(SESSION_COOKIE, "", max_age=0))
         self._pending_cookies.append(self.cookie_header(LOGIN_STATE_COOKIE, "", max_age=0))
         return self.send_json({"ok": True, "logoutUrl": logout_url or ""})
@@ -1176,6 +1178,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
 
         request = api_routes.Request(path=path, query=query, session=session)
+        if registration.world and table is api_routes.SAVE:
+            # Announced before the world is looked up, so leaving a preview cannot remove it
+            # under a save whose body is still arriving (T-430).
+            world_id = (query.get("world") or [""])[0]
+            with self.application.active_writes.writing(world_id):
+                return self._run_route(registration, request, path, query)
+        return self._run_route(registration, request, path, query)
+
+    def _run_route(self, registration, request, path: str, query: dict[str, list[str]]) -> None:
+        session = request.session
         if registration.world:
             # Resolved before the route runs, so a refusal here leaves the body unread.
             # The discard comes after the answer: it is the close that resets, and the
@@ -1246,7 +1258,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already served.
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
     # How many connections may wait before the operating system refuses the next one.
@@ -1264,6 +1277,13 @@ class Server(socketserver.ThreadingTCPServer):
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
         super().__init__(server_address, handler_class)
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            # Nobody else binds this port either, an older Quiltor with SO_REUSEADDR included.
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
 
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
@@ -1318,17 +1338,27 @@ class Server(socketserver.ThreadingTCPServer):
         )
 
 
+class PortUnavailable(SystemExit):
+    """The port could not be bound; the desktop tries another one."""
+
+
 def run(
     port: int = 8000,
     no_open: bool = False,
     print_token: bool = False,
     *,
     application: WebApplication | None = None,
+    on_listening: Callable[[], None] = lambda: None,
 ) -> None:
     force_utf8_streams()
     app = application or build_web_application()
-    app.prepare()
-    app.assistant_jobs.start()
+    try:
+        with app.starting():
+            app.prepare()
+            app.assistant_jobs.prepare_store()
+    except BaseException:
+        app.close()
+        raise
     url = f"http://localhost:{port}/"
 
     print()
@@ -1379,12 +1409,26 @@ def run(
         # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
         # loopback interface isn't reachable through Docker's port forwarding at all
         # — the reverse proxy in front of it is what actually restricts exposure.
-        with Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app) as httpd:
-            httpd.serve_forever()
+        httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
     except OSError as exc:
         print(f"  ! Port {port} is unavailable ({exc}).")
         print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
-        sys.exit(1)
+        app.close()
+        raise PortUnavailable(1) from None
+    except BaseException:
+        app.close()
+        raise
+    try:
+        with httpd as listening:
+            # Only a process that has its port touches jobs an earlier one left (T-437).
+            try:
+                app.assistant_jobs.start()
+            except (OSError, sqlite3.Error) as exc:
+                print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
+                sys.exit(1)
+            app.sweep_staging()
+            on_listening()
+            listening.serve_forever()
     except KeyboardInterrupt:
         print("\n  Stopped. Your work is stored in data/\n")
     finally:

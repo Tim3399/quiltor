@@ -12,6 +12,8 @@ export type ClientEngineSlot = {
   executor: ClientEngineExecutor;
   wire(): AssistantEngineWire;
   Panel?: ComponentType;
+  /** Whether a job on this engine waits for the GPU right now, as a store to subscribe to. */
+  waiting?: { subscribe(listener: () => void): () => void; get(): boolean };
 };
 
 export type ClientEngineSlots = Partial<Record<ClientEngineKind, ClientEngineSlot>>;

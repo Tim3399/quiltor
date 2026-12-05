@@ -119,6 +119,8 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "file": _text(),
     "transfer_encoding_present": _boolean,
     "roles_claim_present": _boolean,
+    "removed": _integer,
+    "failed": _integer,
 }
 
 _REQUEST = frozenset({"request_id", "method", "route"})
@@ -192,6 +194,12 @@ EVENTS: dict[str, frozenset[str]] = {
     # modules/assistant/jobs.py, when the job queue itself fails under a worker: which
     # worker (server or client) and the exception's type; the worker keeps running (T-61).
     "assistant.claim_failed": frozenset({"operation", "error_type"}),
+    # bootstrap/web.py, when another start on the same data folder holds the start lock too
+    # long: which of the two places waited (build or run); the start goes on (T-437).
+    "startup.lock_timeout": frozenset({"operation"}),
+    # bootstrap/web.py, after a start has removed staging files a killed process left, or
+    # could not: counts and the exception's type, never a name or a path (T-435).
+    "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

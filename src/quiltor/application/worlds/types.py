@@ -18,6 +18,9 @@ class PublicWorld(TypedDict):
     deletedAt: NotRequired[str]
     origin: NotRequired[str]
     preview: NotRequired[bool]
+    # In the trash and its permanent removal has begun and stopped: its text is whole, older
+    # versions and backups may be missing (T-435).
+    purgeStarted: NotRequired[bool]
 
 
 @dataclass(frozen=True)
@@ -31,6 +34,7 @@ class WorldSummary:
     origin: str = ""
     # Still an unchanged preview of the example world: hidden from the list until a change.
     preview: bool = False
+    purge_started: bool = False
 
     def public(self) -> PublicWorld:
         result: PublicWorld = {
@@ -45,7 +49,21 @@ class WorldSummary:
             result["origin"] = self.origin
         if self.preview:
             result["preview"] = True
+        if self.purge_started:
+            result["purgeStarted"] = True
         return result
+
+
+@dataclass(frozen=True)
+class WorldRestore:
+    """What restoring a world did: `changed` is false when it was not in the trash already.
+    `purge_interrupted` is true for the one call that took a begun permanent removal back."""
+
+    changed: bool
+    purge_interrupted: bool = False
+
+    def __bool__(self) -> bool:
+        return self.changed
 
 
 @dataclass(frozen=True)
@@ -59,4 +77,4 @@ class OpenedWorld:
     paths: WorldPaths
 
 
-__all__ = ["OpenedWorld", "PublicWorld", "WorldPaths", "WorldSummary"]
+__all__ = ["OpenedWorld", "PublicWorld", "WorldPaths", "WorldRestore", "WorldSummary"]

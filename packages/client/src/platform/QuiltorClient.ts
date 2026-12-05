@@ -19,7 +19,13 @@ function notConfigured(): never {
 }
 
 const unconfiguredPlatform: PlatformGateway = {
-  preferences: { get: notConfigured, set: notConfigured, remove: notConfigured },
+  preferences: {
+    get: notConfigured,
+    set: notConfigured,
+    remove: notConfigured,
+    setDurable: notConfigured,
+    keys: notConfigured,
+  },
   clipboard: { writeText: notConfigured },
   externalNavigation: { open: notConfigured },
   files: { save: notConfigured },

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manuscriptFixture from "../../../../../contracts/fixtures/application-api/manuscript/wire.v1.json";
 import manuscriptExportFixture from "../../../../../contracts/fixtures/application-api/manuscript-export/preview.v1.json";
+import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
 import type {
@@ -584,7 +585,9 @@ describe("document HTTP v1 boundary", () => {
 
     expect(failure).toBeInstanceOf(NetworkFailure);
     expect(failure).toBeInstanceOf(TypeError);
-    expect(failure.message).toBe("Load failed");
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
     expect(failure.cause).toBe(original);
   });
 
@@ -775,6 +778,364 @@ describe("document HTTP v1 boundary", () => {
     expect((fetchMock.mock.calls[2][1] as RequestInit).headers).toEqual(
       expect.objectContaining({ "If-Match": '"7"' }),
     );
+  });
+
+  describe("naming the save (T-428)", () => {
+    const headersOf = (mock: ReturnType<typeof vi.fn>, call: number) =>
+      (mock.mock.calls[call][1] as RequestInit).headers as Record<string, string>;
+    const families = [
+      ["manuscript", () => application.manuscript, manuscriptFixture],
+      ["storyboards", () => application.storyboards, storyboardsFixture],
+      ["story world", () => application.storyWorld, storyWorldFixture],
+    ] as const;
+
+    it.each(families)("marks every %s save, also after a failed one", async (_n, gateway, wire) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(response(wire, { ETag: `"${wire.revision}"` }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 99 }))
+        .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:01", revision: 100 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const target = gateway();
+      expect(target.saveMark()).toBeUndefined();
+      const document = (await target.load()) as never;
+
+      await expect(target.save(document)).rejects.toThrow();
+      await target.save(document);
+      await target.save(document);
+
+      const sent = [1, 2, 3].map((call) => headersOf(fetchMock, call));
+      const [writer] = sent[0]["Quiltor-Save"].split(":");
+      expect(writer).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+      expect(sent.map((headers) => headers["Quiltor-Save"])).toEqual([
+        `${writer}:1`,
+        `${writer}:2`,
+        `${writer}:3`,
+      ]);
+      // The lost answer never moved the revision; the confirmed one did.
+      expect(sent.map((headers) => headers["If-Match"])).toEqual([
+        `"${wire.revision}"`,
+        `"${wire.revision}"`,
+        '"99"',
+      ]);
+      expect(sent.every((headers) => !("Quiltor-Save-Continues" in headers))).toBe(true);
+    });
+
+    it("is another writer in every gateway", async () => {
+      const fetchMock = vi.fn(async () => response({ ok: true, zeit: "12:00:00", revision: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const other = createHttpApplicationGateway(createPlatformGateway());
+      other.worlds.select(WORLD_ID);
+      await application.manuscript.save({ chapters: [] });
+      await other.manuscript.save({ chapters: [] });
+      expect(application.manuscript.saveMark()?.writer).not.toBe(
+        other.manuscript.saveMark()?.writer,
+      );
+    });
+
+    it("knows the mark as soon as the promise exists, and before any answer", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      void application.manuscript.save({ chapters: [] });
+      const first = application.manuscript.saveMark();
+      expect(first?.seq).toBe(1);
+      expect(headersOf(fetchMock, 0)["Quiltor-Save"]).toBe(`${first?.writer}:1`);
+      void application.manuscript.save({ chapters: [] });
+      expect(application.manuscript.saveMark()).toEqual({ writer: first?.writer, seq: 2 });
+    });
+
+    it("keeps the mark when the data cannot be encoded, and sends nothing", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      void application.manuscript.save({ chapters: [] });
+      const before = application.manuscript.saveMark();
+      const cyclic: Record<string, unknown> = {};
+      cyclic.self = cyclic;
+      const broken = { chapters: [], extension: cyclic } as never;
+      const onSent = vi.fn();
+      await expect(application.manuscript.save(broken)).rejects.toThrow();
+      await expect(application.manuscript.saveExpected(broken, 0, [], onSent)).rejects.toThrow();
+      expect(application.manuscript.saveMark()).toEqual(before);
+      expect(onSent).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the saves a taken-over draft continues, and no header for none", async () => {
+      const fetchMock = vi.fn(async () => response({ ok: true, zeit: "12:00:00", revision: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const marks = [
+        { writer: "writer-aaaa", seq: 3 },
+        { writer: "writer-bbbb", seq: 1 },
+      ];
+      await application.manuscript.saveExpected({ chapters: [] }, 0, marks);
+      await application.manuscript.saveExpected({ chapters: [] }, 1, []);
+      expect(headersOf(fetchMock, 0)["Quiltor-Save-Continues"]).toBe(
+        "writer-aaaa:3, writer-bbbb:1",
+      );
+      expect("Quiltor-Save-Continues" in headersOf(fetchMock, 1)).toBe(false);
+    });
+  });
+
+  // D-430: the server takes a writer's next save for one that contains the save before.
+  describe("a line of work", () => {
+    const body = (text: string) => ({
+      chapters: [{ id: "c1", title: "", body: text, note: "" }],
+    });
+    const ok = (revision: number) => response({ ok: true, zeit: "12:00:00", revision });
+    const at = (revision: number) =>
+      response(manuscriptAtRevision(revision), { ETag: `"${revision}"` });
+    const conflict = () =>
+      new Response(JSON.stringify({ ok: false, error: revisionConflict }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      });
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    /** What the PUTs of a run named: their expected revision, whose they are, which of them. */
+    let answers: (() => Response | Promise<Response>)[];
+    let puts: { base: string; writer: string; seq: string }[];
+    const gateway = () => application.manuscript;
+    beforeEach(() => {
+      answers = [];
+      puts = [];
+      vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const headers = init.headers as Record<string, string>;
+          const [writer, seq] = headers["Quiltor-Save"].split(":");
+          puts.push({ base: headers["If-Match"], writer, seq });
+        }
+        const answer = answers.shift();
+        if (!answer) throw new Error("nothing to answer with");
+        return answer();
+      });
+    });
+    const writers = () => {
+      const names = [...new Set(puts.map(({ writer }) => writer))];
+      return puts.map(({ writer, seq }) => `${"ABCDE"[names.indexOf(writer)]}${seq}`);
+    };
+
+    it("goes on through saves, answered or not", async () => {
+      answers = [() => at(7), () => ok(8), lost, () => ok(9)];
+      await gateway().load();
+      await gateway().save(body("1"));
+      await gateway()
+        .save(body("2"))
+        .catch(() => undefined);
+      await gateway().save(body("3"));
+      expect(writers()).toEqual(["A1", "A2", "A3"]);
+      expect(puts.map(({ base }) => base)).toEqual(['"7"', '"8"', '"8"']);
+    });
+
+    it("ends where a version is loaded", async () => {
+      answers = [() => at(7), lost, () => at(7), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway().load();
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("ends where the server's version is adopted", async () => {
+      answers = [() => at(7), lost, () => at(7), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      gateway().adoptPersisted(await gateway().peek());
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("does not end where a version is only looked at", async () => {
+      answers = [() => at(7), lost, () => at(7), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway().peek();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "A2"]);
+    });
+
+    it("ends where another world is selected, though nothing is loaded and the number is the same", async () => {
+      answers = [lost, () => ok(1)];
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      application.worlds.select(WORLD_ID);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("ends with a conflict", async () => {
+      answers = [() => at(7), conflict, () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("does not end with another refusal", async () => {
+      answers = [() => at(7), () => new Response("{}", { status: 503 }), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "A2"]);
+    });
+
+    it("is another one for a save against an expected version, and goes on with that once it is stored", async () => {
+      const onSent = vi.fn();
+      answers = [() => at(7), () => ok(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      await gateway().save(body("1"));
+      const saving = gateway().saveExpected(body("Entwurf"), 7, [], onSent);
+      expect(onSent).toHaveBeenCalledExactlyOnceWith({ writer: puts[1].writer, seq: 1 });
+      // What is on the page does not contain it yet.
+      expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
+      await saving;
+      await gateway().save(body("Entwurf und mehr"));
+      expect(writers()).toEqual(["A1", "B1", "B2"]);
+      expect(puts[2].base).toBe('"9"');
+    });
+
+    it("is left for that one only when it was stored", async () => {
+      answers = [() => at(7), lost, () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("anderes"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"7"');
+    });
+
+    it("is another one for what is typed while such a save is out", async () => {
+      answers = [() => at(1), () => new Promise<Response>(() => undefined), conflict];
+      await gateway().load();
+      void gateway().saveExpected(body("Entwurf"), 1);
+      await gateway()
+        .save(body("neu"))
+        .catch(() => undefined);
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts.map(({ base }) => base)).toEqual(['"1"', '"1"']);
+    });
+
+    it("sends the very same request once while it is out, and again after its answer was lost", async () => {
+      let lose: (reason: unknown) => void = () => undefined;
+      answers = [
+        () => at(7),
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            lose = reject;
+          }),
+        () => ok(8),
+      ];
+      await gateway().load();
+      const onSent = vi.fn();
+      const both = [
+        gateway().saveExpected(body("Entwurf"), 6, [], onSent),
+        gateway().saveExpected(body("Entwurf"), 6, [], onSent),
+      ];
+      expect(writers()).toEqual(["A1"]);
+      expect(onSent).toHaveBeenCalledOnce();
+      lose(new TypeError("Failed to fetch"));
+      for (const one of both) await expect(one).rejects.toThrow();
+      await gateway().saveExpected(body("Entwurf"), 6, [], onSent);
+      expect(writers()).toEqual(["A1", "A2"]);
+      expect(onSent).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps another request apart while one is out", async () => {
+      answers = [() => at(7), () => new Promise<Response>(() => undefined), () => ok(8)];
+      await gateway().load();
+      void gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("anderer"), 6);
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("is the same one when the same request is sent again, as it must be (T-428)", async () => {
+      answers = [() => at(7), lost, () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "A2"]);
+    });
+
+    it("is a new one once the same request, lost before, was stored", async () => {
+      answers = [() => at(7), lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "A2", "B1"]);
+    });
+
+    it.each([
+      ["another text", lost, body("anderer Entwurf"), 6],
+      ["another expected version", lost, body("Entwurf"), 5],
+      ["the same after a conflict", conflict, body("Entwurf"), 6],
+      ["the same after it was stored", () => ok(8), body("Entwurf"), 6],
+    ])("is a new one for %s", async (_name, first, document, base) => {
+      answers = [() => at(7), first, () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(document, base);
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it.each([
+      ["save", () => gateway().save(body("1"))],
+      ["saveExpected", () => gateway().saveExpected(body("1"), 7)],
+    ])("is not taken up again by a late answer to %s", async (_name, send) => {
+      let answer: (response: Response) => void = () => undefined;
+      const late = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      answers = [() => at(7), () => late, () => at(8), () => ok(9)];
+      await gateway().load();
+      const sending = send();
+      await gateway().load();
+      answer(ok(20));
+      await expect(sending).resolves.toMatchObject({ revision: 20 });
+      expect(gateway().revision()).toBe(8);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"8"');
+    });
+
+    it("is not ended by a late conflict of an earlier one", async () => {
+      let answer: (response: Response) => void = () => undefined;
+      const late = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      answers = [() => at(7), () => late, () => at(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      const sending = gateway().save(body("1"));
+      await gateway().load();
+      await gateway().save(body("2"));
+      answer(conflict());
+      await expect(sending).rejects.toMatchObject({ category: "conflict" });
+      await gateway().save(body("3"));
+      expect(writers()).toEqual(["A1", "B1", "B2"]);
+    });
   });
 
   it("revalidates an explicitly reviewed revision when resolving a conflict", async () => {

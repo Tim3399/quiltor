@@ -54,7 +54,8 @@ export async function startTestHooksServer(
   child.stderr?.on("data", collect);
   const stop = async () => {
     await terminate(child);
-    rmSync(scratch, { recursive: true, force: true });
+    // Windows may free a dead process's locks (`.quiltor-processes`, T-437) a moment after it ended.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   const output = () => logs.join("").slice(-4000);
   try {

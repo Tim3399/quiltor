@@ -4,6 +4,7 @@ import { I18nProvider } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
+import { forgetGpuPage } from "./engines/webllm/gpuPage";
 
 // The test profile's cloud slot is what the suite sees with testHooks; a product server offers
 // the in-browser engine alone (registry.ts). `slots.product` switches to that.
@@ -27,11 +28,13 @@ vi.mock("./engines/registry", () => {
 
 // The adapter probe itself is tested in engines/webllm; here a navigator.gpu stands for a
 // hardware adapter, read anew per render rather than once per page.
-vi.mock("./engines/webllm/webgpu", () => ({
-  browserWebGpu: async () => "gpu" in navigator,
+vi.mock("./engines/webllm/webgpu", async (original) => ({
+  ...(await original<typeof import("./engines/webllm/webgpu")>()),
+  currentGpuState: async () => ("gpu" in navigator ? "ready" : "missing"),
 }));
 
 afterEach(() => {
+  forgetGpuPage();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   slots.product = false;

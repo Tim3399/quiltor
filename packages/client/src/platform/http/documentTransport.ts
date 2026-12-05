@@ -1,5 +1,5 @@
 import type { WorldInfo } from "../../modules/story-world";
-import type { VersionedDocument, VersionedDocumentGateway } from "../application";
+import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
 import { ApplicationGatewayError } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
@@ -42,6 +42,26 @@ function responseRevision(response: Response): number | undefined {
   const revision = Number(match[1]);
   if (!Number.isSafeInteger(revision) || revision < 0) throw invalidDocumentResponse();
   return revision;
+}
+
+/** A random id of a line of work. `randomUUID` exists on secure origins only, `getRandomValues` always. */
+function writerId(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+/** Saves of one writer, each containing the one before. Only in memory: a reloaded or duplicated
+ * tab is another writer, as it has to be. */
+interface Line {
+  readonly writer: string;
+  last?: SaveMark;
+}
+
+const newLine = (): Line => ({ writer: writerId() });
+
+function formatMark({ writer, seq }: SaveMark): string {
+  return `${writer}:${seq}`;
 }
 
 export function createDocumentTransport<TModel extends object>(
@@ -93,7 +113,45 @@ export function createDocumentTransport<TModel extends object>(
     };
   };
 
-  const saveExpected = async (data: TModel, expectedRevision: number) => {
+  // The line of work that save() goes on with, and the version it stands on. Every way to
+  // another version makes a new line, here and nowhere else (D-430): the server takes a line's
+  // next save for one that contains the save before, answered or not.
+  let line = newLine();
+  let ground: { selection: HttpWorldSelection; revision: number } | undefined;
+  const standOn = (revision: number, next: Line) => {
+    state.revisions[kind] = revision;
+    ground = { selection: currentWorldSelection(state), revision };
+    line = next;
+  };
+  const currentLine = (): Line => {
+    const revision = state.revisions[kind];
+    if (!ground) ground = { selection: currentWorldSelection(state), revision };
+    // Another world was selected, or the version changed by another way than this one.
+    else if (!isCurrentWorldSelection(state, ground.selection) || ground.revision !== revision)
+      standOn(revision, newLine());
+    return line;
+  };
+  // The saveExpected() that is out. The very same request is not sent a second time meanwhile:
+  // two saves of one writer are never out at once.
+  let out:
+    | { body: string; selection: HttpWorldSelection; answer: ReturnType<typeof put> }
+    | undefined;
+  // The last one whose answer was lost. Sent again word for word it is the same request, and
+  // goes on under the same writer.
+  let unanswered: { body: string; on: Line; selection: HttpWorldSelection } | undefined;
+
+  const put = async (
+    body: string,
+    expectedRevision: number,
+    on: Line,
+    continues: readonly SaveMark[],
+    onSent?: (mark: SaveMark) => void,
+  ) => {
+    // Everything up to the fetch runs before the first await, so the mark is known as soon as
+    // the caller has its promise.
+    const mark: SaveMark = { writer: on.writer, seq: (on.last?.seq ?? 0) + 1 };
+    on.last = mark;
+    onSent?.(mark);
     const selection = currentWorldSelection(state);
     const response = await fetchOrFail(withSelectedWorldQuery(selection, url), {
       method: "PUT",
@@ -101,8 +159,12 @@ export function createDocumentTransport<TModel extends object>(
         Accept: DOCUMENT_MEDIA_TYPE_V1,
         "Content-Type": "application/json",
         "If-Match": `"${expectedRevision}"`,
+        "Quiltor-Save": formatMark(mark),
+        ...(continues.length > 0
+          ? { "Quiltor-Save-Continues": continues.map(formatMark).join(", ") }
+          : {}),
       },
-      body: JSON.stringify(encode(data, expectedRevision)),
+      body,
     });
     const result = await readJson(response);
     if (!response.ok) throw httpResponseError(response, result);
@@ -142,7 +204,6 @@ export function createDocumentTransport<TModel extends object>(
       record.health === "ok" || record.health === "damaged"
         ? (record.health as "ok" | "damaged")
         : undefined;
-    if (isCurrentWorldSelection(state, selection)) state.revisions[kind] = record.revision;
     return {
       ok: true as const,
       zeit: record.zeit,
@@ -153,10 +214,62 @@ export function createDocumentTransport<TModel extends object>(
     };
   };
 
+  const isConflict = (reason: unknown) =>
+    reason instanceof ApplicationGatewayError && reason.category === "conflict";
+
+  const save = async (data: TModel) => {
+    const on = currentLine();
+    const selection = currentWorldSelection(state);
+    const expected = state.revisions[kind];
+    // Encoding first: what throws was never sent.
+    const body = JSON.stringify(encode(data, expected));
+    const stillHere = () => on === line && isCurrentWorldSelection(state, selection);
+    try {
+      const result = await put(body, expected, on, []);
+      // An answer from before another version was loaded says nothing about that one.
+      if (stillHere()) standOn(result.revision, on);
+      return result;
+    } catch (reason) {
+      // The server has something else: what is sent from now on does not go on from here.
+      if (isConflict(reason) && stillHere()) standOn(expected, newLine());
+      throw reason;
+    }
+  };
+
+  const saveExpected = async (
+    data: TModel,
+    expectedRevision: number,
+    continues: readonly SaveMark[] = [],
+    onSent?: (mark: SaveMark) => void,
+  ) => {
+    const from = currentLine();
+    const selection = currentWorldSelection(state);
+    const body = JSON.stringify(encode(data, expectedRevision));
+    if (out?.body === body && isCurrentWorldSelection(state, out.selection)) return out.answer;
+    const repeated =
+      unanswered?.body === body && isCurrentWorldSelection(state, unanswered.selection);
+    const on = repeated && unanswered ? unanswered.on : newLine();
+    const answer = put(body, expectedRevision, on, continues, onSent);
+    out = { body, selection, answer };
+    try {
+      const result = await answer;
+      if (unanswered?.on === on) unanswered = undefined;
+      // What was saved is the version the author goes on with, unless another came meanwhile.
+      if (from === line && isCurrentWorldSelection(state, selection)) standOn(result.revision, on);
+      return result;
+    } catch (reason) {
+      if (!isConflict(reason)) unanswered = { body, on, selection };
+      else if (unanswered?.on === on) unanswered = undefined;
+      throw reason;
+    } finally {
+      if (out?.answer === answer) out = undefined;
+    }
+  };
+
   return {
     load: async () => {
       const { versioned, selection } = await read();
-      if (isCurrentWorldSelection(state, selection)) state.revisions[kind] = versioned.revision;
+      if (isCurrentWorldSelection(state, selection)) standOn(versioned.revision, newLine());
       return versioned.document;
     },
     peek: async () => {
@@ -167,11 +280,12 @@ export function createDocumentTransport<TModel extends object>(
     adoptPersisted: (versioned) => {
       const selection = peekSelections.get(versioned);
       if (selection && !isCurrentWorldSelection(state, selection)) throw staleDocumentSelection();
-      state.revisions[kind] = versioned.revision;
+      standOn(versioned.revision, newLine());
       return versioned.document;
     },
-    save: (data) => saveExpected(data, state.revisions[kind]),
+    save,
     revision: () => state.revisions[kind],
     saveExpected,
+    saveMark: () => currentLine().last,
   };
 }

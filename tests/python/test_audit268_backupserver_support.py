@@ -25,6 +25,7 @@ REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-se
 SCOPE = "quiltor.backup"
 PUBLIC_URL = "https://backup.example.test"
 CLIENT_TIMEOUT = 10
+HANDLER_END_TIMEOUT = 10
 
 
 class FakeClock:
@@ -156,6 +157,18 @@ class Recorder:
 
     def __init__(self) -> None:
         self.errors: list[BaseException | None] = []
+        self.running = 0  # handler threads started and not yet ended
+        self.idle = threading.Condition()
+
+    def finished(self) -> None:
+        with self.idle:
+            self.running -= 1
+            self.idle.notify_all()
+
+    def wait_idle(self, timeout: float) -> bool:
+        """Whether every handler thread has ended within `timeout` seconds."""
+        with self.idle:
+            return self.idle.wait_for(lambda: self.running == 0, timeout)
 
 
 _module_counter = 0
@@ -207,6 +220,23 @@ class BackupServerCase(unittest.TestCase):
         recorder = self.recorder
 
         class RecordingServer(module.Server):
+            def process_request(self, request, client_address) -> None:
+                # Counted on the accept thread, before the handler thread exists, so a
+                # handler that has not started yet is still waited for.
+                with recorder.idle:
+                    recorder.running += 1
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    recorder.finished()
+                    raise
+
+            def process_request_thread(self, request, client_address) -> None:
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    recorder.finished()
+
             def handle_error(self, request, client_address) -> None:
                 import sys
 
@@ -216,8 +246,17 @@ class BackupServerCase(unittest.TestCase):
 
     def _stop_server(self) -> None:
         self.httpd.shutdown()
-        self.httpd.server_close()
         self.thread.join(timeout=5)
+        # The handler threads are daemons that server_close() does not join. One that is
+        # still draining a connection the test just closed holds its staging file open, and
+        # on Windows the temporary directory cannot be removed under it (WinError 32,
+        # T-424). Wait for every handler to end instead of ignoring the cleanup error: a
+        # handler that never ends is a leak, and this says so.
+        self.assertTrue(
+            self.recorder.wait_idle(HANDLER_END_TIMEOUT),
+            "a backup-server handler was still running after the test closed its connections",
+        )
+        self.httpd.server_close()
 
     def request(
         self,

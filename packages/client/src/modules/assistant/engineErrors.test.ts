@@ -6,7 +6,7 @@ const key = (name: string) => name;
 
 describe("assistantErrorMessage", () => {
   it("words a lost connection from the locale, not from the browser", () => {
-    const error = new NetworkFailure(new TypeError("Failed to fetch"));
+    const error = new NetworkFailure("general", new TypeError("Failed to fetch"));
     expect(assistantErrorMessage(error, key as never)).toBe("assistantErrorUnreachable");
   });
 
@@ -19,9 +19,9 @@ describe("assistantErrorMessage", () => {
 
 describe("assistantCallErrorMessage", () => {
   it("words a lost connection in German and keeps any other text", () => {
-    expect(assistantCallErrorMessage(new NetworkFailure(new TypeError("Load failed")))).toBe(
-      "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
-    );
+    expect(
+      assistantCallErrorMessage(new NetworkFailure("general", new TypeError("Load failed"))),
+    ).toBe("Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.");
     expect(assistantCallErrorMessage(new TypeError("x is not a function"))).toBe(
       "x is not a function",
     );

@@ -59,6 +59,28 @@ class ContractCompletenessTests(unittest.TestCase):
             with self.subTest(module=module.__name__):
                 self.assertIsInstance(module, SystemAdapter)
 
+    def test_what_the_system_says_about_renaming_onto_a_file_is_what_this_system_does(self):
+        """`os.rename` refuses an existing target on Windows and replaces it elsewhere. The
+        publication of a world rests on that (T-431); the claim is checked against the real
+        call, so a wrong adapter value fails on the machine whose behaviour it misstates."""
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            staged, target = Path(folder) / "staged", Path(folder) / "target"
+            staged.write_bytes(b"new")
+            target.write_bytes(b"old")
+            try:
+                os.rename(staged, target)
+                refused = False
+            except FileExistsError:
+                refused = True
+            self.assertEqual(system.RENAME_REFUSES_EXISTING_TARGET, refused)
+            self.assertEqual(target.read_bytes(), b"old" if refused else b"new")
+        self.assertTrue(windows.RENAME_REFUSES_EXISTING_TARGET)
+        self.assertFalse(linux.RENAME_REFUSES_EXISTING_TARGET)
+        self.assertFalse(macos.RENAME_REFUSES_EXISTING_TARGET)
+
     def test_the_sandbox_container_id_is_what_marks_a_mac_app_store_build(self):
         """macOS exports APP_SANDBOX_CONTAINER_ID into every sandboxed process,
         and the App Sandbox is mandatory for Store apps -- so its presence is

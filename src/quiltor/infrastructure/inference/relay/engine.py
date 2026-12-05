@@ -162,7 +162,11 @@ class RelayInferenceEngine:
         started = self._clock()
         try:
             ticket = self._tickets.issue(
-                self._job_id, request, engine=self._engine, answer_seconds=answer_seconds
+                self._job_id,
+                request,
+                engine=self._engine,
+                answer_seconds=answer_seconds,
+                until=self._job_deadline,
             )
             answer = self._tickets.wait_answer(ticket)
         except RelayCancelled as exc:

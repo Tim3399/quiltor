@@ -7,7 +7,7 @@ import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 
-const actions = vi.hoisted(() => ({ close: vi.fn(), logout: vi.fn() }));
+const actions = vi.hoisted(() => ({ close: vi.fn(), logout: vi.fn(async () => ({})) }));
 const capabilities = vi.hoisted(() => ({ signOut: true }));
 
 vi.mock("../world/useWorldSession", () => ({
@@ -37,7 +37,12 @@ vi.mock("../world/useWorldSession", () => ({
   },
 }));
 vi.mock("../shell/useShellStatus", () => ({
-  useShellStatus: () => ({ account: { email: "author@example.org" }, logout: actions.logout }),
+  useShellStatus: () => ({
+    askAgain: () => undefined,
+    account: { email: "author@example.org" },
+    logout: actions.logout,
+    leave: vi.fn(),
+  }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
   useCapabilities: () => ({
@@ -116,7 +121,9 @@ describe("application save barriers", () => {
       fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
       fireEvent.click(screen.getByRole("menuitem", { name: menuItem }));
       await waitFor(() => expect(save).toHaveBeenCalledOnce());
-      expect(await screen.findByRole("alert")).toHaveTextContent("Draft could not be saved");
+      expect(
+        (await screen.findByText(/Draft could not be saved/)).closest("[role=alert]"),
+      ).not.toBeNull();
       expect(screen.getByRole("button", { name: "unsaved draft" })).toBeVisible();
       expect(actions[action]).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
@@ -145,7 +152,7 @@ describe("application save barriers", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Zur Weltauswahl" }));
     await waitFor(() => expect(save).toHaveBeenCalledOnce());
-    expect(screen.getByRole("alert")).toHaveTextContent("Local storage failed");
+    expect(screen.getByText(/Local storage failed/).closest("[role=alert]")).not.toBeNull();
     expect(screen.queryByText(/^Gespeichert/)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Entwurf retten" }));

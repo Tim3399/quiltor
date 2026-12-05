@@ -13,6 +13,8 @@ export interface DialogProps {
   children: ReactNode;
   footer?: ReactNode;
   onClose: () => void;
+  /** Something is under way that must be seen to its end: no way of closing works meanwhile. */
+  closeDisabled?: boolean;
   size?: DialogSize;
   role?: "dialog" | "alertdialog";
   describedById?: string;
@@ -31,6 +33,7 @@ export function Dialog({
   children,
   footer,
   onClose,
+  closeDisabled = false,
   size = "regular",
   role = "dialog",
   describedById,
@@ -39,14 +42,17 @@ export function Dialog({
 }: DialogProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  useOverlayFocus(containerRef, open, onClose, returnFocusRef);
+  const close = () => {
+    if (!closeDisabled) onClose();
+  };
+  useOverlayFocus(containerRef, open, close, returnFocusRef);
 
   if (!open) return null;
 
   return (
     <div
       className={`ui-dialog-backdrop ui-dialog-backdrop--${size}`}
-      onPointerDown={(event) => event.target === event.currentTarget && onClose()}
+      onPointerDown={(event) => event.target === event.currentTarget && close()}
     >
       {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: role is restricted to dialog roles. */}
       <div
@@ -54,11 +60,13 @@ export function Dialog({
         className={classNames("ui-dialog", `ui-dialog--${size}`, className)}
         role={role}
         aria-modal="true"
+        data-close-disabled={closeDisabled || undefined}
         aria-labelledby={titleId}
         aria-describedby={describedById}
         tabIndex={-1}
       >
-        <header className="ui-dialog__header">
+        {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; inside role="dialog" it would be a page banner (T-452). */}
+        <header className="ui-dialog__header" role="presentation">
           <h2 id={titleId} className="ui-dialog__title">
             {title}
           </h2>
@@ -66,7 +74,8 @@ export function Dialog({
             className="ui-dialog__close"
             label={closeLabel}
             icon={<X />}
-            onClick={onClose}
+            disabled={closeDisabled}
+            onClick={close}
           />
         </header>
         <div className="ui-dialog__content">{children}</div>

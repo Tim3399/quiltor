@@ -51,7 +51,8 @@ export function AssistantComposer({
   }, [chapterPickerOpen]);
 
   return (
-    <footer>
+    // In the compact sheet a plain footer would be the page's contentinfo (T-452).
+    <footer role="presentation">
       {!!chapters.length && (
         <div className="assistant-chapter-picker">
           <Button

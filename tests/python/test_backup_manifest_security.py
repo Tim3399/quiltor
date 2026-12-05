@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-import os
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,12 +16,15 @@ from quiltor.application.backup_manifest import (
 )
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
+from quiltor.infrastructure.persistence import installing
 
 
 class BackupManifestSecurityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        # Resolved as SQLitePaths does: on macOS the temporary folder lies behind a link (/var),
+        # and the store refuses a destination with a link in its path.
+        self.root = Path(self.temporary.name).resolve()
         self.store = SnapshotStore(self.root / "history")
         self.context = self.store.context(
             "world-a",
@@ -169,30 +172,73 @@ class BackupManifestSecurityTests(unittest.TestCase):
         )
         self.assertFalse(self.context.root.exists())
 
-    def test_failed_swap_rolls_back_database_and_both_mirror_trees(self) -> None:
+    def test_a_failed_write_leaves_database_and_both_mirror_trees(self) -> None:
         entry = self._manifest()
         by_digest = {
             record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
         }
         before_database = self.context.database.read_bytes()
         before_chapter = (self.context.manuscripts / "01 - Existing.md").read_bytes()
-        real_replace = os.replace
-
-        def fail_during_manuscript_swap(source, target):
-            if Path(target) == self.context.manuscripts and Path(source).name.startswith(
-                ".quiltor-restore-stage-"
-            ):
-                raise OSError("simulated swap failure")
-            return real_replace(source, target)
-
-        with patch.object(snapshots.os, "replace", side_effect=fail_during_manuscript_swap):
-            with self.assertRaises(BackupContractError):
-                self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
+        with (
+            patch.object(snapshots, "install_world", side_effect=OSError("simulated failure")),
+            self.assertRaises(OSError),
+        ):
+            self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
         self.assertEqual(self.context.database.read_bytes(), before_database)
         self.assertEqual(
             (self.context.manuscripts / "01 - Existing.md").read_bytes(), before_chapter
         )
         self.assertEqual(list(self.context.profiles.iterdir()), [])
+
+    def _restore_is_refused_as_unsafe(self, is_link) -> None:
+        entry = self._manifest()
+        by_digest = {
+            record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
+        }
+        with (
+            patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
+            self.assertRaises(BackupContractError) as refused,
+        ):
+            self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
+        self.assertEqual(refused.exception.code, "unsafe_backup_destination")
+        # Its content: merely opening it switches the file to WAL.
+        with closing(sqlite3.connect(self.context.database)) as database:
+            self.assertEqual(database.execute("SELECT value FROM marker").fetchall(), [("old",)])
+        self.assertEqual(self.store.entries(self.context), [])
+
+    def test_a_link_beside_the_database_refuses_the_write(self) -> None:
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(suffix):
+                beside = Path(f"{self.context.database}{suffix}")
+                # Opening it would replay that WAL already.
+                with patch.object(installing, "_open_readable") as opened:
+                    self._restore_is_refused_as_unsafe(lambda path, link=beside: path == link)
+                opened.assert_not_called()
+
+    def test_a_link_that_appears_once_the_world_is_open_refuses_the_write(self) -> None:
+        real = installing._open_readable
+        for suffix in ("", "-wal", "-shm", "-journal"):
+            with self.subTest(suffix or "the world itself"):
+                beside = Path(f"{self.context.database}{suffix}")
+                opened: list[Path] = []
+
+                def open_readable(target, opened=opened):
+                    connection = real(target)
+                    opened.append(target)
+                    return connection
+
+                with patch.object(installing, "_open_readable", open_readable):
+                    self._restore_is_refused_as_unsafe(
+                        lambda path, link=beside, opened=opened: bool(opened) and path == link
+                    )
+
+    def test_a_parent_that_becomes_a_link_while_it_is_made_refuses_the_write(self) -> None:
+        # The database lies elsewhere, so only the check after mkdir can see this parent.
+        parent = self.root / "mirrors"
+        self.context = self.store.context(
+            "world-a", "", self.context.database, parent / "manuscripts", parent / "profiles"
+        )
+        self._restore_is_refused_as_unsafe(lambda path: path == parent and path.exists())
 
     def test_valid_v1_is_explicitly_supported(self) -> None:
         entry = self._manifest(version=1)

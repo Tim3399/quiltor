@@ -44,6 +44,7 @@ export type {
   ProviderProfileId,
   RelayAnswered,
   RelayNext,
+  RelayResumed,
 } from "./assistant";
 export type { BackupGateway, BackupLoginStart, BackupLoginStatus } from "./backup";
 export type { CapabilitiesGateway } from "./capabilities";
@@ -104,7 +105,7 @@ export type {
   SynchronizationGateway,
   SyncTarget,
 } from "./synchronization";
-export type { VersionedDocument, VersionedDocumentGateway } from "./versionedDocument";
+export type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "./versionedDocument";
 export type { WorldsGateway } from "./worlds";
 export type {
   GrammarStatus,

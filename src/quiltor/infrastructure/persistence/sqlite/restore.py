@@ -7,7 +7,7 @@ import os
 import sqlite3
 import tempfile
 from collections.abc import Callable, Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +18,7 @@ from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
 
@@ -142,9 +143,12 @@ def backup_if_due(
     try:
         _copy(db_path, temp)
         check = check_copy(temp)
-    except sqlite3.Error as error:
-        temp.unlink(missing_ok=True)
-        if not is_damage(error):
+    except BaseException as error:
+        # As large as the world; what a crash leaves is swept at a later start (T-435). The
+        # failure itself must not be hidden by one of the cleaning up.
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
+        if not (isinstance(error, sqlite3.Error) and is_damage(error)):
             raise
         check = CopyCheck("damaged", "copy", error)
     if report is not None:
@@ -152,7 +156,12 @@ def backup_if_due(
     if check.health == "damaged":
         keep_damaged(temp, destination_dir)
         return check.health
-    os.replace(temp, target)
+    try:
+        os.replace(temp, target)
+    except BaseException:
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
+        raise
     if check.health == "ok":
         _remember_verified(target)
     for old in expired_backups([*files, target], _last_verified(destination_dir)):
@@ -250,7 +259,7 @@ def restore_backup(
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         backup_if_due(force=True, db_path=db_path, backups_dir=source_dir, report=report)
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
-            source.backup(destination)
+            copy_database(source, destination)
 
 
 __all__ = [

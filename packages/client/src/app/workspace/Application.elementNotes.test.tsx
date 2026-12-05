@@ -46,7 +46,11 @@ vi.mock("../world/useWorldSession", () => ({
   },
 }));
 vi.mock("../shell/useShellStatus", () => ({
-  useShellStatus: () => ({ account: { email: "author@example.org" }, logout: vi.fn() }),
+  useShellStatus: () => ({
+    account: { email: "author@example.org" },
+    askAgain: () => undefined,
+    logout: vi.fn(),
+  }),
 }));
 vi.mock("../shell/useTheme", () => ({
   useTheme: () => ({

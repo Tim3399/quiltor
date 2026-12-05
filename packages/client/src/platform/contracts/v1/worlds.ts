@@ -8,6 +8,7 @@ export interface WorldInfoWireV1 {
   deletedAt?: string;
   origin?: "example";
   preview?: true;
+  purgeStarted?: true;
 }
 
 export function decodeWorldInfoV1(value: unknown): WorldInfo {
@@ -31,7 +32,11 @@ export function decodeTrashedWorldInfoV1(value: unknown): WorldInfo & { deletedA
   ) {
     throw new TypeError("Invalid trashed world wire value");
   }
-  return { ...decodeWorldInfoV1(wire), deletedAt: wire.deletedAt };
+  return {
+    ...decodeWorldInfoV1(wire),
+    deletedAt: wire.deletedAt,
+    ...(wire.purgeStarted ? { purgeStarted: wire.purgeStarted } : {}),
+  };
 }
 
 function requireWorldInfo(value: unknown): WorldInfoWireV1 {
@@ -48,7 +53,8 @@ function requireWorldInfo(value: unknown): WorldInfoWireV1 {
       (typeof wire.deletedAt !== "string" || Number.isNaN(Date.parse(wire.deletedAt)))) ||
     // The only origin there is; anything else is a server this client does not know.
     (wire.origin !== undefined && wire.origin !== "example") ||
-    (wire.preview !== undefined && wire.preview !== true)
+    (wire.preview !== undefined && wire.preview !== true) ||
+    (wire.purgeStarted !== undefined && wire.purgeStarted !== true)
   ) {
     throw new TypeError("Invalid world wire value");
   }

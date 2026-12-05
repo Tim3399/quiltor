@@ -1,6 +1,8 @@
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
 import { NetworkFailure } from "../../platform";
+import { AssistantConversation } from "./AssistantConversation";
 import {
   api,
   askQuestion,
@@ -9,8 +11,152 @@ import {
   reply,
   setup,
 } from "./AssistantDrawer.testSupport";
+import type { AssistantEntry } from "./conversationTypes";
 
 describe("assistant conversation content", () => {
+  it("shows why a running job cannot go on here and keeps it cancellable (T-421)", async () => {
+    const entry = {
+      id: "entry",
+      question: "Wer ist Ada?",
+      applied: [],
+      jobId: "job-other-session",
+      jobNotice: "assistantJobOtherSession",
+    };
+    const text =
+      "Dieser Auftrag wurde in einer anderen Sitzung gestartet und kann hier nicht weiterlaufen. Brich ihn ab und starte ihn neu.";
+    preferences.set("quiltor-assistant:world-1", JSON.stringify([entry]));
+    vi.mocked(api.wait).mockImplementation(() => new Promise(() => {}));
+    vi.mocked(api.cancelJob).mockResolvedValue({ id: entry.jobId } as never);
+    setup();
+    expect(await screen.findByText(text)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Anfrage abbrechen" }));
+    expect(api.cancelJob).toHaveBeenCalledWith(entry.jobId);
+    cleanup();
+
+    // A job that is over says how it ended, not why it could not go on.
+    preferences.set(
+      "quiltor-assistant:world-1",
+      JSON.stringify([{ ...entry, error: "Abgebrochen." }]),
+    );
+    setup();
+    expect(await screen.findByText("Abgebrochen.")).toBeVisible();
+    expect(screen.queryByText(text)).toBeNull();
+  });
+  it("keeps the note on what was not read above a partial extraction's proposals (T-416)", async () => {
+    const partial = reply({
+      message: "server text",
+      mode: "world_extraction",
+      proposals: [{ kind: "create_element", tempId: "new:igor", element: { name: "Igor" } }],
+      extraction: {
+        chapterIds: ["c1", "c2"],
+        chapterCount: 2,
+        groupCount: 2,
+        complete: false,
+        missing: [
+          { chapterId: "c2", chapterTitle: "Am Fluss", scope: "chapter", reason: "engine" },
+        ],
+      },
+    });
+    const entry = { id: "entry", question: "Aktualisiere", applied: [], reply: partial };
+    const note = "„Am Fluss“, das ganze Kapitel (die KI war nicht erreichbar)";
+    preferences.set("quiltor-assistant:world-1", JSON.stringify([entry]));
+    setup();
+    const missing = await screen.findByText(note);
+    const summary = screen.getByText(/^1 Vorschlag vorbereitet, aber nicht alles wurde gelesen\./);
+    // A reply of an earlier visit is not announced: only the notice itself says it.
+    expect(screen.getAllByText("Nicht alles wurde gelesen.")).toHaveLength(1);
+    expect(
+      missing.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    cleanup();
+
+    // Nothing missing: the answer as it was before T-416.
+    const { complete: _, missing: __, ...whole } = partial.extraction ?? {};
+    preferences.set(
+      "quiltor-assistant:world-1",
+      JSON.stringify([{ ...entry, reply: { ...partial, extraction: whole } }]),
+    );
+    setup();
+    expect(await screen.findByText("server text")).toBeVisible();
+    expect(screen.queryByText("Nicht alles wurde gelesen.")).toBeNull();
+  });
+  it("has a place to announce a partial extraction before its answer arrives (F-416-15)", () => {
+    const waiting: AssistantEntry = { id: "entry", question: "Aktualisiere", applied: [] };
+    const none = () => {};
+    const at = (entry: AssistantEntry) => (
+      <I18nProvider>
+        <AssistantConversation
+          entries={[entry]}
+          sending={false}
+          batchProgress={null}
+          batchProgressId="progress"
+          figures={{ nodes: [], edges: [] }}
+          endRef={{ current: null }}
+          onDraftChange={none}
+          onRetry={none}
+          onSendExplicit={none}
+          onRunBatch={none}
+          onOpenChapterPicker={none}
+          onNavigate={none}
+          onApply={none}
+          onDismiss={none}
+          onStartEdit={none}
+          onClassifyClaim={none}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(at(waiting));
+    const region = screen.getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+    const extraction = {
+      chapterIds: ["c1"],
+      chapterCount: 1,
+      groupCount: 1,
+      complete: false as const,
+    };
+    rerender(at({ ...waiting, reply: reply({ extraction: { ...extraction, missing: [] } }) }));
+    expect(region).toBeInTheDocument();
+    expect(region).toHaveTextContent("Nicht alles wurde gelesen.");
+  });
+  it.each([true, false])(
+    "shows a job's notice only beside its cancel button (sending: %s)",
+    (sending) => {
+      const entry: AssistantEntry = {
+        id: "entry",
+        question: "Wer ist Ada?",
+        applied: [],
+        jobId: "job",
+        jobNotice: "assistantJobRestartedTooOften",
+      };
+      const none = () => {};
+      render(
+        <I18nProvider>
+          <AssistantConversation
+            entries={[entry]}
+            sending={sending}
+            batchProgress={null}
+            batchProgressId="progress"
+            figures={{ nodes: [], edges: [] }}
+            endRef={{ current: null }}
+            onDraftChange={none}
+            onRetry={none}
+            onSendExplicit={none}
+            onRunBatch={none}
+            onOpenChapterPicker={none}
+            onNavigate={none}
+            onApply={none}
+            onDismiss={none}
+            onStartEdit={none}
+            onClassifyClaim={none}
+          />
+        </I18nProvider>,
+      );
+      const notice = screen.queryByText(
+        "Diese Anfrage wurde zu oft neu gestartet. Quiltor rechnet hier nicht weiter. Brich sie ab und stelle sie neu.",
+      );
+      expect(notice !== null).toBe(sending);
+    },
+  );
   it("does not start an assistant job after a failed flush and permits retry", async () => {
     const flush = vi
       .fn()
@@ -249,7 +395,7 @@ describe("assistant conversation content", () => {
     ["Firefox", "NetworkError when attempting to fetch resource."],
     ["Safari", "Load failed"],
   ])("words a connection lost while saving before the send, whatever %s says", async (_b, text) => {
-    const onBeforeSend = vi.fn().mockRejectedValue(new NetworkFailure(new TypeError(text)));
+    const onBeforeSend = vi.fn().mockRejectedValue(new NetworkFailure(text, new TypeError(text)));
     setup("world-1", CHAPTERS, true, onBeforeSend);
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Wer ist Tarek?");

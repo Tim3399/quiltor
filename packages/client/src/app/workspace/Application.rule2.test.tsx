@@ -33,7 +33,11 @@ vi.mock("../world/useWorldSession", () => ({
   },
 }));
 vi.mock("../shell/useShellStatus", () => ({
-  useShellStatus: () => ({ account: { email: "author@example.org" }, logout: vi.fn() }),
+  useShellStatus: () => ({
+    account: { email: "author@example.org" },
+    askAgain: () => undefined,
+    logout: vi.fn(),
+  }),
 }));
 vi.mock("../shell/useTheme", () => ({
   useTheme: () => ({
@@ -145,7 +149,7 @@ const loadOverUnsaved = (warn: { mock: { calls: unknown[][] } }) =>
 
 let warn: { mock: { calls: unknown[][] } };
 let save: { mock: { calls: { chapters: { body: string }[] }[][] } };
-let saveExpected: { mock: { calls: [{ chapters: { body: string }[] }, number][] } };
+let saveExpected: { mock: { calls: [{ chapters: { body: string }[] }, number, ...unknown[]][] } };
 const saved = { ok: true as const, zeit: "2026-10-31T10:10:00Z", revision: 9 };
 
 beforeEach(() => {
@@ -250,9 +254,9 @@ describe("a load over unsaved manuscript changes (rule 2)", () => {
 
 describe("a load over unsaved figure or storyboard changes (rule 2, T-73)", () => {
   let storyWorldSave: { mock: { calls: unknown[][] } };
-  let storyWorldSaveExpected: { mock: { calls: [FigureState, number][] } };
+  let storyWorldSaveExpected: { mock: { calls: [FigureState, number, ...unknown[]][] } };
   let storyboardsSave: { mock: { calls: unknown[][] } };
-  let storyboardsSaveExpected: { mock: { calls: [StoryboardState, number][] } };
+  let storyboardsSaveExpected: { mock: { calls: [StoryboardState, number, ...unknown[]][] } };
 
   beforeEach(() => {
     const application = quiltorClient.application;

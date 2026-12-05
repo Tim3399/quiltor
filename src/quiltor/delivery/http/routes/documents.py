@@ -6,6 +6,8 @@ through the same strict document boundary without sharing persistence state.
 
 from __future__ import annotations
 
+import re
+
 from quiltor.application import (
     MAX_SAFE_REVISION,
     InvalidDocumentState,
@@ -15,9 +17,34 @@ from quiltor.application import (
     decode_document_v1,
     encode_document_v1,
 )
-from quiltor.application.documents import DocumentKind
+from quiltor.application.documents import DocumentKind, DocumentWriter
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+
+SAVE_MARK = re.compile(r"([A-Za-z0-9-]{8,64}):([1-9][0-9]{0,15})")
+MAX_CONTINUED_MARKS = 4
+
+
+def _save_mark(text: str) -> tuple[str, int] | None:
+    match = SAVE_MARK.fullmatch(text.strip(" "))
+    if match is None or int(match[2]) > MAX_SAFE_REVISION:
+        return None
+    return match[1], int(match[2])
+
+
+def _writer(headers) -> DocumentWriter | None:
+    """Who sends this save (T-428). An unusable header never prevents it: it reads as absent.
+
+    The values stay out of the log.
+    """
+
+    own = _save_mark(headers.get("Quiltor-Save", ""))
+    if own is None:
+        return None
+    entries = headers.get("Quiltor-Save-Continues", "").split(",")
+    marks = [_save_mark(entry) for entry in entries] if len(entries) <= MAX_CONTINUED_MARKS else []
+    continues = tuple(mark for mark in marks if mark is not None)
+    return DocumentWriter(*own, continues)
 
 
 @get("/api/state", world=True)
@@ -107,7 +134,11 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     with app.lock:
         try:
             saved = app.documents.save_with_status(
-                kind, payload, expected, request.world.document_location
+                kind,
+                payload,
+                expected,
+                request.world.document_location,
+                writer=_writer(handler.headers),
             )
         except RevisionConflict as conflict:
             handler.log_rejection(
@@ -129,6 +160,10 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     if getattr(request.world, "preview", False):
         with app.lock:
             promoted = app.finish_promotion(request.world.id)
+    elif saved.outcome != "stored":
+        # The lost answer may have been the one that made a preview real. Its title is set
+        # already; promoting again here could rename an ordinary world, so only tell it.
+        promoted = getattr(request.world, "summary", None)
     now = datetime.now().strftime("%H:%M:%S")
     if kind == "manuscript":
         chapters = payload["chapters"]

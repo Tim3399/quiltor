@@ -12,7 +12,7 @@ import { ApplicationGatewayError, MANUSCRIPT_IMPORT_MAX_BYTES } from "../applica
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
-import { httpResponseError, readJson } from "./request";
+import { fetchOrFail, httpResponseError, readJson } from "./request";
 
 const WARNING_CODES = new Set<ManuscriptImportWarningCode>([
   "images",
@@ -232,7 +232,7 @@ function selectionBody(selection: ManuscriptImportSelection | undefined) {
 }
 
 async function post(url: string, body: unknown): Promise<unknown> {
-  const response = await fetch(url, {
+  const response = await fetchOrFail(url, {
     method: "POST",
     cache: "no-store",
     headers: { "Content-Type": "application/json" },

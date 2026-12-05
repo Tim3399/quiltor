@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import type { ManuscriptImportPreview } from "../../platform";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { ManuscriptImportDialog } from "./ManuscriptImportDialog";
 
 const world = {
@@ -122,6 +122,54 @@ describe("manuscript import dialog", () => {
     );
   });
 
+  it("takes a new request id once when an earlier attempt blocks the import", async () => {
+    const ids = ["request-one", "request-two"];
+    vi.spyOn(quiltorClient.application.manuscriptImport, "createRequestId").mockImplementation(
+      () => ids.shift() ?? "request-more",
+    );
+    vi.spyOn(quiltorClient.application.manuscriptImport, "preview").mockResolvedValue({
+      ok: true,
+      preview: preview(),
+    });
+    const publish = vi
+      .spyOn(quiltorClient.application.manuscriptImport, "importManuscript")
+      .mockRejectedValueOnce(new ApplicationGatewayError("blockiert", "world.request_claimed"))
+      .mockResolvedValueOnce({ ok: true, world });
+    const { onImported } = renderDialog();
+
+    choose();
+    await screen.findAllByText("18", { selector: "dd" });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Bilder: 1 erkannt und geprüft/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Als neues Projekt importieren" }));
+
+    await waitFor(() => expect(onImported).toHaveBeenCalledWith(world));
+    expect(publish.mock.calls.map(([input]) => input.requestId)).toEqual([
+      "request-one",
+      "request-two",
+    ]);
+  });
+
+  it("tries only once more when the import stays blocked", async () => {
+    vi.spyOn(quiltorClient.application.manuscriptImport, "createRequestId").mockReturnValue(
+      "request-one",
+    );
+    vi.spyOn(quiltorClient.application.manuscriptImport, "preview").mockResolvedValue({
+      ok: true,
+      preview: preview(),
+    });
+    const publish = vi
+      .spyOn(quiltorClient.application.manuscriptImport, "importManuscript")
+      .mockRejectedValue(new ApplicationGatewayError("blockiert", "world.request_claimed"));
+    renderDialog();
+
+    choose();
+    await screen.findAllByText("18", { selector: "dd" });
+    fireEvent.click(screen.getByRole("checkbox", { name: /Bilder: 1 erkannt und geprüft/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Als neues Projekt importieren" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("blockiert");
+    expect(publish).toHaveBeenCalledTimes(2);
+  });
   it("requires a refreshed server preview after title edits and adjacent merging", async () => {
     const initialPreview = preview();
     initialPreview.chapters[0].folderPath = ["Teil I"];

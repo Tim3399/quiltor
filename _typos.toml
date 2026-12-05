@@ -175,6 +175,7 @@ extend-ignore-re = [
   "LEINWAND_TOLERANZ",
   "Bleibt offen",
   "Handlungszeit offen",
+  "Welt bleibt offen, weil",
   "noch offen\\?",
   "\\$\\{offen \\?",
   "name: \"Offen\"",

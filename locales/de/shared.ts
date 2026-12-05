@@ -87,10 +87,43 @@ export const shared = {
   saveErrorId: "Fehler-ID: {id}",
   saveSessionEnded:
     "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
+  saveSessionEndedNotKept:
+    "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  saveUnreachable:
+    "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.",
+  saveUnreachableNotKept:
+    "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  exitWorldSaveFailed:
+    "Die Welt bleibt offen, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
+  exitWorldUnsaved:
+    "Die Welt bleibt offen, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.",
+  logoutSaveFailed:
+    "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
+  logoutSaveFailedDraftKept: "Ein Entwurf bleibt in diesem Browser, bis du dich abmelden konntest.",
+  loggedOutUnsaved:
+    "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.",
+  logoutFailed:
+    "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:
-    "Auf diesem Gerät liegt ein Entwurf vom {time}, der nicht mehr gespeichert werden konnte. Betroffen: {items}.",
+    "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",
+  draftOfferUnreadable:
+    "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+  draftNoSpace:
+    "Deine letzten Änderungen passen nicht mehr als Entwurf in diesen Browser. Lass dieses Fenster offen, sonst können sie verloren gehen.",
+  draftNoSpaceOthers: "Ältere Entwürfe belegen Platz.",
+  draftNoSpaceManage: "Entwürfe ansehen",
+  draftSpaceFreed: "Deine letzten Änderungen liegen jetzt als Entwurf in diesem Browser.",
+  draftListTitle: "Entwürfe in diesem Browser",
+  draftListBody:
+    "Lade einen Entwurf herunter oder lösche ihn, um Platz zu schaffen. Beim nächsten Öffnen seiner Welt wird dir ein Entwurf wieder angeboten.",
+  draftListItem: "{family} in „{world}“, {time}",
+  draftListItemUnknownWorld: "{family} in einer unbekannten Welt, {time}",
+  draftListDownload: "Entwurf herunterladen",
+  draftListDelete: "Entwurf löschen",
+  draftListDeleteConfirm:
+    "Dieser Entwurf wird aus diesem Browser gelöscht. Das lässt sich nicht rückgängig machen.",
   draftOfferMore: "und {n} weitere",
   draftOfferAdopt: "Entwurf übernehmen",
   draftOfferDiscard: "Entwurf verwerfen",

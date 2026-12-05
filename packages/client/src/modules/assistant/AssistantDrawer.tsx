@@ -12,6 +12,7 @@ import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
+import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
@@ -112,6 +113,11 @@ export function AssistantDrawer({
     return () => media.removeEventListener("change", update);
   }, []);
 
+  // Opening it is worth asking whether a missing GPU is back (T-448).
+  useEffect(() => {
+    if (open) gpuOccasion();
+  }, [open]);
+
   // Closing the assistant discards an open chapter picker and, as it did before the edit
   // moved up here, an open proposal edit.
   const [wasOpen, setWasOpen] = useState(open);
@@ -159,7 +165,8 @@ export function AssistantDrawer({
 
   const content = (
     <>
-      <header>
+      {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; in the compact sheet it would be a page banner (T-452). */}
+      <header role="presentation">
         <div>
           <Sparkles />
           <span>

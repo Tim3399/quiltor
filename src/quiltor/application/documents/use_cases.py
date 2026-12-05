@@ -10,6 +10,7 @@ from quiltor.application.documents.ports import DocumentKind, DocumentRepository
 from quiltor.application.documents.types import (
     DocumentLocation,
     DocumentSaveResult,
+    DocumentWriter,
     VersionedDocument,
 )
 from quiltor.application.errors import InvalidApplicationInput
@@ -90,6 +91,7 @@ class DocumentUseCases:
         location: DocumentLocation,
         *,
         promote: bool = True,
+        writer: DocumentWriter | None = None,
     ) -> DocumentSaveResult:
         """Save one document. Every route write promotes: a preview of the example world
         becomes a real world in the same transaction (T-214-5a). Only the server filling a
@@ -128,9 +130,12 @@ class DocumentUseCases:
                 if promote
                 else None
             )
-            revision = self._documents.save(
-                kind, state, expected_revision, location.database, promote=promote
+            stored = self._documents.save(
+                kind, state, expected_revision, location.database, promote=promote, writer=writer
             )
+            if stored.outcome == "repeated":
+                # Nothing was written, so the mirrors stay as they are too.
+                return DocumentSaveResult(stored.revision, health=health, outcome=stored.outcome)
             try:
                 with self._observer.observe("backup", f"mirror_{kind}"):
                     if kind == "manuscript":
@@ -148,8 +153,10 @@ class DocumentUseCases:
             except Exception:  # noqa: BLE001 - committed data must still be acknowledged
                 # The authoritative document and revision have already committed. A failed
                 # derived mirror must not turn that acknowledged write into a stale retry.
-                return DocumentSaveResult(revision, ("backup.mirror_failed",), health)
-            return DocumentSaveResult(revision, health=health)
+                return DocumentSaveResult(
+                    stored.revision, ("backup.mirror_failed",), health, outcome=stored.outcome
+                )
+            return DocumentSaveResult(stored.revision, health=health, outcome=stored.outcome)
 
 
 __all__ = ["DocumentUseCases", "InvalidChapterStoryTime", "InvalidDocumentState"]

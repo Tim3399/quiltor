@@ -3,6 +3,7 @@ import manuscriptWire from "../../../../../contracts/fixtures/application-api/ma
 import storyWorldWire from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsWire from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import backupGatewayError from "../../../../../contracts/fixtures/application-api/structured-error/backup-gateway.v1.json";
+import { NetworkFailure } from "../application";
 import { createBackupHttpGateway } from "./backup";
 import { createHttpApplicationState } from "./request";
 
@@ -393,7 +394,7 @@ describe("backup HTTP port", () => {
     }
   });
 
-  it("preserves native fetch rejection identity for every POST operation", async () => {
+  it("words a lost connection for every POST operation and leaves an abort alone", async () => {
     const operations = [
       (gateway: ReturnType<typeof createBackupHttpGateway>) =>
         gateway.saveSnapshot("Sichern", false),
@@ -402,16 +403,23 @@ describe("backup HTTP port", () => {
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.restore("snapshot-1"),
     ];
 
-    for (const error of [
-      new TypeError("fetch failed"),
-      new DOMException("cancelled", "AbortError"),
-    ]) {
-      for (const invoke of operations) {
-        vi.stubGlobal("fetch", vi.fn().mockRejectedValue(error));
-        await expect(invoke(createBackupHttpGateway(createHttpApplicationState()))).rejects.toBe(
-          error,
-        );
-      }
+    const lost = new TypeError("fetch failed");
+    const abort = new DOMException("cancelled", "AbortError");
+    for (const invoke of operations) {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(lost));
+      const failure = await invoke(createBackupHttpGateway(createHttpApplicationState())).catch(
+        (error) => error,
+      );
+      expect(failure).toBeInstanceOf(NetworkFailure);
+      expect(failure).toMatchObject({
+        message:
+          "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+        cause: lost,
+      });
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+      await expect(invoke(createBackupHttpGateway(createHttpApplicationState()))).rejects.toBe(
+        abort,
+      );
     }
   });
 

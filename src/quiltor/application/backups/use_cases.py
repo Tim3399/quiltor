@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -169,8 +171,16 @@ class BackupUseCases:
             context,
             entry,
             fetch=lambda digest: self._remote.fetch_blob(context, digest, authorization),
+            prepare=lambda staged: self._worlds.prepare_restore(
+                staged, owner_sub, previous_revisions, uuid.uuid4().hex
+            ),
+            guard=lambda database: self._worlds.check_restore_target(
+                database, owner_sub, previous_revisions
+            ),
         )
-        self._worlds.finalize_restore(world_id, owner_sub, previous_revisions)
+        # Derived files; what fails here is written when the world is opened.
+        with contextlib.suppress(Exception):  # the authoritative restore already committed
+            self._worlds.refresh_mirrors(world_id)
         return {
             "ok": True,
             **result,
@@ -216,21 +226,27 @@ class BackupUseCases:
             previous_revisions = self._documents.revision_checkpoint(location.database)
             if self._documents.exists(location.database):
                 self._keep_before_restore(context, location)
-            result = self._history.restore(context, entry, fetch=None)
-            self._worlds.finalize_restore(world_id, owner_sub, previous_revisions)
+            result = self._history.restore(
+                context,
+                entry,
+                fetch=None,
+                prepare=lambda staged: self._worlds.prepare_restore(
+                    staged, owner_sub, previous_revisions, uuid.uuid4().hex
+                ),
+                guard=lambda database: self._worlds.check_restore_target(
+                    database, owner_sub, previous_revisions
+                ),
+            )
             answer = {
                 "ok": True,
                 "restored": result.get("restored", entry["id"]),
                 "files": result.get("files", 0),
             }
             try:
-                manuscript = self._documents.load("manuscript", location.database)
-                story_world = self._documents.load("figures", location.database)
-                self._local.mirror_manuscript(manuscript["chapters"], location.manuscript_mirrors)
-                self._local.mirror_story_world(story_world, location.story_world_mirrors)
+                refreshed = self._worlds.refresh_mirrors(world_id)
             except Exception:  # noqa: BLE001 - the authoritative restore already committed
-                return {**answer, "warnings": ["backup.mirror_failed"]}
-            return answer
+                refreshed = False
+            return answer if refreshed else {**answer, "warnings": ["backup.mirror_failed"]}
 
     def login_status(self, endpoint: str) -> dict[str, Any]:
         return self._login.status(endpoint)

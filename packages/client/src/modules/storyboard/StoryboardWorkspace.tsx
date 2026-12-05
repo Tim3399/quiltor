@@ -67,6 +67,28 @@ import {
 } from "./storyboardCanvasModel";
 import "./StoryboardWorkspace.css";
 
+/**
+ * Where the element library is a sheet over the map and hides part of the board or of its dock.
+ * Up to 820px wide it is a sheet (StoryboardWorkspace.css); the sheet ends at 705px at most
+ * (685px from 768px wide), and the dock's tower of five buttons begins 276px above the bottom of
+ * the window, so below 981px of height at least one button lies under the sheet, and below 521px
+ * the sheet takes the whole map (T-449, D-385: measured in dev/D-T-449-1.md). A library that is
+ * open at the start hides the board there; it begins closed, and the toolbar's button opens it.
+ * Beside the map (wider than 820px) and in a window that is high enough it begins open as before.
+ *
+ * An empty storyboard keeps it open: the library is where the first card comes from, and the
+ * map has nothing to be hidden.
+ */
+const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 980px)";
+
+function libraryCoversMap(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia(LIBRARY_COVERS_MAP_QUERY).matches
+  );
+}
+
 export type StoryboardWorkspaceProps = {
   state: StoryboardState;
   /** The open world: the element library remembers its folded groups per world. */
@@ -125,7 +147,16 @@ function StoryboardWorkspaceInner({
   const [boardTrail, setBoardTrail] = useState<string[]>([activeBoardId]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
-  const [libraryOpen, setLibraryOpen] = useState(true);
+  // Closed at the start where it would hide the board, unless the board is empty (see
+  // LIBRARY_COVERS_MAP_QUERY).
+  const [libraryOpen, setLibraryOpen] = useState(
+    () =>
+      !libraryCoversMap() ||
+      !state.nodes.some((node) => node.boardId === (boards[0]?.id ?? DEFAULT_STORYBOARD_ID)),
+  );
+  // Whether the author opened or closed the library herself; only then is her choice kept when
+  // the window turns. Until then it follows the window (F-449-1).
+  const libraryChosen = useRef(false);
   const [minimapVisible, setMinimapVisible] = useState(true);
   const { interactive, setInteractive, arrangementProps } = useArrangementLock();
   const [query, setQuery] = useState("");
@@ -148,6 +179,32 @@ function StoryboardWorkspaceInner({
     () => state.edges.filter((edge) => edge.boardId === currentBoardId),
     [currentBoardId, state.edges],
   );
+  // The window changes into the range where the library hides the board: close it, unless the
+  // author chose it herself or the board is empty.
+  const boardIsEmptyRef = useLatest(activeNodes.length === 0);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia(LIBRARY_COVERS_MAP_QUERY);
+    const follow = () => {
+      if (media.matches && !libraryChosen.current && !boardIsEmptyRef.current)
+        setLibraryOpen(false);
+    };
+    media.addEventListener?.("change", follow);
+    return () => media.removeEventListener?.("change", follow);
+  }, []);
+  // The board that is shown changes (switcher, a new board, a jump to a card or board on another
+  // one): the same rule as at the start, for the board now shown. The start value was read for the
+  // first board; a target on another board, or any later change, left it standing (F-449-2).
+  // Her own choice stays. An empty board opens it; where it would hide the board it closes; where
+  // it hides nothing the state stays as it is, because placing a card closes it by itself on a
+  // narrow window and a change of board must not undo that (F-466-1).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the shown board changes, not when its cards do
+  useEffect(() => {
+    if (libraryChosen.current) return;
+    if (boardIsEmptyRef.current) setLibraryOpen(true);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the change of board arrives through several paths (switcher, new board, jump to a card or board, undo, deletion), each calling setActiveBoardId; the rule reads the window (matchMedia) and whether the shown board is empty after the commit, and her own choice lives in a ref a render may not read, so it cannot be derived in render or hung on one event handler
+    else if (libraryCoversMap()) setLibraryOpen(false);
+  }, [currentBoardId]);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
     setSelectedId(null);
     setSelectedEdgeId(edgeId);
@@ -766,7 +823,10 @@ function StoryboardWorkspaceInner({
         onAddBoard={addBoard}
         onAddNote={() => addNote()}
         onAddGroup={addGroup}
-        onLibraryOpenChange={setLibraryOpen}
+        onLibraryOpenChange={(open) => {
+          libraryChosen.current = true;
+          setLibraryOpen(open);
+        }}
         onUndo={onUndo}
         onRedo={onRedo}
         onMoveForward={() => moveSelectedInLayer("forward")}

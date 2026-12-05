@@ -1,0 +1,711 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useEffect } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import type { Manuscript } from "../../modules/manuscript";
+import type { FigureState } from "../../modules/story-world";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { App } from "../Application";
+import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import { type DraftHolder, keepPageDraft, listDrafts, type SaveMark } from "./draftStore";
+import { draftKeys } from "./draftTestSupport";
+import type { useHistoryState } from "./useHistoryState";
+
+// T-427: unsaved work is kept on this device, offered again and taken over.
+
+const shell = vi.hoisted(() => ({
+  account: { sub: "ada", email: "ada@example.org" } as { sub?: string; email?: string } | null,
+  holder: { kind: "user", sub: "ada" } as { kind: "user"; sub: string } | { kind: "local" } | null,
+  logout: () => Promise.resolve({}),
+  leave: (): void => undefined,
+}));
+// Whether the selected world is still the one the documents were loaded for.
+const selected = vi.hoisted(() => ({ here: true }));
+
+// Every change a history is given, with its options (T-454: a value from outside replaces the
+// editor's text instead of being merged into what the author is typing).
+const changes = vi.hoisted(() => [] as { value: unknown; options: unknown }[]);
+vi.mock("./useHistoryState", async (original) => {
+  const actual = await original<typeof import("./useHistoryState")>();
+  return {
+    ...actual,
+    useHistoryState: (() => {
+      const history = actual.useHistoryState();
+      const { change } = history;
+      return {
+        ...history,
+        change: ((value: never, options?: never) => {
+          changes.push({ value, options });
+          return change(value, options);
+        }) as typeof change,
+      };
+    }) as typeof actual.useHistoryState,
+  };
+});
+
+vi.mock("../world/useWorldSession", () => ({
+  useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
+    useEffect(() => {
+      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
+    }, [load]);
+    return {
+      worlds: [{ id: "world-b", title: "Zweite Welt" }],
+      world: { id: "world-a", title: "Welt" },
+      close: vi.fn(),
+      isSelected: (binding: WorldBinding) => selected.here && binding.worldId === "world-a",
+    };
+  },
+}));
+vi.mock("../shell/useShellStatus", () => ({
+  useShellStatus: () => ({
+    account: shell.account,
+    holder: shell.holder,
+    askAgain: () => undefined,
+    version: "3.26.3",
+    logout: shell.logout,
+    leave: shell.leave,
+  }),
+}));
+vi.mock("../shell/useCapabilities", () => ({
+  useCapabilities: () => ({
+    instance: { multiUser: true, signOut: true, deviceSync: true },
+  }),
+}));
+vi.mock("../shell/useTheme", () => ({
+  useTheme: () => ({
+    theme: "light",
+    preference: "light",
+    setPreference: vi.fn(),
+    toggleTheme: vi.fn(),
+  }),
+}));
+vi.mock("./WorkspaceSurface", () => ({
+  WorkspaceSurface: ({
+    manuscript,
+    manuscriptHistory,
+    figureHistory,
+    documentsReady,
+  }: {
+    manuscript: Manuscript;
+    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
+    figureHistory: ReturnType<typeof useHistoryState<FigureState>>;
+    documentsReady: boolean;
+  }) =>
+    documentsReady ? (
+      <>
+        <button
+          type="button"
+          onClick={() =>
+            manuscriptHistory.change({
+              ...manuscript,
+              chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
+            })
+          }
+        >
+          {manuscript.chapters[0].body}
+        </button>
+        <button type="button" onClick={() => figureHistory.change({ nodes: [], edges: [] })}>
+          Figur
+        </button>
+      </>
+    ) : (
+      <p role="status">Kapitel lädt …</p>
+    ),
+}));
+
+function documents(body: string): LoadedWorldDocuments {
+  return {
+    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
+    figures: { nodes: [], edges: [] },
+    storyboards: { boards: [], nodes: [], edges: [] },
+    orphanedMentions: 0,
+  };
+}
+
+const ADA: DraftHolder = { kind: "user", sub: "ada" };
+const DRAFT = { chapters: [{ id: "chapter-1", title: "Eins", body: "Entwurf", note: "" }] };
+const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
+const ended = () =>
+  new ApplicationGatewayError("Bitte melde dich an, um fortzufahren.", "auth.unauthenticated", {
+    category: "unauthorized",
+  });
+
+function renderApp() {
+  return render(
+    <I18nProvider>
+      <App />
+    </I18nProvider>,
+  );
+}
+
+const lost = () => new NetworkFailure("Keine Antwort.", new TypeError("Failed to fetch"));
+const conflict = () =>
+  new ApplicationGatewayError("Revision geändert", "document.revision_conflict", {
+    category: "conflict",
+  });
+const MARK: SaveMark = { writer: "writer-1", seq: 3 };
+const pause = () => act(() => new Promise<void>((done) => setTimeout(done, 1200)));
+const soon = () => act(() => new Promise<void>((done) => setTimeout(done, 50)));
+
+/** Puts down a draft as a page did that is closed by now. */
+function earlier(over: { saves?: SaveMark[] } = {}) {
+  keepPageDraft(
+    { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
+    { value: DRAFT, baseRevision: 3, savedAt: Date.now() - 60_000, ...over },
+    { isAlive: () => false },
+  );
+}
+const drafts = () => listDrafts(ADA).map((found) => found.draft);
+const offer = () => screen.findByRole("heading", { name: /Ungespeicherter Entwurf/ });
+const noOffer = () =>
+  expect(screen.queryByRole("heading", { name: /Ungespeicherter Entwurf/ })).toBeNull();
+const adopt = async () => {
+  await offer();
+  fireEvent.click(screen.getByRole("button", { name: "Entwurf übernehmen" }));
+};
+const closeOffer = async () => {
+  await offer();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  fireEvent.click(screen.queryByRole("button", { name: /schlie/i }) ?? document.body);
+  await waitFor(noOffer);
+};
+const type = async (from: string) =>
+  fireEvent.click(await screen.findByRole("button", { name: from }));
+const body = (value: unknown) => (value as Manuscript).chapters[0].body;
+
+beforeEach(() => {
+  localStorage.clear();
+  selected.here = true;
+  shell.account = { sub: "ada", email: "ada@example.org" };
+  shell.holder = { kind: "user", sub: "ada" };
+  vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const application = quiltorClient.application;
+  vi.spyOn(application.storyWorld, "save").mockResolvedValue(saved);
+  vi.spyOn(application.storyboards, "save").mockResolvedValue(saved);
+  vi.spyOn(application.manuscript, "revision").mockReturnValue(4);
+  vi.spyOn(application.manuscript, "peek").mockResolvedValue({
+    document: documents("Serverstand").manuscript,
+    revision: 5,
+  });
+  vi.spyOn(application.storyWorld, "peek").mockResolvedValue({
+    document: { nodes: [], edges: [] },
+    revision: 1,
+  });
+  vi.spyOn(application.storyboards, "peek").mockResolvedValue({
+    document: { boards: [], nodes: [], edges: [] },
+    revision: 1,
+  });
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  localStorage.clear();
+});
+
+describe("a save the server did not confirm", () => {
+  it.each([
+    ["a lost connection", () => lost()],
+    [
+      "a proxy with no server behind it",
+      () => new ApplicationGatewayError("502", "unavailable", { category: "unavailable" }),
+    ],
+  ])("leaves a draft after %s, which is offered again and saved", async (_name, reason) => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(reason());
+    renderApp();
+    await type("Anfang");
+    await waitFor(() => expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+"]), {
+      timeout: 3000,
+    });
+    cleanup();
+
+    const saveExpected = vi
+      .spyOn(quiltorClient.application.manuscript, "saveExpected")
+      .mockResolvedValue(saved);
+    renderApp();
+    await adopt();
+    await screen.findByRole("button", { name: "Anfang+" });
+    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      4,
+      undefined,
+      expect.any(Function),
+    );
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+
+  it("leaves one when the page goes before the first save", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+    renderApp();
+    await type("Anfang");
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+"]);
+    cleanup();
+    renderApp();
+    await offer();
+  });
+
+  it("is let go of once the page stayed and the save was confirmed", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+    renderApp();
+    await type("Anfang");
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    await waitFor(() => expect(draftKeys()).toEqual([]), { timeout: 3000 });
+  });
+
+  it("leaves none for a conflict", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(conflict());
+    renderApp();
+    await type("Anfang");
+    await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 });
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it("leaves one for a decision about a conflict as well, and asks again (C)", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "saveMark").mockReturnValue(MARK);
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(conflict());
+    const saveExpected = vi
+      .spyOn(quiltorClient.application.manuscript, "saveExpected")
+      .mockRejectedValue(ended());
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
+    );
+    const decide = () =>
+      screen.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" });
+    await waitFor(() => expect(decide()).toBeEnabled());
+    fireEvent.click(decide());
+    await waitFor(() => expect(drafts()).toHaveLength(1));
+    expect(drafts()[0]).not.toHaveProperty("baseRevision");
+    expect(drafts()[0]).not.toHaveProperty("saves");
+    cleanup();
+
+    saveExpected.mockClear();
+    renderApp();
+    await adopt();
+    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    expect(saveExpected).not.toHaveBeenCalled();
+    expect(drafts()).toHaveLength(1);
+  });
+});
+
+describe("taking a draft over", () => {
+  it("sends the saves it contains, and names its own before the answer", async () => {
+    earlier({ saves: [MARK] });
+    const [before] = drafts();
+    let answer!: (result: typeof saved) => void;
+    const saveExpected = vi
+      .spyOn(quiltorClient.application.manuscript, "saveExpected")
+      .mockImplementation((_data, _revision, _continues, onSent) => {
+        onSent?.({ writer: "writer-2", seq: 1 });
+        return new Promise((resolve) => {
+          answer = resolve;
+        });
+      });
+    renderApp();
+    await adopt();
+    expect(saveExpected).toHaveBeenCalledExactlyOnceWith(DRAFT, 3, [MARK], expect.any(Function));
+    expect(drafts()).toEqual([{ ...before, saves: [MARK, { writer: "writer-2", seq: 1 }] }]);
+    await act(async () => answer(saved));
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+
+  it("writes nothing down when nothing was sent", async () => {
+    earlier({ saves: [MARK] });
+    const before = drafts();
+    const saveExpected = vi.spyOn(quiltorClient.application.manuscript, "saveExpected");
+    renderApp();
+    await offer();
+    selected.here = false;
+    await adopt();
+    await soon();
+    expect(saveExpected).not.toHaveBeenCalled();
+    expect(drafts()).toEqual(before);
+  });
+
+  it("goes on though the device refuses to write the draft again", async () => {
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(
+      (_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return Promise.resolve(saved);
+      },
+    );
+    renderApp();
+    await offer();
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key.startsWith("quiltor.draft.")) throw new DOMException("", "QuotaExceededError");
+      setItem(key, value);
+    });
+    await adopt();
+    await screen.findByRole("button", { name: "Entwurf" });
+    expect(draftKeys()).toEqual([]);
+  });
+
+  it("keeps the draft when the answer was lost, also after saving something else (F-428-1)", async () => {
+    earlier();
+    const [{ savedAt }] = drafts();
+    const key = draftKeys()[0];
+    const saveExpected = vi
+      .spyOn(quiltorClient.application.manuscript, "saveExpected")
+      .mockImplementationOnce((_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return Promise.reject(lost());
+      });
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+    renderApp();
+    await adopt();
+    expect(await screen.findByText("Keine Antwort.")).toBeVisible();
+    await closeOffer();
+    await type("Anfang");
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 });
+    await pause();
+    expect(draftKeys()).toEqual([key]);
+    expect(drafts()).toEqual([
+      { family: "manuscript", savedAt, baseRevision: 3, value: DRAFT, saves: [MARK] },
+    ]);
+    cleanup();
+
+    saveExpected.mockRejectedValue(conflict());
+    renderApp();
+    await adopt();
+    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 3, [MARK], expect.any(Function));
+    expect(draftKeys()).toEqual([key]);
+  });
+
+  it.each([
+    ["the server moved on", conflict(), 3],
+    ["the version it was written on is not known", undefined, undefined],
+  ])(
+    "replaces the text on the page when %s and the author has to decide",
+    async (_n, refusal, base) => {
+      keepPageDraft(
+        { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
+        { value: DRAFT, baseRevision: base, savedAt: Date.now() - 60_000 },
+        { isAlive: () => false },
+      );
+      vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockRejectedValue(refusal);
+      changes.length = 0;
+      renderApp();
+      await adopt();
+      await screen.findByRole("heading", { name: "Konflikt vergleichen" });
+      expect(changes).toEqual([{ value: DRAFT, options: { replacesText: true } }]);
+    },
+  );
+
+  it("makes no second draft of it while the author has to decide", async () => {
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockRejectedValue(conflict());
+    renderApp();
+    await adopt();
+    await screen.findByRole("heading", { name: "Konflikt vergleichen" });
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(draftKeys()).toHaveLength(1);
+    expect(drafts()[0].baseRevision).toBe(3);
+  });
+
+  it("cannot be turned away from while it is under way", async () => {
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    renderApp();
+    await adopt();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
+    const backdrop = screen.getByRole("dialog").parentElement as HTMLElement;
+    fireEvent.pointerDown(backdrop);
+    await soon();
+    await offer();
+  });
+
+  it("is followed by the comparison when the page changed in the meantime", async () => {
+    earlier();
+    let answer!: (result: typeof saved) => void;
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save");
+    renderApp();
+    await adopt();
+    await type("Anfang");
+    await act(async () => answer(saved));
+    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    // Neither text is gone: one is on the page, the other is what the server has.
+    expect(screen.getByText("Kapitel lädt …")).toBeInTheDocument();
+    await pause();
+    expect(save).not.toHaveBeenCalled();
+    act(() => void window.dispatchEvent(new Event("pagehide")));
+    expect(drafts().map(({ value, baseRevision }) => [body(value), baseRevision])).toEqual([
+      ["Anfang+", undefined],
+    ]);
+  });
+
+  it("does not put aside what was typed meanwhile when it is refused; it is offered again", async () => {
+    earlier();
+    let refuse!: (reason: unknown) => void;
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise((_resolve, reject) => {
+        refuse = reject;
+      }),
+    );
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
+    renderApp();
+    await adopt();
+    await type("Anfang");
+    await act(async () => refuse(conflict()));
+    expect(screen.queryByRole("heading", { name: "Konflikt vergleichen" })).toBeNull();
+    await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 });
+    expect(body(save.mock.calls[0][0])).toBe("Anfang+");
+    await offer();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("is not possible where this version cannot send it; the text can be downloaded", async () => {
+    keepPageDraft(
+      { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
+      { value: { chapters: "kaputt" }, baseRevision: 4 },
+      { isAlive: () => false },
+    );
+    const file = vi
+      .spyOn(quiltorClient.platform.files, "save")
+      .mockResolvedValue({ status: "saved" });
+    renderApp();
+    await offer();
+    expect(
+      screen.getByText(
+        "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Entwurf übernehmen" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Entwurf herunterladen" }));
+    await waitFor(() => expect(file).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Entwurf verwerfen" }));
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+});
+
+describe("what is promised without a connection", () => {
+  const KEPT = "Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
+
+  it("is a draft only while everything unsaved is kept as one", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(lost());
+    vi.spyOn(quiltorClient.application.storyWorld, "save").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    renderApp();
+    await type("Anfang");
+    const notice = () => document.querySelector(".app-notice");
+    await waitFor(() => expect(notice()).toHaveTextContent(KEPT), { timeout: 3000 });
+    await type("Figur");
+    expect(notice()).not.toHaveTextContent(KEPT);
+    expect(notice()).toHaveTextContent(
+      "Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
+  });
+});
+
+describe("a draft that does not fit (F-427-1)", () => {
+  const NO_SPACE =
+    "Deine letzten Änderungen passen nicht mehr als Entwurf in diesen Browser. Lass dieses Fenster offen, sonst können sie verloren gehen.";
+  const OTHERS = "Ältere Entwürfe belegen Platz.";
+  const FREED = "Deine letzten Änderungen liegen jetzt als Entwurf in diesem Browser.";
+  const notice = () => document.querySelector<HTMLElement>(".app-notice");
+  const alive = { pages: [] as string[] };
+
+  beforeEach(() => {
+    alive.pages = [];
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: () => Promise.resolve(),
+        query: () =>
+          Promise.resolve({ held: alive.pages.map((page) => ({ name: `quiltor-draft:${page}` })) }),
+      },
+    });
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(navigator, "locks");
+  });
+
+  function inWorld(worldId: string, page: string, worldTitle?: string) {
+    keepPageDraft(
+      { holder: ADA, worldId, family: "manuscript", page },
+      { value: DRAFT, baseRevision: 4, savedAt: Date.now() - 60_000, worldTitle },
+      { isAlive: () => false },
+    );
+  }
+  /** The device takes as many drafts as it has now, and not one more. */
+  function full() {
+    const room = draftKeys().length;
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      const others = draftKeys().filter((other) => other !== key && !other.endsWith(":probe"));
+      if (key.startsWith("quiltor.draft.v2:user") && others.length >= room)
+        throw new DOMException("", "QuotaExceededError");
+      setItem(key, value);
+    });
+  }
+  async function typeWhere(reason: unknown) {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(reason);
+    renderApp();
+    await type("Anfang");
+    await waitFor(() => expect(notice()).not.toBeNull(), { timeout: 3000 });
+  }
+
+  it("says so in the place of the lost connection, which the save status still names", async () => {
+    full();
+    await typeWhere(lost());
+    expect(notice()).toHaveTextContent(NO_SPACE);
+    expect(notice()).not.toHaveTextContent(OTHERS);
+    expect(document.querySelector(".app-save-status")).toHaveTextContent(
+      "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
+    // Nothing here to delete: the text itself can be rescued.
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwurf retten" }),
+    );
+    expect(
+      await screen.findByRole("heading", { name: "Ungespeicherten Entwurf retten" }),
+    ).toBeVisible();
+  });
+
+  it("says so after the session ended, too", async () => {
+    full();
+    await typeWhere(ended());
+    expect(notice()).toHaveTextContent(NO_SPACE);
+    expect(document.querySelector(".app-save-status")).toHaveTextContent(
+      "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
+  });
+
+  it("is not what a blocked store is called", async () => {
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "SecurityError");
+    });
+    await typeWhere(lost());
+    expect(notice()).toHaveTextContent(
+      "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+    );
+    expect(notice()).not.toHaveTextContent(NO_SPACE);
+  });
+
+  it("shows the account's other drafts; deleting one makes room, after a question", async () => {
+    inWorld("world-b", "b1");
+    inWorld("world-weg", "b2");
+    inWorld("world-papierkorb", "b3", "Alte Welt");
+    localStorage.setItem(
+      "quiltor.draft.v2:user:ben:world-b:manuscript:fremd",
+      JSON.stringify({ family: "manuscript", savedAt: Date.now(), value: DRAFT }),
+    );
+    full();
+    await typeWhere(lost());
+    expect(notice()).toHaveTextContent(`${NO_SPACE} ${OTHERS}`);
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwürfe ansehen" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
+    expect(list).toHaveTextContent("Lade einen Entwurf herunter oder lösche ihn");
+    expect(list).toHaveTextContent("Manuskript in „Zweite Welt“");
+    expect(list).toHaveTextContent("Manuskript in einer unbekannten Welt, ");
+    expect(list).toHaveTextContent("Manuskript in „Alte Welt“");
+    expect(within(list).getAllByRole("listitem")).toHaveLength(3);
+    expect(within(list).queryByRole("button", { name: /übernehmen/ })).toBeNull();
+
+    const remove = await within(list).findByRole("button", {
+      name: /^Entwurf löschen: Manuskript in „Zweite Welt“/,
+    });
+    fireEvent.click(remove);
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent(
+      "Dieser Entwurf wird aus diesem Browser gelöscht. Das lässt sich nicht rückgängig machen.",
+    );
+    expect(question).toHaveTextContent("Manuskript in „Zweite Welt“, ");
+    fireEvent.click(within(question).getByRole("button", { name: "Abbrechen" }));
+    expect(draftKeys()).toHaveLength(4);
+    remove.focus();
+    fireEvent.click(remove);
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Entwurf löschen",
+      }),
+    );
+    await waitFor(() => expect(list).toHaveTextContent(FREED));
+    // The button it was deleted with is gone; the keyboard stays in the list.
+    expect(list).toContainElement(document.activeElement as HTMLElement);
+    expect(notice()).toHaveTextContent(FREED);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+", "Entwurf", "Entwurf"]);
+    expect(draftKeys()).toHaveLength(4);
+    // What was just kept names its world itself.
+    expect(drafts()[0].worldTitle).toBe("Welt");
+  });
+
+  it("offers no deleting of a page's draft that is still open, its own included", async () => {
+    inWorld("world-b", "lebt");
+    inWorld("world-b", "zu");
+    alive.pages = ["lebt"];
+    full();
+    await typeWhere(lost());
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwürfe ansehen" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
+    await soon();
+    expect(within(list).getAllByRole("button", { name: /^Entwurf herunterladen/ })).toHaveLength(2);
+    expect(within(list).getAllByRole("button", { name: /^Entwurf löschen/ })).toHaveLength(1);
+  });
+
+  it("keeps the own draft, once it is there, out of reach of deleting", async () => {
+    inWorld("world-b", "zu");
+    inWorld("world-b", "auch");
+    full();
+    await typeWhere(lost());
+    fireEvent.click(
+      within(notice() as HTMLElement).getByRole("button", { name: "Entwürfe ansehen" }),
+    );
+    const list = await screen.findByRole("dialog", { name: "Entwürfe in diesem Browser" });
+    fireEvent.click((await within(list).findAllByRole("button", { name: /^Entwurf löschen/ }))[0]);
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "Entwurf löschen",
+      }),
+    );
+    await waitFor(() => expect(list).toHaveTextContent("Manuskript in „Welt“"));
+    expect(within(list).getAllByRole("button", { name: /^Entwurf herunterladen/ })).toHaveLength(2);
+    expect(within(list).getAllByRole("button", { name: /^Entwurf löschen/ })).toHaveLength(1);
+  });
+
+  it("is tried again when another tab lets go of a draft", async () => {
+    inWorld("world-b", "b1");
+    full();
+    await typeWhere(lost());
+    // Listening begins right after the row is shown.
+    await soon();
+    const key = draftKeys()[0];
+    localStorage.removeItem(key);
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: null })));
+    expect(notice()).toHaveTextContent(FREED);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+"]);
+  });
+
+  it("is not tried again for what another tab wrote", async () => {
+    inWorld("world-b", "b1");
+    full();
+    await typeWhere(lost());
+    // Listening begins right after the row is shown.
+    await soon();
+    const key = draftKeys()[0];
+    localStorage.removeItem(key);
+    act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: "x" })));
+    expect(notice()).toHaveTextContent(NO_SPACE);
+  });
+});

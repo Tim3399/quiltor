@@ -13,6 +13,8 @@ export const worlds = {
     "Eine fertige Welt zum Ausprobieren. Sie wird erst zu deiner, wenn du etwas änderst.",
   examplePreviewBar: "Beispielwelt – sobald du etwas änderst, wird sie zu deiner Welt.",
   examplePreviewExpired: "Diese Vorschau ist abgelaufen.",
+  examplePreviewUnsaved:
+    "Diese Vorschau ist abgelaufen und lässt sich nicht mehr speichern. Rette deinen Entwurf und lade dann die Seite neu.",
   exampleWorldLabel: "Beispielwelt",
   lastChanged: "Zuletzt geändert",
   deleteWorld: "Welt löschen",
@@ -28,6 +30,9 @@ export const worlds = {
   trashEmpty: "Der Papierkorb ist leer.",
   retryTrash: "Erneut laden",
   deletedAt: "Gelöscht am",
+  trashPurgeInterrupted: "Löschen wurde abgebrochen",
+  worldRestoredAfterPurgeBegan:
+    "Die Welt ist wieder da. Das endgültige Löschen war schon begonnen: Der Text ist vollständig, ältere Versionen und Sicherungen können fehlen.",
   restoreWorld: "Wiederherstellen",
   purgeWorld: "Endgültig löschen",
   purgeWorldTitle: "Welt endgültig löschen",
@@ -43,6 +48,7 @@ export const worlds = {
   createWorld: "Welt erstellen",
   loadingWorlds: "Welten werden geladen …",
   openingWorkshop: "Werkstatt wird geöffnet …",
+  openingSlow: "Das dauert länger als sonst.",
   unreachable: "Werkstatt nicht erreichbar",
   restartServerHint: "Starte den lokalen Server mit {code} und lade die Seite neu.",
   languageChoice: "Sprache",
