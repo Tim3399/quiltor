@@ -64,6 +64,19 @@ export type EditorTextSelection = {
   rect: { left: number; top: number; width: number; height: number };
 };
 
+/**
+ * The search bar is pinned to the top of the scrolling manuscript (`position: sticky`). A caret
+ * that is scrolled into view has to stop below it, not behind it (T-457, F-457-3): the room the
+ * bar takes while pinned is its offset from the top plus its own height, and a little air.
+ */
+function searchBarMargin(view: EditorView) {
+  const bar = view.dom
+    .closest(".editor-document")
+    ?.querySelector<HTMLElement>(".text-search-navigation");
+  if (!bar) return null;
+  return { top: (Number.parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight + 4 };
+}
+
 /** Where the editor's document starts inside an enclosing scroller, in that scroller's offsets. */
 function documentOffsetIn(view: EditorView, scroller: HTMLElement) {
   return view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
@@ -393,6 +406,7 @@ export function ManuscriptEditor({
           }),
           // Ctrl+End, Ctrl+Home, Page Up and Down work on the document, not on the drawn lines.
           keymap.of(editorNavigationKeymap),
+          EditorView.scrollMargins.of(searchBarMargin),
           // Formatting belongs to the editor, not to the window: App.tsx's global handler
           // would fire in every field of the app, including ones where bold means nothing.
           keymap.of([
