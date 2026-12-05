@@ -1,10 +1,10 @@
 import type { Locator, Page, Response } from "@playwright/test";
 import { encodeStoryWorldDocument } from "./support/application-api";
+import { revisionFromEtag } from "./support/etag";
+import { seedExampleWorld } from "./support/example-world";
 import { clickVisibleGraphEdge } from "./support/graph-interaction";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
-import { seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
-import { revisionFromEtag } from "./support/etag";
 
 function waitForSuccessfulStoryboardWrite(page: Page, payloadMarker: string) {
   return page.waitForResponse(
@@ -279,6 +279,51 @@ test("uncritical storyboard cards can be deleted and restored from the keyboard"
   expect(persisted.payload.nodes.filter((node) => node.kind === "note")).toEqual([
     expect.objectContaining({ id: deleteNoteId }),
   ]);
+});
+
+test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "Keyboard handling is viewport-independent.");
+
+  const world = await createTestWorld(page, `Storyboard Behind Dialog ${crypto.randomUUID()}`);
+  await openStoryboard(page, world.id);
+  const toolbar = page.getByRole("toolbar", { name: "Storyboard-Werkzeuge" });
+  const created = waitForSuccessfulStoryboardWrite(page, '"kind":"note"');
+  await toolbar.getByRole("button", { name: "Notiz hinzufügen", exact: true }).click();
+  const noteId = writtenStoryboard(await created).payload.nodes.find(
+    (node) => node.kind === "note",
+  )?.id;
+  if (!noteId) throw new Error("The Storyboard note was not created");
+  const note = page.locator(`.react-flow__node[data-id="${noteId}"]`);
+  await note.locator(".storyboard-node__header").click();
+  await expect(note.locator(".storyboard-node")).toHaveClass(/is-selected/);
+
+  // The command palette is a modal dialog. Focus falls back to the page when a button in a
+  // dialog is disabled; the keys then land on the body, outside the dialog.
+  await page.keyboard.press("ControlOrMeta+k");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  for (const key of ["Delete", "Backspace", "ControlOrMeta+z"]) await page.keyboard.press(key);
+  await page.waitForTimeout(1500);
+  await expect(note).toBeVisible();
+  const stored = await loadedStoryboard(page, world.id);
+  expect(stored.payload.nodes.map((node) => node.id)).toContain(noteId);
+
+  // The card was still selected all along: once the dialog is gone, Delete removes it.
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  const deleted = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/storyboards") &&
+      response.request().method() === "PUT" &&
+      !response.request().postData()?.includes(noteId) &&
+      response.ok(),
+  );
+  await page.keyboard.press("Delete");
+  await deleted;
+  await expect(note).toHaveCount(0);
 });
 
 test("a world reference can be dragged onto the empty storyboard centre", async ({
