@@ -90,10 +90,17 @@ describe("a running request that waits for the GPU (T-433)", () => {
   it("announces nothing itself: the engine's panel does", () => {
     const store = conversation();
     act(() => store.setWaiting(true));
+    // The only live region in the conversation is the empty one of the extraction notice (T-416),
+    // which stands in the page before a reply arrives. The wait adds none of its own.
+    const extractionAnnouncement = (element: Element) =>
+      element.matches("p.sr-only") && element.textContent === "";
     for (const role of ["status", "alert", "log"]) {
-      expect(screen.queryByRole(role)).not.toBeInTheDocument();
+      const own = screen.queryAllByRole(role).filter((element) => !extractionAnnouncement(element));
+      expect(own).toEqual([]);
     }
-    expect(screen.getByText(WAITING).closest("[aria-live]")).toBeNull();
+    const waiting = screen.getByText(WAITING);
+    expect(waiting.closest("[aria-live], [role]")).toBeNull();
+    expect(waiting.querySelector("[aria-live], [role]")).toBeNull();
   });
 
   it("says so beside the progress of a world update", () => {
