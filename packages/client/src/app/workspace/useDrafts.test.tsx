@@ -469,6 +469,51 @@ describe("the offer", () => {
     expect(locks.waiting()).toBe(0);
   });
 
+  it("offers the first of several open pages that is closed, and waits on for the rest (F-484-1)", async () => {
+    const locks = fakeLocks("b", "c");
+    earlier("b", text("eins"));
+    earlier("c", text("zwei"));
+    const hook = use();
+    await later();
+    expect(offered(hook)).toBeUndefined();
+    expect(locks.waiting()).toBe(2);
+    act(() => locks.close("b"));
+    await waitFor(() => expect(offered(hook)).toBe("b"));
+    // The other page is still asked for, and nothing is offered for it while it is open.
+    expect(locks.asked).toEqual(["b", "c"]);
+    expect(locks.waiting()).toBe(1);
+  });
+
+  it("offers the last of several open pages too, when it is the one closed first (F-484-1)", async () => {
+    const locks = fakeLocks("b", "c");
+    // b holds what the server has: nothing to offer once it is closed.
+    earlier("b", text("Anfang"));
+    earlier("c", text("zwei"));
+    const hook = use();
+    await later();
+    act(() => locks.close("c"));
+    await waitFor(() => expect(offered(hook)).toBe("c"));
+    expect(locks.waiting()).toBe(1);
+  });
+
+  it("looks once when a page closes whose draft the server has, and waits on for the other (F-484-1)", async () => {
+    const locks = fakeLocks("b", "c");
+    earlier("b", text("Anfang"));
+    earlier("c", text("zwei"));
+    const hook = use();
+    await later();
+    act(() => locks.close("b"));
+    await later();
+    expect(offered(hook)).toBeUndefined();
+    expect(locks.asked).toEqual(["b", "c", "c"]);
+    expect(locks.waiting()).toBe(2);
+    act(() => locks.close("c"));
+    await waitFor(() => expect(offered(hook)).toBe("c"));
+    await later();
+    expect(locks.asked).toEqual(["b", "c", "c"]);
+    expect(locks.waiting()).toBe(0);
+  });
+
   it("asks for the lock of other pages only, never for its own", async () => {
     const locks = fakeLocks();
     const hook = use();
