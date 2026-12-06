@@ -834,6 +834,71 @@ describe("the lock that says that this page is open", () => {
   });
 });
 
+describe("the lock of a page that is left (T-484)", () => {
+  function locked() {
+    const released: string[] = [];
+    const request = vi.fn((name: string, run: () => Promise<void>) =>
+      run().then(() => void released.push(name)),
+    );
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: { request, query: () => Promise.resolve({ held: [] }) },
+    });
+    return { request, released };
+  }
+  const pageEvent = (type: "pagehide" | "pageshow", persisted: boolean) =>
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent(type, { persisted }));
+    });
+
+  it("is let go of at once when the page is left, and not asked for again on the way out", async () => {
+    const { request, released } = locked();
+    const { keep, drafts } = use();
+    keep(text("neu"));
+    pageEvent("pagehide", false);
+    // What the autosave puts down on leaving comes after, and asks for no lock.
+    keep(text("neu und mehr"), LEAVING);
+    await waitFor(() => expect(released).toEqual([`quiltor-draft:${drafts().page}`]));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(own(drafts().page)?.value).toEqual(text("neu und mehr"));
+  });
+
+  it("is kept while the author only switches to another tab", async () => {
+    const { released } = locked();
+    const { keep } = use();
+    keep(text("neu"));
+    act(() => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await later();
+    expect(released).toEqual([]);
+    Reflect.deleteProperty(document, "visibilityState");
+  });
+
+  it("is asked for again when the page comes back from the back/forward cache with work put down", async () => {
+    const { request, released } = locked();
+    const { keep, drafts } = use();
+    keep(text("neu"));
+    pageEvent("pagehide", true);
+    await waitFor(() => expect(released).toHaveLength(1));
+    pageEvent("pageshow", true);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(request.mock.calls[1][0]).toBe(`quiltor-draft:${drafts().page}`);
+    // A page loaded anew is a new page; only a restored one asks again.
+    pageEvent("pageshow", false);
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it("is not asked for on the way back when nothing is put down", () => {
+    const { request } = locked();
+    use();
+    pageEvent("pagehide", true);
+    pageEvent("pageshow", true);
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
 describe("a world that is gone for good", () => {
   it("takes its drafts along", () => {
     earlier("alt", text("eins"));

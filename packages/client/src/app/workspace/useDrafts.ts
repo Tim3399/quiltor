@@ -150,6 +150,30 @@ export function useDrafts({
     holdRef.current = undefined;
   }, []);
   useEffect(() => letGo, [letGo]);
+  // A page that is left lets go of its lock itself, at once (T-484): the browser may hold the
+  // document of a reloaded page for seconds, and until then the new page could not offer its
+  // draft. A switch to another tab is no leaving: the page stays open, and so does its lock.
+  // This listener runs before the one of the autosave, which puts the draft down on leaving;
+  // `goneRef` keeps that from asking for the lock again. Back from the back/forward cache, the
+  // page holds it again if it still has work put down.
+  const goneRef = useRef(false);
+  useEffect(() => {
+    const leave = () => {
+      goneRef.current = true;
+      letGo();
+    };
+    const back = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      goneRef.current = false;
+      if (putDown.size > 0) holdRef.current ??= holdPage(page);
+    };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", back);
+    return () => {
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", back);
+    };
+  }, [letGo, page, putDown]);
   const [decisions, setDecisions] = useState(0);
   const [postponed, setPostponed] = useState<readonly string[]>([]);
   // The session was ended and the page left; the author stayed. Nothing is sent any more, and
@@ -203,7 +227,7 @@ export function useDrafts({
       }
       // Asked for before the draft lies there for another page to find (F-427-9).
       putDown.add(family);
-      holdRef.current ??= holdPage(page);
+      if (!goneRef.current) holdRef.current ??= holdPage(page);
       const started = Date.now();
       let characters = 0;
       const kept = keepPageDraft(
