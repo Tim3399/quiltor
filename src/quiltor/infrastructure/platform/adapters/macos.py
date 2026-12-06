@@ -78,6 +78,14 @@ def in_os_app_package() -> bool:
     return bool(os.environ.get("APP_SANDBOX_CONTAINER_ID"))
 
 
+def process_start(pid: int) -> str | None:
+    """macOS has no /proc: the start `ps` reports."""
+    started = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return started or None
+
+
 def os_name() -> str:
     return "macos"
 
