@@ -882,12 +882,12 @@ describe("the lock of a page that is left (T-484)", () => {
     keep(text("neu"));
     pageEvent("pagehide", true);
     await waitFor(() => expect(released).toHaveLength(1));
+    // Only a page restored from the cache asks again, not one shown as it is loaded.
+    pageEvent("pageshow", false);
+    expect(request).toHaveBeenCalledTimes(1);
     pageEvent("pageshow", true);
     expect(request).toHaveBeenCalledTimes(2);
     expect(request.mock.calls[1][0]).toBe(`quiltor-draft:${drafts().page}`);
-    // A page loaded anew is a new page; only a restored one asks again.
-    pageEvent("pageshow", false);
-    expect(request).toHaveBeenCalledTimes(2);
   });
 
   it("is not asked for on the way back when nothing is put down", () => {
