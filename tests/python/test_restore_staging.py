@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from quiltor.infrastructure.platform import restore_staging
+from quiltor.infrastructure.platform import restore_staging, system
 from quiltor.infrastructure.platform.restore_staging import (
     MARKER,
     MIN_AGE_SECONDS,
@@ -121,7 +121,7 @@ class RestoreStagingTests(unittest.TestCase):
     # a folder go: only the check of the entry itself keeps the target.
 
     def link(self, entry: Path, target: Path) -> None:
-        if sys.platform == "win32":
+        if system.os_name() == "windows":
             import _winapi
 
             _winapi.CreateJunction(str(target), str(entry))
@@ -207,7 +207,7 @@ class RestoreStagingTests(unittest.TestCase):
 
     # Windows: a process this one may not open still runs (F-473-3).
 
-    @unittest.skipUnless(sys.platform == "win32", "Windows process access")
+    @unittest.skipUnless(system.os_name() == "windows", "Windows process access")
     def test_a_process_that_may_not_be_opened_counts_as_running(self):
         for error, expected in ((5, UNREADABLE), (87, None)):
             with (

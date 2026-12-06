@@ -33,5 +33,12 @@ class SystemAdapter(Protocol):
 
     def machine_arch(self) -> str: ...
 
+    def process_start(self, pid: int) -> str | None:
+        """When `pid` started, as an opaque token; None if no such process runs.
+
+        `PROCESS_START_UNREADABLE` when it runs but its start cannot be read here.
+        """
+        ...
+
 
 __all__ = ["SystemAdapter"]

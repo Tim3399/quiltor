@@ -37,6 +37,7 @@ is_apple_silicon = _impl.is_apple_silicon
 in_os_app_package = _impl.in_os_app_package
 os_name = _impl.os_name
 machine_arch = _impl.machine_arch
+process_start = _impl.process_start
 
 
 def force_utf8_streams() -> None:
@@ -58,6 +59,7 @@ __all__ = [
     "is_apple_silicon",
     "machine_arch",
     "os_name",
+    "process_start",
     "reveal_in_file_manager",
     "spawn_flags",
     "strip_quarantine",

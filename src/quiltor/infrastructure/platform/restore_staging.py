@@ -15,8 +15,6 @@ import json
 import os
 import shutil
 import stat
-import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -25,6 +23,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
+
 PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
 MARKER = "quiltor-owner.json"
 #: A restore takes minutes; a day leaves room for a machine that slept.
@@ -32,57 +33,16 @@ MIN_AGE_SECONDS = 24 * 60 * 60
 #: Folders from before the marker: a week rules out a restore that is still running.
 UNMARKED_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 #: `process_start` of a process that runs but whose start this one may not read.
-UNREADABLE = "unreadable"
-
-
-def _windows_start(pid: int) -> str | None:
-    if sys.platform != "win32":
-        return None
-    import ctypes
-    from ctypes import wintypes
-
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
-    query_limited_information = 0x1000
-    handle = kernel32.OpenProcess(query_limited_information, False, pid)
-    if not handle:
-        # Only "no such process" means gone; a process we may not open still runs (F-473-3).
-        error_invalid_parameter = 87
-        return None if ctypes.get_last_error() == error_invalid_parameter else UNREADABLE
-    try:
-        times = [wintypes.FILETIME() for _ in range(4)]
-        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(item) for item in times)):
-            return None
-        created = times[0]
-        exit_code = wintypes.DWORD()
-        still_active = 259
-        if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) and (
-            exit_code.value != still_active
-        ):
-            return None
-        return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
-    finally:
-        kernel32.CloseHandle(handle)
+UNREADABLE = PROCESS_START_UNREADABLE
 
 
 def process_start(pid: int) -> str | None:
     """When process `pid` started, as an opaque token; None if no such process is running.
 
-    `UNREADABLE` when it runs but its start cannot be read here.
+    `UNREADABLE` when it runs but its start cannot be read here. The platform adapter reads it.
     """
     try:
-        if sys.platform == "win32":
-            return _windows_start(pid)
-        proc = Path(f"/proc/{pid}/stat")
-        if Path("/proc/self/stat").exists():
-            fields = proc.read_text(encoding="utf-8", errors="replace").rsplit(")", 1)[-1].split()
-            # Field 22 of stat (start time in clock ticks) is the 20th after `comm`.
-            return fields[19]
-        started = subprocess.run(
-            ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
-        ).stdout.strip()
-        return started or None
+        return system.process_start(pid)
     except (OSError, IndexError, ValueError):
         return None
 
