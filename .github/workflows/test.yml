@@ -155,8 +155,40 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # test_restore_full_disk needs a small disk to fill (T-436). Ubuntu 24.04 forbids the
+      # user namespace it would otherwise mount one in, so the job mounts it and names it.
+      # A failed mount ends nothing here: the test then skips, and the report below warns.
+      - name: Mount a small disk for the full-disk restore test
+        id: small-disk
+        run: |
+          set -uo pipefail
+          disk="$RUNNER_TEMP/small-disk"
+          mkdir -p "$disk"
+          if sudo mount -t tmpfs -o "size=24m,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$disk"; then
+            echo "QUILTOR_TEST_SMALL_DISK=$disk" >> "$GITHUB_ENV"
+            echo "mounted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=No small disk::the tmpfs for test_restore_full_disk could not be mounted"
+            echo "- :warning: the tmpfs for test_restore_full_disk could not be mounted" >> "$GITHUB_STEP_SUMMARY"
+            echo "mounted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python -v
+
+      # A skipped test is no evidence (T-479): the module runs once more on its own. With the
+      # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
+      # a skip is a warning and a line in the step summary.
+      - name: Report a skipped full-disk restore test
+        env:
+          MOUNTED: ${{ steps.small-disk.outputs.mounted }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/full-disk.log"
+          python -m unittest tests.python.test_restore_full_disk -v 2>&1 | tee "$log"
+          strict=()
+          if [ "$MOUNTED" = "true" ]; then strict=(--fail-on-skip); fi
+          node tools/dev/report-skips.mjs "${strict[@]}" "$log" tests.python.test_restore_full_disk
 
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
