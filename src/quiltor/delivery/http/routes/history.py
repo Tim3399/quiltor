@@ -130,6 +130,7 @@ def restore(handler, request: Request, app) -> None:
     except BackupContractError as exc:
         # A blob of that version is missing or damaged; the world was not touched.
         return handler.send_api_error(409, error_code=exc.code, retryable=False)
+    handler.application.forget_world_damage(world.id)
     handler.send_json(result)
 
 

@@ -473,6 +473,13 @@ class WebApplication:
             self.damage_logged.add((world_id, reason))
             return True
 
+    def forget_world_damage(self, world_id: str) -> None:
+        """A restore succeeded: damage met after it is new and is logged again (D-536)."""
+        with self.damage_logged_lock:
+            self.damage_logged.difference_update(
+                [entry for entry in self.damage_logged if entry[0] == world_id]
+            )
+
     def sweep_staging(self) -> None:
         """Remove staging files a killed process left, beside the server (T-435).
 

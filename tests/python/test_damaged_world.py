@@ -242,6 +242,41 @@ class DamagedWorldRouteTests(unittest.TestCase):
             self.assertEqual(self._put("manuscript", self.good)[0], 500)
         self.assertEqual([line["reason"] for line in seen].count("route"), 1)
 
+    def _route_lines(self, seen: list[dict[str, Any]]) -> int:
+        return [line["reason"] for line in seen].count("route")
+
+    def test_damage_after_restoring_a_backup_is_said_again(self) -> None:
+        # Restored and broken again is a new damage (D-536).
+        good = self._fill_rotation()
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 1)
+        status, answer, _ = self.server.json(
+            "POST", "/api/backups/restore", {"worldId": self.world, "name": sorted(good)[-1]}
+        )
+        self.assertEqual(status, 200, answer)
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 2)
+
+    def test_damage_after_restoring_a_version_is_said_again(self) -> None:
+        self.server.json("POST", "/api/backup", {"worldId": self.world, "message": "gut"})
+        _, versions, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 1)
+        status, answer, _ = self.server.json(
+            "POST",
+            f"/api/history/restore?world={self.world}",
+            {"id": versions["commits"][0]["hash"]},
+        )
+        self.assertEqual(status, 200, answer)
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 2)
+
     def test_damage_is_logged_with_the_world_and_the_step_but_no_content(self) -> None:
         seen = self._events("world.damaged")
         _damage_text(self.database)

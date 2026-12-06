@@ -163,16 +163,16 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
     try:
         authorization = app.backup_authorization(endpoint, request.session)
         with app.lock:
-            handler.send_json(
-                app.backups.restore_remote(
-                    world_id,
-                    request.session.sub,
-                    snapshot_id,
-                    endpoint,
-                    authorization,
-                    parse_request_key(handler.headers.get("Idempotency-Key")),
-                )
+            result = app.backups.restore_remote(
+                world_id,
+                request.session.sub,
+                snapshot_id,
+                endpoint,
+                authorization,
+                parse_request_key(handler.headers.get("Idempotency-Key")),
             )
+        handler.application.forget_world_damage(world_id)
+        handler.send_json(result)
     except ApplicationError as exc:
         _observe_failure(app, "backup.remote_restore_failed", exc)
         handler.send_exception(exc)
@@ -198,6 +198,7 @@ def restore_local(handler, request: Request, app) -> None:
                 world.document_location,
                 parse_request_key(handler.headers.get("Idempotency-Key")),
             )
+        handler.application.forget_world_damage(world.id)
         handler.send_json(result)
     except ApplicationError as exc:
         _observe_failure(app, "backup.local_restore_failed", exc)
