@@ -10,6 +10,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 from quiltor.infrastructure.platform import restore_staging, system
@@ -124,7 +125,8 @@ class RestoreStagingTests(unittest.TestCase):
         if system.os_name() == "windows":
             import _winapi
 
-            _winapi.CreateJunction(str(target), str(entry))
+            # Only there: the type stubs of other systems do not know it.
+            cast(Any, _winapi).CreateJunction(str(target), str(entry))
         else:
             os.symlink(target, entry, target_is_directory=True)
 

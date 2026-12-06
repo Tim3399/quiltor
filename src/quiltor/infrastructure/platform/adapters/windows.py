@@ -140,6 +140,8 @@ def in_os_app_package() -> bool:
 
 def process_start(pid: int) -> str | None:
     """The creation time kernel32 reports; None once the process has exited."""
+    if sys.platform != "win32":
+        return None
     import ctypes
     from ctypes import wintypes
 
