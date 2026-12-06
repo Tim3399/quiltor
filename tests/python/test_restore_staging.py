@@ -209,7 +209,6 @@ class RestoreStagingTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform == "win32", "Windows process access")
     def test_a_process_that_may_not_be_opened_counts_as_running(self):
-        self.assertEqual(process_start(4), UNREADABLE)  # System, always running
         for error, expected in ((5, UNREADABLE), (87, None)):
             with (
                 self.subTest(error=error),

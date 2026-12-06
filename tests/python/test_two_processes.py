@@ -370,7 +370,12 @@ class DesktopTests(TwoProcessTestCase):
             temp=self.home / "tmp",
         )
         real = desktop_app._free_port
-        with socket.socket() as taken, patch.dict(os.environ, {"QUILTOR_HOST": "127.0.0.1"}):
+        with (
+            socket.socket() as taken,
+            patch.dict(os.environ, {"QUILTOR_HOST": "127.0.0.1"}),
+            # The start would sweep the real system temp (F-473-2).
+            patch("quiltor.bootstrap.web.start_restore_sweep"),
+        ):
             taken.bind(("127.0.0.1", 0))
             taken.listen()
             occupied = taken.getsockname()[1]
