@@ -40,19 +40,28 @@ vi.mock("./WorkspaceSurface", () => ({
     manuscript: Manuscript;
     manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
   }) => (
-    <button
-      type="button"
-      onClick={() =>
-        manuscriptHistory.change({
-          ...manuscript,
-          chapters: manuscript.chapters.map((chapter, index) =>
-            index === 0 ? { ...chapter, body: "Entwurf in A" } : chapter,
-          ),
-        })
-      }
-    >
-      {manuscript.chapters[0]?.body}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          manuscriptHistory.change({
+            ...manuscript,
+            chapters: manuscript.chapters.map((chapter, index) =>
+              index === 0 ? { ...chapter, body: "Entwurf in A" } : chapter,
+            ),
+          })
+        }
+      >
+        {manuscript.chapters[0]?.body}
+      </button>
+      {/* Undo and redo without the keyboard: no shortcut reaches the page behind a dialog. */}
+      <button type="button" onClick={manuscriptHistory.undo}>
+        Test-Rückgängig
+      </button>
+      <button type="button" onClick={manuscriptHistory.redo}>
+        Test-Wiederholen
+      </button>
+    </>
   ),
 }));
 
@@ -67,7 +76,11 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+// Time passes on a virtual clock (T-475). The autosave debounce (800 ms) and the pauses that
+// prove "nothing was saved" used to be slept in real time, which was 2 to 3.6 s of a test that
+// otherwise needs a few hundred ms. `shouldAdvanceTime` keeps the clock moving with real time,
+// so findBy and waitFor still poll as before; `wait` jumps it forward and fires every timer due.
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 // The world the gateway pointed at when each save left; "" means no world was selected.
 let saves: { family: string; world: string; body?: string }[];
@@ -75,6 +88,7 @@ let selected: string;
 let holdManuscriptB: ReturnType<typeof deferred<void>> | null;
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   saves = [];
   selected = "";
   holdManuscriptB = null;
@@ -122,6 +136,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   history.replaceState(null, "", "/");
 });
@@ -177,15 +192,14 @@ async function openWorldAndSaveOnce() {
   expect(saves).toHaveLength(1);
 }
 
-async function undoAndSaveBehind(focused: HTMLElement) {
-  focused.focus();
+// The dialog asking for the reload stays open. Shortcuts do not reach the page behind it
+// (T-462), so the edits are made there directly: the save must be refused all the same.
+async function undoAndSaveBehind() {
   // Undo and redo are both edits at the released binding; each save attempt must be refused.
-  fireEvent.keyDown(focused, { key: "z", ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Test-Rückgängig" }));
   await wait(50);
-  fireEvent.keyDown(focused, { key: "z", ctrlKey: true, shiftKey: true });
-  await wait(1000);
-  fireEvent.keyDown(focused, { key: "s", ctrlKey: true });
-  await wait(100);
+  fireEvent.click(screen.getByRole("button", { name: "Test-Wiederholen" }));
+  await wait(1100);
 }
 
 function mockBackupRestore() {
@@ -239,14 +253,9 @@ async function restoreBackupBehindReload() {
   await screen.findByText("Sicherung");
   fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
   const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
-  vi.useFakeTimers();
-  try {
-    const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
-    fireEvent.pointerDown(confirm, { pointerId: 1 });
-    await vi.advanceTimersByTimeAsync(3000);
-  } finally {
-    vi.useRealTimers();
-  }
+  const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+  fireEvent.pointerDown(confirm, { pointerId: 1 });
+  await vi.advanceTimersByTimeAsync(3000);
   return screen.findByRole("button", { name: "Quiltor neu laden" });
 }
 
@@ -265,18 +274,13 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     await screen.findByText("Sicherung");
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
     const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
-    vi.useFakeTimers();
-    try {
-      const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
-      fireEvent.pointerDown(confirm, { pointerId: 1 });
-      await vi.advanceTimersByTimeAsync(3000);
-    } finally {
-      vi.useRealTimers();
-    }
-    const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
+    const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+    fireEvent.pointerDown(confirm, { pointerId: 1 });
+    await vi.advanceTimersByTimeAsync(3000);
+    await screen.findByRole("button", { name: "Quiltor neu laden" });
     expect(restore).toHaveBeenCalledOnce();
 
-    await undoAndSaveBehind(reload);
+    await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
   });
@@ -285,11 +289,10 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mockBackupRestore();
     await openWorldAndSaveOnce();
-    const reload = await restoreBackupBehindReload();
+    await restoreBackupBehindReload();
 
     // One edit only: the documents stay on screen, so it is a change, not a fresh load.
-    reload.focus();
-    fireEvent.keyDown(reload, { key: "z", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Test-Rückgängig" }));
     await wait(1000);
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
@@ -342,9 +345,9 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
     await openVersionsTab("Mit anderen Geräten abgleichen");
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
-    const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
+    await screen.findByRole("button", { name: "Quiltor neu laden" });
 
-    await undoAndSaveBehind(reload);
+    await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
   });

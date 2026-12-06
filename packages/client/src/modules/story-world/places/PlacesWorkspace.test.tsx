@@ -913,6 +913,35 @@ describe("active expanded map chrome", () => {
     expect(screen.getByRole("button", { name: "Bild in Weltkarte anpassen" })).toBeInTheDocument();
   });
 
+  it("ends neither measuring nor crop on Escape while a modal dialog is open (T-462)", () => {
+    render(
+      <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bild in Weltkarte anpassen" }));
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(screen.getByRole("button", { name: "Distanz messen" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getByRole("button", { name: "Bild in Weltkarte fertig anpassen" }),
+    ).toBeInTheDocument();
+    dialog.remove();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Distanz messen" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Bild in Weltkarte anpassen" })).toBeInTheDocument();
+  });
+
   it("clears removed identities before undo restores multiple maps", () => {
     const content = (nodes: FigureState["nodes"]) => (
       <I18nProvider>

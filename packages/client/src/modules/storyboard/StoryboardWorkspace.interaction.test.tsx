@@ -445,6 +445,35 @@ describe("StoryboardWorkspace interactions", () => {
     dialog.remove();
   });
 
+  it.each(["Delete", "Backspace"])(
+    "keeps the selected card and line on %s while a modal dialog is open and focus is on the page (T-462)",
+    (key) => {
+      const onChange = vi.fn();
+      render(
+        <Harness
+          initialState={connectedStoryboardState()}
+          candidates={[ada]}
+          onChange={onChange}
+        />,
+      );
+      const dialog = document.createElement("div");
+      dialog.setAttribute("role", "dialog");
+      dialog.setAttribute("aria-modal", "true");
+      document.body.append(dialog);
+
+      for (const select of ["Test-reference-ada-auswählen", "Test-Verbindung auswählen"]) {
+        fireEvent.click(screen.getByRole("button", { name: select }));
+        // A button in the dialog was disabled and focus fell back to the page.
+        fireEvent.keyDown(document.body, { key });
+      }
+      expect(onChange).not.toHaveBeenCalled();
+
+      dialog.remove();
+      fireEvent.keyDown(document.body, { key });
+      expect(onChange).toHaveBeenCalledOnce();
+    },
+  );
+
   it("adds, selects and renames another board, then places a group on it", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);

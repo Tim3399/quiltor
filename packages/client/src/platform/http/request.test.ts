@@ -145,6 +145,9 @@ describe("HTTP application errors", () => {
   it.each([
     ["backup_content_integrity", "Diese Version ist beschädigt"],
     ["backup_content_unavailable", "Der Inhalt dieser Version konnte nicht abgerufen werden"],
+    // A restore has nothing to compare: reload and try again (T-472).
+    ["backup.conflicting_request", "Diese Anfrage gehört zu einer anderen Wiederherstellung"],
+    ["backup.restore_target_changed", "Die Welt wurde in der Zwischenzeit geändert"],
   ])("gives %s a text of its own instead of the document conflict", async (code, text) => {
     vi.stubGlobal(
       "fetch",
@@ -174,6 +177,14 @@ describe("HTTP application errors", () => {
     );
     return requestJson("/api/manuscript");
   }
+
+  it.each([502, 503, 504, 500, 409])(
+    "carries the status of the answer, here %i, which the category alone does not tell (T-427)",
+    async (status) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status })));
+      await expect(requestJson("/api/test")).rejects.toMatchObject({ status });
+    },
+  );
 
   it("carries the server request id from the error body", async () => {
     await expect(

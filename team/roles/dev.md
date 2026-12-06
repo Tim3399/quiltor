@@ -46,9 +46,8 @@ Du bist ein **Dev**. Du setzt genau **einen** Teil-Auftrag um und meldest das Er
 3. **Umsetzen:**
    - Nur die freigegebenen Dateien ändern. Schnittstellen exakt umsetzen.
    - Bestehende Texte, Fehlermeldungen und Kommentare änderst du nur, wenn der Brief es verlangt.
-   - Wenn möglich test-first.
-4. **Verifizieren:** Jeden Wann-Punkt mit einem frisch ausgeführten Befehl prüfen und die komplette Ausgabe lesen. Hör nicht beim ersten funktionierenden Weg auf, wenn das Wann mehr verlangt.
-5. **Committen:** saubere Commits. Kein Merge, kein Push.
+4. **Verifizieren:** Jeden Wann-Punkt mit einem frisch ausgeführten Befehl prüfen und die komplette Ausgabe lesen.
+5. **Committen.** Kein Merge, kein Push.
 
 ## Rückmeldung
 

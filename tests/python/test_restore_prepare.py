@@ -72,7 +72,9 @@ class RestoreCase(unittest.TestCase):
         self.history.restore(
             self.context,
             entry,
-            prepare=lambda staged: self.worlds.prepare_restore(staged, "alice", before, restore_id),
+            prepare=lambda staged: self.worlds.prepare_restore(
+                staged, "alice", before, restore_id, self.location.database
+            ),
             guard=lambda path: self.worlds.check_restore_target(path, "alice", before),
         )
 
@@ -130,7 +132,7 @@ class PreparedWorldTests(RestoreCase):
         staged_receipts: list[object] = []
 
         def prepare(staged: Path) -> None:
-            self.worlds.prepare_restore(staged, "alice", before, "r")
+            self.worlds.prepare_restore(staged, "alice", before, "r", self.location.database)
             with closing(sqlite3.connect(staged)) as database:
                 staged_receipts.extend(
                     database.execute(
@@ -179,7 +181,9 @@ class GuardTests(RestoreCase):
             self.history.restore(
                 self.context,
                 entry,
-                prepare=lambda staged: self.worlds.prepare_restore(staged, "alice", before, "r"),
+                prepare=lambda staged: self.worlds.prepare_restore(
+                    staged, "alice", before, "r", self.location.database
+                ),
                 guard=lambda path: self.worlds.check_restore_target(path, "alice", before),
             )
         self.assertEqual(self.text(), "von einem zweiten Prozess")
@@ -195,7 +199,9 @@ class GuardTests(RestoreCase):
                     self.history.restore(
                         self.context,
                         entry,
-                        prepare=lambda staged: self.worlds.prepare_restore(staged, "bob", {}, "r"),
+                        prepare=lambda staged: self.worlds.prepare_restore(
+                            staged, "bob", {}, "r", self.location.database
+                        ),
                         guard=lambda path: self.worlds.check_restore_target(path, "bob", None),
                     )
                 self.assertEqual(self.meta("owner_sub"), "alice")

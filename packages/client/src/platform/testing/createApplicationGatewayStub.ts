@@ -87,6 +87,7 @@ export function createApplicationGatewayStub(
       saveExpected: () => notStubbed("storyWorld.saveExpected"),
       revision: () => undefined,
       saveMark: () => undefined,
+      leaveLine: () => undefined,
       ...overrides.storyWorld,
     },
     storyboards: {
@@ -97,6 +98,7 @@ export function createApplicationGatewayStub(
       saveExpected: () => notStubbed("storyboards.saveExpected"),
       revision: () => undefined,
       saveMark: () => undefined,
+      leaveLine: () => undefined,
       ...overrides.storyboards,
     },
     manuscript: {
@@ -107,6 +109,7 @@ export function createApplicationGatewayStub(
       saveExpected: () => notStubbed("manuscript.saveExpected"),
       revision: () => undefined,
       saveMark: () => undefined,
+      leaveLine: () => undefined,
       ...overrides.manuscript,
     },
     manuscriptImport: {

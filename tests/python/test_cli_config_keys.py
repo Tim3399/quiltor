@@ -21,6 +21,10 @@ NOT_PERSISTED = {
     "QUILTOR_BUILD_PROFILE",
     # Test-only switch.
     "QUILTOR_TEST_HOOKS",
+    # A way out for one start of the desktop window whose folder is damaged. The desktop app
+    # never reads config.env, and saved there for good it would throw away what every window
+    # keeps.
+    "QUILTOR_WINDOW_STORAGE",
 }
 
 

@@ -103,6 +103,8 @@ class DocumentRouteServices:
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     # The PDF route logs its failure category (F-269-13).
     observability: ObservabilityServices | None = None
+    # The render may have cost the window its cookie (T-458).
+    keep_signed_in: Callable[[Any], None] = lambda _handler: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +184,7 @@ class HistoryRouteServices:
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
+    version_restored: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,6 +217,8 @@ class CapabilitiesRouteServices:
     client_ai: bool = False
     # QUILTOR_TEST_HOOKS=1 only: the client may offer its test profile (T-61 part 6/8).
     test_hooks: bool = False
+    # Set by the desktop host only: whether its window keeps local storage beyond itself (T-458).
+    window_store_kept: bool | None = None
 
 
 DEFAULT_ASSISTANT_MAX_OPEN_JOBS = 3
@@ -401,6 +406,9 @@ class WebApplication:
     # The sweep of `sweep_staging`, while it runs (T-435).
     sweeping: threading.Thread | None = None
     stop_sweeping: threading.Event = field(default_factory=threading.Event)
+    # Whether the desktop window keeps what the page stores beyond itself; only the desktop host
+    # knows, after its server listens (T-458). None everywhere else: a browser keeps it.
+    window_store_kept: bool | None = None
 
     @property
     def installable(self) -> bool:
@@ -545,6 +553,7 @@ class WebApplication:
                 self.issue_render_token,
                 self.application.worlds.finish_promotion,
                 self.observability,
+                self.identity.keep_signed_in,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
@@ -608,6 +617,7 @@ class WebApplication:
                 self.lock,
                 self.application.backups.restore_version,
                 self.application.worlds.finish_promotion,
+                self.application.backups.version_restored,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(
@@ -625,6 +635,7 @@ class WebApplication:
                 self.identity.is_premium,
                 client_ai=self.assistant_client_ai,
                 test_hooks=self.test_hooks,
+                window_store_kept=self.window_store_kept,
             )
         return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
 

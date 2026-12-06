@@ -126,6 +126,10 @@ export const shared = {
     "Dieser Entwurf wird aus diesem Browser gelöscht. Das lässt sich nicht rückgängig machen.",
   draftOfferMore: "und {n} weitere",
   draftOfferAdopt: "Entwurf übernehmen",
+  draftAdoptUnclear:
+    "Quiltor antwortet nicht. Ob dein Entwurf übernommen wurde, ist unklar. Du kannst schließen und weiterschreiben. Der Entwurf bleibt in diesem Browser. Hat Quiltor ihn schon gespeichert, vergleichst du beim nächsten Speichern beide Fassungen.",
+  draftAdoptedLate:
+    "Quiltor hat deinen Entwurf inzwischen gespeichert. Auf dieser Seite steht noch dein Stand ohne ihn. Lade die Seite neu, um ihn zu sehen. Hast du weitergeschrieben, vergleichst du beide Fassungen beim nächsten Speichern.",
   draftOfferDiscard: "Entwurf verwerfen",
   draftFamilyManuscript: "Manuskript",
   draftFamilyFigures: "Figuren und Orte",

@@ -65,8 +65,12 @@ test("Typed offline, reloaded: offered, taken over, saved, nothing left", async 
   await context.setOffline(true);
   await type(page, " offline");
   await expect(notice(page)).toContainText(KEPT);
+  // The server stays out of reach while the browser is online again: no retry gets through
+  // before the reload (a retry that does is the test further down).
+  await cutOff(page);
   await context.setOffline(false);
   await page.reload();
+  await page.unroute("**/api/manuscript?*");
   await adopt(page, "Eins offline");
   expect(await stored(page, world.id)).toBe("Eins offline");
   await expect.poll(() => drafts(page)).toEqual([]);
@@ -443,6 +447,61 @@ test("Undo does not reach the page behind a draft being taken over", async ({ pa
   answer();
   await expect(offer(page)).toHaveCount(0);
   await expect(editor(page)).toHaveText("Eins entwurf");
+});
+
+test("A takeover unanswered for 30 s can be given up; its late answer changes nothing on the page", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " entwurf");
+  await expect(notice(page)).toContainText(KEPT);
+  await page.reload();
+  await page.unroute("**/api/manuscript?*");
+  await expect(offer(page)).toBeVisible();
+  let answer: () => void = () => undefined;
+  const answered = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  let puts = 0;
+  await page.route("**/api/manuscript?*", async (route) => {
+    if (route.request().method() !== "PUT") return route.fallback();
+    puts += 1;
+    const response = await route.fetch();
+    if (puts === 1) await answered;
+    return route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
+  await expect(page.getByRole("button", { name: "Dialog schließen" })).toBeDisabled();
+  await page.clock.fastForward("00:31");
+  await expect(page.getByRole("dialog")).toContainText("Quiltor antwortet nicht.");
+  await page.getByRole("button", { name: "Dialog schließen" }).click();
+  await expect(offer(page)).toHaveCount(0);
+  answer();
+  await expect(notice(page)).toContainText("Quiltor hat deinen Entwurf inzwischen gespeichert.");
+  await expect(editor(page)).toHaveText("Eins");
+  expect(await drafts(page)).toEqual(["Eins entwurf"]);
+  // What is typed now goes on a line of its own and meets the draft on the server.
+  const refused = page.waitForResponse((r) => r.request().method() === "PUT");
+  await type(page, " neu");
+  await page.clock.fastForward(1_000);
+  expect((await refused).status()).toBe(409);
+  expect(await stored(page, world.id)).toBe("Eins entwurf");
+});
+
+test("Typed without a connection: saved on its own once there is one again", async ({ page }) => {
+  await page.clock.install();
+  const world = await openEditor(page);
+  await cutOff(page);
+  await type(page, " von selbst");
+  await expect(notice(page)).toContainText(KEPT);
+  await page.unroute("**/api/manuscript?*");
+  await page.clock.fastForward("00:06");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins von selbst");
+  await expect(notice(page)).toHaveCount(0);
+  await expect(retryButton(page)).toHaveCount(0);
 });
 
 test("Storage full: says so, makes room in the list, keeps the draft then", async ({ page }) => {

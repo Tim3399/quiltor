@@ -33,6 +33,13 @@ def capabilities(handler, request: Request, app) -> None:
                 "clientAi": app.client_ai,
                 # QUILTOR_TEST_HOOKS=1 only; the client then offers its test profile (T-61).
                 "testHooks": app.test_hooks,
+                # The desktop window forgets what the page stores when it closes (T-458). Only
+                # the desktop host says so; without it, as in any browser, it is kept.
+                **(
+                    {"windowStoreKept": app.window_store_kept}
+                    if app.window_store_kept is not None
+                    else {}
+                ),
             },
             # Allowed, not reachable: whether the model answers stays in
             # /api/assistant/status, so this route never probes the network.

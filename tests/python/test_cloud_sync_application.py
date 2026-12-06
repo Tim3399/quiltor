@@ -62,7 +62,9 @@ class _Worlds:
         del world_id, owner_sub
         revisions.advance_restore_revisions(previous_revisions, db_path=self.database)
 
-    def prepare_restore(self, staged, owner_sub, previous_revisions, restore_id):
+    def prepare_restore(
+        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+    ):
         del owner_sub
         revisions.advance_restore_revisions(previous_revisions, db_path=staged)
         with connection(staged) as database:
@@ -70,8 +72,8 @@ class _Worlds:
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('restore_id',?)", (restore_id,)
             )
 
-    def check_restore_target(self, database, owner_sub, previous_revisions):
-        del database, owner_sub, previous_revisions
+    def check_restore_target(self, database, owner_sub, previous_revisions, request=None):
+        del database, owner_sub, previous_revisions, request
 
     def is_restored(self, world_id, restore_id):
         del world_id
@@ -177,8 +179,10 @@ class _FailingFinalSaveState:
 
 
 class _FailingPrepareWorlds(_Worlds):
-    def prepare_restore(self, staged, owner_sub, previous_revisions, restore_id):
-        del staged, owner_sub, previous_revisions, restore_id
+    def prepare_restore(
+        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+    ):
+        del staged, owner_sub, previous_revisions, restore_id, target, request
         raise OSError("prepare failed")
 
 
@@ -187,7 +191,7 @@ class _BusyWorlds(_Worlds):
 
     changed: Callable[[], None]
 
-    def check_restore_target(self, database, owner_sub, previous_revisions):
+    def check_restore_target(self, database, owner_sub, previous_revisions, request=None):
         del database, owner_sub
         if previous_revisions is not None:
             self.changed()

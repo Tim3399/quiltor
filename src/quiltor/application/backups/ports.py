@@ -6,7 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.types import (
+    BackupAuthorization,
+    RestoreLookup,
+    RestoreRequest,
+    WorldBackupContext,
+)
 
 # Who named a snapshot (contracts/persistence/history-labels). The store keeps it
 # beside the history; the client words every kind but "manual" itself.
@@ -39,7 +44,11 @@ class BackupRepository(Protocol):
         database: Path,
         backups: Path,
         previous_revisions: dict[str, int],
+        request: RestoreRequest | None = None,
     ) -> None: ...
+    def find_restore(
+        self, database: Path, key: str, owner_sub: str | None = None
+    ) -> RestoreLookup: ...
     def mirror_manuscript(self, chapters: list[dict[str, Any]], destination: Path) -> None: ...
     def mirror_story_world(self, state: dict[str, Any], destination: Path) -> None: ...
     def safe_name(self, title: str) -> str: ...

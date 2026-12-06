@@ -235,6 +235,8 @@ extend-glob = [
   "*.story.tsx",
   "*.testSupport.tsx",
   "*.v[0-9].json",
+  # The desktop-window check is a test of its own kind (not unittest), with a German book as input.
+  "window_smoke.py",
 ]
 
 # The agent-team tooling in team/ has English code but German comments, messages and test
