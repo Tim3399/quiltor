@@ -64,6 +64,24 @@ describe("useOverlayFocus with nested overlays (T-492)", () => {
     expect(hiddenState(screen.getByTestId("level-2"))).toEqual(hidden);
   });
 
+  it("stops hiding at the ancestor overlay and leaves what lies beside it alone", () => {
+    const view = (open: boolean) => (
+      <>
+        <p data-testid="beside-sheet" aria-live="polite">
+          status
+        </p>
+        <Sheet open label="Outer" onClose={() => {}}>
+          <p data-testid="in-sheet">content</p>
+          {open && <Inner title="Inner" />}
+        </Sheet>
+      </>
+    );
+    const { rerender } = render(view(false));
+    rerender(view(true));
+    expect(hiddenState(screen.getByTestId("in-sheet"))).toEqual(hidden);
+    expect(hiddenState(screen.getByTestId("beside-sheet"))).toEqual(shown);
+  });
+
   it("still hides a sibling overlay whole", () => {
     const view = (open: boolean) => (
       <>
