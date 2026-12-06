@@ -471,8 +471,8 @@ describe("the offer", () => {
 
   it("offers the first of several open pages that is closed, and waits on for the rest (F-484-1)", async () => {
     const locks = fakeLocks("b", "c");
-    earlier("b", text("eins"));
-    earlier("c", text("zwei"));
+    earlier("b", text("eins"), { savedAt: Date.now() - 500 });
+    earlier("c", text("zwei"), { savedAt: Date.now() - 1500 });
     const hook = use();
     await later();
     expect(offered(hook)).toBeUndefined();
@@ -487,8 +487,8 @@ describe("the offer", () => {
   it("offers the last of several open pages too, when it is the one closed first (F-484-1)", async () => {
     const locks = fakeLocks("b", "c");
     // b holds what the server has: nothing to offer once it is closed.
-    earlier("b", text("Anfang"));
-    earlier("c", text("zwei"));
+    earlier("b", text("Anfang"), { savedAt: Date.now() - 500 });
+    earlier("c", text("zwei"), { savedAt: Date.now() - 1500 });
     const hook = use();
     await later();
     act(() => locks.close("c"));
@@ -498,8 +498,8 @@ describe("the offer", () => {
 
   it("looks once when a page closes whose draft the server has, and waits on for the other (F-484-1)", async () => {
     const locks = fakeLocks("b", "c");
-    earlier("b", text("Anfang"));
-    earlier("c", text("zwei"));
+    earlier("b", text("Anfang"), { savedAt: Date.now() - 500 });
+    earlier("c", text("zwei"), { savedAt: Date.now() - 1500 });
     const hook = use();
     await later();
     act(() => locks.close("b"));
