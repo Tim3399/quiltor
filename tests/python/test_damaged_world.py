@@ -551,6 +551,25 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
             TEXT,
         )
 
+    _events = DamagedWorldRouteTests._events
+
+    def test_damage_after_restoring_from_the_backup_server_is_said_again(self) -> None:
+        # Restored and broken again is a new damage (D-536).
+        self.assertEqual(self._upload()[0], 200)
+        seen = self._events("world.damaged")
+        read = f"/api/manuscript?world={self.world}"
+        _damage_text(self.database)
+        self.assertEqual(self.server.json("GET", read)[0], 500)
+        status, answer, _ = self.server.json(
+            "POST",
+            "/api/backup/restore",
+            {"worldId": self.world, "endpoint": self.endpoint},
+        )
+        self.assertEqual(status, 200, answer)
+        _damage_text(self.database)
+        self.assertEqual(self.server.json("GET", read)[0], 500)
+        self.assertEqual([line["reason"] for line in seen].count("route"), 2)
+
     def test_syncing_a_damaged_world_is_refused_and_changes_nothing(self) -> None:
         status, answer, _ = self.server.json(
             "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
