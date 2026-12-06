@@ -534,7 +534,15 @@ describe("a draft that does not fit (F-427-1)", () => {
     Object.defineProperty(navigator, "locks", {
       configurable: true,
       value: {
-        request: () => Promise.resolve(),
+        // A page that stays open is never let go of here; the wait ends with its signal.
+        request: (_name: string, options: unknown, callback?: () => unknown) =>
+          typeof options === "function"
+            ? Promise.resolve(options())
+            : new Promise((_resolve, reject) =>
+                (options as { signal?: AbortSignal }).signal?.addEventListener("abort", () =>
+                  reject(new DOMException("aborted", "AbortError")),
+                ),
+              ).then(callback),
         query: () =>
           Promise.resolve({ held: alive.pages.map((page) => ({ name: `quiltor-draft:${page}` })) }),
       },

@@ -9,7 +9,7 @@ import {
   listDrafts,
   type SaveMark,
 } from "./draftStore";
-import { draftKeys } from "./draftTestSupport";
+import { draftKeys, fakeLocks } from "./draftTestSupport";
 import { type ServerVersions, useDrafts } from "./useDrafts";
 
 // T-427: when a draft is kept, which version it names, and whose draft is offered.
@@ -42,18 +42,6 @@ afterEach(() => {
   localStorage.clear();
 });
 
-/** The lock API of a browser in which exactly these pages are open. */
-function openAre(...pages: string[]) {
-  Object.defineProperty(navigator, "locks", {
-    configurable: true,
-    value: {
-      request: () => Promise.resolve(),
-      query: () =>
-        Promise.resolve({ held: pages.map((page) => ({ name: `quiltor-draft:${page}` })) }),
-    },
-  });
-}
-
 function use(over: Partial<Parameters<typeof useDrafts>[0]> = {}) {
   const versions = new Map<string, unknown>([["manuscript", text("Anfang")]]);
   const serverVersion: ServerVersions = {
@@ -83,6 +71,16 @@ function use(over: Partial<Parameters<typeof useDrafts>[0]> = {}) {
     act(() => hook.result.current.options.manuscript.onUnsaved(value, cause));
   }
   return { ...hook, props, held, keep, versions, drafts: () => hook.result.current };
+}
+
+/** This page's own draft, kept as the page itself keeps it. */
+function keepOwn(hook: ReturnType<typeof use>, page: string) {
+  keepPageDraft(
+    { holder: ADA, worldId: "world-a", family: "manuscript", page },
+    { value: text("eigen"), baseRevision: 4, savedAt: Date.now() },
+    { isAlive: () => false },
+  );
+  return hook;
 }
 
 /** Puts down a draft as an earlier page did. */
@@ -440,35 +438,80 @@ describe("the offer", () => {
   });
 
   it("leaves out the draft of a page that is still open", async () => {
-    openAre("lebt");
+    fakeLocks("lebt");
     earlier("lebt", text("eins"), { savedAt: Date.now() - 500 });
     earlier("zu", text("zwei"));
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("zu"));
   });
 
-  it("looks again at a page that is only just closed, and not for ever", async () => {
+  it("looks again at a page the browser lets go of late, however late (T-484)", async () => {
     vi.useFakeTimers();
-    openAre("gleich zu");
-    earlier("gleich zu", text("eins"));
+    const locks = fakeLocks("gerade neu geladen");
+    earlier("gerade neu geladen", text("eins"));
     const hook = use();
-    await act(() => vi.advanceTimersByTimeAsync(200));
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
     expect(offered(hook)).toBeUndefined();
-    openAre();
-    await act(() => vi.advanceTimersByTimeAsync(200));
-    expect(offered(hook)).toBe("gleich zu");
+    act(() => locks.close("gerade neu geladen"));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(offered(hook)).toBe("gerade neu geladen");
+  });
 
-    openAre("lebt");
-    earlier("lebt", text("zwei"));
-    const other = use();
-    act(() => other.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    openAre();
-    await act(() => vi.advanceTimersByTimeAsync(10_000));
-    expect(offered(other)).toBeUndefined();
+  it("offers nothing of a second tab while it stays open, and its draft once it is closed", async () => {
+    const locks = fakeLocks("zweiter Tab");
+    earlier("zweiter Tab", text("eins"));
+    const hook = use();
+    await later();
+    expect(offered(hook)).toBeUndefined();
+    expect(locks.waiting()).toBe(1);
+    act(() => locks.close("zweiter Tab"));
+    await waitFor(() => expect(offered(hook)).toBe("zweiter Tab"));
+    expect(locks.waiting()).toBe(0);
+  });
+
+  it("asks for the lock of other pages only, never for its own", async () => {
+    const locks = fakeLocks();
+    const hook = use();
+    const own = hook.drafts().page;
+    locks.open(own);
+    locks.open("andere");
+    earlier("andere", text("eins"));
+    keepOwn(hook, own);
+    // Opening the world again makes the page look once more.
+    hook.rerender({ ...hook.props, ready: false });
+    hook.rerender({ ...hook.props, ready: true });
+    await later();
+    expect(locks.asked).toContain("andere");
+    expect(locks.asked).not.toContain(own);
+  });
+
+  it("leaves no wait behind and sets nothing once it is gone", async () => {
+    const locks = fakeLocks("zweiter Tab");
+    earlier("zweiter Tab", text("eins"));
+    const errors = vi.spyOn(console, "error");
+    const hook = use();
+    await later();
+    expect(locks.waiting()).toBe(1);
+    hook.unmount();
+    expect(locks.waiting()).toBe(0);
+    locks.close("zweiter Tab");
+    await later();
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it("stops waiting for the old world when another one is opened", async () => {
+    const locks = fakeLocks("zweiter Tab");
+    earlier("zweiter Tab", text("eins"));
+    const hook = use();
+    await later();
+    expect(locks.waiting()).toBe(1);
+    hook.rerender({ ...hook.props, worldId: "world-b" });
+    await later();
+    expect(locks.waiting()).toBe(0);
   });
 
   it("takes every page for closed where the browser cannot say", async () => {
+    Reflect.deleteProperty(navigator, "locks");
     earlier("lebt", text("eins"));
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("lebt"));
@@ -658,7 +701,7 @@ describe("room made elsewhere", () => {
   });
 
   it("is never made by a draft of an open page, which is as unsaved as this one", async () => {
-    openAre("lebt");
+    fakeLocks("lebt");
     earlier("lebt", text("Anfang"));
     const hook = use();
     await later();

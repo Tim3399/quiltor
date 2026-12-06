@@ -19,7 +19,7 @@ import {
   storeIsOpen,
   withSaveMark,
 } from "./draftStore";
-import { holdPage, newPageId, openPages } from "./openPages";
+import { holdPage, newPageId, openPages, whenClosed } from "./openPages";
 import { keepsDraft, type UnsavedCause } from "./useAutosave";
 
 /** Drafts of unsaved work: when they are kept, offered and let go of (T-427). */
@@ -27,9 +27,6 @@ import { keepsDraft, type UnsavedCause } from "./useAutosave";
 /** Beyond this size, and where it does not fit, keeping costs time that typing would feel. */
 const SLOW_CHARACTERS = 2_500_000;
 const SLOW_EVERY_MS = 5000;
-
-/** A page that was just closed or reloaded may still be held for open; looked at again after. */
-const LOOK_AGAIN_MS = [300, 700, 1500, 2500];
 
 /** What became of the newest try to keep a family's unsaved value. */
 export type DraftState = "kept" | "no-space" | "not-kept";
@@ -358,12 +355,13 @@ export function useDrafts({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `decisions` re-reads the device's store after a decision; the holder is compared by value.
   useEffect(() => {
     let current = true;
-    let timer: number | undefined;
-    const look = async (again: readonly number[]) => {
+    const stop = new AbortController();
+    const look = async () => {
       const open = await openPages();
       if (!current) return;
       openRef.current = open;
-      let ofOpenPage = false;
+      // Other pages whose drafts wait until they are closed; never this one.
+      const waitFor = new Set<string>();
       if (!holder || !worldId || !ready) {
         setOffer(null);
         return;
@@ -372,7 +370,7 @@ export function useDrafts({
       for (const found of listDrafts(holder)) {
         if (found.worldId !== worldId) continue;
         if (isAlive(found.page)) {
-          ofOpenPage ||= found.page !== page;
+          if (found.page !== page) waitFor.add(found.page);
           continue;
         }
         // Unsaved work of this very page comes first.
@@ -388,13 +386,20 @@ export function useDrafts({
         return;
       }
       setOffer(null);
-      if (ofOpenPage && again.length > 0)
-        timer = window.setTimeout(() => void look(again.slice(1)), again[0]);
+      // A page that was just reloaded may be let go of by the browser long after this one is
+      // there (T-484): look again when the first of them is closed, however late that is.
+      if (waitFor.size === 0) return;
+      try {
+        await Promise.race([...waitFor].map((other) => whenClosed(other, stop.signal)));
+      } catch {
+        return; // aborted with this effect, or the browser refused: nothing to look at
+      }
+      if (current) void look();
     };
-    void look(LOOK_AGAIN_MS);
+    void look();
     return () => {
       current = false;
-      clearTimeout(timer);
+      stop.abort();
     };
   }, [
     holderKey,
