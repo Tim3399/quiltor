@@ -36,5 +36,5 @@ rules:
       # Re-justified for D-392 and D-443: unchanged; the eleventh and twelfth Windows slots
       # moved it down by 6 each.
       # Re-justified for T-479: unchanged; the backend job's small disk and skip report moved
-      # it down by 23.
-      - test.yml:1060
+      # it down by 23, and the skip rule (D-525) by 13 more.
+      - test.yml:1073

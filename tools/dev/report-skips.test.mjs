@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,4 +55,40 @@ test("a skip becomes a warning and a summary line, and the step stays green", ()
   );
   assert.doesNotMatch(clean, /::warning/);
   assert.equal(readFileSync(summary, "utf8"), "");
+});
+
+function report(log, ...flags) {
+  const folder = mkdtempSync(join(tmpdir(), "report-skips-"));
+  const file = join(folder, "suite.log");
+  const summary = join(folder, "summary.md");
+  writeFileSync(file, log);
+  writeFileSync(summary, "");
+  const run = spawnSync(
+    process.execPath,
+    [join(import.meta.dirname, "report-skips.mjs"), ...flags, file, MODULE],
+    { env: { ...process.env, GITHUB_STEP_SUMMARY: summary }, encoding: "utf8" },
+  );
+  return { status: run.status, out: run.stdout, summary: readFileSync(summary, "utf8") };
+}
+
+test("with --fail-on-skip a skip is an error and fails the step", () => {
+  const { status, out, summary } = report(skipped, "--fail-on-skip");
+  assert.equal(status, 1);
+  assert.match(out, /^::error title=Test skipped::tests\.python\.test_restore_full_disk\./m);
+  assert.doesNotMatch(out, /::warning/);
+  assert.match(summary, /^- :x: .*was skipped: no user namespaces/m);
+});
+
+test("with --fail-on-skip a run without a skip stays green", () => {
+  const { status, out, summary } = report(passed, "--fail-on-skip");
+  assert.equal(status, 0);
+  assert.doesNotMatch(out, /::(error|warning)/);
+  assert.equal(summary, "");
+});
+
+test("without the switch a skip is only a warning and the step stays green", () => {
+  const { status, out, summary } = report(skipped);
+  assert.equal(status, 0);
+  assert.doesNotMatch(out, /::error/);
+  assert.match(summary, /^- :warning: /m);
 });
