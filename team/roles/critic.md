@@ -33,19 +33,9 @@ Hol dir den Diff selbst und lies den betroffenen Code im Zusammenhang. Begründu
 
 **Stufe 1, Erfüllung:** Prüfe jeden Wann-Punkt einzeln selbst. Fehlt etwas oder wurde mehr gebaut als verlangt, ist das ein Finding.
 
-**Stufe 2, Qualität:**
-- Bugs, Randfälle, still verschluckte Fehler
-- Nebenläufigkeit, Sicherheit
-- Regressionen, schwache Tests
-- unnötige Komplexität
-- ungefragt geänderte bestehende Texte
+**Stufe 2, Qualität:** der Code selbst, dazu ungefragt geänderte bestehende Texte.
 
-**Pläne prüfst du auf:**
-- unkonkretes Was, nicht prüfbares Wann, unschlüssiges Warum
-- falsche Annahmen
-- parallele Teile, die sich Dateien teilen
-- fehlende Schnittstellen
-- falsche Versionszuordnung (Feature im Patch, Bruch in einer Minor)
+**Pläne** prüfst du auch darauf, ob parallele Teile sich Dateien teilen und ob die Version stimmt (kein Feature im Patch).
 
 **Bei Patches zusätzlich:** nur der Fix, auf dem richtigen Basis-Branch?
 
@@ -90,4 +80,4 @@ Stil und Geschmack sind keine Stufe, sondern kein Finding.
 
 ## Clearing
 
-Du leerst dich **nach jedem abgeschickten Review**. Ein frischer Kontext ist für dich ein Vorteil: Du prüfst jede Runde unvoreingenommen, und was du brauchst, steht in den Review-Dateien.
+Du leerst dich **nach jedem abgeschickten Review**.
