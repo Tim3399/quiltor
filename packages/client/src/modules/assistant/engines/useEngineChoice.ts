@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { quiltorClient } from "../../../platform";
 import { useInstanceCapabilities, useUserCapabilities } from "../../../shared/capabilities";
 import { availableEngines, effectiveEngine, readEngineChoice, writeEngineChoice } from "./choice";
 import { type ClientEngineSlot, type ClientEngineSlots, clientEngineSlots } from "./registry";
 import type { AssistantEngineKind } from "./types";
-import { browserWebGpu } from "./webllm/webgpu";
+import { gpuSnapshot, subscribeGpu, watchGpu } from "./webllm/gpuPage";
 
 export type EngineChoice = {
   /** The engines this user can pick, in display order. */
@@ -44,16 +44,13 @@ export function useEngineChoice(
   const ownComputer = instance?.assistantInstall === true;
   const preferences = quiltorClient.platform.preferences;
   const [stored, setStored] = useState(() => readEngineChoice(preferences));
-  // A hardware adapter, asked once per page: "gpu" in navigator also holds for a software one.
-  // null until the probe answers, so no note about a missing WebGPU flashes up meanwhile.
-  const [webgpu, setWebgpu] = useState<boolean | null>(null);
-  useEffect(() => {
-    let current = true;
-    void browserWebGpu().then((value) => current && setWebgpu(value));
-    return () => {
-      current = false;
-    };
-  }, []);
+  // A hardware adapter: "gpu" in navigator also holds for a software one. One state for the
+  // page, asked only where the browser engine could be offered, and again while it is missing
+  // (T-448). null until it answers, so no note about a missing WebGPU flashes up meanwhile.
+  const gpu = useSyncExternalStore(subscribeGpu, gpuSnapshot, gpuSnapshot);
+  const webgpu = gpu === null ? null : gpu === "ready";
+  const offerable = !ownComputer && clientAi && Boolean(slots.webllm);
+  useEffect(() => (offerable ? watchGpu() : undefined), [offerable]);
   const available = useMemo(
     () => availableEngines({ serverAi, clientAi, webgpu: webgpu === true, ownComputer, slots }),
     [serverAi, clientAi, webgpu, ownComputer, slots],

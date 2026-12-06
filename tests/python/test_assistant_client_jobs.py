@@ -354,6 +354,55 @@ class ClientJobRunnerTests(unittest.TestCase):
             runner.close()
             self.assertEqual(present(store.get(job["id"], "alice", WORLD_ID))["status"], status)
 
+    def test_a_cancel_between_the_claim_and_the_runtime_frees_the_slot_at_once(self):
+        """F-416-16: the runtime is not registered yet when the cancel arrives, so nobody
+        closed it and its browser wait held the account's one slot for the whole deadline."""
+        entered = threading.Event()
+        proceed = threading.Event()
+        closed = threading.Event()
+
+        class _Waiting:
+            def reload(self) -> None:
+                pass
+
+            def complete(self, question, *args, **kwargs):
+                # Like the relay: waits for its browser until closed.
+                closed.wait(timeout=5)
+                raise ClientEngineFailure("client_unavailable")
+
+            def close(self) -> None:
+                closed.set()
+
+        def slow_factory(job: dict[str, Any], request: dict[str, Any]) -> _Waiting:
+            entered.set()
+            proceed.wait(timeout=5)
+            return _Waiting()
+
+        runner = AssistantJobRunner(
+            self.server,
+            store_factory=lambda: AssistantJobStore(self.data / "assistant-jobs.sqlite3"),
+            interaction_logger=FakeInteractionLogger(),
+            world_access=FakeWorldAccess(self.data),
+            structured_logger=SilentLogger(),
+            metrics=TestMetrics(),
+            client_runtime_factory=slow_factory,
+        )
+        self.runners.append(runner)
+        job = _submit(runner, "alice", "first")
+        self.assertTrue(entered.wait(timeout=4), "the job never reached its factory")
+        runner.cancel(job["id"], "alice", WORLD_ID)  # no runtime to close yet
+        proceed.set()
+        self.assertTrue(closed.wait(timeout=2), "the cancelled job's runtime was never closed")
+        deadline = time.monotonic() + 2
+        while True:
+            try:
+                _submit(runner, "alice", "second")
+                break
+            except ClientJobRunning:
+                if time.monotonic() > deadline:
+                    self.fail("the account's client slot stayed taken after the cancel")
+                time.sleep(0.02)
+
     def test_two_accounts_compute_at_the_same_time(self):
         runner = self._runner()
         try:

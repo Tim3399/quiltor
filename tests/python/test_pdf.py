@@ -203,6 +203,88 @@ class PageNumberTests(unittest.TestCase):
         self.assertEqual(page_numbers.stamp(b"not a pdf at all"), b"not a pdf at all")
 
 
+class _WindowThread:
+    """A form whose WebView2 refuses every use outside its own thread, as the real one does."""
+
+    def __init__(self, core) -> None:
+        self.here = False
+        self.webview = self._Control(self, core)
+
+    class _Control:
+        def __init__(self, form, core) -> None:
+            self._form = form
+            self._core = core
+
+        @property
+        def CoreWebView2(self):
+            if not self._form.here:
+                raise RuntimeError("CoreWebView2 can only be accessed from the UI thread.")
+            return self._core
+
+    def Invoke(self, work):
+        self.here = True
+        try:
+            return work()
+        finally:
+            self.here = False
+
+
+class WebView2ThreadTests(unittest.TestCase):
+    """T-459: every call into WebView2 on the window's own thread, measured on a runner."""
+
+    def setUp(self) -> None:
+        delegate = patch.object(webview2, "_delegate", lambda run: run)
+        delegate.start()
+        self.addCleanup(delegate.stop)
+        self.printed: list[str] = []
+        self.task = SimpleNamespace(IsCompleted=True, IsFaulted=False, Result=True)
+
+        def print_to_pdf(target, _settings):
+            self.printed.append(target)
+            return self.task
+
+        self.core = SimpleNamespace(
+            Environment=SimpleNamespace(CreatePrintSettings=SimpleNamespace),
+            PrintToPdfAsync=print_to_pdf,
+        )
+
+    def test_it_prints_on_the_windows_thread(self):
+        form = _WindowThread(self.core)
+        webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+        self.assertEqual(self.printed, ["book.pdf"])
+
+    def test_a_missing_component_is_reported_from_the_windows_thread(self):
+        form = _WindowThread(None)
+        with self.assertRaisesRegex(RuntimeError, "not ready"):
+            webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+
+    def test_an_error_on_the_windows_thread_reaches_the_caller(self):
+        def refused(_target, _settings):
+            raise ValueError("the printer said no")
+
+        self.core.PrintToPdfAsync = refused
+        form = _WindowThread(self.core)
+        with self.assertRaisesRegex(RuntimeError, "the printer said no"):
+            webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+
+    def test_the_task_is_waited_for_outside_the_windows_thread(self):
+        form = _WindowThread(self.core)
+        polls: list[bool] = []
+
+        class Task:
+            Result = True
+            IsFaulted = False
+
+            @property
+            def IsCompleted(self):
+                polls.append(form.here)
+                return len(polls) > 1
+
+        self.task = Task()
+        webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+        self.assertEqual(polls, [False, False])
+
+
 class BookDocumentContractTests(unittest.TestCase):
     def test_hidden_window_waits_for_explicit_pagination_readiness(self):
         window = SimpleNamespace(
@@ -238,9 +320,10 @@ class BookDocumentContractTests(unittest.TestCase):
             Environment=environment,
             PrintToPdfAsync=lambda _target, configured: task,
         )
-        window = SimpleNamespace(native=SimpleNamespace(webview=SimpleNamespace(CoreWebView2=core)))
+        window = SimpleNamespace(native=_WindowThread(core))
 
-        webview2._print(window, Path("unused.pdf"), 1, (148.0, 210.0))
+        with patch.object(webview2, "_delegate", lambda run: run):
+            webview2._print(window, Path("unused.pdf"), 1, (148.0, 210.0))
 
         self.assertAlmostEqual(settings.PageWidth, 148.0 / 25.4)
         self.assertAlmostEqual(settings.PageHeight, 210.0 / 25.4)
@@ -267,6 +350,7 @@ class BookDocumentContractTests(unittest.TestCase):
 
         app = SimpleNamespace(
             issue_render_token=lambda sub: f"token-for-{sub}",
+            keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
         )
         request = Request("/api/book.pdf", session=SimpleNamespace(sub="author"))

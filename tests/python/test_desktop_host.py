@@ -3,12 +3,14 @@
 import ast
 import base64
 import json
+import os
+import socket
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Any, cast
-from unittest.mock import MagicMock
+from typing import Any, ClassVar, cast
+from unittest.mock import MagicMock, patch
 
 from quiltor.hosts.desktop import app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
@@ -271,3 +273,70 @@ class NativeBridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _RecordingSocket:
+    """A socket that binds wherever it is asked and remembers its options."""
+
+    made: ClassVar[list["_RecordingSocket"]] = []
+
+    def __init__(self, *_args) -> None:
+        self.options: list[tuple[int, int, int]] = []
+        self.port = 0
+        _RecordingSocket.made.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+    def setsockopt(self, level, option, value) -> None:
+        self.options.append((level, option, value))
+
+    def bind(self, address) -> None:
+        self.port = address[1]
+
+    def getsockname(self):
+        return ("127.0.0.1", self.port)
+
+
+class UsualPortTests(unittest.TestCase):
+    """T-458: the usual port is asked for the way the server binds it, or it looks taken."""
+
+    def ask(self, os_name: str) -> list[tuple[int, int, int]]:
+        _RecordingSocket.made = []
+        with (
+            patch.object(app.os, "name", os_name),
+            patch.object(app.socket, "socket", _RecordingSocket),
+        ):
+            self.assertEqual(app._free_port(), app.DEFAULT_PORT)
+        return _RecordingSocket.made[0].options
+
+    def test_posix_asks_beside_the_last_windows_connections(self):
+        reuse = (socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.assertEqual(self.ask("posix"), [reuse])
+
+    def test_windows_does_not_share_the_port(self):
+        self.assertEqual(self.ask("nt"), [])
+
+    def test_it_matches_how_the_server_binds(self):
+        from quiltor.hosts.web.server import Server
+
+        self.assertEqual(Server.allow_reuse_address, os.name != "nt")
+
+    @unittest.skipIf(os.name == "nt", "TIME_WAIT beside a bind is a POSIX matter")
+    def test_a_port_with_connections_in_time_wait_is_still_the_usual_one(self):
+        """The server ends the connection first, as Quiltor's does, and so keeps TIME_WAIT."""
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _ = server.accept()
+        accepted.close()
+        client.recv(1)
+        client.close()
+        server.close()
+        self.assertEqual(app._free_port(port), port)

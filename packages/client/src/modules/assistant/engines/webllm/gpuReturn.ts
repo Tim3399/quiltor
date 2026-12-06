@@ -1,13 +1,13 @@
-import { browserWebGpu, currentGpuState, type GpuState } from "./webgpu";
+import { gpuSeen } from "./gpuPage";
+import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from "./webgpu";
 
 // After a driver reset Chromium may refuse this host a GPU for two minutes: requestAdapter gives
 // null, and nothing tells that from a device without one -- except that this page had an adapter
 // or an engine before (T-433, R-T-433). Asking again neither lifts nor extends the refusal.
 //
-// PLACEHOLDERS, derived from Chromium's source and not measured: phase 2 sets all four.
+// PLACEHOLDERS, derived from Chromium's source and not measured: phase 2 sets these two and the
+// two in webgpu.ts.
 
-/** Chromium forgets a reset after 120 s; with a reserve, longer than that is not the refusal. */
-const GPU_RETURN_LIMIT_MS = 130_000;
 /** What the server grants an answer when a ticket does not say (ANSWER_SECONDS). */
 const DEFAULT_ANSWER_SECONDS = 300;
 /**
@@ -25,8 +25,6 @@ export function latestLoad(answerBySeconds: number = DEFAULT_ANSWER_SECONDS): nu
   return performance.now() + answerBySeconds * 1000 - LOAD_AND_PART_MS;
 }
 
-/** Where only the device was lost the GPU is back within seconds. */
-const QUICK_MS = 15_000;
 const QUICK_POLL_MS = 3_000;
 const POLL_MS = 5_000;
 
@@ -63,11 +61,11 @@ export type GpuWatch = {
 
 export function createGpuWatch({
   state = () => currentGpuState(),
-  hadAdapter = () => browserWebGpu(),
+  hadAdapter = gpuSeen,
   onWaiting = () => {},
 }: {
   state?: () => Promise<GpuState>;
-  /** Whether this page found an adapter when it first asked. */
+  /** Whether this page ever found a hardware adapter, on loading or since (T-448). */
   hadAdapter?: () => Promise<boolean>;
   /**
    * Called with true when the first ticket begins to wait and false when the last one ends.

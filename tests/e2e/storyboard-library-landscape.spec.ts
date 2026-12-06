@@ -175,6 +175,32 @@ test.describe("Changing the board in the storyboard", () => {
     await expect(library(page)).toHaveCount(0);
   });
 
+  /** F-466-1: at 768x1024 the library hides nothing and begins open; placing a card closes it
+   *  (the window is narrow). A change to a board with cards must not open it again. */
+  test("what placing a card closed stays closed over a change to a board with cards", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 768, height: 1024 });
+    await openStoryboard(page);
+    await expect(library(page)).toBeVisible();
+    await library(page)
+      .getByRole("button", { name: "Leere Notiz auf dem Storyboard platzieren" })
+      .tap();
+    await expect(library(page)).toHaveCount(0);
+
+    await page.getByRole("combobox", { name: "Storyboard auswählen" }).click();
+    await page.getByRole("option", { name: "Die Überfahrt", exact: true }).click();
+    await expect(page.getByRole("combobox", { name: "Storyboard auswählen" })).toContainText(
+      "Die Überfahrt",
+    );
+    await page.waitForTimeout(500);
+    await expect(library(page)).toHaveCount(0);
+
+    // An empty board still opens it: the library is where the first card comes from.
+    await openToolbarOverflow(page, "Storyboard-Werkzeuge", "Storyboard hinzufügen");
+    await expect(library(page)).toBeVisible();
+  });
+
   test("a library she opened herself stays over a change of board", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openStoryboard(page);
