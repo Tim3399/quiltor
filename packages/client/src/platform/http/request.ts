@@ -229,6 +229,7 @@ export function httpResponseError(response: Response, data: unknown): Applicatio
       params: withRetryAfter(response, structured?.params),
       retryable: structured?.retryable ?? response.status >= 500,
       requestId: bodyRequestId(data) ?? validRequestId(response.headers?.get("X-Request-Id")),
+      status: response.status,
     },
   );
 }

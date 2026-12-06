@@ -23,6 +23,10 @@ const shell = vi.hoisted(() => ({
 const selected = vi.hoisted(() => ({ here: true }));
 // What the server says beyond the three flags every test needs (T-458: windowStoreKept).
 const capabilities = vi.hoisted(() => ({ more: {} as Record<string, boolean> }));
+// The session's load, to load other documents as opening a world does.
+const session = vi.hoisted(() => ({
+  load: null as null | ((documents: LoadedWorldDocuments, binding: WorldBinding) => void),
+}));
 
 // Every change a history is given, with its options (T-454: a value from outside replaces the
 // editor's text instead of being merged into what the author is typing).
@@ -47,6 +51,7 @@ vi.mock("./useHistoryState", async (original) => {
 
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
+    session.load = load;
     useEffect(() => {
       load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
     }, [load]);
@@ -740,5 +745,340 @@ describe("a draft that does not fit (F-427-1)", () => {
     localStorage.removeItem(key);
     act(() => void window.dispatchEvent(new StorageEvent("storage", { key, newValue: "x" })));
     expect(notice()).toHaveTextContent(NO_SPACE);
+  });
+});
+
+describe("a takeover that is not answered (T-427-3)", () => {
+  const UNCLEAR = "Quiltor antwortet nicht. Ob dein Entwurf übernommen wurde, ist unklar.";
+  const LATE = "Quiltor hat deinen Entwurf inzwischen gespeichert.";
+  let answer: (result: unknown) => void;
+  let refuse: (reason: unknown) => void;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(
+      (_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return new Promise((resolve, reject) => {
+          answer = resolve as (result: unknown) => void;
+          refuse = reject;
+        });
+      },
+    );
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const close = () => screen.getByRole("button", { name: "Dialog schließen" });
+  const notice = () => document.querySelector(".app-notice");
+  const takeOverAndWait = async (ms: number) => {
+    renderApp();
+    await adopt();
+    await wait(ms);
+  };
+
+  it("cannot be closed for 30 s, then can, says why, and keeps adopting and discarding locked", async () => {
+    await takeOverAndWait(29_000);
+    expect(close()).toBeDisabled();
+    expect(screen.queryByText(new RegExp(UNCLEAR))).toBeNull();
+    await wait(1_000);
+    expect(close()).toBeEnabled();
+    expect(screen.getByText(new RegExp(UNCLEAR))).toBeVisible();
+    expect(screen.getByRole("button", { name: "Entwurf übernehmen" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Entwurf verwerfen" })).toBeDisabled();
+  });
+
+  it("is not given up while the offer stays open: an answer after 40 s takes it over", async () => {
+    await takeOverAndWait(40_000);
+    await act(async () => answer(saved));
+    expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+
+  it("is given up when closed: a later 200 leaves the page as it is, says so, and keeps the draft", async () => {
+    const leave = vi.spyOn(quiltorClient.application.manuscript, "leaveLine");
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    expect(leave).toHaveBeenCalledOnce();
+    await waitFor(noOffer);
+    await act(async () => answer(saved));
+    await soon();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(notice()).toHaveTextContent(LATE);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+    // Gone once the comparison it announces has come.
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(conflict());
+    await type("Anfang");
+    await wait(1_000);
+    await waitFor(() => expect(notice()?.textContent ?? "").not.toContain(LATE));
+  });
+
+  it("says no more that it was saved once other documents are loaded (F-427-15)", async () => {
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    await act(async () => answer(saved));
+    await soon();
+    expect(notice()).toHaveTextContent(LATE);
+    await act(async () =>
+      session.load?.(documents("Woanders"), { worldId: "world-b", generation: 2, source: "open" }),
+    );
+    await soon();
+    expect(notice()?.textContent ?? "").not.toContain(LATE);
+  });
+
+  it("leaves a takeover begun since locked when the one given up is answered (F-427-14)", async () => {
+    keepPageDraft(
+      { holder: ADA, worldId: "world-a", family: "figures", page: "alt-2" },
+      {
+        value: { nodes: [{ id: "ada", x: 0, y: 0, name: "Ada", type: "person" }], edges: [] },
+        baseRevision: 3,
+        savedAt: Date.now() - 30_000,
+      },
+      { isAlive: () => false },
+    );
+    // The answers in the order the takeovers were sent, whichever family is offered first.
+    type Answer = Awaited<ReturnType<typeof quiltorClient.application.manuscript.saveExpected>>;
+    const answers: ((result: Answer) => void)[] = [];
+    const hold = (
+      _data: unknown,
+      _revision: number,
+      _continues?: readonly SaveMark[],
+      onSent?: (mark: SaveMark) => void,
+    ) => {
+      onSent?.(MARK);
+      return new Promise<Answer>((resolve) => {
+        answers.push(resolve);
+      });
+    };
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(hold);
+    vi.spyOn(quiltorClient.application.storyWorld, "saveExpected").mockImplementation(hold);
+    await takeOverAndWait(30_000);
+    // The first takeover is given up; the other draft is offered and taken over.
+    fireEvent.click(close());
+    await adopt();
+    expect(answers).toHaveLength(2);
+    expect(close()).toBeDisabled();
+    await act(async () => answers[0](saved));
+    await soon();
+    expect(close()).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Entwurf verwerfen" })).toBeDisabled();
+  });
+
+  it("keeps its hint when another message in front of it is closed (F-427-16)", async () => {
+    const logout = shell.logout;
+    shell.logout = () => Promise.reject(new TypeError("Failed to fetch"));
+    try {
+      await takeOverAndWait(30_000);
+      fireEvent.click(close());
+      await act(async () => answer(saved));
+      await soon();
+      expect(notice()).toHaveTextContent(LATE);
+      // Signing out fails; that message comes first, and the author closes it.
+      fireEvent.click(screen.getByRole("button", { name: /Mehr|Menü|Weitere/ }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Abmelden" }));
+      await waitFor(() => expect(notice()?.textContent ?? "").toContain("Abmelden"));
+      expect(notice()?.textContent ?? "").not.toContain(LATE);
+      fireEvent.click(
+        within(notice() as HTMLElement).getByRole("button", { name: "Meldung schließen" }),
+      );
+      expect(notice()).toHaveTextContent(LATE);
+    } finally {
+      shell.logout = logout;
+    }
+  });
+
+  it("is given up when closed: a later refusal does nothing", async () => {
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    await act(async () => refuse(conflict()));
+    await soon();
+    expect(screen.queryByRole("heading", { name: "Konflikt vergleichen" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(notice()).toBeNull();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("changes nothing when its answer comes after another world was chosen", async () => {
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    selected.here = false;
+    await act(async () => answer(saved));
+    await soon();
+    expect(notice()).toBeNull();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("changes nothing when the answer comes after another world was chosen with the offer open", async () => {
+    await takeOverAndWait(1_000);
+    selected.here = false;
+    await act(async () => answer(saved));
+    await soon();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it.each([
+    ["an answer", () => answer(saved)],
+    ["a refusal", () => refuse(conflict())],
+  ])(
+    "leaves the offer usable when %s comes for documents no longer shown (F-427-14)",
+    async (_name, reply) => {
+      await takeOverAndWait(1_000);
+      expect(close()).toBeDisabled();
+      selected.here = false;
+      await act(async () => reply());
+      await soon();
+      expect(close()).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Entwurf verwerfen" })).toBeEnabled();
+    },
+  );
+
+  it("is given up where the page cannot go on from it (F-427-10)", async () => {
+    await takeOverAndWait(1_000);
+    await act(async () => answer({ ...saved, goOn: () => false }));
+    await soon();
+    expect(screen.getByRole("button", { name: "Anfang" })).toBeVisible();
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
+  });
+
+  it("goes on from it once it is shown", async () => {
+    const goOn = vi.fn(() => true);
+    await takeOverAndWait(1_000);
+    await act(async () => answer({ ...saved, goOn }));
+    expect(await screen.findByRole("button", { name: "Entwurf" })).toBeVisible();
+    expect(goOn).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the author's own version, saved from the comparison", () => {
+  it("is gone on from before what was typed meanwhile is saved (F-427-10)", async () => {
+    const order: string[] = [];
+    vi.spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(conflict())
+      .mockImplementation(async () => {
+        order.push("save");
+        return saved;
+      });
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(async () => {
+      order.push("decision");
+      return { ...saved, goOn: () => Boolean(order.push("goOn")) };
+    });
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
+    );
+    const decide = () =>
+      screen.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" });
+    await waitFor(() => expect(decide()).toBeEnabled());
+    fireEvent.click(decide());
+    await type("Anfang+");
+    await pause();
+    expect(order.slice(0, 2)).toEqual(["decision", "goOn"]);
+  });
+
+  it("has no time limit, and nothing typed after closing the comparison is saved meanwhile", async () => {
+    const save = vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(conflict());
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockReturnValue(
+      new Promise(() => undefined),
+    );
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
+    );
+    const decide = () =>
+      screen.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" });
+    await waitFor(() => expect(decide()).toBeEnabled());
+    fireEvent.click(decide());
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    fireEvent.click(screen.queryByRole("button", { name: "Dialog schließen" }) ?? document.body);
+    await waitFor(() =>
+      expect(screen.queryByRole("heading", { name: "Konflikt vergleichen" })).toBeNull(),
+    );
+    save.mockClear();
+    await type("Anfang+");
+    await pause();
+    expect(save).not.toHaveBeenCalled();
+  });
+});
+
+describe("a save tried again on its own (T-427, plan 2.7)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const failingOnce = () =>
+    vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(lost())
+      .mockResolvedValue(saved);
+
+  it("saves without the author's doing once there is a server again", async () => {
+    const save = failingOnce();
+    renderApp();
+    await type("Anfang");
+    await screen.findByRole("button", { name: "Erneut versuchen" }, { timeout: 3000 });
+    await wait(5_000);
+    await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull(),
+    );
+  });
+
+  it("is not tried while a comparison is open", async () => {
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(lost());
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
+    renderApp();
+    await type("Anfang");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
+    );
+    await screen.findByRole("dialog");
+    save.mockClear();
+    await wait(100_000);
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("is not tried while a draft of the family is being taken over, until 30 s are over", async () => {
+    earlier();
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockImplementation(
+      (_data, _revision, _continues, onSent) => {
+        onSent?.(MARK);
+        return new Promise(() => undefined);
+      },
+    );
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(lost());
+    renderApp();
+    await adopt();
+    // Past the offer: the family fails to save while its draft is out.
+    await type("Anfang");
+    await wait(1_000);
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    save.mockClear();
+    await wait(27_000);
+    act(() => void window.dispatchEvent(new Event("online")));
+    expect(save).not.toHaveBeenCalled();
+    await wait(3_000);
+    act(() => void window.dispatchEvent(new Event("online")));
+    await waitFor(() => expect(save).toHaveBeenCalled());
   });
 });

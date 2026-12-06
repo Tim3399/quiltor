@@ -178,6 +178,14 @@ describe("HTTP application errors", () => {
     return requestJson("/api/manuscript");
   }
 
+  it.each([502, 503, 504, 500, 409])(
+    "carries the status of the answer, here %i, which the category alone does not tell (T-427)",
+    async (status) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status })));
+      await expect(requestJson("/api/test")).rejects.toMatchObject({ status });
+    },
+  );
+
   it("carries the server request id from the error body", async () => {
     await expect(
       failing(

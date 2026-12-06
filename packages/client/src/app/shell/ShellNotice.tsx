@@ -21,6 +21,7 @@ export function ShellNotice({
   draftKept,
   noSpace,
   roomMade,
+  adoptedLate = false,
   onDismiss,
 }: {
   blocked: BlockedAction | null;
@@ -31,6 +32,8 @@ export function ShellNotice({
   noSpace: { others: boolean; onManage: () => void; onRescue: () => void } | null;
   /** It did not fit, and by now it does. */
   roomMade: boolean;
+  /** A draft whose takeover was given up has been saved after all; the page shows the text without it. */
+  adoptedLate?: boolean;
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
@@ -67,6 +70,22 @@ export function ShellNotice({
       >
         {t("draftNoSpace")}
         {noSpace.others && ` ${t("draftNoSpaceOthers")}`}
+      </Alert>
+    );
+  }
+  if (adoptedLate) {
+    return (
+      <Alert
+        key="adopted-late"
+        tone="info"
+        role="status"
+        action={
+          <Button appearance="secondary" size="compact" onClick={onDismiss}>
+            {t("closeMessage")}
+          </Button>
+        }
+      >
+        {t("draftAdoptedLate")}
       </Alert>
     );
   }

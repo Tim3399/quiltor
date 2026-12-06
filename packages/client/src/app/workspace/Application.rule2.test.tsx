@@ -5,7 +5,7 @@ import { I18nProvider } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
-import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 import type { useHistoryState } from "./useHistoryState";
@@ -204,6 +204,32 @@ async function authorizeDecision() {
     expect(screen.getByRole("button", { name: "Gespeicherte Fassung übernehmen" })).toBeEnabled(),
   );
 }
+
+describe("a save tried again on its own while a newer version waits (T-427, plan 2.7)", () => {
+  it("is not tried", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(
+      new NetworkFailure("Text", new TypeError("Failed to fetch")),
+    );
+    render(
+      <I18nProvider>
+        <App />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await wait(1000);
+    expect(save).toHaveBeenCalledOnce();
+    session.selected = { worldId: "world-a", generation: 2 };
+    act(() => session.load?.(documents("Serverstand"), { ...session.selected, source: "open" }));
+    expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
+    act(() => void window.dispatchEvent(new Event("online")));
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await wait(100);
+    // A retry would have met the hold, which refuses and says so.
+    expect(refused(warn)).toBe(false);
+    expect(warn.mock.calls.some((call) => String(call[0]).includes("save held"))).toBe(false);
+    expect(save).toHaveBeenCalledOnce();
+  });
+});
 
 describe("a load over unsaved manuscript changes (rule 2)", () => {
   it("opens the conflict dialog instead of replacing, then saves the adopted version (b-1)", async () => {

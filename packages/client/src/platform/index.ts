@@ -8,6 +8,7 @@ export type {
   CloudSyncPreview,
   CloudSyncState,
   CloudSyncStatus,
+  ExpectedSaveResult,
   IdentityLogoutResult,
   ManuscriptDocxPreset,
   ManuscriptDocxPreview,
@@ -44,8 +45,8 @@ export {
 } from "./application";
 export { RestoreKeys } from "./application/requestKeys";
 export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
-export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { isDocumentV1, isSameDocumentV1 } from "./contracts/v1/documentCheck";
+export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
 export { saveTextFile } from "./fileSave";

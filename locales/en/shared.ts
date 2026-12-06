@@ -123,6 +123,10 @@ export const shared = {
   draftListDeleteConfirm: "This draft will be deleted from this browser. This can't be undone.",
   draftOfferMore: "and {n} more",
   draftOfferAdopt: "Adopt draft",
+  draftAdoptUnclear:
+    "Quiltor isn't answering. It is unclear whether your draft was restored. You can close this and keep writing. The draft stays in this browser. If Quiltor has already saved it, you compare both versions the next time you save.",
+  draftAdoptedLate:
+    "Quiltor has saved your draft in the meantime. This page still shows your text without it. Reload the page to see it. If you kept writing, you compare both versions the next time you save.",
   draftOfferDiscard: "Discard draft",
   draftFamilyManuscript: "Manuscript",
   draftFamilyFigures: "Figures and places",

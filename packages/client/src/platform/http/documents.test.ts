@@ -953,10 +953,53 @@ describe("document HTTP v1 boundary", () => {
       expect(onSent).toHaveBeenCalledExactlyOnceWith({ writer: puts[1].writer, seq: 1 });
       // What is on the page does not contain it yet.
       expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
-      await saving;
+      const stored = await saving;
+      // Not before the caller shows what it saved.
+      expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
+      expect(gateway().revision()).toBe(8);
+      expect(stored.goOn?.()).toBe(true);
+      expect(stored.goOn?.()).toBe(true);
       await gateway().save(body("Entwurf und mehr"));
       expect(writers()).toEqual(["A1", "B1", "B2"]);
       expect(puts[2].base).toBe('"9"');
+    });
+
+    it("is not left for one that was stored where the caller does not go on with it (T-427-3)", async () => {
+      answers = [() => at(7), () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway().saveExpected(body("Entwurf"), 7);
+      await gateway().save(body("anderes"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"7"');
+    });
+
+    it("goes on once only, however often it is told to", async () => {
+      answers = [() => at(7), () => ok(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      const stored = await gateway().saveExpected(body("Entwurf"), 7);
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("weiter"));
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("weiter und weiter"));
+      expect(puts.map(({ base }) => base)).toEqual(['"7"', '"8"', '"9"']);
+    });
+
+    it("begins a new line where the page leaves its own", async () => {
+      answers = [() => at(7), lost, lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      gateway().leaveLine();
+      expect(gateway().saveMark()).toBeUndefined();
+      expect(gateway().revision()).toBe(7);
+      await gateway().save(body("2"));
+      // And the very same request does not take the old line up again.
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "B1", "C1", "D1"]);
     });
 
     it("is left for that one only when it was stored", async () => {
@@ -1064,7 +1107,9 @@ describe("document HTTP v1 boundary", () => {
       const sending = send();
       await gateway().load();
       answer(ok(20));
-      await expect(sending).resolves.toMatchObject({ revision: 20 });
+      const lateAnswer = (await sending) as { revision: number; goOn?: () => boolean };
+      expect(lateAnswer).toMatchObject({ revision: 20 });
+      expect(lateAnswer.goOn?.() ?? false).toBe(false);
       expect(gateway().revision()).toBe(8);
       expect(gateway().saveMark()).toBeUndefined();
       await gateway().save(body("2"));
