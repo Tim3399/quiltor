@@ -18,6 +18,8 @@ export type InstanceCapabilities = {
   clientAi?: boolean;
   /** QUILTOR_TEST_HOOKS=1 on the server: the test profile may be offered (T-61). */
   testHooks?: boolean;
+  /** False when the desktop window forgets what the page stores once it closes (T-458). */
+  windowStoreKept?: boolean;
 };
 
 /** An install flag, or the status route's `installable` where the server did not say. */

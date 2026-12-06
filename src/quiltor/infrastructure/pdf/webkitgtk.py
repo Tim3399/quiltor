@@ -1,8 +1,9 @@
 """Renders through WebKitGTK's print operation on Linux.
 
-**Written but never executed.** No Linux machine was in the loop, and the macOS
-equivalent needed five corrections that only appeared when it ran. Treat a
-failure here as expected rather than surprising; `QUILTOR_PDF_RENDERER=system_browser`
+**Written but never executed, and a known limit (D-464).** No Linux machine was in
+the loop. What the Windows run found (T-459) very likely applies here too and is
+not fixed: a hidden window may get no animation frames before Paged.js has loaded,
+and `_print` calls GTK from the HTTP handler thread. `QUILTOR_PDF_RENDERER=system_browser`
 switches back to driving an installed Chrome without a new build.
 
 Linux is where removing the browser dependency actually matters. Windows ships
