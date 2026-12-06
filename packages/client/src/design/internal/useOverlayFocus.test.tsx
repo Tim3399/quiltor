@@ -1,0 +1,100 @@
+import { render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { describe, expect, it } from "vitest";
+import { Dialog } from "../components/Dialog/Dialog";
+import { Sheet } from "../components/Sheet/Sheet";
+
+// Overlays open one after another, as in the product: each step is its own render.
+
+function Inner({ title, children }: { title: string; children?: ReactNode }) {
+  return (
+    <Dialog title={title} closeLabel={`close ${title}`} onClose={() => {}}>
+      <button type="button">{`ok ${title}`}</button>
+      {children}
+    </Dialog>
+  );
+}
+
+function hiddenState(element: Element | null) {
+  if (!element) throw new Error("element missing");
+  return { ariaHidden: element.getAttribute("aria-hidden"), inert: element.hasAttribute("inert") };
+}
+
+const shown = { ariaHidden: null, inert: false };
+const hidden = { ariaHidden: "true", inert: true };
+
+function nested(levels: number) {
+  return (
+    <Sheet open label="Outer" onClose={() => {}}>
+      <p data-testid="level-1">one</p>
+      <p data-testid="pre-hidden" aria-hidden="true">
+        already hidden
+      </p>
+      {levels >= 2 && (
+        <Inner title="Middle">
+          <p data-testid="level-2">two</p>
+          {levels >= 3 && <Inner title="Deepest" />}
+        </Inner>
+      )}
+    </Sheet>
+  );
+}
+
+describe("useOverlayFocus with nested overlays (T-492)", () => {
+  it("keeps a dialog inside a sheet reachable and hides the sheet's other content", () => {
+    const { rerender } = render(nested(1));
+    rerender(nested(2));
+    const inner = screen.getByRole("dialog", { name: "Middle" });
+    expect(screen.getByRole("button", { name: "ok Middle" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "close Middle" })).toBeTruthy();
+    expect(inner.contains(document.activeElement)).toBe(true);
+    expect(hiddenState(inner.closest(".ui-sheet"))).toEqual(shown);
+    expect(hiddenState(screen.getByTestId("level-1"))).toEqual(hidden);
+  });
+
+  it("keeps the innermost of three nested overlays reachable", () => {
+    const { rerender } = render(nested(1));
+    rerender(nested(2));
+    rerender(nested(3));
+    const deepest = screen.getByRole("dialog", { name: "Deepest" });
+    expect(screen.getByRole("button", { name: "ok Deepest" })).toBeTruthy();
+    expect(deepest.contains(document.activeElement)).toBe(true);
+    expect(screen.queryByRole("button", { name: "ok Middle" })).toBeNull();
+    expect(hiddenState(screen.getByTestId("level-1"))).toEqual(hidden);
+    expect(hiddenState(screen.getByTestId("level-2"))).toEqual(hidden);
+  });
+
+  it("still hides a sibling overlay whole", () => {
+    const view = (open: boolean) => (
+      <>
+        <Sheet open label="Sheet" onClose={() => {}}>
+          <button type="button">in sheet</button>
+        </Sheet>
+        {open && <Inner title="Sibling" />}
+      </>
+    );
+    const { rerender } = render(view(false));
+    rerender(view(true));
+    expect(screen.getByRole("dialog", { name: "Sibling" })).toBeTruthy();
+    expect(hiddenState(document.querySelector(".ui-sheet"))).toEqual(hidden);
+    rerender(view(false));
+    expect(hiddenState(document.querySelector(".ui-sheet"))).toEqual(shown);
+  });
+
+  it("unwinds three levels in order and restores what was there before", () => {
+    const { rerender } = render(nested(1));
+    rerender(nested(2));
+    rerender(nested(3));
+    rerender(nested(2));
+    expect(screen.getByRole("button", { name: "ok Middle" })).toBeTruthy();
+    expect(hiddenState(screen.getByTestId("level-2"))).toEqual(shown);
+    expect(hiddenState(screen.getByTestId("level-1"))).toEqual(hidden);
+    rerender(nested(1));
+    expect(hiddenState(screen.getByTestId("level-1"))).toEqual(shown);
+    expect(hiddenState(screen.getByTestId("pre-hidden"))).toEqual({
+      ariaHidden: "true",
+      inert: false,
+    });
+    expect(screen.getByRole("dialog", { name: "Outer" })).toBeTruthy();
+  });
+});
