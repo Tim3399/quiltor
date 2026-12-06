@@ -17,6 +17,8 @@ from quiltor.infrastructure.platform.restore_staging import (
     MARKER,
     MIN_AGE_SECONDS,
     UNMARKED_MIN_AGE_SECONDS,
+    UNREADABLE,
+    Swept,
     process_start,
     start_restore_sweep,
     sweep_restore_staging,
@@ -114,6 +116,123 @@ class RestoreStagingTests(unittest.TestCase):
             )
         self.assertEqual(sweep_restore_staging(self.temp).removed_unmarked, [])
         self.assertEqual(len(list(self.temp.iterdir())), 3)
+
+    # Links and junctions (F-473-1). The sweep runs a month ahead, so every age rule would let
+    # a folder go: only the check of the entry itself keeps the target.
+
+    def link(self, entry: Path, target: Path) -> None:
+        if sys.platform == "win32":
+            import _winapi
+
+            _winapi.CreateJunction(str(target), str(entry))
+        else:
+            os.symlink(target, entry, target_is_directory=True)
+
+    def outside(self, owner: dict[str, object] | None = None) -> Path:
+        target = Path(tempfile.mkdtemp(prefix="outside-", dir=self.temp))
+        (target / "world.sqlite3").write_bytes(b"precious")
+        if owner is not None:
+            (target / MARKER).write_text(json.dumps(owner), encoding="utf-8")
+        return target
+
+    def month_later(self) -> float:
+        return time.time() + 30 * 24 * 60 * 60
+
+    def test_a_link_without_marker_behind_it_is_left_alone(self):
+        target = self.outside()
+        entry = self.temp / "quiltor-restore-link"
+        self.link(entry, target)
+        swept = sweep_restore_staging(self.temp, now=self.month_later)
+        self.assertEqual(swept, Swept())
+        self.assertTrue((target / "world.sqlite3").is_file())
+        self.assertTrue(os.path.lexists(entry))
+
+    def test_a_link_to_a_dead_owner_folder_is_left_alone(self):
+        target = self.outside({"pid": 1, "started": "gone"})
+        entry = self.temp / "quiltor-local-restore-link"
+        self.link(entry, target)
+        swept = sweep_restore_staging(self.temp, now=self.month_later, alive=lambda _owner: False)
+        self.assertEqual(swept, Swept())
+        self.assertTrue((target / "world.sqlite3").is_file())
+
+    def test_a_folder_swapped_for_a_link_before_removal_keeps_the_target(self):
+        target = self.outside()
+        folder = self.marked("quiltor-restore-", {"pid": 1, "started": "gone"})
+
+        def swap(_owner: dict[str, object]) -> bool:
+            __import__("shutil").rmtree(folder)
+            self.link(folder, target)
+            return False
+
+        swept = sweep_restore_staging(self.temp, now=self.month_later, alive=swap)
+        self.assertEqual((swept.removed, swept.failed), ([], 1))
+        self.assertTrue((target / "world.sqlite3").is_file())
+
+    def test_a_link_inside_a_removed_folder_is_not_followed(self):
+        target = self.outside()
+        folder = self.marked("quiltor-restore-", {"pid": 1, "started": "gone"})
+        self.link(folder / "inner", target)
+        swept = sweep_restore_staging(self.temp, now=self.month_later, alive=lambda _owner: False)
+        self.assertEqual(swept.removed, [folder.name])
+        self.assertFalse(folder.exists())
+        self.assertTrue((target / "world.sqlite3").is_file())
+
+    def test_a_file_with_the_prefix_stays(self):
+        entry = self.temp / "quiltor-restore-file"
+        entry.write_bytes(b"x")
+        self.assertEqual(sweep_restore_staging(self.temp, now=self.month_later), Swept())
+        self.assertTrue(entry.is_file())
+
+    # Markers that name no pid and start (F-473-1, F-473-4): the week rule, as without one.
+
+    def test_a_marker_without_pid_and_start_follows_the_week_rule(self):
+        for content in (
+            '{"pid": 1, "started": null}',
+            '{"started": "x"}',
+            '{"pid": true, "started": "x"}',
+            "[1, 2]",
+            "not json",
+        ):
+            with self.subTest(content=content):
+                folder = Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp))
+                (folder / MARKER).write_text(content, encoding="utf-8")
+                self.age(folder, 2 * 24 * 60 * 60)
+                dead = sweep_restore_staging(self.temp, alive=lambda _owner: False)
+                self.assertEqual((dead.removed, dead.unmarked, dead.failed), ([], [folder.name], 0))
+                self.assertTrue(folder.exists())
+                self.age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
+                late = sweep_restore_staging(self.temp, alive=lambda _owner: True)
+                self.assertEqual(late.removed_unmarked, [folder.name])
+                self.assertFalse(folder.exists())
+
+    # Windows: a process this one may not open still runs (F-473-3).
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows process access")
+    def test_a_process_that_may_not_be_opened_counts_as_running(self):
+        self.assertEqual(process_start(4), UNREADABLE)  # System, always running
+        for error, expected in ((5, UNREADABLE), (87, None)):
+            with (
+                self.subTest(error=error),
+                patch("ctypes.WinDLL") as dll,
+                patch("ctypes.get_last_error", return_value=error),
+            ):
+                dll.return_value.OpenProcess.return_value = 0
+                self.assertEqual(process_start(12345), expected)
+
+    def test_an_unreadable_running_owner_keeps_its_folder(self):
+        folder = self.marked("quiltor-restore-", {"pid": 4, "started": "1"})
+        self.age(folder)
+        with patch.object(restore_staging, "process_start", return_value=UNREADABLE):
+            self.assertEqual(sweep_restore_staging(self.temp).removed, [])
+        self.assertTrue(folder.exists())
+
+    def test_an_own_start_that_cannot_be_read_is_written_as_none(self):
+        with (
+            patch.object(restore_staging, "process_start", return_value=UNREADABLE),
+            restore_staging.restore_staging("quiltor-restore-") as directory,
+        ):
+            owner = json.loads((Path(directory) / MARKER).read_text(encoding="utf-8"))
+        self.assertIsNone(owner["started"])
 
     def test_the_folder_of_a_live_process_stays(self):
         folder = self.marked(

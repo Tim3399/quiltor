@@ -31,6 +31,8 @@ MARKER = "quiltor-owner.json"
 MIN_AGE_SECONDS = 24 * 60 * 60
 #: Folders from before the marker: a week rules out a restore that is still running.
 UNMARKED_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
+#: `process_start` of a process that runs but whose start this one may not read.
+UNREADABLE = "unreadable"
 
 
 def _windows_start(pid: int) -> str | None:
@@ -45,7 +47,9 @@ def _windows_start(pid: int) -> str | None:
     query_limited_information = 0x1000
     handle = kernel32.OpenProcess(query_limited_information, False, pid)
     if not handle:
-        return None
+        # Only "no such process" means gone; a process we may not open still runs (F-473-3).
+        error_invalid_parameter = 87
+        return None if ctypes.get_last_error() == error_invalid_parameter else UNREADABLE
     try:
         times = [wintypes.FILETIME() for _ in range(4)]
         if not kernel32.GetProcessTimes(handle, *(ctypes.byref(item) for item in times)):
@@ -63,7 +67,10 @@ def _windows_start(pid: int) -> str | None:
 
 
 def process_start(pid: int) -> str | None:
-    """When process `pid` started, as an opaque token; None if no such process is running."""
+    """When process `pid` started, as an opaque token; None if no such process is running.
+
+    `UNREADABLE` when it runs but its start cannot be read here.
+    """
     try:
         if sys.platform == "win32":
             return _windows_start(pid)
@@ -80,18 +87,33 @@ def process_start(pid: int) -> str | None:
         return None
 
 
-def _owner_alive(owner: dict[str, object]) -> bool:
+def _owner(marker: Path) -> dict[str, object] | None:
+    """The marker's owner, or None when it names no pid and start to check (F-473-4)."""
+    try:
+        owner = json.loads(marker.read_text(encoding="utf-8"))
+    except ValueError:
+        return None
+    if not isinstance(owner, dict):
+        return None
     pid, started = owner.get("pid"), owner.get("started")
-    if not isinstance(pid, int) or not isinstance(started, str):
-        return True  # unreadable: keep it
-    return process_start(pid) == started
+    if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(started, str):
+        return None
+    return owner
+
+
+def _owner_alive(owner: dict[str, object]) -> bool:
+    pid = owner["pid"]
+    if not isinstance(pid, int):
+        return True  # `_owner` lets only an int through; keep it if that ever changes
+    return process_start(pid) in (UNREADABLE, owner["started"])
 
 
 @contextmanager
 def restore_staging(prefix: str) -> Iterator[str]:
     """A `TemporaryDirectory` with the owner's marker in it, so a later start can sweep it."""
     with tempfile.TemporaryDirectory(prefix=prefix) as directory:
-        owner = {"pid": os.getpid(), "started": process_start(os.getpid())}
+        started = process_start(os.getpid())
+        owner = {"pid": os.getpid(), "started": None if started == UNREADABLE else started}
         (Path(directory) / MARKER).write_text(json.dumps(owner), encoding="utf-8")
         yield directory
 
@@ -110,7 +132,7 @@ def sweep_restore_staging(
     now: Callable[[], float] = time.time,
     alive: Callable[[dict[str, object]], bool] = _owner_alive,
 ) -> Swept:
-    """Remove marked restore folders older than a day whose process is gone."""
+    """Remove marked restore folders older than a day whose process is gone, unmarked ones after a week."""
     root = Path(temp if temp is not None else tempfile.gettempdir())
     result = Swept()
     with os.scandir(root) as entries:
@@ -127,15 +149,16 @@ def sweep_restore_staging(
             if now() - info.st_mtime < MIN_AGE_SECONDS:
                 continue
             marker = folder / MARKER
-            if not marker.is_file():
+            # A marker without a pid and start to check counts as none: the week rule.
+            owner = _owner(marker) if marker.is_file() else None
+            if owner is None:
                 if now() - info.st_mtime < UNMARKED_MIN_AGE_SECONDS:
                     result.unmarked.append(name)
                     continue
                 shutil.rmtree(folder)
                 result.removed_unmarked.append(name)
                 continue
-            owner = json.loads(marker.read_text(encoding="utf-8"))
-            if not isinstance(owner, dict) or alive(owner):
+            if alive(owner):
                 continue
             shutil.rmtree(folder)
             result.removed.append(name)
@@ -175,6 +198,7 @@ __all__ = [
     "MIN_AGE_SECONDS",
     "PREFIXES",
     "UNMARKED_MIN_AGE_SECONDS",
+    "UNREADABLE",
     "Swept",
     "process_start",
     "restore_staging",

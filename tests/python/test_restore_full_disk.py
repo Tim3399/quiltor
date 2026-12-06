@@ -31,6 +31,7 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
     """Save OLD, keep a large version of it, save NEW, fill the disk, restore. Returns what happened."""
 
     data = disk / "data"
+    scratch = Path(tempfile.mkdtemp(prefix="quiltor-full-disk-tmp-"))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
@@ -40,8 +41,9 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
         "QUILTOR_DATA_DIR": str(data),
         "QUILTOR_CREDENTIAL_BACKEND": "memory",
         "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT)]),
-        # sqlite's and tempfile's scratch space stays off the full disk.
-        "TMPDIR": tempfile.gettempdir(),
+        # sqlite's and tempfile's scratch space stays off the full disk, and a start sweeps
+        # restore folders in a temp of its own, not the machine's (F-473-2).
+        "TMPDIR": str(scratch),
     }
     server = subprocess.Popen(
         [sys.executable, "apps/web/server.py", str(port), "--no-open"],
@@ -112,6 +114,7 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
     finally:
         server.kill()
         server.wait()
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 class RestoreOnAFullDiskTests(unittest.TestCase):
