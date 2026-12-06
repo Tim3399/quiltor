@@ -1,16 +1,20 @@
-import { useEffect } from "react";
 import type { VersionsOpenOptions } from "../../modules/history";
 import { noteOwnerFamily } from "../../modules/notes";
 import type { Workspace } from "../../shared";
+import { useWorkspaceKeydown } from "../../shared/hooks/useWorkspaceKeydown";
 
 function isField(target: EventTarget | null): boolean {
   return /input|textarea|select/i.test((target as HTMLElement | null)?.tagName || "");
 }
 
-/** A dialog that must be seen to its end is on top: nothing behind it changes meanwhile. */
-function pageIsLocked(): boolean {
-  const top = [...document.querySelectorAll('[aria-modal="true"]')].at(-1);
-  return top?.hasAttribute("data-close-disabled") ?? false;
+/**
+ * Behind an open modal dialog: not the browser's own save, search or undo either; that one
+ * reaches the editor behind the dialog. Undo in a field belongs to the field.
+ */
+function keepBrowserKeysBehindDialog(event: KeyboardEvent) {
+  const modifier = event.metaKey || event.ctrlKey;
+  const ofField = /^z$/i.test(event.key) && isField(event.target);
+  if (modifier && !ofField && /^[sfkz]$/i.test(event.key)) event.preventDefault();
 }
 
 export function useApplicationShortcuts({
@@ -41,16 +45,9 @@ export function useApplicationShortcuts({
   /** False while the open world is an example preview: the shortcut opens no versions. */
   versionsAvailable?: boolean;
 }) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
+  useWorkspaceKeydown(
+    (event) => {
       const modifier = event.metaKey || event.ctrlKey;
-      if (pageIsLocked()) {
-        // Not the browser's own save, search or undo either; that one reaches the editor behind
-        // the dialog. Undo in a field belongs to the field.
-        const ofField = /^z$/i.test(event.key) && isField(event.target);
-        if (modifier && !ofField && /^[sfkz]$/i.test(event.key)) event.preventDefault();
-        return;
-      }
       if (event.key === "Escape" && focus) {
         event.preventDefault();
         setFocus(false);
@@ -87,21 +84,7 @@ export function useApplicationShortcuts({
         else if (workspace === "storyboard") event.shiftKey ? redoStoryboards() : undoStoryboards();
         else event.shiftKey ? redoFigures() : undoFigures();
       }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    flushAll,
-    focus,
-    openOverlay,
-    redoFigures,
-    redoManuscript,
-    redoStoryboards,
-    setFocus,
-    undoFigures,
-    undoManuscript,
-    undoStoryboards,
-    versionsAvailable,
-    workspace,
-  ]);
+    },
+    { on: "window", behindDialog: keepBrowserKeysBehindDialog },
+  );
 }
