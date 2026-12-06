@@ -105,6 +105,9 @@ function renderDialog(
 
 const tab = (name: string) => screen.getByRole("tab", { name });
 const states = () => screen.getByRole("navigation", { name: "Stände" });
+// After an inner dialog closes, the sheet leaves `inert` in that dialog's effect clean-up, a beat
+// after the dialog left the DOM. Anything read right after it waits for the list to be reachable.
+const findStates = () => screen.findByRole("navigation", { name: "Stände" });
 const noteField = () => screen.getByRole("textbox", { name: "Was hat sich geändert?" });
 const saveButton = () => screen.getByRole("button", { name: "Version festhalten" });
 
@@ -360,7 +363,9 @@ describe("VersionsDialog, restoring a version", () => {
     );
     expect(await screen.findByText("Restore failed")).toBeVisible();
     expect(
-      await within(states()).findByRole("button", { name: /Vor Wiederherstellung, 29\.10\.2026/ }),
+      await within(await findStates()).findByRole("button", {
+        name: /Vor Wiederherstellung, 29\.10\.2026/,
+      }),
     ).toBeVisible();
     expect(onDocumentsReplaced).not.toHaveBeenCalled();
   });
@@ -447,7 +452,8 @@ describe("startingVersionsTab", () => {
     };
     restore.mockRejectedValue(new NetworkFailure("weg", new TypeError("Failed to fetch")));
     await click();
-    fireEvent.click(tab("Automatische Sicherungen"));
+    // The sheet leaves `inert` a beat after the confirmation left the DOM.
+    fireEvent.click(await screen.findByRole("tab", { name: "Automatische Sicherungen" }));
     fireEvent.click(tab("Versionen"));
     await click();
     expect(restore).toHaveBeenCalledTimes(2);
