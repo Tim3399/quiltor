@@ -1,7 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { NetworkFailure, quiltorClient, RestoreKeys } from "../../platform";
+import {
+  ApplicationGatewayError,
+  NetworkFailure,
+  quiltorClient,
+  RestoreKeys,
+} from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
@@ -106,6 +111,23 @@ const saveButton = () => screen.getByRole("button", { name: "Version festhalten"
 async function chooseManualVersion() {
   fireEvent.click(await within(states()).findByRole("button", { name: /Vor dem Umbau/ }));
 }
+
+// What the HTTP gateway makes of the server's 409 to a restore; request.test.ts holds that
+// mapping, here it is what the view must show (T-472).
+function restoreConflict(code: string, text: string) {
+  return new ApplicationGatewayError(text, code, { category: "conflict" });
+}
+
+const RESTORE_CONFLICTS = [
+  [
+    "backup.conflicting_request",
+    "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+  [
+    "backup.restore_target_changed",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+] as const;
 
 describe("VersionsDialog", () => {
   it("names itself and offers the three tabs, starting on versions", async () => {
@@ -355,6 +377,21 @@ describe("VersionsDialog, restoring a version", () => {
     expect(restore).not.toHaveBeenCalled();
     expect(onDocumentsReplaced).not.toHaveBeenCalled();
   });
+
+  it.each(RESTORE_CONFLICTS)(
+    "shows its own advice when a version restore is refused with %s",
+    async (code, text) => {
+      restore.mockRejectedValueOnce(restoreConflict(code, text));
+      renderDialog();
+      await chooseManualVersion();
+      fireEvent.click(screen.getByRole("button", { name: "Diese Version wiederherstellen" }));
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Wiederherstellen" }),
+      );
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(screen.queryByText(/Bewahre deinen Entwurf auf/)).toBeNull();
+    },
+  );
 
   it("restores once, however often the confirmation is pressed", async () => {
     let finish!: () => void;

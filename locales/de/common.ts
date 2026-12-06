@@ -35,6 +35,10 @@ export const common = {
     "Diese Version ist beschädigt und lässt sich nicht wiederherstellen. Dein aktueller Stand ist unverändert.",
   errorBackupContentUnavailable:
     "Der Inhalt dieser Version konnte nicht abgerufen werden. Dein aktueller Stand ist unverändert.",
+  errorBackupConflictingRequest:
+    "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  errorBackupRestoreTargetChanged:
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
   errorSyncForbiddenHosted:
     "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten. Deine Versionen liegen bereits auf dem Server.",
   errorWorldPreview:
