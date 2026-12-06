@@ -21,6 +21,7 @@ from quiltor.application.backups import (
     BackupRequestInvalid,
     BackupRestoreFailed,
 )
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 
@@ -169,6 +170,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
                     snapshot_id,
                     endpoint,
                     authorization,
+                    parse_request_key(handler.headers.get("Idempotency-Key")),
                 )
             )
     except ApplicationError as exc:
@@ -192,9 +194,14 @@ def restore_local(handler, request: Request, app) -> None:
     try:
         with app.lock:
             result = app.backups.restore_local(
-                str(payload.get("name", "")), world.document_location
+                str(payload.get("name", "")),
+                world.document_location,
+                parse_request_key(handler.headers.get("Idempotency-Key")),
             )
         handler.send_json(result)
+    except ApplicationError as exc:
+        _observe_failure(app, "backup.local_restore_failed", exc)
+        handler.send_exception(exc)
     except Exception as exc:
         _observe_failure(app, "backup.local_restore_failed", exc)
         handler.send_exception(BackupRestoreFailed())

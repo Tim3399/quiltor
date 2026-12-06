@@ -88,12 +88,16 @@ describe("history HTTP port", () => {
     state.activeWorldId = WORLD_ID;
 
     await expect(
-      createHistoryHttpGateway(state).restore(restoreRequest.id),
+      createHistoryHttpGateway(state).restore(restoreRequest.id, "click-0001"),
     ).resolves.toBeUndefined();
 
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/history/restore?world=${encodeURIComponent(WORLD_ID)}`,
-      expect.objectContaining({ method: "POST", body: JSON.stringify(restoreRequest) }),
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "click-0001" },
+        body: JSON.stringify(restoreRequest),
+      }),
     );
   });
 

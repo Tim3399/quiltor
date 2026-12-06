@@ -13,7 +13,7 @@ import {
   SheetHeader,
 } from "../../design";
 import { useI18n } from "../../i18n";
-import { applicationErrorMessage, quiltorClient } from "../../platform";
+import { applicationErrorMessage, quiltorClient, RestoreKeys } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
 import { isChapterInBook } from "../manuscript";
 import type { BackupPreviewDocuments, BackupStorageLocation } from "./model";
@@ -37,6 +37,7 @@ export function BackupDialog({
   onDocumentsReplaced,
   embedded = false,
   onBusyChange,
+  restoreKeys: hostKeys,
 }: {
   onClose: () => void;
   flush: () => Promise<void>;
@@ -46,7 +47,11 @@ export function BackupDialog({
   onBusyChange?: (busy: boolean) => void;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
+  /** Kept by the versions dialog when it hosts this one, so a change of tab keeps them. */
+  restoreKeys?: RestoreKeys;
 }) {
+  const [ownKeys] = useState(() => new RestoreKeys());
+  const restoreKeys = hostKeys ?? ownKeys;
   const { t } = useI18n();
   const [items, setItems] = useState<BackupItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -117,7 +122,9 @@ export function BackupDialog({
     setRestoring(true);
     try {
       await flush();
-      const result = await quiltorClient.application.backup.restore(restoreTarget);
+      const result = await restoreKeys.attempt(`backup:${restoreTarget}`, (key) =>
+        quiltorClient.application.backup.restore(restoreTarget, key),
+      );
       onDocumentsReplaced();
       if (result.warnings?.includes("backup.mirror_failed")) {
         setRestoreTarget(null);

@@ -1,5 +1,6 @@
 """Stable application failures for backup operations."""
 
+from quiltor.application.backups.types import RestoreReceipt
 from quiltor.application.errors import (
     ApplicationConflict,
     ApplicationForbidden,
@@ -40,6 +41,21 @@ class RestoreTargetChanged(ApplicationConflict):
     code = "backup.restore_target_changed"
 
 
+class ConflictingRestoreRequest(ApplicationConflict):
+    """The same request key was used to restore something else."""
+
+    code = "backup.conflicting_request"
+    retryable = False
+
+
+class RestoreAlreadyDone(Exception):
+    """Another process has just answered this very request. Never leaves the use case."""
+
+    def __init__(self, receipt: RestoreReceipt) -> None:
+        super().__init__("This restore has been done already.")
+        self.receipt = receipt
+
+
 __all__ = [
     "BackupAuthorizationUnavailable",
     "BackupEndpointNotConfigured",
@@ -47,5 +63,7 @@ __all__ = [
     "BackupRequestInvalid",
     "BackupRestoreFailed",
     "BackupSnapshotNotFound",
+    "ConflictingRestoreRequest",
+    "RestoreAlreadyDone",
     "RestoreTargetChanged",
 ]

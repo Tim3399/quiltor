@@ -92,8 +92,13 @@ export function createHistoryHttpGateway(state: HttpApplicationState): HistoryGa
           changes?: SnapshotChangesWire;
         }>;
       }>(withWorldQuery(state, "/api/history")),
-    restore: async (id: string) => {
-      await postJson<{ ok: true }>(withWorldQuery(state, "/api/history/restore"), { id });
+    restore: async (id: string, requestKey: string) => {
+      await postJson<{ ok: true }>(
+        withWorldQuery(state, "/api/history/restore"),
+        { id },
+        undefined,
+        { "Idempotency-Key": requestKey },
+      );
     },
     diff: (ref = "WORK", word = true, all = false) =>
       requestJson<{ ok: boolean; diff: string; newFiles: string[]; mode: "word" | "line" }>(

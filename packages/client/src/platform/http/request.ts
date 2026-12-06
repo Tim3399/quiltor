@@ -2,6 +2,8 @@ import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { currentMessages } from "./locale";
 
+export { newRequestKey } from "../application/requestKeys";
+
 export type HttpApplicationState = {
   activeWorldId: string;
   selectionGeneration: number;
@@ -54,18 +56,6 @@ export function withWorldBody<T extends object>(
   data: T,
 ): T & { worldId?: string } {
   return state.activeWorldId ? { ...data, worldId: state.activeWorldId } : data;
-}
-
-/** The key of one create or import request: a repeat of it, after a lost answer, carries the same one (T-431). */
-export function newRequestKey(): string {
-  const id = globalThis.crypto?.randomUUID?.();
-  if (id) return id;
-  const bytes = new Uint8Array(16);
-  globalThis.crypto?.getRandomValues?.(bytes);
-  if (!bytes.some(Boolean)) {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
-  }
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function applicationCodeForHttpStatus(
@@ -248,15 +238,15 @@ export async function readJson(response: Response): Promise<unknown> {
 export function postJson<T>(
   url: string,
   body: unknown,
-  ...optional: [signal?: AbortSignal]
+  ...optional: [signal?: AbortSignal, headers?: Readonly<Record<string, string>>]
 ): Promise<T> {
   const init: RequestInit = {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...optional[1] },
     body: JSON.stringify(body),
   };
   // Preserve the caller's distinction between omitted and explicitly undefined signals.
-  if (optional.length > 0) init.signal = optional[0];
+  if (optional.length === 1 || optional[0]) init.signal = optional[0];
   return requestJson<T>(url, init);
 }
 

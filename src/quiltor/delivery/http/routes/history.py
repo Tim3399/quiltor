@@ -5,6 +5,7 @@ from __future__ import annotations
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.errors import ApplicationError
 from quiltor.application.history import HistoryRequestInvalid
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 
@@ -100,18 +101,29 @@ def restore(handler, request: Request, app) -> None:
     if not isinstance(revision_id, str) or not revision_id.strip() or len(revision_id) > 200:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "id"}))
     world = request.world
+    request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
     try:
         with app.lock:
-            if refuse_growth_over_quota(handler, request):
-                return
-            result = app.restore_version(
-                world.backup,
-                world.document_location,
-                world.id,
-                request.session.sub,
-                revision_id,
-            )
-            if getattr(world, "preview", False):
+            # A repeat whose answer was lost changes nothing any more, so it is not asked for
+            # room; what came after the restore itself may still be owed (T-446).
+            earlier = app.version_restored(world.document_location, revision_id, request_key)
+            if earlier is not None:
+                result = dict(earlier.answer)
+                promote = earlier.promote
+            else:
+                if refuse_growth_over_quota(handler, request):
+                    return
+                promote = bool(getattr(world, "preview", False))
+                result = app.restore_version(
+                    world.backup,
+                    world.document_location,
+                    world.id,
+                    request.session.sub,
+                    revision_id,
+                    request_key,
+                    promote,
+                )
+            if promote:
                 app.finish_promotion(world.id)
     except ApplicationError as exc:
         return handler.send_exception(exc)
