@@ -1996,8 +1996,9 @@ test("A real dialog over the compact assistant sheet still keeps undo from the w
   await expect(page.locator(".story-node")).toHaveCount(1);
   // The confirmation is a real modal dialog (D-507, D-508): undo stays shut off behind it.
   await drawer.getByRole("button", { name: "Neuer Chat" }).click();
-  const confirm = page.getByText("Der aktuelle Gesprächsverlauf wird gelöscht", { exact: false });
+  const confirm = page.getByRole("alertdialog", { name: "Neuer Chat" });
   await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Neuer Chat starten" })).toBeVisible();
   await page.keyboard.press("Control+z");
   await page.waitForTimeout(500);
   await expect(page.locator(".story-node")).toHaveCount(1);
