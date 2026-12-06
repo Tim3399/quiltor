@@ -165,6 +165,9 @@ class TwoProcessTestCase(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.home = self.root / "home"
+        # A start sweeps restore folders in the temp: this one, not the machine's (F-473-2).
+        self.temp = self.root / "tmp"
+        self.temp.mkdir()
         self.processes: list[subprocess.Popen[str]] = []
         self.addCleanup(self._end_all)
 
@@ -186,6 +189,9 @@ class TwoProcessTestCase(unittest.TestCase):
             "PYTHONPATH": str(ROOT / "src"),
             "PYTHONUNBUFFERED": "1",
             "PYTHONUTF8": "1",
+            "TMP": str(self.temp),
+            "TEMP": str(self.temp),
+            "TMPDIR": str(self.temp),
         }
 
     def start(self, port: int | None = None, *, code: str = SERVER) -> Running:
@@ -364,7 +370,12 @@ class DesktopTests(TwoProcessTestCase):
             temp=self.home / "tmp",
         )
         real = desktop_app._free_port
-        with socket.socket() as taken, patch.dict(os.environ, {"QUILTOR_HOST": "127.0.0.1"}):
+        with (
+            socket.socket() as taken,
+            patch.dict(os.environ, {"QUILTOR_HOST": "127.0.0.1"}),
+            # The start would sweep the real system temp (F-473-2).
+            patch("quiltor.bootstrap.web.start_restore_sweep"),
+        ):
             taken.bind(("127.0.0.1", 0))
             taken.listen()
             occupied = taken.getsockname()[1]

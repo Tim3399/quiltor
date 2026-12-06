@@ -124,6 +124,8 @@ class CrashMatrixTests(unittest.TestCase):
     def _start(
         self, home: Path, caller: str, point: str, log: Any, **job: Any
     ) -> subprocess.Popen[str]:
+        scratch = home / "tmp"
+        scratch.mkdir(parents=True, exist_ok=True)
         return subprocess.Popen(
             [
                 sys.executable,
@@ -152,6 +154,10 @@ class CrashMatrixTests(unittest.TestCase):
                 "PYTHONPATH": str(ROOT / "src"),
                 "QUILTOR_HOME": str(home),
                 "QUILTOR_DATA_DIR": str(home),
+                # Restore folders and the start's sweep stay in this run's temp (F-473-2).
+                "TMP": str(scratch),
+                "TEMP": str(scratch),
+                "TMPDIR": str(scratch),
             },
         )
 

@@ -441,6 +441,8 @@ class _PrivacyServer(_LiveServer):
         with (
             start_lock(data),
             patch("quiltor.bootstrap.web.start_lock", impatient),
+            # The sweep would run over the real system temp (F-473-2).
+            patch("quiltor.bootstrap.web.start_restore_sweep"),
             self.application.starting(),
         ):
             pass
