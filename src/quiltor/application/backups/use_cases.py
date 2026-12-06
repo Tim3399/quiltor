@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.before_restore import keep_before_restore
 from quiltor.application.backups.errors import (
     BackupSnapshotNotFound,
     RestoreAlreadyDone,
@@ -26,7 +27,6 @@ from quiltor.application.backups.types import (
 )
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
-from quiltor.application.errors import WorldDamaged
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds.ports import WorldRepository
 
@@ -188,7 +188,7 @@ class BackupUseCases:
             title=opened.summary.title if opened is not None else "",
         )
         if self._documents.exists(location.database):
-            self._keep_before_restore(context, location)
+            keep_before_restore(self._history, self._local, context, location)
         available = self._remote.snapshots(context, authorization)
         if not available:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
@@ -236,16 +236,6 @@ class BackupUseCases:
         what = restore_what("version", revision_id)
         return self._repeats.receipt(location.database, request_key, what)
 
-    def _keep_before_restore(self, context: WorldBackupContext, location: DocumentLocation) -> None:
-        """Keep the current state. A damaged one is put aside instead of becoming the newest
-        version, and must not keep the author from restoring (T-439)."""
-        try:
-            self._history.commit(
-                context, "Before restore", push=False, authorization=None, kind="before-restore"
-            )
-        except WorldDamaged:
-            self._local.keep_damaged(location.database, location.backups)
-
     def restore_version(
         self,
         context: WorldBackupContext,
@@ -280,7 +270,7 @@ class BackupUseCases:
             if entry is None:
                 raise BackupSnapshotNotFound(params={"operation": "restore_version"})
             if self._documents.exists(location.database):
-                self._keep_before_restore(context, location)
+                keep_before_restore(self._history, self._local, context, location)
             answer = restore_answer(entry)
             request = RestoreRequest(request_key, what, answer, promote) if request_key else None
             try:
