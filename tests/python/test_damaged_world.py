@@ -234,6 +234,14 @@ class DamagedWorldRouteTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return seen
 
+    def test_a_route_says_the_damage_of_a_world_once(self) -> None:
+        # A client that keeps asking a broken world must not fill the log (T-477).
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        for _ in range(3):
+            self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual([line["reason"] for line in seen].count("route"), 1)
+
     def test_damage_is_logged_with_the_world_and_the_step_but_no_content(self) -> None:
         seen = self._events("world.damaged")
         _damage_text(self.database)
@@ -723,6 +731,19 @@ class CopyHealthTests(unittest.TestCase):
         self.assertEqual(health.check_copy(path).health, "ok")
         _damage_text(self.path)
         self.assertEqual(health.check_copy(path).health, "damaged")
+
+    @unittest.skipUnless(os.name == "nt", "network paths are a Windows matter")
+    def test_a_backup_on_a_network_path_can_be_restored(self) -> None:
+        # staged_backup built its address with as_uri(), which SQLite refuses for a host (T-477).
+        backups = Path(self.temp.name) / "backups"
+        restore.backup_if_due(force=True, db_path=self._world(), backups_dir=backups)
+        (name,) = [path.name for path in backups.glob("backup-*.sqlite3")]
+        drive, rest = os.path.splitdrive(backups.resolve())
+        share = Path(f"\\\\localhost\\{drive[0]}${rest}")
+        if not share.exists():
+            self.skipTest("the administrative share cannot be reached")
+        with restore.staged_backup(name, share) as staged:
+            self.assertTrue(staged.path.exists())
 
     def test_the_contract_fixtures_are_healthy(self) -> None:
         self._world()

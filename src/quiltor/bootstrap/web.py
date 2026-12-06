@@ -406,6 +406,10 @@ class WebApplication:
     # The sweep of `sweep_staging`, while it runs (T-435).
     sweeping: threading.Thread | None = None
     stop_sweeping: threading.Event = field(default_factory=threading.Event)
+    # World damage already logged, as (world, reason): a client that keeps asking a broken
+    # world would otherwise fill the log (T-477).
+    damage_logged: set[tuple[str | None, str]] = field(default_factory=set)
+    damage_logged_lock: threading.Lock = field(default_factory=threading.Lock)
     # Whether the desktop window keeps what the page stores beyond itself; only the desktop host
     # knows, after its server listens (T-458). None everywhere else: a browser keeps it.
     window_store_kept: bool | None = None
@@ -460,6 +464,14 @@ class WebApplication:
     def is_world_damage(self, error: Exception) -> bool:
         """Whether an error a route met on its world means the world's file is broken."""
         return is_damage(error)
+
+    def first_world_damage(self, world_id: str | None, reason: str) -> bool:
+        """True the first time this process meets this damage of this world, then never again."""
+        with self.damage_logged_lock:
+            if (world_id, reason) in self.damage_logged:
+                return False
+            self.damage_logged.add((world_id, reason))
+            return True
 
     def sweep_staging(self) -> None:
         """Remove staging files a killed process left, beside the server (T-435).

@@ -18,7 +18,11 @@ from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
-from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
+from quiltor.infrastructure.persistence.sqlite.connection import (
+    connect,
+    connection,
+    immutable_uri,
+)
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
@@ -214,7 +218,8 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
         staged = Path(directory) / "world.sqlite3"
         # Safety snapshots are complete standalone databases. Immutable mode also
         # prevents SQLite from creating WAL/SHM sidecars beside a read-only source.
-        source_uri = f"{source_path.resolve().as_uri()}?mode=ro&immutable=1"
+        # A network path needs file:////host/...; as_uri() puts the host where SQLite refuses it.
+        source_uri = immutable_uri(source_path)
         with (
             closing(sqlite3.connect(source_uri, uri=True)) as source,
             closing(sqlite3.connect(staged)) as destination,
