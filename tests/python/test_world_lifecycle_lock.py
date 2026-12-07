@@ -57,7 +57,7 @@ class LockOrderTests(unittest.TestCase):
                         else None
                     )
                     if name in LOOKUPS:
-                        found.append(f"{source.name}:{getattr(node, "lineno", "?")} {name}")
+                        found.append(f"{source.name}:{getattr(node, 'lineno', '?')} {name}")
         self.assertEqual(found, [], "the lifecycle lock comes before application.lock")
 
     def test_the_routes_that_remove_a_worlds_files_take_the_lifecycle_lock(self):
