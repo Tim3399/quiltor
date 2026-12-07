@@ -245,9 +245,9 @@ test.yml with GitHub's comparison rules for these cases:
 | plan, backend, portable-core, frontend, lint, visual-baseline-reach | 6                           | 6                      |
 | Core on macOS and Windows                                           | 2                           | 2                      |
 | Linux browser slots + `browser-e2e` aggregator                      | 6 + 1                       | 6 + 1                  |
-| Browser on Windows (12 slots) and macOS (4 slots)                   | 16                          | --                     |
+| Browser on Windows (13 slots) and macOS (4 slots)                   | 17                          | --                     |
 | Smoke on Windows and macOS                                          | --                          | 2                      |
-| **Total**                                                           | **31** (was 23)             | **15** (was 23)        |
+| **Total**                                                           | **32** (was 23)             | **15** (was 23)        |
 
 Why this cut:
 
@@ -259,7 +259,7 @@ Why this cut:
   with slots 2 and 3 (6.5). Windows has run the whole product suite that way for a long time, so
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
-- **Windows has twelve slots since v3.26.3, after ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
+- **Windows has thirteen slots since T-439-2 (D-590), after twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
   more than 115 product tests, even with serialized contexts. Eight runners keep each product
   process at about 66 of the current 531 tests, as before; the design shard runs as its own
   process afterwards.
@@ -305,7 +305,8 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
 - **Windows** keeps its cap: at most 100 product tests per slot (the network buffers ran out
   above 115). Eight slots hold at most 800 and the product suite reached 803 tests with T-220's drag spec, so Windows got nine slots. Nine hold at most 900 and the suites reached 917 tests with T-61, so
   Windows got ten slots with T-266 (D-188). Ten hold at most 1000, and the suite passed that in v3.26.3
-  (1013 tests), then 1100 as well, so Windows has twelve slots (D-392, D-443); the cap stays at 100, because it is measured, not
+  (1013 tests), then 1100 as well, so Windows got twelve slots (D-392, D-443); twelve hold at most 1200,
+  and the suites reached 1203 tests with T-439-2, so Windows has thirteen slots (D-590); the cap stays at 100, because it is measured, not
   chosen. macOS has no cap and stays at four. With eight slots the busiest slot got 78.
 - **macOS** runs four slots (T-160); with two, slot 1 took 13.5 minutes, with three 9 to 10.7.
 
