@@ -186,7 +186,7 @@ export function runArgs({ hostRoot, workTreeHost, limits, hash, pid, started, im
 // directory has no .complete and is filled again from scratch.
 export const POPULATE_SCRIPT = [
   "set -e",
-  'd="${GATES_NM:-/nm}/$1"',
+  'nm=$GATES_NM; [ -n "$nm" ] || nm=/nm; d="$nm/$1"',
   't="$d.lock.$HOSTNAME"',
   'rm -rf "$t"; mkdir -p "$t"; echo "$HOSTNAME" > "$t/owner"',
   `if ! mv -T "$t" "$d.lock" 2>/dev/null; then rm -rf "$t"; exit ${EXIT_LOCK_HELD}; fi`,
@@ -200,7 +200,7 @@ export const POPULATE_SCRIPT = [
 
 // Removes the lock only if `owner` still names the dead container it was judged by.
 export const CLEAR_STALE_LOCK_SCRIPT = [
-  'l="${GATES_NM:-/nm}/$1.lock"',
+  'nm=$GATES_NM; [ -n "$nm" ] || nm=/nm; l="$nm/$1.lock"',
   'if [ "$(cat "$l/owner" 2>/dev/null)" = "$2" ]; then rm -rf "$l"; fi',
 ].join("\n");
 
@@ -547,7 +547,7 @@ function main() {
         running: (owner) =>
           sh("docker", ["ps", "-q", "--no-trunc"])
             .stdout.split(/\s+/)
-            .some((x) => x && x.startsWith(owner)),
+            .some((x) => x !== "" && x.startsWith(owner)),
         clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
         sleep: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000),
         say: (text) => console.error(text),
