@@ -218,7 +218,7 @@ def main() -> None:
     # Before the page can ask: a window on another port, or one whose folder is thrown away,
     # must not tell the author that a draft stays on this device (T-458).
     storage = window_storage(app_dirs, lasting=port == DEFAULT_PORT)
-    web_application.window_store_kept = not storage.disposable
+    web_application.window_store_kept = storage.kept
 
     # The page hands its exports to this instead of downloading them itself.
     native_bridge = NativeBridge(web_application.capabilities)
