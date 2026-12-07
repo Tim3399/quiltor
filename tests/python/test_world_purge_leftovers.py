@@ -13,6 +13,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import logging
+import os
 import shutil
 import sqlite3
 import tempfile
@@ -161,6 +162,29 @@ class RestoreLeftoverTests(LeftoverCase):
         self.assertTrue(self.purge(world_id))
         self.assertFalse(leftover.exists())
 
+    def test_comparing_rows_puts_no_copy_of_a_world_into_the_system_temp(self) -> None:
+        # F-441-7: an interrupted comparison must not leave a whole world database behind.
+        world_id = self.world()
+        leftover = self.set_aside_database(world_id)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        created: list[str] = []
+        real = tempfile.mkdtemp
+
+        def watched(*args, **kwargs) -> str:
+            folder = real(*args, **kwargs)
+            created.append(Path(folder).name)
+            return folder
+
+        with (
+            patch.object(tempfile, "tempdir", temp.name),
+            patch.object(tempfile, "mkdtemp", watched),
+        ):
+            self.assertTrue(self.purge(world_id))
+        self.assertFalse(leftover.exists())
+        self.assertEqual([name for name in created if name.startswith("quiltor-leftover-")], [])
+        self.assertEqual(list(Path(temp.name).glob("quiltor-leftover-*")), [])
+
     def test_a_set_aside_database_with_other_rows_stays(self) -> None:
         world_id = self.world()
         leftover = self.set_aside_database(world_id)
@@ -233,6 +257,24 @@ class RestoreLeftoverTests(LeftoverCase):
         self.purge(world_id)
         self.assertTrue((target / "01 - Kapitel.md").exists())
         self.assertTrue(inner.exists())
+
+    def test_a_leftover_that_is_a_link_is_not_even_read(self) -> None:
+        # Nothing behind a link or junction is opened, not only nothing removed.
+        world_id = self.world()
+        target = self.root / "elsewhere"
+        shutil.copytree(self.paths.data / "manuscripts" / world_id, target)
+        make_directory_link(self, self.paths.data / "manuscripts" / self.name("stage"), target)
+        opened: list[Path] = []
+        real = restore_leftovers._content_digest
+
+        def watched(path: Path, info: os.stat_result) -> str:
+            opened.append(path)
+            return real(path, info)
+
+        with patch.object(restore_leftovers, "_content_digest", watched):
+            self.purge(world_id)
+        self.assertEqual([path for path in opened if "stage" in str(path)], [])
+        self.assertTrue((target / "01 - Kapitel.md").exists())
 
     def test_a_link_put_in_place_before_the_removal_is_not_followed(self) -> None:
         world_id = self.world()
