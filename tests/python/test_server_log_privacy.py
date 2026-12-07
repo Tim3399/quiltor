@@ -555,6 +555,70 @@ class _PrivacyServer(_LiveServer):
             ):
                 self.request("PUT", self.manuscript_path(), self.envelope())
 
+    def scenario_assistant_result_discarded(self):
+        # An orderly end puts the running job back, so the result the model then returns is
+        # dropped (T-453): the line names the job's id and nothing of the job's content.
+        import threading
+        import time
+
+        from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        class Hanging:
+            def __init__(self):
+                self.go, self.started = threading.Event(), threading.Event()
+
+            def reload(self):
+                pass
+
+            def complete(self, *_args, **_kwargs):
+                self.started.set()
+                self.go.wait(20)
+                return {
+                    "message": CANARIES["prose"],
+                    "citations": [],
+                    "sources": [],
+                    "proposals": [],
+                }
+
+        class Present:
+            def exists(self, owner_sub, world_id):
+                return True
+
+            def revisions(self, owner_sub, world_id):
+                return {}
+
+            def revision(self, owner_sub, world_id):
+                return 0
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "jobs.sqlite3"
+        model = Hanging()
+        runner = assistant_jobs.AssistantJobRunner(
+            model,
+            store_factory=lambda: AssistantJobStore(path),
+            interaction_logger=MagicMock(),
+            world_access=Present(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        runner.runner = "a" * 32
+        runner.start()
+        runner.store.submit(
+            owner_sub=CANARIES["name"],
+            world_id=CANARIES["world_name"],
+            idempotency_key=CANARIES["body_key"],
+            intent={"question": CANARIES["prose"]},
+            execution={},
+        )
+        self.assertTrue(model.started.wait(10))
+        runner.close(timeout=0.3)
+        model.go.set()
+        deadline = time.monotonic() + 20
+        while "assistant.result_discarded" not in self.events() and time.monotonic() < deadline:
+            time.sleep(0.05)
+
     SCENARIOS = (
         "scenario_content",
         "scenario_rejected_saves",
@@ -569,6 +633,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup",
         "scenario_backup_remote",
         "scenario_assistant_claim",
+        "scenario_assistant_result_discarded",
         "scenario_backup_label",
         "scenario_pdf",
         "scenario_damaged_copy",
