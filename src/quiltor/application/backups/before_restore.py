@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+
 from quiltor.application.backups.ports import BackupRepository, SnapshotHistory
 from quiltor.application.backups.types import WorldBackupContext
 from quiltor.application.documents.types import DocumentLocation
@@ -24,4 +26,13 @@ def keep_before_restore(
         local.keep_damaged(location.database, location.backups)
 
 
-__all__ = ["keep_before_restore"]
+def adopt_mirrors(local: BackupRepository, location: DocumentLocation) -> None:
+    """The mirror ledger's first run needs the state before the restore (T-438). Derived
+    files never keep the author from restoring."""
+    with contextlib.suppress(Exception):
+        local.adopt_mirrors(
+            location.database, location.manuscript_mirrors, location.story_world_mirrors
+        )
+
+
+__all__ = ["adopt_mirrors", "keep_before_restore"]

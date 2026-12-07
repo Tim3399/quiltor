@@ -16,7 +16,7 @@ from quiltor.application.documents.types import (
 from quiltor.application.errors import InvalidApplicationInput
 from quiltor.application.place_maps import PlaceMapRepository
 from quiltor.application.telemetry import UseCaseObserver
-from quiltor.domain.manuscript import flatten_tree, story_time_anchor_issue, structure_or_flat
+from quiltor.domain.manuscript import story_time_anchor_issue
 from quiltor.domain.story_world.map_dimensions import map_image_ids, with_map_dimensions
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.domain.storyboard.validation import valid_storyboards
@@ -130,6 +130,7 @@ class DocumentUseCases:
                 if promote
                 else None
             )
+            adopted = self._adopt_mirrors(kind, location)
             stored = self._documents.save(
                 kind, state, expected_revision, location.database, promote=promote, writer=writer
             )
@@ -139,24 +140,44 @@ class DocumentUseCases:
             try:
                 with self._observer.observe("backup", f"mirror_{kind}"):
                     if kind == "manuscript":
-                        chapters_by_id = {chapter["id"]: chapter for chapter in state["chapters"]}
-                        structure = structure_or_flat(chapters_by_id, state.get("structure"))
-                        ordered_chapters = [
-                            chapters_by_id[chapter_id]
-                            for chapter_id in flatten_tree(chapters_by_id, structure)
-                        ]
                         self._local_backups.mirror_manuscript(
-                            ordered_chapters, location.manuscript_mirrors
+                            state, location.manuscript_mirrors, remember=adopted
                         )
                     elif kind == "figures":
-                        self._local_backups.mirror_story_world(state, location.story_world_mirrors)
+                        self._local_backups.mirror_story_world(
+                            state, location.story_world_mirrors, remember=adopted
+                        )
             except Exception:  # noqa: BLE001 - committed data must still be acknowledged
                 # The authoritative document and revision have already committed. A failed
                 # derived mirror must not turn that acknowledged write into a stale retry.
                 return DocumentSaveResult(
                     stored.revision, ("backup.mirror_failed",), health, outcome=stored.outcome
                 )
+            if not adopted:
+                return DocumentSaveResult(
+                    stored.revision, ("backup.mirror_failed",), health, outcome=stored.outcome
+                )
             return DocumentSaveResult(stored.revision, health=health, outcome=stored.outcome)
+
+    def _adopt_mirrors(self, kind: DocumentKind, location: DocumentLocation) -> bool:
+        """The ledger's first run, from the state before this save (T-438).
+
+        It has to run before the commit: afterwards the files on disk can no longer be told
+        from the state that wrote them. It never keeps the save from happening (F-438-1).
+        A file it cannot read stays unproven, the others are adopted. When it fails as a
+        whole, the writer only adds and writes no ledger (`remember=False`), so the next save
+        adopts again; a chapter this very save changed then differs from its old mirror and is
+        set aside once, as after any first run that cannot prove the old file (F-438-5).
+        """
+        if kind == "storyboards":
+            return True
+        try:
+            self._local_backups.adopt_mirrors(
+                location.database, location.manuscript_mirrors, location.story_world_mirrors
+            )
+        except Exception:  # noqa: BLE001 - derived files never block a save
+            return False
+        return True
 
 
 __all__ = ["DocumentUseCases", "InvalidChapterStoryTime", "InvalidDocumentState"]

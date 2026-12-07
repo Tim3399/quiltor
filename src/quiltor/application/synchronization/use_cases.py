@@ -566,6 +566,9 @@ class SynchronizationUseCases:
                 },
             }
             self._state.save(context.root.name, context.endpoint_url, account_id, pending_state)
+            # The ledger's first run needs the state before the pull (T-438).
+            with suppress(Exception):  # derived files never block a pull
+                self._worlds.adopt_mirrors(context.root.name)
             try:
                 self._history.restore(
                     context,

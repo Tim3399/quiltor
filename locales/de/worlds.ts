@@ -37,7 +37,7 @@ export const worlds = {
   purgeWorld: "Endgültig löschen",
   purgeWorldTitle: "Welt endgültig löschen",
   purgeWorldDescription:
-    "„{title}“ wird endgültig gelöscht. Dabei gehen die lokale Datenbank, alle lokalen Sicherungen, der Verlauf und lokale Spiegel unwiderruflich verloren.",
+    "„{title}“ wird endgültig gelöscht. Dabei gehen die lokale Datenbank, alle lokalen Sicherungen, der Verlauf und die Markdown-Ordner der Welt samt deinen eigenen Dateien darin unwiderruflich verloren.",
   newWorldIntro: "Leeres Manuskript, leeres Figurenboard.",
   worldTitle: "Titel der Welt oder des Buches",
   worldExample: "Der letzte Garten",

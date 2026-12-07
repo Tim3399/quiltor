@@ -4,7 +4,15 @@ second source of truth (SQLite always wins on load)."""
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
+import json
+import os
 import re
+import unicodedata
+import uuid
+from collections.abc import Callable, Mapping
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -149,42 +157,29 @@ def note_markdown(note: str, marks, heading_offset: int = 0) -> str:
     return "\n".join(output)
 
 
-def mirror_text(chapters, manuscript_dir: Path) -> None:
-    """Write every chapter to Markdown for reading, backups, and versioning."""
-    manuscript_dir.mkdir(parents=True, exist_ok=True)
-    expected_files = set()
+def manuscript_files(chapters) -> dict[str, str]:
+    """The mirror files of chapters given in tree order (`chapters_in_tree_order`)."""
+    files: dict[str, str] = {}
     for i, ch in enumerate(chapters, start=1):
         title = ch.get("title") or f"Kapitel {i}"
-        fname = f"{i:02d} - {safe_name(title)}.md"
-        expected_files.add(fname)
         body = markdown_body(ch.get("body") or "", ch.get("marks") or [])
         note = note_markdown(ch.get("note") or "", ch.get("noteMarks") or []).strip()
         text = f"# {title}\n\n{body.rstrip()}\n"
         if note:
             text += "\n---\n\n<!-- Notiz\n" + note.rstrip() + "\n-->\n"
-        path = manuscript_dir / fname
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            continue
-        path.write_text(text, encoding="utf-8")
-    # Remove orphaned mirrors, touching only files owned by this application.
-    for f in manuscript_dir.glob("*.md"):
-        if f.name not in expected_files and MIRROR_RE.match(f.name):
-            f.unlink(missing_ok=True)
+        files[f"{i:02d} - {safe_name(title)}.md"] = text
+    return files
 
 
-def mirror_profiles(state, profile_dir: Path) -> None:
-    """Write every character profile to readable, versionable Markdown."""
-    profile_dir.mkdir(parents=True, exist_ok=True)
+def profile_files(state) -> dict[str, str]:
+    """The mirror files of the character profiles of a story-world state."""
     nodes = state.get("nodes", [])
     edges = state.get("edges", [])
     names = {n.get("id"): (n.get("name") or "Ohne Namen") for n in nodes}
-    expected_files = set()
+    files: dict[str, str] = {}
 
     for i, n in enumerate(nodes, start=1):
         name = n.get("name") or "Ohne Namen"
-        fname = f"{i:02d} - {safe_name(name)}.md"
-        expected_files.add(fname)
-
         lines = [f"# {name}", ""]
         if n.get("label"):
             lines += [f"*{n['label']}*", ""]
@@ -219,12 +214,295 @@ def mirror_profiles(state, profile_dir: Path) -> None:
         if relationships:
             lines += ["## Verbindungen im Diagramm", "", *relationships, ""]
 
-        text = "\n".join(lines).rstrip() + "\n"
-        path = profile_dir / fname
-        if path.exists() and path.read_text(encoding="utf-8") == text:
-            continue
-        path.write_text(text, encoding="utf-8")
+        files[f"{i:02d} - {safe_name(name)}.md"] = "\n".join(lines).rstrip() + "\n"
+    return files
 
-    for f in profile_dir.glob("*.md"):
-        if f.name not in expected_files and MIRROR_RE.match(f.name):
-            f.unlink(missing_ok=True)
+
+def mirror_text(chapters, manuscript_dir: Path, *, remember: bool = True) -> None:
+    """Write every chapter to Markdown for reading, backups, and versioning."""
+    write_mirror(manuscript_dir, manuscript_files(chapters), remember=remember)
+
+
+def mirror_profiles(state, profile_dir: Path, *, remember: bool = True) -> None:
+    """Write every character profile to readable, versionable Markdown."""
+    write_mirror(profile_dir, profile_files(state), remember=remember)
+
+
+# --- The one writer of the mirrors (T-438) -------------------------------------------------
+#
+# The mirrors are an output: Quiltor never reads them back. What a person changed in one is
+# theirs, though, and is never overwritten or deleted. A file belongs to Quiltor when its name
+# and its checksum are in the world's ledger (`data/mirror-state/<world>.json`); everything
+# else is set aside as "Von Hand …" before its name is written, or left where it is.
+
+LEDGER_DIRECTORY = "mirror-state"
+TEMP_PREFIX = ".quiltor-mirror-"
+TEMP_SUFFIX = ".tmp"
+HAND_PREFIX = "Von Hand"
+# `MAX_FILENAME_BYTES` of the backup manifest: a longer name would keep every version of the
+# world from being made, because a version takes along every `*.md` of the mirror folders.
+_MAX_NAME_BYTES = 240
+
+
+class MirrorIncomplete(OSError):
+    """Some mirror files were held by another program and were left as they were."""
+
+
+def checksum(data: bytes) -> str | None:
+    """The checksum of a mirror's text; None for bytes that are no UTF-8 text.
+
+    A byte order mark and Windows line ends are no change of the text: an editor that adds
+    them has not made the file somebody's work.
+    """
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    return text_checksum(text)
+
+
+def text_checksum(text: str) -> str:
+    text = text.removeprefix("\ufeff").replace("\r\n", "\n")
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def same_name(name: str) -> str:
+    """Two names that only differ in case or Unicode form name the same mirror."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def ledger_path(directory: Path) -> Path:
+    """`data/manuscripts/<world>` keeps its ledger at `data/mirror-state/<world>.json`."""
+    return directory.parent.parent / LEDGER_DIRECTORY / f"{directory.name}.json"
+
+
+def _ledger_kind(directory: Path) -> str:
+    return directory.parent.name
+
+
+def _read_ledger(path: Path) -> dict[str, Any]:
+    try:
+        ledger = json.loads(path.read_bytes().decode("utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return ledger if isinstance(ledger, dict) else {}
+
+
+def _remembered(directory: Path) -> dict[str, list[str]] | None:
+    """The files of this folder the ledger knows; None when there is no readable ledger."""
+    entries = _read_ledger(ledger_path(directory)).get(_ledger_kind(directory))
+    if not isinstance(entries, dict):
+        return None
+    if not all(
+        isinstance(name, str)
+        and isinstance(sums, list)
+        and all(isinstance(value, str) for value in sums)
+        for name, sums in entries.items()
+    ):
+        return None
+    return entries
+
+
+def _write_ledger(directory: Path, entries: Mapping[str, list[str]]) -> None:
+    path = ledger_path(directory)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ledger = _read_ledger(path)
+    ledger[_ledger_kind(directory)] = {name: list(sums) for name, sums in entries.items()}
+    _replace_atomically(path, json.dumps(ledger, ensure_ascii=False, sort_keys=True).encode())
+
+
+def _replace_atomically(path: Path, data: bytes) -> None:
+    staged = path.with_name(f"{TEMP_PREFIX}{uuid.uuid4().hex}{TEMP_SUFFIX}")
+    try:
+        with open(staged, "wb") as file:
+            file.write(data)
+        os.replace(staged, path)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def mirrors_adopted(directory: Path) -> bool:
+    """Whether this mirror folder has a ledger; without one, the first run adopts it."""
+    return _remembered(directory) is not None
+
+
+def adopt(directory: Path, files: Mapping[str, str]) -> None:
+    """The first run: remember the files that are exactly what Quiltor wrote before.
+
+    `files` are the mirrors of the state the database held **before** this save or restore.
+    A file with that very text holds nothing the database does not; that is the only proof
+    that it is Quiltor's. A match in a version is none: a version takes along hand changes.
+    """
+    if mirrors_adopted(directory):
+        return
+    entries: dict[str, list[str]] = {}
+    unreadable = 0
+    for name, text in files.items():
+        path = directory / name
+        if not path.is_file():
+            continue
+        written = text_checksum(text)
+        try:
+            data = path.read_bytes()
+        except OSError:
+            # Held by another program, or offline in a synced folder: this one file stays
+            # unproven, the others are still adopted (F-438-5).
+            unreadable += 1
+            continue
+        if checksum(data) == written:
+            entries[name] = [written]
+    _write_ledger(directory, entries)
+    if unreadable:
+        raise MirrorIncomplete(f"Mirror files that could not be read: {unreadable}")
+
+
+def write_mirror(directory: Path, files: Mapping[str, str], *, remember: bool = True) -> None:
+    """Write the mirror files of one folder; set aside or leave every file a person changed.
+
+    Without a ledger (after an update, a copied folder, a migration on opening) only missing
+    files and files with the same text are written and remembered: nothing is replaced, set
+    aside or deleted. A file held by another program is left as it was, the others are
+    finished, and MirrorIncomplete is raised at the end; the next run catches up.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    for leftover in directory.glob(f"{TEMP_PREFIX}*{TEMP_SUFFIX}"):
+        with contextlib.suppress(OSError):
+            leftover.unlink()
+    remembered = _remembered(directory)
+    cautious = remembered is None
+    known: dict[str, set[str]] = {}
+    for name, sums in (remembered or {}).items():
+        known.setdefault(same_name(name), set()).update(sums)
+    present = {path.name: path for path in directory.glob("*.md") if path.is_file()}
+
+    # Before the files: the ledger knows the old and the new text of every file to be
+    # written, so that after a crash in between neither of them counts as somebody's work.
+    before: dict[str, list[str]] = {}
+    for name, text in files.items():
+        written = text_checksum(text)
+        before[name] = sorted(known.get(same_name(name), set()) | {written})
+    for name in present:
+        if name not in files and same_name(name) in known:
+            before[name] = sorted(known[same_name(name)])
+    if not cautious:
+        _write_ledger(directory, before)
+
+    after: dict[str, list[str]] = {}
+    skipped: list[str] = []
+    for name, text in files.items():
+        key = same_name(name)
+        written = text_checksum(text)
+        target = directory / name
+        current = _current_file(target, present)
+        try:
+            seen = checksum(current.read_bytes()) if current is not None else None
+            if current is None:
+                _publish(target, text, None)
+            elif seen == written and current.name == name:
+                pass
+            elif cautious:
+                if seen != written:
+                    continue  # not proven Quiltor's: the next save with a ledger decides
+                current.unlink()
+                _publish(target, text, None)
+            elif seen is not None and seen in known.get(key, set()):
+                if current.name != name:
+                    current.unlink()
+                    seen = None
+                _publish(target, text, seen)
+            else:
+                set_aside(current)
+                _publish(target, text, None)
+        except PermissionError:
+            skipped.append(name)
+            # What is on the disk is still what the ledger knew before this run (F-438-3).
+            if key in known:
+                after[name] = sorted(known[key])
+            continue
+        after[name] = [written]
+
+    written_now = {directory / name for name in files}
+    for name, path in present.items():
+        key = same_name(name)
+        if name in files or key not in known:
+            continue  # somebody's own file, or a name just written
+        try:
+            if any(path.samefile(other) for other in written_now if other.exists()):
+                continue  # a file system that ignores case: this is the file just written
+            if checksum(path.read_bytes()) in known[key]:
+                path.unlink()
+        except FileNotFoundError:
+            pass
+        except PermissionError:
+            skipped.append(name)
+            after[name] = sorted(known[key])
+    if remember or not cautious:
+        # A cautious run after a failed adoption writes no ledger: the next save tries the
+        # adoption again instead of taking this run's partial picture as the whole one.
+        _write_ledger(directory, after)
+    if skipped:
+        raise MirrorIncomplete(f"Mirror files in use by another program: {len(skipped)}")
+
+
+def _current_file(target: Path, present: Mapping[str, Path]) -> Path | None:
+    """The file that holds `target`'s name: itself, or on a file system that ignores case,
+    the file whose name differs from it only in case."""
+    if target.name in present:
+        return present[target.name]
+    key = same_name(target.name)
+    for name, path in present.items():
+        if same_name(name) == key and target.exists() and path.samefile(target):
+            return path
+    return None
+
+
+def _stage(target: Path, text: str) -> Path:
+    staged = target.with_name(f"{TEMP_PREFIX}{uuid.uuid4().hex}{TEMP_SUFFIX}")
+    with open(staged, "wb") as file:
+        file.write(text.encode("utf-8"))
+    return staged
+
+
+def _publish(target: Path, text: str, seen: str | None) -> None:
+    """Put `text` at `target`; `seen` is the checksum the file had when it was decided that
+    it may go (None: there was none). A file that changed since is set aside first."""
+    staged = _stage(target, text)
+    try:
+        if target.exists() and (seen is None or checksum(target.read_bytes()) != seen):
+            set_aside(target)
+        os.replace(staged, target)
+    finally:
+        staged.unlink(missing_ok=True)
+
+
+def set_aside(path: Path, now: Callable[[], datetime] = datetime.now) -> Path:
+    """Give a person's file a name no Quiltor ever writes or deletes: "Von Hand …"."""
+    from quiltor.infrastructure.persistence.world_request import publish_exclusively
+
+    stamp = now().strftime("%Y-%m-%d %H%M%S")
+    for attempt in range(1, 1000):
+        candidate = path.with_name(hand_name(stamp, path.name, attempt))
+        if publish_exclusively(path, candidate):
+            try:
+                path.unlink()
+            except OSError:
+                # Held by another program: one name for it, not a new copy at every save.
+                candidate.unlink(missing_ok=True)
+                raise
+            return candidate
+    raise FileExistsError(f"No free name to set {path.name} aside.")
+
+
+def hand_name(stamp: str, name: str, attempt: int = 1) -> str:
+    """`Von Hand 2026-12-01 120304 - 01 - Anfang.md`, ` (2)` on a second one in the same second.
+
+    It never starts with digits, so no Quiltor, also no older one, takes it for a mirror
+    (`MIRROR_RE`). It is cut to what the backup manifest accepts, on a character boundary.
+    """
+    suffix = (f" ({attempt})" if attempt > 1 else "") + ".md"
+    stem = f"{HAND_PREFIX} {stamp} - {name.removesuffix('.md')}"
+    stem = unicodedata.normalize("NFC", stem)
+    room = _MAX_NAME_BYTES - len(suffix.encode("utf-8"))
+    while len(stem.encode("utf-8")) > room:
+        stem = stem[:-1]
+    return stem.rstrip(" .") + suffix
