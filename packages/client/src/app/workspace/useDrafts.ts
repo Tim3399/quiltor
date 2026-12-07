@@ -96,6 +96,7 @@ function noteLook(note: Record<string, string>): void {
   const data = globalThis.document?.documentElement?.dataset;
   if (!data) return;
   for (const [name, value] of Object.entries(note)) data[name] = value;
+  data.draftAt = String(Math.round(performance.now()));
 }
 
 export function useDrafts({

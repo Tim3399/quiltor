@@ -93,10 +93,16 @@ async function offerShown(page: Page) {
   try {
     await expect(offer(page)).toBeVisible();
   } catch (error) {
-    const diagnosis = await offerDiagnosis(page);
+    // Read twice, 3 s apart: an offer that comes late shows a later look than one that never comes.
+    const first = await offerDiagnosis(page);
+    await page.waitForTimeout(3000);
+    const diagnosis = `first:
+${first}
+3 s later (offer shown: ${await offer(page).isVisible()}):
+${await offerDiagnosis(page)}`;
     await test
       .info()
-      .attach("draft-offer-diagnosis", { body: diagnosis, contentType: "application/json" });
+      .attach("draft-offer-diagnosis", { body: diagnosis, contentType: "text/plain" });
     console.log(`[D-T-499] draft offer missing: ${test.info().titlePath.join(" > ")}
 ${diagnosis}`);
     throw error;
