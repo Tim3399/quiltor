@@ -1,0 +1,102 @@
+# Gate containers (`quiltor-gates` image)
+
+Heavy local checks (vitest, `npm run check`, tsc, Playwright specs with their own server,
+`mutate.mjs` counter-checks, Python modules, reproductions) run in Docker, not directly on
+Windows (T-496, D-568). Every run gets its own throwaway container. At most `maxRuns` of them
+run at once, each with `cpus` and `memory` from `tools/dev/gates.limits.json`, so all runs
+together never use more than `maxRuns × cpus` CPUs and `maxRuns × memory` (D-586; today
+2 × 2 CPUs, 2 × 4 GiB).
+
+## Run a check
+
+From the worktree under test. A run from the main checkout is refused with exit 2 (F-496-4):
+from there every other worktree would be writable. Call it with Windows `node` only; a caller
+in another pid namespace (WSL, a container) could not judge whether a run is still alive.
+
+```bash
+node tools/dev/gate.mjs -- npx vitest run packages/client/src/foo.test.ts
+node tools/dev/gate.mjs --log C:/Users/timra/git/quiltor-kb/logs check -- npm run check
+node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py
+```
+
+- The command runs in the container at the same path below the checkout (`/repo/...`).
+- A run over the limit **waits** for a free place and says so once. Places are counted with
+  the label `quiltor.gates.run` and `docker ps`. A container whose gate.mjs process is gone is
+  removed by the next caller, so a crashed run holds no place. The process is known by its pid
+  **and** its start (labels `quiltor.gates.pid`, `quiltor.gates.started`): a pid that Windows
+  gave to a later process does not keep the place (F-496-6). A process this user may not
+  signal or read counts as alive, and so does a place whose pid or start label is missing or
+  unreadable: a run removes only what it knows for certain to be dead (F-496-8). A caller whose
+  own start cannot be read is refused (exit 2), since others could not judge its run.
+  Ctrl+C removes the run's own container.
+- `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
+  `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
+  A changed commit or a dirty tree makes the run invalid (exit 3).
+- The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
+  reachable. There is **no** local fallback.
+- The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
+  in its own place-holding container, the checkout read-only; a download: rule 2, report it
+  first). Parallel first runs wait on a lock `/nm/<hash>.lock` in the volume, which names the
+  container holding it. A lock whose container no longer runs (removed with `docker rm -f`
+  during `npm ci`) is removed by the next run, and the half fill is redone (F-496-5).
+- Python: the image has Python 3.12 as `python`/`python3` (not `py`) and the project's
+  dependencies; `PYTHONPATH=src` is set, so the worktree's own sources are imported.
+- Git: a worktree's `.git` file names a Windows path. The image's `git`
+  (`tools/dev/gates-git.sh`) finds the worktree's repository from that file and passes
+  `--git-dir`/`--work-tree` as arguments. The run's environment has **no** `GIT_*` variable
+  (F-496-1), and the wrapper stays plain git for `init`, `clone`, `-C`, `--git-dir` and
+  `--work-tree`, so a test's own scratch repository never reaches the real one (D-582). SHA and
+  dirty state for the log are read on the host.
+
+## What a run can write
+
+Mounts of a run from worktree `w`, later ones on top:
+
+| Path in the container                    | Source                                                        | Access    |
+| ---------------------------------------- | ------------------------------------------------------------- | --------- |
+| `/repo`                                  | main checkout                                                 | read-only |
+| `/repo/.claude/worktrees/w`              | the caller's worktree                                         | writable  |
+| `/repo/.git`                             | the repository                                                | read-only |
+| `/repo/.claude/worktrees/w/.git`         | the caller's `.git` file                                      | read-only |
+| `/repo/.claude/worktrees/w/node_modules` | volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules` | writable  |
+
+Other worktrees, the main working tree and other folders are reachable but read-only
+(F-496-2). No capability is added, nothing is privileged, AppArmor and seccomp stay default.
+Chromium runs without its own sandbox (Playwright's default, `chromiumSandbox: false`); the
+container is the boundary.
+
+## Build
+
+```bash
+node tools/dev/gate.mjs --print-build    # prints the docker build command, versions from their source files
+```
+
+Run the printed command from the main checkout. `QUILTOR_GATES_PYTHON=<x.y.z>` switches the
+Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new
+Playwright, Rust or Node version means a rebuild, which downloads: report it first.
+
+## Change the limits
+
+Edit `tools/dev/gates.limits.json`: `cpus` and `memory` (such as `"4g"`; swap equals memory)
+per run, `maxRuns` at once. The next run uses them. `docker stats` shows each run's load.
+
+## Clean up
+
+```bash
+docker ps -a --filter label=quiltor.gates.run                                          # runs and places
+docker run --rm -v quiltor-gates-nm:/nm quiltor-gates sh -c "du -sh /nm/*"            # node_modules per lock
+docker run --rm -v quiltor-gates-nm:/nm quiltor-gates rm -rf /nm/<hash> /nm/<hash>.lock # remove one
+docker volume rm quiltor-gates-nm                                                      # remove all
+```
+
+The hash is the first 16 hex digits of the SHA-256 of `package-lock.json`. A lock left by a
+killed `npm ci` is removed by the next run; by hand only if no gate container runs.
+
+## Not in the container: Windows-bound checks
+
+These run on GitHub's Windows runner (push to `int/*`, rule 30) or in the final run:
+
+- real windows: `window_smoke`, pywebview, the tray;
+- Windows paths: WinError cases, 8.3 short names, drive letters, `\\?\` paths;
+- Windows process access (kernel32, process lists by PID);
+- GPU / WebLLM (step 2c of the final run).

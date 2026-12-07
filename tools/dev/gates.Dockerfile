@@ -1,0 +1,105 @@
+# The gate container "quiltor-gates" (T-496, D-568): heavy local checks run here, under one
+# shared CPU and memory limit, instead of directly on the Windows machine.
+#
+# Do not build this by hand with made-up versions. `node tools/dev/gate.mjs --print-build`
+# prints the build command with every version read from its source file:
+#   NODE_VERSION       distribution/toolchains.json releaseToolchains.node
+#   PYTHON_VERSION     distribution/toolchains.json releaseToolchains.python (3.12.10, D-572)
+#   RUST_VERSION       rust-toolchain.toml [toolchain].channel
+#   PLAYWRIGHT_VERSION package.json devDependencies["@playwright/test"]
+#   RUFF_VERSION       distribution/toolchains.json pythonBuildTools.ruff
+#   HATCHLING_VERSION  distribution/toolchains.json pythonBuildTools.hatchling
+#
+# The lint binaries (actionlint, hadolint, shellcheck, osv-scanner, cargo-deny) come from the
+# URLs in toolchains.json lintTools and are checked against its sha256 (D-573).
+#
+# The image carries no sources and no node_modules. Worktrees are bind-mounted at run time,
+# node_modules for Linux live in the volume quiltor-gates-nm (see tools/dev/GATES.md).
+
+ARG NODE_VERSION
+ARG PYTHON_VERSION=3.12.10
+
+# The tag without suffix is Debian bookworm, as the node base. COPY merges into /usr/local:
+# node and npm keep their files, no name collides.
+FROM python:${PYTHON_VERSION} AS python
+
+FROM node:${NODE_VERSION}-bookworm
+
+ARG RUST_VERSION
+ARG PLAYWRIGHT_VERSION
+ARG RUFF_VERSION
+ARG HATCHLING_VERSION
+
+# Python from the official image, copied whole: interpreter, stdlib, pip and the shared library.
+COPY --from=python /usr/local/bin/ /usr/local/bin/
+COPY --from=python /usr/local/lib/ /usr/local/lib/
+COPY --from=python /usr/local/include/ /usr/local/include/
+RUN ldconfig && python3.12 --version
+
+# Python tools in their own venv, as the CI job installs them (.github/workflows/test.yml).
+# The project itself is not installed: gate.mjs sets PYTHONPATH=src for the mounted worktree,
+# so only its declared dependencies are installed here, read from pyproject.toml.
+ENV VIRTUAL_ENV=/opt/venv PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml /tmp/quiltor/pyproject.toml
+COPY distribution/lint-tools.requirements.txt /tmp/quiltor/lint-tools.requirements.txt
+RUN python3.12 -m venv /opt/venv \
+ && python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/quiltor/pyproject.toml','rb'))['project']['dependencies']))" > /tmp/quiltor/deps.txt \
+ && python -m pip install --no-cache-dir -r /tmp/quiltor/deps.txt "pystray>=0.19" "Pillow>=10" "hatchling==${HATCHLING_VERSION}" "ruff==${RUFF_VERSION}" \
+ && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/quiltor/lint-tools.requirements.txt \
+ && rm -rf /tmp/quiltor
+
+# Rust for `cargo fmt --check` in `npm run check`, at the version rust-toolchain.toml pins.
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/opt/venv/bin:$PATH
+RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}" -c rustfmt -c clippy \
+ && chmod -R a+rwX /opt/rustup /opt/cargo
+
+# Chromium and Firefox at the Playwright version of package-lock.json, with their system
+# packages. The image keeps no node_modules (they live in the volume, see gate.mjs), so only
+# playwright-core is fetched: the tarball the lock entry names, checked against the lock's
+# integrity hash and version, then removed after the install. The browsers stay in the image,
+# so a new lock hash does not download them again.
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
+COPY package-lock.json /tmp/pw/package-lock.json
+RUN set -e; cd /tmp/pw; \
+    node -e 'const e=require("./package-lock.json").packages["node_modules/playwright-core"]; if (e.version !== process.argv[1]) { console.error(`playwright-core ${e.version} in the lock, ${process.argv[1]} expected`); process.exit(1); } console.log(e.resolved, e.integrity)' "${PLAYWRIGHT_VERSION}" > entry.txt; \
+    read -r url integrity < entry.txt; \
+    curl --proto '=https' --tlsv1.2 -fsSL -o core.tgz "$url"; \
+    test "sha512-$(openssl dgst -sha512 -binary core.tgz | base64 -w0)" = "$integrity"; \
+    mkdir core && tar -xzf core.tgz -C core --strip-components=1; \
+    node core/cli.js install --with-deps chromium firefox; \
+    cd /; rm -rf /tmp/pw
+
+# CI-only linters from the GitHub release URLs in toolchains.json, each checked against the
+# sha256 listed there; a mismatch fails the build.
+COPY distribution/toolchains.json /tmp/lint/toolchains.json
+RUN set -e; cd /tmp/lint; \
+    node -e 'const t=require("./toolchains.json").lintTools; for (const n of ["actionlint","hadolint","shellcheck","osv-scanner","cargo-deny"]) console.log(n, t[n].downloadUrl, t[n].sha256)' > list.txt; \
+    while read -r name url sha; do \
+      file="$name.download"; \
+      curl --proto '=https' --tlsv1.2 -fsSL -o "$file" "$url"; \
+      echo "$sha  $file" | sha256sum -c -; \
+      mkdir -p "x-$name"; \
+      case "$url" in \
+        *.tar.gz) tar -xzf "$file" -C "x-$name" ;; \
+        *.tar.xz) tar -xJf "$file" -C "x-$name" ;; \
+        *) cp "$file" "x-$name/$name" ;; \
+      esac; \
+      bin="$(find "x-$name" -type f -name "$name" | head -n1)"; \
+      test -n "$bin"; \
+      install -m 0755 "$bin" "/usr/local/bin/$name"; \
+    done < list.txt; \
+    cd /; rm -rf /tmp/lint; \
+    actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version
+
+# git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
+# the wrapper finds a worktree's repository from its .git file and passes the paths as
+# arguments. The mounted checkout belongs to another user, hence safe.directory.
+COPY tools/dev/gates-git.sh /usr/local/bin/git
+RUN sed -i 's/\r$//' /usr/local/bin/git && chmod 0755 /usr/local/bin/git \
+ && /usr/bin/git config --system safe.directory '*' \
+ && test "$(command -v git)" = /usr/local/bin/git
+
+ENV PYTHONDONTWRITEBYTECODE=1
+WORKDIR /repo
+CMD ["sleep", "infinity"]

@@ -1,0 +1,771 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import path, { join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  buildArgs,
+  CLEAR_STALE_LOCK_SCRIPT,
+  dockerMissingMessage,
+  EXIT_LOCK_HELD,
+  execArgs,
+  holderAlive,
+  INSPECT_FORMAT,
+  NO_VALUE,
+  ownerFrom,
+  ownerRunning,
+  parseInspect,
+  planArgs,
+  POPULATE_SCRIPT,
+  populateUntilDone,
+  processStart,
+  START_UNREADABLE,
+  lockHash,
+  logLine,
+  parseArgs,
+  placeOrder,
+  populateArgs,
+  readLimits,
+  runArgs,
+  sortableTime,
+  takePlace,
+  toContainerPath,
+} from "./gate.mjs";
+
+const root = fileURLToPath(new URL("../..", import.meta.url));
+const script = fileURLToPath(new URL("./gate.mjs", import.meta.url));
+
+const limits = { cpus: 2, memory: "4g", maxRuns: 2 };
+const winRoot = "C:\\r";
+const w1 = "C:\\r\\.claude\\worktrees\\w1";
+
+function mounts(args) {
+  return args.flatMap((a, i) => (args[i - 1] === "--mount" ? [a] : []));
+}
+
+test("gate parses the command after -- and an optional log", () => {
+  assert.deepEqual(parseArgs(["--", "npx", "vitest", "run", "a.test.ts"]), {
+    log: null,
+    printBuild: false,
+    command: ["npx", "vitest", "run", "a.test.ts"],
+  });
+  const withLog = parseArgs(["--log", "C:/logs", "check", "--", "npm", "run", "check"]);
+  assert.deepEqual(withLog.log, { dir: "C:/logs", name: "check" });
+  assert.deepEqual(withLog.command, ["npm", "run", "check"]);
+  // options after -- belong to the command
+  assert.deepEqual(parseArgs(["--", "x", "--log", "y"]).command, ["x", "--log", "y"]);
+  assert.equal(parseArgs(["--print-build"]).printBuild, true);
+});
+
+test("gate rejects a missing command, a short --log and unknown options", () => {
+  assert.throws(() => parseArgs([]), /usage/);
+  assert.throws(() => parseArgs(["--"]), /usage/);
+  assert.throws(() => parseArgs(["--log", "dir", "--", "x"]), /--log needs/);
+  assert.throws(() => parseArgs(["--fast", "--", "x"]), /unknown option --fast/);
+});
+
+test("gate hashes the lock file", () => {
+  const a = lockHash('{"lockfileVersion":3}');
+  assert.match(a, /^[0-9a-f]{16}$/);
+  assert.equal(lockHash('{"lockfileVersion":3}'), a);
+  assert.notEqual(lockHash('{"lockfileVersion":3} '), a);
+});
+
+test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
+  const rootWin = "C:\\Users\\timra\\git\\quiltor\\quiltor";
+  assert.equal(toContainerPath(rootWin, rootWin), "/repo");
+  assert.equal(
+    toContainerPath(rootWin, "c:/Users/timra/git/quiltor/quiltor/.claude/worktrees/dev-5"),
+    "/repo/.claude/worktrees/dev-5",
+  );
+  assert.equal(toContainerPath("C:/x/repo/", "C:\\X\\Repo\\tests\\python"), "/repo/tests/python");
+  assert.equal(toContainerPath("/home/u/q", "/home/u/q/tools"), "/repo/tools");
+  assert.throws(
+    () => toContainerPath(rootWin, "C:/Users/timra/git/quiltor/quiltor-kb"),
+    /not inside the mounted checkout/,
+  );
+  assert.throws(() => toContainerPath("/home/u/q", "/home/u/Q/tools"), /not inside/);
+});
+
+test("gate reads the limits file and refuses nonsense", () => {
+  assert.deepEqual(
+    readLimits(readFileSync(new URL("./gates.limits.json", import.meta.url), "utf8")),
+    { cpus: 2, memory: "4g", maxRuns: 2 },
+  );
+  assert.throws(() => readLimits('{"cpus":0,"memory":"4g","maxRuns":2}'), /cpus/);
+  assert.throws(() => readLimits('{"cpus":2,"memory":"lots","maxRuns":2}'), /memory/);
+  assert.throws(() => readLimits('{"cpus":2,"memory":"4g","maxRuns":0}'), /maxRuns/);
+  assert.throws(() => readLimits('{"cpus":2,"memory":"4g"}'), /maxRuns/);
+});
+
+test("gate makes only the caller's worktree writable (F-496-2)", () => {
+  const run = runArgs({ hostRoot: winRoot, workTreeHost: w1, limits, hash: "abc", pid: 42 });
+  const m = mounts(run);
+  assert.deepEqual(m, [
+    "type=bind,source=c:/r,target=/repo,readonly",
+    "type=bind,source=c:/r/.claude/worktrees/w1,target=/repo/.claude/worktrees/w1",
+    "type=bind,source=c:/r/.git,target=/repo/.git,readonly",
+    "type=bind,source=c:/r/.claude/worktrees/w1/.git,target=/repo/.claude/worktrees/w1/.git,readonly",
+    "type=volume,source=quiltor-gates-nm,target=/repo/.claude/worktrees/w1/node_modules,volume-subpath=abc/node_modules",
+  ]);
+  // Every bind is read-only except the caller's own worktree.
+  const writableBinds = m.filter((x) => x.startsWith("type=bind") && !x.endsWith(",readonly"));
+  assert.deepEqual(writableBinds, [
+    "type=bind,source=c:/r/.claude/worktrees/w1,target=/repo/.claude/worktrees/w1",
+  ]);
+  assert.ok(run.includes("--rm") && run.includes("--cpus=2") && run.includes("--memory=4g"));
+  assert.ok(run.includes("quiltor.gates.run=1") && run.includes("quiltor.gates.pid=42"));
+});
+
+test("gate refuses a run from the main checkout (F-496-4)", () => {
+  // From the main checkout /repo would be the writable tree, and every other worktree with it.
+  assert.throws(
+    () => runArgs({ hostRoot: winRoot, workTreeHost: winRoot, limits, hash: "abc", pid: 1 }),
+    /only from a worktree/,
+  );
+  assert.throws(
+    () => runArgs({ hostRoot: winRoot, workTreeHost: "c:/r/", limits, hash: "abc", pid: 1 }),
+    /only from a worktree/,
+  );
+});
+
+test("gate called in the main checkout stops before Docker is asked for a container", (t) => {
+  // A scratch repository is a main checkout of its own: gate.mjs must refuse it with exit 2.
+  const base = mkdtempSync(join(tmpdir(), "gate-main-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  spawnSync("git", ["init", "-q", base], { env });
+  // The refusal comes before Docker is asked anything. Docker points nowhere here, so a broken
+  // refusal can never start a real container: it ends with exit 4 instead of 2.
+  const r = spawnSync(process.execPath, [script, "--", "true"], {
+    cwd: base,
+    encoding: "utf8",
+    env: { ...env, DOCKER_HOST: "tcp://127.0.0.1:1" },
+  });
+  assert.equal(r.status, 2, r.stderr);
+  assert.match(r.stderr, /only from a worktree/);
+});
+
+test("gate mounts the repository's .git read-only and nothing of it writable", () => {
+  for (const workTreeHost of [w1]) {
+    const m = mounts(runArgs({ hostRoot: winRoot, workTreeHost, limits, hash: "abc", pid: 1 }));
+    assert.ok(m.includes("type=bind,source=c:/r/.git,target=/repo/.git,readonly"));
+    for (const x of m.filter((x) => /target=[^,]*\/\.git(,|$)/.test(x))) {
+      assert.match(x, /,readonly$/, x);
+    }
+  }
+  const pop = mounts(populateArgs({ hostRoot: winRoot, limits, pid: 1 }));
+  assert.deepEqual(pop, [
+    "type=bind,source=c:/r,target=/repo,readonly",
+    "type=volume,source=quiltor-gates-nm,target=/nm",
+  ]);
+});
+
+test("gate gives the containers no extra rights", () => {
+  const all = [
+    ...runArgs({ hostRoot: winRoot, workTreeHost: w1, limits, hash: "abc", pid: 1 }),
+    ...populateArgs({ hostRoot: winRoot, limits, pid: 1 }),
+    ...execArgs({ id: "c1", containerCwd: "/repo", command: ["true"] }),
+  ].join(" ");
+  assert.doesNotMatch(
+    all,
+    /--cap-add|--privileged|unconfined|--security-opt|--device|docker\.sock/,
+  );
+});
+
+test("gate gives the run no GIT_* variable; the image's git wrapper sets none either", () => {
+  // F-496-1: a scratch repository built by a test (git init in a temp folder) must not
+  // inherit the worktree's repository.
+  const exec = execArgs({ id: "c1", containerCwd: "/repo/.claude/worktrees/w1", command: ["env"] });
+  assert.deepEqual(exec, [
+    "exec",
+    "-w",
+    "/repo/.claude/worktrees/w1",
+    "-e",
+    "PYTHONPATH=src",
+    "c1",
+    "env",
+  ]);
+  assert.doesNotMatch(exec.join(" "), /GIT_/);
+  const wrapper = readFileSync(new URL("./gates-git.sh", import.meta.url), "utf8");
+  const code = wrapper
+    .split("\n")
+    .filter((l) => !l.trimStart().startsWith("#"))
+    .join("\n");
+  assert.doesNotMatch(code, /export\s+GIT_|\bGIT_[A-Z_]+=|\benv\s+GIT_/);
+  // Calls that create or name a repository stay plain git (behaviour: the wrapper tests below).
+  assert.match(code, /init \| clone\) plain/);
+  assert.match(code, /--git-dir \| --git-dir=\* \| --work-tree \| --work-tree=\*\) plain/);
+  const dockerfile = readFileSync(new URL("./gates.Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /COPY tools\/dev\/gates-git\.sh \/usr\/local\/bin\/git/);
+});
+
+// The git wrapper, run outside the image: a POSIX sh (Git for Windows brings one), a fake
+// repository with .git/worktrees/w1, and a worktree whose .git file names a Windows path.
+function wrapperWorld(t) {
+  const sh =
+    process.platform === "win32"
+      ? join(
+          spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(),
+          "../../../bin/sh.exe",
+        )
+      : "sh";
+  const base = mkdtempSync(join(tmpdir(), "gates-git-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const repo = join(base, "repo").replace(/\\/g, "/");
+  mkdirSync(join(repo, ".git", "worktrees", "w1"), { recursive: true });
+  writeFileSync(join(repo, ".git", "config"), "[core]\n\tbare = false\n");
+  const wt = join(base, "wt").replace(/\\/g, "/");
+  mkdirSync(join(wt, "sub"), { recursive: true });
+  writeFileSync(join(wt, ".git"), "gitdir: C:/Users/x/quiltor/.git/worktrees/w1\n");
+  const scratch = join(base, "scratch").replace(/\\/g, "/");
+  mkdirSync(scratch);
+  const record = join(base, "args.txt");
+  const fake = join(base, "fake-git").replace(/\\/g, "/");
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${record.replace(/\\/g, "/")}'\n`, {
+    mode: 0o755,
+  });
+  const wrapper = fileURLToPath(new URL("./gates-git.sh", import.meta.url));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const run = (cwd, args, extra = {}) => {
+    writeFileSync(record, "");
+    const r = spawnSync(sh, [wrapper, ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...env, GATES_REAL_GIT: fake, GATES_REPO: repo, ...extra },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return readFileSync(record, "utf8").trim();
+  };
+  return { sh, wrapper, env, repo, wt, scratch, run };
+}
+
+test("git wrapper: inside a worktree it names the worktree's repository", (t) => {
+  const { run, repo, wt } = wrapperWorld(t);
+  assert.match(
+    run(join(wt, "sub"), ["ls-files"]),
+    new RegExp(`--git-dir=${repo}/.git/worktrees/w1`),
+  );
+  // The target directory decides, not the cwd: -C into the worktree from outside.
+  assert.match(run(repo, ["-C", wt, "status"]), /--git-dir=/);
+});
+
+test("git wrapper: init, clone, -C elsewhere and a caller's own GIT_DIR stay plain git", (t) => {
+  const { run, wt, scratch } = wrapperWorld(t);
+  for (const args of [
+    ["-C", scratch, "init", "-q"],
+    ["init", "-q", `${scratch}/y`],
+    ["clone", "x", "y"],
+    ["-C", scratch, "status"],
+    ["--git-dir=/somewhere", "status"],
+  ]) {
+    const seen = run(wt, args);
+    assert.equal(seen, args.join(" "), args.join(" "));
+  }
+  assert.equal(run(wt, ["status"], { GIT_DIR: "/mine" }), "status");
+});
+
+test("git wrapper: git -C <tmp> init from inside a worktree leaves both repositories clean", (t) => {
+  const { sh, wrapper, env, repo, wt, scratch } = wrapperWorld(t);
+  const before = readFileSync(join(repo, ".git", "config"), "utf8");
+  for (const args of [
+    ["-C", scratch, "init", "-q"],
+    ["init", "-q", `${scratch}/second`],
+  ]) {
+    const r = spawnSync(sh, [wrapper, ...args], {
+      cwd: wt,
+      encoding: "utf8",
+      // In the gate image "git" on PATH is this wrapper itself; name the real one.
+      env: {
+        ...env,
+        GATES_REAL_GIT: existsSync("/usr/bin/git") ? "/usr/bin/git" : "git",
+        GATES_REPO: repo,
+      },
+    });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  for (const made of [scratch, `${scratch}/second`]) {
+    const config = readFileSync(join(made, ".git", "config"), "utf8");
+    assert.doesNotMatch(config, /worktree\s*=/, made);
+  }
+  assert.equal(readFileSync(join(repo, ".git", "config"), "utf8"), before);
+  assert.deepEqual(readdirSync(join(repo, ".git", "worktrees", "w1")), []);
+});
+
+test("git wrapper: a real git that is the wrapper itself is refused, not looped", (t) => {
+  const { sh, wrapper, env, repo, scratch } = wrapperWorld(t);
+  const r = spawnSync(sh, [wrapper, "-C", scratch, "status"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...env, GATES_REAL_GIT: wrapper.replace(/\\/g, "/"), GATES_REPO: repo },
+  });
+  assert.equal(r.status, 2, r.stderr || String(r.error));
+  assert.match(r.stderr, /is this wrapper/);
+});
+
+// A fake Docker for takePlace: containers with a creation time and the pid that holds them.
+function fakeDocker({ running, alive = () => true, onSleep = () => {} }) {
+  const state = { containers: [...running], sleeps: 0, said: [], removed: [] };
+  let clock = 100;
+  return {
+    state,
+    docker: {
+      start() {
+        const id = `c${clock}`;
+        state.containers.push({ id, created: `t${clock++}`, pid: "me" });
+        return id;
+      },
+      list: () => state.containers.map((c) => ({ ...c })),
+      remove(id) {
+        state.removed.push(id);
+        state.containers = state.containers.filter((c) => c.id !== id);
+      },
+      alive,
+      sleep() {
+        state.sleeps++;
+        onSleep(state);
+      },
+      say: (t) => state.said.push(t),
+    },
+  };
+}
+
+test("gate: a third run waits until one of two finishes (D-586)", () => {
+  const two = [
+    { id: "a", created: "t001", pid: "1" },
+    { id: "b", created: "t002", pid: "2" },
+  ];
+  let admittedWhile = null;
+  const { state, docker } = fakeDocker({
+    running: two,
+    onSleep(s) {
+      // Run a finishes after the third run has looked twice.
+      if (s.sleeps === 2) s.containers = s.containers.filter((c) => c.id !== "a");
+    },
+  });
+  const id = takePlace({ max: 2, docker });
+  admittedWhile = state.containers.map((c) => c.id);
+  assert.equal(state.sleeps, 2, "the third run waited");
+  assert.ok(!admittedWhile.includes("a"), "it went only after a place was free");
+  assert.equal(admittedWhile.filter((c) => c !== id).length, 1);
+  assert.match(state.said[0], /waiting/);
+  assert.equal(state.said.length, 1, "it says so once");
+});
+
+test("gate: a run with a free place goes at once", () => {
+  const { state, docker } = fakeDocker({ running: [{ id: "a", created: "t001", pid: "1" }] });
+  takePlace({ max: 2, docker });
+  assert.equal(state.sleeps, 0);
+});
+
+test("gate: a place held by a dead gate process is freed, not waited for", () => {
+  const { state, docker } = fakeDocker({
+    running: [
+      { id: "a", created: "t001", pid: "dead" },
+      { id: "b", created: "t002", pid: "2" },
+    ],
+    alive: (entry) => entry.pid !== "dead",
+  });
+  takePlace({ max: 2, docker });
+  assert.equal(state.sleeps, 0);
+  assert.deepEqual(state.removed, ["a"]);
+});
+
+test("gate: two runs that start together cannot both take the last place", () => {
+  // Both see each other: the older one is ranked first, so only one is admitted.
+  const order = placeOrder([
+    { id: "y", created: "t005", pid: "2" },
+    { id: "x", created: "t005", pid: "1" },
+    { id: "a", created: "t001", pid: "3" },
+  ]);
+  assert.deepEqual(
+    order.map((e) => e.id),
+    ["a", "x", "y"],
+  );
+  assert.equal(sortableTime("2026-12-07T18:00:05.1Z"), "2026-12-07T18:00:05.100000000Z");
+  assert.ok(sortableTime("2026-12-07T18:00:05.1Z") < sortableTime("2026-12-07T18:00:05.12Z"));
+  assert.equal(sortableTime("2026-12-07T18:00:05Z"), "2026-12-07T18:00:05.000000000Z");
+});
+
+// A fake host for holderAlive: `procs` maps a pid to its start; a missing pid is gone.
+function fakeSys(procs, { eperm = [] } = {}) {
+  return {
+    kill(pid) {
+      if (eperm.includes(pid)) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+      if (!(pid in procs)) throw Object.assign(new Error("ESRCH"), { code: "ESRCH" });
+    },
+    processStart: (pid) => (pid in procs ? procs[pid] : null),
+  };
+}
+
+test("gate: a holder whose pid now belongs to a later process counts as dead (F-496-6)", () => {
+  const sys = fakeSys({ 30132: "133900000000000001" });
+  assert.equal(holderAlive({ pid: "30132", started: "133900000000000001" }, sys), true);
+  // Same pid, other start: Windows gave the dead holder's pid to a new process.
+  assert.equal(holderAlive({ pid: "30132", started: "133899999999999999" }, sys), false);
+  assert.equal(holderAlive({ pid: "777", started: "1" }, sys), false, "gone");
+});
+
+test("gate: a place with a missing or unreadable label is alive and foreign (F-496-8)", () => {
+  // Nothing about such a place is known for certain, so it must never be removed as dead.
+  const sys = fakeSys({ 30132: "133900000000000001" });
+  for (const started of [undefined, "", NO_VALUE, START_UNREADABLE]) {
+    assert.equal(holderAlive({ pid: "30132", started }, sys), true, String(started));
+  }
+  for (const pid of [undefined, "", NO_VALUE, "x"]) {
+    assert.equal(holderAlive({ pid, started: "1" }, sys), true, String(pid));
+  }
+});
+
+test("gate: both containers carry this process's pid and start as labels (F-496-8)", () => {
+  const seen = [];
+  const plan = planArgs({
+    hostRoot: winRoot,
+    workTreeHost: w1,
+    limits,
+    hash: "abc",
+    pid: 4242,
+    processStart: (pid) => {
+      seen.push(pid);
+      return "133900000000000777";
+    },
+  });
+  assert.deepEqual(seen, [4242]);
+  for (const args of [plan.populate, plan.run]) {
+    assert.ok(args.includes("quiltor.gates.pid=4242"), args.join(" "));
+    assert.ok(args.includes("quiltor.gates.started=133900000000000777"), args.join(" "));
+  }
+  // A start nobody can compare with is refused: others would take the run for dead.
+  for (const bad of [null, START_UNREADABLE]) {
+    assert.throws(
+      () =>
+        planArgs({
+          hostRoot: winRoot,
+          workTreeHost: w1,
+          limits,
+          hash: "abc",
+          pid: 1,
+          processStart: () => bad,
+        }),
+      /cannot be read/,
+    );
+  }
+});
+
+test("gate reads pid and start back from docker inspect (F-496-8)", () => {
+  assert.match(INSPECT_FORMAT, /quiltor\.gates\.pid.*quiltor\.gates\.started/);
+  const places = parseInspect(
+    "aaa|2026-12-07T18:00:05.1Z|4242|133900000000000777\n" +
+      "bbb|2026-12-07T18:00:06Z|17|Mon Dec  7 18:00:06 2026\n" +
+      `ccc|2026-12-07T18:00:07Z|${NO_VALUE}|${NO_VALUE}\n`,
+  );
+  assert.deepEqual(places, [
+    {
+      id: "aaa",
+      created: "2026-12-07T18:00:05.100000000Z",
+      pid: "4242",
+      started: "133900000000000777",
+    },
+    {
+      id: "bbb",
+      created: "2026-12-07T18:00:06.000000000Z",
+      pid: "17",
+      started: "Mon Dec  7 18:00:06 2026",
+    },
+    { id: "ccc", created: "2026-12-07T18:00:07.000000000Z", pid: NO_VALUE, started: NO_VALUE },
+  ]);
+  // End to end with a live holder: what main writes, inspect gives back, and the holder lives.
+  const sys = fakeSys({ 4242: "133900000000000777" });
+  assert.equal(holderAlive(places[0], sys), true);
+});
+
+test("gate: a failed start query counts as unreadable, never as gone (F-496-8)", () => {
+  const win = (r) => ({ platform: "win32", run: () => r });
+  assert.equal(
+    processStart(1, win({ status: 0, stdout: "133900000000000001\r\n" })),
+    "133900000000000001",
+  );
+  assert.equal(processStart(1, win({ status: 0, stdout: "gone\n" })), null);
+  assert.equal(processStart(1, win({ status: 1, stdout: "gone\n" })), START_UNREADABLE);
+  assert.equal(
+    processStart(1, win({ status: null, error: new Error("ENOENT"), stdout: "" })),
+    START_UNREADABLE,
+  );
+  assert.equal(processStart(1, win({ status: 0, stdout: "" })), START_UNREADABLE);
+});
+
+test("gate reads the lock owner and docker ps without mistaking a failure for death (F-496-8)", () => {
+  assert.equal(ownerFrom({ status: 0, stdout: "2f205fd8c911\n" }), "2f205fd8c911");
+  assert.equal(ownerFrom({ status: 0, stdout: "" }), "", "a lock without owner");
+  assert.equal(ownerFrom({ status: 1, stdout: "" }), null, "no lock");
+  const ps = { status: 0, stdout: "2f205fd8c911aaaa\nffff0000\n" };
+  assert.equal(ownerRunning("2f205fd8c911", ps), true);
+  assert.equal(ownerRunning("dead00000001", ps), false);
+  assert.equal(ownerRunning("dead00000001", { status: 1, stdout: "" }), true, "ps failed");
+  assert.equal(ownerRunning("dead00000001", { status: null, error: new Error("x") }), true);
+});
+
+test("gate: a lock that vanished meanwhile is tried again, never cleared as null (F-496-8)", () => {
+  let looks = 0;
+  const { state, io } = fakePopulate({
+    script: [EXIT_LOCK_HELD, 0],
+    owner: () => (looks++ === 0 ? null : "x"),
+    running: () => {
+      throw new Error("running() must not be asked about a vanished lock");
+    },
+  });
+  io.clear = (o) => {
+    throw new Error(`clear(${o})`);
+  };
+  assert.equal(populateUntilDone(io).status, 0);
+  assert.equal(state.runs, 2);
+});
+
+test("gate: each foreign place is looked at once per round (F-496-9)", () => {
+  const calls = [];
+  const { state, docker } = fakeDocker({
+    running: [
+      { id: "a", created: "t001", pid: "1" },
+      { id: "b", created: "t002", pid: "2" },
+      { id: "d", created: "t003", pid: "dead" },
+    ],
+    alive: (e) => {
+      calls.push(e.id);
+      return e.pid !== "dead";
+    },
+    onSleep(s) {
+      if (s.sleeps === 1) s.containers = s.containers.filter((c) => c.id !== "a");
+    },
+  });
+  const me = takePlace({ max: 2, docker });
+  // Round 1: a, b, d (d removed); round 2: b. The own place is never asked about.
+  assert.deepEqual(calls, ["a", "b", "d", "b"]);
+  assert.ok(!calls.includes(me));
+  assert.deepEqual(state.removed, ["d"]);
+});
+
+test("gate: a holder this user may not signal or read still counts as alive (F-496-7)", () => {
+  // Another user's or an elevated shell's run must never be removed as dead.
+  assert.equal(holderAlive({ pid: "4", started: "s" }, fakeSys({}, { eperm: [4] })), true);
+  const unreadable = fakeSys({ 5: START_UNREADABLE });
+  assert.equal(holderAlive({ pid: "5", started: "s" }, unreadable), true);
+});
+
+test("gate reads this host's process starts: stable for a live pid, null for a gone one", () => {
+  const mine = processStart(process.pid);
+  assert.ok(mine && mine !== START_UNREADABLE, String(mine));
+  assert.equal(processStart(process.pid), mine);
+  const child = spawnSync(process.execPath, ["-e", "console.log(process.pid)"], {
+    encoding: "utf8",
+  });
+  assert.equal(processStart(Number(child.stdout.trim())), null, "the child has exited");
+});
+
+// A fake populate step: `script` lists what each POPULATE_SCRIPT run returns.
+function fakePopulate({ script, owner, running }) {
+  const state = { runs: 0, cleared: [], sleeps: 0, said: [] };
+  const io = {
+    run: () => ({ status: script[Math.min(state.runs++, script.length - 1)] }),
+    owner: () => owner(state),
+    running,
+    clear: (o) => state.cleared.push(o),
+    sleep: () => state.sleeps++,
+    say: (t) => state.said.push(t),
+  };
+  return { state, io };
+}
+
+test("gate: a node_modules lock of a container that no longer runs is removed (F-496-5)", () => {
+  const { state, io } = fakePopulate({
+    script: [EXIT_LOCK_HELD, 0],
+    owner: () => "deadbeef0001",
+    running: () => false,
+  });
+  assert.equal(populateUntilDone(io).status, 0);
+  assert.deepEqual(state.cleared, ["deadbeef0001"]);
+  assert.equal(state.sleeps, 0);
+  // A lock without an owner (the mkdir lock before F-496-5) is cleared too.
+  const old = fakePopulate({ script: [EXIT_LOCK_HELD, 0], owner: () => "", running: () => true });
+  populateUntilDone(old.io);
+  assert.deepEqual(old.state.cleared, [""]);
+});
+
+test("gate: a node_modules lock of a running container is waited for, not removed", () => {
+  const { state, io } = fakePopulate({
+    script: [EXIT_LOCK_HELD, EXIT_LOCK_HELD, EXIT_LOCK_HELD, 0],
+    owner: () => "alive0000001",
+    running: (o) => o === "alive0000001",
+  });
+  assert.equal(populateUntilDone(io).status, 0);
+  assert.deepEqual(state.cleared, []);
+  assert.equal(state.sleeps, 3);
+  assert.equal(state.said.length, 1);
+});
+
+// POPULATE_SCRIPT itself in a POSIX sh, with the volume in a temp folder and an npm that
+// records its call.
+function populateWorld(t, npmBody = "mkdir -p node_modules && echo ci > node_modules/.npm-ran") {
+  const sh =
+    process.platform === "win32"
+      ? join(
+          spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(),
+          "../../../bin/sh.exe",
+        )
+      : "sh";
+  const base = mkdtempSync(join(tmpdir(), "gates-nm-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const nm = join(base, "nm").replace(/\\/g, "/");
+  const src = join(base, "src");
+  const bin = join(base, "bin");
+  mkdirSync(nm);
+  mkdirSync(src);
+  mkdirSync(bin);
+  writeFileSync(join(src, "package.json"), "{}");
+  writeFileSync(join(src, "package-lock.json"), "{}");
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\n${npmBody}\n`, {
+    mode: 0o755,
+  });
+  const env = { ...process.env, GATES_NM: nm, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+  const run = (host) =>
+    spawnSync(sh, ["-c", POPULATE_SCRIPT, "populate", "h1"], {
+      cwd: src,
+      encoding: "utf8",
+      env: { ...env, HOSTNAME: host },
+    });
+  const clear = (owner) =>
+    spawnSync(sh, ["-c", CLEAR_STALE_LOCK_SCRIPT, "gate", "h1", owner], { encoding: "utf8", env });
+  return { nm, run, clear };
+}
+
+test("gate: POPULATE_SCRIPT names its owner, waits on a held lock and redoes a half fill", (t) => {
+  const { nm, run, clear } = populateWorld(t);
+  // A killed first fill: its lock with owner, a directory without .complete.
+  mkdirSync(`${nm}/h1.lock`);
+  writeFileSync(`${nm}/h1.lock/owner`, "dead00000001\n");
+  mkdirSync(`${nm}/h1/node_modules`, { recursive: true });
+  writeFileSync(`${nm}/h1/node_modules/half`, "");
+  const held = run("next00000002");
+  assert.equal(held.status, EXIT_LOCK_HELD, held.stderr);
+  assert.equal(readFileSync(`${nm}/h1.lock/owner`, "utf8").trim(), "dead00000001");
+  // Clearing for another owner leaves the lock alone.
+  clear("other0000003");
+  assert.ok(existsSync(`${nm}/h1.lock`));
+  clear("dead00000001");
+  assert.ok(!existsSync(`${nm}/h1.lock`));
+  const done = run("next00000002");
+  assert.equal(done.status, 0, done.stderr);
+  assert.ok(existsSync(`${nm}/h1/.complete`));
+  assert.ok(existsSync(`${nm}/h1/node_modules/.npm-ran`));
+  assert.ok(!existsSync(`${nm}/h1/node_modules/half`), "the half fill was thrown away");
+  assert.ok(!existsSync(`${nm}/h1.lock`), "the lock is released");
+  assert.deepEqual(readdirSync(nm).sort(), ["h1"]);
+});
+
+test("gate: a fill releases only its own lock, not one another run took over (F-496-11)", (t) => {
+  // While this fill runs, its lock is cleared as stale and taken by another run (owner
+  // other0000009). When this fill ends, its trap must leave that run's lock alone.
+  const { nm, run } = populateWorld(
+    t,
+    'rm -rf "$GATES_NM/h1.lock" && mkdir "$GATES_NM/h1.lock" && echo other0000009 > "$GATES_NM/h1.lock/owner"; exit 1',
+  );
+  const r = run("mine00000001");
+  assert.notEqual(r.status, 0, "the stand-in npm fails, the fill ends early");
+  assert.equal(readFileSync(`${nm}/h1.lock/owner`, "utf8").trim(), "other0000009");
+  // And the own lock is still released on the same path.
+  const own = populateWorld(t, "exit 1");
+  own.run("mine00000001");
+  assert.ok(!existsSync(`${own.nm}/h1.lock`));
+});
+
+test("gate reads every build version from its source file", () => {
+  const args = buildArgs({
+    toolchains: JSON.parse(readFileSync(`${root}/distribution/toolchains.json`, "utf8")),
+    rustToolchain: readFileSync(`${root}/rust-toolchain.toml`, "utf8"),
+    packageJson: JSON.parse(readFileSync(`${root}/package.json`, "utf8")),
+  });
+  const line = args.join(" ");
+  for (const k of [
+    "NODE_VERSION",
+    "PYTHON_VERSION=3.12.10",
+    "RUST_VERSION",
+    "PLAYWRIGHT_VERSION",
+    "RUFF_VERSION",
+    "HATCHLING_VERSION",
+  ]) {
+    assert.match(line, new RegExp(`--build-arg ${k}`));
+  }
+  assert.throws(
+    () => buildArgs({ toolchains: {}, rustToolchain: "", packageJson: {} }),
+    /could not be read/,
+  );
+});
+
+test("gate writes log lines in the gates.sh format", () => {
+  assert.equal(
+    logLine("start", { sha: "abc", dirty: 0, time: "2026-12-07 10:00:00", cmd: "npm run check" }),
+    "SHA abc dirty=0 start 2026-12-07 10:00:00 cmd: npm run check",
+  );
+  assert.equal(
+    logLine("end", { sha: "abc", dirty: 1, time: "t", exit: 2 }),
+    "SHA abc dirty=1 end t exit 2",
+  );
+});
+
+test("gate without Docker says so and does not run the command locally", (t) => {
+  const msg = dockerMissingMessage("error during connect");
+  assert.match(msg, /Docker is not reachable, nothing was run/);
+  assert.match(msg, /no local fallback/);
+  assert.match(msg, /error during connect/);
+
+  // Called from a worktree, never from the checkout the test runs in: from a main checkout
+  // (a normal clone, CI) gate.mjs refuses with exit 2 before Docker is asked (F-496-4, F-496-10).
+  // So the caller is a worktree of a scratch repository, under its .claude/worktrees.
+  const base = mkdtempSync(join(tmpdir(), "gate-nodocker-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const repo = join(base, "repo");
+  const wt = join(repo, ".claude", "worktrees", "w");
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  };
+  mkdirSync(repo);
+  git(repo, "init", "-q");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "scratch");
+  git(repo, "worktree", "add", "-q", wt);
+
+  // Docker unreachable: the script must stop with exit 4 before running anything.
+  const r = spawnSync(
+    process.execPath,
+    [script, "--", "node", "-e", "require('fs').writeFileSync('SHOULD_NOT_EXIST','x')"],
+    {
+      cwd: wt,
+      encoding: "utf8",
+      env: { ...env, DOCKER_HOST: "tcp://127.0.0.1:1" },
+    },
+  );
+  assert.equal(r.status, 4, r.stderr);
+  assert.match(r.stderr, /Docker is not reachable/);
+  assert.ok(!existsSync(join(wt, "SHOULD_NOT_EXIST")));
+});
+
+test("gate exits 2 on a usage error", () => {
+  const r = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /usage/);
+});
