@@ -27,7 +27,6 @@ import re
 import shutil
 import sqlite3
 import stat
-import tempfile
 import zlib
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
@@ -160,12 +159,35 @@ def _row_digest_of(database: Path) -> str | None:
                 return None
         uri = f"{database.resolve().as_uri()}?mode=ro&immutable=1"
         with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
-            digest = hashlib.sha256()
-            for statement in connection.iterdump():
-                digest.update(statement.encode("utf-8"))
-                digest.update(b"\n")
-            return digest.hexdigest()
+            return _dump_digest(connection)
     except (OSError, sqlite3.Error, ValueError):
+        return None
+
+
+def _dump_digest(connection: sqlite3.Connection) -> str:
+    digest = hashlib.sha256()
+    for statement in connection.iterdump():
+        digest.update(statement.encode("utf-8"))
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _payload_row_digest(payload: bytes) -> str | None:
+    """The row fingerprint of a database image held in memory; it never touches a disk.
+
+    A database in WAL mode carries 2 in header bytes 18 and 19, and SQLite will not open such
+    an image from memory, so both are set to 1 (rollback journal) first. The rows stay the
+    same; only the journal mode of the copy changes.
+    """
+    if len(payload) < 100 or payload[:16] != _SQLITE_HEADER:
+        return None
+    image = bytearray(payload)
+    image[18] = image[19] = 1
+    try:
+        with contextlib.closing(sqlite3.connect(":memory:")) as connection:
+            connection.deserialize(bytes(image))
+            return _dump_digest(connection)
+    except (sqlite3.Error, ValueError, OverflowError):
         return None
 
 
@@ -182,10 +204,7 @@ def _blob_row_digest(root: Path, digest: str) -> str | None:
         try:
             payload = zlib.decompress((root / "blobs" / digest[:2] / digest[2:]).read_bytes())
             if hashlib.sha256(payload).hexdigest() == digest:
-                with tempfile.TemporaryDirectory(prefix="quiltor-leftover-") as folder:
-                    copy = Path(folder) / DATABASE_NAME
-                    copy.write_bytes(payload)
-                    found = _row_digest_of(copy)
+                found = _payload_row_digest(payload)
         except (OSError, zlib.error):
             found = None
         _blob_row_digests[digest] = found
