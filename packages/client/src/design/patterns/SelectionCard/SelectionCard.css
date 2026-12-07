@@ -51,6 +51,11 @@
   cursor: pointer;
 }
 
+/* Without a leading mark the copy takes the wide column and the indicator stays at the end. */
+.selection-card__action:not(:has(> .selection-card__leading)) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .selection-card__action:disabled {
   cursor: default;
 }
@@ -153,5 +158,10 @@
 @media (max-width: 359px) {
   .selection-card:not(.selection-card--indicator-always) .selection-card__indicator {
     display: none;
+  }
+
+  /* A kept indicator moves under the copy instead of squeezing it. */
+  .selection-card--indicator-always .selection-card__action {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
