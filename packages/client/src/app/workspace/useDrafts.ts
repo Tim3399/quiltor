@@ -88,6 +88,17 @@ const UNKNOWN: Ground = { baseRevision: undefined, mark: undefined };
 
 const sameText = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
+/**
+ * What the last look for drafts found, on the document element, for the diagnosis of an offer
+ * that does not come (D-CI-47914924309-a). Ids and states only, never a text.
+ */
+function noteLook(note: Record<string, string>): void {
+  const data = globalThis.document?.documentElement?.dataset;
+  if (!data) return;
+  for (const [name, value] of Object.entries(note)) data[name] = value;
+  data.draftAt = String(Math.round(performance.now()));
+}
+
 export function useDrafts({
   holder,
   worldId,
@@ -393,38 +404,57 @@ export function useDrafts({
       const open = await openPages();
       if (!current) return;
       openRef.current = open;
+      noteLook({
+        draftPage: page,
+        draftReady: String(ready),
+        draftUnsaved: Object.entries(unsaved)
+          .filter(([, value]) => value)
+          .map(([family]) => family)
+          .join(","),
+        draftOpen: [...open].join(","),
+        draftLook: "looking",
+      });
       // Other pages whose drafts wait until they are closed; never this one.
       const waitFor = new Set<string>();
       if (!holder || !worldId || !ready) {
+        noteLook({ draftLook: `not-ready holder=${Boolean(holder)} world=${Boolean(worldId)}` });
         setOffer(null);
         return;
       }
       removeExpiredDrafts(holder, isAlive);
+      const seen: string[] = [];
       for (const found of listDrafts(holder)) {
         if (found.worldId !== worldId) continue;
         if (isAlive(found.page)) {
+          seen.push(`${found.page === page ? "own" : "open"}:${found.page}`);
           if (found.page !== page) waitFor.add(found.page);
           continue;
         }
         // Unsaved work of this very page comes first.
-        if (unsaved[found.family] || postponed.includes(found.key) || continued.has(found.key))
+        if (unsaved[found.family] || postponed.includes(found.key) || continued.has(found.key)) {
+          seen.push(`skipped:${found.page}`);
           continue;
+        }
         const server = serverVersion.get(found.family);
         // Only its answer was lost: the server has this text.
         if (isSameDocumentV1(found.family, found.draft.value, server)) {
+          seen.push(`same-as-server:${found.page}`);
           removeFoundDraft(found);
           continue;
         }
+        noteLook({ draftLook: `offered:${found.page}` });
         setOffer({ found, unreadable: !isDocumentV1(found.family, found.draft.value) });
         return;
       }
+      noteLook({ draftLook: `none ${seen.join(" ")} waiting=${[...waitFor].join(",")}` });
       setOffer(null);
       // A page that was just reloaded may be let go of by the browser long after this one is
       // there (T-484): look again when the first of them is closed, however late that is.
       if (waitFor.size === 0) return;
       try {
         await Promise.race([...waitFor].map((other) => whenClosed(other, stop.signal)));
-      } catch {
+      } catch (error) {
+        if (current) noteLook({ draftLook: `wait-ended ${String(error).slice(0, 80)}` });
         return; // aborted with this effect or on leaving, or refused: nothing to look at
       }
       if (current) void look();
