@@ -227,7 +227,7 @@ class _RealServer(_Server):
         self.application = build_web_application(
             identity=build_identity(False),
             ensure_assistant_installed=False,
-            app_directories=_directories(root),
+            app_directories=_directories(root / "data"),
         )
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
@@ -254,7 +254,7 @@ class ProductWiringTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         # A deadlock leaves threads holding the locks; closing would hang behind them.
         self.addCleanup(lambda: None if self.hung else self.server.close())
-        self.paths = config.SQLitePaths.from_data_directory(self.root)
+        self.paths = config.SQLitePaths.from_data_directory(self.root / "data")
 
     def test_the_worker_and_its_log_use_the_servers_lifecycle_lock(self):
         application = self.server.application
@@ -265,6 +265,17 @@ class ProductWiringTests(unittest.TestCase):
         self.assertIs(access._lifecycle, application.world_lifecycle)
         self.assertIs(log._lifecycle, application.world_lifecycle)
         self.assertIs(log._lock, application.lock)
+
+    def test_the_real_server_keeps_its_runtime_inside_the_test_folder(self):
+        # F-501-6: with the data folder at the test root, the runtime lay beside it in %TEMP%
+        # and a real start ran %TEMP%\runtime\llama-server.exe with the user's model.
+        root = self.root.resolve()
+        self.assertTrue(
+            self.server.application.assistant_services.runtime.base.resolve().is_relative_to(root)
+        )
+        self.assertTrue(
+            self.server.application.assistant_services.runtime.data.resolve().is_relative_to(root)
+        )
 
     def test_recording_while_a_preview_is_being_left_does_not_deadlock(self):
         # Leaving holds world_lifecycle and is about to take app.lock; the worker records.
