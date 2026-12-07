@@ -423,7 +423,9 @@ processes.
   AI stops the server AI of **all** accounts, and cancelling it does not free it. A running job of
   the in-browser AI blocks only its own account, for a little over two hours at most. The message
   that the other job ends on its own after a few minutes is not true in this case. A server AI job
-  freed this way runs once more; if that process crashes as well, the job fails.
+  freed this way runs once more; if that process crashes as well, the job fails. An orderly end
+  counts as a retry too, even when Quiltor runs alone: quit it twice during the same server AI
+  job and the job fails (`runtime_unavailable`).
 - **If you always start the new Quiltor before ending the old one** (rolling update): the next
   start frees a job left behind; without a restart it stays.
 - **An older version beside it** does not know this rule. When it starts, it aborts running jobs.

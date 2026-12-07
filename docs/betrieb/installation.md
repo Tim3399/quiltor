@@ -425,7 +425,9 @@ zwei Prozessen aber nicht überall geschützt.
   nicht frei. Ein laufender Auftrag der KI im Browser sperrt nur sein Konto, höchstens gut zwei
   Stunden lang. Die Meldung, der andere Auftrag ende nach einigen Minuten von selbst, stimmt in
   diesem Fall nicht. Ein so freigegebener Auftrag der Server-KI läuft einmal neu; stürzt auch
-  dieser Prozess ab, scheitert er.
+  dieser Prozess ab, scheitert er. Auch ein ordentliches Beenden zählt als Wiederholung, selbst
+  wenn Quiltor allein läuft: Wird es während desselben Auftrags der Server-KI zweimal beendet,
+  scheitert der Auftrag (`runtime_unavailable`).
 - **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update): Der
   nächste Start gibt einen liegengebliebenen Auftrag frei, ohne Neustart bleibt er liegen.
 - **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
