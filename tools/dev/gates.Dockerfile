@@ -53,14 +53,15 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
  && chmod -R a+rwX /opt/rustup /opt/cargo
 
 # Chromium only, at the Playwright version of package.json, with its system packages.
+# The image has no node_modules (they live in the volume, see gate.mjs), so playwright-core of
+# that version is fetched once into a scratch folder to run its installer, then removed.
+# It is the same package npm ci puts into the volume (via @playwright/test); a second fetch of
+# about 3 MB, no other download. The browser lands in the image, not in the volume, so a new
+# lock hash does not download Chromium again.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN npx --yes "playwright@${PLAYWRIGHT_VERSION}" install --with-deps chromium \
- && rm -rf /root/.npm
-
-# util-linux gives unshare and flock, which gate.mjs uses to lay the node_modules volume over
-# the worktree's node_modules for one command only.
-RUN apt-get update && apt-get install -y --no-install-recommends util-linux \
- && rm -rf /var/lib/apt/lists/*
+RUN npm install --no-save --no-audit --no-fund --prefix /tmp/pw "playwright-core@${PLAYWRIGHT_VERSION}" \
+ && /tmp/pw/node_modules/.bin/playwright-core install --with-deps chromium \
+ && rm -rf /tmp/pw /root/.npm
 
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /repo

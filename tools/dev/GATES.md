@@ -20,9 +20,11 @@ node tools/dev/gate.mjs -- py -m unittest tests.python.test_foo   # see "Python"
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3).
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. There is **no** local fallback.
-- The first run after `package-lock.json` changes installs node_modules for Linux once
-  (`npm ci`, a download: rule 2, report it first). Parallel first runs wait for one install.
+  reachable. There is **no** local fallback. Exit 5: the container would have to be replaced
+  (see below) while checks run in it.
+- The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
+  in a throwaway container with the same limits, the checkout mounted read-only; a download:
+  rule 2, report it first). Parallel first runs wait on a lock directory in the volume.
 - Python: the image has Python 3.12 as `python`/`python3` (not `py`) and the project's
   dependencies; `PYTHONPATH=src` is set, so the worktree's own sources are imported.
   Example: `node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py`.
@@ -39,35 +41,43 @@ Run the printed command from the main checkout. `QUILTOR_GATES_PYTHON=3.12.10` s
 Python image (default `3.12.14`, already pulled). A new Playwright, Rust or Node version means
 a rebuild, which downloads: report it first.
 
-The first `gate.mjs` call starts the container if it is not running:
-`docker run -d --name quiltor-gates --cpus=<cpus> --memory=<memory> …`, with the main checkout
-mounted at `/repo` and the volume `quiltor-gates-nm` at `/nm`. Only the main checkout and the
-worktrees below it (`.claude/worktrees/*`) can be checked.
+The first `gate.mjs` call starts the container. It runs with Docker's default isolation: no
+added capability, not privileged, default AppArmor and seccomp. Every mount is set at start:
+
+- the main checkout at `/repo` (only it and the worktrees below it can be checked);
+- the volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules`, over `/repo/node_modules`
+  and over the `node_modules` of every worktree that has one (their Windows packages would
+  otherwise shadow it; worktrees without one resolve upward to `/repo/node_modules`).
+
+A label on the container records the limits, the lock hash and the list of worktrees. If the
+caller's differ (new lock, new worktree with node_modules, new limits), gate.mjs replaces the
+container, but only when `docker top quiltor-gates` shows no running check; otherwise exit 5
+and nothing is stopped. Two worktrees with different locks therefore take turns.
+
+Chromium runs without its own sandbox (Playwright's default, `chromiumSandbox: false`); the
+container is the boundary.
 
 ## Change the limits
 
-Edit `tools/dev/gates.limits.json` (`cpus`, `memory` such as `"8g"`; swap equals memory), then
-recreate the container while no run is active:
-
-```bash
-docker rm -f quiltor-gates
-```
-
-The next `gate.mjs` call starts it with the new limits. `docker stats quiltor-gates` shows the
-load against the limit.
+Edit `tools/dev/gates.limits.json` (`cpus`, `memory` such as `"8g"`; swap equals memory). The
+next `gate.mjs` call replaces the idle container with the new limits. `docker stats
+quiltor-gates` shows the load against the limit.
 
 ## Clean up node_modules
 
 All Linux node_modules live in the volume `quiltor-gates-nm`, one directory per lock hash
-(`/nm/<hash>`; the hash is the first 16 hex digits of the SHA-256 of `package-lock.json`).
-Docker cannot attach a new volume to a running container, so one volume with one directory per
-hash replaces one volume per hash.
+(`<hash>/node_modules`; the hash is the first 16 hex digits of the SHA-256 of
+`package-lock.json`). One volume with subpaths replaces one volume per hash: it needs no
+volume per lock to be created and removed by hand.
 
 ```bash
-docker exec quiltor-gates sh -c "du -sh /nm/*"                 # list
-docker exec quiltor-gates rm -rf /nm/<hash> /nm/<hash>.lock     # remove one
-docker rm -f quiltor-gates && docker volume rm quiltor-gates-nm # remove all
+docker run --rm -v quiltor-gates-nm:/nm quiltor-gates sh -c "du -sh /nm/*"          # list
+docker run --rm -v quiltor-gates-nm:/nm quiltor-gates rm -rf /nm/<hash> /nm/<hash>.lock # remove one
+docker rm -f quiltor-gates && docker volume rm quiltor-gates-nm                     # remove all
 ```
+
+A run killed during `npm ci` can leave `/nm/<hash>.lock` behind; remove it as above. Do not
+remove the hash the running container uses.
 
 ## Not in the container: Windows-bound checks
 

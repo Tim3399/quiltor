@@ -10,7 +10,12 @@ import {
   execArgs,
   lockHash,
   logLine,
-  nodeModulesDir,
+  POPULATE_SCRIPT,
+  busyMessage,
+  containerConfig,
+  isIdle,
+  nodeModulesTargets,
+  populateArgs,
   parseArgs,
   readLimits,
   runArgs,
@@ -41,12 +46,11 @@ test("gate rejects a missing command, a short --log and unknown options", () => 
   assert.throws(() => parseArgs(["--fast", "--", "x"]), /unknown option --fast/);
 });
 
-test("gate names the node_modules directory after the lock hash", () => {
+test("gate hashes the lock file", () => {
   const a = lockHash('{"lockfileVersion":3}');
   assert.match(a, /^[0-9a-f]{16}$/);
   assert.equal(lockHash('{"lockfileVersion":3}'), a);
   assert.notEqual(lockHash('{"lockfileVersion":3} '), a);
-  assert.equal(nodeModulesDir(a), `/nm/${a}`);
 });
 
 test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
@@ -77,21 +81,97 @@ test("gate reads the limits file and refuses nonsense", () => {
   assert.throws(() => readLimits('{"cpus":2,"memory":"lots"}'), /memory/);
 });
 
-test("gate starts one capped container and execs in the caller's path", () => {
-  const run = runArgs({ hostRoot: "C:\\r", limits: { cpus: 4, memory: "8g" } });
+const limits = { cpus: 4, memory: "8g" };
+const winRoot = "C:\\r";
+
+test("gate mounts the node_modules volume over the checkout and every worktree that has its own", () => {
+  const targets = nodeModulesTargets(winRoot, [
+    "C:/r/.claude/worktrees/dev-5",
+    "C:\\r\\.claude\\worktrees\\dev-1",
+  ]);
+  assert.deepEqual(targets, [
+    "/repo/.claude/worktrees/dev-1/node_modules",
+    "/repo/.claude/worktrees/dev-5/node_modules",
+    "/repo/node_modules",
+  ]);
+  const run = runArgs({ hostRoot: winRoot, limits, hash: "abc", targets });
   assert.ok(
     run.includes("--cpus=4") && run.includes("--memory=8g") && run.includes("--memory-swap=8g"),
   );
-  assert.ok(run.includes("c:/r:/repo"));
-  assert.ok(run.includes("quiltor-gates-nm:/nm"));
+  assert.ok(run.includes("type=bind,source=c:/r,target=/repo"));
+  for (const t of targets) {
+    assert.ok(
+      run.includes(
+        `type=volume,source=quiltor-gates-nm,target=${t},volume-subpath=abc/node_modules`,
+      ),
+      t,
+    );
+  }
+  assert.ok(
+    run.includes(`quiltor.gates.config=${containerConfig({ limits, hash: "abc", targets })}`),
+  );
+  assert.notEqual(
+    containerConfig({ limits, hash: "abc", targets }),
+    containerConfig({ limits, hash: "abd", targets }),
+  );
+  assert.notEqual(
+    containerConfig({ limits, hash: "abc", targets }),
+    containerConfig({ limits, hash: "abc", targets: targets.slice(1) }),
+  );
+});
+
+test("gate gives the container no extra rights", () => {
+  const targets = nodeModulesTargets(winRoot, []);
+  const all = [
+    ...runArgs({ hostRoot: winRoot, limits, hash: "abc", targets }),
+    ...populateArgs({ hostRoot: winRoot, limits, hash: "abc", lockDir: "/repo" }),
+    ...execArgs({ containerCwd: "/repo", command: ["true"] }),
+  ].join(" ");
+  assert.doesNotMatch(
+    all,
+    /--cap-add|--privileged|unconfined|--security-opt|--device|docker\.sock/,
+  );
+  assert.doesNotMatch(POPULATE_SCRIPT, /mount|unshare/);
+});
+
+test("gate fills the volume read-only from the caller's lock and execs in the caller's path", () => {
+  const pop = populateArgs({
+    hostRoot: winRoot,
+    limits,
+    hash: "abc",
+    lockDir: "/repo/.claude/worktrees/dev-5",
+  });
+  assert.ok(pop.includes("--rm") && pop.includes("--cpus=4"));
+  assert.ok(pop.includes("type=bind,source=c:/r,target=/repo,readonly"));
+  const w = pop.indexOf("-w");
+  assert.deepEqual(pop.slice(w, w + 2), ["-w", "/repo/.claude/worktrees/dev-5"]);
+  assert.deepEqual(pop.slice(-2), ["populate", "abc"]);
   const exec = execArgs({
     containerCwd: "/repo/.claude/worktrees/dev-5",
-    hash: "abc",
     command: ["npm", "run", "check"],
   });
-  assert.deepEqual(exec.slice(0, 3), ["exec", "-w", "/repo/.claude/worktrees/dev-5"]);
-  assert.ok(exec.includes("/nm/abc"));
-  assert.deepEqual(exec.slice(-3), ["npm", "run", "check"]);
+  assert.deepEqual(exec, [
+    "exec",
+    "-w",
+    "/repo/.claude/worktrees/dev-5",
+    "-e",
+    "PYTHONPATH=src",
+    "quiltor-gates",
+    "npm",
+    "run",
+    "check",
+  ]);
+});
+
+test("gate replaces the container only when no check runs in it", () => {
+  const head = "UID PID PPID C STIME TTY TIME CMD";
+  const init = "root 1 0 0 10:00 ? 00:00:00 /sbin/docker-init -- sleep infinity";
+  const sleep = "root 7 1 0 10:00 ? 00:00:00 sleep infinity";
+  const run = "root 9 0 0 10:01 ? 00:00:03 node vitest";
+  assert.equal(isIdle(`${head}\n${init}\n${sleep}\n`), true);
+  assert.equal(isIdle(`${head}\n${init}\n${sleep}\n${run}\n`), false);
+  assert.equal(isIdle(`${head}\n${run}\n`), false);
+  assert.match(busyMessage(), /not replaced under them/);
 });
 
 test("gate reads every build version from its source file", () => {
