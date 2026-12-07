@@ -292,3 +292,12 @@
   align-items: center;
   gap: var(--spacing-compact-wide);
 }
+/* Restoring asks no further question, so the action word stays at every width. */
+@media (max-width: 359px) {
+  .damaged-world-sources .selection-card__indicator {
+    display: inline-flex;
+  }
+  .damaged-world-sources__action > svg {
+    display: none;
+  }
+}
