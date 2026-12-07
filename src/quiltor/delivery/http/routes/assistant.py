@@ -38,9 +38,13 @@ def status(handler, request: Request, app) -> None:
             }
         )
 
-    with app.lock:
-        manuscript, figures = app.documents.load_pair(request.db_path)
-        storyboards = app.documents.load("storyboards", request.db_path).state
+    try:
+        with app.lock:
+            manuscript, figures = app.documents.load_pair(request.db_path)
+            storyboards = app.documents.load("storyboards", request.db_path).state
+    except FileNotFoundError as exc:
+        # Left as a preview between finding the world and reading it (T-501).
+        return handler.send_exception(exc)
 
     # Cheap no-op when already running -- picks up a runtime that finished
     # installing since the process started (or since the last poll) without

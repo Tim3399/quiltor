@@ -245,7 +245,7 @@ def damaged_sources(handler, request: Request, app) -> None:
     handler.send_json(result)
 
 
-@save("/api/backups/damaged/restore")
+@save("/api/backups/damaged/restore", lifecycle=True)
 def restore_damaged(handler, request: Request, app) -> None:
     try:
         payload = handler._read_json_body()

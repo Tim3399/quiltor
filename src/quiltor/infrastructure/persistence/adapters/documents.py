@@ -24,6 +24,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     story_world,
     storyboards,
 )
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.revision_floor import read_revision_floor
 
@@ -59,11 +60,16 @@ class SQLiteDocumentRepository:
             raise
 
     def load(self, kind: DocumentKind, database: Path) -> dict[str, Any]:
-        if kind == "manuscript":
-            return manuscript.load(database)
-        if kind == "figures":
-            return story_world.load(database)
-        return storyboards.load(database)
+        # Never makes the file: a read that found a preview just before it was left would
+        # otherwise leave an empty database behind, and the discarded world came back (T-501).
+        if not database.is_file():
+            raise FileNotFoundError("This world does not exist.")
+        with connection(database, must_exist=True) as conn:
+            if kind == "manuscript":
+                return manuscript.load(conn=conn)
+            if kind == "figures":
+                return story_world.load(conn=conn)
+            return storyboards.load(conn=conn)
 
     def revision(self, kind: DocumentKind, database: Path) -> int:
         return revisions.revision(kind, db_path=database)

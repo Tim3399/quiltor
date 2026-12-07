@@ -59,6 +59,9 @@ class Registration:
     auth_only: bool = False
     operator_only: bool = False
     device_sync: bool = False
+    # Removes, replaces or sets aside a world's files: runs under the world lifecycle lock,
+    # so no world is looked up halfway through it (T-501).
+    lifecycle: bool = False
 
 
 @dataclass

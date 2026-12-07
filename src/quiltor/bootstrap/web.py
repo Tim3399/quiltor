@@ -408,6 +408,10 @@ class WebApplication:
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    # Held while a world is looked up and while a route removes, replaces or sets aside a
+    # world's files (T-501). Order: always taken BEFORE `lock`, never while `lock` is held;
+    # re-entrant, because a lifecycle route looks its own world up under it.
+    world_lifecycle: threading.RLock = field(default_factory=threading.RLock)
     # Who else runs on this data folder; None until `starting` (T-437).
     presence: ProcessPresence | None = None
     # The sweep of `sweep_staging`, while it runs (T-435).
@@ -738,6 +742,8 @@ def build_web_application(
         selected_identity.require_token()
     public_url = _validated_public_url(selected_identity)
     lock = threading.Lock()
+    # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
+    world_lifecycle = threading.RLock()
     runtime_home = (
         app_directories.data.parent
         if app_directories is not None
@@ -755,6 +761,7 @@ def build_web_application(
             data=data,
             assistant=application.assistant,
             lock=lock,
+            lifecycle=world_lifecycle,
             observability=observability,
             capabilities=capabilities,
             inference=inference,
@@ -793,6 +800,7 @@ def build_web_application(
         public_url=public_url,
         bound_to_loopback=(os.environ.get("QUILTOR_HOST", "127.0.0.1") in LOOPBACK_HOSTS),
         lock=lock,
+        world_lifecycle=world_lifecycle,
         operation_profile=operation_profile,
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")

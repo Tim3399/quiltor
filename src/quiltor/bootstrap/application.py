@@ -534,6 +534,8 @@ def build_assistant_services(
     observability: ObservabilityServices,
     capabilities: FeatureAvailability,
     inference: InferenceEngine | None = None,
+    # The web application's world_lifecycle; taken before `lock` (T-501).
+    lifecycle: threading.RLock | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
     progress = SQLiteAssistantProgressStore(data / "assistant-progress.sqlite3")
@@ -549,12 +551,13 @@ def build_assistant_services(
         debug_enabled=debug_enabled,
     )
     tickets = RelayTicketStore()
-    interactions = LockedAssistantInteractionLogger(assistant, lock)
+    lifecycle = lifecycle if lifecycle is not None else threading.RLock()
+    interactions = LockedAssistantInteractionLogger(assistant, lock, lifecycle)
     jobs = AssistantJobRunner(
         runtime,
         store_factory=lambda: AssistantJobStore(data / "assistant-jobs.sqlite3"),
         interaction_logger=interactions,
-        world_access=ApplicationAssistantWorldAccess(assistant),
+        world_access=ApplicationAssistantWorldAccess(assistant, lifecycle),
         structured_logger=observability.logger,
         metrics=observability.metrics,
         client_runtime_factory=client_runtime_factory(

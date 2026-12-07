@@ -63,8 +63,12 @@ def read_storyboards(handler, request: Request, app) -> None:
 
 
 def _read(handler, request: Request, app, *, kind: DocumentKind) -> None:
-    with app.lock:
-        document = app.documents.load(kind, request.db_path)
+    try:
+        with app.lock:
+            document = app.documents.load(kind, request.db_path)
+    except FileNotFoundError as exc:
+        # Left as a preview between finding the world and reading it (T-501).
+        return handler.send_exception(exc)
     try:
         envelope = encode_document_v1(kind, document.state, document.revision)
     except InvalidDocumentWireV1:
