@@ -73,7 +73,7 @@ import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/use
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
-import { purgeWorldAndDrafts } from "./world/purgeWorld";
+import { purgeWorldWith } from "./world/purgeWorld";
 import {
   type LoadedWorldDocuments,
   useWorldSession,
@@ -984,9 +984,8 @@ export function App() {
     [figureHistory.change, figures],
   );
 
-  const purgeWorld = useCallback(
-    (id: string, deletedAt?: string) =>
-      purgeWorldAndDrafts(session.purge, drafts.forgetWorld, id, deletedAt),
+  const purgeWorld = useMemo(
+    () => purgeWorldWith(session.purge, drafts.forgetWorld),
     [drafts.forgetWorld, session.purge],
   );
 
