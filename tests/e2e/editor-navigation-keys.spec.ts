@@ -146,17 +146,17 @@ for (const engine of ENGINES) {
         const start = await where(target, selector);
         expect(start.head, "a click in the middle").toBeLessThan(1000);
 
-        await target.keyboard.press("Control+End");
+        await target.keyboard.press("ControlOrMeta+End");
         await expect.poll(async () => (await where(target, selector)).head).toBe(start.length);
         const end = await where(target, selector);
         expect(end.onScreen, "the caret is in the window at the end").toBe(true);
         expect(end.line, "on the last line").toBeGreaterThan(390);
         // Once more: it stays at the end.
-        await target.keyboard.press("Control+End");
+        await target.keyboard.press("ControlOrMeta+End");
         await target.waitForTimeout(500);
         expect((await where(target, selector)).head).toBe(start.length);
 
-        await target.keyboard.press("Control+Home");
+        await target.keyboard.press("ControlOrMeta+Home");
         await expect.poll(async () => (await where(target, selector)).head).toBe(0);
         expect(
           (await where(target, selector)).onScreen,
@@ -180,12 +180,12 @@ for (const engine of ENGINES) {
       await clickLine(target, MANUSCRIPT, 2);
       const start = await where(target, MANUSCRIPT);
 
-      await target.keyboard.press("Control+Shift+End");
+      await target.keyboard.press("ControlOrMeta+Shift+End");
       await expect.poll(async () => (await where(target, MANUSCRIPT)).head).toBe(start.length);
       const toEnd = await where(target, MANUSCRIPT);
       expect(toEnd.anchor, "the anchor stays where the click was").toBe(start.anchor);
 
-      await target.keyboard.press("Control+Shift+Home");
+      await target.keyboard.press("ControlOrMeta+Shift+Home");
       await expect.poll(async () => (await where(target, MANUSCRIPT)).head).toBe(0);
       expect((await where(target, MANUSCRIPT)).anchor).toBe(start.anchor);
 
@@ -291,13 +291,13 @@ for (const engine of ENGINES) {
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
-      await target.keyboard.press("Control+KeyF");
+      await target.keyboard.press("ControlOrMeta+KeyF");
       await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
       await target.keyboard.press("Enter");
       await expect(target.locator(".text-search-navigation")).toBeVisible();
       // Back into the text, far down; the bar is pinned to the top of the scrolling manuscript.
       await clickLine(target, MANUSCRIPT, 2);
-      await target.keyboard.press("Control+End");
+      await target.keyboard.press("ControlOrMeta+End");
       await expect
         .poll(async () => {
           const state = await where(target, MANUSCRIPT);
@@ -348,7 +348,9 @@ for (const engine of ENGINES) {
           await target.keyboard.press(down);
           await target.waitForTimeout(450);
           now = await where(target, MANUSCRIPT);
-          trace.push(`down L${now.line} x${now.x} g${now.goal}`);
+          trace.push(
+            `down L${now.line} x${now.x} g${now.goal} h${now.head} len${now.lineLength} top${now.scrollTop}`,
+          );
           first ??= now;
         }
         expect(now.lineLength, "paged onto a short line").toBeLessThan(20);
@@ -360,7 +362,9 @@ for (const engine of ENGINES) {
           await target.keyboard.press(up);
           await target.waitForTimeout(450);
           now = await where(target, MANUSCRIPT);
-          trace.push(`up L${now.line} x${now.x} g${now.goal}`);
+          trace.push(
+            `up L${now.line} x${now.x} g${now.goal} h${now.head} len${now.lineLength} top${now.scrollTop}`,
+          );
           if (now.lineLength > 100) break;
         }
         expect(now.lineLength, "paged back onto a long line").toBeGreaterThan(100);
@@ -369,6 +373,8 @@ for (const engine of ENGINES) {
         // the last row of a wrapped line can be shorter than the column.)
         const goal = first?.goal;
         expect(goal, `the first page took a goal column: ${trace.join(" | ")}`).toBeDefined();
+        // T-500 (B3): on macOS the goal column came back undefined; say where, instead of a TypeError.
+        expect(now.goal, `a goal column after paging back: ${trace.join(" | ")}`).toBeDefined();
         expect(now.goal, `back in the column it left: ${trace.join(" | ")}`).toBeCloseTo(
           goal as number,
           0,
@@ -391,7 +397,7 @@ for (const engine of ENGINES) {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
       // Typing after Ctrl+End goes to the end of the text.
-      await target.keyboard.press("Control+End");
+      await target.keyboard.press("ControlOrMeta+End");
       await target.waitForTimeout(500);
       await target.keyboard.type("SCHLUSS");
       await target.waitForTimeout(300);
@@ -399,11 +405,11 @@ for (const engine of ENGINES) {
       await expect(text.locator(".cm-line").last()).toContainText("ENDEMARKESCHLUSS");
 
       // The palette (Ctrl+F, Ctrl+K) and the editor's own bold (Ctrl+B) are not shadowed.
-      await target.keyboard.press("Control+KeyF");
+      await target.keyboard.press("ControlOrMeta+KeyF");
       await expect(target.getByRole("combobox", { name: "Suchbegriff" })).toBeVisible();
       await target.keyboard.press("Escape");
       await expect(target.getByRole("combobox", { name: "Suchbegriff" })).toHaveCount(0);
-      await target.keyboard.press("Control+KeyK");
+      await target.keyboard.press("ControlOrMeta+KeyK");
       await expect(target.getByRole("combobox", { name: "Suchbegriff" })).toBeVisible();
       await target.keyboard.press("Escape");
     });
@@ -425,7 +431,7 @@ for (const engine of ENGINES) {
         target.getByRole("complementary", { name: "Schreibhilfe im Fokusmodus" }),
       ).toBeVisible();
       await clickLine(target, MANUSCRIPT, 2);
-      await target.keyboard.press("Control+End");
+      await target.keyboard.press("ControlOrMeta+End");
       await expect
         .poll(async () => {
           const state = await where(target, MANUSCRIPT);

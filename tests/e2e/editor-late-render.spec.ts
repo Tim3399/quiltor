@@ -65,7 +65,19 @@ test("bold behind the cursor stays where it is through late renders", async ({ p
   await page.keyboard.press("ControlOrMeta+b");
   await expect(editor.locator(".text-bold")).toHaveText("X fett");
   await page.waitForTimeout(700);
-  await page.keyboard.press("Home");
+  if (process.platform === "darwin") {
+    // macOS convention (D-589): Home does not move the caret in a text field, it only scrolls.
+    // The selection stays as it is and nothing fails; Cmd+Left is the way to the line start.
+    const errors: Error[] = [];
+    page.on("pageerror", (error) => errors.push(error));
+    await page.keyboard.press("Home");
+    await page.waitForTimeout(300);
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe("X fett");
+    expect(errors, "Home raised no error").toEqual([]);
+    await page.keyboard.press("Meta+ArrowLeft");
+  } else {
+    await page.keyboard.press("Home");
+  }
   await type(page, "abcdefghij ");
   await expect(editor).toHaveText("abcdefghij X fett");
   await expect
