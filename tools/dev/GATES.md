@@ -28,8 +28,13 @@ node tools/dev/gate.mjs -- py -m unittest tests.python.test_foo   # see "Python"
 - Python: the image has Python 3.12 as `python`/`python3` (not `py`) and the project's
   dependencies; `PYTHONPATH=src` is set, so the worktree's own sources are imported.
   Example: `node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py`.
-- Git inside the container is not used: the `.git` file of a worktree names a Windows path.
-  gate.mjs reads SHA and dirty state on the host.
+- Git in the container reads only: the main checkout's `.git` is mounted **read-only** on top
+  of `/repo` (D-582: a `git init` with inherited `GIT_DIR` once rewrote the shared config).
+  A worktree's `.git` file names a Windows path, so gate.mjs sets `GIT_DIR` and
+  `GIT_WORK_TREE` to the container paths. A test that builds its own scratch repository must
+  drop all `GIT_*` variables (see `capture-twice.test.mjs`). SHA and dirty state for the log
+  are read on the host.
+- node_modules are mounted over current worktrees only; `prunable` ones are left out.
 
 ## Build and start
 

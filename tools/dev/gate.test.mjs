@@ -11,6 +11,7 @@ import {
   lockHash,
   logLine,
   POPULATE_SCRIPT,
+  currentWorktrees,
   busyMessage,
   containerConfig,
   isIdle,
@@ -118,6 +119,44 @@ test("gate mounts the node_modules volume over the checkout and every worktree t
     containerConfig({ limits, hash: "abc", targets }),
     containerConfig({ limits, hash: "abc", targets: targets.slice(1) }),
   );
+});
+
+test("gate mounts the repository's .git read-only and nothing of it writable", () => {
+  const targets = nodeModulesTargets(winRoot, []);
+  const run = runArgs({ hostRoot: winRoot, limits, hash: "abc", targets });
+  assert.ok(run.includes("type=bind,source=c:/r/.git,target=/repo/.git,readonly"));
+  const gitMounts = run.filter((a) => /target=\/repo\/\.git(\/|,|$)/.test(a));
+  assert.ok(gitMounts.length > 0);
+  for (const m of gitMounts) assert.match(m, /,readonly$/, m);
+  // The checkout mount comes first, so the read-only .git lies on top of it.
+  const checkout = run.indexOf("type=bind,source=c:/r,target=/repo");
+  assert.ok(checkout >= 0 && checkout < run.indexOf(gitMounts[0]));
+});
+
+test("gate mounts node_modules only over current worktrees", () => {
+  const porcelain = [
+    "worktree C:/r",
+    "HEAD 1",
+    "branch refs/heads/main",
+    "",
+    "worktree C:/r/.claude/worktrees/dev-5",
+    "HEAD 2",
+    "branch refs/heads/dev/T-496",
+    "",
+    "worktree C:/r/.claude/worktrees/agent-old",
+    "HEAD 3",
+    "detached",
+    "prunable gitdir file points to non-existent location",
+    "",
+    "worktree C:/r/.claude/worktrees/dev-1",
+    "HEAD 4",
+    "locked",
+  ].join("\n");
+  assert.deepEqual(currentWorktrees(porcelain), [
+    "C:/r",
+    "C:/r/.claude/worktrees/dev-5",
+    "C:/r/.claude/worktrees/dev-1",
+  ]);
 });
 
 test("gate gives the container no extra rights", () => {

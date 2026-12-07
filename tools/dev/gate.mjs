@@ -108,6 +108,18 @@ export function dockerMissingMessage(detail) {
     .join("\n");
 }
 
+// The worktrees `git worktree list --porcelain` names, without those git marks prunable
+// (their folder is gone or stale): only current worktrees get a node_modules mount (D-582).
+export function currentWorktrees(porcelain) {
+  return porcelain
+    .split(/\r?\n\r?\n/)
+    .map((block) => block.split(/\r?\n/))
+    .filter((lines) => !lines.some((l) => l.startsWith("prunable")))
+    .map((lines) => lines.find((l) => l.startsWith("worktree ")))
+    .filter(Boolean)
+    .map((l) => l.slice("worktree ".length));
+}
+
 // Where the node_modules volume is mounted: over the main checkout's node_modules and over
 // every worktree that has its own (Windows) node_modules, which would otherwise shadow it.
 // Worktrees without one resolve upward to /repo/node_modules.
@@ -145,6 +157,10 @@ export function runArgs({ hostRoot, limits, hash, targets, image = IMAGE }) {
     "--shm-size=1g",
     "--mount",
     `type=bind,source=${norm(hostRoot)},target=${CONTAINER_ROOT}`,
+    // The repository itself is read-only: nothing in the container may write config, index or
+    // refs of the shared .git (D-582).
+    "--mount",
+    `type=bind,source=${norm(hostRoot)}/.git,target=${CONTAINER_ROOT}/.git,readonly`,
     ...targets.flatMap((t) => [
       "--mount",
       `type=volume,source=${NM_VOLUME},target=${t},volume-subpath=${hash}/node_modules`,
@@ -329,10 +345,7 @@ function ensureContainer({ hostRoot, limits, hash, targets, lockDir }) {
 }
 
 function worktreesWithNodeModules(hostRoot, cwd) {
-  const list = git(["worktree", "list", "--porcelain"], cwd)
-    .split("\n")
-    .filter((l) => l.startsWith("worktree "))
-    .map((l) => l.slice("worktree ".length));
+  const list = currentWorktrees(git(["worktree", "list", "--porcelain"], cwd));
   return list.filter((w) => {
     try {
       toContainerPath(hostRoot, w);
