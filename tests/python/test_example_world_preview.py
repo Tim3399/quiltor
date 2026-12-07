@@ -333,6 +333,47 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
         self.assertEqual((status, answer["discarded"]), (200, False))
         self.assertEqual([w["id"] for w in self._list()], [world["id"]])
 
+    def test_a_read_that_found_the_preview_before_it_was_left_does_not_bring_it_back(self):
+        # T-501: a read resolved the world, the preview was discarded, then the read opened the
+        # database and SQLite made an empty one; the next read found a world again (200).
+        application = self.server.application
+        resolve = type(application).resolve_world
+        for path in ("manuscript", "state", "storyboards"):
+            with self.subTest(path=path):
+                world = self._open_example()
+                resolved, go = threading.Event(), threading.Event()
+
+                def resolve_then_wait(app, session, world_id, *, _resolved=resolved, _go=go):
+                    context = resolve(app, session, world_id)
+                    _resolved.set()
+                    _go.wait(REQUEST_TIMEOUT)
+                    return context
+
+                answers: list[tuple[int, Any]] = []
+                with patch.object(type(application), "resolve_world", resolve_then_wait):
+                    url = f"/api/{path}?world={world['id']}"
+                    reader = threading.Thread(
+                        target=lambda url=url, answers=answers: answers.append(
+                            self.server.json("GET", url)[:2]
+                        )
+                    )
+                    reader.start()
+                    self.assertTrue(resolved.wait(REQUEST_TIMEOUT))
+                    # Leaving names no world in its query, so it does not stop at the patch.
+                    _, left, _ = self.server.json(
+                        "POST", "/api/worlds/discard-preview", {"id": world["id"]}
+                    )
+                    self.assertTrue(left["discarded"])
+                    go.set()
+                    reader.join(REQUEST_TIMEOUT)
+                status, answer = answers[0]
+                self.assertEqual(status, 404, answer)
+                self.assertEqual(self._world_files(world["id"]), [])
+                self.assertEqual(self._list(), [])
+                # The same answer as for any world that is not there.
+                later, gone, _ = self.server.json("GET", f"/api/{path}?world={world['id']}")
+                self.assertEqual((later, gone["error"]["code"]), (404, answer["error"]["code"]))
+
     def test_leaving_does_not_overtake_a_save_that_is_still_arriving(self):
         # T-430: the preview was removed under the save, which then failed and left an
         # empty database behind. Whatever the save does, the world must be there for it.
