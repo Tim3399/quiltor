@@ -168,6 +168,7 @@ class WorkerLookupTests(unittest.TestCase):
                 lambda a, o, w: a.exists(o, w),
             ),
             ("revisions", worlds_adapter.schema, "initialize", lambda a, o, w: a.revisions(o, w)),
+            ("revision", worlds_adapter.schema, "initialize", lambda a, o, w: a.revision(o, w)),
         )
         for name, target, attribute, call in cases:
             with self.subTest(call=name, pause=attribute):
@@ -214,10 +215,115 @@ class WorkerLookupTests(unittest.TestCase):
                 self.assertEqual(later, 404)
 
 
+class _RealServer(_Server):
+    """The server as it ships: the real assistant services, no patch (F-501-5)."""
+
+    def __init__(self, root: Path) -> None:  # the parent patches build_assistant_services
+        from quiltor.bootstrap import build_identity, build_web_application
+        from quiltor.hosts.web import server
+        from tests.python.test_example_world_preview import _directories
+
+        self.application = build_web_application(
+            identity=build_identity(False),
+            ensure_assistant_installed=False,
+            app_directories=_directories(root),
+        )
+        self.application.prepare()
+        self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
+        self.port = self.httpd.server_address[1]
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+
+class ProductWiringTests(unittest.TestCase):
+    """F-501-5: the worker's lock and its order, on the objects the product builds."""
+
+    TIMEOUT = 8.0
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.root = Path(self.temp.name)
+        self.server = _RealServer(self.root)
+        self.hung = False
+        self.addCleanup(self.temp.cleanup)
+        # A deadlock leaves threads holding the locks; closing would hang behind them.
+        self.addCleanup(lambda: None if self.hung else self.server.close())
+        self.paths = config.SQLitePaths.from_data_directory(self.root)
+
+    def test_the_worker_and_its_log_use_the_servers_lifecycle_lock(self):
+        application = self.server.application
+        jobs = application.assistant_jobs
+        self.assertIs(jobs.world_access._lifecycle, application.world_lifecycle)
+        self.assertIs(jobs.interaction_logger._lifecycle, application.world_lifecycle)
+        self.assertIs(jobs.interaction_logger._lock, application.lock)
+
+    def test_recording_while_a_preview_is_being_left_does_not_deadlock(self):
+        # Leaving holds world_lifecycle and is about to take app.lock; the worker records.
+        # Taken as lifecycle, then app.lock, both go through; the other way round they wait
+        # on each other for good.
+        from quiltor.hosts.web import server
+
+        application = self.server.application
+        status, payload, _ = self.server.json("POST", "/api/worlds/open-example", {"lang": "de"})
+        self.assertEqual(status, 200, payload)
+        world_id = payload["world"]["id"]
+        owner = world_catalog.get_world_owner(world_id, paths=self.paths)
+        inside, go = threading.Event(), threading.Event()
+        read = server.Handler._read_json_body
+
+        def paused_read(handler, *args, **kwargs):
+            if handler.path.endswith("/api/worlds/discard-preview"):
+                inside.set()  # the dispatch holds world_lifecycle; the route takes app.lock next
+                go.wait(self.TIMEOUT)
+            return read(handler, *args, **kwargs)
+
+        left: list = []
+        recorded: list = []
+        with patch.object(server.Handler, "_read_json_body", paused_read):
+            leaving = threading.Thread(
+                target=lambda: left.append(
+                    self.server.json("POST", "/api/worlds/discard-preview", {"id": world_id})[:2]
+                ),
+                daemon=True,
+            )
+            leaving.start()
+            self.assertTrue(inside.wait(self.TIMEOUT), "leaving never paused")
+            worker = threading.Thread(
+                target=lambda: recorded.append(
+                    _attempt_value(
+                        lambda: application.assistant_jobs.interaction_logger.record(
+                            "Frage", {"answer": "x"}, owner_sub=owner, world_id=world_id
+                        )
+                    )
+                ),
+                daemon=True,
+            )
+            worker.start()
+            time.sleep(0.5)  # the worker reaches its locks
+            go.set()
+            leaving.join(self.TIMEOUT)
+            worker.join(self.TIMEOUT)
+        self.hung = leaving.is_alive() or worker.is_alive()
+        self.assertFalse(self.hung, "leaving and recording wait on each other (lock order)")
+        self.assertEqual(left[0][0], 200, left)
+
+
 def _attempt(call):
     # A lookup of a world that is gone may raise; only what it leaves behind is asked.
     with contextlib.suppress(Exception):
         call()
+
+
+def _attempt_value(call):
+    try:
+        return ("ok", call())
+    except Exception as error:  # a record for a world that is gone may refuse
+        return ("raised", type(error).__name__)
 
 
 if __name__ == "__main__":
