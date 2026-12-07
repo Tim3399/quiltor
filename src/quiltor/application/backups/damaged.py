@@ -40,6 +40,7 @@ class DamagedWorldStore(Protocol):
     def write_revision_floor(self, world_id: str) -> None: ...
     def put_aside(self, world_id: str) -> Path: ...
     def check_local_backup(self, name: str, backups: Path) -> None: ...
+    def check_version(self, world_id: str, ref: str) -> None: ...
     def paths_for(self, world_id: str) -> Any: ...
 
 
@@ -221,6 +222,8 @@ class DamagedWorldRecovery:
             context = self._ways.context(world_id, "", location)
             if not any(entry["id"] == ref for entry in self._history.entries(context)):
                 raise BackupSnapshotNotFound(params={"operation": "restore_version"})
+            # Every file of it there and whole: the history is only read from (plan 8.1).
+            self._worlds.check_version(world_id, ref)
             return
         if authorization is None or not endpoint:
             raise BackupRequestInvalid(params={"field": "source"})

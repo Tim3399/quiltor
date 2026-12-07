@@ -154,6 +154,10 @@ class SQLiteWorldRepository:
         except ValueError as error:
             raise BackupRestoreFailed() from error
 
+    def check_version(self, world_id: str, ref: str) -> None:
+        if not damaged_worlds.version_is_whole(world_id, ref, self.paths):
+            raise BackupRestoreFailed()
+
     def list_trash(self, owner_sub: str) -> list[WorldSummary]:
         return [
             _summary(record)

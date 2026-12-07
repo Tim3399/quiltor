@@ -67,7 +67,8 @@ def _world_bytes(app, world_id: str) -> int:
             total += sibling.stat().st_size
         except OSError:
             continue
-    # Copies of a damaged world are the server's, at most two per world; counted, they could
+    # Copies of a damaged world are the server's: the first and the latest damaged state, and
+    # one set-aside file for every restore of a damaged world (T-439-2). Counted, they could
     # refuse the save the author needs most (T-439).
     total += _tree_bytes(documents.backups, leave_out=documents.backups / "damaged")
     for folder in (documents.manuscript_mirrors, documents.story_world_mirrors):

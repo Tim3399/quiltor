@@ -7,6 +7,7 @@ existing restores once its file is renamed aside, which is what this way back do
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
 import tempfile
@@ -16,6 +17,7 @@ from typing import Any, cast
 from unittest.mock import PropertyMock, patch
 
 from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.application.errors import WorldDamaged
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
 from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
@@ -446,6 +448,102 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.assertFalse(self.backups.exists())
         self.assertNotIn(self.world, self._listed())
 
+    def test_a_version_with_a_missing_file_leaves_the_world_where_it_is(self) -> None:
+        """F-439-22: the check before setting aside reads every file of the version."""
+        version = self._keep_version()
+        blobs = sorted((self.paths.data / "history" / self.world / "blobs").rglob("*"))
+        removed = [blob for blob in blobs if blob.is_file()]
+        self.assertTrue(removed)
+        for blob in removed:
+            blob.unlink()
+        damaged = self._damage("header")
+        status, _, _ = self._restore("version", version)
+        self.assertNotEqual(status, 200)
+        self.assertEqual(self.database.read_bytes(), damaged)
+        self.assertEqual(self._set_aside(), [])
+
+    def test_a_world_healed_while_its_source_is_checked_is_not_set_aside(self) -> None:
+        """N2 (K3): damage and owner are asked again right before the file is set aside."""
+        backup = self._keep_backup()
+        _settle(self.database)
+        good = self.database.read_bytes()
+        self._damage("header")
+        heal = DamagedWorldRecovery._check_source
+
+        def checked_and_healed(recovery: Any, *args: Any) -> None:
+            heal(recovery, *args)
+            self.database.write_bytes(good)
+
+        with patch.object(DamagedWorldRecovery, "_check_source", checked_and_healed):
+            status, _, _ = self._restore("local", backup)
+        self.assertNotEqual(status, 200)
+        self.assertEqual(self.database.read_bytes(), good)
+        self.assertEqual(self._set_aside(), [])
+
+    def test_a_world_kept_only_in_versions_keeps_its_title_and_owner(self) -> None:
+        """N3 (K6): a version's database is read in memory, with its WAL mark switched off."""
+        self._keep_version()
+        for backup in self.backups.glob("backup-*.sqlite3"):
+            backup.unlink()
+        self._damage("header")
+        listed = self._listed()[self.world]
+        self.assertEqual(listed["title"], "Kaputte Welt")
+        self.assertTrue(listed["restorable"])
+        meta = damaged_worlds.copies_meta(self.world, self.paths)
+        self.assertEqual(meta[0]["world_title"], "Kaputte Welt")
+        self.assertIn("owner_sub", meta[0])
+        self.assertGreater(int(meta[0]["manuscript_revision"]), 0)
+
+    def test_the_floor_counts_the_kept_damaged_files_too(self) -> None:
+        """Plan 8.2 (K9): first and latest in the evidence folder count for the floor."""
+        self._keep_backup()
+        _settle(self.database)
+        latest = self.paths.backups / self.world / damaged_worlds.DAMAGED_DIR / "latest.sqlite3"
+        latest.parent.mkdir(parents=True, exist_ok=True)
+        latest.write_bytes(self.database.read_bytes())
+        with contextlib.closing(sqlite3.connect(latest)) as kept:
+            kept.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES ('manuscript_revision','7000000')"
+            )
+            kept.commit()
+        self._damage("header")
+        floor = damaged_worlds.revision_floor(self.world, self.paths)
+        self.assertEqual(floor["manuscript"], 7_000_000 + damaged_worlds.REVISION_RESERVE)
+
+    def test_a_file_held_while_set_aside_lands_beside_its_log_on_the_next_attempt(self) -> None:
+        """F-439-23: the log goes first; when the file itself is held, the next attempt puts it
+        under the same name as the log already set aside."""
+        self._damage("header")
+        log = b"newest text may be here" * 50
+        Path(f"{self.database}-wal").write_bytes(log)
+        replace = os.replace
+
+        def held(source: Any, target: Any) -> None:
+            if Path(source) == self.database:
+                raise PermissionError(13, "held by another handle")
+            replace(source, target)
+
+        with (
+            patch("quiltor.infrastructure.persistence.sqlite.world_catalog.time.sleep"),
+            patch.object(os, "replace", held),
+            self.assertRaises(OSError),
+        ):
+            damaged_worlds.put_aside(self.world, self.paths)
+        self.assertTrue(self.database.exists())
+        target = damaged_worlds.put_aside(self.world, self.paths)
+        self.assertEqual(Path(f"{target}-wal").read_bytes(), log)
+        self.assertEqual(self._set_aside(), [target])
+
+    def test_damage_after_a_restore_is_reported_again(self) -> None:
+        """D-536 (K8): a restore forgets the damage this process has already reported."""
+        backup = self._keep_backup()
+        self._damage("header")
+        web = self.server.application
+        web.damage_logged.add((self.world, "open"))
+        status, answer, _ = self._restore("local", backup)
+        self.assertEqual(status, 200, answer)
+        self.assertFalse([entry for entry in web.damage_logged if entry[0] == self.world])
+
     # 16 ---------------------------------------------------------------------------------
     def test_restoring_a_backup_adds_no_empty_backup(self) -> None:
         backup = self._keep_backup()
@@ -509,6 +607,18 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
             "POST", "/api/backup", {"worldId": self.world, "message": "Stand", "push": True}
         )
         assert status == 200, answer
+
+    def test_a_hosted_server_offers_no_backup_server_for_a_damaged_world(self) -> None:
+        """F-439-17 (K1): with an endpoint set, local offers the server and hosted does not."""
+        self._damage("header")
+        status, sources, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        self.assertEqual(status, 200, sources)
+        self.assertIn("remote", sources)
+        web = self.server.application
+        with patch.object(type(web), "syncable", new_callable=PropertyMock, return_value=False):
+            status, sources, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        self.assertEqual(status, 200, sources)
+        self.assertNotIn("remote", sources)
 
     def test_every_damage_comes_back_from_the_backup_server(self) -> None:
         _settle(self.database)

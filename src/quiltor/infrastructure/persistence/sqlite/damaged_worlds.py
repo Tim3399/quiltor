@@ -144,12 +144,39 @@ def _version_databases(world_id: str, paths: config.SQLitePaths) -> Iterator[byt
             if digest in seen:
                 continue
             seen.add(digest)
-            try:
-                payload = zlib.decompress((root / "blobs" / digest[:2] / digest[2:]).read_bytes())
-            except (OSError, zlib.error):
-                continue
-            if hashlib.sha256(payload).hexdigest() == digest:
+            payload = _blob(root, digest)
+            if payload is not None:
                 yield payload
+
+
+def _blob(root: Path, digest: str) -> bytes | None:
+    """A stored file of the history, or None when it is missing or does not match its digest."""
+
+    if not _DIGEST.fullmatch(digest):
+        return None
+    try:
+        payload = zlib.decompress((root / "blobs" / digest[:2] / digest[2:]).read_bytes())
+    except (OSError, zlib.error):
+        return None
+    return payload if hashlib.sha256(payload).hexdigest() == digest else None
+
+
+def version_is_whole(world_id: str, ref: str, paths: config.SQLitePaths) -> bool:
+    """Whether every file of the version `ref` is there and matches its digest (plan 8.1)."""
+
+    root = paths.data / "history" / world_id
+    try:
+        index = (root / "index.jsonl").read_bytes()
+    except OSError:
+        return False
+    for line in index.splitlines():
+        try:
+            validated = validate_manifest(json.loads(line), expected_world=world_id)
+        except (ValueError, TypeError, KeyError):
+            continue
+        if validated.identifier == ref:
+            return all(_blob(root, record.digest) is not None for record in validated.files)
+    return False
 
 
 def _local_copies(world_id: str, paths: config.SQLitePaths) -> list[Path]:
@@ -274,13 +301,14 @@ def put_aside(world_id: str, paths: config.SQLitePaths) -> Path:
     """Rename the damaged file and its log into the evidence folder; never copy, never delete.
 
     The log goes first: the newest text may be in it. A handle that keeps a file open is waited
-    for as on removal and is "busy" after that (N5); what was moved stays where it is.
+    for as on removal and is "busy" after that (N5); what was moved stays where it is, and the
+    next attempt puts the file beside it under the same name (F-439-23).
     """
 
     path = world_catalog.world_db_path(world_id, paths=paths)
     folder = _evidence(world_id, paths)
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / f"world-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
+    target = _unfinished(folder) or folder / f"world-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
     for suffix in ("-wal", "-shm", ""):
         source = Path(f"{path}{suffix}")
         if source.exists():
@@ -288,6 +316,16 @@ def put_aside(world_id: str, paths: config.SQLitePaths) -> Path:
                 lambda source=source, suffix=suffix: os.replace(source, Path(f"{target}{suffix}"))
             )
     return target
+
+
+def _unfinished(folder: Path) -> Path | None:
+    """The newest file set aside only in part: its log or index is there, the file is not."""
+
+    for log in sorted(folder.glob("world-*.sqlite3-*"), reverse=True):
+        main = Path(str(log).rsplit("-", 1)[0])
+        if _SET_ASIDE.fullmatch(main.name) and not main.exists():
+            return main
+    return None
 
 
 def purge_damaged(world_id: str, owner_sub: str | None, paths: config.SQLitePaths) -> bool:
