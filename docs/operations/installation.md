@@ -218,9 +218,10 @@ Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the 
 support shares, and what the window keeps would be copied along.
 
 The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
-window runs on another port, does not see what is kept for 8843, and on Windows and Linux forgets its
-own when it closes. Nothing is lost: it is there again with the next start on 8843. Two Quiltor at
-the same time on macOS share one sign-in and are not supported.
+window runs on another port and does not see what is kept for 8843, and nothing it keeps itself is
+found by a later start, so it puts down no draft at all. What is kept for 8843 is not lost: it is
+there again with the next start on 8843. Two Quiltor at the same time on macOS share one sign-in and
+are not supported.
 
 A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it
 with one that is thrown away (Windows and Linux). Such folders are deleted when the window closes;
@@ -418,14 +419,16 @@ while the old one still runs. A second start destroys no running jobs and takes 
 but saving, restoring and deleting at the same time is not protected everywhere between two
 processes.
 
-- **If one crashes while another runs, its AI jobs stay behind** until one Quiltor starts alone.
-  Until then they block: a running job of the server AI stops the server AI of **all** accounts,
-  and cancelling it does not free it. A running job of the in-browser AI blocks only its own
-  account, for a little over two hours at most. The message that the other job ends on its own
-  after a few minutes is not true in this case.
-- **If you always start the new Quiltor before ending the old one** (rolling update), no process
-  is ever alone. A server AI job left behind then stays through every update. End the old one
-  first, then start.
+- **If one crashes while another runs, its AI jobs stay behind** until a Quiltor starts again; a
+  start beside the living one frees them too. Until then they block: a running job of the server
+  AI stops the server AI of **all** accounts, and cancelling it does not free it. A running job of
+  the in-browser AI blocks only its own account, for a little over two hours at most. The message
+  that the other job ends on its own after a few minutes is not true in this case. A server AI job
+  freed this way runs once more; if that process crashes as well, the job fails. An orderly end
+  counts as a retry too, even when Quiltor runs alone: quit it twice during the same server AI
+  job and the job fails (`runtime_unavailable`).
+- **If you always start the new Quiltor before ending the old one** (rolling update): the next
+  start frees a job left behind; without a restart it stays.
 - **An older version beside it** does not know this rule. When it starts, it aborts running jobs.
 - Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
   file locks the rule does not apply: every start aborts the running jobs there. Do not delete

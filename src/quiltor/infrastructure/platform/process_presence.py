@@ -122,8 +122,14 @@ class ProcessPresence:
             self.state = OTHERS if self._others(folder) else ALONE
         except OSError:
             self.state = UNKNOWN
+            if self._descriptor is not None:
+                with suppress(OSError):
+                    os.close(self._descriptor)
+                self._descriptor = None
 
     def _others(self, folder: Path) -> bool:
+        # Judges only: a file of an ended process stays until release_ended has given its
+        # jobs back, after this process has its port (T-453).
         for path in sorted(folder.iterdir()):
             if path == self._path or not _PROCESS_FILE.fullmatch(path.name):
                 continue
@@ -138,9 +144,57 @@ class ProcessPresence:
                 os.close(descriptor)
             if not gone:
                 return True
-            with suppress(OSError):
-                path.unlink()
         return False
+
+    @property
+    def name(self) -> str:
+        """The name of this process's file, written with the jobs it claims; empty without one."""
+        return self._path.stem if self._path is not None and self._descriptor is not None else ""
+
+    def release_ended(self, release: Callable[[str], object]) -> None:
+        """Hand every file whose process has ended to `release`, then remove it (T-453).
+
+        Called once this process has its port. The start lock is taken again, so no start makes
+        a file meanwhile. Without it nothing is released and nothing removed: a file is the only
+        proof that its jobs are an ended process's. A file whose `release` fails stays.
+        """
+        if self._path is None:
+            return
+        with start_lock(self._data) as held:
+            if not held:
+                return
+            folder = _folder(self._data)
+            for path in sorted(folder.iterdir()):
+                if path == self._path or not _PROCESS_FILE.fullmatch(path.name):
+                    continue
+                try:
+                    if not stat.S_ISREG(path.lstat().st_mode):
+                        continue
+                except FileNotFoundError:
+                    # A neighbour that ended orderly removes its file without the start lock
+                    # (leave); gone is gone, and the start goes on (F-453-6).
+                    continue
+                try:
+                    descriptor = os.open(path, os.O_RDWR)
+                except OSError:
+                    continue
+                try:
+                    # One look, no wait: this runs under the start lock, and waiting on every
+                    # living neighbour kept other starts out past START_LOCK_SECONDS. A file
+                    # that still looks held stays for the next start.
+                    ended = _try_lock(descriptor)
+                    if ended:
+                        _unlock(descriptor)
+                finally:
+                    os.close(descriptor)
+                if not ended:
+                    continue
+                try:
+                    release(path.stem)
+                except Exception:  # noqa: BLE001, S112 - the file stays, the next start tries again
+                    continue
+                with suppress(OSError):
+                    path.unlink()
 
     def leave(self) -> None:
         """Free the lock and remove the file; the system would free it anyway."""

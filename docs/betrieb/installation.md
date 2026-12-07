@@ -215,7 +215,7 @@ Das Desktop-Fenster behält seinen lokalen Speicher (Darstellung, Sprache, Anord
 
 Mit `QUILTOR_HOME` ist es `<QUILTOR_HOME>/webview`. Der Ordner gehört nicht zu den Sicherungen und Exporten von Quiltor, enthält Text unverschlüsselt wie jedes Browserprofil und bleibt bei der Deinstallation liegen. `QUILTOR_HOME` nicht auf eine Netzwerkfreigabe oder in einen synchronisierten Ordner legen: Die Web-Ansicht unterstützt Freigaben nicht, und was das Fenster behält, würde mitkopiert.
 
-Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Programm), läuft das Fenster auf einem anderen Port, sieht das für 8843 Behaltene nicht und vergisst unter Windows und Linux beim Schließen, was es selbst behalten hat. Verloren ist nichts: Beim nächsten Start auf 8843 ist es wieder da. Zwei Quiltor gleichzeitig teilen unter macOS eine Anmeldung und sind nicht unterstützt.
+Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Programm), läuft das Fenster auf einem anderen Port, sieht das für 8843 Behaltene nicht, und was es selbst behält, findet kein späterer Start wieder; einen Entwurf legt es deshalb gar nicht erst ab. Das für 8843 Behaltene geht dabei nicht verloren: Beim nächsten Start auf 8843 ist es wieder da. Zwei Quiltor gleichzeitig teilen unter macOS eine Anmeldung und sind nicht unterstützt.
 
 Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
 
@@ -420,13 +420,16 @@ nimmt keinen belegten Port, gleichzeitiges Speichern, Wiederherstellen und Lösc
 zwei Prozessen aber nicht überall geschützt.
 
 - **Stürzt einer ab, während ein anderer läuft, bleiben seine KI-Aufträge liegen,** bis ein
-  Quiltor allein startet. Bis dahin blockieren sie: Ein laufender Auftrag der Server-KI hält die
-  Server-KI **aller** Konten an, und Abbrechen gibt sie nicht frei. Ein laufender Auftrag der KI
-  im Browser sperrt nur sein Konto, höchstens gut zwei Stunden lang. Die Meldung, der andere
-  Auftrag ende nach einigen Minuten von selbst, stimmt in diesem Fall nicht.
-- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update), hat nie
-  einen alleinigen Prozess. Ein liegengebliebener Auftrag der Server-KI bleibt dann über jedes
-  Update hinweg liegen. Erst beenden, dann starten.
+  Quiltor neu startet; auch ein Start neben dem lebenden gibt sie frei. Bis dahin blockieren sie: Ein
+  laufender Auftrag der Server-KI hält die Server-KI **aller** Konten an, und Abbrechen gibt sie
+  nicht frei. Ein laufender Auftrag der KI im Browser sperrt nur sein Konto, höchstens gut zwei
+  Stunden lang. Die Meldung, der andere Auftrag ende nach einigen Minuten von selbst, stimmt in
+  diesem Fall nicht. Ein so freigegebener Auftrag der Server-KI läuft einmal neu; stürzt auch
+  dieser Prozess ab, scheitert er. Auch ein ordentliches Beenden zählt als Wiederholung, selbst
+  wenn Quiltor allein läuft: Wird es während desselben Auftrags der Server-KI zweimal beendet,
+  scheitert der Auftrag (`runtime_unavailable`).
+- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update): Der
+  nächste Start gibt einen liegengebliebenen Auftrag frei, ohne Neustart bleibt er liegen.
 - **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
   Aufträge ab.
 - Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,

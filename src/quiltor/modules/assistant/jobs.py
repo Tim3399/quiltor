@@ -261,6 +261,10 @@ class AssistantJobRunner:
         #: Whether `start` may touch jobs an earlier process left open: not while another
         #: process runs on the same data folder (T-437).
         self.recover_on_start = True
+        #: This process's presence file, written with the jobs it claims; empty without one.
+        self.runner = ""
+        #: Releases the jobs of processes that have ended, beside a neighbour (T-453).
+        self.release_ended: Callable[[], None] | None = None
 
     @property
     def store(self) -> AssistantJobStore:
@@ -278,8 +282,11 @@ class AssistantJobRunner:
         with self._start_lock:
             if self._thread is not None and self._thread.is_alive():
                 return
+            self.store.runner = self.runner
             if self.recover_on_start:
                 self.store.recover_interrupted()
+            if self.release_ended is not None:
+                self.release_ended()
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._run, name="quiltor-assistant-jobs", daemon=True
@@ -310,6 +317,16 @@ class AssistantJobRunner:
             if thread.is_alive():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
         self._release_unstarted()
+        self._release_own()
+
+    def _release_own(self) -> None:
+        """Release what this process still runs after the wait (T-453): a neighbour that lives on
+        would otherwise find it `running` with a file that is gone. A thread that still finishes
+        writes nothing: its claim is no longer the job's."""
+        if not self.runner or self._store is None:
+            return
+        with suppress(Exception):
+            self.store.release_runner(self.runner)
 
     def _release_unstarted(self) -> None:
         """Fail the client jobs taken in here and never started (T-437).
@@ -476,6 +493,7 @@ class AssistantJobRunner:
                 error,
                 error_type,
                 assistant_error_status(exc),
+                claimed_at=job.get("startedAt"),
             )
         self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
         self.structured_logger.event(
@@ -484,6 +502,10 @@ class AssistantJobRunner:
             job_id=str(job["id"]),
             error_type=type(exc).__name__,
         )
+
+    def _discarded(self, job_id: str) -> None:
+        """The job was released while this process computed it; its result is not written."""
+        self.structured_logger.event("warning", "assistant.result_discarded", job_id=job_id)
 
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
@@ -517,7 +539,7 @@ class AssistantJobRunner:
                 should_stop=lambda: self.store.cancel_requested(job_id),
             )
             if self.store.cancel_requested(job_id):
-                self.store.finish_success(job_id, {}, "")
+                self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
                 return
             result = _with_engine_step(result, engine)
             if not self.world_access.exists(owner_sub, world_id):
@@ -558,7 +580,11 @@ class AssistantJobRunner:
                 engine=engine,
             )
             response = {"ok": True, "interactionId": interaction_id, **result}
-            terminal = self.store.finish_success(job_id, response, interaction_id)
+            terminal = self.store.finish_success(
+                job_id, response, interaction_id, claimed_at=job.get("startedAt")
+            )
+            if terminal is None:
+                self._discarded(job_id)
             if terminal and terminal["status"] == "completed":
                 self.metrics.increment("assistant_jobs_completed")
                 # A partial extraction is a completed job; what failed in it is counted here.
@@ -608,7 +634,10 @@ class AssistantJobRunner:
                 error_type,
                 assistant_error_status(exc),
                 interaction_id,
+                claimed_at=job.get("startedAt"),
             )
+            if terminal is None:
+                self._discarded(job_id)
             if terminal and terminal["status"] == "failed":
                 self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
                 self.structured_logger.event(

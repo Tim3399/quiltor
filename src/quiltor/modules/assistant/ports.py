@@ -157,8 +157,15 @@ class AssistantJobStore(Protocol):
 
     def cancel(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...
 
+    runner: str
+
     def finish_success(
-        self, job_id: str, result: dict[str, Any], interaction_id: str
+        self,
+        job_id: str,
+        result: dict[str, Any],
+        interaction_id: str,
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None: ...
 
     def finish_failure(
@@ -168,9 +175,13 @@ class AssistantJobStore(Protocol):
         error_type: str,
         http_status: int,
         interaction_id: str = "",
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None: ...
 
     def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None: ...
+
+    def release_runner(self, runner: str) -> int: ...
 
     def recover_interrupted(self) -> None: ...
 

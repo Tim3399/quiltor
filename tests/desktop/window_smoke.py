@@ -6,7 +6,10 @@ to get a thread that drives the page, and nothing else.
 
   A  what the page stored is there after closing and starting again, and the old process's cookie
      does not stand in the way of signing in
-  C  on another port (8843 is taken) the window does not see it, and it is still there afterwards
+  C  on another port (8843 is taken) the window does not see it, and it is still there afterwards;
+     the page on 8843 is told its store is kept, the page on the other port that it is not
+     (T-476: on every platform, macOS included, where the store outlives the window but the port
+     does not)
   E  a book of two chapters comes out as a PDF of several pages (Windows; reported only on
      macOS until a runner has printed), and 95 s later -- longer than a render session lives --
      the page still saves
@@ -131,6 +134,9 @@ def wait_until_loaded(page: Page) -> None:
 def look(page: Page, result: dict[str, Any], store: bool) -> None:
     result["origin"] = page.evaluate("location.origin")
     result["whoami"] = page.status("GET", "/api/whoami")
+    # What the page is told, the way it learns it.
+    instance = (page.call("GET", "/api/capabilities")["json"] or {}).get("instance") or {}
+    result["kept"] = instance.get("windowStoreKept")
     result["value"] = page.evaluate(f"localStorage.getItem({json.dumps(KEY)}) || ''")
     if store:
         page.evaluate(f"localStorage.setItem({json.dumps(KEY)}, {json.dumps(VALUE)}); true")
@@ -336,6 +342,12 @@ def run(watch_seconds: float) -> int:
     check(failures, other.get("origin") not in (None, usual), "C: the window took another port")
     check(failures, other.get("value") == "", "C: the other port does not see it")
     check(failures, third.get("value") == VALUE, "C: it is still there on 8843 afterwards")
+    check(failures, first.get("kept") is True, "C: the page on 8843 is told its store is kept")
+    check(
+        failures,
+        other.get("kept") is False,
+        f"C: the page on another port is told its store is not kept ({other.get('kept')})",
+    )
     check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
     check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
     pdf = (

@@ -44,7 +44,10 @@ test("a damaged world that does not open says so and offers no text", async ({ p
   await page.route("**/api/{manuscript,state,storyboards}*", (route) =>
     route.fulfill({
       status: 500,
-      json: { ok: false, error: { code: "world.damaged", retryable: false } },
+      json: {
+        ok: false,
+        error: { code: "world.damaged", retryable: false, params: { operation: "open" } },
+      },
     }),
   );
   await page.goto(`/?world=${world.id}`);
