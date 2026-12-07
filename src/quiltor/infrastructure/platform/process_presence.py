@@ -167,7 +167,12 @@ class ProcessPresence:
             for path in sorted(folder.iterdir()):
                 if path == self._path or not _PROCESS_FILE.fullmatch(path.name):
                     continue
-                if not stat.S_ISREG(path.lstat().st_mode):
+                try:
+                    if not stat.S_ISREG(path.lstat().st_mode):
+                        continue
+                except FileNotFoundError:
+                    # A neighbour that ended orderly removes its file without the start lock
+                    # (leave); gone is gone, and the start goes on (F-453-6).
                     continue
                 try:
                     descriptor = os.open(path, os.O_RDWR)

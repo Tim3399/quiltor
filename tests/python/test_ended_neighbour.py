@@ -218,19 +218,54 @@ class Quiet:
         return "interaction"
 
 
+class FailsLate(Hanging):
+    """A server model whose runtime goes away under the running call, as at an orderly end."""
+
+    def complete(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        self.started.set()
+        self.go.wait(20)
+        raise RuntimeError("the inference runtime was closed")
+
+
+class Events(Quiet):
+    """Records the events; `seen(name)` waits until one was written."""
+
+    def __init__(self) -> None:
+        self.names: list[str] = []
+        self.fields: list[dict[str, Any]] = []
+        self._written = threading.Condition()
+
+    def event(self, _level: str, name: str, **fields: Any) -> None:
+        with self._written:
+            self.names.append(name)
+            self.fields.append(fields)
+            self._written.notify_all()
+
+    def seen(self, name: str, seconds: float = 20) -> bool:
+        with self._written:
+            return self._written.wait_for(lambda: name in self.names, seconds)
+
+
 class OrderlyEndTests(unittest.TestCase):
-    def test_an_orderly_end_releases_the_running_job_and_drops_its_late_result(self):
+    """An orderly end puts the running job back; whatever the job then ends with is not written.
+
+    `WebApplication.close()` ends the job runner before the model runtime, so the job usually
+    ends through a failure, not a result (F-453-8).
+    """
+
+    def ended(self, model: Hanging, *, gate: Any = None) -> tuple[AssistantJobStore, str, Events]:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         path = Path(temp.name) / "jobs.sqlite3"
-        model = Hanging()
+        events = Events()
         runner = AssistantJobRunner(
             model,
             store_factory=lambda: AssistantJobStore(path),
             interaction_logger=Quiet(),  # type: ignore[arg-type]
             world_access=Present(),  # type: ignore[arg-type]
-            structured_logger=Quiet(),  # type: ignore[arg-type]
+            structured_logger=events,  # type: ignore[arg-type]
             metrics=Quiet(),  # type: ignore[arg-type]
+            server_job_gate=gate,
         )
         runner.runner = "a" * 32
         runner.start()
@@ -244,8 +279,40 @@ class OrderlyEndTests(unittest.TestCase):
             job = dict(conn.execute("SELECT * FROM assistant_jobs").fetchone())
         self.assertEqual((job["status"], job["replays"]), ("queued", 1))
         model.go.set()
-        time.sleep(0.5)
-        self.assertEqual(row(store, job["id"])["status"], "queued")
+        return store, str(job["id"]), events
+
+    def test_an_orderly_end_releases_the_running_job_and_drops_its_late_result(self):
+        store, job, events = self.ended(Hanging())
+        self.assertTrue(events.seen("assistant.result_discarded"))
+        self.assertEqual(
+            events.fields[events.names.index("assistant.result_discarded")], {"job_id": job}
+        )
+        self.assertEqual(row(store, job)["status"], "queued")
+
+    def test_a_job_that_fails_after_an_orderly_end_stays_queued(self):
+        store, job, events = self.ended(FailsLate())
+        self.assertTrue(events.seen("assistant.result_discarded"))
+        found = row(store, job)
+        self.assertEqual(
+            (found["status"], found["replays"], found["error_type"]), ("queued", 1, "")
+        )
+
+    def test_a_job_that_fails_outside_its_run_after_an_orderly_end_stays_queued(self):
+        # The premium gate is asked after the claim; here it answers only after the end, and
+        # "no" sends the job through `_fail`.
+        model = Hanging()
+
+        def gate(_owner: str) -> bool:
+            model.started.set()
+            model.go.wait(20)
+            return False
+
+        store, job, events = self.ended(model, gate=gate)
+        self.assertTrue(events.seen("assistant.worker_failed"))
+        found = row(store, job)
+        self.assertEqual(
+            (found["status"], found["replays"], found["error_type"]), ("queued", 1, "")
+        )
 
 
 class FileTests(unittest.TestCase):
@@ -302,6 +369,26 @@ class FileTests(unittest.TestCase):
         began = time.monotonic()
         me.release_ended(lambda _name: None)
         self.assertLess(time.monotonic() - began, presence.RELEASE_SECONDS)
+
+    def test_a_file_that_goes_while_it_is_looked_at_is_skipped(self):
+        # A neighbour ending orderly removes its file without the start lock (F-453-6).
+        me = self.joined()
+        self.folder.mkdir(parents=True, exist_ok=True)
+        leaving = self.folder / f"{'0' * 32}.lock"
+        leaving.touch()
+        dead = self.dead()
+        real = Path.lstat
+
+        def lstat(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if path == leaving and leaving.exists():
+                leaving.unlink()  # the neighbour's leave() lands here
+            return real(path, *args, **kwargs)
+
+        released: list[str] = []
+        with patch.object(Path, "lstat", lstat):
+            me.release_ended(released.append)
+        self.assertEqual(released, ["d" * 32])
+        self.assertFalse(dead.exists())
 
     def test_nothing_happens_without_the_start_lock(self):
         dead = self.dead()
