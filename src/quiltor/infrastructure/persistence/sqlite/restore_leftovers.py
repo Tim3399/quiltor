@@ -9,9 +9,11 @@ A leftover is removed only when it belongs to exactly the one world being remove
 stays, with one log line. It belongs to a world when
 - every file in it is, byte for byte, a blob in that world's history (the staged database, staged
   mirrors, the set-aside mirror), or
-- it is an SQLite database whose rows are those of a "Before restore" snapshot of that world: the
-  database v3.26.2 set aside is the live file, and the snapshot of it was written through
-  `sqlite3.backup`, so the two hold the same rows in other bytes (F-441-2).
+- it is an SQLite database whose rows are those of a snapshot of that world: the database
+  v3.26.2 set aside is the live file, and the snapshot of it was written through
+  `sqlite3.backup`, so the two hold the same rows in other bytes (F-441-2). Usually that is the
+  "Before restore" snapshot, but v3.26.2 skipped it when nothing had changed, and then it is the
+  newest one before it (F-441-6).
 The history is read before it is removed, so the caller runs this before `_remove_world_folders`.
 """
 
@@ -44,9 +46,6 @@ LEFTOVER_NAME = re.compile(r"\.quiltor-restore-(?:stage|backup)-[A-Za-z0-9_]{8}"
 SYSTEM_FILES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
 _WORLD = re.compile(r"[0-9a-f]{32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-#: How v3.26.2 named and labelled the snapshot it took before every restore.
-_BEFORE_RESTORE_KIND = "before-restore"
-_BEFORE_RESTORE_MESSAGE = "Before restore"
 _SQLITE_HEADER = b"SQLite format 3\x00"
 
 # What a leftover held, by (path, size, mtime): it is hashed once per process, not once per
@@ -211,42 +210,37 @@ def _blob_row_digest(root: Path, digest: str) -> str | None:
     return _blob_row_digests[digest]
 
 
-def _before_restore_databases(root: Path) -> list[str]:
-    """The database blobs of a history's "Before restore" snapshots; nothing for what is unreadable."""
+def _snapshot_databases(root: Path) -> list[str]:
+    """The database blobs of every snapshot in a history, newest first, each once; nothing for
+    what is unreadable.
+
+    Every snapshot counts, not only "Before restore": v3.26.2 wrote that one only when something
+    had changed since the last snapshot, and otherwise the set-aside database has the rows of
+    the newest ordinary one (F-441-6). The index is appended to, so its end is the newest.
+    """
     try:
         index = (root / "index.jsonl").read_bytes()
     except OSError:
         return []
-    kinds: dict[str, str] = {}
-    with contextlib.suppress(OSError):
-        for line in (root / "labels.jsonl").read_bytes().splitlines():
-            with contextlib.suppress(ValueError):
-                label = json.loads(line)
-                if isinstance(label, dict) and isinstance(label.get("id"), str):
-                    kinds[label["id"]] = str(label.get("kind"))
     found: list[str] = []
-    for line in index.splitlines():
+    for line in reversed(index.splitlines()):
         try:
-            entry = json.loads(line)
-            if not isinstance(entry, dict):
-                continue
-            kind = kinds.get(str(entry.get("id")))
-            if kind is None and entry.get("message") == _BEFORE_RESTORE_MESSAGE:
-                kind = _BEFORE_RESTORE_KIND
-            if kind != _BEFORE_RESTORE_KIND:
-                continue
-            validated = validate_manifest(entry, expected_world=root.name)
+            validated = validate_manifest(json.loads(line), expected_world=root.name)
         except (ValueError, TypeError, KeyError):
             # A line that is not a manifest names nothing (BackupContractError is a ValueError).
             continue
         for record in validated.files:
-            if record.logical_path == DATABASE_NAME and _DIGEST.fullmatch(record.digest):
+            if (
+                record.logical_path == DATABASE_NAME
+                and _DIGEST.fullmatch(record.digest)
+                and record.digest not in found
+            ):
                 found.append(record.digest)
     return found
 
 
 def _worlds_with_rows(paths: config.SQLitePaths, rows: str, first: str) -> set[str]:
-    """The worlds with a "Before restore" database of these rows; `first` is asked first, and
+    """The worlds with a snapshot database of these rows; `first` is asked first, and
     the others only when it matches, since only then the answer can be one world."""
     roots = {root.name: root for root in _history_worlds(paths)}
 
@@ -254,9 +248,7 @@ def _worlds_with_rows(paths: config.SQLitePaths, rows: str, first: str) -> set[s
         root = roots.get(world)
         if root is None:
             return False
-        return any(
-            _blob_row_digest(root, digest) == rows for digest in _before_restore_databases(root)
-        )
+        return any(_blob_row_digest(root, digest) == rows for digest in _snapshot_databases(root))
 
     if not matches(first):
         return set()

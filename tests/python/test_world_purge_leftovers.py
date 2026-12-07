@@ -206,14 +206,40 @@ class RestoreLeftoverTests(LeftoverCase):
             self.purge(mine)
         self.assertTrue(leftover.exists())
 
-    def test_a_database_matching_only_an_ordinary_snapshot_stays(self) -> None:
+    def test_a_database_matching_only_an_ordinary_snapshot_goes(self) -> None:
+        # F-441-6: v3.26.2 wrote no "Before restore" when nothing had changed since the last
+        # snapshot; the set-aside database then has the rows of that ordinary one.
         world_id = world_catalog.create_world("Ohne", "", owner_sub=OWNER, paths=self.paths)["id"]
         self.mirror(world_id, "Text")
         self.snapshot(world_id, "Von Hand", "manual")
         leftover = self.paths.worlds / self.name("backup")
         shutil.copyfile(self.database(world_id), leftover)
-        self.purge(world_id)
-        self.assertTrue(leftover.exists())
+        self.assertTrue(self.purge(world_id))
+        self.assertFalse(leftover.exists())
+
+    def test_an_unchanged_world_whose_before_restore_was_skipped_loses_its_database(self) -> None:
+        # The Critic's probe: a snapshot, then a restore with nothing changed, so the
+        # "Before restore" commit creates no entry and the leftover matches the older snapshot.
+        world_id = world_catalog.create_world("Still", "", owner_sub=OWNER, paths=self.paths)["id"]
+        self.mirror(world_id, "Der Morgen lag still. Dann kam Wind.")
+        self.snapshot(world_id, "Von Hand", "manual")
+        before = len(self.store.entries(self.context(world_id)))
+        self.snapshot(world_id, "Before restore", "before-restore")
+        self.assertEqual(len(self.store.entries(self.context(world_id))), before)
+        leftover = self.set_aside_database(world_id)
+        self.assertTrue(self.purge(world_id))
+        self.assertFalse(leftover.exists())
+
+    def test_a_database_matching_an_older_snapshot_goes(self) -> None:
+        world_id = self.world()
+        leftover = self.paths.worlds / self.name("backup")
+        shutil.copyfile(self.database(world_id), leftover)
+        with contextlib.closing(sqlite3.connect(self.database(world_id))) as database:
+            database.execute("UPDATE chapters SET body='später'")
+            database.commit()
+        self.snapshot(world_id, "Von Hand", "manual")
+        self.assertTrue(self.purge(world_id))
+        self.assertFalse(leftover.exists())
 
     def test_the_leftovers_of_another_world_stay(self) -> None:
         mine = self.world("Der Hafen")
