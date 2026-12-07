@@ -923,7 +923,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
         reason: str
         try:
-            world = self.application.resolve_world(session, world_id)
+            # Under the lock that leaving a preview takes: opening migrates and so creates a
+            # database that is missing, and a preview discarded in between came back as a
+            # real, listed world (T-501).
+            with self.application.lock:
+                world = self.application.resolve_world(session, world_id)
         except ValueError as exc:
             reason = "invalid"
             self.send_exception(exc)

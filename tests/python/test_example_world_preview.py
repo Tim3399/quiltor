@@ -337,20 +337,25 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
         # T-501: a read resolved the world, the preview was discarded, then the read opened the
         # database and SQLite made an empty one; the next read found a world again (200).
         application = self.server.application
-        resolve = type(application).resolve_world
-        for path in ("manuscript", "state", "storyboards"):
+        # After the lookup, which holds the application lock, and before the route takes it.
+        resolve = server.Handler._resolve_world_or_respond
+        logger = application.observability.logger
+        for path in ("manuscript", "state", "storyboards", "assistant/status"):
             with self.subTest(path=path):
                 world = self._open_example()
                 resolved, go = threading.Event(), threading.Event()
 
-                def resolve_then_wait(app, session, world_id, *, _resolved=resolved, _go=go):
-                    context = resolve(app, session, world_id)
+                def resolve_then_wait(handler, session, world_id, *, _resolved=resolved, _go=go):
+                    context = resolve(handler, session, world_id)
                     _resolved.set()
                     _go.wait(REQUEST_TIMEOUT)
                     return context
 
                 answers: list[tuple[int, Any]] = []
-                with patch.object(type(application), "resolve_world", resolve_then_wait):
+                with (
+                    patch.object(server.Handler, "_resolve_world_or_respond", resolve_then_wait),
+                    patch.object(logger, "event", wraps=logger.event) as event,
+                ):
                     url = f"/api/{path}?world={world['id']}"
                     reader = threading.Thread(
                         target=lambda url=url, answers=answers: answers.append(
@@ -368,11 +373,66 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
                     reader.join(REQUEST_TIMEOUT)
                 status, answer = answers[0]
                 self.assertEqual(status, 404, answer)
+                # An ordinary close of a tab, answered by the route, not by the catch-all.
+                unhandled = [c for c in event.call_args_list if c.args[1:2] == ("http.unhandled",)]
+                self.assertEqual(unhandled, [])
                 self.assertEqual(self._world_files(world["id"]), [])
                 self.assertEqual(self._list(), [])
                 # The same answer as for any world that is not there.
                 later, gone, _ = self.server.json("GET", f"/api/{path}?world={world['id']}")
                 self.assertEqual((later, gone["error"]["code"]), (404, answer["error"]["code"]))
+
+    def test_leaving_while_a_read_opens_the_preview_does_not_make_it_a_world(self):
+        # T-501 (F-501-1): the read was inside resolve_world, past the owner check, when the
+        # preview was left; opening migrated, made a full database and the preview came back
+        # as a real, listed world. Pause the read there, leave, let it go on.
+        from quiltor.infrastructure.persistence.adapters import worlds as worlds_adapter
+
+        for target, attribute in (
+            (worlds_adapter.schema, "initialize"),
+            (worlds_adapter.SQLiteWorldRepository, "paths_for"),
+        ):
+            with self.subTest(pause=attribute):
+                world = self._open_example()
+                reached, go = threading.Event(), threading.Event()
+                original = getattr(target, attribute)
+                armed = [True]
+
+                def paused(*args, _reached=reached, _go=go, _original=original, _armed=armed):
+                    if _armed[0] and threading.current_thread().name != "MainThread":
+                        _armed[0] = False
+                        _reached.set()
+                        _go.wait(REQUEST_TIMEOUT)
+                    return _original(*args)
+
+                answers: list[Any] = []
+                left: list[Any] = []
+                url = f"/api/manuscript?world={world['id']}"
+                with patch.object(target, attribute, paused):
+                    reader = threading.Thread(
+                        target=lambda url=url, answers=answers: answers.append(
+                            self.server.json("GET", url)[:2]
+                        )
+                    )
+                    reader.start()
+                    self.assertTrue(reached.wait(REQUEST_TIMEOUT), "the read never paused")
+                    armed[0] = False
+                    leaving = threading.Thread(
+                        target=lambda left=left, world_id=world["id"]: left.append(
+                            self.server.json(
+                                "POST", "/api/worlds/discard-preview", {"id": world_id}
+                            )[1]
+                        )
+                    )
+                    leaving.start()
+                    leaving.join(0.5)  # it waits for the read, or it is done already
+                    go.set()
+                    reader.join(REQUEST_TIMEOUT)
+                    leaving.join(REQUEST_TIMEOUT)
+                self.assertTrue(left[0]["discarded"], left)
+                self.assertEqual(self._world_files(world["id"]), [])
+                self.assertEqual(self._list(), [])
+                self.assertEqual(self.server.json("GET", url)[0], 404)
 
     def test_leaving_does_not_overtake_a_save_that_is_still_arriving(self):
         # T-430: the preview was removed under the save, which then failed and left an
