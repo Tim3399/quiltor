@@ -530,6 +530,25 @@ describe("the offer", () => {
     expect(locks.asked).not.toContain(own);
   });
 
+  it("stops waiting for other pages when the page is left, and waits again when it is back (F-484-2)", async () => {
+    const locks = fakeLocks("zweiter Tab");
+    earlier("zweiter Tab", text("eins"));
+    const hook = use();
+    await later();
+    expect(locks.waiting()).toBe(1);
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    expect(locks.waiting()).toBe(0);
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await later();
+    expect(locks.waiting()).toBe(1);
+    act(() => locks.close("zweiter Tab"));
+    await waitFor(() => expect(offered(hook)).toBe("zweiter Tab"));
+  });
+
   it("leaves no wait behind and sets nothing once it is gone", async () => {
     const locks = fakeLocks("zweiter Tab");
     earlier("zweiter Tab", text("eins"));
@@ -896,6 +915,33 @@ describe("the lock of a page that is left (T-484)", () => {
     pageEvent("pagehide", true);
     pageEvent("pageshow", true);
     expect(request).not.toHaveBeenCalled();
+  });
+
+  it("is asked for once work is put down after coming back with none (F-484-3)", () => {
+    const { request } = locked();
+    const { keep } = use();
+    pageEvent("pagehide", true);
+    pageEvent("pageshow", true);
+    expect(request).not.toHaveBeenCalled();
+    keep(text("neu"));
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it("is let go of before any other listener of the page goes, wherever it was added", async () => {
+    const { request, released } = locked();
+    // A listener added before the page's own, as an autosave in another place could be.
+    let hook: ReturnType<typeof use> | undefined;
+    const earlierListener = () => hook?.keep(text("beim Gehen"), LEAVING);
+    window.addEventListener("pagehide", earlierListener);
+    try {
+      hook = use();
+      hook.keep(text("neu"));
+      pageEvent("pagehide", false);
+      await waitFor(() => expect(released).toHaveLength(1));
+      expect(request).toHaveBeenCalledTimes(1);
+    } finally {
+      window.removeEventListener("pagehide", earlierListener);
+    }
   });
 });
 

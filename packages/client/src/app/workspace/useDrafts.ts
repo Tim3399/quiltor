@@ -153,24 +153,30 @@ export function useDrafts({
   // A page that is left lets go of its lock itself, at once (T-484): the browser may hold the
   // document of a reloaded page for seconds, and until then the new page could not offer its
   // draft. A switch to another tab is no leaving: the page stays open, and so does its lock.
-  // This listener runs before the one of the autosave, which puts the draft down on leaving;
-  // `goneRef` keeps that from asking for the lock again. Back from the back/forward cache, the
-  // page holds it again if it still has work put down.
+  // The autosave puts the draft down on leaving; `goneRef` keeps that from asking for the lock
+  // again. This listener is a capturing one, so it runs before every other pagehide listener on
+  // the window, wherever they were added. The page also stops waiting for other pages' locks
+  // (a waiting request may keep it out of the back/forward cache, F-484-2). Back from that
+  // cache, it holds its lock again if it still has work put down, and looks for drafts anew.
   const goneRef = useRef(false);
+  const waitStop = useRef<AbortController | null>(null);
+  const [shown, setShown] = useState(0);
   useEffect(() => {
     const leave = () => {
       goneRef.current = true;
       letGo();
+      waitStop.current?.abort();
     };
     const back = (event: PageTransitionEvent) => {
       if (!event.persisted) return;
       goneRef.current = false;
       if (putDown.size > 0) holdRef.current ??= holdPage(page);
+      setShown((count) => count + 1);
     };
-    window.addEventListener("pagehide", leave);
+    window.addEventListener("pagehide", leave, { capture: true });
     window.addEventListener("pageshow", back);
     return () => {
-      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pagehide", leave, { capture: true });
       window.removeEventListener("pageshow", back);
     };
   }, [letGo, page, putDown]);
@@ -380,6 +386,7 @@ export function useDrafts({
   useEffect(() => {
     let current = true;
     const stop = new AbortController();
+    waitStop.current = stop;
     const look = async () => {
       const open = await openPages();
       if (!current) return;
@@ -416,7 +423,7 @@ export function useDrafts({
       try {
         await Promise.race([...waitFor].map((other) => whenClosed(other, stop.signal)));
       } catch {
-        return; // aborted with this effect, or the browser refused: nothing to look at
+        return; // aborted with this effect or on leaving, or refused: nothing to look at
       }
       if (current) void look();
     };
@@ -438,6 +445,7 @@ export function useDrafts({
     continued,
     serverVersion,
     page,
+    shown,
   ]);
 
   const decided = useCallback(() => {
