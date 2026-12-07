@@ -481,7 +481,7 @@ def set_aside(path: Path, now: Callable[[], datetime] = datetime.now) -> Path:
 
 
 def hand_name(stamp: str, name: str, attempt: int = 1) -> str:
-    """`Von Hand 2026-12-01 120304 - 01 - Titel.md`, ` (2)` on a second one in the same second.
+    """`Von Hand 2026-12-01 120304 - 01 - Anfang.md`, ` (2)` on a second one in the same second.
 
     It never starts with digits, so no Quiltor, also no older one, takes it for a mirror
     (`MIRROR_RE`). It is cut to what the backup manifest accepts, on a character boundary.
