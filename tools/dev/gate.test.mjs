@@ -615,7 +615,7 @@ test("gate: a node_modules lock of a running container is waited for, not remove
 
 // POPULATE_SCRIPT itself in a POSIX sh, with the volume in a temp folder and an npm that
 // records its call.
-function populateWorld(t) {
+function populateWorld(t, npmBody = "mkdir -p node_modules && echo ci > node_modules/.npm-ran") {
   const sh =
     process.platform === "win32"
       ? join(
@@ -633,13 +633,9 @@ function populateWorld(t) {
   mkdirSync(bin);
   writeFileSync(join(src, "package.json"), "{}");
   writeFileSync(join(src, "package-lock.json"), "{}");
-  writeFileSync(
-    join(bin, "npm"),
-    "#!/bin/sh\nmkdir -p node_modules && echo ci > node_modules/.npm-ran\n",
-    {
-      mode: 0o755,
-    },
-  );
+  writeFileSync(join(bin, "npm"), `#!/bin/sh\n${npmBody}\n`, {
+    mode: 0o755,
+  });
   const env = { ...process.env, GATES_NM: nm, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
   const run = (host) =>
     spawnSync(sh, ["-c", POPULATE_SCRIPT, "populate", "h1"], {
@@ -676,6 +672,22 @@ test("gate: POPULATE_SCRIPT names its owner, waits on a held lock and redoes a h
   assert.deepEqual(readdirSync(nm).sort(), ["h1"]);
 });
 
+test("gate: a fill releases only its own lock, not one another run took over (F-496-11)", (t) => {
+  // While this fill runs, its lock is cleared as stale and taken by another run (owner
+  // other0000009). When this fill ends, its trap must leave that run's lock alone.
+  const { nm, run } = populateWorld(
+    t,
+    'rm -rf "$GATES_NM/h1.lock" && mkdir "$GATES_NM/h1.lock" && echo other0000009 > "$GATES_NM/h1.lock/owner"; exit 1',
+  );
+  const r = run("mine00000001");
+  assert.notEqual(r.status, 0, "the stand-in npm fails, the fill ends early");
+  assert.equal(readFileSync(`${nm}/h1.lock/owner`, "utf8").trim(), "other0000009");
+  // And the own lock is still released on the same path.
+  const own = populateWorld(t, "exit 1");
+  own.run("mine00000001");
+  assert.ok(!existsSync(`${own.nm}/h1.lock`));
+});
+
 test("gate reads every build version from its source file", () => {
   const args = buildArgs({
     toolchains: JSON.parse(readFileSync(`${root}/distribution/toolchains.json`, "utf8")),
@@ -710,28 +722,46 @@ test("gate writes log lines in the gates.sh format", () => {
   );
 });
 
-test("gate without Docker says so and does not run the command locally", () => {
+test("gate without Docker says so and does not run the command locally", (t) => {
   const msg = dockerMissingMessage("error during connect");
   assert.match(msg, /Docker is not reachable, nothing was run/);
   assert.match(msg, /no local fallback/);
   assert.match(msg, /error during connect/);
+
+  // Called from a worktree, never from the checkout the test runs in: from a main checkout
+  // (a normal clone, CI) gate.mjs refuses with exit 2 before Docker is asked (F-496-4, F-496-10).
+  // So the caller is a worktree of a scratch repository, under its .claude/worktrees.
+  const base = mkdtempSync(join(tmpdir(), "gate-nodocker-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const repo = join(base, "repo");
+  const wt = join(repo, ".claude", "worktrees", "w");
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd,
+      encoding: "utf8",
+      env,
+    });
+    assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+  };
+  mkdirSync(repo);
+  git(repo, "init", "-q");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "scratch");
+  git(repo, "worktree", "add", "-q", wt);
 
   // Docker unreachable: the script must stop with exit 4 before running anything.
   const r = spawnSync(
     process.execPath,
     [script, "--", "node", "-e", "require('fs').writeFileSync('SHOULD_NOT_EXIST','x')"],
     {
-      cwd: root,
+      cwd: wt,
       encoding: "utf8",
-      // git is needed first (the main-checkout refusal, F-496-4); Docker points nowhere.
-      env: {
-        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))),
-        DOCKER_HOST: "tcp://127.0.0.1:1",
-      },
+      env: { ...env, DOCKER_HOST: "tcp://127.0.0.1:1" },
     },
   );
   assert.equal(r.status, 4, r.stderr);
   assert.match(r.stderr, /Docker is not reachable/);
+  assert.ok(!existsSync(join(wt, "SHOULD_NOT_EXIST")));
 });
 
 test("gate exits 2 on a usage error", () => {
