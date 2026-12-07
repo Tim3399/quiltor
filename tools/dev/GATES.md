@@ -25,7 +25,9 @@ node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/
   removed by the next caller, so a crashed run holds no place. The process is known by its pid
   **and** its start (labels `quiltor.gates.pid`, `quiltor.gates.started`): a pid that Windows
   gave to a later process does not keep the place (F-496-6). A process this user may not
-  signal or read counts as alive.
+  signal or read counts as alive, and so does a place whose pid or start label is missing or
+  unreadable: a run removes only what it knows for certain to be dead (F-496-8). A caller whose
+  own start cannot be read is refused (exit 2), since others could not judge its run.
   Ctrl+C removes the run's own container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.

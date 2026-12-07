@@ -21,6 +21,12 @@ import {
   EXIT_LOCK_HELD,
   execArgs,
   holderAlive,
+  INSPECT_FORMAT,
+  NO_VALUE,
+  ownerFrom,
+  ownerRunning,
+  parseInspect,
+  planArgs,
   POPULATE_SCRIPT,
   populateUntilDone,
   processStart,
@@ -140,12 +146,13 @@ test("gate called in the main checkout stops before Docker is asked for a contai
   t.after(() => rmSync(base, { recursive: true, force: true }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   spawnSync("git", ["init", "-q", base], { env });
+  // The refusal comes before Docker is asked anything. Docker points nowhere here, so a broken
+  // refusal can never start a real container: it ends with exit 4 instead of 2.
   const r = spawnSync(process.execPath, [script, "--", "true"], {
     cwd: base,
     encoding: "utf8",
-    env,
+    env: { ...env, DOCKER_HOST: "tcp://127.0.0.1:1" },
   });
-  if (r.status === 4) return t.skip("Docker is not reachable here; the refusal comes after it");
   assert.equal(r.status, 2, r.stderr);
   assert.match(r.stderr, /only from a worktree/);
 });
@@ -407,10 +414,145 @@ test("gate: a holder whose pid now belongs to a later process counts as dead (F-
   assert.equal(holderAlive({ pid: "30132", started: "133900000000000001" }, sys), true);
   // Same pid, other start: Windows gave the dead holder's pid to a new process.
   assert.equal(holderAlive({ pid: "30132", started: "133899999999999999" }, sys), false);
-  // A container from before the start label carries none and is no proof of life either.
-  assert.equal(holderAlive({ pid: "30132", started: undefined }, sys), false);
   assert.equal(holderAlive({ pid: "777", started: "1" }, sys), false, "gone");
-  assert.equal(holderAlive({ pid: "x", started: "1" }, sys), false);
+});
+
+test("gate: a place with a missing or unreadable label is alive and foreign (F-496-8)", () => {
+  // Nothing about such a place is known for certain, so it must never be removed as dead.
+  const sys = fakeSys({ 30132: "133900000000000001" });
+  for (const started of [undefined, "", NO_VALUE, START_UNREADABLE]) {
+    assert.equal(holderAlive({ pid: "30132", started }, sys), true, String(started));
+  }
+  for (const pid of [undefined, "", NO_VALUE, "x"]) {
+    assert.equal(holderAlive({ pid, started: "1" }, sys), true, String(pid));
+  }
+});
+
+test("gate: both containers carry this process's pid and start as labels (F-496-8)", () => {
+  const seen = [];
+  const plan = planArgs({
+    hostRoot: winRoot,
+    workTreeHost: w1,
+    limits,
+    hash: "abc",
+    pid: 4242,
+    processStart: (pid) => {
+      seen.push(pid);
+      return "133900000000000777";
+    },
+  });
+  assert.deepEqual(seen, [4242]);
+  for (const args of [plan.populate, plan.run]) {
+    assert.ok(args.includes("quiltor.gates.pid=4242"), args.join(" "));
+    assert.ok(args.includes("quiltor.gates.started=133900000000000777"), args.join(" "));
+  }
+  // A start nobody can compare with is refused: others would take the run for dead.
+  for (const bad of [null, START_UNREADABLE]) {
+    assert.throws(
+      () =>
+        planArgs({
+          hostRoot: winRoot,
+          workTreeHost: w1,
+          limits,
+          hash: "abc",
+          pid: 1,
+          processStart: () => bad,
+        }),
+      /cannot be read/,
+    );
+  }
+});
+
+test("gate reads pid and start back from docker inspect (F-496-8)", () => {
+  assert.match(INSPECT_FORMAT, /quiltor\.gates\.pid.*quiltor\.gates\.started/);
+  const places = parseInspect(
+    "aaa|2026-12-07T18:00:05.1Z|4242|133900000000000777\n" +
+      "bbb|2026-12-07T18:00:06Z|17|Mon Dec  7 18:00:06 2026\n" +
+      `ccc|2026-12-07T18:00:07Z|${NO_VALUE}|${NO_VALUE}\n`,
+  );
+  assert.deepEqual(places, [
+    {
+      id: "aaa",
+      created: "2026-12-07T18:00:05.100000000Z",
+      pid: "4242",
+      started: "133900000000000777",
+    },
+    {
+      id: "bbb",
+      created: "2026-12-07T18:00:06.000000000Z",
+      pid: "17",
+      started: "Mon Dec  7 18:00:06 2026",
+    },
+    { id: "ccc", created: "2026-12-07T18:00:07.000000000Z", pid: NO_VALUE, started: NO_VALUE },
+  ]);
+  // End to end with a live holder: what main writes, inspect gives back, and the holder lives.
+  const sys = fakeSys({ 4242: "133900000000000777" });
+  assert.equal(holderAlive(places[0], sys), true);
+});
+
+test("gate: a failed start query counts as unreadable, never as gone (F-496-8)", () => {
+  const win = (r) => ({ platform: "win32", run: () => r });
+  assert.equal(
+    processStart(1, win({ status: 0, stdout: "133900000000000001\r\n" })),
+    "133900000000000001",
+  );
+  assert.equal(processStart(1, win({ status: 0, stdout: "gone\n" })), null);
+  assert.equal(processStart(1, win({ status: 1, stdout: "gone\n" })), START_UNREADABLE);
+  assert.equal(
+    processStart(1, win({ status: null, error: new Error("ENOENT"), stdout: "" })),
+    START_UNREADABLE,
+  );
+  assert.equal(processStart(1, win({ status: 0, stdout: "" })), START_UNREADABLE);
+});
+
+test("gate reads the lock owner and docker ps without mistaking a failure for death (F-496-8)", () => {
+  assert.equal(ownerFrom({ status: 0, stdout: "2f205fd8c911\n" }), "2f205fd8c911");
+  assert.equal(ownerFrom({ status: 0, stdout: "" }), "", "a lock without owner");
+  assert.equal(ownerFrom({ status: 1, stdout: "" }), null, "no lock");
+  const ps = { status: 0, stdout: "2f205fd8c911aaaa\nffff0000\n" };
+  assert.equal(ownerRunning("2f205fd8c911", ps), true);
+  assert.equal(ownerRunning("dead00000001", ps), false);
+  assert.equal(ownerRunning("dead00000001", { status: 1, stdout: "" }), true, "ps failed");
+  assert.equal(ownerRunning("dead00000001", { status: null, error: new Error("x") }), true);
+});
+
+test("gate: a lock that vanished meanwhile is tried again, never cleared as null (F-496-8)", () => {
+  let looks = 0;
+  const { state, io } = fakePopulate({
+    script: [EXIT_LOCK_HELD, 0],
+    owner: () => (looks++ === 0 ? null : "x"),
+    running: () => {
+      throw new Error("running() must not be asked about a vanished lock");
+    },
+  });
+  io.clear = (o) => {
+    throw new Error(`clear(${o})`);
+  };
+  assert.equal(populateUntilDone(io).status, 0);
+  assert.equal(state.runs, 2);
+});
+
+test("gate: each foreign place is looked at once per round (F-496-9)", () => {
+  const calls = [];
+  const { state, docker } = fakeDocker({
+    running: [
+      { id: "a", created: "t001", pid: "1" },
+      { id: "b", created: "t002", pid: "2" },
+      { id: "d", created: "t003", pid: "dead" },
+    ],
+    alive: (e) => {
+      calls.push(e.id);
+      return e.pid !== "dead";
+    },
+    onSleep(s) {
+      if (s.sleeps === 1) s.containers = s.containers.filter((c) => c.id !== "a");
+    },
+  });
+  const me = takePlace({ max: 2, docker });
+  // Round 1: a, b, d (d removed); round 2: b. The own place is never asked about.
+  assert.deepEqual(calls, ["a", "b", "d", "b"]);
+  assert.ok(!calls.includes(me));
+  assert.deepEqual(state.removed, ["d"]);
 });
 
 test("gate: a holder this user may not signal or read still counts as alive (F-496-7)", () => {
@@ -574,15 +716,18 @@ test("gate without Docker says so and does not run the command locally", () => {
   assert.match(msg, /no local fallback/);
   assert.match(msg, /error during connect/);
 
-  // A PATH without docker: the script must stop with exit 4 before running anything.
+  // Docker unreachable: the script must stop with exit 4 before running anything.
   const r = spawnSync(
     process.execPath,
     [script, "--", "node", "-e", "require('fs').writeFileSync('SHOULD_NOT_EXIST','x')"],
     {
       cwd: root,
       encoding: "utf8",
-      // Neither docker nor git: Docker is checked before anything else.
-      env: { ...process.env, PATH: "", Path: "" },
+      // git is needed first (the main-checkout refusal, F-496-4); Docker points nowhere.
+      env: {
+        ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))),
+        DOCKER_HOST: "tcp://127.0.0.1:1",
+      },
     },
   );
   assert.equal(r.status, 4, r.stderr);

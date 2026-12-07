@@ -190,7 +190,8 @@ export const POPULATE_SCRIPT = [
   't="$d.lock.$HOSTNAME"',
   'rm -rf "$t"; mkdir -p "$t"; echo "$HOSTNAME" > "$t/owner"',
   `if ! mv -T "$t" "$d.lock" 2>/dev/null; then rm -rf "$t"; exit ${EXIT_LOCK_HELD}; fi`,
-  "trap 'rm -rf \"$d.lock\"' EXIT",
+  // Release only the own lock: a lock cleared and taken by another run stays its lock.
+  'trap \'[ "$(cat "$d.lock/owner" 2>/dev/null)" = "$HOSTNAME" ] && rm -rf "$d.lock"\' EXIT',
   'if [ ! -e "$d/.complete" ]; then',
   '  rm -rf "$d"; mkdir -p "$d"',
   '  cp package.json package-lock.json "$d/"',
@@ -296,10 +297,12 @@ export function takePlace({ max, docker }) {
   let told = false;
   for (;;) {
     const entries = docker.list();
+    // One look per foreign place and round (F-496-9): each look may start a PowerShell.
+    const live = entries.filter((e) => e.id === id || docker.alive(e));
     for (const e of entries) {
-      if (e.id !== id && !docker.alive(e)) docker.remove(e.id);
+      if (!live.includes(e)) docker.remove(e.id);
     }
-    const order = placeOrder(entries.filter((e) => e.id === id || docker.alive(e)));
+    const order = placeOrder(live);
     const rank = order.findIndex((e) => e.id === id);
     if (rank !== -1 && rank < max) return id;
     if (!told) {
@@ -319,9 +322,12 @@ export function takePlace({ max, docker }) {
 //                         runs but its start cannot be read here
 // A process we may not signal or read still runs (F-496-7): it belongs to another user or an
 // elevated shell, and its run must not be removed as dead.
+// A place whose pid or start label is missing or unreadable is alive and foreign (F-496-8):
+// a run removes only what it knows for certain to be dead.
 export function holderAlive({ pid, started }, sys) {
   const n = Number(pid);
-  if (!Number.isInteger(n) || n <= 0) return false;
+  if (!Number.isInteger(n) || n <= 0) return true;
+  if (!started || started === NO_VALUE || started === START_UNREADABLE) return true;
   try {
     sys.kill(n, 0);
   } catch (e) {
@@ -331,6 +337,50 @@ export function holderAlive({ pid, started }, sys) {
   if (now === null) return false;
   if (now === START_UNREADABLE) return true;
   return now === started;
+}
+
+// What `docker inspect` prints for a label a container does not carry.
+export const NO_VALUE = "<no value>";
+export const INSPECT_FORMAT = `{{.Id}}|{{.Created}}|{{index .Config.Labels "${PID_LABEL}"}}|{{index .Config.Labels "${STARTED_LABEL}"}}`;
+
+// The places in `docker inspect -f INSPECT_FORMAT` output. Fields are split at "|", which none
+// of them contains (a start from `ps -o lstart=` has spaces).
+export function parseInspect(stdout) {
+  return stdout
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [id, created, pid, started] = l.split("|");
+      return { id, created: sortableTime(created ?? ""), pid, started };
+    });
+}
+
+// The owner named in the node_modules lock, from `cat owner || test -d lock`: "" for a lock
+// without an owner, null when there is no lock (any more).
+export function ownerFrom(result) {
+  return result.status === 0 ? (result.stdout ?? "").trim() : null;
+}
+
+// Whether the lock's owner still runs, from `docker ps -q --no-trunc`. A failed `docker ps` is
+// no proof of death: the owner counts as running.
+export function ownerRunning(owner, psResult) {
+  if (psResult.error || psResult.status !== 0) return true;
+  return (psResult.stdout ?? "").split(/\s+/).some((x) => x !== "" && x.startsWith(owner));
+}
+
+// The container arguments of one call: both containers carry this process's pid and start.
+export function planArgs({ hostRoot, workTreeHost, limits, hash, pid, processStart: start }) {
+  const started = start(pid);
+  if (!started || started === START_UNREADABLE) {
+    throw new Error(
+      "gate: the start of this process cannot be read, so other runs could not tell whether it still runs; nothing was run.",
+    );
+  }
+  return {
+    populate: populateArgs({ hostRoot, limits, pid, started }),
+    run: runArgs({ hostRoot, workTreeHost, limits, hash, pid, started }),
+  };
 }
 
 export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersion }) {
@@ -394,16 +444,17 @@ function requireDocker() {
 // The start of a process, as process_start in src/quiltor/infrastructure/platform/adapters
 // (T-493) reads it: the creation time on Windows, field 22 of /proc/<pid>/stat on Linux,
 // `ps -o lstart=` elsewhere. null when the process is gone.
-export function processStart(pid) {
-  if (process.platform === "win32") {
-    const r = sh("powershell", [
+// `host` is injected for the tests: { platform, run(cmd, args) → spawnSync result }.
+export function processStart(pid, host = { platform: process.platform, run: sh }) {
+  if (host.platform === "win32") {
+    const r = host.run("powershell", [
       "-NoProfile",
       "-NonInteractive",
       "-Command",
       `try { $p = Get-Process -Id ${pid} -ErrorAction Stop } catch { 'gone'; exit 0 }; ` +
         `try { $p.StartTime.ToFileTimeUtc() } catch { '${START_UNREADABLE}' }`,
     ]);
-    const out = (r.stdout ?? "").trim();
+    const out = r.status === 0 ? (r.stdout ?? "").trim() : "";
     if (out === "gone") return null;
     // A failed query is no proof of death: keep the place rather than remove a live run.
     return /^\d+$/.test(out) ? out : START_UNREADABLE;
@@ -417,11 +468,14 @@ export function processStart(pid) {
   } catch (e) {
     if (e.code === "ENOENT" && existsSync("/proc/self/stat")) return null;
   }
-  const out = (sh("ps", ["-o", "lstart=", "-p", String(pid)]).stdout ?? "").trim();
+  const out = (host.run("ps", ["-o", "lstart=", "-p", String(pid)]).stdout ?? "").trim();
   return out || null;
 }
 
-const hostSys = { kill: (pid, sig) => process.kill(pid, sig), processStart };
+const hostSys = {
+  kill: (pid, sig) => process.kill(pid, sig),
+  processStart: (pid) => processStart(pid),
+};
 
 function realDocker(startArgs) {
   return {
@@ -440,19 +494,7 @@ function realDocker(startArgs) {
         .stdout.split(/\s+/)
         .filter(Boolean);
       if (ids.length === 0) return [];
-      const r = sh("docker", [
-        "inspect",
-        "-f",
-        `{{.Id}} {{.Created}} {{index .Config.Labels "${PID_LABEL}"}} {{index .Config.Labels "${STARTED_LABEL}"}}`,
-        ...ids,
-      ]);
-      return r.stdout
-        .split("\n")
-        .filter(Boolean)
-        .map((l) => {
-          const [id, created, pid, started] = l.trim().split(" ");
-          return { id, created: sortableTime(created), pid, started };
-        });
+      return parseInspect(sh("docker", ["inspect", "-f", INSPECT_FORMAT, ...ids]).stdout ?? "");
     },
     remove(id) {
       sh("docker", ["rm", "-f", id]);
@@ -508,7 +550,6 @@ function main() {
     console.log(`docker ${args.join(" ")}`);
     return;
   }
-  requireDocker();
   const cwd = process.cwd();
   const top = git(["rev-parse", "--show-toplevel"], cwd);
   const hostRoot = path.dirname(
@@ -516,44 +557,39 @@ function main() {
   );
   const containerCwd = toContainerPath(hostRoot, cwd);
   const workTree = toContainerPath(hostRoot, top);
+  // Refused before Docker is asked anything (F-496-4).
   if (workTree === CONTAINER_ROOT) {
     console.error(MAIN_CHECKOUT_MESSAGE);
     process.exit(EXIT_USAGE);
   }
+  requireDocker();
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
   const hash = lockHash(readFileSync(path.join(top, "package-lock.json")));
   const pid = process.pid;
-  const started = processStart(pid);
+  let plan;
+  try {
+    plan = planArgs({ hostRoot, workTreeHost: top, limits, hash, pid, processStart });
+  } catch (e) {
+    console.error(e.message);
+    process.exit(EXIT_USAGE);
+  }
 
-  const populated = inPlace(
-    populateArgs({ hostRoot, limits, pid, started }),
-    limits.maxRuns,
-    (id) => {
-      const inBox = (script, ...args) =>
-        sh("docker", ["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
-      return populateUntilDone({
-        run: () =>
-          sh(
-            "docker",
-            ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash],
-            {
-              stdio: "inherit",
-            },
-          ),
-        owner: () => {
-          const r = inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash);
-          return r.status === 0 ? r.stdout.trim() : null;
-        },
-        running: (owner) =>
-          sh("docker", ["ps", "-q", "--no-trunc"])
-            .stdout.split(/\s+/)
-            .some((x) => x !== "" && x.startsWith(owner)),
-        clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
-        sleep: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000),
-        say: (text) => console.error(text),
-      });
-    },
-  );
+  const populated = inPlace(plan.populate, limits.maxRuns, (id) => {
+    const inBox = (script, ...args) =>
+      sh("docker", ["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
+    return populateUntilDone({
+      run: () =>
+        sh("docker", ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash], {
+          stdio: "inherit",
+        }),
+      owner: () =>
+        ownerFrom(inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash)),
+      running: (owner) => ownerRunning(owner, sh("docker", ["ps", "-q", "--no-trunc"])),
+      clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
+      sleep: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000),
+      say: (text) => console.error(text),
+    });
+  });
   if (populated.status !== 0) {
     console.error("gate: npm ci in the node_modules volume failed; see the output above.");
     process.exit(populated.status ?? 1);
@@ -571,8 +607,7 @@ function main() {
       `${logLine("start", { sha, dirty, time: now(), cmd: opts.command.join(" ") })}\n`,
     );
   }
-  const start = runArgs({ hostRoot, workTreeHost: top, limits, hash, pid, started });
-  const code = inPlace(start, limits.maxRuns, (id) => {
+  const code = inPlace(plan.run, limits.maxRuns, (id) => {
     const args = execArgs({ id, containerCwd, command: opts.command });
     if (logFile) {
       const r = sh("docker", args, { maxBuffer: 1 << 30 });
