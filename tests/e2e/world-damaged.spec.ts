@@ -110,7 +110,9 @@ async function listAsDamaged(page: Page, id: string, state: { healed: boolean; g
 }
 
 test("a damaged world stays in the list and is restored from a local backup", async ({ page }) => {
-  const world = await seedManuscriptWorld(page, "Kaputte Welt", BOOK, { open: false });
+  // Its own title: the world opened at the end must be this one, not a namesake of another test.
+  const title = `Kaputte Welt ${Date.now().toString(36)}`;
+  const world = await seedManuscriptWorld(page, title, BOOK, { open: false });
   const state = { healed: false, gone: false };
   await listAsDamaged(page, world.id, state);
   await page.route("**/api/backups/damaged?*", (route) => route.fulfill({ json: STATES }));
@@ -121,14 +123,12 @@ test("a damaged world stays in the list and is restored from a local backup", as
     return route.fulfill({ json: { ok: true, restored: true } });
   });
   await page.goto("/");
-  const entry = page.getByRole("button", {
-    name: "Kaputte Welt – Beschädigt – Wiederherstellen…",
-  });
+  const entry = page.getByRole("button", { name: `${title} – Beschädigt – Wiederherstellen…` });
   await expect(entry).toBeVisible();
   await expect(page.getByText(LISTED)).toBeVisible();
 
   await entry.click();
-  const dialog = page.getByRole("dialog", { name: "„Kaputte Welt“ wiederherstellen" });
+  const dialog = page.getByRole("dialog", { name: `„${title}“ wiederherstellen` });
   await expect(dialog.getByRole("region", { name: "Versionen" })).toContainText("Vor dem Umzug");
   const local = dialog.getByRole("region", { name: "Lokale Sicherungen" });
   await local.getByRole("button", { name: /^Lokale Sicherungen: .* – Wiederherstellen$/ }).click();
@@ -138,10 +138,7 @@ test("a damaged world stays in the list and is restored from a local backup", as
   ).toBeVisible();
   expect(asked).toEqual({ worldId: world.id, source: "local", ref: "backup-1.sqlite3" });
   await expect(page.getByText(LISTED)).toHaveCount(0);
-  await page
-    .getByRole("button", { name: /Kaputte Welt/ })
-    .first()
-    .click();
+  await page.getByRole("button", { name: `${title} – Welt öffnen` }).click();
   await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
 });
 
@@ -187,5 +184,8 @@ test("a damaged world is purged only after holding the confirmation", async ({ p
   await expect(page.getByText(LISTED)).toHaveCount(0);
   await page.keyboard.up("Space");
   expect(asked).toEqual({ id: world.id });
-  await expect(page.getByRole("button", { name: /Kaputte Welt/ })).toHaveCount(0);
+  // Other tests leave healthy worlds of the same title on the server; this one is gone.
+  await expect(page.getByRole("button", { name: "Kaputte Welt – Endgültig löschen…" })).toHaveCount(
+    0,
+  );
 });
