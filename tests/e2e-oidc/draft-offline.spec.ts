@@ -77,6 +77,12 @@ async function offerDiagnosis(page: Page): Promise<string> {
         locksPending: names(locks?.pending),
         visibilityState: document.visibilityState,
         performanceNow: Math.round(performance.now()),
+        // What the page's last look for drafts found (D-CI-47914924309-a).
+        look: Object.fromEntries(
+          Object.entries(document.documentElement.dataset).filter(([name]) =>
+            name.startsWith("draft"),
+          ),
+        ),
       };
     })
     .catch((error: unknown) => ({ evaluateFailed: String(error).slice(0, 300) }));
