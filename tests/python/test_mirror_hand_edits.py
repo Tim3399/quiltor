@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,6 +17,7 @@ from quiltor.bootstrap import (
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.sqlite import restore as local_restore
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.platform import system
 
 HAND = "Von Hand "
 
@@ -137,7 +137,7 @@ class OwnFileTests(MirrorCase):
         self.assertIn(b"Zwei!", self.files()["02 - Brand.md"])
 
 
-@unittest.skipUnless(sys.platform == "win32", "an open file blocks a replace only on Windows")
+@unittest.skipUnless(system.os_name() == "windows", "an open file blocks a replace only on Windows")
 class LockedFileTests(MirrorCase):
     def test_a_held_file_is_left_the_rest_finished_and_caught_up_later(self):
         self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
