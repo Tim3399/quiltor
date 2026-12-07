@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -248,7 +256,11 @@ test("git wrapper: git -C <tmp> init from inside a worktree leaves both reposito
       cwd: wt,
       encoding: "utf8",
       // In the gate image "git" on PATH is this wrapper itself; name the real one.
-      env: { ...env, GATES_REAL_GIT: existsSync("/usr/bin/git") ? "/usr/bin/git" : "git", GATES_REPO: repo },
+      env: {
+        ...env,
+        GATES_REAL_GIT: existsSync("/usr/bin/git") ? "/usr/bin/git" : "git",
+        GATES_REPO: repo,
+      },
     });
     assert.equal(r.status, 0, r.stderr);
   }
