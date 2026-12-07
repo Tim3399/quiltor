@@ -234,6 +234,49 @@ class DamagedWorldRouteTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return seen
 
+    def test_a_route_says_the_damage_of_a_world_once(self) -> None:
+        # A client that keeps asking a broken world must not fill the log (T-477).
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        for _ in range(3):
+            self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual([line["reason"] for line in seen].count("route"), 1)
+
+    def _route_lines(self, seen: list[dict[str, Any]]) -> int:
+        return [line["reason"] for line in seen].count("route")
+
+    def test_damage_after_restoring_a_backup_is_said_again(self) -> None:
+        # Restored and broken again is a new damage (D-536).
+        good = self._fill_rotation()
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 1)
+        status, answer, _ = self.server.json(
+            "POST", "/api/backups/restore", {"worldId": self.world, "name": sorted(good)[-1]}
+        )
+        self.assertEqual(status, 200, answer)
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 2)
+
+    def test_damage_after_restoring_a_version_is_said_again(self) -> None:
+        self.server.json("POST", "/api/backup", {"worldId": self.world, "message": "gut"})
+        _, versions, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        seen = self._events("world.damaged")
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 1)
+        status, answer, _ = self.server.json(
+            "POST",
+            f"/api/history/restore?world={self.world}",
+            {"id": versions["commits"][0]["hash"]},
+        )
+        self.assertEqual(status, 200, answer)
+        _damage_text(self.database)
+        self.assertEqual(self._put("manuscript", self.good)[0], 500)
+        self.assertEqual(self._route_lines(seen), 2)
+
     def test_damage_is_logged_with_the_world_and_the_step_but_no_content(self) -> None:
         seen = self._events("world.damaged")
         _damage_text(self.database)
@@ -521,6 +564,25 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
             TEXT,
         )
 
+    _events = DamagedWorldRouteTests._events
+
+    def test_damage_after_restoring_from_the_backup_server_is_said_again(self) -> None:
+        # Restored and broken again is a new damage (D-536).
+        self.assertEqual(self._upload()[0], 200)
+        seen = self._events("world.damaged")
+        read = f"/api/manuscript?world={self.world}"
+        _damage_text(self.database)
+        self.assertEqual(self.server.json("GET", read)[0], 500)
+        status, answer, _ = self.server.json(
+            "POST",
+            "/api/backup/restore",
+            {"worldId": self.world, "endpoint": self.endpoint},
+        )
+        self.assertEqual(status, 200, answer)
+        _damage_text(self.database)
+        self.assertEqual(self.server.json("GET", read)[0], 500)
+        self.assertEqual([line["reason"] for line in seen].count("route"), 2)
+
     def test_syncing_a_damaged_world_is_refused_and_changes_nothing(self) -> None:
         status, answer, _ = self.server.json(
             "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
@@ -736,6 +798,19 @@ class CopyHealthTests(unittest.TestCase):
         self.assertEqual(health.check_copy(path).health, "ok")
         _damage_text(self.path)
         self.assertEqual(health.check_copy(path).health, "damaged")
+
+    @unittest.skipUnless(os.name == "nt", "network paths are a Windows matter")
+    def test_a_backup_on_a_network_path_can_be_restored(self) -> None:
+        # staged_backup built its address with as_uri(), which SQLite refuses for a host (T-477).
+        backups = Path(self.temp.name) / "backups"
+        restore.backup_if_due(force=True, db_path=self._world(), backups_dir=backups)
+        (name,) = [path.name for path in backups.glob("backup-*.sqlite3")]
+        drive, rest = os.path.splitdrive(backups.resolve())
+        share = Path(f"\\\\localhost\\{drive[0]}${rest}")
+        if not share.exists():
+            self.skipTest("the administrative share cannot be reached")
+        with restore.staged_backup(name, share) as staged:
+            self.assertTrue(staged.path.exists())
 
     def test_the_contract_fixtures_are_healthy(self) -> None:
         self._world()

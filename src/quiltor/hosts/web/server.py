@@ -1221,14 +1221,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     and not path.startswith("/api/assistant")
                     and self.application.is_world_damage(exc)
                 ):
-                    self.application.observability.logger.event(
-                        "warning",
-                        "world.damaged",
-                        reason="route",
-                        world_id=getattr(log_schema.current_request.get(), "world_id", None),
-                        error_type=type(exc).__name__,
-                        sqlite_code=getattr(exc, "sqlite_errorcode", None),
-                    )
+                    world_id = getattr(log_schema.current_request.get(), "world_id", None)
+                    if self.application.first_world_damage(world_id, "route"):
+                        self.application.observability.logger.event(
+                            "warning",
+                            "world.damaged",
+                            reason="route",
+                            world_id=world_id,
+                            error_type=type(exc).__name__,
+                            sqlite_code=getattr(exc, "sqlite_errorcode", None),
+                        )
                     raise WorldDamaged from exc
                 raise
         if not self._request_body_read:
