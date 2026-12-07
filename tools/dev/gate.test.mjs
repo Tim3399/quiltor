@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
@@ -163,11 +165,98 @@ test("gate gives the run no GIT_* variable; the image's git wrapper sets none ei
     .filter((l) => !l.trimStart().startsWith("#"))
     .join("\n");
   assert.doesNotMatch(code, /export\s+GIT_|\bGIT_[A-Z_]+=|\benv\s+GIT_/);
-  // Calls that create or name a repository stay plain git.
+  // Calls that create or name a repository stay plain git (behaviour: the wrapper tests below).
   assert.match(code, /init \| clone\) plain/);
-  assert.match(code, /-C \| --git-dir \| --git-dir=\* \| --work-tree \| --work-tree=\*\) plain/);
+  assert.match(code, /--git-dir \| --git-dir=\* \| --work-tree \| --work-tree=\*\) plain/);
   const dockerfile = readFileSync(new URL("./gates.Dockerfile", import.meta.url), "utf8");
   assert.match(dockerfile, /COPY tools\/dev\/gates-git\.sh \/usr\/local\/bin\/git/);
+});
+
+// The git wrapper, run outside the image: a POSIX sh (Git for Windows brings one), a fake
+// repository with .git/worktrees/w1, and a worktree whose .git file names a Windows path.
+function wrapperWorld(t) {
+  const sh =
+    process.platform === "win32"
+      ? join(
+          spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(),
+          "../../../bin/sh.exe",
+        )
+      : "sh";
+  const base = mkdtempSync(join(tmpdir(), "gates-git-"));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const repo = join(base, "repo").replace(/\\/g, "/");
+  mkdirSync(join(repo, ".git", "worktrees", "w1"), { recursive: true });
+  writeFileSync(join(repo, ".git", "config"), "[core]\n\tbare = false\n");
+  const wt = join(base, "wt").replace(/\\/g, "/");
+  mkdirSync(join(wt, "sub"), { recursive: true });
+  writeFileSync(join(wt, ".git"), "gitdir: C:/Users/x/quiltor/.git/worktrees/w1\n");
+  const scratch = join(base, "scratch").replace(/\\/g, "/");
+  mkdirSync(scratch);
+  const record = join(base, "args.txt");
+  const fake = join(base, "fake-git").replace(/\\/g, "/");
+  writeFileSync(fake, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${record.replace(/\\/g, "/")}'\n`, {
+    mode: 0o755,
+  });
+  const wrapper = fileURLToPath(new URL("./gates-git.sh", import.meta.url));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const run = (cwd, args, extra = {}) => {
+    writeFileSync(record, "");
+    const r = spawnSync(sh, [wrapper, ...args], {
+      cwd,
+      encoding: "utf8",
+      env: { ...env, GATES_REAL_GIT: fake, GATES_REPO: repo, ...extra },
+    });
+    assert.equal(r.status, 0, r.stderr);
+    return readFileSync(record, "utf8").trim();
+  };
+  return { sh, wrapper, env, repo, wt, scratch, run };
+}
+
+test("git wrapper: inside a worktree it names the worktree's repository", (t) => {
+  const { run, repo, wt } = wrapperWorld(t);
+  assert.match(
+    run(join(wt, "sub"), ["ls-files"]),
+    new RegExp(`--git-dir=${repo}/.git/worktrees/w1`),
+  );
+  // The target directory decides, not the cwd: -C into the worktree from outside.
+  assert.match(run(repo, ["-C", wt, "status"]), /--git-dir=/);
+});
+
+test("git wrapper: init, clone, -C elsewhere and a caller's own GIT_DIR stay plain git", (t) => {
+  const { run, wt, scratch } = wrapperWorld(t);
+  for (const args of [
+    ["-C", scratch, "init", "-q"],
+    ["init", "-q", `${scratch}/y`],
+    ["clone", "x", "y"],
+    ["-C", scratch, "status"],
+    ["--git-dir=/somewhere", "status"],
+  ]) {
+    const seen = run(wt, args);
+    assert.equal(seen, args.join(" "), args.join(" "));
+  }
+  assert.equal(run(wt, ["status"], { GIT_DIR: "/mine" }), "status");
+});
+
+test("git wrapper: git -C <tmp> init from inside a worktree leaves both repositories clean", (t) => {
+  const { sh, wrapper, env, repo, wt, scratch } = wrapperWorld(t);
+  const before = readFileSync(join(repo, ".git", "config"), "utf8");
+  for (const args of [
+    ["-C", scratch, "init", "-q"],
+    ["init", "-q", `${scratch}/second`],
+  ]) {
+    const r = spawnSync(sh, [wrapper, ...args], {
+      cwd: wt,
+      encoding: "utf8",
+      env: { ...env, GATES_REAL_GIT: "git", GATES_REPO: repo },
+    });
+    assert.equal(r.status, 0, r.stderr);
+  }
+  for (const made of [scratch, `${scratch}/second`]) {
+    const config = readFileSync(join(made, ".git", "config"), "utf8");
+    assert.doesNotMatch(config, /worktree\s*=/, made);
+  }
+  assert.equal(readFileSync(join(repo, ".git", "config"), "utf8"), before);
+  assert.deepEqual(readdirSync(join(repo, ".git", "worktrees", "w1")), []);
 });
 
 // A fake Docker for takePlace: containers with a creation time and the pid that holds them.
