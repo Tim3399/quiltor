@@ -23,6 +23,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from quiltor.application.backup_manifest import validate_manifest
+from quiltor.application.backups.ports import SnapshotKind
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.persistence.sqlite import (
     config,
@@ -93,7 +94,7 @@ class LeftoverCase(unittest.TestCase):
             self.paths.data / "profiles" / world_id,
         )
 
-    def snapshot(self, world_id: str, message: str, kind: str) -> None:
+    def snapshot(self, world_id: str, message: str, kind: SnapshotKind) -> None:
         self.store.commit(self.context(world_id), message, push=False, kind=kind)
 
     def blob_bytes(self, world_id: str, logical: str) -> bytes:
