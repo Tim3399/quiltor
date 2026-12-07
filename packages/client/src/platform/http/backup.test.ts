@@ -59,7 +59,7 @@ describe("backup HTTP port", () => {
       {
         name: "restore",
         invoke: (gateway: ReturnType<typeof createBackupHttpGateway>) =>
-          gateway.restore("snapshot-1.zip"),
+          gateway.restore("snapshot-1.zip", "click-0001"),
         response: { ok: true },
         url: "/api/backups/restore",
         body: (worldId: string) =>
@@ -89,7 +89,10 @@ describe("backup HTTP port", () => {
             {
               cache: "no-store",
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                ...(requestCase.name === "restore" ? { "Idempotency-Key": "click-0001" } : {}),
+              },
               body: requestCase.body(worldId),
             },
           ],
@@ -162,7 +165,7 @@ describe("backup HTTP port", () => {
       log: ["saved"],
       status: savedStatus,
     });
-    await expect(backup.restore("snapshot-1.zip")).resolves.toEqual({ ok: true });
+    await expect(backup.restore("snapshot-1.zip", "click-0001")).resolves.toEqual({ ok: true });
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/backup",
@@ -323,11 +326,11 @@ describe("backup HTTP port", () => {
     vi.stubGlobal("fetch", fetchMock);
     const backup = createBackupHttpGateway(createHttpApplicationState());
 
-    await expect(backup.restore("snapshot-1")).resolves.toEqual({
+    await expect(backup.restore("snapshot-1", "click-0001")).resolves.toEqual({
       ok: true,
       warnings: ["backup.mirror_failed"],
     });
-    await expect(backup.restore("snapshot-2")).rejects.toMatchObject({
+    await expect(backup.restore("snapshot-2", "click-0001")).rejects.toMatchObject({
       code: "invalid_response",
     });
   });
@@ -362,7 +365,8 @@ describe("backup HTTP port", () => {
         gateway.saveSnapshot("Sichern", false),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.signOut(),
-      (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.restore("snapshot-1"),
+      (gateway: ReturnType<typeof createBackupHttpGateway>) =>
+        gateway.restore("snapshot-1", "click-0001"),
     ];
 
     for (const invoke of operations) {
@@ -400,7 +404,8 @@ describe("backup HTTP port", () => {
         gateway.saveSnapshot("Sichern", false),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.signOut(),
-      (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.restore("snapshot-1"),
+      (gateway: ReturnType<typeof createBackupHttpGateway>) =>
+        gateway.restore("snapshot-1", "click-0001"),
     ];
 
     const lost = new TypeError("fetch failed");
@@ -443,7 +448,7 @@ describe("backup HTTP port", () => {
     await expect(gateway.saveSnapshot("Sichern", false)).rejects.toMatchObject({
       code: "invalid_response",
     });
-    await expect(gateway.restore("snapshot-1")).rejects.toMatchObject({
+    await expect(gateway.restore("snapshot-1", "click-0001")).rejects.toMatchObject({
       code: "invalid_response",
     });
   });

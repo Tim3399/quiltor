@@ -2,6 +2,7 @@ import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Dialog } from "../../../design";
 import { I18nProvider } from "../../../i18n";
 import type { Manuscript } from "../../manuscript";
 import type { FigureState } from "../model";
@@ -307,6 +308,37 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen einblenden" }));
     expect(screen.getAllByTestId("rendered-relationship")).toHaveLength(3);
+  });
+
+  it("keeps connection mode on Escape while a modal dialog is open (T-462)", () => {
+    const onClose = vi.fn();
+    const dialog = (
+      <Dialog title="Darüber" closeLabel="Schließen" onClose={onClose}>
+        Inhalt
+      </Dialog>
+    );
+    const { rerender } = render(
+      <>
+        <FigureHarness />
+        {dialog}
+      </>,
+    );
+    const connectMode = screen.getByRole("button", { name: "Verbinden" });
+    fireEvent.click(connectMode);
+    expect(connectMode).toHaveAttribute("aria-pressed", "true");
+
+    // Escape in the dialog closes the dialog; with focus on the page it ends nothing behind it.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    expect(connectMode).toHaveAttribute("aria-pressed", "true");
+
+    rerender(<FigureHarness />);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Verbinden" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("opens the existing relationship inspector instead of creating a duplicate edge", () => {

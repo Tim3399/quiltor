@@ -61,7 +61,7 @@ from collections.abc import Callable
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from quiltor.application import ApplicationError, PdfRendererError
+from quiltor.application import ApplicationError, PdfRendererError, WorldDamaged
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
@@ -83,6 +83,7 @@ BODY_READ_DEADLINE_SECONDS = 180.0
 MAX_HANDLER_THREADS = int(os.environ.get("QUILTOR_MAX_HANDLER_THREADS", "128") or "128")
 # The relay long polls hold a thread for up to 25 s each; they get their own smaller pool
 # out of the total, so they cannot use up the threads everything else needs.
+_DOCUMENT_PATHS = frozenset({"/api/manuscript", "/api/state", "/api/storyboards"})
 RELAY_POLL_PATH = "/api/assistant/relay/next"
 MAX_RELAY_POLL_THREADS = 16
 SERVER_BUSY_RETRY_AFTER_SECONDS = 5
@@ -417,7 +418,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         error = http_errors.for_status(code, code=error_code, retryable=retryable)
         self.send_json(error.payload(), error.status)
 
+    def _damaged_operation(self) -> dict[str, str]:
+        """What a damaged world kept the author from; the client words the answer by it."""
+        path = self.path.split("?", 1)[0]
+        if path in _DOCUMENT_PATHS:
+            return {"operation": "open" if self.command == "GET" else "save"}
+        operation = {"/api/worlds/open": "open", "/api/backup": "version"}.get(path)
+        return {"operation": operation} if operation and self.command == "POST" else {}
+
     def send_exception(self, error: Exception) -> None:
+        if isinstance(error, WorldDamaged):
+            error = WorldDamaged(params=self._damaged_operation())
         response = http_errors.from_exception(error)
         if response.log_fields:
             self.application.observability.logger.event(
@@ -923,6 +934,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             reason = "not_found"
             self.send_exception(exc)
         else:
+            self._acts_on_world = True
             # Only now is this the world the request acts on; a world the query or the
             # body merely names never reaches the context.
             request = log_schema.current_request.get()
@@ -975,6 +987,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._error_code = None
         self._bytes_out = 0
         self._request_body_read = False
+        self._acts_on_world = False
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
         # whatever the client sent.
@@ -1198,7 +1211,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 slots.release()
         else:
-            registration.handler(self, request, self.application.route_services(path))
+            try:
+                registration.handler(self, request, self.application.route_services(path))
+            except sqlite3.Error as exc:
+                # Only where the route acts on one world: other databases (the lexicon, the
+                # assistant's jobs) can be broken too, and that is not the world's damage.
+                if (
+                    self._acts_on_world
+                    and not path.startswith("/api/assistant")
+                    and self.application.is_world_damage(exc)
+                ):
+                    self.application.observability.logger.event(
+                        "warning",
+                        "world.damaged",
+                        reason="route",
+                        world_id=getattr(log_schema.current_request.get(), "world_id", None),
+                        error_type=type(exc).__name__,
+                        sqlite_code=getattr(exc, "sqlite_errorcode", None),
+                    )
+                    raise WorldDamaged from exc
+                raise
         if not self._request_body_read:
             # A route may refuse without reading the body (POST /api/backup/login in
             # multi-user mode answers 409 straight away). The connection closes after
@@ -1394,6 +1426,7 @@ def run(
             except (OSError, sqlite3.Error) as exc:
                 print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
                 sys.exit(1)
+            app.sweep_staging()
             on_listening()
             listening.serve_forever()
     except KeyboardInterrupt:

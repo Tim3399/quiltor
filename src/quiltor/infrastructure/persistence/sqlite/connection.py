@@ -10,6 +10,19 @@ from pathlib import Path
 from quiltor.infrastructure.persistence.sqlite import config
 
 
+def immutable_uri(path: Path) -> str:
+    """The address of a finished file that nothing writes; SQLite leaves nothing beside it.
+
+    A network path becomes file:////host/share/...: SQLite refuses a host in the authority,
+    which is where as_uri() puts it.
+    """
+
+    uri = path.resolve().as_uri()
+    if not uri.startswith("file:///"):
+        uri = "file:////" + uri.removeprefix("file://")
+    return f"{uri}?mode=ro&immutable=1"
+
+
 def connect(
     path: Path | None = None, *, must_exist: bool = False, timeout: float = 15
 ) -> sqlite3.Connection:

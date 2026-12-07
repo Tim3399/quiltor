@@ -10,6 +10,7 @@ const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  Reflect.deleteProperty(Element.prototype, "scrollTo");
   if (originalScrollIntoView) {
     Object.defineProperty(Element.prototype, "scrollIntoView", originalScrollIntoView);
   } else {
@@ -130,6 +131,8 @@ describe("TimelineStrip", () => {
       configurable: true,
       value: scrollIntoView,
     });
+    const scrollTo = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: scrollTo });
     let reducedMotion = false;
     const matchMedia = vi.fn((query: string) => ({
       matches: query === "(prefers-reduced-motion: reduce)" && reducedMotion,
@@ -166,10 +169,10 @@ describe("TimelineStrip", () => {
         <TimelineStrip {...props} activeId="betrayal" playing={false} />
       </I18nProvider>,
     );
-    // A chosen moment does not center the track; only its details are brought into view,
-    // which at hand width sit under the capped strip's edge otherwise (F-328-7).
+    // A chosen moment does not center the track. jsdom has no layout, so everything "fits" the
+    // strip here, and a strip that fits goes to its top (F-409-5; the overflow case is below).
     expect(scrollIntoView).not.toHaveBeenCalledWith(expect.objectContaining({ inline: "center" }));
-    expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 });
 
     rerender(
       <I18nProvider>
@@ -193,5 +196,83 @@ describe("TimelineStrip", () => {
       block: "nearest",
       inline: "center",
     });
+  });
+
+  // The strip's own measure decides where a chosen moment's details stand (F-409-5): if
+  // everything fits its row, at its top; if not, the details are brought in, as before T-409.
+  for (const [name, scrollHeight, clientHeight] of [
+    ["goes to its top when everything fits its row", 200, 200],
+    ["brings the details in when they do not fit its row", 500, 200],
+  ] as const) {
+    it(`${name}, whatever the window's width`, () => {
+      const scrollIntoView = vi.fn();
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        value: scrollIntoView,
+      });
+      const scrollTo = vi.fn();
+      Object.defineProperty(Element.prototype, "scrollTo", { configurable: true, value: scrollTo });
+      const heights = vi
+        .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+        .mockReturnValue(scrollHeight);
+      const client = vi
+        .spyOn(HTMLElement.prototype, "clientHeight", "get")
+        .mockReturnValue(clientHeight);
+      const props = {
+        timeline: [{ id: "arrival", title: "Ankunft" }],
+        playing: false,
+        onPlay: vi.fn(),
+        onSelect: vi.fn(),
+        onAdd: vi.fn(),
+        onPatch: vi.fn(),
+        onDelete: vi.fn(),
+      };
+      try {
+        const { rerender } = render(
+          <I18nProvider>
+            <TimelineStrip {...props} activeId={null} />
+          </I18nProvider>,
+        );
+        rerender(
+          <I18nProvider>
+            <TimelineStrip {...props} activeId="arrival" />
+          </I18nProvider>,
+        );
+        if (scrollHeight <= clientHeight) {
+          expect(scrollTo).toHaveBeenLastCalledWith({ top: 0 });
+          expect(scrollIntoView).not.toHaveBeenCalled();
+        } else {
+          expect(scrollIntoView).toHaveBeenLastCalledWith({ block: "nearest" });
+          expect(scrollTo).not.toHaveBeenCalled();
+        }
+      } finally {
+        heights.mockRestore();
+        client.mockRestore();
+      }
+    });
+  }
+
+  it("marks the strip while a moment is chosen, so a phone can fold the new-moment row away", () => {
+    const props = {
+      timeline: [{ id: "arrival", title: "Ankunft" }],
+      playing: false,
+      onPlay: vi.fn(),
+      onSelect: vi.fn(),
+      onAdd: vi.fn(),
+      onPatch: vi.fn(),
+      onDelete: vi.fn(),
+    };
+    const { container, rerender } = render(
+      <I18nProvider>
+        <TimelineStrip {...props} activeId={null} />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".timeline-strip")).not.toHaveClass("has-moment");
+    rerender(
+      <I18nProvider>
+        <TimelineStrip {...props} activeId="arrival" />
+      </I18nProvider>,
+    );
+    expect(container.querySelector(".timeline-strip")).toHaveClass("has-moment");
   });
 });

@@ -25,6 +25,7 @@ export function DraftOfferDialog({
   unreadable,
   items,
   busy,
+  overdue = false,
   error,
   onAdopt,
   onDiscard,
@@ -35,6 +36,8 @@ export function DraftOfferDialog({
   unreadable: boolean;
   items: readonly string[];
   busy: boolean;
+  /** Taken over a while ago and not answered: it may be closed now, the outcome is unclear. */
+  overdue?: boolean;
   error: string;
   onAdopt: () => void;
   onDiscard: () => void;
@@ -59,7 +62,7 @@ export function DraftOfferDialog({
       closeLabel={t("closeDialog")}
       describedById={descriptionId}
       onClose={onClose}
-      closeDisabled={busy}
+      closeDisabled={busy && !overdue}
       footer={
         <>
           <Button appearance="secondary" disabled={busy} onClick={onDiscard}>
@@ -80,6 +83,11 @@ export function DraftOfferDialog({
       <p id={descriptionId}>
         {unreadable ? t("draftOfferUnreadable") : t("draftOfferBody", { time, items: affected })}
       </p>
+      {busy && overdue && (
+        <Alert tone="warning" role="status">
+          {t("draftAdoptUnclear")}
+        </Alert>
+      )}
       {message && (
         <Alert tone="danger" role="alert">
           {message}

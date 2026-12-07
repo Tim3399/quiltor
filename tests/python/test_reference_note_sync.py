@@ -36,9 +36,11 @@ class _MigratingWorlds(_Worlds):
         schema.initialize(self.database)
         revisions.advance_restore_revisions(previous_revisions, db_path=self.database)
 
-    def prepare_restore(self, staged, owner_sub, previous_revisions, restore_id):
+    def prepare_restore(
+        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+    ):
         schema.initialize(staged)
-        super().prepare_restore(staged, owner_sub, previous_revisions, restore_id)
+        super().prepare_restore(staged, owner_sub, previous_revisions, restore_id, target, request)
 
 
 class ReferenceNotePullTests(unittest.TestCase):

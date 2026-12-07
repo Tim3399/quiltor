@@ -7,13 +7,17 @@ import sqlite3
 from pathlib import Path
 
 from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.errors import WorldDamaged
+from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror, world_request
-from quiltor.infrastructure.persistence.installing import is_damage, restore_failed
+from quiltor.infrastructure.persistence.installing import restore_failed
 from quiltor.infrastructure.persistence.sqlite import (
     config,
+    restore_receipts,
     revisions,
     schema,
     story_world,
@@ -21,6 +25,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
 
 _log = logging.getLogger(__name__)
@@ -83,8 +88,11 @@ def _summary(record: dict[str, str]) -> WorldSummary:
 
 
 class SQLiteWorldRepository:
-    def __init__(self, paths: config.SQLitePaths) -> None:
+    def __init__(
+        self, paths: config.SQLitePaths, structured_logger: StructuredLogger | None = None
+    ) -> None:
         self.paths = paths
+        self._structured_logger = structured_logger
 
     @property
     def data_directory(self) -> Path:
@@ -167,6 +175,21 @@ class SQLiteWorldRepository:
         return world_catalog.set_backup_url(world_id, backup_url, paths=self.paths)
 
     def open(self, world_id: str, owner_sub: str | None = None) -> OpenedWorld:
+        try:
+            return self._open(world_id, owner_sub)
+        except sqlite3.Error as error:
+            if is_damage(error):
+                if self._structured_logger is not None:
+                    self._structured_logger.event(
+                        "warning",
+                        "world.damaged",
+                        world_id=world_id,
+                        **CopyCheck("damaged", "open", error).log_fields(),
+                    )
+                raise WorldDamaged() from error
+            raise
+
+    def _open(self, world_id: str, owner_sub: str | None) -> OpenedWorld:
         if not self.is_valid_id(world_id):
             raise ValueError("Invalid world id.")
         owner = world_catalog.get_world_owner(world_id, paths=self.paths)
@@ -232,6 +255,8 @@ class SQLiteWorldRepository:
         owner_sub: str,
         previous_revisions: dict[str, int],
         restore_id: str,
+        target: Path,
+        request: RestoreRequest | None = None,
     ) -> None:
         """Make a staged database the one that becomes the world: everything the world must
         say about itself is in it before it is put in place, in the same step (T-436)."""
@@ -244,15 +269,26 @@ class SQLiteWorldRepository:
             )
             # The mark of an interrupted permanent deletion belongs to the file it was in.
             database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
+        restore_receipts.carry_receipts(staged, target, request)
 
     def check_restore_target(
-        self, database: Path, owner_sub: str, previous_revisions: dict[str, int] | None
+        self,
+        database: Path,
+        owner_sub: str,
+        previous_revisions: dict[str, int] | None,
+        request: RestoreRequest | None = None,
     ) -> None:
         """Refuse to write into a world that is another account's, or that changed since it
         was kept as a version (`previous_revisions`; None for a deliberate way back)."""
         try:
             with connection(database, must_exist=True) as opened:
+                # One moment: a restore that commits in between has a receipt and other revisions.
+                opened.execute("BEGIN")
                 row = opened.execute("SELECT value FROM meta WHERE key='owner_sub'").fetchone()
+                if (row[0] if row and row[0] else config.LOCAL_OWNER) != owner_sub:
+                    raise PermissionError("This world belongs to a different account.")
+                # Before the revisions: a restore that was done meanwhile has raised them.
+                restore_receipts.refuse_if_done(opened, request)
                 current = {
                     kind: revisions.revision(kind, opened) for kind in previous_revisions or {}
                 }
@@ -261,8 +297,6 @@ class SQLiteWorldRepository:
             if "no such table" in str(error) or is_damage(error):
                 raise restore_failed() from error
             raise
-        if (row[0] if row and row[0] else config.LOCAL_OWNER) != owner_sub:
-            raise PermissionError("This world belongs to a different account.")
         if previous_revisions is not None and current != previous_revisions:
             raise RestoreTargetChanged()
 

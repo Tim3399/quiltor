@@ -1,7 +1,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import {
+  ApplicationGatewayError,
+  NetworkFailure,
+  quiltorClient,
+  RestoreKeys,
+} from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
@@ -9,13 +14,21 @@ import { startingVersionsTab, VersionsDialog } from "./VersionsDialog";
 // The backup and sync bodies are tested with their own dialogs; here they are stand-ins that
 // show what the shell handed them. The versions tab is the real one, over a mocked gateway.
 const hosted = vi.hoisted(() => ({
-  backups: { onBusyChange: undefined as ((busy: boolean) => void) | undefined },
+  backups: {
+    onBusyChange: undefined as ((busy: boolean) => void) | undefined,
+    restoreKeys: [] as unknown[],
+  },
   sync: { onBusyChange: undefined as ((busy: boolean) => void) | undefined },
 }));
 
 vi.mock("../backup/BackupDialog", () => ({
-  BackupDialog: (props: { embedded?: boolean; onBusyChange?: (busy: boolean) => void }) => {
+  BackupDialog: (props: {
+    embedded?: boolean;
+    onBusyChange?: (busy: boolean) => void;
+    restoreKeys?: unknown;
+  }) => {
     hosted.backups.onBusyChange = props.onBusyChange;
+    hosted.backups.restoreKeys.push(props.restoreKeys);
     return <div data-testid="backups" data-embedded={String(props.embedded)} />;
   },
 }));
@@ -45,7 +58,7 @@ const history = quiltorClient.application.history;
 
 let commits: SnapshotInfo[];
 let calls: string[];
-let restore: ReturnType<typeof vi.fn<(id: string) => Promise<void>>>;
+let restore: ReturnType<typeof vi.fn<(id: string, requestKey: string) => Promise<void>>>;
 
 beforeEach(() => {
   commits = [manual];
@@ -92,12 +105,32 @@ function renderDialog(
 
 const tab = (name: string) => screen.getByRole("tab", { name });
 const states = () => screen.getByRole("navigation", { name: "Stände" });
+// After an inner dialog closes, the sheet leaves `inert` in that dialog's effect clean-up, a beat
+// after the dialog left the DOM. Anything read right after it waits for the list to be reachable.
+const findStates = () => screen.findByRole("navigation", { name: "Stände" });
 const noteField = () => screen.getByRole("textbox", { name: "Was hat sich geändert?" });
 const saveButton = () => screen.getByRole("button", { name: "Version festhalten" });
 
 async function chooseManualVersion() {
   fireEvent.click(await within(states()).findByRole("button", { name: /Vor dem Umbau/ }));
 }
+
+// What the HTTP gateway makes of the server's 409 to a restore; request.test.ts holds that
+// mapping, here it is what the view must show (T-472).
+function restoreConflict(code: string, text: string) {
+  return new ApplicationGatewayError(text, code, { category: "conflict" });
+}
+
+const RESTORE_CONFLICTS = [
+  [
+    "backup.conflicting_request",
+    "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+  [
+    "backup.restore_target_changed",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+] as const;
 
 describe("VersionsDialog", () => {
   it("names itself and offers the three tabs, starting on versions", async () => {
@@ -330,7 +363,9 @@ describe("VersionsDialog, restoring a version", () => {
     );
     expect(await screen.findByText("Restore failed")).toBeVisible();
     expect(
-      await within(states()).findByRole("button", { name: /Vor Wiederherstellung, 29\.10\.2026/ }),
+      await within(await findStates()).findByRole("button", {
+        name: /Vor Wiederherstellung, 29\.10\.2026/,
+      }),
     ).toBeVisible();
     expect(onDocumentsReplaced).not.toHaveBeenCalled();
   });
@@ -347,6 +382,21 @@ describe("VersionsDialog, restoring a version", () => {
     expect(restore).not.toHaveBeenCalled();
     expect(onDocumentsReplaced).not.toHaveBeenCalled();
   });
+
+  it.each(RESTORE_CONFLICTS)(
+    "shows its own advice when a version restore is refused with %s",
+    async (code, text) => {
+      restore.mockRejectedValueOnce(restoreConflict(code, text));
+      renderDialog();
+      await chooseManualVersion();
+      fireEvent.click(screen.getByRole("button", { name: "Diese Version wiederherstellen" }));
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Wiederherstellen" }),
+      );
+      expect(await screen.findByText(text)).toBeVisible();
+      expect(screen.queryByText(/Bewahre deinen Entwurf auf/)).toBeNull();
+    },
+  );
 
   it("restores once, however often the confirmation is pressed", async () => {
     let finish!: () => void;
@@ -386,5 +436,36 @@ describe("startingVersionsTab", () => {
     expect(startingVersionsTab("sync", true)).toBe("sync");
     expect(startingVersionsTab(undefined, true)).toBe("versions");
     expect(startingVersionsTab("backups", false)).toBe("backups");
+  });
+
+  it("sends the key of a click whose outcome is unknown again, also after another tab", async () => {
+    renderDialog();
+    const click = async () => {
+      await chooseManualVersion();
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Diese Version wiederherstellen" }),
+      );
+      const dialog = screen.getByRole("alertdialog", { name: "Version wiederherstellen" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Wiederherstellen" }));
+      // The confirmation closes on every failure.
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    };
+    restore.mockRejectedValue(new NetworkFailure("weg", new TypeError("Failed to fetch")));
+    await click();
+    // The sheet leaves `inert` a beat after the confirmation left the DOM.
+    fireEvent.click(await screen.findByRole("tab", { name: "Automatische Sicherungen" }));
+    fireEvent.click(tab("Versionen"));
+    await click();
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(restore.mock.calls[1][1]).toBe(restore.mock.calls[0][1]);
+  });
+
+  it("keeps the keys of the backups tab while another one is shown", () => {
+    hosted.backups.restoreKeys.length = 0;
+    renderDialog({ tab: "backups" });
+    fireEvent.click(tab("Versionen"));
+    fireEvent.click(tab("Automatische Sicherungen"));
+    expect(hosted.backups.restoreKeys[0]).toBeInstanceOf(RestoreKeys);
+    expect(new Set(hosted.backups.restoreKeys).size).toBe(1);
   });
 });

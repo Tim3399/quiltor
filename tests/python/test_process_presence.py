@@ -283,7 +283,12 @@ class StartOrderTests(_TempTestCase):
                 self.assertFalse(self._free())
                 joined.state = state
 
-            with patch.object(ProcessPresence, "join", join), application.starting():
+            with (
+                patch.object(ProcessPresence, "join", join),
+                # The sweep would run over the real system temp (F-473-2).
+                patch("quiltor.bootstrap.web.start_restore_sweep"),
+                application.starting(),
+            ):
                 self.assertFalse(self._free())
                 self.assertIs(application.assistant_jobs.recover_on_start, recover)
             self.assertTrue(self._free())

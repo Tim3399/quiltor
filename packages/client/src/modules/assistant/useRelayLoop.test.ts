@@ -59,7 +59,11 @@ describe("relay loop", () => {
       signal: new AbortController().signal,
     });
     expect(end).toBe("ended");
-    expect(engine.execute).toHaveBeenCalledWith(ticket(1).payload, expect.any(AbortSignal));
+    expect(engine.execute).toHaveBeenCalledWith(
+      ticket(1).payload,
+      expect.any(AbortSignal),
+      ticket(1).limits,
+    );
     expect(sent).toEqual([
       { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
     ]);

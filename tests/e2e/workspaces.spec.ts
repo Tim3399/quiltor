@@ -1947,6 +1947,62 @@ test("The local assistant applies world edits only once confirmed, and as one un
   await expect(page.locator(".story-node")).toHaveCount(0);
 });
 
+test("A real dialog over the compact assistant sheet still keeps undo from the world (T-485)", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "compact",
+    "The assistant is a modal sheet only when compact.",
+  );
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
+  );
+  await page.route("**/api/assistant/jobs", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        created: true,
+        job: {
+          id: "job-e2e-485",
+          status: "completed",
+          error: "",
+          errorType: "",
+          cancelRequested: false,
+          createdAt: "2026-12-06T12:00:00Z",
+          result: {
+            ok: true,
+            message: "Ich habe Ada als Vorschlag vorbereitet.",
+            sources: [],
+            proposals: [
+              {
+                kind: "create_element",
+                tempId: "new:ada",
+                element: { type: "person", name: "Ada", label: "Archivarin" },
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await openBlankWorld(page);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
+  await drawer
+    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
+    .fill("Lege Ada an.");
+  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
+  await expect(page.locator(".story-node")).toHaveCount(1);
+  // The confirmation is a real modal dialog (D-507, D-508): undo stays shut off behind it.
+  await drawer.getByRole("button", { name: "Neuer Chat" }).click();
+  const confirm = page.getByText("Der aktuelle Gesprächsverlauf wird gelöscht", { exact: false });
+  await expect(confirm).toBeVisible();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(500);
+  await expect(page.locator(".story-node")).toHaveCount(1);
+});
+
 test("The command palette runs every visible action atomically", async ({ page }) => {
   await openBlankWorld(page);
   const open = async () => {

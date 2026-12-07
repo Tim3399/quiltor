@@ -572,7 +572,7 @@ class SynchronizationUseCases:
                     entry,
                     fetch=lambda digest: cached_blobs[digest],
                     prepare=lambda staged: self._worlds.prepare_restore(
-                        staged, owner_sub, previous_revisions, restore_id
+                        staged, owner_sub, previous_revisions, restore_id, context.database
                     ),
                     guard=lambda database: self._worlds.check_restore_target(
                         database, owner_sub, previous_revisions
@@ -607,6 +607,7 @@ class SynchronizationUseCases:
                             owner_sub,
                             self._documents.revision_checkpoint(context.database),
                             uuid.uuid4().hex,
+                            context.database,
                         ),
                         guard=lambda database: self._worlds.check_restore_target(
                             database, owner_sub, None

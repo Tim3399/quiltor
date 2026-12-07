@@ -477,6 +477,55 @@ describe("document HTTP v1 boundary", () => {
     }
   });
 
+  it.each([
+    ["damaged", { health: "damaged" }],
+    ["ok", { health: "ok" }],
+    ["something newer", {}],
+    [undefined, {}],
+  ])("passes on what a save says about the world's health: %s", async (health, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, zeit: "10:00:00", revision: 1, health })),
+    );
+    const { ok, zeit, revision, ...rest } = await application.manuscript.save({ chapters: [] });
+    expect([ok, zeit, revision]).toEqual([true, "10:00:00", 1]);
+    expect(rest).toEqual(expected);
+  });
+
+  it.each([
+    [{}, "Die Datei dieser Welt ist beschädigt. Vorhandene Sicherungen bleiben erhalten."],
+    [
+      { operation: "open" },
+      "Diese Welt ist beschädigt und lässt sich nicht öffnen. Vorhandene Sicherungen bleiben erhalten.",
+    ],
+    [
+      { operation: "save" },
+      "Die Datei dieser Welt ist beschädigt. Lass dieses Fenster offen und rette deinen Text mit „Entwurf retten“.",
+    ],
+    [
+      { operation: "version" },
+      "Es wurde keine Version angelegt, weil die Datei dieser Welt beschädigt ist. Vorhandene Versionen bleiben erhalten.",
+    ],
+  ])("says what a damaged world means for %o", async (params, message) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: { code: "world.damaged", retryable: false, params },
+          }),
+          { status: 500, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    await expect(application.manuscript.load()).rejects.toMatchObject({
+      code: "world.damaged",
+      message,
+      retryable: false,
+    });
+  });
+
   it("loads the envelope, verifies its revision and exposes only the domain document", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(manuscriptFixture, { ETag: '"7"' }));
     vi.stubGlobal("fetch", fetchMock);
@@ -953,10 +1002,53 @@ describe("document HTTP v1 boundary", () => {
       expect(onSent).toHaveBeenCalledExactlyOnceWith({ writer: puts[1].writer, seq: 1 });
       // What is on the page does not contain it yet.
       expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
-      await saving;
+      const stored = await saving;
+      // Not before the caller shows what it saved.
+      expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
+      expect(gateway().revision()).toBe(8);
+      expect(stored.goOn?.()).toBe(true);
+      expect(stored.goOn?.()).toBe(true);
       await gateway().save(body("Entwurf und mehr"));
       expect(writers()).toEqual(["A1", "B1", "B2"]);
       expect(puts[2].base).toBe('"9"');
+    });
+
+    it("is not left for one that was stored where the caller does not go on with it (T-427-3)", async () => {
+      answers = [() => at(7), () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway().saveExpected(body("Entwurf"), 7);
+      await gateway().save(body("anderes"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"7"');
+    });
+
+    it("goes on once only, however often it is told to", async () => {
+      answers = [() => at(7), () => ok(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      const stored = await gateway().saveExpected(body("Entwurf"), 7);
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("weiter"));
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("weiter und weiter"));
+      expect(puts.map(({ base }) => base)).toEqual(['"7"', '"8"', '"9"']);
+    });
+
+    it("begins a new line where the page leaves its own", async () => {
+      answers = [() => at(7), lost, lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      gateway().leaveLine();
+      expect(gateway().saveMark()).toBeUndefined();
+      expect(gateway().revision()).toBe(7);
+      await gateway().save(body("2"));
+      // And the very same request does not take the old line up again.
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "B1", "C1", "D1"]);
     });
 
     it("is left for that one only when it was stored", async () => {
@@ -1025,6 +1117,17 @@ describe("document HTTP v1 boundary", () => {
       expect(writers()).toEqual(["A1", "A2"]);
     });
 
+    it("is a new one once the same request, lost before, was stored", async () => {
+      answers = [() => at(7), lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "A2", "B1"]);
+    });
+
     it.each([
       ["another text", lost, body("anderer Entwurf"), 6],
       ["another expected version", lost, body("Entwurf"), 5],
@@ -1053,7 +1156,9 @@ describe("document HTTP v1 boundary", () => {
       const sending = send();
       await gateway().load();
       answer(ok(20));
-      await expect(sending).resolves.toMatchObject({ revision: 20 });
+      const lateAnswer = (await sending) as { revision: number; goOn?: () => boolean };
+      expect(lateAnswer).toMatchObject({ revision: 20 });
+      expect(lateAnswer.goOn?.() ?? false).toBe(false);
       expect(gateway().revision()).toBe(8);
       expect(gateway().saveMark()).toBeUndefined();
       await gateway().save(body("2"));

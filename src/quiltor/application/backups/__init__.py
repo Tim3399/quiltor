@@ -14,7 +14,7 @@ from quiltor.application.backups.ports import (
     RemoteBackupGateway,
     SnapshotHistory,
 )
-from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.types import BackupAuthorization, CopyCheck, WorldBackupContext
 from quiltor.application.backups.use_cases import BackupUseCases
 
 __all__ = [
@@ -28,6 +28,7 @@ __all__ = [
     "BackupRestoreFailed",
     "BackupSnapshotNotFound",
     "BackupUseCases",
+    "CopyCheck",
     "RemoteBackupGateway",
     "SnapshotHistory",
     "WorldBackupContext",

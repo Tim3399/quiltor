@@ -121,6 +121,8 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "roles_claim_present": _boolean,
     # An assistant job's id, a random hex string (T-453).
     "job_id": _matching(_REQUEST_ID_RE, 64),
+    "removed": _integer,
+    "failed": _integer,
 }
 
 _REQUEST = frozenset({"request_id", "method", "route"})
@@ -145,6 +147,13 @@ EVENTS: dict[str, frozenset[str]] = {
     ),
     "document.save_conflict": frozenset({"request_id", "document", "expected", "actual"}),
     "world.resolve_failed": frozenset({"request_id", "world_id", "world_id_invalid", "reason"}),
+    # A check or a read that found a world's file broken: the step that found it and the
+    # error's type, never what the world holds (T-439).
+    "world.damaged": frozenset({"request_id", "world_id", "reason", "error_type", "sqlite_code"}),
+    # The copies of a world cannot be checked, so damage would go unseen. Once per start.
+    "backup.check_failed": frozenset(
+        {"request_id", "world_id", "reason", "error_type", "sqlite_code"}
+    ),
     "storage.failed": frozenset(
         {"request_id", "code", "sqlite_code", "sqlite_name", "errno", "errno_name"}
     ),
@@ -194,6 +203,9 @@ EVENTS: dict[str, frozenset[str]] = {
     # (an orderly end, or a start that took it for an ended neighbour's): its result is not
     # written (T-453).
     "assistant.result_discarded": frozenset({"job_id"}),
+    # bootstrap/web.py, after a start has removed staging files a killed process left, or
+    # could not: counts and the exception's type, never a name or a path (T-435).
+    "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

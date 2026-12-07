@@ -1,0 +1,117 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { forgetGpuPage, gpuOccasion, gpuSeen, gpuSnapshot, watchGpu } from "./gpuPage";
+import { createGpuWatch } from "./gpuReturn";
+import { currentGpuState, type GpuState } from "./webgpu";
+
+vi.mock("./webgpu", async (original) => ({
+  ...(await original<typeof import("./webgpu")>()),
+  currentGpuState: vi.fn(),
+}));
+
+let gpu: GpuState = "missing";
+const asked = () => vi.mocked(currentGpuState).mock.calls.length;
+
+beforeEach(() => {
+  gpu = "missing";
+  vi.mocked(currentGpuState).mockReset();
+  vi.mocked(currentGpuState).mockImplementation(async () => gpu);
+});
+
+afterEach(() => {
+  forgetGpuPage();
+  vi.useRealTimers();
+});
+
+describe("whether this page ever had a GPU (T-448, F-448-1)", () => {
+  it("waits for a question that is still open instead of reading it as no", async () => {
+    let answer: (state: GpuState) => void = () => {};
+    vi.mocked(currentGpuState).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const stop = watchGpu();
+    let seen: boolean | null = null;
+    void gpuSeen().then((value) => (seen = value));
+    await Promise.resolve();
+    expect(seen).toBeNull();
+    answer("ready");
+    await vi.waitFor(() => expect(seen).toBe(true));
+    expect(asked()).toBe(1);
+    stop();
+  });
+
+  it("waits for a question asked again while the GPU was missing", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(0);
+    let answer: (state: GpuState) => void = () => {};
+    vi.mocked(currentGpuState).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(asked()).toBe(2);
+    let seen: boolean | null = null;
+    void gpuSeen().then((value) => (seen = value));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toBeNull();
+    answer("ready");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seen).toBe(true);
+    stop();
+  });
+
+  it("asks by itself when nobody asked yet", async () => {
+    gpu = "ready";
+    expect(await gpuSeen()).toBe(true);
+    expect(asked()).toBe(1);
+    expect(await gpuSeen()).toBe(true);
+    expect(asked()).toBe(1);
+  });
+
+  it("waits for a GPU that came back after the page loaded without one and is lost again", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gpuSnapshot()).toBe("missing");
+    gpu = "ready";
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(gpuSnapshot()).toBe("ready");
+    // Lost again before the first run: not "never", but a wait like any other loss.
+    gpu = "missing";
+    const watch = createGpuWatch({ state: async () => gpu });
+    const signal = new AbortController().signal;
+    let result: string | null = null;
+    void watch.back(signal, Number.POSITIVE_INFINITY).then((value) => (result = value));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(result).toBeNull();
+    gpu = "ready";
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(result).toBe("returned");
+    stop();
+  });
+});
+
+describe("opening the assistant asks while the GPU is missing (T-448)", () => {
+  it("asks on opening, at most once in 5 s, and not without a watch", async () => {
+    vi.useFakeTimers();
+    gpuOccasion();
+    expect(asked()).toBe(0);
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(asked()).toBe(1);
+    gpuOccasion();
+    await vi.advanceTimersByTimeAsync(0);
+    gpuOccasion();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toBe(2);
+    stop();
+  });
+
+  it("does not ask once the GPU is there", async () => {
+    gpu = "ready";
+    const stop = watchGpu();
+    await vi.waitFor(() => expect(gpuSnapshot()).toBe("ready"));
+    gpuOccasion();
+    expect(asked()).toBe(1);
+    stop();
+  });
+});

@@ -30,6 +30,7 @@ import {
   ExamplePreviewNotice,
   type FigureState,
   kindLabel,
+  WorldDamagedNotice,
   type WorldInfo,
 } from "../modules/story-world";
 import type { StoryboardState } from "../modules/storyboard";
@@ -44,6 +45,7 @@ import {
 } from "../modules/world-references";
 import {
   ApplicationGatewayError,
+  type ExpectedSaveResult,
   type IdentityLogoutResult,
   NetworkFailure,
   quiltorClient,
@@ -71,6 +73,7 @@ import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
 import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/useDrafts";
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
+import { useSaveRetry } from "./workspace/useSaveRetry";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import {
@@ -85,6 +88,16 @@ type DocumentsLoad = { worldId: string; generation: number; state: "pending" | "
 function documentsBindingLoad({ worldId, generation }: WorldBinding) {
   return { worldId, generation };
 }
+
+// The author's own version is on the screen and saved: the page goes on from it, in the same
+// step, before `resolve` saves what was typed meanwhile (F-427-10).
+function goingOn<R extends ExpectedSaveResult>(result: R): R {
+  result.goOn?.();
+  return result;
+}
+
+/** How long a takeover may go unanswered before its offer can be closed (T-427-3). */
+const ADOPT_WAIT_MS = 30_000;
 
 export function App() {
   const { t, locale } = useI18n();
@@ -160,6 +173,8 @@ export function App() {
     recoveryFamily: DocumentFamily | null;
     currentChapterId: string;
   } | null>(null);
+  const [worldDamaged, setWorldDamaged] = useState(false);
+  const [worldTextOpen, setWorldTextOpen] = useState(false);
   // The families whose load rule 2 held back because they had unsaved changes, in the order
   // the author decides them.
   const [pendingLoads, setPendingLoadsState] = useState<readonly DocumentFamily[]>([]);
@@ -180,6 +195,8 @@ export function App() {
       },
     };
   });
+  // A draft whose takeover was given up arrived on the server after all.
+  const [adoptedLate, setAdoptedLate] = useState<DocumentFamily | null>(null);
   const loadDocuments = useCallback(
     (
       {
@@ -200,6 +217,9 @@ export function App() {
         (family) => sameWorld && (saves?.[family].isDirty() ?? false),
       );
       documentsBinding.current = binding;
+      setWorldDamaged(false);
+      // Said of the documents that were shown; these may well hold the draft (F-427-15).
+      setAdoptedLate(null);
       // Also where rule 2 holds it back: it is what the server has.
       serverVersions.set("manuscript", loadedManuscript);
       serverVersions.set("figures", loadedFigures);
@@ -283,6 +303,7 @@ export function App() {
     unsaved: unsavedFamilies,
     serverVersion: serverVersions,
     onConfirmed: shell.askAgain,
+    keeps: capabilities?.windowStoreKept !== false,
   });
   const noteReferenceCandidates = useMemo(
     () =>
@@ -329,7 +350,12 @@ export function App() {
   );
 
   const rememberMirrorWarning = useCallback(
-    (family: DocumentFamily, result: { warnings?: readonly string[]; world?: WorldInfo }) => {
+    (
+      family: DocumentFamily,
+      result: { warnings?: readonly string[]; world?: WorldInfo; health?: "ok" | "damaged" },
+    ) => {
+      // Said only by a save that made a backup; silence keeps what was last said (T-439).
+      if (result.health) setWorldDamaged(result.health === "damaged");
       const failed = result.warnings?.includes("backup.mirror_failed") ?? false;
       setMirrorWarnings((current) =>
         current[family] === failed ? current : { ...current, [family]: failed },
@@ -345,6 +371,8 @@ export function App() {
   const openPreviewRef = useLatest(session.world?.preview === true);
   const noteVanishedPreview = useCallback(
     (error: unknown): never => {
+      if (error instanceof ApplicationGatewayError && error.code === "world.damaged")
+        setWorldDamaged(true);
       if (
         openPreviewRef.current &&
         error instanceof ApplicationGatewayError &&
@@ -525,25 +553,25 @@ export function App() {
       if (recoveryFamily === "manuscript") {
         await manuscriptSave.resolve(local.manuscript, (snapshot) =>
           saveDecision("manuscript", () =>
-            quiltorClient.application.manuscript.saveExpected(
-              snapshot,
-              persisted.manuscript.revision,
-            ),
+            quiltorClient.application.manuscript
+              .saveExpected(snapshot, persisted.manuscript.revision)
+              .then(goingOn),
           ),
         );
       } else if (recoveryFamily === "figures") {
         await figureSave.resolve(local.figures, (snapshot) =>
           saveDecision("figures", () =>
-            quiltorClient.application.storyWorld.saveExpected(snapshot, persisted.figures.revision),
+            quiltorClient.application.storyWorld
+              .saveExpected(snapshot, persisted.figures.revision)
+              .then(goingOn),
           ),
         );
       } else if (recoveryFamily === "storyboards") {
         await storyboardSave.resolve(local.storyboards, (snapshot) =>
           saveDecision("storyboards", () =>
-            quiltorClient.application.storyboards.saveExpected(
-              snapshot,
-              persisted.storyboards.revision,
-            ),
+            quiltorClient.application.storyboards
+              .saveExpected(snapshot, persisted.storyboards.revision)
+              .then(goingOn),
           ),
         );
       }
@@ -604,7 +632,28 @@ export function App() {
   // A draft kept on this device (T-58 P7b, T-427) is offered once the same person opens the same
   // world again. Closing the offer decides nothing; it returns next time.
   const draftOffer = drafts.offer;
-  const [draftOfferStatus, setDraftOfferStatus] = useState({ busy: false, error: "" });
+  const [draftOfferStatus, setDraftOfferStatus] = useState({
+    busy: false,
+    overdue: false,
+    error: "",
+  });
+  // The takeover under way: answered, given up by closing the offer, or neither (T-427-3).
+  const adoptionRef = useRef<{ abandoned: boolean; binding: WorldBinding | null } | null>(null);
+  // The family whose draft is being taken over, until the answer, giving up, or 30 s: no save of
+  // it is tried again on its own meanwhile (F-427-11).
+  const [adopting, setAdopting] = useState<DocumentFamily | null>(null);
+  const liveRecoveryRef = useLatest(recoveryFamily);
+  const adoptingRef = useLatest(adopting);
+  // A save that failed for want of a server is tried again on its own (T-427, plan 2.7) -- not
+  // while a comparison is open, which it always is while a newer version waits for the author
+  // (it cannot be closed then), and not while a draft of the family is being taken over. After
+  // the session was left nothing is tried either: `bound` refuses every save then, which is no
+  // failure to try again.
+  useSaveRetry(
+    saveByFamily,
+    (family) => liveRecoveryRef.current === null && adoptingRef.current !== family,
+  );
+
   const busyPhases = new Set(["dirty", "saving", "error"]);
   const unsavedNow = {
     manuscript: busyPhases.has(manuscriptSave.phase),
@@ -638,7 +687,8 @@ export function App() {
         expectedRevision: number,
         continues?: readonly SaveMark[],
         onSent?: (mark: SaveMark) => void,
-      ) => Promise<{ warnings?: readonly string[]; world?: WorldInfo }>;
+      ) => Promise<ExpectedSaveResult>;
+      leaveLine: () => void;
     };
   const draftHistory = (family: DocumentFamily) =>
     (family === "manuscript"
@@ -655,6 +705,8 @@ export function App() {
     const history = draftHistory(family);
     // The offer covers the page while it is being taken over, but not every way to change it.
     const typedMeanwhile = saveByFamily[family].isDirty;
+    const status = (next: Partial<typeof draftOfferStatus> = {}) =>
+      setDraftOfferStatus({ busy: false, overdue: false, error: "", ...next });
     // The server holds another version than the one the draft was written on, or it cannot
     // be told which that was: the draft stands as the unsaved local version and the recovery
     // dialog compares -- the existing conflict path, never a silent overwrite.
@@ -664,24 +716,51 @@ export function App() {
       setDocumentsLoad((load) => load && { ...load, state: "pending" });
       history.change(draft.value, { replacesText: true });
       setRecoveryFamily(family);
-      setDraftOfferStatus({ busy: false, error: "" });
+      status();
     };
     if (draft.baseRevision === undefined) {
       holdForDecision();
       return;
     }
     const baseRevision = draft.baseRevision;
-    setDraftOfferStatus({ busy: true, error: "" });
+    const attempt = { abandoned: false, binding: documentsBinding.current };
+    adoptionRef.current = attempt;
+    // The answer still belongs to what is on the screen: not given up, the same documents.
+    const sameDocuments = () =>
+      attempt.binding !== null &&
+      documentsBinding.current === attempt.binding &&
+      session.isSelected(attempt.binding);
+    const stillHere = () =>
+      adoptionRef.current === attempt && !attempt.abandoned && sameDocuments();
+    // An answer that decides nothing here still ends the wait of its offer, unless another
+    // takeover has begun since (F-427-14).
+    const endWait = () => {
+      if (adoptionRef.current === attempt) status();
+    };
+    status({ busy: true });
+    setAdopting(family);
+    let overdue: number | undefined;
     try {
       const saving = bound(
         family,
         () =>
-          draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) =>
-            drafts.takenOver(found, mark),
-          ),
+          draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) => {
+            drafts.takenOver(found, mark);
+            overdue = window.setTimeout(() => {
+              setAdopting((current) => (current === family ? null : current));
+              if (stillHere()) status({ busy: true, overdue: true });
+            }, ADOPT_WAIT_MS);
+          }),
         true,
       );
       const result = await saving;
+      if (!stillHere()) {
+        // Given up: the page stands on a line of its own and decides nothing here. Saved after
+        // all, the author is told so -- unless the documents changed in the meantime.
+        if (attempt.abandoned && sameDocuments()) setAdoptedLate(family);
+        endWait();
+        return;
+      }
       rememberMirrorWarning(family, result);
       if (typedMeanwhile()) {
         // The server has the draft, the page has other text: both stand until the author has
@@ -691,7 +770,12 @@ export function App() {
         setPendingLoads([...pendingLoadsRef.current, family]);
         setDocumentsLoad((load) => load && { ...load, state: "pending" });
         setRecoveryFamily(family);
-        setDraftOfferStatus({ busy: false, error: "" });
+        status();
+        return;
+      }
+      // The page goes on from the draft; where it cannot, it is given up (F-427-10).
+      if (!(result.goOn?.() ?? true)) {
+        status();
         return;
       }
       // Saved: shown as the persisted state, not counted as an edit to save again.
@@ -700,6 +784,10 @@ export function App() {
       drafts.loaded(family, draft.value);
       drafts.discard(found);
     } catch (reason) {
+      if (!stillHere()) {
+        endWait();
+        return;
+      }
       // Text typed meanwhile is not put aside for the draft, which is offered again after it.
       if (
         reason instanceof ApplicationGatewayError &&
@@ -709,8 +797,7 @@ export function App() {
         holdForDecision();
         return;
       }
-      setDraftOfferStatus({
-        busy: false,
+      status({
         error: isSessionEnded(reason)
           ? t("saveSessionEnded")
           : reason instanceof Error
@@ -718,17 +805,33 @@ export function App() {
             : t("saveFailed"),
       });
       return;
+    } finally {
+      clearTimeout(overdue);
+      setAdopting((current) => (current === family ? null : current));
+      if (adoptionRef.current === attempt) adoptionRef.current = null;
     }
-    setDraftOfferStatus({ busy: false, error: "" });
+    status();
   };
   const discardDraft = ({ found }: DraftOffer) => {
     drafts.discard(found);
-    setDraftOfferStatus({ busy: false, error: "" });
+    setDraftOfferStatus({ busy: false, overdue: false, error: "" });
   };
   const postponeDraft = ({ found }: DraftOffer) => {
+    // Closed while the takeover is not answered: given up. What the page saves from now on goes
+    // on a line of its own, and the draft stays for the next visit.
+    const attempt = adoptionRef.current;
+    if (attempt) {
+      attempt.abandoned = true;
+      draftGateway(found.family).leaveLine();
+    }
     drafts.postpone(found);
-    setDraftOfferStatus({ busy: false, error: "" });
+    setDraftOfferStatus({ busy: false, overdue: false, error: "" });
   };
+  // The hint goes once the comparison it announces has come.
+  if (adoptedLate && saveByFamily[adoptedLate].failure instanceof ApplicationGatewayError) {
+    const failure = saveByFamily[adoptedLate].failure as ApplicationGatewayError;
+    if (failure.category === "conflict") setAdoptedLate(null);
+  }
   // What is open belongs in the status line. The numbers are here anyway; every workspace
   // counts the thing it can give an account of.
   const summary = useMemo(() => {
@@ -1028,6 +1131,8 @@ export function App() {
         world={session.world}
         needsSignIn={session.needsSignIn}
         authError={session.authError}
+        opening={session.opening}
+        onLeaveOpening={session.close}
         loadError={session.loadError}
         ready={Boolean(session.world && manuscript && figures && storyboards)}
         theme={preference}
@@ -1085,17 +1190,25 @@ export function App() {
               version={shell.version}
               summary={summary}
               notice={
+                worldDamaged ||
                 session.world.preview ||
                 blockedAction ||
                 connectionLost ||
                 noSpaceFamily ||
-                roomMade ? (
+                roomMade ||
+                adoptedLate ? (
                   <>
-                    {session.world.preview && (
-                      <ExamplePreviewNotice
-                        expired={session.previewExpired}
-                        onOpenNew={() => void openFreshExample()}
+                    {worldDamaged ? (
+                      <WorldDamagedNotice
+                        onDownload={documentsReady ? () => setWorldTextOpen(true) : undefined}
                       />
+                    ) : (
+                      session.world.preview && (
+                        <ExamplePreviewNotice
+                          expired={session.previewExpired}
+                          onOpenNew={() => void openFreshExample()}
+                        />
+                      )
                     )}
                     <ShellNotice
                       blocked={blockedAction}
@@ -1111,7 +1224,13 @@ export function App() {
                           : null
                       }
                       roomMade={roomMade}
-                      onDismiss={() => setBlockedAction(null)}
+                      adoptedLate={adoptedLate !== null}
+                      onDismiss={() => {
+                        // Only the message shown: a blocked action stands in front of the hint,
+                        // which is still to be read once it is closed (F-427-16).
+                        if (blockedAction) setBlockedAction(null);
+                        else setAdoptedLate(null);
+                      }}
                     />
                   </>
                 ) : undefined
@@ -1172,6 +1291,15 @@ export function App() {
                 }}
               />
             )}
+            {worldTextOpen && !recoveryFamily && (
+              <RecoveryDialog
+                worldText
+                manuscript={manuscript}
+                figures={figures}
+                storyboards={storyboards}
+                onClose={() => setWorldTextOpen(false)}
+              />
+            )}
             {draftOffer && !recoveryFamily && (
               <DraftOfferDialog
                 key={draftOffer.found.key}
@@ -1189,6 +1317,7 @@ export function App() {
                       )
                 }
                 busy={draftOfferStatus.busy}
+                overdue={draftOfferStatus.overdue}
                 error={draftOfferStatus.error}
                 onAdopt={() => void adoptDraft(draftOffer)}
                 onDiscard={() => discardDraft(draftOffer)}

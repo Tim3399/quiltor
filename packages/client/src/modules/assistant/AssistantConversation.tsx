@@ -1,4 +1,3 @@
-import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import { Bot, Check, EyeOff, Pencil, RotateCw } from "lucide-react";
 import type { RefObject } from "react";
 import {
@@ -14,7 +13,10 @@ import {
 import { type MessageKey, useI18n } from "../../i18n";
 import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
+import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
+import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import { useEngineWaiting } from "./engines/useEngineWaiting";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -75,6 +77,7 @@ export function AssistantConversation({
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
+  const waiting = useEngineWaiting();
   return (
     <div className="assistant-messages">
       {!entries.length && (
@@ -132,12 +135,13 @@ export function AssistantConversation({
           showValue
         />
       )}
-      {sending && !batchProgress && (
+      {/* No live region here: the engine's panel announces the wait and says more about it. */}
+      {sending && (waiting || !batchProgress) && (
         <div className="assistant-thinking">
           <span />
           <span />
           <span />
-          {t("assistantSearchingWorld")}
+          {t(waiting ? "webllmWaitingShort" : "assistantSearchingWorld")}
         </div>
       )}
       <div ref={endRef} />
@@ -181,6 +185,7 @@ function AssistantExchange({
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
+      <ExtractionMissingAnnouncement reply={reply} />
       {/* Only while the job can be cancelled: the composer's button stands there as long. */}
       {sending && entry.jobNotice && entry.jobId && !reply && !entry.error && (
         <Alert tone="warning" role="status">
@@ -218,6 +223,7 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
+          <ExtractionMissingNotice reply={reply} />
           <p>{resolveAssistantMessage(reply, t)}</p>
           {!!reply.clarification?.candidates.length && (
             <div className="assistant-broadscope">

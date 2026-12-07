@@ -18,6 +18,7 @@ from quiltor.application import (
     ApplicationUnavailable,
     PdfExportUnavailable,
     RevisionConflict,
+    WorldDamaged,
 )
 
 _STATUS_CODES = {
@@ -104,7 +105,9 @@ def from_exception(error: Exception) -> HttpError:
 def _from_exception(error: Exception) -> HttpError:
     if isinstance(error, ApplicationError):
         status = 400
-        if isinstance(error, (RevisionConflict, ApplicationConflict)):
+        if isinstance(error, WorldDamaged):
+            status = 500
+        elif isinstance(error, (RevisionConflict, ApplicationConflict)):
             status = 409
         elif isinstance(error, ApplicationGatewayError):
             status = 502

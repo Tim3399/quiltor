@@ -49,6 +49,9 @@ export function useWorldSession(
   const [trash, setTrash] = useState<(WorldInfo & { deletedAt: string })[] | null>(null);
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [authError] = useState(() => new URLSearchParams(location.search).get("authError"));
+  // The address names a world and it is on its way: the catalog may be in while the world is
+  // not, and the world selection is not what the author is waiting for (T-469).
+  const [opening, setOpening] = useState(() => new URLSearchParams(location.search).has("world"));
   const [loadError, setLoadError] = useState("");
   const [trashError, setTrashError] = useState("");
   const [previewExpired, setPreviewExpired] = useState(false);
@@ -132,11 +135,18 @@ export function useWorldSession(
           const generation = ++loadGeneration.current;
           pendingCreatedWorld.current = null;
           setLoadError("");
-          void loadWorld(quiltorClient.application.worlds.open(requested), generation, "url");
+          void loadWorld(quiltorClient.application.worlds.open(requested), generation, "url").then(
+            () => {
+              if (generation === loadGeneration.current) setOpening(false);
+            },
+          );
+        } else {
+          setOpening(false);
         }
       })
       .catch((error) => {
         if (!active || loadGeneration.current !== initialGeneration) return;
+        setOpening(false);
         if (error instanceof ApplicationGatewayError && error.category === "unauthorized") {
           setNeedsSignIn(true);
           return;
@@ -177,6 +187,7 @@ export function useWorldSession(
     (id: string) => {
       const generation = ++loadGeneration.current;
       pendingCreatedWorld.current = null;
+      setOpening(false);
       setLoadError("");
       return loadWorld(quiltorClient.application.worlds.open(id), generation, "open").then(
         () => undefined,
@@ -189,6 +200,7 @@ export function useWorldSession(
     (lang: string) => {
       const generation = ++loadGeneration.current;
       pendingCreatedWorld.current = null;
+      setOpening(false);
       setLoadError("");
       return loadWorld(quiltorClient.application.worlds.openExample(lang), generation, "open").then(
         () => undefined,
@@ -209,6 +221,7 @@ export function useWorldSession(
       const reuse = retry?.title === title && retry.backupUrl === backupUrl;
       if (!reuse) pendingCreatedWorld.current = null;
       const generation = ++loadGeneration.current;
+      setOpening(false);
       setLoadError("");
       // One key for this request until it succeeds or its input changes: the repeat of a create
       // whose answer was lost then gets the world the first one made, not a second (T-431).
@@ -305,6 +318,7 @@ export function useWorldSession(
     async (imported: WorldInfo) => {
       const generation = ++loadGeneration.current;
       pendingCreatedWorld.current = null;
+      setOpening(false);
       setLoadError("");
       const loaded = await loadWorld(
         Promise.resolve({ ok: true, world: imported }),
@@ -330,6 +344,7 @@ export function useWorldSession(
       quiltorClient.application.worlds.discardPreview(leaving.id);
     const generation = ++loadGeneration.current;
     pendingCreatedWorld.current = null;
+    setOpening(false);
     quiltorClient.application.worlds.select("");
     selection.current = { worldId: "", generation };
     setWorld(null);
@@ -362,6 +377,7 @@ export function useWorldSession(
     world,
     needsSignIn,
     authError,
+    opening,
     loadError,
     trash,
     trashError,

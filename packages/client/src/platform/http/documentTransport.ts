@@ -200,17 +200,35 @@ export function createDocumentTransport<TModel extends object>(
         throw invalidDocumentResponse();
       }
     }
+    const health =
+      record.health === "ok" || record.health === "damaged"
+        ? (record.health as "ok" | "damaged")
+        : undefined;
     return {
       ok: true as const,
       zeit: record.zeit,
       revision: record.revision,
       ...(record.warnings ? { warnings: record.warnings as Array<"backup.mirror_failed"> } : {}),
       ...(world ? { world } : {}),
+      ...(health ? { health } : {}),
     };
   };
 
   const isConflict = (reason: unknown) =>
     reason instanceof ApplicationGatewayError && reason.category === "conflict";
+
+  // What was saved is the version the author goes on with, unless another came meanwhile; the
+  // caller decides, once it shows what was saved.
+  const goingOn = (from: Line, selection: HttpWorldSelection, revision: number, on: Line) => {
+    let went: boolean | undefined;
+    return () => {
+      if (went === undefined) {
+        went = from === line && isCurrentWorldSelection(state, selection);
+        if (went) standOn(revision, on);
+      }
+      return went;
+    };
+  };
 
   const save = async (data: TModel) => {
     const on = currentLine();
@@ -249,9 +267,7 @@ export function createDocumentTransport<TModel extends object>(
     try {
       const result = await answer;
       if (unanswered?.on === on) unanswered = undefined;
-      // What was saved is the version the author goes on with, unless another came meanwhile.
-      if (from === line && isCurrentWorldSelection(state, selection)) standOn(result.revision, on);
-      return result;
+      return { ...result, goOn: goingOn(from, selection, result.revision, on) };
     } catch (reason) {
       if (!isConflict(reason)) unanswered = { body, on, selection };
       else if (unanswered?.on === on) unanswered = undefined;
@@ -282,5 +298,9 @@ export function createDocumentTransport<TModel extends object>(
     revision: () => state.revisions[kind],
     saveExpected,
     saveMark: () => currentLine().last,
+    leaveLine: () => {
+      standOn(state.revisions[kind], newLine());
+      unanswered = undefined;
+    },
   };
 }

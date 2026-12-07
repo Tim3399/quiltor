@@ -452,7 +452,10 @@ class AssistantJobRunner:
                 return
             with self._active_lock:
                 self._active_runtimes[job_id] = runtime
-            if self._stop.is_set():
+            # A cancel that came before the runtime was registered found nothing to close
+            # (cancel() sets the flag first, then looks here): see for ourselves, so the
+            # account's one slot is not held until the answer deadline (F-416-16).
+            if self._stop.is_set() or self.store.cancel_requested(job_id):
                 self._close_runtime(runtime)
             self._execute_guarded(job, runtime)
         except Exception as exc:  # noqa: BLE001 - a failed job is recorded, never kills the pool

@@ -201,6 +201,37 @@ QUILTOR_SIGN_IDENTITY
 QUILTOR_NOTARY_PROFILE
 ```
 
+### What the window keeps
+
+The desktop window keeps its local storage -- appearance, language, panel layout, the assistant's
+history in the window -- between starts:
+
+| System  | Where                                                                             |
+| ------- | --------------------------------------------------------------------------------- |
+| Windows | `%LOCALAPPDATA%\Quiltor\webview`                                                  |
+| macOS   | the application's own WebKit data under `~/Library`; not a folder Quiltor chooses |
+| Linux   | `~/.local/state/quiltor/webview`                                                  |
+
+With `QUILTOR_HOME` set it is `<QUILTOR_HOME>/webview`. The folder is not part of Quiltor's backups
+and exports, holds text unencrypted like any browser profile, and stays when Quiltor is uninstalled.
+Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the web view does not
+support shares, and what the window keeps would be copied along.
+
+The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
+window runs on another port, does not see what is kept for 8843, and on Windows and Linux forgets its
+own when it closes. Nothing is lost: it is there again with the next start on 8843. Two Quiltor at
+the same time on macOS share one sign-in and are not supported.
+
+A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it
+with one that is thrown away (Windows and Linux). Such folders are deleted when the window closes;
+what a killed window leaves is deleted by a later start that needs one. Where files cannot be locked
+(some network shares), a killed window's folder `quiltor-window-…` stays in the system's temporary
+folder for good.
+
+The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
+(checked in CI), on macOS WKWebView. On Linux the desktop app's PDF export has never run and is a
+known limit; `QUILTOR_PDF_RENDERER=system_browser` uses an installed Chrome instead.
+
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
 More details and the complete target matrix: [`distribution/README.md`](../../distribution/README.md)
@@ -399,6 +430,10 @@ processes.
 - Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
   file locks the rule does not apply: every start aborts the running jobs there. Do not delete
   the folder while a Quiltor runs.
+- **What interrupted imports and backups leave behind** is removed in the background by a
+  Quiltor that was alone on the data folder when it started, once it is older than 24 hours. The
+  log then says `storage.staging_swept` with the count. Beside another Quiltor, on a drive
+  without file locks or in linked subfolders of the data folder it removes nothing.
 - If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
   on, but later starts do not see it.
 

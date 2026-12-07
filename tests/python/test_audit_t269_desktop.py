@@ -548,8 +548,9 @@ class DesktopBindingTests(unittest.TestCase):
         source = Path(desktop_app.__file__).read_text(encoding="utf-8")
         self.assertIn("owner_url(port, web_application.identity)", source)
 
-    def test_the_port_probe_binds_loopback(self):
-        bound: list[tuple[str, int]] = []
+    def probe_calls(self, system: str) -> list[tuple[Any, ...]]:
+        """What `_free_port` asks of its socket, as if it ran on `system` (`os.name`)."""
+        calls: list[tuple[Any, ...]] = []
 
         class Probe:
             def __init__(self, *_args):
@@ -561,15 +562,45 @@ class DesktopBindingTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
+            def setsockopt(self, *args):
+                calls.append(("setsockopt", *args))
+
             def bind(self, address):
-                bound.append(address)
+                calls.append(("bind", address))
 
             def getsockname(self):
                 return ("127.0.0.1", 8000)
 
-        with patch.object(desktop_app.socket, "socket", Probe):
+        # Only `_free_port`'s view of the system changes; `os` itself stays as it is (T-481).
+        with (
+            patch.object(desktop_app.socket, "socket", Probe),
+            patch.object(desktop_app, "os", SimpleNamespace(name=system)),
+        ):
             desktop_app._free_port()
-        self.assertEqual(bound[0][0], "127.0.0.1")
+        return calls
+
+    def test_the_port_probe_binds_loopback(self):
+        for system in ("posix", "nt"):
+            with self.subTest(system=system):
+                binds = [call for call in self.probe_calls(system) if call[0] == "bind"]
+                self.assertEqual(binds[0][1][0], "127.0.0.1")
+
+    def test_on_posix_the_probe_reuses_the_address_before_it_binds(self):
+        # The server binds with allow_reuse_address; the probe must ask the same way (T-458).
+        calls = self.probe_calls("posix")
+        self.assertEqual(
+            calls[:2],
+            [
+                ("setsockopt", socket.SOL_SOCKET, socket.SO_REUSEADDR, 1),
+                ("bind", ("127.0.0.1", desktop_app.DEFAULT_PORT)),
+            ],
+        )
+
+    def test_on_windows_the_probe_does_not_reuse_the_address(self):
+        # There SO_REUSEADDR would let two servers share the port.
+        calls = self.probe_calls("nt")
+        self.assertEqual([call for call in calls if call[0] == "setsockopt"], [])
+        self.assertEqual(calls[0], ("bind", ("127.0.0.1", desktop_app.DEFAULT_PORT)))
 
     @unittest.expectedFailure
     def test_s269_3_the_desktop_binds_loopback_whatever_the_environment_says(self):

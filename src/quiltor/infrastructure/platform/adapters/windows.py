@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
-from quiltor.infrastructure.platform.constants import APP_NAME
+from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UNREADABLE
 from quiltor.infrastructure.platform.ports import AppDirectories
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
@@ -136,6 +136,40 @@ def in_os_app_package() -> bool:
         return result != appmodel_error_no_package
     except Exception:  # noqa: BLE001 - any probe failure means "not packaged"
         return False
+
+
+def process_start(pid: int) -> str | None:
+    """The creation time kernel32 reports; None once the process has exited."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    query_limited_information = 0x1000
+    handle = kernel32.OpenProcess(query_limited_information, False, pid)
+    if not handle:
+        # Only "no such process" means gone; a process we may not open still runs (F-473-3).
+        error_invalid_parameter = 87
+        if ctypes.get_last_error() == error_invalid_parameter:
+            return None
+        return PROCESS_START_UNREADABLE
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not kernel32.GetProcessTimes(handle, *(ctypes.byref(item) for item in times)):
+            return None
+        created = times[0]
+        exit_code = wintypes.DWORD()
+        still_active = 259
+        if kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)) and (
+            exit_code.value != still_active
+        ):
+            return None
+        return str((created.dwHighDateTime << 32) | created.dwLowDateTime)
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 def os_name() -> str:

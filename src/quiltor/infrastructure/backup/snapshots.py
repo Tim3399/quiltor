@@ -20,6 +20,7 @@ adding it is a format bump handled at read time.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import json
@@ -63,11 +64,14 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups import WorldBackupContext as BackupContext
 from quiltor.application.backups.ports import SnapshotKind
+from quiltor.application.backups.types import CopyCheck
+from quiltor.application.errors import WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
 TEXT_DIRS = ("manuscripts", "profiles")
@@ -83,6 +87,7 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 # The kind of each snapshot lives beside index.jsonl, not in the manifest: the
 # manifest is hashed into the snapshot id and fail-closed for every older build.
 LABELS_NAME = "labels.jsonl"
+BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
@@ -272,7 +277,7 @@ def _install_world(
         destination.parent.mkdir(parents=True, exist_ok=True)
         _assert_no_link_or_reparse(destination.parent)
 
-    with tempfile.TemporaryDirectory(prefix="quiltor-restore-") as directory:
+    with restore_staging("quiltor-restore-") as directory:
         staged = Path(directory) / DATABASE_NAME
         staged.write_bytes(database)
         _validate_sqlite_database(staged)
@@ -410,10 +415,15 @@ class SnapshotStore:
         *,
         now: Callable[[], datetime] = datetime.now,
         structured_logger: StructuredLogger | None = None,
+        # "damaged" keeps a copy of the world from becoming a version (T-439).
+        check_copy: Callable[[Path], CopyCheck] | None = None,
+        is_damage: Callable[[BaseException], bool] = lambda _error: False,
     ):
         self._history_dir = history_dir
         self._remote_gateway = remote_gateway
         self._structured_logger = structured_logger
+        self._check_copy = check_copy
+        self._is_damage = is_damage
         # Tests hand in a clock to give snapshots distinct dates; the server never does.
         self._now = now
         # What a chapter looked like in one snapshot, by (snapshot id, chapter id). A
@@ -473,13 +483,20 @@ class SnapshotStore:
         target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-rename so a crash cannot leave a half-written blob that its
         # own name claims is complete content.
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
-            handle.write(zlib.compress(payload, 6))
-            # The index entry that names this blob is durable; what it names must be first.
-            handle.flush()
-            os.fsync(handle.fileno())
-            staged = Path(handle.name)
-        staged.replace(target)
+        # The prefix is what the sweep of a later start knows (T-435).
+        descriptor, raw = tempfile.mkstemp(prefix=BLOB_STAGING_PREFIX, dir=target.parent)
+        staged = Path(raw)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(zlib.compress(payload, 6))
+                # The index entry that names this blob is durable; what it names must be first.
+                handle.flush()
+                os.fsync(handle.fileno())
+            staged.replace(target)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                staged.unlink(missing_ok=True)
+            raise
         return digest
 
     def _read_blob(self, ctx: HistoryContext, digest: str) -> bytes:
@@ -705,7 +722,14 @@ class SnapshotStore:
 
     # ------------------------------------------------------------- world state
 
-    def _collect(self, ctx: HistoryContext) -> dict[str, bytes]:
+    def _damaged(self, ctx: HistoryContext, check: CopyCheck) -> WorldDamaged:
+        if self._structured_logger is not None:
+            self._structured_logger.event(
+                "warning", "world.damaged", world_id=ctx.database.stem, **check.log_fields()
+            )
+        return WorldDamaged()
+
+    def _collect(self, ctx: HistoryContext, *, verify: bool = False) -> dict[str, bytes]:
         """The world exactly as it stands right now: the database plus the
         human-readable mirrors, read straight from where they live. There is no
         staging copy to keep in sync."""
@@ -718,13 +742,22 @@ class SnapshotStore:
                 # A sqlite connection's own context manager controls only the
                 # transaction; ``closing`` also releases both file handles before
                 # the staged database is read and its temporary directory removed.
-                with (
-                    closing(sqlite3.connect(ctx.database)) as source,
-                    closing(sqlite3.connect(target)) as destination,
-                    source,
-                    destination,
-                ):
-                    source.backup(destination)
+                try:
+                    with (
+                        closing(sqlite3.connect(ctx.database)) as source,
+                        closing(sqlite3.connect(target)) as destination,
+                        source,
+                        destination,
+                    ):
+                        source.backup(destination)
+                except sqlite3.Error as error:
+                    if verify and self._is_damage(error):
+                        raise self._damaged(ctx, CopyCheck("damaged", "copy", error)) from error
+                    raise
+                if verify and self._check_copy is not None:
+                    check = self._check_copy(target)
+                    if check.health == "damaged":
+                        raise self._damaged(ctx, check) from check.error
                 files[DATABASE_NAME] = target.read_bytes()
         for directory, name in ((ctx.manuscripts, "manuscripts"), (ctx.profiles, "profiles")):
             if not directory.exists():
@@ -785,7 +818,7 @@ class SnapshotStore:
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
-        current = self._collect(ctx)
+        current = self._collect(ctx, verify=True)
         previous_entry = self._resolve(ctx, "HEAD")
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []

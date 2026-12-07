@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -24,8 +25,8 @@ _NODE_FIELDS = {
 _EDGE_FIELDS = {"id", "boardId", "sourceNodeId", "targetNodeId"}
 
 
-def load(db_path: Path | None = None) -> dict[str, Any]:
-    with connection(db_path) as database:
+def load(db_path: Path | None = None, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
+    with nullcontext(conn) if conn is not None else connection(db_path) as database:
         extension_row = database.execute(
             "SELECT value FROM meta WHERE key='storyboards_extra_json'"
         ).fetchone()

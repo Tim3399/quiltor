@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { Alert, Button, ConfirmDialog, EmptyState, TextArea } from "../../design";
 import type { Translate } from "../../i18n";
 import { useI18n } from "../../i18n";
-import { applicationErrorMessage, quiltorClient } from "../../platform";
+import { applicationErrorMessage, quiltorClient, type RestoreKeys } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
 import type { SnapshotInfo } from "./model";
 import { describePath, type PathKind } from "./pathNames";
@@ -94,6 +94,7 @@ export function VersionsPanel({
   autoFocusNote = false,
   onDocumentsReplaced,
   onBusyChange,
+  restoreKeys,
 }: {
   flush: () => Promise<void>;
   /** Put the cursor into the note field once it is there (the "save a version" entry points). */
@@ -102,6 +103,8 @@ export function VersionsPanel({
   onDocumentsReplaced: () => void;
   /** Reports a running or just finished restore, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
+  /** Kept by the dialog: the confirmation closes on every failure, the key must not. */
+  restoreKeys: RestoreKeys;
 }) {
   const { t, locale } = useI18n();
   const [commits, setCommits] = useState<SnapshotInfo[]>([]),
@@ -223,7 +226,9 @@ export function VersionsPanel({
     try {
       // A failed save must not be overwritten by the restore: nothing reaches the server then.
       await flush();
-      await quiltorClient.application.history.restore(target.hash);
+      await restoreKeys.attempt(`version:${target.hash}`, (key) =>
+        quiltorClient.application.history.restore(target.hash, key),
+      );
       onDocumentsReplaced();
       setRestoreTarget(null);
       setRestored(true);

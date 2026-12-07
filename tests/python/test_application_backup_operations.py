@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 from quiltor.application.backups import BackupUseCases, WorldBackupContext
@@ -45,6 +45,8 @@ class _FreshWorlds:
         owner_sub: str,
         previous_revisions: dict[str, int],
         restore_id: str,
+        target: Path,
+        request: Any = None,
     ) -> None:
         assert restore_id
         self.finalized = (staged.name, owner_sub, previous_revisions)
@@ -135,7 +137,7 @@ class ApplicationBackupOperationTests(unittest.TestCase):
                     {"manuscript": 0, "figures": 0},
                 ),
             )
-            self.assertEqual(result["snapshot"], "snapshot-1")
+            self.assertEqual(result["restored"], "snapshot-1")
             self.assertEqual(result["title"], "Remote title")
             context, _, fetch = present(snapshots.restored)
             self.assertEqual(context.endpoint_url, "https://backup.test")

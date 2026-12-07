@@ -7,14 +7,24 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from quiltor.application.backups.errors import BackupSnapshotNotFound
+from quiltor.application.backups.before_restore import keep_before_restore
+from quiltor.application.backups.errors import (
+    BackupSnapshotNotFound,
+    RestoreAlreadyDone,
+)
 from quiltor.application.backups.ports import (
     BackupLoginGateway,
     BackupRepository,
     RemoteBackupGateway,
     SnapshotHistory,
 )
-from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
+from quiltor.application.backups.types import (
+    BackupAuthorization,
+    RestoreReceipt,
+    RestoreRequest,
+    WorldBackupContext,
+)
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
 from quiltor.application.telemetry import UseCaseObserver
@@ -39,6 +49,7 @@ class BackupUseCases:
         self._remote = remote
         self._login = login
         self._observer = observer
+        self._repeats = RestoreRepeats(local_backups, documents)
 
     def list_local(self, backups: Path) -> list[dict[str, Any]]:
         return self._local.list_local(backups)
@@ -59,10 +70,21 @@ class BackupUseCases:
             "keep": self._local.keep,
         }
 
-    def restore_local(self, name: str, location: DocumentLocation) -> dict[str, Any]:
+    def restore_local(
+        self, name: str, location: DocumentLocation, request_key: str | None = None
+    ) -> dict[str, Any]:
         with self._observer.observe("backup", "restore_local"):
-            checkpoint = self._documents.revision_checkpoint(location.database)
-            self._local.restore_local(name, location.database, location.backups, checkpoint)
+            what = restore_what("local", name)
+            receipt, checkpoint = self._repeats.begin(location.database, request_key, what)
+            if receipt is not None:
+                return dict(receipt.answer)
+            request = RestoreRequest(request_key, what, {"ok": True}) if request_key else None
+            try:
+                self._local.restore_local(
+                    name, location.database, location.backups, checkpoint, request
+                )
+            except RestoreAlreadyDone as done:
+                return dict(done.receipt.answer)
             try:
                 manuscript = self._documents.load("manuscript", location.database)
                 story_world = self._documents.load("figures", location.database)
@@ -122,9 +144,22 @@ class BackupUseCases:
         snapshot_id: str,
         endpoint: str,
         authorization: BackupAuthorization,
+        request_key: str | None = None,
     ) -> dict[str, Any]:
         with self._observer.observe("backup", "restore_remote"):
-            return self._restore_remote(world_id, owner_sub, snapshot_id, endpoint, authorization)
+            try:
+                return self._restore_remote(
+                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key
+                )
+            except RestoreAlreadyDone as done:
+                return self._remote_answer(world_id, owner_sub, done.receipt)
+
+    def _remote_answer(
+        self, world_id: str, owner_sub: str, receipt: RestoreReceipt
+    ) -> dict[str, Any]:
+        """A receipt holds no title; the restored world has it."""
+        title = self._worlds.open(world_id, owner_sub).summary.title
+        return {**receipt.answer, "title": title}
 
     def _restore_remote(
         self,
@@ -133,7 +168,13 @@ class BackupUseCases:
         snapshot_id: str,
         endpoint: str,
         authorization: BackupAuthorization,
+        request_key: str | None,
     ) -> dict[str, Any]:
+        database = self._worlds.paths_for(world_id).documents.database
+        what = restore_what("server", snapshot_id)
+        receipt, previous_revisions = self._repeats.begin(database, request_key, what, owner_sub)
+        if receipt is not None:
+            return self._remote_answer(world_id, owner_sub, receipt)
         try:
             opened = self._worlds.open(world_id, owner_sub)
         except FileNotFoundError:
@@ -146,11 +187,8 @@ class BackupUseCases:
             location,
             title=opened.summary.title if opened is not None else "",
         )
-        previous_revisions = self._documents.revision_checkpoint(location.database)
         if self._documents.exists(location.database):
-            self._history.commit(
-                context, "Before restore", push=False, authorization=None, kind="before-restore"
-            )
+            keep_before_restore(self._history, self._local, context, location)
         available = self._remote.snapshots(context, authorization)
         if not available:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
@@ -168,26 +206,35 @@ class BackupUseCases:
         )
         if entry is None:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
-        result = self._history.restore(
+        answer = {**restore_answer(entry), "created": entry.get("created", "")}
+        request = RestoreRequest(request_key, what, answer) if request_key else None
+        self._history.restore(
             context,
             entry,
             fetch=lambda digest: self._remote.fetch_blob(context, digest, authorization),
             prepare=lambda staged: self._worlds.prepare_restore(
-                staged, owner_sub, previous_revisions, uuid.uuid4().hex
+                staged,
+                owner_sub,
+                previous_revisions,
+                uuid.uuid4().hex,
+                location.database,
+                request,
             ),
             guard=lambda database: self._worlds.check_restore_target(
-                database, owner_sub, previous_revisions
+                database, owner_sub, previous_revisions, request
             ),
         )
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)
-        return {
-            "ok": True,
-            **result,
-            "title": entry.get("title", ""),
-            "created": entry.get("created", ""),
-        }
+        return {**answer, "title": entry.get("title", "")}
+
+    def version_restored(
+        self, location: DocumentLocation, revision_id: str, request_key: str | None
+    ) -> RestoreReceipt | None:
+        """The receipt of this very request, for what a route does before a restore begins."""
+        what = restore_what("version", revision_id)
+        return self._repeats.receipt(location.database, request_key, what)
 
     def restore_version(
         self,
@@ -196,6 +243,8 @@ class BackupUseCases:
         world_id: str,
         owner_sub: str,
         revision_id: str,
+        request_key: str | None = None,
+        promote: bool = False,
     ) -> dict[str, Any]:
         """Put a version from the world's own local history back in place.
 
@@ -204,6 +253,12 @@ class BackupUseCases:
         from the local store (`fetch=None`). A missing blob fails before the swap.
         """
         with self._observer.observe("backup", "restore_version"):
+            what = restore_what("version", revision_id)
+            receipt, previous_revisions = self._repeats.begin(
+                location.database, request_key, what, owner_sub
+            )
+            if receipt is not None:
+                return dict(receipt.answer)
             entry = next(
                 (
                     candidate
@@ -214,27 +269,29 @@ class BackupUseCases:
             )
             if entry is None:
                 raise BackupSnapshotNotFound(params={"operation": "restore_version"})
-            previous_revisions = self._documents.revision_checkpoint(location.database)
             if self._documents.exists(location.database):
-                self._history.commit(
-                    context, "Before restore", push=False, authorization=None, kind="before-restore"
+                keep_before_restore(self._history, self._local, context, location)
+            answer = restore_answer(entry)
+            request = RestoreRequest(request_key, what, answer, promote) if request_key else None
+            try:
+                self._history.restore(
+                    context,
+                    entry,
+                    fetch=None,
+                    prepare=lambda staged: self._worlds.prepare_restore(
+                        staged,
+                        owner_sub,
+                        previous_revisions,
+                        uuid.uuid4().hex,
+                        location.database,
+                        request,
+                    ),
+                    guard=lambda database: self._worlds.check_restore_target(
+                        database, owner_sub, previous_revisions, request
+                    ),
                 )
-            result = self._history.restore(
-                context,
-                entry,
-                fetch=None,
-                prepare=lambda staged: self._worlds.prepare_restore(
-                    staged, owner_sub, previous_revisions, uuid.uuid4().hex
-                ),
-                guard=lambda database: self._worlds.check_restore_target(
-                    database, owner_sub, previous_revisions
-                ),
-            )
-            answer = {
-                "ok": True,
-                "restored": result.get("restored", entry["id"]),
-                "files": result.get("files", 0),
-            }
+            except RestoreAlreadyDone as done:
+                return dict(done.receipt.answer)
             try:
                 refreshed = self._worlds.refresh_mirrors(world_id)
             except Exception:  # noqa: BLE001 - the authoritative restore already committed

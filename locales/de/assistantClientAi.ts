@@ -25,6 +25,8 @@ export const assistantClientAi = {
     "Das Modell für die KI im Browser liegt noch nicht auf diesem Gerät. Lade es zuerst oben unter „KI im Browser“ herunter.",
   assistantEngineErrorUnavailable:
     "Die KI im Browser konnte nicht antworten. Versuche es noch einmal oder lade die Seite neu.",
+  assistantEngineErrorGpuNotBack:
+    "Die Grafikkarte ist nicht rechtzeitig zurückgekommen, die Anfrage wurde nicht beantwortet. Warte kurz und stelle sie noch einmal. Hilft das nicht, lade die Seite neu.",
   assistantEngineErrorClientUnavailable:
     "Dieser Browser hat den Auftrag nicht übernommen. Lass den Tab mit dem Assistenten geöffnet und versuche es noch einmal.",
   assistantEngineErrorProvider:
@@ -38,7 +40,7 @@ export const assistantClientAi = {
   assistantErrorExtractionIncomplete:
     "Das Kapitel ließ sich nicht vollständig auswerten, zum Beispiel weil die Zeit für einen Teil oder den ganzen Auftrag abgelaufen ist. Es wurde nichts übernommen.",
   assistantErrorExtractionPartFailed:
-    "Die Auswertung brach in einem späteren Teil des Kapitels ab. Es wurde nichts übernommen; ein neuer Versuch beginnt wieder beim ersten Teil.",
+    "Von der Auswahl konnte kein Teil ausgewertet werden. Es wurde nichts übernommen. Versuche es noch einmal.",
   assistantEngineErrorUnknown: "Die eigene Engine konnte den Auftrag nicht ausführen.",
   webllmTitle: "KI im Browser",
   webllmChecking: "Prüfe, ob das Modell schon auf diesem Gerät liegt …",
@@ -51,5 +53,10 @@ export const assistantClientAi = {
   webllmReadyStatus: "Im Browser · geladen",
   webllmModelActions: "Modell-Aktionen",
   webllmRemoveModel: "Modell entfernen",
+  // Nach einem GPU-Reset, solange ein Auftrag auf die Grafikkarte wartet (T-433).
+  webllmWaiting:
+    "Die Grafikkarte ist gerade nicht verfügbar. Quiltor wartet und macht von selbst weiter, das kann etwas mehr als zwei Minuten dauern. Du kannst die Anfrage abbrechen.",
+  // Am laufenden Auftrag im Gespräch; der lange Text steht im Panel (D-390).
+  webllmWaitingShort: "Wartet auf die Grafikkarte …",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };

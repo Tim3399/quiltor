@@ -125,14 +125,17 @@ class DocumentUseCases:
                         "invalid chapter story-time reference",
                         params=params,
                     )
-            if promote:
+            health = (
                 self._local_backups.backup_if_due(location.database, location.backups)
+                if promote
+                else None
+            )
             stored = self._documents.save(
                 kind, state, expected_revision, location.database, promote=promote, writer=writer
             )
             if stored.outcome == "repeated":
                 # Nothing was written, so the mirrors stay as they are too.
-                return DocumentSaveResult(stored.revision, outcome=stored.outcome)
+                return DocumentSaveResult(stored.revision, health=health, outcome=stored.outcome)
             try:
                 with self._observer.observe("backup", f"mirror_{kind}"):
                     if kind == "manuscript":
@@ -151,9 +154,9 @@ class DocumentUseCases:
                 # The authoritative document and revision have already committed. A failed
                 # derived mirror must not turn that acknowledged write into a stale retry.
                 return DocumentSaveResult(
-                    stored.revision, ("backup.mirror_failed",), outcome=stored.outcome
+                    stored.revision, ("backup.mirror_failed",), health, outcome=stored.outcome
                 )
-            return DocumentSaveResult(stored.revision, outcome=stored.outcome)
+            return DocumentSaveResult(stored.revision, health=health, outcome=stored.outcome)
 
 
 __all__ = ["DocumentUseCases", "InvalidChapterStoryTime", "InvalidDocumentState"]

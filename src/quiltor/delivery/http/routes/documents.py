@@ -184,6 +184,7 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
             "revision": updated_revision,
             **({"warnings": list(saved.warnings)} if saved.warnings else {}),
             **({"world": promoted} if promoted is not None else {}),
+            **({"health": saved.health} if saved.health in {"ok", "damaged"} else {}),
         },
         headers={"ETag": f'"{updated_revision}"'},
     )
@@ -238,4 +239,7 @@ def book_pdf(handler, request: Request, app) -> None:
                 exit_code=error.exit_code,
             )
         raise
+    finally:
+        # On a failure's answer too: the print window was open either way.
+        app.keep_signed_in(handler)
     handler.send_pdf(body)

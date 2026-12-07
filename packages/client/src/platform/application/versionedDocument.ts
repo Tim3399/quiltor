@@ -20,14 +20,20 @@ export interface VersionedDocumentGateway<T> {
    * `continues` names earlier saves the data contains, from a page that is gone: a draft
    * taken over after a reload goes on from a save whose answer never arrived. The save is a
    * line of work of its own; `onSent` gets its mark in the same step in which it is sent, and is
-   * not called where it is not. Once it has succeeded, save() goes on with it.
+   * not called where it is not. save() goes on with it only once the caller says so with
+   * `goOn()` on the result: the caller shows the text it saved, or does not.
    */
   saveExpected(
     data: T,
     expectedRevision: number,
     continues?: readonly SaveMark[],
     onSent?: (mark: SaveMark) => void,
-  ): Promise<DocumentSaveResult>;
+  ): Promise<ExpectedSaveResult>;
+  /**
+   * Begins a new line of work on the version the page stands on: what was sent before is not
+   * what the page goes on from (T-427-3, an abandoned takeover).
+   */
+  leaveLine(): void;
   /**
    * The mark of the last save() of the line of work this page goes on with, answered or not:
    * what the text on the page contains. Undefined where nothing has been sent since the version
@@ -44,6 +50,16 @@ export interface VersionedDocumentGateway<T> {
   revision(): number | undefined;
 }
 
+export interface ExpectedSaveResult extends DocumentSaveResult {
+  /**
+   * The page goes on from what was saved: its next save() expects this revision, under this
+   * save's line. False, and nothing changes, where another version or world came meanwhile.
+   * Calling it again returns the same answer and changes nothing. Absent in a transport without
+   * lines of work.
+   */
+  goOn?: () => boolean;
+}
+
 interface DocumentSaveResult {
   ok: boolean;
   zeit: string;
@@ -51,4 +67,6 @@ interface DocumentSaveResult {
   warnings?: Array<"backup.mirror_failed">;
   /** Present once: the save that made a preview of the example world a real world. */
   world?: WorldInfo;
+  /** Present when this save made a backup and its copy was checked (T-439). */
+  health?: "ok" | "damaged";
 }

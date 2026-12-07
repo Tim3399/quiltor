@@ -42,6 +42,82 @@ describe("assistant conversation content", () => {
     expect(await screen.findByText("Abgebrochen.")).toBeVisible();
     expect(screen.queryByText(text)).toBeNull();
   });
+  it("keeps the note on what was not read above a partial extraction's proposals (T-416)", async () => {
+    const partial = reply({
+      message: "server text",
+      mode: "world_extraction",
+      proposals: [{ kind: "create_element", tempId: "new:igor", element: { name: "Igor" } }],
+      extraction: {
+        chapterIds: ["c1", "c2"],
+        chapterCount: 2,
+        groupCount: 2,
+        complete: false,
+        missing: [
+          { chapterId: "c2", chapterTitle: "Am Fluss", scope: "chapter", reason: "engine" },
+        ],
+      },
+    });
+    const entry = { id: "entry", question: "Aktualisiere", applied: [], reply: partial };
+    const note = "„Am Fluss“, das ganze Kapitel (die KI war nicht erreichbar)";
+    preferences.set("quiltor-assistant:world-1", JSON.stringify([entry]));
+    setup();
+    const missing = await screen.findByText(note);
+    const summary = screen.getByText(/^1 Vorschlag vorbereitet, aber nicht alles wurde gelesen\./);
+    // A reply of an earlier visit is not announced: only the notice itself says it.
+    expect(screen.getAllByText("Nicht alles wurde gelesen.")).toHaveLength(1);
+    expect(
+      missing.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    cleanup();
+
+    // Nothing missing: the answer as it was before T-416.
+    const { complete: _, missing: __, ...whole } = partial.extraction ?? {};
+    preferences.set(
+      "quiltor-assistant:world-1",
+      JSON.stringify([{ ...entry, reply: { ...partial, extraction: whole } }]),
+    );
+    setup();
+    expect(await screen.findByText("server text")).toBeVisible();
+    expect(screen.queryByText("Nicht alles wurde gelesen.")).toBeNull();
+  });
+  it("has a place to announce a partial extraction before its answer arrives (F-416-15)", () => {
+    const waiting: AssistantEntry = { id: "entry", question: "Aktualisiere", applied: [] };
+    const none = () => {};
+    const at = (entry: AssistantEntry) => (
+      <I18nProvider>
+        <AssistantConversation
+          entries={[entry]}
+          sending={false}
+          batchProgress={null}
+          batchProgressId="progress"
+          figures={{ nodes: [], edges: [] }}
+          endRef={{ current: null }}
+          onDraftChange={none}
+          onRetry={none}
+          onSendExplicit={none}
+          onRunBatch={none}
+          onOpenChapterPicker={none}
+          onNavigate={none}
+          onApply={none}
+          onDismiss={none}
+          onStartEdit={none}
+          onClassifyClaim={none}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(at(waiting));
+    const region = screen.getByRole("status");
+    expect(region).toBeEmptyDOMElement();
+    const extraction = {
+      chapterIds: ["c1"],
+      chapterCount: 1,
+      groupCount: 1,
+      complete: false as const,
+    };
+    rerender(at({ ...waiting, reply: reply({ extraction: { ...extraction, missing: [] } }) }));
+    expect(region).toBeInTheDocument();
+    expect(region).toHaveTextContent("Nicht alles wurde gelesen.");
+  });
   it.each([true, false])(
     "shows a job's notice only beside its cancel button (sending: %s)",
     (sending) => {

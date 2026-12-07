@@ -57,6 +57,22 @@ def in_os_app_package() -> bool:
     return False
 
 
+def process_start(pid: int) -> str | None:
+    """Field 22 of /proc/<pid>/stat; `ps` where there is no /proc."""
+    if Path("/proc/self/stat").exists():
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        # Field 22 of stat (start time in clock ticks) is the 20th after `comm`.
+        return stat.rsplit(")", 1)[-1].split()[19]
+    return _ps_start(pid)
+
+
+def _ps_start(pid: int) -> str | None:
+    started = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return started or None
+
+
 def os_name() -> str:
     return "linux"
 

@@ -35,8 +35,16 @@ from quiltor.bootstrap.application import (
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
 from quiltor.infrastructure.platform.ports import AppDirectories
-from quiltor.infrastructure.platform.process_presence import OTHERS, ProcessPresence, start_lock
+from quiltor.infrastructure.platform.process_presence import (
+    ALONE,
+    OTHERS,
+    ProcessPresence,
+    start_lock,
+)
+from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
 from quiltor.modules.identity.auth import SessionData
@@ -44,6 +52,8 @@ from quiltor.modules.identity.service import Identity, LocalIdentity
 from quiltor.modules.writing_assistance import WritingAssistanceService
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+#: How long an ending server waits for its sweep; that looks for the stop between two files.
+SWEEP_STOP_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +104,8 @@ class DocumentRouteServices:
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     # The PDF route logs its failure category (F-269-13).
     observability: ObservabilityServices | None = None
+    # The render may have cost the window its cookie (T-458).
+    keep_signed_in: Callable[[Any], None] = lambda _handler: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +185,7 @@ class HistoryRouteServices:
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
+    version_restored: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,6 +218,8 @@ class CapabilitiesRouteServices:
     client_ai: bool = False
     # QUILTOR_TEST_HOOKS=1 only: the client may offer its test profile (T-61 part 6/8).
     test_hooks: bool = False
+    # Set by the desktop host only: whether its window keeps local storage beyond itself (T-458).
+    window_store_kept: bool | None = None
 
 
 DEFAULT_ASSISTANT_MAX_OPEN_JOBS = 3
@@ -389,6 +404,12 @@ class WebApplication:
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
     # Who else runs on this data folder; None until `starting` (T-437).
     presence: ProcessPresence | None = None
+    # The sweep of `sweep_staging`, while it runs (T-435).
+    sweeping: threading.Thread | None = None
+    stop_sweeping: threading.Event = field(default_factory=threading.Event)
+    # Whether the desktop window keeps what the page stores beyond itself; only the desktop host
+    # knows, after its server listens (T-458). None everywhere else: a browser keeps it.
+    window_store_kept: bool | None = None
 
     @property
     def installable(self) -> bool:
@@ -436,10 +457,46 @@ class WebApplication:
             jobs = self.assistant_jobs
             jobs.runner = presence.name
             jobs.release_ended = lambda: presence.release_ended(jobs.store.release_runner)
+            start_restore_sweep(
+                lambda level, name, fields: self.observability.logger.event(level, name, **fields)
+            )
             yield
 
     def prepare(self) -> None:
         self.application.worlds.prepare()
+
+    def is_world_damage(self, error: Exception) -> bool:
+        """Whether an error a route met on its world means the world's file is broken."""
+        return is_damage(error)
+
+    def sweep_staging(self) -> None:
+        """Remove staging files a killed process left, beside the server (T-435).
+
+        Only a process that was surely alone on the data folder when it started sweeps. It never
+        delays or fails a start.
+        """
+        if self.presence is None or self.presence.state != ALONE:
+            return
+
+        def sweep() -> None:
+            try:
+                swept = sweep_orphaned_staging(
+                    self.data_directory, stopped=self.stop_sweeping.is_set
+                )
+                if swept.removed or swept.failed:
+                    self.observability.logger.event(
+                        "info",
+                        "storage.staging_swept",
+                        removed=swept.removed,
+                        failed=swept.failed,
+                    )
+            except Exception as exc:  # noqa: BLE001 -- housekeeping never ends a server
+                self.observability.logger.event(
+                    "warning", "storage.staging_swept", error_type=type(exc).__name__
+                )
+
+        self.sweeping = threading.Thread(target=sweep, name="staging-sweep", daemon=True)
+        self.sweeping.start()
 
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
         opened = self.application.worlds.open(world_id, session.sub)
@@ -478,6 +535,10 @@ class WebApplication:
         self.assistant_jobs.close()
         self.assistant.close()
         self.writing_assistance.close()
+        # The sweep ends before others may take this data folder for free.
+        self.stop_sweeping.set()
+        if self.sweeping is not None:
+            self.sweeping.join(timeout=SWEEP_STOP_SECONDS)
         if self.presence is not None:
             self.presence.leave()
 
@@ -500,6 +561,7 @@ class WebApplication:
                 self.issue_render_token,
                 self.application.worlds.finish_promotion,
                 self.observability,
+                self.identity.keep_signed_in,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
@@ -563,6 +625,7 @@ class WebApplication:
                 self.lock,
                 self.application.backups.restore_version,
                 self.application.worlds.finish_promotion,
+                self.application.backups.version_restored,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(
@@ -580,6 +643,7 @@ class WebApplication:
                 self.identity.is_premium,
                 client_ai=self.assistant_client_ai,
                 test_hooks=self.test_hooks,
+                window_store_kept=self.window_store_kept,
             )
         return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
 

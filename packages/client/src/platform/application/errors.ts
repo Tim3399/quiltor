@@ -6,6 +6,8 @@ export type ApplicationGatewayErrorOptions = {
   retryable?: boolean;
   /** Server request id of the failed call, for matching the error to the server log. */
   requestId?: string;
+  /** The HTTP status of the answer, where there was one. */
+  status?: number;
 };
 
 const categories = new Set<ApplicationErrorCategory>([
@@ -30,6 +32,8 @@ export class ApplicationGatewayError extends Error {
   readonly params: Readonly<Record<string, unknown>>;
   readonly retryable: boolean;
   readonly requestId: string | undefined;
+  /** The HTTP status of the answer, where there was one: 502 to 504 is a gateway without a server. */
+  readonly status: number | undefined;
 
   constructor(
     message: string,
@@ -43,6 +47,7 @@ export class ApplicationGatewayError extends Error {
     this.params = Object.freeze({ ...(options.params ?? {}) });
     this.retryable = options.retryable ?? false;
     this.requestId = options.requestId;
+    this.status = options.status;
   }
 }
 

@@ -82,6 +82,7 @@ jobs:
       run_browser: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_browser == 'false' && 'false' || 'true') }}
       run_lint: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_lint == 'false' && 'false' || 'true') }}
       run_oidc: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_oidc == 'false' && 'false' || 'true') }}
+      run_desktop: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_desktop == 'false' && 'false' || 'true') }}
     steps:
       - id: decide
         env:
@@ -121,7 +122,7 @@ jobs:
             # itself stays green; later lines of $GITHUB_OUTPUT win over earlier ones.
             python "$base/distribution/tooling/path_filter.py" plan --repository . --merge HEAD --output "$GITHUB_OUTPUT" || {
               echo "::warning::the path filter failed, running everything"
-              for group in checks python rust client browser lint oidc; do
+              for group in checks python rust client browser lint oidc desktop; do
                 echo "run_$group=true" >> "$GITHUB_OUTPUT"
               done
             }
@@ -154,8 +155,40 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # test_restore_full_disk needs a small disk to fill (T-436). Ubuntu 24.04 forbids the
+      # user namespace it would otherwise mount one in, so the job mounts it and names it.
+      # A failed mount ends nothing here: the test then skips, and the report below warns.
+      - name: Mount a small disk for the full-disk restore test
+        id: small-disk
+        run: |
+          set -uo pipefail
+          disk="$RUNNER_TEMP/small-disk"
+          mkdir -p "$disk"
+          if sudo mount -t tmpfs -o "size=24m,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$disk"; then
+            echo "QUILTOR_TEST_SMALL_DISK=$disk" >> "$GITHUB_ENV"
+            echo "mounted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=No small disk::the tmpfs for test_restore_full_disk could not be mounted"
+            echo "- :warning: the tmpfs for test_restore_full_disk could not be mounted" >> "$GITHUB_STEP_SUMMARY"
+            echo "mounted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python -v
+
+      # A skipped test is no evidence (T-479): the module runs once more on its own. With the
+      # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
+      # a skip is a warning and a line in the step summary.
+      - name: Report a skipped full-disk restore test
+        env:
+          MOUNTED: ${{ steps.small-disk.outputs.mounted }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/full-disk.log"
+          python -m unittest tests.python.test_restore_full_disk -v 2>&1 | tee "$log"
+          strict=()
+          if [ "$MOUNTED" = "true" ]; then strict=(--fail-on-skip); fi
+          node tools/dev/report-skips.mjs "${strict[@]}" "$log" tests.python.test_restore_full_disk
 
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
@@ -659,6 +692,24 @@ jobs:
       # Formatting and clippy are platform independent and run once, on Linux.
       - name: Portable core
         run: cargo --locked test --workspace --all-targets
+
+      # Last, because the lock replaces the packages the steps above installed. The same two
+      # commands as the release jobs, so the web view's packages are exactly what ships. Not a
+      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
+      # the desktop group is selected: the window costs minutes, and most changes do not reach it.
+      - name: Install the desktop packages
+        if: needs.plan.outputs.run_desktop == 'true'
+        shell: bash
+        env:
+          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
+        run: |
+          python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+
+      - name: Desktop window
+        if: needs.plan.outputs.run_desktop == 'true'
+        timeout-minutes: 15
+        run: python tests/desktop/window_smoke.py
 
   # The full Windows and macOS matrix: the complete product and design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium

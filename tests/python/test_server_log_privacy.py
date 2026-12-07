@@ -31,14 +31,15 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
-from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups import BackupGatewayError, CopyCheck
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
-from quiltor.infrastructure.platform.process_presence import start_lock
+from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
@@ -441,9 +442,23 @@ class _PrivacyServer(_LiveServer):
         with (
             start_lock(data),
             patch("quiltor.bootstrap.web.start_lock", impatient),
+            # The sweep would run over the real system temp (F-473-2).
+            patch("quiltor.bootstrap.web.start_restore_sweep"),
             self.application.starting(),
         ):
             pass
+
+    def scenario_staging_sweep(self) -> None:
+        """The sweep of a start fails with a path and the author's text in the error (T-435)."""
+        app = self.application
+        failure = OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"])
+        with (
+            patch.object(app, "presence", MagicMock(state=ALONE)),
+            patch("quiltor.bootstrap.web.sweep_orphaned_staging", side_effect=failure),
+        ):
+            app.sweep_staging()
+            assert app.sweeping is not None
+            app.sweeping.join(30)
 
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
@@ -522,6 +537,24 @@ class _PrivacyServer(_LiveServer):
         with patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": "off"}):
             pdf_package.warn_if_sandbox_disabled(self.application.observability.logger)
 
+    def scenario_damaged_copy(self):
+        # A copy that is damaged and one that cannot be checked, each with the author's text
+        # and a world-named path in the error: the lines carry the reason and the codes only.
+        text, path = CANARIES["exception"], CANARIES["file_path"]
+        broken = sqlite3.DatabaseError(f"{text} {path}")
+        broken.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        broken.sqlite_errorname = "SQLITE_CORRUPT"
+        checks = [
+            CopyCheck("damaged", "quick_check", broken),
+            CopyCheck("unknown", "open", OSError(errno.EACCES, text, path)),
+        ]
+        for check in checks:
+            with (
+                patch.object(restore_module, "_due", return_value=True),
+                patch.object(restore_module, "check_copy", return_value=check),
+            ):
+                self.request("PUT", self.manuscript_path(), self.envelope())
+
     SCENARIOS = (
         "scenario_content",
         "scenario_rejected_saves",
@@ -538,7 +571,9 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_backup_label",
         "scenario_pdf",
+        "scenario_damaged_copy",
         "scenario_start_lock",
+        "scenario_staging_sweep",
     )
 
 

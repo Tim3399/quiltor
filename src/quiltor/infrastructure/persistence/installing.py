@@ -27,6 +27,7 @@ from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.persistence.sqlite.copying import STALLED_AFTER_SECONDS, copy_database
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
 _log = logging.getLogger(__name__)
@@ -76,16 +77,6 @@ def _page_size(connection: sqlite3.Connection) -> int:
 def _is_busy(error: sqlite3.Error) -> bool:
     code = getattr(error, "sqlite_errorcode", 0) & 0xFF
     return code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
-
-
-def is_damage(error: sqlite3.Error) -> bool:
-    """Whether the error says that the file itself is broken."""
-
-    code = getattr(error, "sqlite_errorcode", 0) & 0xFF
-    # Text that is not UTF-8 surfaces as an OperationalError without a code of its own.
-    return code in {sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB} or (
-        "Could not decode to UTF-8" in str(error)
-    )
 
 
 def _open_readable(target: Path) -> sqlite3.Connection:
@@ -208,4 +199,4 @@ def _sync_directory(directory: Path) -> None:
             os.close(descriptor)
 
 
-__all__ = ["install_world", "is_damage", "restore_failed"]
+__all__ = ["install_world", "restore_failed"]
