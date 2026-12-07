@@ -371,6 +371,22 @@ def flatten_tree(chapter_ids: Iterable[str], structure: object) -> list[str]:
     return result
 
 
+def chapters_in_tree_order(manuscript: object) -> list[JsonObject]:
+    """The chapters of a manuscript state in the order its mirrors are numbered.
+
+    Every writer of the Markdown mirrors goes through this one order (T-438): a file that
+    carries another number than the one before is no longer cleaned up by its name alone.
+    """
+
+    state = as_object(manuscript) or {}
+    chapters: dict[str, JsonObject] = {}
+    for item in as_array(state.get("chapters")) or []:
+        chapter = as_object(item)
+        if chapter is not None and isinstance(chapter.get("id"), str):
+            chapters[str(chapter["id"])] = chapter
+    return [chapters[chapter_id] for chapter_id in flatten_tree(chapters, state.get("structure"))]
+
+
 def breadcrumb_for_chapter(
     chapter_id: str, chapter_ids: Iterable[str], structure: object
 ) -> list[str]:

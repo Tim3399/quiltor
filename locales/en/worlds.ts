@@ -35,7 +35,7 @@ export const worlds = {
   purgeWorld: "Delete permanently",
   purgeWorldTitle: "Delete world permanently",
   purgeWorldDescription:
-    "“{title}” will be permanently deleted. Its local database, all local backups, history, and local mirrors will be lost and cannot be recovered.",
+    "“{title}” will be permanently deleted. Its local database, all local backups, its history, and the world's Markdown folders, including any files of your own in them, will be lost and cannot be recovered.",
   newWorldIntro: "Empty manuscript, empty character board.",
   worldTitle: "World or book title",
   worldExample: "The Last Garden",

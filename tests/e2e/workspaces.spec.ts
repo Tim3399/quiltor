@@ -3302,7 +3302,7 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
   await item.getByRole("button", { name: "Endgültig löschen" }).click();
   const permanentDelete = page.getByRole("alertdialog", { name: "Welt endgültig löschen" });
   await expect(permanentDelete).toContainText(
-    "Dabei gehen die lokale Datenbank, alle lokalen Sicherungen, der Verlauf und lokale Spiegel unwiderruflich verloren.",
+    "Dabei gehen die lokale Datenbank, alle lokalen Sicherungen, der Verlauf und die Markdown-Ordner der Welt samt deinen eigenen Dateien darin unwiderruflich verloren.",
   );
 
   // Press-and-hold protects the irreversible boundary. Letting go early must leave both the

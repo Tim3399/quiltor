@@ -1,0 +1,394 @@
+"""The Markdown mirrors never overwrite or delete what a person wrote into them (T-438)."""
+
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from quiltor.application.backup_manifest import BackupContractError, _validate_logical_path
+from quiltor.bootstrap import (
+    build_application_services,
+    build_feature_availability,
+    build_observability,
+)
+from quiltor.infrastructure.persistence import mirror
+from quiltor.infrastructure.persistence.sqlite import restore as local_restore
+from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+
+HAND = "Von Hand "
+
+
+def chapter(chapter_id: str, title: str, body: str) -> dict:
+    return {"id": chapter_id, "title": title, "body": body, "note": ""}
+
+
+class MirrorCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.data = Path(self.temp.name).resolve()
+        self.services = build_application_services(
+            build_feature_availability(),
+            build_observability(),
+            SQLitePaths.from_data_directory(self.data),
+        )
+        self.world = self.services.worlds.create("Welt", "", "author")["id"]
+        self.location = self.services.worlds.open(self.world, "author").paths.documents
+        self.folder = self.location.manuscript_mirrors
+        self.revision = self.services.documents.load("manuscript", self.location.database).revision
+
+    def save(self, *chapters: dict, structure: dict | None = None):
+        state: dict = {"chapters": list(chapters)}
+        if structure is not None:
+            state["structure"] = structure
+        result = self.services.documents.save_with_status(
+            "manuscript", state, self.revision, self.location
+        )
+        self.revision = result.revision
+        return result
+
+    def files(self) -> dict[str, bytes]:
+        return {path.name: path.read_bytes() for path in self.folder.glob("*.md")}
+
+    def hand_files(self) -> dict[str, bytes]:
+        return {name: data for name, data in self.files().items() if name.startswith(HAND)}
+
+    def ledger(self) -> dict:
+        return json.loads(mirror.ledger_path(self.folder).read_text(encoding="utf-8"))
+
+
+class HandEditTests(MirrorCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
+        self.edited = b"# Anfang\n\nMeine eigene Fassung.\n"
+        (self.folder / "01 - Anfang.md").write_bytes(self.edited)
+
+    def assert_kept_once(self) -> None:
+        hand = self.hand_files()
+        self.assertEqual(list(hand.values()), [self.edited], sorted(hand))
+
+    def test_saving_the_same_text_sets_the_hand_version_aside(self):
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
+        self.assert_kept_once()
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+
+    def test_renaming_the_chapter_keeps_the_hand_version(self):
+        self.save(chapter("a", "Beginn", "Eins."), chapter("b", "Brand", "Zwei."))
+        self.assertEqual(self.files()["01 - Anfang.md"], self.edited)
+        self.assertIn("01 - Beginn.md", self.files())
+
+    def test_deleting_the_chapter_keeps_the_hand_version(self):
+        self.save(chapter("b", "Brand", "Zwei."))
+        self.assertEqual(self.files()["01 - Anfang.md"], self.edited)
+        self.assertNotIn("02 - Brand.md", self.files())
+
+    def test_reordering_keeps_the_hand_version(self):
+        self.save(chapter("b", "Brand", "Zwei."), chapter("a", "Anfang", "Eins."))
+        self.assertEqual(self.files()["01 - Anfang.md"], self.edited)
+        self.assertEqual(
+            sorted(self.files()), ["01 - Anfang.md", "01 - Brand.md", "02 - Anfang.md"]
+        )
+
+    def test_ten_saves_make_exactly_one_copy(self):
+        for number in range(10):
+            self.save(chapter("a", "Anfang", f"Eins {number}."), chapter("b", "Brand", "Zwei."))
+        self.assert_kept_once()
+
+    def test_a_file_of_ones_own_beside_the_mirrors_stays(self):
+        own = self.folder / "99 - Eigene.md"
+        own.write_bytes(b"Notizen")
+        self.save(chapter("b", "Brand", "Zwei."))
+        self.save(chapter("b", "Brand", "Zwei!"), chapter("c", "Neu", "Drei."))
+        self.assertEqual(own.read_bytes(), b"Notizen")
+
+
+class OwnFileTests(MirrorCase):
+    def test_an_unchanged_own_file_goes_with_its_chapter(self):
+        self.save(chapter("a", "Anfang", "Eins."))
+        self.save(chapter("a", "Beginn", "Eins."))
+        self.assertEqual(sorted(self.files()), ["01 - Beginn.md"])
+
+    def test_a_change_of_case_only_renames_the_mirror(self):
+        self.save(chapter("a", "brand", "Feuer."))
+        self.save(chapter("a", "Brand", "Feuer."))
+        self.assertEqual(sorted(self.files()), ["01 - Brand.md"])
+        self.assertEqual(self.hand_files(), {})
+
+    def test_a_byte_order_mark_or_line_ends_are_no_hand_work(self):
+        self.save(chapter("a", "Anfang", "Eins.\nZwei."))
+        path = self.folder / "01 - Anfang.md"
+        text = path.read_bytes()
+        path.write_bytes(b"\xef\xbb\xbf" + text.replace(b"\n", b"\r\n"))
+        self.save(chapter("a", "Anfang", "Eins.\nDrei."))
+        self.assertEqual(self.hand_files(), {})
+        self.assertIn(b"Drei.", path.read_bytes())
+
+    def test_a_file_that_is_no_utf8_is_set_aside_and_the_rest_is_written(self):
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
+        (self.folder / "01 - Anfang.md").write_bytes(b"\xff\xfe kaputt")
+        self.save(chapter("a", "Anfang", "Eins!"), chapter("b", "Brand", "Zwei!"))
+        self.assertEqual(list(self.hand_files().values()), [b"\xff\xfe kaputt"])
+        self.assertIn(b"Eins!", self.files()["01 - Anfang.md"])
+        self.assertIn(b"Zwei!", self.files()["02 - Brand.md"])
+
+
+@unittest.skipUnless(sys.platform == "win32", "an open file blocks a replace only on Windows")
+class LockedFileTests(MirrorCase):
+    def test_a_held_file_is_left_the_rest_finished_and_caught_up_later(self):
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
+        held = self.folder / "01 - Anfang.md"
+        before = held.read_bytes()
+        with open(held, "rb"):
+            for number in range(10):
+                result = self.save(
+                    chapter("a", "Anfang", f"Eins {number}."), chapter("b", "Brand", "Zwei!")
+                )
+                self.assertEqual(result.warnings, ("backup.mirror_failed",))
+            self.assertEqual(held.read_bytes(), before)
+            self.assertIn(b"Zwei!", self.files()["02 - Brand.md"])
+        result = self.save(chapter("a", "Anfang", "Eins neu."), chapter("b", "Brand", "Zwei!"))
+        self.assertEqual(result.warnings, ())
+        self.assertEqual(self.hand_files(), {})  # the old own text stayed known (F-438-3)
+        self.assertIn(b"Eins neu.", held.read_bytes())
+
+    def test_a_held_hand_version_is_never_deleted_to_make_room(self):
+        self.save(chapter("a", "Anfang", "Eins."))
+        held = self.folder / "01 - Anfang.md"
+        held.write_bytes(b"meins")
+        with open(held, "rb"):
+            result = self.save(chapter("a", "Anfang", "Eins!"))
+            self.assertEqual(result.warnings, ("backup.mirror_failed",))
+        self.save(chapter("a", "Anfang", "Eins!"))
+        self.assertEqual(list(self.hand_files().values()), [b"meins"])
+
+
+class FirstRunTests(MirrorCase):
+    """After the update there is no ledger: what the database gave before is adopted."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
+        (self.folder / "02 - Brand.md").write_bytes(b"geaendert")
+        (self.folder / "07 - Fremd.md").write_bytes(b"fremd")
+        mirror.ledger_path(self.folder).unlink()
+
+    def test_unchanged_files_are_adopted_changed_ones_set_aside_once_foreign_ones_stay(self):
+        self.save(chapter("a", "Anfang", "Eins!"), chapter("b", "Brand", "Zwei!"))
+        self.save(chapter("a", "Anfang", "Eins?"), chapter("b", "Brand", "Zwei?"))
+        self.assertEqual(list(self.hand_files().values()), [b"geaendert"])
+        self.assertEqual(self.files()["07 - Fremd.md"], b"fremd")
+        self.assertIn(b"Eins?", self.files()["01 - Anfang.md"])
+        self.assertIn(b"Zwei?", self.files()["02 - Brand.md"])
+
+    def test_an_unreadable_ledger_is_a_first_run(self):
+        mirror.ledger_path(self.folder).write_bytes(b"{kaputt")
+        self.save(chapter("a", "Anfang", "Eins!"), chapter("b", "Brand", "Zwei!"))
+        self.save(chapter("a", "Anfang", "Eins?"), chapter("b", "Brand", "Zwei?"))
+        self.assertEqual(list(self.hand_files().values()), [b"geaendert"])
+        self.assertIn(b"Eins?", self.files()["01 - Anfang.md"])
+
+    def test_a_failing_adoption_never_keeps_the_save_from_happening(self):
+        """F-438-1: the adoption runs before the commit, and nothing of it may stop it."""
+        with patch.object(
+            self.services.documents._local_backups,
+            "adopt_mirrors",
+            side_effect=PermissionError("held by another program"),
+        ):
+            result = self.save(chapter("a", "Anfang", "Eins!"), chapter("b", "Brand", "Zwei!"))
+        self.assertEqual(result.revision, 2)
+        self.assertEqual(result.warnings, ("backup.mirror_failed",))
+        stored = self.services.documents.load("manuscript", self.location.database)
+        self.assertEqual(stored.state["chapters"][0]["body"], "Eins!")
+        self.assertEqual(self.files()["02 - Brand.md"], b"geaendert")  # nothing proven, untouched
+
+    def test_opening_after_a_migration_without_a_ledger_touches_nothing_that_differs(self):
+        (self.folder / "01 - Anfang.md").unlink()
+        self.assertTrue(self.services.backups._worlds.refresh_mirrors(self.world))
+        self.assertEqual(self.files()["02 - Brand.md"], b"geaendert")
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+        self.assertEqual(self.hand_files(), {})
+
+
+class CrashTests(MirrorCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.save(chapter("a", "Anfang", "Eins."))
+
+    def test_a_crash_after_the_ledger_and_before_the_files_makes_no_copy(self):
+        with patch.object(mirror, "_publish", side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.save(chapter("a", "Anfang", "Eins!"))
+        self.revision += 1  # the document committed; only the mirrors were cut short
+        self.save(chapter("a", "Anfang", "Eins?"))
+        self.assertEqual(self.hand_files(), {})
+
+    def test_a_crash_after_the_files_and_before_the_ledger_makes_no_copy(self):
+        real = mirror._write_ledger
+        calls: list[int] = []
+
+        def first_only(directory, entries):
+            calls.append(1)
+            if len(calls) > 1:
+                raise SystemExit
+            real(directory, entries)
+
+        with patch.object(mirror, "_write_ledger", side_effect=first_only):
+            with self.assertRaises(SystemExit):
+                self.save(chapter("a", "Anfang", "Eins!"))
+        self.revision += 1  # the document committed; only the mirrors were cut short
+        self.assertIn(b"Eins!", self.files()["01 - Anfang.md"])
+        self.save(chapter("a", "Anfang", "Eins?"))
+        self.assertEqual(self.hand_files(), {})
+
+    def test_a_change_between_the_check_and_the_replace_is_set_aside(self):
+        target = self.folder / "01 - Anfang.md"
+        real = mirror._stage
+
+        def stage_and_meanwhile_edit(path, text):
+            staged = real(path, text)
+            target.write_bytes(b"gerade getippt")
+            return staged
+
+        with patch.object(mirror, "_stage", side_effect=stage_and_meanwhile_edit):
+            self.save(chapter("a", "Anfang", "Eins!"))
+        self.assertEqual(list(self.hand_files().values()), [b"gerade getippt"])
+        self.assertIn(b"Eins!", target.read_bytes())
+
+
+class HandNameTests(unittest.TestCase):
+    def test_the_name_is_never_a_mirror_and_always_fits_the_manifest(self):
+        for title in ("01 - Titel.md", "01 - " + "😀" * 70 + ".md", "01 - " + "ä" * 70 + ".md"):
+            for attempt in (1, 2):
+                name = mirror.hand_name("2026-12-01 120304", title, attempt)
+                self.assertIsNone(mirror.MIRROR_RE.match(name), name)
+                self.assertEqual(
+                    _validate_logical_path(f"manuscripts/{name}"), f"manuscripts/{name}"
+                )
+        with self.assertRaises(BackupContractError):
+            _validate_logical_path("manuscripts/" + "x" * 300 + ".md")
+
+    def test_two_in_the_same_second_get_two_names(self):
+        with tempfile.TemporaryDirectory() as raw:
+            folder = Path(raw)
+            names = []
+            for text in (b"eins", b"zwei"):
+                (folder / "01 - A.md").write_bytes(text)
+                names.append(mirror.set_aside(folder / "01 - A.md", now=lambda: _fixed()).name)
+            self.assertEqual(len(set(names)), 2)
+            self.assertEqual(
+                sorted(path.read_bytes() for path in folder.iterdir()), [b"eins", b"zwei"]
+            )
+
+
+def _fixed():
+    from datetime import datetime
+
+    return datetime(2026, 12, 1, 12, 3, 4)
+
+
+def _names_differ_by_case() -> bool:
+    with tempfile.TemporaryDirectory() as raw:
+        Path(raw, "a").touch()
+        return not Path(raw, "A").exists()
+
+
+@unittest.skipUnless(_names_differ_by_case(), "needs a file system that tells case apart")
+class CaseSensitiveTests(MirrorCase):
+    """F-438-2: on Linux `01 - brand.md` and `01 - Brand.md` are two files."""
+
+    def test_two_names_that_differ_only_in_case_both_keep_their_text(self):
+        self.save(chapter("a", "brand", "Feuer."))
+        (self.folder / "01 - Brand.md").write_bytes(b"meins")
+        self.save(chapter("a", "Brand", "Feuer!"))
+        self.assertEqual(list(self.hand_files().values()), [b"meins"])
+        self.assertIn(b"Feuer!", self.files()["01 - Brand.md"])
+
+    def test_setting_aside_never_overwrites(self):
+        (self.folder / "a.md").write_bytes(b"eins")
+        target = self.folder / mirror.hand_name("2026-12-01 120304", "a.md")
+        target.write_bytes(b"schon da")
+        moved = mirror.set_aside(self.folder / "a.md", now=_fixed)
+        self.assertEqual(target.read_bytes(), b"schon da")
+        self.assertEqual(moved.read_bytes(), b"eins")
+
+
+class RestoreTests(MirrorCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.save(chapter("a", "Anfang", "Eins."))
+        self.context = self.services.backups.context(self.world, "", self.location)
+
+    def edit_by_hand(self) -> None:
+        (self.folder / "01 - Anfang.md").write_bytes(b"meins")
+
+    def test_restoring_a_version_keeps_the_hand_version(self):
+        self.services.backups.commit(self.context, "Stand", push=False)
+        entry = self.services.backups._history.entries(self.context)[-1]
+        self.save(chapter("a", "Anfang", "Eins!"))
+        self.edit_by_hand()
+        self.services.backups.restore_version(
+            self.context, self.location, self.world, "author", entry["id"]
+        )
+        self.assertIn(b"meins", b"".join(self.files().values()))
+
+    def test_restoring_a_local_backup_keeps_the_hand_version(self):
+        local_restore.backup_if_due(
+            force=True, db_path=self.location.database, backups_dir=self.location.backups
+        )
+        name = self.services.backups.list_local(self.location.backups)[0]["name"]
+        self.save(chapter("a", "Anfang", "Eins!"))
+        self.edit_by_hand()
+        self.services.backups.restore_local(name, self.location)
+        self.assertEqual(list(self.hand_files().values()), [b"meins"])
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+
+    def test_the_first_run_before_a_restore_adopts_from_the_state_before_it(self):
+        local_restore.backup_if_due(
+            force=True, db_path=self.location.database, backups_dir=self.location.backups
+        )
+        name = self.services.backups.list_local(self.location.backups)[0]["name"]
+        self.save(chapter("a", "Anfang", "Eins!"))
+        mirror.ledger_path(self.folder).unlink()
+        self.services.backups.restore_local(name, self.location)
+        self.assertEqual(self.hand_files(), {})
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+
+    def test_every_writer_numbers_in_tree_order(self):
+        """F-438-4: a restore names the files as a save does."""
+        structure = {
+            "folders": [],
+            "items": [
+                {"id": "chapter:b", "kind": "chapter", "chapterId": "b", "position": 0},
+                {"id": "chapter:a", "kind": "chapter", "chapterId": "a", "position": 1},
+            ],
+        }
+        self.save(
+            chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."), structure=structure
+        )
+        saved = sorted(self.files())
+        local_restore.backup_if_due(
+            force=True, db_path=self.location.database, backups_dir=self.location.backups
+        )
+        name = self.services.backups.list_local(self.location.backups)[0]["name"]
+        self.services.backups.restore_local(name, self.location)
+        self.assertEqual(sorted(self.files()), saved)
+        self.assertEqual(saved, ["01 - Brand.md", "02 - Anfang.md"])
+
+
+class PurgeTests(MirrorCase):
+    def test_purging_the_world_removes_its_ledger(self):
+        self.save(chapter("a", "Anfang", "Eins."))
+        ledger = mirror.ledger_path(self.folder)
+        self.assertTrue(ledger.exists())
+        self.services.worlds.delete(self.world, "author")
+        self.services.worlds.purge(self.world, "author")
+        self.assertFalse(ledger.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,9 +12,10 @@ from quiltor.application.documents import DocumentLocation
 from quiltor.application.errors import WorldDamaged
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
-from quiltor.domain.manuscript import flatten_tree, structure_or_flat
+from quiltor.domain.manuscript import chapters_in_tree_order
 from quiltor.infrastructure.persistence import mirror, world_request
 from quiltor.infrastructure.persistence.installing import restore_failed
+from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     restore_receipts,
@@ -56,11 +57,8 @@ def _refresh_mirrors(location: DocumentLocation) -> bool:
     """
 
     try:
-        state = manuscript_store.load(location.database)
-        chapters = {chapter["id"]: chapter for chapter in state["chapters"]}
-        structure = structure_or_flat(chapters, state.get("structure"))
         mirror.mirror_text(
-            [chapters[chapter_id] for chapter_id in flatten_tree(chapters, structure)],
+            chapters_in_tree_order(manuscript_store.load(location.database)),
             manuscript_dir=location.manuscript_mirrors,
         )
         mirror.mirror_profiles(
@@ -313,6 +311,11 @@ class SQLiteWorldRepository:
         with connection(location.database, must_exist=True) as database:
             database.execute("DELETE FROM meta WHERE key=?", (_MIRRORS_STALE,))
         return True
+
+    def adopt_mirrors(self, world_id: str) -> None:
+        """Before a restore: adopt the mirrors that are still what the database gives."""
+        location = self.paths_for(world_id).documents
+        adopt_mirrors(location.database, location.manuscript_mirrors, location.story_world_mirrors)
 
     def finalize_restore(
         self,

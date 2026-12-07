@@ -7,7 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from quiltor.application.backups.before_restore import keep_before_restore
+from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
 from quiltor.application.backups.errors import (
     BackupSnapshotNotFound,
     RestoreAlreadyDone,
@@ -79,6 +79,7 @@ class BackupUseCases:
             if receipt is not None:
                 return dict(receipt.answer)
             request = RestoreRequest(request_key, what, {"ok": True}) if request_key else None
+            adopt_mirrors(self._local, location)
             try:
                 self._local.restore_local(
                     name, location.database, location.backups, checkpoint, request
@@ -88,7 +89,7 @@ class BackupUseCases:
             try:
                 manuscript = self._documents.load("manuscript", location.database)
                 story_world = self._documents.load("figures", location.database)
-                self._local.mirror_manuscript(manuscript["chapters"], location.manuscript_mirrors)
+                self._local.mirror_manuscript(manuscript, location.manuscript_mirrors)
                 self._local.mirror_story_world(story_world, location.story_world_mirrors)
             except Exception:  # noqa: BLE001 - the authoritative restore already committed
                 return {"ok": True, "warnings": ["backup.mirror_failed"]}
@@ -208,6 +209,7 @@ class BackupUseCases:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
         answer = {**restore_answer(entry), "created": entry.get("created", "")}
         request = RestoreRequest(request_key, what, answer) if request_key else None
+        adopt_mirrors(self._local, location)
         self._history.restore(
             context,
             entry,
@@ -273,6 +275,7 @@ class BackupUseCases:
                 keep_before_restore(self._history, self._local, context, location)
             answer = restore_answer(entry)
             request = RestoreRequest(request_key, what, answer, promote) if request_key else None
+            adopt_mirrors(self._local, location)
             try:
                 self._history.restore(
                     context,

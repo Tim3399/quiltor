@@ -225,6 +225,7 @@ Quiltor liest diese Metadaten vor dem Login.
 - Jede Welt besitzt eine eigene SQLite-Datei unter `data/worlds/`.
 - SQLite ist die maßgebliche Datenquelle.
 - Manuskript- und Profil-Spiegel liegen je Welt unter `data/manuscripts/<welt-id>/` und `data/profiles/<welt-id>/`.
+- Die Spiegel sind eine Ausgabe. Quiltor liest sie nicht ein. Änderst du eine Datei, legt Quiltor deine Fassung beim nächsten Speichern als „Von Hand …“ daneben. Welche Dateien Quiltor selbst geschrieben hat, merkt es sich in `data/mirror-state/<welt-id>.json`; eigene Dateien in den Ordnern fasst es nicht an. Reste eines abgebrochenen Schreibvorgangs heißen `.quiltor-mirror-*.tmp` und werden beim nächsten Speichern entfernt.
 - Automatische SQLite-Sicherungen sind lokal wiederherstellbar.
 - Revisionsprüfungen schützen vor Überschreiben durch veraltete Browser-Tabs.
 - Jede Welt führt einen lokalen Versionsverlauf.

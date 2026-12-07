@@ -264,7 +264,8 @@ class MirrorTests(RestoreCase):
         self.restore(entry)
         self.assertTrue(self.worlds.refresh_mirrors(self.world))
         mirrors = self.chapters()
-        self.assertEqual(sorted(mirrors), ["01 - Eins.md", "eigene.md"])
+        # A mirror-shaped name the ledger does not know is somebody's file, and stays (T-438).
+        self.assertEqual(sorted(mirrors), ["01 - Eins.md", "02 - Fremd.md", "eigene.md"])
         self.assertIn("alt", mirrors["01 - Eins.md"])
         self.assertIsNone(self.meta("mirrors_stale"))
 

@@ -375,6 +375,9 @@ def _remove_world_folders(world_id: str, *, paths: config.SQLitePaths) -> None:
     ):
         with contextlib.suppress(FileNotFoundError):
             _retry_while_held(lambda directory=directory: shutil.rmtree(directory))
+    # The mirrors' ledger (T-438), beside the folders it describes.
+    ledger = paths.data / "mirror-state" / f"{world_id}.json"
+    _retry_while_held(lambda: ledger.unlink(missing_ok=True))
 
 
 def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths) -> None:
