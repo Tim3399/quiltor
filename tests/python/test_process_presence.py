@@ -40,6 +40,7 @@ from quiltor.infrastructure.platform.startup_limits import (
     DESKTOP_READY_SECONDS,
     START_LOCK_SECONDS,
 )
+from tests.python.narrowing import present
 
 
 class _TempTestCase(unittest.TestCase):
@@ -71,12 +72,13 @@ class PresenceTests(_TempTestCase):
         self.assertEqual(self.process_files(), [])
         self.assertEqual(self.join().state, ALONE)
 
-    def test_a_fresh_unlocked_file_is_a_dead_process_and_goes(self):
+    def test_a_fresh_unlocked_file_is_a_dead_process_and_stays_until_its_jobs_are_released(self):
         self.folder.mkdir(parents=True)
         dead = self.folder / f"{'a' * 32}.lock"
         dead.touch()
         self.assertEqual(self.join().state, ALONE)
-        self.assertFalse(dead.exists())
+        # Removed only by release_ended, once its jobs are given back (T-453).
+        self.assertTrue(dead.exists())
 
     def test_a_dead_file_that_cannot_be_deleted_changes_nothing(self):
         self.folder.mkdir(parents=True)
@@ -290,6 +292,14 @@ class StartOrderTests(_TempTestCase):
                 self.assertFalse(self._free())
                 self.assertIs(application.assistant_jobs.recover_on_start, recover)
             self.assertTrue(self._free())
+
+    def test_the_runner_is_named_after_the_file_of_this_process(self):
+        application = self._build()
+        with application.starting():
+            presence = present(application.presence)
+            self.addCleanup(presence.leave)
+            self.assertEqual(len(presence.name), 32)
+            self.assertEqual(application.assistant_jobs.runner, presence.name)
 
     def _run(self, *, bind=None, start=None) -> tuple[list[str], MagicMock, BaseException | None]:
         steps: list[str] = []
