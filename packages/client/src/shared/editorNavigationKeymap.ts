@@ -60,6 +60,12 @@ function toDocumentEdge(end: boolean, extend: boolean): Command {
   };
 }
 
+/** The column the caret stands in, as CodeMirror measures a goal column; undefined when not drawn. */
+function startColumn(view: EditorView, range: SelectionRange): number | undefined {
+  const coords = view.coordsAtPos(range.head, range.assoc || 1);
+  return coords ? coords.left - view.contentDOM.getBoundingClientRect().left : undefined;
+}
+
 function byPage(forward: boolean, extend: boolean): Command {
   return (view) => {
     const { main } = view.state.selection;
@@ -96,6 +102,15 @@ function byPage(forward: boolean, extend: boolean): Command {
       if (travelled !== null && travelled <= own.clientHeight) break;
       distance = Math.max(line, distance / 2);
       moved = view.moveVertically(main, forward, distance);
+    }
+    // A step past the first or last row lands on the start or end of the text, and there
+    // CodeMirror drops the goal column (`moveVertically` returns a bare cursor). Keep it, or the
+    // next page down lands in another column (D-CI-47914924309-b: the last Page Up on macOS).
+    if (moved.goalColumn === undefined) {
+      const goal = main.goalColumn ?? startColumn(view, main);
+      if (goal !== undefined) {
+        moved = EditorSelection.cursor(moved.head, moved.assoc, moved.bidiLevel ?? undefined, goal);
+      }
     }
     // The goal column rides along on the range, so a run of pages over a short line returns to the
     // column it started from, and the bidi level stays (as in @codemirror/commands). Only the main

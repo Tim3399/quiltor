@@ -58,6 +58,16 @@ describe("editorNavigationKeymap", () => {
     expect(view.state.selection.main.head).toBe(0);
   });
 
+  it("keeps the goal column when Page Up stops at the start of the text", () => {
+    const view = editor({ at: 12 });
+    view.dispatch({
+      selection: EditorSelection.create([EditorSelection.cursor(12, 0, undefined, 42)]),
+    });
+    press(view, "PageUp");
+    expect(view.state.selection.main.head).toBe(0);
+    expect(view.state.selection.main.goalColumn).toBe(42);
+  });
+
   it("works in a read-only view (a historical version)", () => {
     const view = editor({ readOnly: true });
     press(view, "End", { ctrl: true });
