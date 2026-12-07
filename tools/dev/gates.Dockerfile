@@ -55,16 +55,20 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
  && chmod -R a+rwX /opt/rustup /opt/cargo
 
 # Chromium and Firefox at the Playwright version of package-lock.json, with their system
-# packages, installed through node_modules/.bin/playwright. The image keeps no node_modules
-# (they live in the volume, see gate.mjs): npm ci runs in a scratch folder and is removed
-# after the install, so a new lock hash does not download the browsers again.
+# packages. The image keeps no node_modules (they live in the volume, see gate.mjs), so only
+# playwright-core is fetched: the tarball the lock entry names, checked against the lock's
+# integrity hash and version, then removed after the install. The browsers stay in the image,
+# so a new lock hash does not download them again.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-COPY package.json package-lock.json /tmp/pw/
-RUN set -e; cd /tmp/pw \
- && npm ci --ignore-scripts --no-audit --no-fund \
- && test "$(node -p "require('@playwright/test/package.json').version")" = "${PLAYWRIGHT_VERSION}" \
- && node_modules/.bin/playwright install --with-deps chromium firefox \
- && cd / && rm -rf /tmp/pw /root/.npm
+COPY package-lock.json /tmp/pw/package-lock.json
+RUN set -e; cd /tmp/pw; \
+    node -e 'const e=require("./package-lock.json").packages["node_modules/playwright-core"]; if (e.version !== process.argv[1]) { console.error(`playwright-core ${e.version} in the lock, ${process.argv[1]} expected`); process.exit(1); } console.log(e.resolved, e.integrity)' "${PLAYWRIGHT_VERSION}" > entry.txt; \
+    read -r url integrity < entry.txt; \
+    curl --proto '=https' --tlsv1.2 -fsSL -o core.tgz "$url"; \
+    test "sha512-$(openssl dgst -sha512 -binary core.tgz | base64 -w0)" = "$integrity"; \
+    mkdir core && tar -xzf core.tgz -C core --strip-components=1; \
+    node core/cli.js install --with-deps chromium firefox; \
+    cd /; rm -rf /tmp/pw
 
 # CI-only linters from the GitHub release URLs in toolchains.json, each checked against the
 # sha256 listed there; a mismatch fails the build.
