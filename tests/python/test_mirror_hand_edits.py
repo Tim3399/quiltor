@@ -506,8 +506,18 @@ class FailedAdoptionTests(MirrorCase):
             side_effect=PermissionError("held by another program"),
         ):
             result = self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei!"))
+            figures = self.services.documents.load("figures", self.location.database)
+            state = dict(figures.state)
+            state["nodes"] = [{"id": "n1", "name": "Ann", "x": 0, "y": 0}]
+            profiles = self.services.documents.save_with_status(
+                "figures", state, figures.revision, self.location
+            )
         self.assertEqual(result.warnings, ("backup.mirror_failed",))
         self.assertFalse(mirror.mirrors_adopted(self.folder))
+        # The same for the profiles: one caller each, both have to pass the outcome on (F-438-7).
+        self.assertEqual(profiles.warnings, ("backup.mirror_failed",))
+        self.assertTrue((self.location.story_world_mirrors / "01 - Ann.md").exists())
+        self.assertFalse(mirror.mirrors_adopted(self.location.story_world_mirrors))
 
     def test_one_unreadable_file_does_not_stop_the_adoption_of_the_others(self):
         real = Path.read_bytes
