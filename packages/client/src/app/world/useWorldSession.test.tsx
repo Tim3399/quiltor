@@ -402,6 +402,23 @@ describe("useWorldSession", () => {
     expect(result.current.trashError).toBeTruthy();
   });
 
+  it("names the trash entry a permanent removal is meant for (D-410)", async () => {
+    vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({ ok: true, worlds: [] });
+    vi.spyOn(quiltorClient.application.worlds, "listTrash").mockResolvedValue({
+      ok: true,
+      worlds: [],
+    });
+    const purge = vi
+      .spyOn(quiltorClient.application.worlds, "purge")
+      .mockResolvedValue({ ok: true });
+
+    const { result } = renderHook(() => useWorldSession(vi.fn()));
+    await waitFor(() => expect(result.current.worlds).toEqual([]));
+    await act(() => result.current.purge(firstWorld.id, "2026-08-24T12:00:00.000Z"));
+
+    expect(purge).toHaveBeenCalledWith(firstWorld.id, "2026-08-24T12:00:00.000Z");
+  });
+
   it("hands on whether a restore took a begun permanent removal back", async () => {
     const trashed = { ...firstWorld, deletedAt: "2026-08-24T12:00:00.000Z" };
     vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({ ok: true, worlds: [] });

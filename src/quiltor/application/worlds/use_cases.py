@@ -99,8 +99,11 @@ class WorldUseCases:
         with self._observer.observe("persistence", "restore_world"):
             return self._worlds.restore(world_id, owner_sub)
 
-    def purge(self, world_id: str, owner_sub: str) -> bool:
+    def purge(self, world_id: str, owner_sub: str, deleted_at: str | None = None) -> bool:
+        """`deleted_at`: the trash entry meant; a request for one that is gone changes nothing."""
         with self._observer.observe("persistence", "purge_world"):
+            if deleted_at:
+                return self._worlds.purge(world_id, owner_sub, deleted_at)
             return self._worlds.purge(world_id, owner_sub)
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:

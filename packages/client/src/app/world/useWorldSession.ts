@@ -302,10 +302,10 @@ export function useWorldSession(
       throw error;
     }
   }, []);
-  const purge = useCallback(async (id: string) => {
+  const purge = useCallback(async (id: string, deletedAt?: string) => {
     setTrashError("");
     try {
-      await quiltorClient.application.worlds.purge(id);
+      await quiltorClient.application.worlds.purge(id, deletedAt);
       const result = await quiltorClient.application.worlds.listTrash();
       setTrash(result.worlds);
     } catch (error) {

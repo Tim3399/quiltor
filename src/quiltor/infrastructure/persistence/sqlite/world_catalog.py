@@ -332,12 +332,15 @@ def purge_world(
     *,
     paths: config.SQLitePaths,
     wait: float | None = None,
+    deleted_at: str | None = None,
 ) -> bool:
     """Permanently remove a trashed world and all of its local resources; see `world_purge`."""
 
     from quiltor.infrastructure.persistence.sqlite import world_purge
 
-    return world_purge.purge_world(world_id, owner_sub, paths=paths, wait=wait)
+    return world_purge.purge_world(
+        world_id, owner_sub, paths=paths, wait=wait, deleted_at=deleted_at
+    )
 
 
 def _remove_database_files(path: Path) -> None:
@@ -380,6 +383,7 @@ def _remove_world_folders(world_id: str, *, paths: config.SQLitePaths) -> None:
 def _remove_world_files(world_id: str, path: Path, *, paths: config.SQLitePaths) -> None:
     """Everything of a world that holds none of the author's work (a preview): folders, then
     the migration copies, then the database files, the database last."""
+    _purge_restore_orphans(world_id, paths=paths)
     _remove_world_folders(world_id, paths=paths)
     # The migration copies hold the whole old world, text included. So they go first and the
     # database goes last, because it is what marks the world as not yet removed: whatever stops
@@ -518,6 +522,20 @@ def _purge_migration_copies(world_id: str, *, paths: config.SQLitePaths) -> None
     for candidate in paths.worlds.glob(f"{world_id}.pre-migration-v*"):
         if copy_name.fullmatch(candidate.name):
             _retry_while_held(lambda candidate=candidate: candidate.unlink(missing_ok=True))
+
+
+def _purge_restore_orphans(world_id: str, *, paths: config.SQLitePaths) -> None:
+    # What restoring sets aside or leaves when it stops (installing.py): a log or journal that was
+    # beside no database, which may hold text, and the copy it was publishing. Gone with the world
+    # (T-441); the id stays exact, with or without the request key of an import.
+    names = re.compile(
+        rf"{re.escape(world_id)}\.sqlite3-(?:wal|journal)\.orphan-[0-9]{{8}}-[0-9]{{6}}-[0-9]{{6}}"
+        rf"|\.{re.escape(world_id)}(?:\.[0-9a-f]{{32}})?\.importing\.sqlite3(?:-(?:wal|shm|journal))?"
+    )
+    for pattern in (f"{world_id}.sqlite3-*.orphan-*", f".{world_id}.*importing.sqlite3*"):
+        for candidate in paths.worlds.glob(pattern):
+            if names.fullmatch(candidate.name):
+                _retry_while_held(lambda candidate=candidate: candidate.unlink(missing_ok=True))
 
 
 def _require_world(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> Path:

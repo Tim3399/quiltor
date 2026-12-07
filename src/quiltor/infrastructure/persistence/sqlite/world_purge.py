@@ -1,7 +1,7 @@
 """The permanent removal of a world in the trash, in the order that survives a stop (T-435).
 
-The world is marked, its write-ahead log is folded into the database, the folders and migration
-copies go, and the database goes last. Whatever ends the call before the end leaves the world in
+The world is marked, its write-ahead log is folded into the database, what an unfinished restore
+left goes, the folders and migration copies go, and the database goes last. Whatever ends the call before the end leaves the world in
 the trash with all of its text; the same call finishes the job, and restoring says it was begun.
 The marks, the listing and the restoring are in `world_catalog`.
 """
@@ -20,6 +20,10 @@ from quiltor.infrastructure.persistence.sqlite.purge_mark import (
     PURGE_STARTED_KEY,
     purge_marker_fits,
 )
+from quiltor.infrastructure.persistence.sqlite.restore_leftovers import (
+    LeftoverBusy,
+    remove_restore_leftovers,
+)
 
 # How long a lock held by someone else is waited for while the application lock is held for a
 # permanent removal: a request behind it must not stand still for the 15 s a save may wait.
@@ -32,6 +36,7 @@ def purge_world(
     *,
     paths: config.SQLitePaths,
     wait: float | None = None,
+    deleted_at: str | None = None,
 ) -> bool:
     """Permanently remove a trashed world and all of its local resources.
 
@@ -42,6 +47,10 @@ def purge_world(
     its write-ahead log is folded into the database, then the folders and migration copies go,
     and the database goes last. Whatever ends the call before the end leaves the world in the
     trash with all of its text; the same call finishes the job, and restoring says it was begun.
+
+    `deleted_at` names the trash entry the caller means (D-410). A request that arrives after the
+    world was restored, or restored and trashed again, finds that entry gone and changes nothing:
+    returns False. Without it (an older client) any trash entry of the world is meant.
     """
 
     wait = _PURGE_WAIT_SECONDS if wait is None else wait
@@ -49,8 +58,24 @@ def purge_world(
         raise ValueError("Invalid world identifier.")
     if not world_catalog.world_db_path(world_id, paths=paths).exists():
         return False
+    expected = deleted_at or None
+    if expected is not None:
+        world_catalog.require_owner(world_id, owner_sub, paths=paths)
+        if not world_catalog._is_trashed(world_catalog.world_db_path(world_id, paths=paths)):
+            return False
     path = world_catalog._require_trashed_world(world_id, owner_sub, paths=paths)
-    _mark_purge_started(world_id, path, wait)
+    fresh = _mark_purge_started(world_id, path, wait, expected)
+    if fresh is None:
+        return False
+    # What an unfinished restore of v3.26.2 left is found through the history, so it goes before
+    # the history does; a leftover that cannot go stops the call while the history is still there.
+    try:
+        remove_restore_leftovers(world_id, paths=paths, retry=world_catalog._retry_while_held)
+    except LeftoverBusy as error:
+        if fresh and not error.removed_any:
+            _take_mark_back(path, wait)
+        raise
+    world_catalog._purge_restore_orphans(world_id, paths=paths)
     world_catalog._remove_world_folders(world_id, paths=paths)
     world_catalog._purge_migration_copies(world_id, paths=paths)
     _check_still_in_the_trash(world_id, path, wait)
@@ -66,8 +91,14 @@ def _busy(error: sqlite3.OperationalError) -> OSError | None:
     return None
 
 
-def _mark_purge_started(world_id: str, path: Path, wait: float) -> None:
+def _mark_purge_started(
+    world_id: str, path: Path, wait: float, expected: str | None = None
+) -> bool | None:
     """Step 1 and 2: the mark, committed, and the log folded into the database.
+
+    Returns whether this call set the mark; None when the world is not in the trash as the
+    entry `expected` (D-410), and then nothing is written. Read and mark are one transaction, so
+    no restore comes in between (F-441-4).
 
     The fold is a condition of "the text is whole": without it the newest text can sit only in
     the `-wal` file, which is removed before the database. If it cannot be done (a reader holds
@@ -77,8 +108,12 @@ def _mark_purge_started(world_id: str, path: Path, wait: float) -> None:
 
     try:
         with contextlib.closing(connect(path, must_exist=True, timeout=wait)) as database:
+            database.execute("BEGIN IMMEDIATE")
             row = database.execute("SELECT value FROM meta WHERE key='deleted_at'").fetchone()
             deleted_at = row[0] if row and row[0] else ""
+            if expected is not None and deleted_at != expected:
+                database.rollback()
+                return None
             earlier = database.execute(
                 "SELECT value FROM meta WHERE key=?", (PURGE_STARTED_KEY,)
             ).fetchone()
@@ -95,11 +130,20 @@ def _mark_purge_started(world_id: str, path: Path, wait: float) -> None:
                     database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
                     database.commit()
                 raise OSError(errno.EBUSY, "The database of this world is in use.")
+            return fresh
     except sqlite3.OperationalError as error:
         busy = _busy(error)
         if busy is None:
             raise
         raise busy from error
+
+
+def _take_mark_back(path: Path, wait: float) -> None:
+    """Nothing was removed by the call that set the mark: the world is only in the trash again."""
+
+    with contextlib.closing(connect(path, must_exist=True, timeout=wait)) as database:
+        database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
+        database.commit()
 
 
 def _fold_log(database: sqlite3.Connection) -> bool:

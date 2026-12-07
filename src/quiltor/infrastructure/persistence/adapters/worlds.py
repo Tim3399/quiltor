@@ -238,8 +238,10 @@ class SQLiteWorldRepository:
     def restore(self, world_id: str, owner_sub: str) -> WorldRestore:
         return world_catalog.restore_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
-    def purge(self, world_id: str, owner_sub: str) -> bool:
-        return world_catalog.purge_world(world_id, owner_sub=owner_sub, paths=self.paths)
+    def purge(self, world_id: str, owner_sub: str, deleted_at: str | None = None) -> bool:
+        return world_catalog.purge_world(
+            world_id, owner_sub=owner_sub, paths=self.paths, deleted_at=deleted_at
+        )
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         path = world_catalog.world_db_path(world_id, paths=self.paths)

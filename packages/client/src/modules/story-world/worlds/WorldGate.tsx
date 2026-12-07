@@ -64,7 +64,8 @@ export function WorldGate({
   onLoadTrash?: () => Promise<void>;
   /** Resolves with `purgeInterrupted` when the restore took a begun permanent removal back. */
   onRestore?: (id: string) => Promise<{ purgeInterrupted: boolean } | undefined>;
-  onPurge?: (id: string) => Promise<void>;
+  /** `deletedAt`: the trash entry meant, so a late request leaves a newer one alone (D-410). */
+  onPurge?: (id: string, deletedAt?: string) => Promise<void>;
   onProjectImported?: (world: WorldInfo) => Promise<void>;
   theme: ThemePreference;
   onTheme: (theme: ThemePreference) => void;
@@ -76,7 +77,7 @@ export function WorldGate({
     [backupUrl, setBackupUrl] = useState(""),
     [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<WorldInfo | null>(null);
-  const [purgeTarget, setPurgeTarget] = useState<WorldInfo | null>(null);
+  const [purgeTarget, setPurgeTarget] = useState<(WorldInfo & { deletedAt?: string }) | null>(null);
   const [recentlyDeleted, setRecentlyDeleted] = useState<WorldInfo | null>(null);
   const [restoredAfterPurgeBegan, setRestoredAfterPurgeBegan] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
@@ -527,7 +528,7 @@ export function WorldGate({
           }}
           onConfirm={() => {
             const target = purgeTarget;
-            void run(() => onPurge(target.id)).then((purged) => {
+            void run(() => onPurge(target.id, target.deletedAt)).then((purged) => {
               if (purged && recentlyDeleted?.id === target.id) setRecentlyDeleted(null);
             });
           }}

@@ -90,6 +90,17 @@ describe("worlds HTTP port", () => {
     );
   });
 
+  it("names the trash entry a permanent removal is meant for (D-410)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    await gateway.purge(WORLD_ID, "2026-12-01T10:11:12.123456+01:00");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      id: WORLD_ID,
+      deletedAt: "2026-12-01T10:11:12.123456+01:00",
+    });
+  });
+
   it("hands on the answer that says a removal had begun", async () => {
     vi.stubGlobal(
       "fetch",
