@@ -218,14 +218,14 @@ def profile_files(state) -> dict[str, str]:
     return files
 
 
-def mirror_text(chapters, manuscript_dir: Path) -> None:
+def mirror_text(chapters, manuscript_dir: Path, *, remember: bool = True) -> None:
     """Write every chapter to Markdown for reading, backups, and versioning."""
-    write_mirror(manuscript_dir, manuscript_files(chapters))
+    write_mirror(manuscript_dir, manuscript_files(chapters), remember=remember)
 
 
-def mirror_profiles(state, profile_dir: Path) -> None:
+def mirror_profiles(state, profile_dir: Path, *, remember: bool = True) -> None:
     """Write every character profile to readable, versionable Markdown."""
-    write_mirror(profile_dir, profile_files(state))
+    write_mirror(profile_dir, profile_files(state), remember=remember)
 
 
 # --- The one writer of the mirrors (T-438) -------------------------------------------------
@@ -336,17 +336,27 @@ def adopt(directory: Path, files: Mapping[str, str]) -> None:
     if mirrors_adopted(directory):
         return
     entries: dict[str, list[str]] = {}
+    unreadable = 0
     for name, text in files.items():
         path = directory / name
         if not path.is_file():
             continue
         written = text_checksum(text)
-        if checksum(path.read_bytes()) == written:
+        try:
+            data = path.read_bytes()
+        except OSError:
+            # Held by another program, or offline in a synced folder: this one file stays
+            # unproven, the others are still adopted (F-438-5).
+            unreadable += 1
+            continue
+        if checksum(data) == written:
             entries[name] = [written]
     _write_ledger(directory, entries)
+    if unreadable:
+        raise MirrorIncomplete(f"Mirror files that could not be read: {unreadable}")
 
 
-def write_mirror(directory: Path, files: Mapping[str, str]) -> None:
+def write_mirror(directory: Path, files: Mapping[str, str], *, remember: bool = True) -> None:
     """Write the mirror files of one folder; set aside or leave every file a person changed.
 
     Without a ledger (after an update, a copied folder, a migration on opening) only missing
@@ -426,7 +436,10 @@ def write_mirror(directory: Path, files: Mapping[str, str]) -> None:
         except PermissionError:
             skipped.append(name)
             after[name] = sorted(known[key])
-    _write_ledger(directory, after)
+    if remember or not cautious:
+        # A cautious run after a failed adoption writes no ledger: the next save tries the
+        # adoption again instead of taking this run's partial picture as the whole one.
+        _write_ledger(directory, after)
     if skipped:
         raise MirrorIncomplete(f"Mirror files in use by another program: {len(skipped)}")
 

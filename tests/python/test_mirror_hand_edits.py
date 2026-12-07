@@ -392,3 +392,155 @@ class PurgeTests(MirrorCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RemoteCase(MirrorCase):
+    """A world with one version on a backup server (the fake of the cloud-sync tests)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        from quiltor.application.backups import BackupAuthorization
+        from quiltor.infrastructure.backup.snapshots import SnapshotStore
+        from tests.python.test_cloud_sync_application import _Remote
+
+        self.remote = _Remote()
+        self.authorization = BackupAuthorization(self.remote.default_endpoint(), "token")
+        self.history = SnapshotStore(self.data / "history", self.remote)
+        backups = self.services.backups
+        backups._history = self.history
+        backups._remote = self.remote
+        self.context = backups.context(self.world, self.remote.default_endpoint(), self.location)
+        self.save(chapter("a", "Anfang", "Eins."))
+
+    def reload_revision(self) -> None:
+        self.revision = self.services.documents.load("manuscript", self.location.database).revision
+
+    def first_run_after_the_update(self) -> None:
+        """Changed since the version, and no ledger yet: the state the adoption is for."""
+        self.save(chapter("a", "Anfang", "Eins!"))
+        mirror.ledger_path(self.folder).unlink()
+
+    def assert_own_mirror_was_no_hand_version(self) -> None:
+        self.reload_revision()
+        self.save(chapter("a", "Anfang", "Eins?"))
+        self.assertEqual(self.hand_files(), {})
+
+
+class FirstRunBeforeARestoreTests(RemoteCase):
+    """F-438-6: every restore adopts from the state before it, not only the local backup."""
+
+    def test_restoring_a_version(self):
+        self.history.commit(self.context, "Stand", push=False)
+        entry = self.history.entries(self.context)[-1]
+        self.first_run_after_the_update()
+        self.services.backups.restore_version(
+            self.context, self.location, self.world, "author", entry["id"]
+        )
+        self.assert_own_mirror_was_no_hand_version()
+
+    def test_restoring_from_the_backup_server(self):
+        self.history.commit(self.context, "Stand", push=True, authorization=self.authorization)
+        self.first_run_after_the_update()
+        self.services.backups.restore_remote(
+            self.world, "author", "", self.remote.default_endpoint(), self.authorization
+        )
+        self.assert_own_mirror_was_no_hand_version()
+
+
+class CloudPullTests(RemoteCase):
+    def setUp(self) -> None:
+        super().setUp()
+        from quiltor.application.synchronization import SynchronizationUseCases
+        from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore
+        from quiltor.infrastructure.persistence.adapters.documents import (
+            SQLiteDocumentRepository,
+        )
+
+        self.sync = SynchronizationUseCases(
+            self.services.backups._worlds,
+            SQLiteDocumentRepository(),
+            self.history,
+            self.remote,
+            JsonSyncStateStore(self.data / "sync"),
+        )
+        pushed = self.sync.synchronize(self.context, "author", self.authorization, "sync")
+        self.assertEqual(pushed["state"], "synced")
+
+    def pull(self) -> None:
+        status = self.sync.status(self.context, "author", self.authorization)
+        self.sync.synchronize(
+            self.context,
+            "author",
+            self.authorization,
+            "use-remote",
+            expected_generation=status["remote"]["generation"],
+            expected_local_fingerprint=status["localFingerprint"],
+        )
+
+    def test_the_first_run_before_a_pull_adopts_from_the_state_before_it(self):
+        self.first_run_after_the_update()
+        self.pull()
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+        self.assert_own_mirror_was_no_hand_version()
+
+    def test_a_pull_keeps_the_hand_version(self):
+        self.save(chapter("a", "Anfang", "Eins!"))
+        (self.folder / "01 - Anfang.md").write_bytes(b"meins")
+        self.pull()
+        self.assertEqual(list(self.hand_files().values()), [b"meins"])
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+
+
+class FailedAdoptionTests(MirrorCase):
+    """F-438-5: what a failed or partial first run leaves for the next save."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei."))
+        mirror.ledger_path(self.folder).unlink()
+
+    def test_a_failed_adoption_writes_no_ledger(self):
+        with patch.object(
+            self.services.documents._local_backups,
+            "adopt_mirrors",
+            side_effect=PermissionError("held by another program"),
+        ):
+            result = self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei!"))
+        self.assertEqual(result.warnings, ("backup.mirror_failed",))
+        self.assertFalse(mirror.mirrors_adopted(self.folder))
+
+    def test_one_unreadable_file_does_not_stop_the_adoption_of_the_others(self):
+        real = Path.read_bytes
+
+        def held(path: Path) -> bytes:
+            if path.name == "01 - Anfang.md":
+                raise PermissionError("held by another program")
+            return real(path)
+
+        with patch.object(Path, "read_bytes", held):
+            with self.assertRaises(mirror.MirrorIncomplete):
+                mirror.adopt(
+                    self.folder,
+                    mirror.manuscript_files(
+                        [chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei.")]
+                    ),
+                )
+        self.assertEqual(sorted(self.ledger()["manuscripts"]), ["02 - Brand.md"])
+        self.save(chapter("a", "Anfang", "Eins."), chapter("b", "Brand", "Zwei!"))
+        self.assertEqual(self.hand_files(), {})
+
+    def test_a_save_reports_an_unreadable_file_of_the_adoption(self):
+        real = Path.read_bytes
+        calls = {"n": 0}
+
+        def held_once(path: Path) -> bytes:
+            if path.name == "02 - Brand.md" and calls["n"] == 0:
+                calls["n"] += 1
+                raise PermissionError("held by another program")
+            return real(path)
+
+        with patch.object(Path, "read_bytes", held_once):
+            result = self.save(chapter("a", "Anfang", "Eins!"), chapter("b", "Brand", "Zwei."))
+        self.assertEqual(result.warnings, ("backup.mirror_failed",))
+        self.assertEqual(self.hand_files(), {})
+        self.assertIn(b"Eins!", self.files()["01 - Anfang.md"])

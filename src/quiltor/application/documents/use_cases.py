@@ -140,9 +140,13 @@ class DocumentUseCases:
             try:
                 with self._observer.observe("backup", f"mirror_{kind}"):
                     if kind == "manuscript":
-                        self._local_backups.mirror_manuscript(state, location.manuscript_mirrors)
+                        self._local_backups.mirror_manuscript(
+                            state, location.manuscript_mirrors, remember=adopted
+                        )
                     elif kind == "figures":
-                        self._local_backups.mirror_story_world(state, location.story_world_mirrors)
+                        self._local_backups.mirror_story_world(
+                            state, location.story_world_mirrors, remember=adopted
+                        )
             except Exception:  # noqa: BLE001 - committed data must still be acknowledged
                 # The authoritative document and revision have already committed. A failed
                 # derived mirror must not turn that acknowledged write into a stale retry.
@@ -159,8 +163,11 @@ class DocumentUseCases:
         """The ledger's first run, from the state before this save (T-438).
 
         It has to run before the commit: afterwards the files on disk can no longer be told
-        from the state that wrote them. It never keeps the save from happening (F-438-1):
-        what fails here leaves the ledger missing, and without one the writer only adds.
+        from the state that wrote them. It never keeps the save from happening (F-438-1).
+        A file it cannot read stays unproven, the others are adopted. When it fails as a
+        whole, the writer only adds and writes no ledger (`remember=False`), so the next save
+        adopts again; a chapter this very save changed then differs from its old mirror and is
+        set aside once, as after any first run that cannot prove the old file (F-438-5).
         """
         if kind == "storyboards":
             return True

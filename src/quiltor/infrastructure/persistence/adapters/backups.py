@@ -75,11 +75,17 @@ class SQLiteBackupRepository:
     def find_restore(self, database: Path, key: str, owner_sub: str | None = None) -> RestoreLookup:
         return restore_receipts.find_restore(database, key, owner_sub)
 
-    def mirror_manuscript(self, manuscript: dict[str, Any], destination: Path) -> None:
-        mirror.mirror_text(chapters_in_tree_order(manuscript), manuscript_dir=destination)
+    def mirror_manuscript(
+        self, manuscript: dict[str, Any], destination: Path, *, remember: bool = True
+    ) -> None:
+        mirror.mirror_text(
+            chapters_in_tree_order(manuscript), manuscript_dir=destination, remember=remember
+        )
 
-    def mirror_story_world(self, state: dict[str, Any], destination: Path) -> None:
-        mirror.mirror_profiles(state, profile_dir=destination)
+    def mirror_story_world(
+        self, state: dict[str, Any], destination: Path, *, remember: bool = True
+    ) -> None:
+        mirror.mirror_profiles(state, profile_dir=destination, remember=remember)
 
     def adopt_mirrors(self, database: Path, manuscripts: Path, story_world: Path) -> None:
         adopt_mirrors(database, manuscripts, story_world)
