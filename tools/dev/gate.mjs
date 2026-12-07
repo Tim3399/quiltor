@@ -3,12 +3,13 @@
 //   node tools/dev/gate.mjs [--log <dir> <name>] -- <command ...>
 //   node tools/dev/gate.mjs --print-build      prints the docker build command, runs nothing
 //
-// Every run gets its own container from the image "quiltor-gates" (`docker run --rm`). Only
-// the caller's worktree is writable; the main checkout and its .git are read-only, and no
-// other worktree is writable (F-496-2). At most `maxRuns` runs (tools/dev/gates.limits.json)
+// Every run gets its own container from the image "quiltor-gates" (`docker run --rm`). It runs
+// only from a worktree (F-496-4). Only the caller's worktree is writable; the main checkout
+// and its .git are read-only, and no other worktree is writable (F-496-2). At most `maxRuns` runs (tools/dev/gates.limits.json)
 // run at once, each with `cpus` and `memory`, so all runs together stay under
 // maxRuns × cpus and maxRuns × memory. A run over the limit waits for a free place; places are
-// counted by a label and `docker ps`, and a container whose gate.mjs process has died is
+// counted by a label and `docker ps`, and a container whose gate.mjs process (pid and start
+// time, F-496-6) has died is
 // removed by the next caller, so a crashed run does not hold a place.
 //
 // node_modules for Linux live in the volume quiltor-gates-nm, one directory per hash of
@@ -20,7 +21,7 @@
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,6 +30,12 @@ export const NM_VOLUME = "quiltor-gates-nm";
 export const CONTAINER_ROOT = "/repo";
 export const RUN_LABEL = "quiltor.gates.run";
 export const PID_LABEL = "quiltor.gates.pid";
+export const STARTED_LABEL = "quiltor.gates.started";
+// process start of a process that runs but whose start this one may not read (as T-493's
+// PROCESS_START_UNREADABLE in src/quiltor/infrastructure/platform).
+export const START_UNREADABLE = "unreadable";
+// POPULATE_SCRIPT exits with this when another container holds the node_modules lock.
+export const EXIT_LOCK_HELD = 75;
 export const EXIT_USAGE = 2;
 export const EXIT_INVALID = 3;
 export const EXIT_NO_DOCKER = 4;
@@ -117,42 +124,51 @@ function limitArgs(limits) {
   return [`--cpus=${limits.cpus}`, `--memory=${limits.memory}`, `--memory-swap=${limits.memory}`];
 }
 
-function placeArgs(pid) {
-  return ["--label", `${RUN_LABEL}=1`, "--label", `${PID_LABEL}=${pid}`];
+function placeArgs(pid, started) {
+  return [
+    "--label",
+    `${RUN_LABEL}=1`,
+    "--label",
+    `${PID_LABEL}=${pid}`,
+    "--label",
+    `${STARTED_LABEL}=${started}`,
+  ];
 }
 
+export const MAIN_CHECKOUT_MESSAGE =
+  "gate: runs only from a worktree under .claude/worktrees, not from the main checkout " +
+  "(F-496-4): from there every other worktree would be writable. Run it from your worktree.";
+
 // The run container. Plain: no added capability, no privileged mode, default AppArmor and
-// seccomp. Mounts, in order (a later mount lies on top of an earlier one):
-//   1. the main checkout at /repo, read-only, unless the caller is the main checkout;
+// seccomp. The caller is always a worktree; a run from the main checkout is refused
+// (F-496-4). Mounts, in order (a later mount lies on top of an earlier one):
+//   1. the main checkout at /repo, read-only;
 //   2. the caller's worktree at its container path, writable;
 //   3. the repository's .git at /repo/.git, read-only (D-582);
-//   4. the caller's own .git file, read-only, when the caller is a worktree;
+//   4. the caller's own .git file, read-only;
 //   5. node_modules of this lock hash over the caller's node_modules.
 // It sleeps until gate.mjs runs the command in it with `docker exec` and removes it.
-export function runArgs({ hostRoot, workTreeHost, limits, hash, pid, image = IMAGE }) {
+export function runArgs({ hostRoot, workTreeHost, limits, hash, pid, started, image = IMAGE }) {
   const root = norm(hostRoot);
   const own = norm(workTreeHost);
   const target = toContainerPath(hostRoot, workTreeHost);
-  const isMain = target === CONTAINER_ROOT;
+  if (target === CONTAINER_ROOT) throw new Error(MAIN_CHECKOUT_MESSAGE);
   return [
     "run",
     "-d",
     "--rm",
     "--init",
-    ...placeArgs(pid),
+    ...placeArgs(pid, started),
     ...limitArgs(limits),
     "--shm-size=1g",
-    ...(isMain
-      ? ["--mount", `type=bind,source=${root},target=${CONTAINER_ROOT}`]
-      : [
-          "--mount",
-          `type=bind,source=${root},target=${CONTAINER_ROOT},readonly`,
-          "--mount",
-          `type=bind,source=${own},target=${target}`,
-        ]),
+    "--mount",
+    `type=bind,source=${root},target=${CONTAINER_ROOT},readonly`,
+    "--mount",
+    `type=bind,source=${own},target=${target}`,
     "--mount",
     `type=bind,source=${root}/.git,target=${CONTAINER_ROOT}/.git,readonly`,
-    ...(isMain ? [] : ["--mount", `type=bind,source=${own}/.git,target=${target}/.git,readonly`]),
+    "--mount",
+    `type=bind,source=${own}/.git,target=${target}/.git,readonly`,
     "--mount",
     `type=volume,source=${NM_VOLUME},target=${target}/node_modules,volume-subpath=${hash}/node_modules`,
     image,
@@ -162,12 +178,19 @@ export function runArgs({ hostRoot, workTreeHost, limits, hash, pid, image = IMA
 }
 
 // Fills /nm/<hash>/node_modules once. Runs in its own place-holding container with the
-// checkout read-only; a lock directory in the volume makes parallel first runs wait.
+// checkout read-only. The lock is a directory /nm/<hash>.lock holding a file `owner` with the
+// container's hostname (its short id). It comes into being complete, by renaming a prepared
+// directory, so a lock never lacks its owner. A run that finds the lock held exits with
+// EXIT_LOCK_HELD; gate.mjs then asks Docker whether the owner still runs and removes the lock
+// of a dead one (F-496-5: `docker rm -f` kills without running the EXIT trap). A half-filled
+// directory has no .complete and is filled again from scratch.
 export const POPULATE_SCRIPT = [
   "set -e",
-  'd="/nm/$1"',
-  'until mkdir "$d.lock" 2>/dev/null; do echo "gate: waiting for $d.lock"; sleep 2; done',
-  "trap 'rmdir \"$d.lock\"' EXIT",
+  'd="${GATES_NM:-/nm}/$1"',
+  't="$d.lock.$HOSTNAME"',
+  'rm -rf "$t"; mkdir -p "$t"; echo "$HOSTNAME" > "$t/owner"',
+  `if ! mv -T "$t" "$d.lock" 2>/dev/null; then rm -rf "$t"; exit ${EXIT_LOCK_HELD}; fi`,
+  "trap 'rm -rf \"$d.lock\"' EXIT",
   'if [ ! -e "$d/.complete" ]; then',
   '  rm -rf "$d"; mkdir -p "$d"',
   '  cp package.json package-lock.json "$d/"',
@@ -175,13 +198,46 @@ export const POPULATE_SCRIPT = [
   "fi",
 ].join("\n");
 
-export function populateArgs({ hostRoot, limits, pid, image = IMAGE }) {
+// Removes the lock only if `owner` still names the dead container it was judged by.
+export const CLEAR_STALE_LOCK_SCRIPT = [
+  'l="${GATES_NM:-/nm}/$1.lock"',
+  'if [ "$(cat "$l/owner" 2>/dev/null)" = "$2" ]; then rm -rf "$l"; fi',
+].join("\n");
+
+// Runs the populate step until it gets the lock. `io` is injected for the tests:
+//   run()            → { status } of one POPULATE_SCRIPT run
+//   owner()          → hostname written in the lock; "" for a lock without one (the mkdir
+//                      lock before F-496-5); null when the lock has gone meanwhile
+//   running(owner)   → whether a running container has that hostname (short id)
+//   clear(owner)     → CLEAR_STALE_LOCK_SCRIPT for that owner
+//   sleep(), say(text)
+export function populateUntilDone(io) {
+  let told = false;
+  for (;;) {
+    const r = io.run();
+    if (r.status !== EXIT_LOCK_HELD) return r;
+    const owner = io.owner();
+    if (owner === null) continue;
+    if (owner === "" || !io.running(owner)) {
+      io.say(`gate: removing the node_modules lock of ${owner}, which no longer runs.`);
+      io.clear(owner);
+      continue;
+    }
+    if (!told) {
+      io.say(`gate: ${owner || "another run"} fills node_modules; waiting.`);
+      told = true;
+    }
+    io.sleep();
+  }
+}
+
+export function populateArgs({ hostRoot, limits, pid, started, image = IMAGE }) {
   return [
     "run",
     "-d",
     "--rm",
     "--init",
-    ...placeArgs(pid),
+    ...placeArgs(pid, started),
     ...limitArgs(limits),
     "--mount",
     `type=bind,source=${norm(hostRoot)},target=${CONTAINER_ROOT},readonly`,
@@ -227,10 +283,10 @@ export function placeOrder(entries) {
 }
 
 // Waits for a place. `docker` is injected so the waiting can be tested without Docker:
-//   list()       → [{ id, created, pid }] of all containers with the run label
+//   list()       → [{ id, created, pid, started }] of all containers with the run label
 //   start()      → id of this run's new place-holding container
 //   remove(id)   → removes a container
-//   alive(pid)   → whether the gate.mjs process that holds a place still runs
+//   alive(entry) → whether the gate.mjs process that holds a place still runs (holderAlive)
 //   sleep()      → waits before the next look
 //   say(text)    → tells the caller once that it waits
 // The own container is started first and then ranked, so two callers that start at the same
@@ -241,9 +297,9 @@ export function takePlace({ max, docker }) {
   for (;;) {
     const entries = docker.list();
     for (const e of entries) {
-      if (e.id !== id && !docker.alive(e.pid)) docker.remove(e.id);
+      if (e.id !== id && !docker.alive(e)) docker.remove(e.id);
     }
-    const order = placeOrder(entries.filter((e) => e.id === id || docker.alive(e.pid)));
+    const order = placeOrder(entries.filter((e) => e.id === id || docker.alive(e)));
     const rank = order.findIndex((e) => e.id === id);
     if (rank !== -1 && rank < max) return id;
     if (!told) {
@@ -252,6 +308,29 @@ export function takePlace({ max, docker }) {
     }
     docker.sleep();
   }
+}
+
+// Whether the gate.mjs that holds a place still runs. A pid alone is not enough: Windows
+// hands a pid out again within seconds (F-496-6), so the process now holding the pid must also
+// have started when the holder did. `sys` is injected for the tests:
+//   kill(pid, 0)        → throws ESRCH when there is no such process, EPERM when there is one
+//                         this user may not signal
+//   processStart(pid)   → start of the process, null when it is gone, START_UNREADABLE when it
+//                         runs but its start cannot be read here
+// A process we may not signal or read still runs (F-496-7): it belongs to another user or an
+// elevated shell, and its run must not be removed as dead.
+export function holderAlive({ pid, started }, sys) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    sys.kill(n, 0);
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+  const now = sys.processStart(n);
+  if (now === null) return false;
+  if (now === START_UNREADABLE) return true;
+  return now === started;
 }
 
 export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersion }) {
@@ -312,16 +391,37 @@ function requireDocker() {
   }
 }
 
-function pidAlive(pid) {
-  const n = Number(pid);
-  if (!Number.isInteger(n) || n <= 0) return false;
-  try {
-    process.kill(n, 0);
-    return true;
-  } catch (e) {
-    return e.code === "EPERM";
+// The start of a process, as process_start in src/quiltor/infrastructure/platform/adapters
+// (T-493) reads it: the creation time on Windows, field 22 of /proc/<pid>/stat on Linux,
+// `ps -o lstart=` elsewhere. null when the process is gone.
+export function processStart(pid) {
+  if (process.platform === "win32") {
+    const r = sh("powershell", [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      `try { $p = Get-Process -Id ${pid} -ErrorAction Stop } catch { 'gone'; exit 0 }; ` +
+        `try { $p.StartTime.ToFileTimeUtc() } catch { '${START_UNREADABLE}' }`,
+    ]);
+    const out = (r.stdout ?? "").trim();
+    if (out === "gone") return null;
+    // A failed query is no proof of death: keep the place rather than remove a live run.
+    return /^\d+$/.test(out) ? out : START_UNREADABLE;
   }
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .split(/\s+/)[19];
+  } catch (e) {
+    if (e.code === "ENOENT" && existsSync("/proc/self/stat")) return null;
+  }
+  const out = (sh("ps", ["-o", "lstart=", "-p", String(pid)]).stdout ?? "").trim();
+  return out || null;
 }
+
+const hostSys = { kill: (pid, sig) => process.kill(pid, sig), processStart };
 
 function realDocker(startArgs) {
   return {
@@ -343,21 +443,21 @@ function realDocker(startArgs) {
       const r = sh("docker", [
         "inspect",
         "-f",
-        `{{.Id}} {{.Created}} {{index .Config.Labels "${PID_LABEL}"}}`,
+        `{{.Id}} {{.Created}} {{index .Config.Labels "${PID_LABEL}"}} {{index .Config.Labels "${STARTED_LABEL}"}}`,
         ...ids,
       ]);
       return r.stdout
         .split("\n")
         .filter(Boolean)
         .map((l) => {
-          const [id, created, pid] = l.trim().split(" ");
-          return { id, created: sortableTime(created), pid };
+          const [id, created, pid, started] = l.trim().split(" ");
+          return { id, created: sortableTime(created), pid, started };
         });
     },
     remove(id) {
       sh("docker", ["rm", "-f", id]);
     },
-    alive: pidAlive,
+    alive: (entry) => holderAlive(entry, hostSys),
     sleep() {
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
     },
@@ -416,14 +516,43 @@ function main() {
   );
   const containerCwd = toContainerPath(hostRoot, cwd);
   const workTree = toContainerPath(hostRoot, top);
+  if (workTree === CONTAINER_ROOT) {
+    console.error(MAIN_CHECKOUT_MESSAGE);
+    process.exit(EXIT_USAGE);
+  }
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
   const hash = lockHash(readFileSync(path.join(top, "package-lock.json")));
   const pid = process.pid;
+  const started = processStart(pid);
 
-  const populated = inPlace(populateArgs({ hostRoot, limits, pid }), limits.maxRuns, (id) =>
-    sh("docker", ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash], {
-      stdio: "inherit",
-    }),
+  const populated = inPlace(
+    populateArgs({ hostRoot, limits, pid, started }),
+    limits.maxRuns,
+    (id) => {
+      const inBox = (script, ...args) =>
+        sh("docker", ["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
+      return populateUntilDone({
+        run: () =>
+          sh(
+            "docker",
+            ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash],
+            {
+              stdio: "inherit",
+            },
+          ),
+        owner: () => {
+          const r = inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash);
+          return r.status === 0 ? r.stdout.trim() : null;
+        },
+        running: (owner) =>
+          sh("docker", ["ps", "-q", "--no-trunc"])
+            .stdout.split(/\s+/)
+            .some((x) => x && x.startsWith(owner)),
+        clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
+        sleep: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000),
+        say: (text) => console.error(text),
+      });
+    },
   );
   if (populated.status !== 0) {
     console.error("gate: npm ci in the node_modules volume failed; see the output above.");
@@ -442,7 +571,7 @@ function main() {
       `${logLine("start", { sha, dirty, time: now(), cmd: opts.command.join(" ") })}\n`,
     );
   }
-  const start = runArgs({ hostRoot, workTreeHost: top, limits, hash, pid });
+  const start = runArgs({ hostRoot, workTreeHost: top, limits, hash, pid, started });
   const code = inPlace(start, limits.maxRuns, (id) => {
     const args = execArgs({ id, containerCwd, command: opts.command });
     if (logFile) {

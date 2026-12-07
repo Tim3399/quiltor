@@ -9,7 +9,9 @@ together never use more than `maxRuns × cpus` CPUs and `maxRuns × memory` (D-5
 
 ## Run a check
 
-From the worktree under test:
+From the worktree under test. A run from the main checkout is refused with exit 2 (F-496-4):
+from there every other worktree would be writable. Call it with Windows `node` only; a caller
+in another pid namespace (WSL, a container) could not judge whether a run is still alive.
 
 ```bash
 node tools/dev/gate.mjs -- npx vitest run packages/client/src/foo.test.ts
@@ -19,8 +21,11 @@ node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/
 
 - The command runs in the container at the same path below the checkout (`/repo/...`).
 - A run over the limit **waits** for a free place and says so once. Places are counted with
-  the label `quiltor.gates.run` and `docker ps`. A container whose gate.mjs process is gone
-  (label `quiltor.gates.pid`) is removed by the next caller, so a crashed run holds no place.
+  the label `quiltor.gates.run` and `docker ps`. A container whose gate.mjs process is gone is
+  removed by the next caller, so a crashed run holds no place. The process is known by its pid
+  **and** its start (labels `quiltor.gates.pid`, `quiltor.gates.started`): a pid that Windows
+  gave to a later process does not keep the place (F-496-6). A process this user may not
+  signal or read counts as alive.
   Ctrl+C removes the run's own container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
@@ -29,7 +34,9 @@ node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/
   reachable. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
-  first). Parallel first runs wait on a lock directory in the volume.
+  first). Parallel first runs wait on a lock `/nm/<hash>.lock` in the volume, which names the
+  container holding it. A lock whose container no longer runs (removed with `docker rm -f`
+  during `npm ci`) is removed by the next run, and the half fill is redone (F-496-5).
 - Python: the image has Python 3.12 as `python`/`python3` (not `py`) and the project's
   dependencies; `PYTHONPATH=src` is set, so the worktree's own sources are imported.
 - Git: a worktree's `.git` file names a Windows path. The image's `git`
@@ -43,13 +50,13 @@ node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/
 
 Mounts of a run from worktree `w`, later ones on top:
 
-| Path in the container                    | Source                                                        | Access                                                     |
-| ---------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------- |
-| `/repo`                                  | main checkout                                                 | read-only (writable only for a run from the main checkout) |
-| `/repo/.claude/worktrees/w`              | the caller's worktree                                         | writable                                                   |
-| `/repo/.git`                             | the repository                                                | read-only                                                  |
-| `/repo/.claude/worktrees/w/.git`         | the caller's `.git` file                                      | read-only                                                  |
-| `/repo/.claude/worktrees/w/node_modules` | volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules` | writable                                                   |
+| Path in the container                    | Source                                                        | Access    |
+| ---------------------------------------- | ------------------------------------------------------------- | --------- |
+| `/repo`                                  | main checkout                                                 | read-only |
+| `/repo/.claude/worktrees/w`              | the caller's worktree                                         | writable  |
+| `/repo/.git`                             | the repository                                                | read-only |
+| `/repo/.claude/worktrees/w/.git`         | the caller's `.git` file                                      | read-only |
+| `/repo/.claude/worktrees/w/node_modules` | volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules` | writable  |
 
 Other worktrees, the main working tree and other folders are reachable but read-only
 (F-496-2). No capability is added, nothing is privileged, AppArmor and seccomp stay default.
@@ -80,8 +87,8 @@ docker run --rm -v quiltor-gates-nm:/nm quiltor-gates rm -rf /nm/<hash> /nm/<has
 docker volume rm quiltor-gates-nm                                                      # remove all
 ```
 
-The hash is the first 16 hex digits of the SHA-256 of `package-lock.json`. A run killed
-during `npm ci` can leave `/nm/<hash>.lock` behind; remove it as above.
+The hash is the first 16 hex digits of the SHA-256 of `package-lock.json`. A lock left by a
+killed `npm ci` is removed by the next run; by hand only if no gate container runs.
 
 ## Not in the container: Windows-bound checks
 
