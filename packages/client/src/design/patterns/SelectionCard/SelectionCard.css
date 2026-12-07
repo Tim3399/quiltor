@@ -151,7 +151,7 @@
 }
 
 @media (max-width: 359px) {
-  .selection-card__indicator {
+  .selection-card:not(.selection-card--indicator-always) .selection-card__indicator {
     display: none;
   }
 }

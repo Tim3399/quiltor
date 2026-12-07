@@ -252,6 +252,7 @@ function DamagedWorldRestoreDialog({
                           <RotateCcw />
                         </span>
                       }
+                      indicatorVisibility="always"
                       disabled={running}
                       onSelect={() => void restore(choice)}
                     />
