@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -247,7 +247,8 @@ test("git wrapper: git -C <tmp> init from inside a worktree leaves both reposito
     const r = spawnSync(sh, [wrapper, ...args], {
       cwd: wt,
       encoding: "utf8",
-      env: { ...env, GATES_REAL_GIT: "git", GATES_REPO: repo },
+      // In the gate image "git" on PATH is this wrapper itself; name the real one.
+      env: { ...env, GATES_REAL_GIT: existsSync("/usr/bin/git") ? "/usr/bin/git" : "git", GATES_REPO: repo },
     });
     assert.equal(r.status, 0, r.stderr);
   }
@@ -257,6 +258,17 @@ test("git wrapper: git -C <tmp> init from inside a worktree leaves both reposito
   }
   assert.equal(readFileSync(join(repo, ".git", "config"), "utf8"), before);
   assert.deepEqual(readdirSync(join(repo, ".git", "worktrees", "w1")), []);
+});
+
+test("git wrapper: a real git that is the wrapper itself is refused, not looped", (t) => {
+  const { sh, wrapper, env, repo, scratch } = wrapperWorld(t);
+  const r = spawnSync(sh, [wrapper, "-C", scratch, "status"], {
+    encoding: "utf8",
+    timeout: 20_000,
+    env: { ...env, GATES_REAL_GIT: wrapper.replace(/\\/g, "/"), GATES_REPO: repo },
+  });
+  assert.equal(r.status, 2, r.stderr || String(r.error));
+  assert.match(r.stderr, /is this wrapper/);
 });
 
 // A fake Docker for takePlace: containers with a creation time and the pid that holds them.

@@ -19,6 +19,14 @@
 real=${GATES_REAL_GIT:-/usr/bin/git}
 repo=${GATES_REPO:-/repo}
 
+# A real git that resolves to this wrapper would exec itself forever.
+case "$(command -v "$real" 2>/dev/null)" in
+  /usr/local/bin/git | "$0")
+    echo "gates-git: real git '$real' is this wrapper" >&2
+    exit 2
+    ;;
+esac
+
 plain() { exec "$real" "$@"; }
 
 [ -n "${GIT_DIR:-}" ] && plain "$@"
