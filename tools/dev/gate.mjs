@@ -30,6 +30,9 @@ export const EXIT_INVALID = 3;
 export const EXIT_NO_DOCKER = 4;
 export const EXIT_BUSY = 5;
 export const CONFIG_LABEL = "quiltor.gates.config";
+// Raised whenever runArgs mounts differently, so a container started with older mounts (such
+// as a writable .git before D-582) is replaced instead of started again.
+export const MOUNT_LAYOUT = 2;
 
 export function parseArgs(argv) {
   const sep = argv.indexOf("--");
@@ -135,7 +138,15 @@ export function nodeModulesTargets(hostRoot, worktreesWithNodeModules) {
 // container carries it.
 export function containerConfig({ limits, hash, targets }) {
   return createHash("sha256")
-    .update(JSON.stringify({ cpus: limits.cpus, memory: limits.memory, hash, targets }))
+    .update(
+      JSON.stringify({
+        layout: MOUNT_LAYOUT,
+        cpus: limits.cpus,
+        memory: limits.memory,
+        hash,
+        targets,
+      }),
+    )
     .digest("hex")
     .slice(0, 16);
 }
