@@ -92,4 +92,27 @@ describe("SelectionCard", () => {
       screen.getByRole("button", { name: "Atlas öffnen" }).closest(".selection-card"),
     ).not.toHaveClass("selection-card--dashed");
   });
+
+  it("keeps the indicator on the narrowest screens only when asked", () => {
+    const { rerender } = render(
+      <SelectionCard
+        label="Stand"
+        title="Stand"
+        indicator="Wiederherstellen"
+        indicatorVisibility="always"
+        onSelect={() => {}}
+      />,
+    );
+    const card = () => screen.getByRole("button", { name: "Stand" }).closest(".selection-card");
+    expect(card()).toHaveClass("selection-card--indicator-always");
+    rerender(
+      <SelectionCard
+        label="Stand"
+        title="Stand"
+        indicator="Wiederherstellen"
+        onSelect={() => {}}
+      />,
+    );
+    expect(card()).not.toHaveClass("selection-card--indicator-always");
+  });
 });

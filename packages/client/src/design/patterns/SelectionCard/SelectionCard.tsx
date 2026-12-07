@@ -32,6 +32,11 @@ export type SelectionCardProps = Omit<
    * For cards whose description is the explanation the choice depends on.
    */
   descriptionLayout?: "single-line" | "wrap";
+  /**
+   * "always" keeps the indicator on the narrowest screens, where it is otherwise dropped.
+   * For an indicator that carries the action word of a card that asks no further question.
+   */
+  indicatorVisibility?: "auto" | "always";
   className?: string;
   onSelect: MouseEventHandler<HTMLButtonElement>;
 } & SelectionCardActionSlotProps;
@@ -60,6 +65,7 @@ export const SelectionCard = forwardRef<HTMLButtonElement, SelectionCardProps>(
       selected = false,
       dashed = false,
       descriptionLayout = "single-line",
+      indicatorVisibility = "auto",
       className,
       onSelect,
       disabled = false,
@@ -75,6 +81,7 @@ export const SelectionCard = forwardRef<HTMLButtonElement, SelectionCardProps>(
           selected && "selection-card--selected",
           dashed && "selection-card--dashed",
           descriptionLayout === "wrap" && "selection-card--wrap-description",
+          indicatorVisibility === "always" && "selection-card--indicator-always",
           className,
         )}
         data-disabled={disabled || undefined}

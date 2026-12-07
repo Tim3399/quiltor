@@ -294,7 +294,10 @@ def restore_backup(
         confirm()
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         restore_receipts.carry_receipts(staged.path, target, request)
-        backup_if_due(force=True, db_path=db_path, backups_dir=source_dir, report=report)
+        # A world whose file was set aside (T-439-2) has nothing to keep: a copy of the missing
+        # file would be an empty database, the newest backup (F-439-16).
+        if target.is_file():
+            backup_if_due(force=True, db_path=db_path, backups_dir=source_dir, report=report)
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
             copy_database(source, destination, confirm=confirm)
 

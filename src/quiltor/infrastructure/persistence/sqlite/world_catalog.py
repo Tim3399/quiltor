@@ -22,6 +22,7 @@ from quiltor.infrastructure.persistence.sqlite.purge_mark import (
 )
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
 from quiltor.infrastructure.persistence.sqlite.world_creation import populate_new_world
+from quiltor.infrastructure.persistence.sqlite.world_listing import listed_meta
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
 WORLD_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -104,8 +105,11 @@ def list_worlds(
     paths: config.SQLitePaths,
     deleted: bool = False,
     preview: bool | None = False,
+    unreadable: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """The caller's worlds, the user's own first and those from the example world after.
+
+    `unreadable` collects the ids whose file could not be read, of every owner (T-439-2).
 
     `preview` picks the previews of the example world: False (the world list, the trash, MCP)
     leaves them out, True gives only them (the cleanup), None gives both (opening a world by
@@ -126,15 +130,12 @@ def list_worlds(
         # empty file nor take the other worlds down with it (T-234: opening a world looks it up
         # here, and a neighbour vanishing mid-list made the open answer 404).
         try:
-            with _open_existing(path) as database:
-                meta = dict(
-                    database.execute(
-                        "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?,?)",
-                        (*_LISTED_KEYS, config.PREVIEW_KEY),
-                    ).fetchall()
-                )
+            # Read-only: listing must not fold a damaged world's log into it (D-587).
+            meta = listed_meta(path, (*_LISTED_KEYS, config.PREVIEW_KEY))
             updated = datetime.fromtimestamp(path.stat().st_mtime).isoformat()
         except (FileNotFoundError, sqlite3.Error):
+            if unreadable is not None and path.exists():
+                unreadable.append(world_id)
             continue
         if owner_sub is not None and (meta.get("owner_sub") or config.LOCAL_OWNER) != owner_sub:
             continue

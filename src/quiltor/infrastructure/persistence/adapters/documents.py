@@ -26,6 +26,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.sqlite.revision_floor import read_revision_floor
 
 
 class SQLiteDocumentRepository:
@@ -37,7 +38,15 @@ class SQLiteDocumentRepository:
 
     def revision_checkpoint(self, database: Path) -> dict[str, int]:
         if not database.is_file():
-            return {"manuscript": 0, "figures": 0, "storyboards": 0}
+            # A damaged world set aside for a restore: above every revision it ever had (T-439-2).
+            try:
+                floor = read_revision_floor(database)
+            except ValueError as error:
+                raise WorldDamaged from error
+            return floor or {"manuscript": 0, "figures": 0, "storyboards": 0}
+        if database.stat().st_size == 0:
+            # Opening it would make an empty database of it (T-439-2, 0-byte finding).
+            raise WorldDamaged
         try:
             return {
                 "manuscript": revisions.revision("manuscript", db_path=database),

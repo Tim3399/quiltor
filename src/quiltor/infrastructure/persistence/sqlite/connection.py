@@ -10,6 +10,17 @@ from pathlib import Path
 from quiltor.infrastructure.persistence.sqlite import config
 
 
+def has_database_header(path: Path) -> bool:
+    """Whether a file starts like an SQLite database; read without opening it as one, since
+    opening a damaged world for writing folds its log into it (T-439-2)."""
+
+    try:
+        with path.open("rb") as file:
+            return file.read(16) == b"SQLite format 3\x00"
+    except OSError:
+        return False
+
+
 def immutable_uri(path: Path) -> str:
     """The address of a finished file that nothing writes; SQLite leaves nothing beside it.
 

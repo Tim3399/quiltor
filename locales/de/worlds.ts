@@ -52,4 +52,23 @@ export const worlds = {
   unreachable: "Werkstatt nicht erreichbar",
   restartServerHint: "Starte den lokalen Server mit {code} und lade die Seite neu.",
   languageChoice: "Sprache",
+  // A world whose file cannot be read (T-439-2, D-581, D-583).
+  damagedWorldLabel: "Beschädigt",
+  damagedWorldRestorable:
+    "Diese Welt lässt sich nicht öffnen. Du kannst sie aus einem gespeicherten Stand wiederherstellen.",
+  damagedWorldKept: "Diese Welt lässt sich nicht öffnen. Die beschädigte Datei bleibt erhalten.",
+  damagedWorldRestoreAction: "Wiederherstellen…",
+  damagedWorldPurgeAction: "Endgültig löschen…",
+  damagedWorldRestoreTitle: "„{title}“ wiederherstellen",
+  damagedWorldRestoreIntro:
+    "Wähle einen Stand. Die beschädigte Datei wird vorher beiseitegelegt und nicht gelöscht.",
+  damagedWorldVersions: "Versionen",
+  damagedWorldLocalBackups: "Lokale Sicherungen",
+  damagedWorldBackupServer: "Backup-Server",
+  damagedWorldServerSignIn: "Melde dich beim Backup-Server an, um seine Stände zu sehen.",
+  damagedWorldNothing: "Für diese Welt gibt es keinen Stand zum Wiederherstellen.",
+  damagedWorldLoading: "Gespeicherte Stände werden gesucht …",
+  damagedWorldRestored: "Die Welt ist wiederhergestellt. Die beschädigte Datei ist aufgehoben.",
+  damagedWorldPurgeDescription:
+    "„{title}“ endgültig löschen? Auch alle Versionen, Sicherungen und die beschädigte Datei werden gelöscht. Das lässt sich nicht rückgängig machen.",
 } as const;

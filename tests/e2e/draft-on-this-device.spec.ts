@@ -24,8 +24,61 @@ const offer = (page: Page) =>
  * The time goes into the report and the log, so a CI run shows how late a browser lets go of the
  * page before a reload. The assertion is the same as `expect(offer(page)).toBeVisible()`.
  */
+const pageEvents = new WeakMap<Page, string[]>();
+/** Page errors, console errors and loads of a page, for the diagnosis of a missing offer (D-593). */
+function watch(page: Page) {
+  const events: string[] = [];
+  pageEvents.set(page, events);
+  const note = (line: string) => {
+    events.push(`${new Date().toISOString()} ${line.slice(0, 300)}`);
+    if (events.length > 50) events.shift();
+  };
+  page.on("pageerror", (error) => note(`pageerror: ${error.name}: ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") note(`console.error: ${message.text()}`);
+  });
+  page.on("load", () => note("load"));
+}
+test.beforeEach(({ page }) => watch(page));
+
+/** Names and sizes of the stored drafts and the draft locks, never their contents (D-T-499). */
+async function offerDiagnosis(page: Page): Promise<string> {
+  const state = await page
+    .evaluate(async () => {
+      const keys = (storage: Storage) =>
+        Object.keys(storage)
+          .filter((key) => key.startsWith("quiltor.draft"))
+          .map((key) => `${key} (${new Blob([storage.getItem(key) ?? ""]).size} B)`);
+      const locks = await navigator.locks?.query().catch(() => undefined);
+      const names = (list?: { name?: string }[]) =>
+        (list ?? [])
+          .map((lock) => lock.name ?? "")
+          .filter((name) => name.startsWith("quiltor-draft:"));
+      return {
+        localStorage: keys(localStorage),
+        sessionStorage: keys(sessionStorage),
+        locksHeld: names(locks?.held),
+        locksPending: names(locks?.pending),
+        visibilityState: document.visibilityState,
+        performanceNow: Math.round(performance.now()),
+      };
+    })
+    .catch((error: unknown) => ({ evaluateFailed: String(error).slice(0, 300) }));
+  return JSON.stringify({ ...state, events: pageEvents.get(page) ?? "not watched" }, null, 2);
+}
+
 async function offerShown(page: Page) {
-  await expect(offer(page)).toBeVisible();
+  try {
+    await expect(offer(page)).toBeVisible();
+  } catch (error) {
+    const diagnosis = await offerDiagnosis(page);
+    await test
+      .info()
+      .attach("draft-offer-diagnosis", { body: diagnosis, contentType: "application/json" });
+    console.log(`[D-T-499] draft offer missing: ${test.info().titlePath.join(" > ")}
+${diagnosis}`);
+    throw error;
+  }
   const ms = Math.round(await page.evaluate(() => performance.now()));
   test.info().annotations.push({ type: "offer-after-load-ms", description: String(ms) });
   console.log(`[T-484] draft offer ${ms} ms after load: ${test.info().titlePath.join(" > ")}`);

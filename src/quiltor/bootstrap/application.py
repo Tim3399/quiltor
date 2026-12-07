@@ -15,6 +15,7 @@ from typing import Any, NoReturn, cast
 from quiltor import resources
 from quiltor.application.assistant import AssistantAuditUseCases
 from quiltor.application.backups import BackupUseCases
+from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.application.capabilities import FeatureAvailability
 from quiltor.application.documents import DocumentUseCases
 from quiltor.application.history import HistoryUseCases
@@ -126,6 +127,8 @@ class ApplicationServices:
     manuscript_import: ManuscriptImportUseCases
     manuscript_export: ManuscriptExportUseCases
     backups: BackupUseCases
+    # The way back to a world whose file cannot be read (T-439-2).
+    damaged_worlds: DamagedWorldRecovery
     history: HistoryUseCases
     assistant: AssistantAuditUseCases
     story_world: StoryWorldUseCases
@@ -200,6 +203,15 @@ def build_application_services(
         documents, local_backups, observer, SQLitePlaceMapRepository()
     )
     place_map_use_cases = PlaceMapUseCases(SQLitePlaceMapRepository())
+    backup_use_cases = BackupUseCases(
+        worlds,
+        documents,
+        local_backups,
+        history,
+        remote_backups,
+        OidcBackupLoginGateway(backup_login),
+        observer,
+    )
     return ApplicationServices(
         worlds=world_use_cases,
         documents=document_use_cases,
@@ -226,14 +238,9 @@ def build_application_services(
                 ).content
             ),
         ),
-        backups=BackupUseCases(
-            worlds,
-            documents,
-            local_backups,
-            history,
-            remote_backups,
-            OidcBackupLoginGateway(backup_login),
-            observer,
+        backups=backup_use_cases,
+        damaged_worlds=DamagedWorldRecovery(
+            worlds, backup_use_cases, documents, local_backups, history, remote_backups, observer
         ),
         history=HistoryUseCases(history, local_backups.safe_name),
         assistant=AssistantAuditUseCases(worlds, documents),

@@ -1,4 +1,4 @@
-import type { WorldInfo } from "../../modules/story-world";
+import type { DamagedWorldSource, DamagedWorldSources, WorldInfo } from "../../modules/story-world";
 
 type TrashedWorldInfo = WorldInfo & { deletedAt: string };
 
@@ -35,4 +35,15 @@ export interface WorldsGateway {
    * survives the page: the server keeps a world that has become real.
    */
   discardPreview(id: string): void;
+  /** What a damaged world can be restored from, read without opening it (T-439-2). */
+  damagedSources(id: string): Promise<DamagedWorldSources>;
+  /** Set the damaged file aside and restore; the key makes a repeat answer the same. */
+  restoreDamaged(
+    id: string,
+    source: DamagedWorldSource,
+    ref: string,
+    requestKey: string,
+  ): Promise<{ ok: boolean }>;
+  /** A damaged world has no trash: it is removed for good at once. */
+  purgeDamaged(id: string): Promise<{ ok: boolean; already?: boolean }>;
 }

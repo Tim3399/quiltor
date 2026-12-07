@@ -1,4 +1,4 @@
-import type { WorldInfo } from "../../../modules/story-world";
+import type { DamagedWorldSources, WorldInfo } from "../../../modules/story-world";
 
 export interface WorldInfoWireV1 {
   id: string;
@@ -9,6 +9,8 @@ export interface WorldInfoWireV1 {
   origin?: "example";
   preview?: true;
   purgeStarted?: true;
+  damaged?: true;
+  restorable?: boolean;
 }
 
 export function decodeWorldInfoV1(value: unknown): WorldInfo {
@@ -20,6 +22,7 @@ export function decodeWorldInfoV1(value: unknown): WorldInfo {
     updated: wire.updated,
     ...(wire.origin ? { origin: wire.origin } : {}),
     ...(wire.preview ? { preview: wire.preview } : {}),
+    ...(wire.damaged ? { damaged: wire.damaged, restorable: wire.restorable === true } : {}),
   };
 }
 
@@ -54,9 +57,58 @@ function requireWorldInfo(value: unknown): WorldInfoWireV1 {
     // The only origin there is; anything else is a server this client does not know.
     (wire.origin !== undefined && wire.origin !== "example") ||
     (wire.preview !== undefined && wire.preview !== true) ||
-    (wire.purgeStarted !== undefined && wire.purgeStarted !== true)
+    (wire.purgeStarted !== undefined && wire.purgeStarted !== true) ||
+    (wire.damaged !== undefined && wire.damaged !== true) ||
+    (wire.restorable !== undefined && typeof wire.restorable !== "boolean")
   ) {
     throw new TypeError("Invalid world wire value");
   }
   return wire as WorldInfoWireV1;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function strings<K extends string>(value: unknown, keys: readonly K[]): Record<K, string> {
+  if (!isRecord(value) || !keys.every((key) => typeof value[key] === "string")) {
+    throw new TypeError("Invalid damaged world source");
+  }
+  return Object.fromEntries(keys.map((key) => [key, value[key]])) as Record<K, string>;
+}
+
+/** The answer of GET /api/backups/damaged (T-439-2). */
+export function decodeDamagedWorldSourcesV1(value: unknown): DamagedWorldSources {
+  if (!isRecord(value) || typeof value.title !== "string") {
+    throw new TypeError("Invalid damaged world sources");
+  }
+  if (!Array.isArray(value.versions) || !Array.isArray(value.local)) {
+    throw new TypeError("Invalid damaged world sources");
+  }
+  const result: DamagedWorldSources = {
+    title: value.title,
+    versions: value.versions.map((entry) => strings(entry, ["id", "created", "message"] as const)),
+    local: value.local.map((entry) => {
+      const named = strings(entry, ["name", "created"] as const);
+      const size = isRecord(entry) && typeof entry.size === "number" ? entry.size : 0;
+      return { ...named, size };
+    }),
+  };
+  if (value.remote !== undefined) {
+    const remote = value.remote;
+    if (!isRecord(remote) || typeof remote.endpoint !== "string") {
+      throw new TypeError("Invalid damaged world sources");
+    }
+    if (typeof remote.available !== "boolean" || !Array.isArray(remote.snapshots)) {
+      throw new TypeError("Invalid damaged world sources");
+    }
+    result.remote = {
+      endpoint: remote.endpoint,
+      available: remote.available,
+      snapshots: remote.snapshots.map((entry) =>
+        strings(entry, ["id", "created", "title"] as const),
+      ),
+    };
+  }
+  return result;
 }

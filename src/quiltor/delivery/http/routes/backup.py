@@ -208,6 +208,100 @@ def restore_local(handler, request: Request, app) -> None:
         handler.send_exception(BackupRestoreFailed())
 
 
+# --------------------------------------------------- A world that cannot be opened
+#
+# Neither route is `world=True`: resolving the world opens it, and a damaged one does not open
+# (T-439-2). The use case finds the owner by the world's id and answers 404 for any world that
+# is not a damaged one of this account. The backup server is device sync: where the deployment
+# refuses that (hosted, D-61) the list has no server section and a restore from it is refused,
+# decided here because only the body names the source (F-439-17).
+
+
+def _damaged_authorization(app, request: Request, endpoint: str):
+    return lambda: app.backup_authorization(endpoint, request.session)
+
+
+@get("/api/backups/damaged")
+def damaged_sources(handler, request: Request, app) -> None:
+    world_id = request.param("world")
+    endpoint = (
+        app.damaged_worlds.endpoint(world_id, app.backups.default_endpoint())
+        if (app.syncable and app.worlds.is_valid_id(world_id))
+        else ""
+    )
+    try:
+        with app.lock:
+            result = app.damaged_worlds.sources(
+                world_id,
+                request.session.sub,
+                endpoint,
+                _damaged_authorization(app, request, endpoint) if app.syncable else None,
+            )
+    except (FileNotFoundError, ValueError) as exc:
+        return handler.send_exception(exc)
+    except ApplicationError as exc:
+        _observe_failure(app, "backup.damaged_sources_failed", exc)
+        return handler.send_exception(exc)
+    handler.send_json(result)
+
+
+@save("/api/backups/damaged/restore")
+def restore_damaged(handler, request: Request, app) -> None:
+    try:
+        payload = handler._read_json_body()
+    except Exception as exc:
+        _observe_failure(app, "backup.damaged_restore_request_invalid", exc)
+        return handler.send_exception(BackupRequestInvalid(params={"operation": "restore_damaged"}))
+    world_id = str(payload.get("worldId", ""))
+    source = str(payload.get("source", ""))
+    if not app.worlds.is_valid_id(world_id):
+        return handler.send_exception(BackupRequestInvalid(params={"field": "worldId"}))
+    if source == "server" and not app.syncable:
+        return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
+    endpoint = (
+        app.damaged_worlds.endpoint(world_id, app.backups.default_endpoint())
+        if source == "server"
+        else ""
+    )
+    if source == "server" and not endpoint:
+        return handler.send_exception(BackupEndpointNotConfigured())
+
+    def authorization():
+        try:
+            return app.backup_authorization(endpoint, request.session)
+        except (PermissionError, RuntimeError) as error:
+            raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
+
+    try:
+        with app.lock:
+            result = app.damaged_worlds.restore(
+                world_id,
+                request.session.sub,
+                source,
+                str(payload.get("ref", "")),
+                parse_request_key(handler.headers.get("Idempotency-Key")),
+                endpoint=endpoint,
+                authorization=authorization if source == "server" else None,
+            )
+        app.forget_world_damage(world_id)
+        handler.send_json(result)
+    except (FileNotFoundError, PermissionError) as exc:
+        handler.send_exception(exc)
+    except ApplicationError as exc:
+        _observe_failure(app, "backup.damaged_restore_failed", exc)
+        handler.send_exception(exc)
+    except OSError as exc:
+        _observe_failure(app, "backup.damaged_restore_failed", exc)
+        handler.send_exception(exc)
+    except Exception as exc:
+        _observe_failure(app, "backup.damaged_restore_failed", exc)
+        handler.send_exception(
+            BackupGatewayError(params={"operation": "restore_remote"})
+            if source == "server"
+            else BackupRestoreFailed()
+        )
+
+
 # --------------------------------------------------- Signing in to the endpoint
 #
 # The registration metadata of the four routes below, and why each is what it is:
