@@ -73,6 +73,7 @@ import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/use
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
+import { purgeWorldAndDrafts } from "./world/purgeWorld";
 import {
   type LoadedWorldDocuments,
   useWorldSession,
@@ -983,13 +984,9 @@ export function App() {
     [figureHistory.change, figures],
   );
 
-  // A world that is gone for good takes the drafts of it along; one in the trash may come back.
   const purgeWorld = useCallback(
-    async (id: string, deletedAt?: string) => {
-      const purged = await session.purge(id, deletedAt);
-      drafts.forgetWorld(id);
-      return purged;
-    },
+    (id: string, deletedAt?: string) =>
+      purgeWorldAndDrafts(session.purge, drafts.forgetWorld, id, deletedAt),
     [drafts.forgetWorld, session.purge],
   );
 
