@@ -68,6 +68,17 @@ describe("editorNavigationKeymap", () => {
     expect(view.state.selection.main.goalColumn).toBe(42);
   });
 
+  it("keeps the goal column when Page Down stops at the end of the text", () => {
+    const view = editor();
+    const at = view.state.doc.line(49).from + 2;
+    view.dispatch({
+      selection: EditorSelection.create([EditorSelection.cursor(at, 0, undefined, 42)]),
+    });
+    press(view, "PageDown");
+    expect(view.state.selection.main.head).toBe(view.state.doc.length);
+    expect(view.state.selection.main.goalColumn).toBe(42);
+  });
+
   it("works in a read-only view (a historical version)", () => {
     const view = editor({ readOnly: true });
     press(view, "End", { ctrl: true });
