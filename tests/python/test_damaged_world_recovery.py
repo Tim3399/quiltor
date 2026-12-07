@@ -448,6 +448,15 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.assertFalse(self.backups.exists())
         self.assertNotIn(self.world, self._listed())
 
+    def test_an_unknown_version_is_said_to_be_missing_and_sets_nothing_aside(self) -> None:
+        """K2: the entry is looked up first, so an unknown version is "not found"."""
+        self._keep_version()
+        damaged = self._damage("header")
+        status, answer, _ = self._restore("version", "0" * 40)
+        self.assertEqual((status, answer["error"]["code"]), (404, "backup.snapshot_not_found"))
+        self.assertEqual(self.database.read_bytes(), damaged)
+        self.assertEqual(self._set_aside(), [])
+
     def test_a_version_with_a_missing_file_leaves_the_world_where_it_is(self) -> None:
         """F-439-22: the check before setting aside reads every file of the version."""
         version = self._keep_version()
