@@ -43,13 +43,13 @@ node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/
 
 Mounts of a run from worktree `w`, later ones on top:
 
-| Path in the container | Source | Access |
-|---|---|---|
-| `/repo` | main checkout | read-only (writable only for a run from the main checkout) |
-| `/repo/.claude/worktrees/w` | the caller's worktree | writable |
-| `/repo/.git` | the repository | read-only |
-| `/repo/.claude/worktrees/w/.git` | the caller's `.git` file | read-only |
-| `/repo/.claude/worktrees/w/node_modules` | volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules` | writable |
+| Path in the container                    | Source                                                        | Access                                                     |
+| ---------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------- |
+| `/repo`                                  | main checkout                                                 | read-only (writable only for a run from the main checkout) |
+| `/repo/.claude/worktrees/w`              | the caller's worktree                                         | writable                                                   |
+| `/repo/.git`                             | the repository                                                | read-only                                                  |
+| `/repo/.claude/worktrees/w/.git`         | the caller's `.git` file                                      | read-only                                                  |
+| `/repo/.claude/worktrees/w/node_modules` | volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules` | writable                                                   |
 
 Other worktrees, the main working tree and other folders are reachable but read-only
 (F-496-2). No capability is added, nothing is privileged, AppArmor and seccomp stay default.
