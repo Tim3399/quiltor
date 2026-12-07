@@ -1996,8 +1996,9 @@ test("A real dialog over the compact assistant sheet still keeps undo from the w
   await expect(page.locator(".story-node")).toHaveCount(1);
   // The confirmation is a real modal dialog (D-507, D-508): undo stays shut off behind it.
   await drawer.getByRole("button", { name: "Neuer Chat" }).click();
-  const confirm = page.getByText("Der aktuelle Gesprächsverlauf wird gelöscht", { exact: false });
+  const confirm = page.getByRole("alertdialog", { name: "Neuer Chat" });
   await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Neuer Chat starten" })).toBeVisible();
   await page.keyboard.press("Control+z");
   await page.waitForTimeout(500);
   await expect(page.locator(".story-node")).toHaveCount(1);
@@ -3339,4 +3340,59 @@ test("The language is chosen in the world picker and nowhere else", async ({ pag
     page.locator(".workspace-switch").getByRole("button", { name: "Manuscript", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("radiogroup", { name: "Language" })).toHaveCount(0);
+});
+
+test("The new-chat confirmation over the compact assistant sheet takes real clicks (T-492)", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "compact",
+    "The assistant is a modal sheet only when compact.",
+  );
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
+  );
+  await page.route("**/api/assistant/jobs", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        created: true,
+        job: {
+          id: "job-e2e-492",
+          status: "completed",
+          error: "",
+          errorType: "",
+          cancelRequested: false,
+          createdAt: "2026-12-06T12:00:00Z",
+          result: { ok: true, message: "Ada ist die Archivarin.", sources: [], proposals: [] },
+        },
+      },
+    }),
+  );
+  await openBlankWorld(page);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
+  await drawer
+    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
+    .fill("Wer ist Ada?");
+  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await expect(drawer.getByText("Ada ist die Archivarin.")).toBeVisible();
+
+  // Without force: Playwright refuses to click an element that does not receive the pointer.
+  await drawer.getByRole("button", { name: "Neuer Chat" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Neuer Chat" });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText("Der aktuelle Gesprächsverlauf wird gelöscht");
+  await expect
+    .poll(() => confirm.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await confirm.getByRole("button", { name: "Abbrechen" }).click({ timeout: 3000 });
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer.getByText("Ada ist die Archivarin.")).toBeVisible();
+
+  await drawer.getByRole("button", { name: "Neuer Chat" }).click();
+  await confirm.getByRole("button", { name: "Neuer Chat starten" }).click({ timeout: 3000 });
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("Ada ist die Archivarin.")).toHaveCount(0);
 });
