@@ -219,8 +219,9 @@ support shares, and what the window keeps would be copied along.
 
 The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
 window runs on another port and does not see what is kept for 8843, and nothing it keeps itself is
-found by a later start, so it puts down no draft at all. Nothing is lost: it is there again with the next start on 8843. Two Quiltor at
-the same time on macOS share one sign-in and are not supported.
+found by a later start, so it puts down no draft at all. What is kept for 8843 is not lost: it is
+there again with the next start on 8843. Two Quiltor at the same time on macOS share one sign-in and
+are not supported.
 
 A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it
 with one that is thrown away (Windows and Linux). Such folders are deleted when the window closes;
