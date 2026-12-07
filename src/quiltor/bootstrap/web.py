@@ -35,6 +35,7 @@ from quiltor.bootstrap.application import (
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.infrastructure.platform.process_presence import (
@@ -459,6 +460,10 @@ class WebApplication:
 
     def prepare(self) -> None:
         self.application.worlds.prepare()
+
+    def is_world_damage(self, error: Exception) -> bool:
+        """Whether an error a route met on its world means the world's file is broken."""
+        return is_damage(error)
 
     def sweep_staging(self) -> None:
         """Remove staging files a killed process left, beside the server (T-435).

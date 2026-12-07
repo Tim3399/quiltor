@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from quiltor.application.documents import (
     RevisionConflict,
     StoredDocument,
 )
+from quiltor.application.errors import WorldDamaged
 from quiltor.infrastructure.persistence.sqlite import (
     assistant_history,
     manuscript,
@@ -22,6 +24,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     story_world,
     storyboards,
 )
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 
 
 class SQLiteDocumentRepository:
@@ -34,11 +37,17 @@ class SQLiteDocumentRepository:
     def revision_checkpoint(self, database: Path) -> dict[str, int]:
         if not database.is_file():
             return {"manuscript": 0, "figures": 0, "storyboards": 0}
-        return {
-            "manuscript": revisions.revision("manuscript", db_path=database),
-            "figures": revisions.revision("figures", db_path=database),
-            "storyboards": revisions.revision("storyboards", db_path=database),
-        }
+        try:
+            return {
+                "manuscript": revisions.revision("manuscript", db_path=database),
+                "figures": revisions.revision("figures", db_path=database),
+                "storyboards": revisions.revision("storyboards", db_path=database),
+            }
+        except sqlite3.Error as error:
+            # A restore reads these first: damage is damage here too, not a failed server (T-439).
+            if is_damage(error):
+                raise WorldDamaged from error
+            raise
 
     def load(self, kind: DocumentKind, database: Path) -> dict[str, Any]:
         if kind == "manuscript":

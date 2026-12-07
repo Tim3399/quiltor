@@ -25,6 +25,7 @@ from quiltor.application.errors import (
     InvalidApplicationInput,
     PdfExportUnavailable,
     PdfRendererError,
+    WorldDamaged,
 )
 from quiltor.application.worlds import OpenedWorld
 
@@ -48,6 +49,7 @@ __all__ = [
     "PdfRendererError",
     "RevisionConflict",
     "VersionedDocument",
+    "WorldDamaged",
     "decode_document_v1",
     "encode_document_v1",
 ]

@@ -64,6 +64,8 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups import WorldBackupContext as BackupContext
 from quiltor.application.backups.ports import SnapshotKind
+from quiltor.application.backups.types import CopyCheck
+from quiltor.application.errors import WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
@@ -413,10 +415,15 @@ class SnapshotStore:
         *,
         now: Callable[[], datetime] = datetime.now,
         structured_logger: StructuredLogger | None = None,
+        # "damaged" keeps a copy of the world from becoming a version (T-439).
+        check_copy: Callable[[Path], CopyCheck] | None = None,
+        is_damage: Callable[[BaseException], bool] = lambda _error: False,
     ):
         self._history_dir = history_dir
         self._remote_gateway = remote_gateway
         self._structured_logger = structured_logger
+        self._check_copy = check_copy
+        self._is_damage = is_damage
         # Tests hand in a clock to give snapshots distinct dates; the server never does.
         self._now = now
         # What a chapter looked like in one snapshot, by (snapshot id, chapter id). A
@@ -715,7 +722,14 @@ class SnapshotStore:
 
     # ------------------------------------------------------------- world state
 
-    def _collect(self, ctx: HistoryContext) -> dict[str, bytes]:
+    def _damaged(self, ctx: HistoryContext, check: CopyCheck) -> WorldDamaged:
+        if self._structured_logger is not None:
+            self._structured_logger.event(
+                "warning", "world.damaged", world_id=ctx.database.stem, **check.log_fields()
+            )
+        return WorldDamaged()
+
+    def _collect(self, ctx: HistoryContext, *, verify: bool = False) -> dict[str, bytes]:
         """The world exactly as it stands right now: the database plus the
         human-readable mirrors, read straight from where they live. There is no
         staging copy to keep in sync."""
@@ -728,13 +742,22 @@ class SnapshotStore:
                 # A sqlite connection's own context manager controls only the
                 # transaction; ``closing`` also releases both file handles before
                 # the staged database is read and its temporary directory removed.
-                with (
-                    closing(sqlite3.connect(ctx.database)) as source,
-                    closing(sqlite3.connect(target)) as destination,
-                    source,
-                    destination,
-                ):
-                    source.backup(destination)
+                try:
+                    with (
+                        closing(sqlite3.connect(ctx.database)) as source,
+                        closing(sqlite3.connect(target)) as destination,
+                        source,
+                        destination,
+                    ):
+                        source.backup(destination)
+                except sqlite3.Error as error:
+                    if verify and self._is_damage(error):
+                        raise self._damaged(ctx, CopyCheck("damaged", "copy", error)) from error
+                    raise
+                if verify and self._check_copy is not None:
+                    check = self._check_copy(target)
+                    if check.health == "damaged":
+                        raise self._damaged(ctx, check) from check.error
                 files[DATABASE_NAME] = target.read_bytes()
         for directory, name in ((ctx.manuscripts, "manuscripts"), (ctx.profiles, "profiles")):
             if not directory.exists():
@@ -795,7 +818,7 @@ class SnapshotStore:
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
-        current = self._collect(ctx)
+        current = self._collect(ctx, verify=True)
         previous_entry = self._resolve(ctx, "HEAD")
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []

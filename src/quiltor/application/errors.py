@@ -66,6 +66,12 @@ class SchemaNewerThanSupported(ApplicationError, ValueError):
         )
 
 
+class WorldDamaged(ApplicationError):
+    """The file of a world is broken. Trying again cannot help, and nothing was changed."""
+
+    code = "world.damaged"
+
+
 class ApplicationConflict(ApplicationError):
     code = "application.conflict"
     retryable = True
@@ -140,4 +146,5 @@ __all__ = [
     "PdfExportUnavailable",
     "PdfRendererError",
     "SchemaNewerThanSupported",
+    "WorldDamaged",
 ]

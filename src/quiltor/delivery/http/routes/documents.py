@@ -184,6 +184,7 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
             "revision": updated_revision,
             **({"warnings": list(saved.warnings)} if saved.warnings else {}),
             **({"world": promoted} if promoted is not None else {}),
+            **({"health": saved.health} if saved.health in {"ok", "damaged"} else {}),
         },
         headers={"ETag": f'"{updated_revision}"'},
     )

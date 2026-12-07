@@ -67,4 +67,6 @@ interface DocumentSaveResult {
   warnings?: Array<"backup.mirror_failed">;
   /** Present once: the save that made a preview of the example world a real world. */
   world?: WorldInfo;
+  /** Present when this save made a backup and its copy was checked (T-439). */
+  health?: "ok" | "damaged";
 }

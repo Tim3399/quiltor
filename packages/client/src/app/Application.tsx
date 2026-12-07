@@ -30,6 +30,7 @@ import {
   ExamplePreviewNotice,
   type FigureState,
   kindLabel,
+  WorldDamagedNotice,
   type WorldInfo,
 } from "../modules/story-world";
 import type { StoryboardState } from "../modules/storyboard";
@@ -172,6 +173,8 @@ export function App() {
     recoveryFamily: DocumentFamily | null;
     currentChapterId: string;
   } | null>(null);
+  const [worldDamaged, setWorldDamaged] = useState(false);
+  const [worldTextOpen, setWorldTextOpen] = useState(false);
   // The families whose load rule 2 held back because they had unsaved changes, in the order
   // the author decides them.
   const [pendingLoads, setPendingLoadsState] = useState<readonly DocumentFamily[]>([]);
@@ -214,6 +217,7 @@ export function App() {
         (family) => sameWorld && (saves?.[family].isDirty() ?? false),
       );
       documentsBinding.current = binding;
+      setWorldDamaged(false);
       // Said of the documents that were shown; these may well hold the draft (F-427-15).
       setAdoptedLate(null);
       // Also where rule 2 holds it back: it is what the server has.
@@ -346,7 +350,12 @@ export function App() {
   );
 
   const rememberMirrorWarning = useCallback(
-    (family: DocumentFamily, result: { warnings?: readonly string[]; world?: WorldInfo }) => {
+    (
+      family: DocumentFamily,
+      result: { warnings?: readonly string[]; world?: WorldInfo; health?: "ok" | "damaged" },
+    ) => {
+      // Said only by a save that made a backup; silence keeps what was last said (T-439).
+      if (result.health) setWorldDamaged(result.health === "damaged");
       const failed = result.warnings?.includes("backup.mirror_failed") ?? false;
       setMirrorWarnings((current) =>
         current[family] === failed ? current : { ...current, [family]: failed },
@@ -362,6 +371,8 @@ export function App() {
   const openPreviewRef = useLatest(session.world?.preview === true);
   const noteVanishedPreview = useCallback(
     (error: unknown): never => {
+      if (error instanceof ApplicationGatewayError && error.code === "world.damaged")
+        setWorldDamaged(true);
       if (
         openPreviewRef.current &&
         error instanceof ApplicationGatewayError &&
@@ -1179,6 +1190,7 @@ export function App() {
               version={shell.version}
               summary={summary}
               notice={
+                worldDamaged ||
                 session.world.preview ||
                 blockedAction ||
                 connectionLost ||
@@ -1186,11 +1198,17 @@ export function App() {
                 roomMade ||
                 adoptedLate ? (
                   <>
-                    {session.world.preview && (
-                      <ExamplePreviewNotice
-                        expired={session.previewExpired}
-                        onOpenNew={() => void openFreshExample()}
+                    {worldDamaged ? (
+                      <WorldDamagedNotice
+                        onDownload={documentsReady ? () => setWorldTextOpen(true) : undefined}
                       />
+                    ) : (
+                      session.world.preview && (
+                        <ExamplePreviewNotice
+                          expired={session.previewExpired}
+                          onOpenNew={() => void openFreshExample()}
+                        />
+                      )
                     )}
                     <ShellNotice
                       blocked={blockedAction}
@@ -1271,6 +1289,15 @@ export function App() {
                   if (pending.includes(recoveryFamily)) return;
                   setRecoveryFamily(pending[0] ?? null);
                 }}
+              />
+            )}
+            {worldTextOpen && !recoveryFamily && (
+              <RecoveryDialog
+                worldText
+                manuscript={manuscript}
+                figures={figures}
+                storyboards={storyboards}
+                onClose={() => setWorldTextOpen(false)}
               />
             )}
             {draftOffer && !recoveryFamily && (

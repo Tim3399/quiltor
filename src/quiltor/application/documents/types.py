@@ -45,6 +45,8 @@ class StoredDocument:
 class DocumentSaveResult:
     revision: int
     warnings: tuple[str, ...] = ()
+    # "ok" or "damaged" when this save made a backup and its copy was checked (T-439).
+    health: str | None = None
     outcome: SaveOutcome = "stored"
 
 

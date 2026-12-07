@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,17 +13,26 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.application.backups.errors import RestoreTargetChanged
-from quiltor.application.backups.types import RestoreRequest
+from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
+from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
 from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 MAX_BACKUPS = 40
 BACKUP_INTERVAL = 300
+# Of the backups kept, the newest of each of the last days: damage no check can see must not
+# take everything in one afternoon (D-340).
+DAILY_BACKUPS = 7
+DAMAGED_DIR = "damaged"
+CHECKED_NAME = "checked"
+# Names the newest backup a check found healthy. While checks cannot be made, backups rotate
+# as ever, but never this one out.
+VERIFIED_NAME = "verified"
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,38 +41,145 @@ class StagedBackup:
     documents: dict[str, dict[str, Any]]
 
 
+def _taken_at(path: Path) -> datetime | None:
+    """When a backup was made, by its name: the file's own time changes with every copy."""
+    try:
+        return datetime.strptime(path.stem, "backup-%Y%m%d-%H%M%S-%f")
+    except ValueError:
+        return None
+
+
+def expired_backups(files: list[Path], verified: Path | None = None) -> list[Path]:
+    """The backups to remove so that MAX_BACKUPS stay; never the newest one nor `verified`.
+
+    Kept are the newest, and among them room for the newest of each of the last DAILY_BACKUPS
+    days that have one, so a pause costs nothing. Places no day needs go to the newest. A file
+    whose name is not a backup's is left alone and takes no place.
+    """
+
+    dated = sorted(
+        ((taken, path) for path in files if (taken := _taken_at(path)) is not None), reverse=True
+    )
+    if len(dated) <= MAX_BACKUPS:
+        return []
+    kept = {path for _, path in dated if path == verified}
+    kept |= {path for _, path in dated[: MAX_BACKUPS - DAILY_BACKUPS - len(kept)]}
+    days = set()
+    for taken, path in dated:
+        day = taken.date()
+        if day not in days and len(days) < DAILY_BACKUPS:
+            days.add(day)
+            kept.add(path)
+    for _, path in dated:
+        if len(kept) >= MAX_BACKUPS:
+            break
+        kept.add(path)
+    return [path for _, path in dated if path not in kept]
+
+
+def _due(files: list[Path], marker: Path) -> bool:
+    newest = [path.stat().st_mtime for path in (*files[-1:], marker) if path.exists()]
+    return not newest or datetime.now().timestamp() - max(newest) >= BACKUP_INTERVAL
+
+
+def keep_damaged(copy: Path, backups_dir: Path) -> None:
+    """Put a damaged copy aside, outside the rotation: the first one found and the latest.
+
+    Never in the way of a save: when it cannot be kept the copy is dropped. The marker is the
+    clock, so that a damaged world is not copied again at every save (F-439-5).
+    """
+
+    folder = backups_dir / DAMAGED_DIR
+    with contextlib.suppress(OSError):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / CHECKED_NAME).touch()
+        first = folder / "first.sqlite3"
+        os.replace(copy, folder / "latest.sqlite3" if first.exists() else first)
+    with contextlib.suppress(OSError):
+        copy.unlink(missing_ok=True)
+
+
+def keep_damaged_world(db_path: Path, backups_dir: Path) -> None:
+    """Keep what a damaged world holds before a restore writes over it."""
+
+    backups_dir.mkdir(parents=True, exist_ok=True)
+    temp = backups_dir / f"damaged-{datetime.now():%Y%m%d-%H%M%S-%f}.tmp"
+    try:
+        _copy(db_path, temp)
+    except sqlite3.Error as error:
+        temp.unlink(missing_ok=True)
+        if not is_damage(error):
+            raise
+        return
+    keep_damaged(temp, backups_dir)
+
+
+def _copy(db_path: Path | None, target: Path) -> None:
+    with (
+        closing(connect(db_path)) as source,
+        closing(sqlite3.connect(target)) as destination,
+        source,
+        destination,
+    ):
+        source.backup(destination)
+
+
 def backup_if_due(
     force: bool = False,
     db_path: Path | None = None,
     backups_dir: Path | None = None,
-) -> None:
+    report: Callable[[CopyCheck], None] | None = None,
+) -> str | None:
+    """Copy the world when it is time, and say how the copy is; None when nothing was copied.
+
+    A damaged copy rotates nothing out; one that could not be checked never the last verified.
+    """
     destination_dir = backups_dir or config.BACKUPS
     destination_dir.mkdir(parents=True, exist_ok=True)
     files = sorted(destination_dir.glob("backup-*.sqlite3"))
-    if (
-        not force
-        and files
-        and datetime.now().timestamp() - files[-1].stat().st_mtime < BACKUP_INTERVAL
-    ):
-        return
+    if not force and not _due(files, destination_dir / DAMAGED_DIR / CHECKED_NAME):
+        return None
     target = destination_dir / f"backup-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
     temp = target.with_suffix(".tmp")
     try:
-        source = connect(db_path)
-        try:
-            with closing(sqlite3.connect(temp)) as destination, source, destination:
-                source.backup(destination)
-        finally:
-            source.close()
-        os.replace(temp, target)
-    except BaseException:
+        _copy(db_path, temp)
+        check = check_copy(temp)
+    except BaseException as error:
         # As large as the world; what a crash leaves is swept at a later start (T-435). The
         # failure itself must not be hidden by one of the cleaning up.
         with suppress(OSError):
             temp.unlink(missing_ok=True)
+        if not (isinstance(error, sqlite3.Error) and is_damage(error)):
+            raise
+        check = CopyCheck("damaged", "copy", error)
+    if report is not None:
+        report(check)
+    if check.health == "damaged":
+        keep_damaged(temp, destination_dir)
+        return check.health
+    try:
+        os.replace(temp, target)
+    except BaseException:
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
         raise
-    for old in files[: max(0, len(files) - MAX_BACKUPS + 1)]:
+    if check.health == "ok":
+        _remember_verified(target)
+    for old in expired_backups([*files, target], _last_verified(destination_dir)):
         old.unlink(missing_ok=True)
+    return check.health
+
+
+def _remember_verified(backup: Path) -> None:
+    with contextlib.suppress(OSError):
+        (backup.parent / VERIFIED_NAME).write_text(backup.name, encoding="utf-8")
+
+
+def _last_verified(backups_dir: Path) -> Path | None:
+    try:
+        return backups_dir / (backups_dir / VERIFIED_NAME).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return None
 
 
 def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
@@ -152,6 +269,7 @@ def restore_backup(
     backups_dir: Path | None = None,
     previous_revisions: dict[str, int] | None = None,
     request: RestoreRequest | None = None,
+    report: Callable[[CopyCheck], None] | None = None,
 ) -> None:
     source_dir = backups_dir or config.BACKUPS
     with staged_backup(name, source_dir) as staged:
@@ -171,9 +289,16 @@ def restore_backup(
         confirm()
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         restore_receipts.carry_receipts(staged.path, target, request)
-        backup_if_due(force=True, db_path=db_path, backups_dir=source_dir)
+        backup_if_due(force=True, db_path=db_path, backups_dir=source_dir, report=report)
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
             copy_database(source, destination, confirm=confirm)
 
 
-__all__ = ["StagedBackup", "backup_if_due", "list_backups", "restore_backup", "staged_backup"]
+__all__ = [
+    "StagedBackup",
+    "backup_if_due",
+    "keep_damaged_world",
+    "list_backups",
+    "restore_backup",
+    "staged_backup",
+]

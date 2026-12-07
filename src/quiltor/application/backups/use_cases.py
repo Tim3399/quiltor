@@ -7,6 +7,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.before_restore import keep_before_restore
 from quiltor.application.backups.errors import (
     BackupSnapshotNotFound,
     RestoreAlreadyDone,
@@ -187,9 +188,7 @@ class BackupUseCases:
             title=opened.summary.title if opened is not None else "",
         )
         if self._documents.exists(location.database):
-            self._history.commit(
-                context, "Before restore", push=False, authorization=None, kind="before-restore"
-            )
+            keep_before_restore(self._history, self._local, context, location)
         available = self._remote.snapshots(context, authorization)
         if not available:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
@@ -271,9 +270,7 @@ class BackupUseCases:
             if entry is None:
                 raise BackupSnapshotNotFound(params={"operation": "restore_version"})
             if self._documents.exists(location.database):
-                self._history.commit(
-                    context, "Before restore", push=False, authorization=None, kind="before-restore"
-                )
+                keep_before_restore(self._history, self._local, context, location)
             answer = restore_answer(entry)
             request = RestoreRequest(request_key, what, answer, promote) if request_key else None
             try:

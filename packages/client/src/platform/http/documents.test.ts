@@ -477,6 +477,55 @@ describe("document HTTP v1 boundary", () => {
     }
   });
 
+  it.each([
+    ["damaged", { health: "damaged" }],
+    ["ok", { health: "ok" }],
+    ["something newer", {}],
+    [undefined, {}],
+  ])("passes on what a save says about the world's health: %s", async (health, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, zeit: "10:00:00", revision: 1, health })),
+    );
+    const { ok, zeit, revision, ...rest } = await application.manuscript.save({ chapters: [] });
+    expect([ok, zeit, revision]).toEqual([true, "10:00:00", 1]);
+    expect(rest).toEqual(expected);
+  });
+
+  it.each([
+    [{}, "Die Datei dieser Welt ist beschädigt. Vorhandene Sicherungen bleiben erhalten."],
+    [
+      { operation: "open" },
+      "Diese Welt ist beschädigt und lässt sich nicht öffnen. Vorhandene Sicherungen bleiben erhalten.",
+    ],
+    [
+      { operation: "save" },
+      "Die Datei dieser Welt ist beschädigt. Lass dieses Fenster offen und rette deinen Text mit „Entwurf retten“.",
+    ],
+    [
+      { operation: "version" },
+      "Es wurde keine Version angelegt, weil die Datei dieser Welt beschädigt ist. Vorhandene Versionen bleiben erhalten.",
+    ],
+  ])("says what a damaged world means for %o", async (params, message) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: { code: "world.damaged", retryable: false, params },
+          }),
+          { status: 500, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    await expect(application.manuscript.load()).rejects.toMatchObject({
+      code: "world.damaged",
+      message,
+      retryable: false,
+    });
+  });
+
   it("loads the envelope, verifies its revision and exposes only the domain document", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(manuscriptFixture, { ETag: '"7"' }));
     vi.stubGlobal("fetch", fetchMock);

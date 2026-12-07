@@ -7,12 +7,14 @@ import sqlite3
 from pathlib import Path
 
 from quiltor.application.backups.errors import RestoreTargetChanged
-from quiltor.application.backups.types import RestoreRequest
+from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.errors import WorldDamaged
+from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.infrastructure.persistence import mirror, world_request
-from quiltor.infrastructure.persistence.installing import is_damage, restore_failed
+from quiltor.infrastructure.persistence.installing import restore_failed
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     restore_receipts,
@@ -23,6 +25,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
 
 _log = logging.getLogger(__name__)
@@ -85,8 +88,11 @@ def _summary(record: dict[str, str]) -> WorldSummary:
 
 
 class SQLiteWorldRepository:
-    def __init__(self, paths: config.SQLitePaths) -> None:
+    def __init__(
+        self, paths: config.SQLitePaths, structured_logger: StructuredLogger | None = None
+    ) -> None:
         self.paths = paths
+        self._structured_logger = structured_logger
 
     @property
     def data_directory(self) -> Path:
@@ -169,6 +175,21 @@ class SQLiteWorldRepository:
         return world_catalog.set_backup_url(world_id, backup_url, paths=self.paths)
 
     def open(self, world_id: str, owner_sub: str | None = None) -> OpenedWorld:
+        try:
+            return self._open(world_id, owner_sub)
+        except sqlite3.Error as error:
+            if is_damage(error):
+                if self._structured_logger is not None:
+                    self._structured_logger.event(
+                        "warning",
+                        "world.damaged",
+                        world_id=world_id,
+                        **CopyCheck("damaged", "open", error).log_fields(),
+                    )
+                raise WorldDamaged() from error
+            raise
+
+    def _open(self, world_id: str, owner_sub: str | None) -> OpenedWorld:
         if not self.is_valid_id(world_id):
             raise ValueError("Invalid world id.")
         owner = world_catalog.get_world_owner(world_id, paths=self.paths)

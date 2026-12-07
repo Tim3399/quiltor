@@ -123,6 +123,13 @@ function localizedStructuredErrorMessage(
   if (code === "backup.conflicting_request") return messages.errorBackupConflictingRequest;
   if (code === "backup.restore_target_changed") return messages.errorBackupRestoreTargetChanged;
   if (code === "sync.forbidden_hosted") return messages.errorSyncForbiddenHosted;
+  // Retrying cannot help: the file of the world is broken (T-439).
+  if (code === "world.damaged") {
+    if (params.operation === "save") return messages.errorWorldDamagedSave;
+    if (params.operation === "version") return messages.errorWorldDamagedVersion;
+    if (params.operation === "open") return messages.errorWorldDamagedOpen;
+    return messages.errorWorldDamaged;
+  }
   // A preview of the example world is not synced or backed up until it is the author's.
   if (code === "world.preview") return messages.errorWorldPreview;
   if (code === "world.example_failed") return messages.errorExampleWorldFailed;

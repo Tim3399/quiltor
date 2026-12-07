@@ -200,12 +200,17 @@ export function createDocumentTransport<TModel extends object>(
         throw invalidDocumentResponse();
       }
     }
+    const health =
+      record.health === "ok" || record.health === "damaged"
+        ? (record.health as "ok" | "damaged")
+        : undefined;
     return {
       ok: true as const,
       zeit: record.zeit,
       revision: record.revision,
       ...(record.warnings ? { warnings: record.warnings as Array<"backup.mirror_failed"> } : {}),
       ...(world ? { world } : {}),
+      ...(health ? { health } : {}),
     };
   };
 
