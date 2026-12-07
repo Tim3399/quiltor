@@ -142,6 +142,8 @@ class BackupRouteServices:
     lock: threading.Lock
     backup_authorization: Callable[[str, SessionData | None], BackupAuthorization]
     syncable: bool = True
+    # After a successful restore: damage met later is new and is logged again (D-536).
+    forget_world_damage: Callable[[str], None] = lambda _world_id: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +188,8 @@ class HistoryRouteServices:
     restore_version: Any = None
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     version_restored: Any = None
+    # After a successful restore: damage met later is new and is logged again (D-536).
+    forget_world_damage: Callable[[str], None] = lambda _world_id: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -610,6 +614,7 @@ class WebApplication:
                 self.lock,
                 self.backup_authorization,
                 self.syncable,
+                self.forget_world_damage,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(
@@ -641,6 +646,7 @@ class WebApplication:
                 self.application.backups.restore_version,
                 self.application.worlds.finish_promotion,
                 self.application.backups.version_restored,
+                self.forget_world_damage,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(
