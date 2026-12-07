@@ -3,7 +3,7 @@ import { BrandMark } from "../../config/BrandMark";
 import { Button, PageState } from "../../design";
 import { useI18n } from "../../i18n";
 import { SignInGate } from "../../modules/identity";
-import { WorldGate, type WorldInfo } from "../../modules/story-world";
+import { type DamagedWorldActions, WorldGate, type WorldInfo } from "../../modules/story-world";
 import type { ThemePreference } from "../../shared";
 import { useViewportMode } from "../workspace/useWorkspaceLayout";
 
@@ -61,6 +61,7 @@ export function WorldSessionBoundary({
   onPurge,
   onProjectImported,
   syncAvailable = false,
+  damagedWorld,
   children,
 }: {
   worlds: WorldInfo[] | null;
@@ -87,6 +88,8 @@ export function WorldSessionBoundary({
   onProjectImported?: (world: WorldInfo) => Promise<void>;
   /** Offers the sync address when creating a world; false on a hosted server (D-61). */
   syncAvailable?: boolean;
+  /** The way back to a world whose file cannot be read (T-439-2). */
+  damagedWorld?: DamagedWorldActions;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -120,6 +123,7 @@ export function WorldSessionBoundary({
         onPurge={onPurge}
         onProjectImported={onProjectImported}
         syncAvailable={syncAvailable}
+        damagedWorld={damagedWorld}
       />
     );
   if (loadError) {

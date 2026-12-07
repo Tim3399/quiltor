@@ -15,9 +15,11 @@ from typing import Any
 
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreAlreadyDone
 from quiltor.application.backups.types import RestoreLookup, RestoreReceipt, RestoreRequest
+from quiltor.application.errors import WorldDamaged
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.sqlite.revision_floor import read_revision_floor
 
 RECEIPTS_KEY = "restore_receipts"
 MAX_RECEIPTS = 8
@@ -69,7 +71,12 @@ def find_restore(database: Path, key: str, owner_sub: str | None = None) -> Rest
     """
 
     if not database.is_file():
-        return RestoreLookup(None, dict.fromkeys(revisions.DOCUMENT_KINDS, 0))
+        # A damaged world set aside for its restore starts above every revision it had (T-439-2).
+        try:
+            floor = read_revision_floor(database)
+        except ValueError as error:
+            raise WorldDamaged from error
+        return RestoreLookup(None, floor or dict.fromkeys(revisions.DOCUMENT_KINDS, 0))
     if database.stat().st_size == 0:
         return RestoreLookup(None, None)
     try:

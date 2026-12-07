@@ -68,6 +68,9 @@ export function createApplicationGatewayStub(
       purge: () => notStubbed("worlds.purge"),
       openExample: () => notStubbed("worlds.openExample"),
       discardPreview: () => {},
+      damagedSources: () => notStubbed("worlds.damagedSources"),
+      restoreDamaged: () => notStubbed("worlds.restoreDamaged"),
+      purgeDamaged: () => notStubbed("worlds.purgeDamaged"),
       ...overrides.worlds,
     },
     identity: {

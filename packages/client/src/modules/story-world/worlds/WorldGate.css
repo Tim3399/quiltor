@@ -271,3 +271,30 @@
   margin: var(--space-8) 0 0;
   color: var(--muted);
 }
+
+/* T-439-2: the stored states of a damaged world, one row per state. */
+.damaged-world-sources {
+  display: grid;
+  gap: var(--spacing-compact-wide);
+}
+.damaged-world-sources h3 {
+  margin: 0;
+}
+.damaged-world-sources__list {
+  display: grid;
+  gap: var(--spacing-compact-wide);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.damaged-world-sources__action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-compact-wide);
+}
+/* Restoring asks no further question: on the narrowest screens the word stays, the icon goes. */
+@media (max-width: 359px) {
+  .damaged-world-sources__action > svg {
+    display: none;
+  }
+}

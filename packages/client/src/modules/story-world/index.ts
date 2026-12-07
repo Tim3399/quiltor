@@ -4,6 +4,8 @@ export { countBoardElements } from "./figures/figureCanvasModel";
 export { authoredFigureLabel } from "./figures/figureLabel";
 export { kindLabel } from "./figures/relationships";
 export type {
+  DamagedWorldSource,
+  DamagedWorldSources,
   FigureEdge,
   FigureKind,
   FigureNode,
@@ -21,6 +23,7 @@ export { momentBoundaryTimeLabel, momentTimeLabel } from "./timeline/timelinePre
 export { normalizeTimeSystem } from "./timeline/timeSystem";
 export { ExamplePreviewNotice } from "./worlds/ExamplePreviewNotice";
 export { WorldDamagedNotice } from "./worlds/WorldDamagedNotice";
+export type { DamagedWorldActions } from "./worlds/DamagedWorldEntry";
 export { WorldGate } from "./worlds/WorldGate";
 
 export const loadFigureWorkspace = () =>

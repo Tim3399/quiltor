@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   addDeterministicMentions,
   type Manuscript,
   normalizeMarks,
   reconcileMentions,
 } from "../../modules/manuscript";
-import type { FigureState, WorldInfo } from "../../modules/story-world";
+import type { DamagedWorldActions, FigureState, WorldInfo } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
@@ -314,6 +314,27 @@ export function useWorldSession(
       throw error;
     }
   }, []);
+  // The way back to a world whose file cannot be read (T-439-2): the list is read again after
+  // every attempt, since a failed restore can still have set the file aside.
+  const damagedWorld = useMemo<DamagedWorldActions>(() => {
+    const gateway = quiltorClient.application.worlds;
+    const relist = async () => setWorlds((await gateway.list()).worlds);
+    return {
+      sources: (id) => gateway.damagedSources(id),
+      restore: async (id, source, ref, requestKey) => {
+        try {
+          await gateway.restoreDamaged(id, source, ref, requestKey);
+        } finally {
+          await relist().catch(() => undefined);
+        }
+      },
+      purge: async (id) => {
+        await gateway.purgeDamaged(id);
+        await relist();
+      },
+      requestKey: () => gateway.createRequestKey(),
+    };
+  }, []);
   const projectImported = useCallback(
     async (imported: WorldInfo) => {
       const generation = ++loadGeneration.current;
@@ -375,6 +396,7 @@ export function useWorldSession(
   return {
     worlds,
     world,
+    damagedWorld,
     needsSignIn,
     authError,
     opening,

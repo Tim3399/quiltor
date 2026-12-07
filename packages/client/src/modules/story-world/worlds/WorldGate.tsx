@@ -32,6 +32,7 @@ import type { ThemePreference } from "../../../shared";
 import { ManuscriptImportDialog } from "../../manuscript-import";
 import { ProjectImportDialog } from "../../project-transfer";
 import type { WorldInfo } from "../model";
+import { type DamagedWorldActions, DamagedWorldEntry } from "./DamagedWorldEntry";
 import "./WorldGate.css";
 
 export function WorldGate({
@@ -51,6 +52,7 @@ export function WorldGate({
   onTheme,
   error,
   syncAvailable = false,
+  damagedWorld,
 }: {
   compact?: boolean;
   worlds: WorldInfo[];
@@ -72,6 +74,8 @@ export function WorldGate({
   error?: string;
   /** Offers the sync address field; a hosted server has no device sync (D-61). */
   syncAvailable?: boolean;
+  /** The way back to a world whose file cannot be read (T-439-2). */
+  damagedWorld?: DamagedWorldActions;
 }) {
   const [title, setTitle] = useState(""),
     [backupUrl, setBackupUrl] = useState(""),
@@ -80,6 +84,7 @@ export function WorldGate({
   const [purgeTarget, setPurgeTarget] = useState<(WorldInfo & { deletedAt?: string }) | null>(null);
   const [recentlyDeleted, setRecentlyDeleted] = useState<WorldInfo | null>(null);
   const [restoredAfterPurgeBegan, setRestoredAfterPurgeBegan] = useState(false);
+  const [damagedRestored, setDamagedRestored] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [importChoiceOpen, setImportChoiceOpen] = useState(false);
@@ -180,6 +185,11 @@ export function WorldGate({
             {error}
           </Alert>
         )}
+        {damagedRestored && (
+          <Alert className="world-trash-undo" tone="success" role="status">
+            {t("damagedWorldRestored")}
+          </Alert>
+        )}
         {restoredAfterPurgeBegan && (
           <Alert className="world-trash-undo" tone="info" role="status">
             {t("worldRestoredAfterPurgeBegan")}
@@ -258,38 +268,47 @@ export function WorldGate({
           >
             {visibleWorlds.map((world) => (
               <li key={world.id}>
-                <SelectionCard
-                  dashed={world.origin === "example"}
-                  label={
-                    world.origin === "example"
-                      ? `${world.title} – ${t("exampleWorldLabel")} – ${t("openWorld")}`
-                      : `${world.title} – ${t("openWorld")}`
-                  }
-                  title={world.title}
-                  description={`${world.origin === "example" ? `${t("exampleWorldLabel")} · ` : ""}${t(
-                    "lastChanged",
-                  )} ${new Date(world.updated).toLocaleDateString(locale)}`}
-                  // The date is information, not decoration: at 360px with a two-digit day and
-                  // month it no longer fits one line beside the 10px the list keeps for its
-                  // scrollbar, and an ellipsis cut it to "1.12..." (T-444). It breaks instead.
-                  descriptionLayout="wrap"
-                  leading={<BookOpen />}
-                  indicator={<ChevronRight />}
-                  disabled={busy}
-                  onSelect={() => void run(() => onOpen(world.id))}
-                  actionsLabel={`${world.title} – ${t("menuActions")}`}
-                  actions={
-                    <IconButton
-                      disabled={busy}
-                      tone="danger"
-                      size="regular"
-                      label={`${world.title} – ${t("deleteWorld")}`}
-                      icon={<Trash2 />}
-                      title={t("deleteWorld")}
-                      onClick={() => setDeleteTarget(world)}
-                    />
-                  }
-                />
+                {world.damaged && damagedWorld ? (
+                  <DamagedWorldEntry
+                    world={world}
+                    busy={busy}
+                    actions={damagedWorld}
+                    onRestored={() => setDamagedRestored(true)}
+                  />
+                ) : (
+                  <SelectionCard
+                    dashed={world.origin === "example"}
+                    label={
+                      world.origin === "example"
+                        ? `${world.title} – ${t("exampleWorldLabel")} – ${t("openWorld")}`
+                        : `${world.title} – ${t("openWorld")}`
+                    }
+                    title={world.title}
+                    description={`${world.origin === "example" ? `${t("exampleWorldLabel")} · ` : ""}${t(
+                      "lastChanged",
+                    )} ${new Date(world.updated).toLocaleDateString(locale)}`}
+                    // The date is information, not decoration: at 360px with a two-digit day and
+                    // month it no longer fits one line beside the 10px the list keeps for its
+                    // scrollbar, and an ellipsis cut it to "1.12..." (T-444). It breaks instead.
+                    descriptionLayout="wrap"
+                    leading={<BookOpen />}
+                    indicator={<ChevronRight />}
+                    disabled={busy}
+                    onSelect={() => void run(() => onOpen(world.id))}
+                    actionsLabel={`${world.title} – ${t("menuActions")}`}
+                    actions={
+                      <IconButton
+                        disabled={busy}
+                        tone="danger"
+                        size="regular"
+                        label={`${world.title} – ${t("deleteWorld")}`}
+                        icon={<Trash2 />}
+                        title={t("deleteWorld")}
+                        onClick={() => setDeleteTarget(world)}
+                      />
+                    }
+                  />
+                )}
               </li>
             ))}
             {!worlds.length && (

@@ -106,6 +106,11 @@ class WorldUseCases:
                 return self._worlds.purge(world_id, owner_sub, deleted_at)
             return self._worlds.purge(world_id, owner_sub)
 
+    def purge_damaged(self, world_id: str, owner_sub: str) -> bool:
+        """A world that cannot be opened has no trash; it goes for good at once (T-439-2)."""
+        with self._observer.observe("persistence", "purge_damaged_world"):
+            return self._worlds.purge_damaged(world_id, owner_sub)
+
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         self._worlds.assign_owner(world_id, owner_sub)
 

@@ -101,6 +101,11 @@ def purge(handler, request: Request, app) -> None:
     _world_command(handler, request, app, "purge")
 
 
+@save("/api/worlds/purge-damaged")
+def purge_damaged(handler, request: Request, app) -> None:
+    _world_command(handler, request, app, "purge_damaged")
+
+
 def _world_command(handler, request: Request, app, command: str) -> None:
     try:
         payload = handler._read_json_body()

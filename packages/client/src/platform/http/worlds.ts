@@ -1,6 +1,10 @@
 import type { WorldsGateway } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
-import { decodeTrashedWorldInfoV1, decodeWorldInfoV1 } from "../contracts/v1/worlds";
+import {
+  decodeDamagedWorldSourcesV1,
+  decodeTrashedWorldInfoV1,
+  decodeWorldInfoV1,
+} from "../contracts/v1/worlds";
 import { hasPendingUpload } from "./placeMaps";
 import {
   type HttpApplicationState,
@@ -50,6 +54,19 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
         "/api/worlds/restore",
         { id },
       ),
+    damagedSources: async (id: string) =>
+      decodeDamagedWorldSourcesV1(
+        await requestJson<unknown>(`/api/backups/damaged?world=${encodeURIComponent(id)}`),
+      ),
+    restoreDamaged: (id, source, ref, requestKey) =>
+      postJson<{ ok: boolean }>(
+        "/api/backups/damaged/restore",
+        { worldId: id, source, ref },
+        undefined,
+        { "Idempotency-Key": requestKey },
+      ),
+    purgeDamaged: (id: string) =>
+      postJson<{ ok: boolean; already?: boolean }>("/api/worlds/purge-damaged", { id }),
     purge: (id: string, deletedAt?: string) =>
       postJson<{ ok: boolean; already?: boolean }>("/api/worlds/purge", {
         id,

@@ -21,6 +21,7 @@ GET_WITHOUT_WORLD = {
     "/api/assistant/install/status",
     "/api/backup/login",
     "/api/backup/remote",
+    "/api/backups/damaged",  # names a damaged world itself (T-439-2)
     "/api/capabilities",
     "/api/diagnostics",
     "/api/project-transfer/export",
@@ -39,6 +40,8 @@ SAVE_NAMING_A_WORLD = {
     "/api/assistant/jobs",
     "/api/backup",
     "/api/backups/restore",
+    "/api/backups/damaged/restore",
+    "/api/worlds/purge-damaged",
     "/api/book.pdf",
     "/api/sync",
     "/api/worlds/open",
@@ -173,7 +176,12 @@ class WorldIsolationTests(TwoAccountsTests):
                     },
                     headers={"Idempotency-Key": "k"},
                 )
-                self.assertIn(status, (400, 403, 409), (path, document))
+                # Purging a damaged world answers 404 for a world that is not the caller's
+                # damaged world, so it does not tell whether another account's world exists.
+                refused = (
+                    (400, 403, 404, 409) if path == "/api/worlds/purge-damaged" else (400, 403, 409)
+                )
+                self.assertIn(status, refused, (path, document))
                 self.assertLess(status, 500, path)
         self.assertEqual(self.alices_manuscript(), before)
         status, document, _, _ = self.json_request(
