@@ -84,11 +84,40 @@ class SaveContinuationTests(_LiveServer):
         self.assertEqual(answer[0], 409, answer[1])
         self.assertEqual(self.text(), text)
 
-    def database(self) -> Path:
-        found = list(Path(self.temp.name).rglob(f"{self.world_id}.sqlite3"))
-        worlds = config.SQLitePaths.from_data_directory(Path(self.temp.name)).worlds
-        self.assertIn(worlds / f"{self.world_id}.sqlite3", found)
-        return worlds / f"{self.world_id}.sqlite3"
+    def database(self, root: Path | None = None) -> Path:
+        # Both sides resolved: on macOS /var links to /private/var, and a Windows runner's
+        # temp path carries the 8.3 short name RUNNER~1; SQLitePaths resolves, rglob not.
+        root = Path(self.temp.name) if root is None else root
+        name = f"{self.world_id}.sqlite3"
+        found = [path.resolve() for path in root.rglob(name)]
+        worlds = config.SQLitePaths.from_data_directory(root).worlds
+        self.assertIn((worlds / name).resolve(), found)
+        return worlds / name
+
+    def test_database_is_found_through_a_linked_data_directory(self):
+        # T-483: the data directory reached through a link, as on macOS and the Windows runner.
+        import os
+        import subprocess
+        import tempfile
+
+        holder = tempfile.mkdtemp()
+        link = Path(holder) / "linked"
+        try:
+            if os.name == "nt":
+                made = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(link), self.temp.name],
+                    capture_output=True,
+                )
+                if made.returncode:
+                    self.skipTest("no junction could be made")
+            else:
+                link.symlink_to(self.temp.name, target_is_directory=True)
+            self.ok(self.put("Eins A", self.base["manuscript"], f"{A}:1"))
+            self.assertEqual(self.database(link).resolve(), self.database().resolve())
+        finally:
+            if link.exists() or link.is_symlink():
+                os.rmdir(link) if os.name == "nt" else link.unlink()
+            os.rmdir(holder)
 
     def receipt(self, kind="manuscript"):
         with closing(sqlite3.connect(self.database())) as connection:

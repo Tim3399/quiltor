@@ -9,8 +9,14 @@ import { useLatest } from "./useLatest";
  * board behind both.
  */
 export function modalDialogOpen(): boolean {
-  return typeof document !== "undefined" && document.querySelector('[aria-modal="true"]') !== null;
+  return typeof document !== "undefined" && document.querySelector(LOCKING_DIALOG) !== null;
 }
+
+/**
+ * A modal dialog that locks the page behind it: every one, except a sheet that explicitly
+ * passes the workspace keys on (the compact assistant, D-546).
+ */
+const LOCKING_DIALOG = '[aria-modal="true"]:not([data-passes-workspace-keys])';
 
 /**
  * The key is aimed at something behind the topmost modal dialog (F-462-1).
@@ -22,7 +28,7 @@ export function modalDialogOpen(): boolean {
  */
 function keyBehindDialog(event: KeyboardEvent): boolean {
   if (!modalDialogOpen()) return false;
-  const dialogs = document.querySelectorAll('[aria-modal="true"]');
+  const dialogs = document.querySelectorAll(LOCKING_DIALOG);
   const topmost = dialogs[dialogs.length - 1];
   const target = event.target;
   const modifier = event.ctrlKey || event.metaKey;

@@ -15,9 +15,9 @@ from typing import Any
 
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreAlreadyDone
 from quiltor.application.backups.types import RestoreLookup, RestoreReceipt, RestoreRequest
-from quiltor.infrastructure.persistence.installing import is_damage
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
 
 RECEIPTS_KEY = "restore_receipts"
 MAX_RECEIPTS = 8

@@ -310,6 +310,8 @@ export function AssistantDrawer({
       open={open}
       label={t("localAssistant")}
       className="assistant-drawer-sheet"
+      // Modal only because it covers a compact screen: undo still reaches the world (D-546).
+      passesWorkspaceKeys
       onClose={onClose}
     >
       <div className={className}>{content}</div>

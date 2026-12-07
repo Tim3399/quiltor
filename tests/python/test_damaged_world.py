@@ -451,6 +451,19 @@ class DamagedWorldRouteTests(unittest.TestCase):
         ):
             status, answer, _ = self.server.json(method, path, body)
             self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"), path)
+        # The backup server's restore reads the revisions before anything else (F-439-13); only
+        # the endpoint is stood in for, the way to the world is the real one.
+        web = self.server.application
+        with (
+            patch.object(
+                type(web.application.backups), "default_endpoint", return_value="https://b.test"
+            ),
+            patch.object(type(web), "backup_authorization", return_value=None),
+        ):
+            status, answer, _ = self.server.json(
+                "POST", "/api/backup/restore", {"worldId": self.world, "snapshotId": "s"}
+            )
+        self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
         self.assertEqual(self.database.read_bytes(), bytes(payload))
 
     def test_evidence_does_not_count_against_the_accounts_bytes(self) -> None:

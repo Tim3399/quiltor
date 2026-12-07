@@ -14,6 +14,7 @@ import contextlib
 import errno
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -35,6 +36,22 @@ STAMP = "pre-migration-v14-20260101-120000-000001"
 OLD = "alter Text"
 NEWEST = "neuester Text"
 _REAL_UNLINK = Path.unlink
+_REAL_OS_UNLINK = os.unlink
+
+
+def _is_the_held_file(target: Path, path: str | os.PathLike[str], dir_fd: int | None) -> bool:
+    """Whether an unlink names `target`: by its full path, or by its name in its own folder.
+
+    `shutil.rmtree` on POSIX removes a file as `os.unlink(name, dir_fd=folder)`. The name alone
+    is not enough there: another folder may hold a file of the same name.
+    """
+
+    if dir_fd is None:
+        return os.path.normcase(os.path.abspath(path)) == os.path.normcase(str(target))
+    if Path(path).name != target.name:
+        return False
+    folder, wanted = os.fstat(dir_fd), os.stat(target.parent)
+    return (folder.st_dev, folder.st_ino) == (wanted.st_dev, wanted.st_ino)
 
 
 def _body(path: Path) -> str:
@@ -198,20 +215,31 @@ class NotFinishedTests(WorldCase):
     """What stops the removal without ending the process, and what else may touch the world."""
 
     @contextlib.contextmanager
-    def held(self, target: Path):
-        """`target` is held by another handle: removing it is refused until released."""
-        if os.name == "nt":
+    def held(self, target: Path, *, posix: bool = os.name != "nt"):
+        """`target` is held by another handle: removing it is refused until released.
+
+        Windows refuses to unlink an open file. POSIX does not, so there the refusal is put
+        where a removal really happens: `Path.unlink` for single files, `os.unlink` for what
+        `shutil.rmtree` takes out of a folder.
+        """
+        if not posix:
             with open(target, "rb"):
                 yield
             return
         blocked = {"on": True}
+        target = target.resolve()
 
         def unlink(path: Path, missing_ok: bool = False) -> None:
-            if blocked["on"] and path == target:
+            if blocked["on"] and _is_the_held_file(target, path, None):
                 raise PermissionError(errno.EACCES, "held")
             _REAL_UNLINK(path, missing_ok=missing_ok)
 
-        with patch.object(Path, "unlink", unlink):
+        def os_unlink(path, *, dir_fd: int | None = None) -> None:
+            if blocked["on"] and _is_the_held_file(target, path, dir_fd):
+                raise PermissionError(errno.EACCES, "held")
+            _REAL_OS_UNLINK(path, dir_fd=dir_fd)
+
+        with patch.object(Path, "unlink", unlink), patch("os.unlink", os_unlink):
             try:
                 yield
             finally:
@@ -289,10 +317,12 @@ class NotFinishedTests(WorldCase):
             "a folder": lambda world_id: self.paths.data / "history" / world_id / "file-1",
             "the database": lambda world_id: self.database(world_id),
         }
-        for name, target in targets.items():
-            with self.subTest(held=name):
+        # The POSIX way runs here too, on every platform; the Windows way only on Windows.
+        ways = (True, False) if os.name == "nt" else (True,)
+        for (name, target), posix in [(t, w) for t in targets.items() for w in ways]:
+            with self.subTest(held=name, posix=posix):
                 world_id = self.trashed_world()
-                with self.held(target(world_id)), patch("time.sleep"):
+                with self.held(target(world_id), posix=posix), patch("time.sleep"):
                     with self.assertRaises(OSError) as raised:
                         world_catalog.purge_world(world_id, self.owner, paths=self.paths)
                     self.assertEqual(raised.exception.errno, errno.EBUSY)
@@ -300,6 +330,29 @@ class NotFinishedTests(WorldCase):
                     self.assertTrue(listed[0].get("purgeStarted"))
                 self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
                 self.assertEqual(self.left(world_id), [])
+
+    def test_a_held_file_holds_only_itself_not_a_file_of_the_same_name_elsewhere(self) -> None:
+        held = self.paths.data / "held" / "file-1"
+        other = self.paths.data / "other" / "file-1"
+        for path in (held, other):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"x")
+        folders = {
+            7: os.stat(other.parent),
+            8: os.stat(held.parent),
+        }
+        real_fstat = os.fstat
+        with patch("os.fstat", lambda fd: folders.get(fd) or real_fstat(fd)):
+            self.assertTrue(_is_the_held_file(held.resolve(), "file-1", 8))
+            self.assertFalse(_is_the_held_file(held.resolve(), "file-1", 7))
+        self.assertTrue(_is_the_held_file(held.resolve(), held, None))
+        self.assertFalse(_is_the_held_file(held.resolve(), other, None))
+        with self.held(held, posix=True):
+            shutil.rmtree(other.parent)
+            with self.assertRaises(PermissionError):
+                shutil.rmtree(held.parent)
+        self.assertFalse(other.exists())
+        self.assertTrue(held.exists())
 
     def test_a_world_restored_meanwhile_stays_with_its_text(self) -> None:
         world_id = self.trashed_world(newest_only_in_the_log=True)
