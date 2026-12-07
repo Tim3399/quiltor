@@ -1,4 +1,5 @@
 {
-  "cpus": 4,
-  "memory": "8g"
+  "cpus": 2,
+  "memory": "4g",
+  "maxRuns": 2
 }

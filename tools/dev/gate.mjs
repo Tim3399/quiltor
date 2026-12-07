@@ -1,38 +1,37 @@
-// Runs one heavy check inside the shared gate container "quiltor-gates" (T-496, D-568).
+// Runs one heavy check in a throwaway gate container (T-496, D-568, D-586).
 //
 //   node tools/dev/gate.mjs [--log <dir> <name>] -- <command ...>
 //   node tools/dev/gate.mjs --print-build      prints the docker build command, runs nothing
 //
-// All runs of all worktrees go through `docker exec` into one long-running container, so the
-// CPU and memory limits in tools/dev/gates.limits.json cap their sum, not each run.
-// The main checkout is mounted at /repo; every worktree under it is reachable at the same
-// relative path. node_modules for Linux live in the volume quiltor-gates-nm, one directory per
-// hash of package-lock.json (volume-subpath), mounted at container start over
-// /repo/node_modules and over every worktree's own node_modules. No link (rule 33), no extra
-// capability: the container keeps Docker's default isolation.
+// Every run gets its own container from the image "quiltor-gates" (`docker run --rm`). Only
+// the caller's worktree is writable; the main checkout and its .git are read-only, and no
+// other worktree is writable (F-496-2). At most `maxRuns` runs (tools/dev/gates.limits.json)
+// run at once, each with `cpus` and `memory`, so all runs together stay under
+// maxRuns × cpus and maxRuns × memory. A run over the limit waits for a free place; places are
+// counted by a label and `docker ps`, and a container whose gate.mjs process has died is
+// removed by the next caller, so a crashed run does not hold a place.
+//
+// node_modules for Linux live in the volume quiltor-gates-nm, one directory per hash of
+// package-lock.json (volume-subpath), mounted over the caller's node_modules. No link (rule
+// 33), no extra capability: Docker's default isolation.
 //
 // If Docker is not running the script stops with exit 4. It never falls back to a local run.
-// A container that must change (lock, limits, worktrees) while checks run in it: exit 5.
 // Documentation: tools/dev/GATES.md.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const CONTAINER = "quiltor-gates";
 export const IMAGE = "quiltor-gates";
 export const NM_VOLUME = "quiltor-gates-nm";
 export const CONTAINER_ROOT = "/repo";
+export const RUN_LABEL = "quiltor.gates.run";
+export const PID_LABEL = "quiltor.gates.pid";
 export const EXIT_USAGE = 2;
 export const EXIT_INVALID = 3;
 export const EXIT_NO_DOCKER = 4;
-export const EXIT_BUSY = 5;
-export const CONFIG_LABEL = "quiltor.gates.config";
-// Raised whenever runArgs mounts differently, so a container started with older mounts (such
-// as a writable .git before D-582) is replaced instead of started again.
-export const MOUNT_LAYOUT = 2;
 
 export function parseArgs(argv) {
   const sep = argv.indexOf("--");
@@ -94,7 +93,10 @@ export function readLimits(text) {
     throw new Error("gates.limits.json: cpus must be a positive number");
   }
   if (!(typeof limits.memory === "string" && /^\d+[kmg]$/i.test(limits.memory))) {
-    throw new Error('gates.limits.json: memory must look like "8g"');
+    throw new Error('gates.limits.json: memory must look like "4g"');
+  }
+  if (!(Number.isInteger(limits.maxRuns) && limits.maxRuns >= 1)) {
+    throw new Error("gates.limits.json: maxRuns must be a whole number of at least 1");
   }
   return limits;
 }
@@ -103,7 +105,7 @@ export function dockerMissingMessage(detail) {
   return [
     "gate: Docker is not reachable, nothing was run.",
     "Start Docker Desktop and run the same command again. There is no local fallback (D-568):",
-    "heavy checks run only in the container quiltor-gates. Windows-bound checks are listed in",
+    "heavy checks run only in a gate container. Windows-bound checks are listed in",
     "tools/dev/GATES.md.",
     detail ? `docker said: ${detail.trim()}` : "",
   ]
@@ -111,79 +113,56 @@ export function dockerMissingMessage(detail) {
     .join("\n");
 }
 
-// The worktrees `git worktree list --porcelain` names, without those git marks prunable
-// (their folder is gone or stale): only current worktrees get a node_modules mount (D-582).
-export function currentWorktrees(porcelain) {
-  return porcelain
-    .split(/\r?\n\r?\n/)
-    .map((block) => block.split(/\r?\n/))
-    .filter((lines) => !lines.some((l) => l.startsWith("prunable")))
-    .map((lines) => lines.find((l) => l.startsWith("worktree ")))
-    .filter(Boolean)
-    .map((l) => l.slice("worktree ".length));
+function limitArgs(limits) {
+  return [`--cpus=${limits.cpus}`, `--memory=${limits.memory}`, `--memory-swap=${limits.memory}`];
 }
 
-// Where the node_modules volume is mounted: over the main checkout's node_modules and over
-// every worktree that has its own (Windows) node_modules, which would otherwise shadow it.
-// Worktrees without one resolve upward to /repo/node_modules.
-export function nodeModulesTargets(hostRoot, worktreesWithNodeModules) {
-  const targets = new Set([`${CONTAINER_ROOT}/node_modules`]);
-  for (const w of worktreesWithNodeModules) {
-    targets.add(`${toContainerPath(hostRoot, w)}/node_modules`);
-  }
-  return [...targets].sort();
+function placeArgs(pid) {
+  return ["--label", `${RUN_LABEL}=1`, "--label", `${PID_LABEL}=${pid}`];
 }
 
-// What the running container must match: limits, lock hash and mount targets. A label on the
-// container carries it.
-export function containerConfig({ limits, hash, targets }) {
-  return createHash("sha256")
-    .update(
-      JSON.stringify({
-        layout: MOUNT_LAYOUT,
-        cpus: limits.cpus,
-        memory: limits.memory,
-        hash,
-        targets,
-      }),
-    )
-    .digest("hex")
-    .slice(0, 16);
-}
-
-// The container is plain: no added capability, no privileged mode, default AppArmor and
-// seccomp. Every mount is set here, at start.
-export function runArgs({ hostRoot, limits, hash, targets, image = IMAGE }) {
+// The run container. Plain: no added capability, no privileged mode, default AppArmor and
+// seccomp. Mounts, in order (a later mount lies on top of an earlier one):
+//   1. the main checkout at /repo, read-only, unless the caller is the main checkout;
+//   2. the caller's worktree at its container path, writable;
+//   3. the repository's .git at /repo/.git, read-only (D-582);
+//   4. the caller's own .git file, read-only, when the caller is a worktree;
+//   5. node_modules of this lock hash over the caller's node_modules.
+// It sleeps until gate.mjs runs the command in it with `docker exec` and removes it.
+export function runArgs({ hostRoot, workTreeHost, limits, hash, pid, image = IMAGE }) {
+  const root = norm(hostRoot);
+  const own = norm(workTreeHost);
+  const target = toContainerPath(hostRoot, workTreeHost);
+  const isMain = target === CONTAINER_ROOT;
   return [
     "run",
     "-d",
-    "--name",
-    CONTAINER,
+    "--rm",
     "--init",
-    "--label",
-    `${CONFIG_LABEL}=${containerConfig({ limits, hash, targets })}`,
-    `--cpus=${limits.cpus}`,
-    `--memory=${limits.memory}`,
-    `--memory-swap=${limits.memory}`,
+    ...placeArgs(pid),
+    ...limitArgs(limits),
     "--shm-size=1g",
+    ...(isMain
+      ? ["--mount", `type=bind,source=${root},target=${CONTAINER_ROOT}`]
+      : [
+          "--mount",
+          `type=bind,source=${root},target=${CONTAINER_ROOT},readonly`,
+          "--mount",
+          `type=bind,source=${own},target=${target}`,
+        ]),
     "--mount",
-    `type=bind,source=${norm(hostRoot)},target=${CONTAINER_ROOT}`,
-    // The repository itself is read-only: nothing in the container may write config, index or
-    // refs of the shared .git (D-582).
+    `type=bind,source=${root}/.git,target=${CONTAINER_ROOT}/.git,readonly`,
+    ...(isMain ? [] : ["--mount", `type=bind,source=${own}/.git,target=${target}/.git,readonly`]),
     "--mount",
-    `type=bind,source=${norm(hostRoot)}/.git,target=${CONTAINER_ROOT}/.git,readonly`,
-    ...targets.flatMap((t) => [
-      "--mount",
-      `type=volume,source=${NM_VOLUME},target=${t},volume-subpath=${hash}/node_modules`,
-    ]),
+    `type=volume,source=${NM_VOLUME},target=${target}/node_modules,volume-subpath=${hash}/node_modules`,
     image,
     "sleep",
     "infinity",
   ];
 }
 
-// Fills /nm/<hash>/node_modules once, in a throwaway container with the same limits and the
-// checkout mounted read-only. A lock directory in the volume makes parallel first runs wait.
+// Fills /nm/<hash>/node_modules once. Runs in its own place-holding container with the
+// checkout read-only; a lock directory in the volume makes parallel first runs wait.
 export const POPULATE_SCRIPT = [
   "set -e",
   'd="/nm/$1"',
@@ -196,25 +175,21 @@ export const POPULATE_SCRIPT = [
   "fi",
 ].join("\n");
 
-export function populateArgs({ hostRoot, limits, hash, lockDir, image = IMAGE }) {
+export function populateArgs({ hostRoot, limits, pid, image = IMAGE }) {
   return [
     "run",
+    "-d",
     "--rm",
-    `--cpus=${limits.cpus}`,
-    `--memory=${limits.memory}`,
-    `--memory-swap=${limits.memory}`,
+    "--init",
+    ...placeArgs(pid),
+    ...limitArgs(limits),
     "--mount",
     `type=bind,source=${norm(hostRoot)},target=${CONTAINER_ROOT},readonly`,
     "--mount",
     `type=volume,source=${NM_VOLUME},target=/nm`,
-    "-w",
-    lockDir,
     image,
-    "sh",
-    "-c",
-    POPULATE_SCRIPT,
-    "populate",
-    hash,
+    "sleep",
+    "infinity",
   ];
 }
 
@@ -222,23 +197,61 @@ export function populateArgs({ hostRoot, limits, hash, lockDir, image = IMAGE })
 // scratch repository would otherwise point git at the worktree's repository (D-582). Git
 // inside a worktree finds its repository through the wrapper tools/dev/gates-git.sh in the
 // image, which passes the paths as arguments instead.
-export function execArgs({ containerCwd, command }) {
-  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", CONTAINER, ...command];
+export function execArgs({ id, containerCwd, command }) {
+  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", id, ...command];
 }
 
-// `docker top` of an idle container lists docker-init and `sleep infinity` only. Any further
-// process is a running check, and the container must not be replaced under it.
-export function isIdle(topOutput) {
-  const rows = topOutput.trim().split("\n").slice(1).filter(Boolean);
-  return rows.length <= 2 && rows.every((r) => /docker-init|sleep infinity/.test(r));
+// Docker prints creation times as RFC 3339 with up to nine fraction digits and drops trailing
+// zeros ("…:05.1Z", "…:05.12Z"); padded to nine digits they sort as text.
+export function sortableTime(created) {
+  const m = /^(.*T\d\d:\d\d:\d\d)(?:\.(\d+))?(Z|[+-]\d\d:\d\d)$/.exec(created);
+  if (!m) return created;
+  return `${m[1]}.${(m[2] ?? "").padEnd(9, "0")}${m[3]}`;
 }
 
-export function busyMessage() {
-  return [
-    "gate: the container quiltor-gates runs with another lock hash, other limits or another",
-    "set of worktrees, and checks are running in it. It is not replaced under them.",
-    "Run the command again when they have finished (docker top quiltor-gates).",
-  ].join("\n");
+// Which place-holding containers count, oldest first. `entries` come from `docker ps` with
+// the run label: { id, created, pid }. Ties on the creation time go by id, so every caller
+// sees the same order.
+export function placeOrder(entries) {
+  return [...entries].sort((a, b) =>
+    a.created === b.created
+      ? a.id < b.id
+        ? -1
+        : a.id > b.id
+          ? 1
+          : 0
+      : a.created < b.created
+        ? -1
+        : 1,
+  );
+}
+
+// Waits for a place. `docker` is injected so the waiting can be tested without Docker:
+//   list()       → [{ id, created, pid }] of all containers with the run label
+//   start()      → id of this run's new place-holding container
+//   remove(id)   → removes a container
+//   alive(pid)   → whether the gate.mjs process that holds a place still runs
+//   sleep()      → waits before the next look
+//   say(text)    → tells the caller once that it waits
+// The own container is started first and then ranked, so two callers that start at the same
+// moment cannot both take the last place: the older one wins, the younger one waits.
+export function takePlace({ max, docker }) {
+  const id = docker.start();
+  let told = false;
+  for (;;) {
+    const entries = docker.list();
+    for (const e of entries) {
+      if (e.id !== id && !docker.alive(e.pid)) docker.remove(e.id);
+    }
+    const order = placeOrder(entries.filter((e) => e.id === id || docker.alive(e.pid)));
+    const rank = order.findIndex((e) => e.id === id);
+    if (rank !== -1 && rank < max) return id;
+    if (!told) {
+      docker.say(`gate: ${order.length - 1} run(s) ahead hold the ${max} place(s); waiting.`);
+      told = true;
+    }
+    docker.sleep();
+  }
 }
 
 export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersion }) {
@@ -299,57 +312,80 @@ function requireDocker() {
   }
 }
 
-function ensureContainer({ hostRoot, limits, hash, targets, lockDir }) {
-  const want = containerConfig({ limits, hash, targets });
-  const state = sh("docker", [
-    "inspect",
-    "-f",
-    `{{.State.Running}} {{index .Config.Labels "${CONFIG_LABEL}"}} {{.Image}}`,
-    CONTAINER,
-  ]);
-  // A rebuilt image (such as a new git wrapper) also replaces the container.
-  const image = sh("docker", ["image", "inspect", "-f", "{{.Id}}", IMAGE]).stdout?.trim();
-  if (state.status === 0) {
-    const [running, have, haveImage] = state.stdout.trim().split(" ");
-    if (have === want && haveImage === image) {
-      if (running === "true") return;
-      const r = sh("docker", ["start", CONTAINER], { stdio: "inherit" });
-      if (r.status !== 0) process.exit(r.status ?? 1);
-      return;
-    }
-    if (running === "true") {
-      const top = sh("docker", ["top", CONTAINER]);
-      if (top.status !== 0 || !isIdle(top.stdout)) {
-        console.error(busyMessage());
-        process.exit(EXIT_BUSY);
-      }
-    }
-    sh("docker", ["rm", "-f", CONTAINER], { stdio: "inherit" });
-  }
-  const pop = sh("docker", populateArgs({ hostRoot, limits, hash, lockDir }), { stdio: "inherit" });
-  if (pop.status !== 0) {
-    console.error("gate: npm ci in the node_modules volume failed; see the output above.");
-    process.exit(pop.status ?? 1);
-  }
-  const r = sh("docker", runArgs({ hostRoot, limits, hash, targets }), { stdio: "inherit" });
-  if (r.status !== 0) {
-    console.error(
-      "gate: could not start the container; is the image built? See tools/dev/GATES.md.",
-    );
-    process.exit(r.status ?? 1);
+function pidAlive(pid) {
+  const n = Number(pid);
+  if (!Number.isInteger(n) || n <= 0) return false;
+  try {
+    process.kill(n, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
   }
 }
 
-function worktreesWithNodeModules(hostRoot, cwd) {
-  const list = currentWorktrees(git(["worktree", "list", "--porcelain"], cwd));
-  return list.filter((w) => {
-    try {
-      toContainerPath(hostRoot, w);
-    } catch {
-      return false;
-    }
-    return existsSync(path.join(w, "node_modules"));
+function realDocker(startArgs) {
+  return {
+    start() {
+      const r = sh("docker", startArgs);
+      if (r.status !== 0) {
+        console.error(
+          `gate: could not start a gate container; is the image built? See tools/dev/GATES.md.\n${r.stderr}`,
+        );
+        process.exit(r.status ?? 1);
+      }
+      return r.stdout.trim();
+    },
+    list() {
+      const ids = sh("docker", ["ps", "-q", "--no-trunc", "--filter", `label=${RUN_LABEL}`])
+        .stdout.split(/\s+/)
+        .filter(Boolean);
+      if (ids.length === 0) return [];
+      const r = sh("docker", [
+        "inspect",
+        "-f",
+        `{{.Id}} {{.Created}} {{index .Config.Labels "${PID_LABEL}"}}`,
+        ...ids,
+      ]);
+      return r.stdout
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => {
+          const [id, created, pid] = l.trim().split(" ");
+          return { id, created: sortableTime(created), pid };
+        });
+    },
+    remove(id) {
+      sh("docker", ["rm", "-f", id]);
+    },
+    alive: pidAlive,
+    sleep() {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
+    },
+    say(text) {
+      console.error(text);
+    },
+  };
+}
+
+let held = null;
+function release() {
+  if (held) sh("docker", ["rm", "-f", held]);
+  held = null;
+}
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    release();
+    process.exit(130);
   });
+}
+
+function inPlace(startArgs, max, fn) {
+  held = takePlace({ max, docker: realDocker(startArgs) });
+  try {
+    return fn(held);
+  } finally {
+    release();
+  }
 }
 
 function main() {
@@ -382,8 +418,17 @@ function main() {
   const workTree = toContainerPath(hostRoot, top);
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
   const hash = lockHash(readFileSync(path.join(top, "package-lock.json")));
-  const targets = nodeModulesTargets(hostRoot, worktreesWithNodeModules(hostRoot, cwd));
-  ensureContainer({ hostRoot, limits, hash, targets, lockDir: workTree });
+  const pid = process.pid;
+
+  const populated = inPlace(populateArgs({ hostRoot, limits, pid }), limits.maxRuns, (id) =>
+    sh("docker", ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash], {
+      stdio: "inherit",
+    }),
+  );
+  if (populated.status !== 0) {
+    console.error("gate: npm ci in the node_modules volume failed; see the output above.");
+    process.exit(populated.status ?? 1);
+  }
 
   const dirtyCount = () => git(["status", "--porcelain"], cwd).split("\n").filter(Boolean).length;
   const sha = git(["rev-parse", "HEAD"], cwd);
@@ -397,15 +442,16 @@ function main() {
       `${logLine("start", { sha, dirty, time: now(), cmd: opts.command.join(" ") })}\n`,
     );
   }
-  const args = execArgs({ containerCwd, command: opts.command });
-  let code;
-  if (logFile) {
-    const r = sh("docker", args, { maxBuffer: 1 << 30 });
-    appendFileSync(logFile, (r.stdout ?? "") + (r.stderr ?? ""));
-    code = r.status ?? 1;
-  } else {
-    code = sh("docker", args, { stdio: "inherit" }).status ?? 1;
-  }
+  const start = runArgs({ hostRoot, workTreeHost: top, limits, hash, pid });
+  const code = inPlace(start, limits.maxRuns, (id) => {
+    const args = execArgs({ id, containerCwd, command: opts.command });
+    if (logFile) {
+      const r = sh("docker", args, { maxBuffer: 1 << 30 });
+      appendFileSync(logFile, (r.stdout ?? "") + (r.stderr ?? ""));
+      return r.status ?? 1;
+    }
+    return sh("docker", args, { stdio: "inherit" }).status ?? 1;
+  });
   if (!logFile) process.exit(code);
   const end = git(["rev-parse", "HEAD"], cwd);
   const dirty2 = dirtyCount();

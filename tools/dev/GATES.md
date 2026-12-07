@@ -1,9 +1,11 @@
-# Gate container `quiltor-gates`
+# Gate containers (`quiltor-gates` image)
 
 Heavy local checks (vitest, `npm run check`, tsc, Playwright specs with their own server,
-`mutate.mjs` counter-checks, Python modules, reproductions) run in one shared Docker container,
-not directly on Windows (T-496, D-568). The container's CPU and memory limit caps the **sum**
-of all runs from all worktrees.
+`mutate.mjs` counter-checks, Python modules, reproductions) run in Docker, not directly on
+Windows (T-496, D-568). Every run gets its own throwaway container. At most `maxRuns` of them
+run at once, each with `cpus` and `memory` from `tools/dev/gates.limits.json`, so all runs
+together never use more than `maxRuns × cpus` CPUs and `maxRuns × memory` (D-586; today
+2 × 2 CPUs, 2 × 4 GiB).
 
 ## Run a check
 
@@ -16,74 +18,70 @@ node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/
 ```
 
 - The command runs in the container at the same path below the checkout (`/repo/...`).
+- A run over the limit **waits** for a free place and says so once. Places are counted with
+  the label `quiltor.gates.run` and `docker ps`. A container whose gate.mjs process is gone
+  (label `quiltor.gates.pid`) is removed by the next caller, so a crashed run holds no place.
+  Ctrl+C removes the run's own container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3).
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. There is **no** local fallback. Exit 5: the container would have to be replaced
-  (see below) while checks run in it.
+  reachable. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
-  in a throwaway container with the same limits, the checkout mounted read-only; a download:
-  rule 2, report it first). Parallel first runs wait on a lock directory in the volume.
+  in its own place-holding container, the checkout read-only; a download: rule 2, report it
+  first). Parallel first runs wait on a lock directory in the volume.
 - Python: the image has Python 3.12 as `python`/`python3` (not `py`) and the project's
   dependencies; `PYTHONPATH=src` is set, so the worktree's own sources are imported.
-  Example: `node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py`.
-- Git in the container reads only: the main checkout's `.git` is mounted **read-only** on top
-  of `/repo` (D-582: a `git init` with inherited `GIT_DIR` once rewrote the shared config).
-  A worktree's `.git` file names a Windows path. The image's `git` (`tools/dev/gates-git.sh`)
-  finds the worktree's repository from that file and passes `--git-dir`/`--work-tree` as
-  arguments; the run's environment has **no** `GIT_*` variable (F-496-1), so a test's own
-  scratch repository (`git init` in a temp folder) stays plain. SHA and dirty state for the
-  log are read on the host.
-- node_modules are mounted over current worktrees only; `prunable` ones are left out.
+- Git: a worktree's `.git` file names a Windows path. The image's `git`
+  (`tools/dev/gates-git.sh`) finds the worktree's repository from that file and passes
+  `--git-dir`/`--work-tree` as arguments. The run's environment has **no** `GIT_*` variable
+  (F-496-1), and the wrapper stays plain git for `init`, `clone`, `-C`, `--git-dir` and
+  `--work-tree`, so a test's own scratch repository never reaches the real one (D-582). SHA and
+  dirty state for the log are read on the host.
 
-## Build and start
+## What a run can write
+
+Mounts of a run from worktree `w`, later ones on top:
+
+| Path in the container | Source | Access |
+|---|---|---|
+| `/repo` | main checkout | read-only (writable only for a run from the main checkout) |
+| `/repo/.claude/worktrees/w` | the caller's worktree | writable |
+| `/repo/.git` | the repository | read-only |
+| `/repo/.claude/worktrees/w/.git` | the caller's `.git` file | read-only |
+| `/repo/.claude/worktrees/w/node_modules` | volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules` | writable |
+
+Other worktrees, the main working tree and other folders are reachable but read-only
+(F-496-2). No capability is added, nothing is privileged, AppArmor and seccomp stay default.
+Chromium runs without its own sandbox (Playwright's default, `chromiumSandbox: false`); the
+container is the boundary.
+
+## Build
 
 ```bash
 node tools/dev/gate.mjs --print-build    # prints the docker build command, versions from their source files
 ```
 
 Run the printed command from the main checkout. `QUILTOR_GATES_PYTHON=<x.y.z>` switches the
-Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new Playwright, Rust or Node version means
-a rebuild, which downloads: report it first.
-
-The first `gate.mjs` call starts the container. It runs with Docker's default isolation: no
-added capability, not privileged, default AppArmor and seccomp. Every mount is set at start:
-
-- the main checkout at `/repo` (only it and the worktrees below it can be checked);
-- the volume `quiltor-gates-nm`, subpath `<lock hash>/node_modules`, over `/repo/node_modules`
-  and over the `node_modules` of every worktree that has one (their Windows packages would
-  otherwise shadow it; worktrees without one resolve upward to `/repo/node_modules`).
-
-A label on the container records the limits, the lock hash and the list of worktrees. If the
-caller's differ (new lock, new worktree with node_modules, new limits), gate.mjs replaces the
-container, but only when `docker top quiltor-gates` shows no running check; otherwise exit 5
-and nothing is stopped. Two worktrees with different locks therefore take turns.
-
-Chromium runs without its own sandbox (Playwright's default, `chromiumSandbox: false`); the
-container is the boundary.
+Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new
+Playwright, Rust or Node version means a rebuild, which downloads: report it first.
 
 ## Change the limits
 
-Edit `tools/dev/gates.limits.json` (`cpus`, `memory` such as `"8g"`; swap equals memory). The
-next `gate.mjs` call replaces the idle container with the new limits. `docker stats
-quiltor-gates` shows the load against the limit.
+Edit `tools/dev/gates.limits.json`: `cpus` and `memory` (such as `"4g"`; swap equals memory)
+per run, `maxRuns` at once. The next run uses them. `docker stats` shows each run's load.
 
-## Clean up node_modules
-
-All Linux node_modules live in the volume `quiltor-gates-nm`, one directory per lock hash
-(`<hash>/node_modules`; the hash is the first 16 hex digits of the SHA-256 of
-`package-lock.json`). One volume with subpaths replaces one volume per hash: it needs no
-volume per lock to be created and removed by hand.
+## Clean up
 
 ```bash
-docker run --rm -v quiltor-gates-nm:/nm quiltor-gates sh -c "du -sh /nm/*"          # list
+docker ps -a --filter label=quiltor.gates.run                                          # runs and places
+docker run --rm -v quiltor-gates-nm:/nm quiltor-gates sh -c "du -sh /nm/*"            # node_modules per lock
 docker run --rm -v quiltor-gates-nm:/nm quiltor-gates rm -rf /nm/<hash> /nm/<hash>.lock # remove one
-docker rm -f quiltor-gates && docker volume rm quiltor-gates-nm                     # remove all
+docker volume rm quiltor-gates-nm                                                      # remove all
 ```
 
-A run killed during `npm ci` can leave `/nm/<hash>.lock` behind; remove it as above. Do not
-remove the hash the running container uses.
+The hash is the first 16 hex digits of the SHA-256 of `package-lock.json`. A run killed
+during `npm ci` can leave `/nm/<hash>.lock` behind; remove it as above.
 
 ## Not in the container: Windows-bound checks
 

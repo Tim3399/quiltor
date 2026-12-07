@@ -10,21 +10,26 @@ import {
   execArgs,
   lockHash,
   logLine,
-  POPULATE_SCRIPT,
-  currentWorktrees,
-  busyMessage,
-  containerConfig,
-  isIdle,
-  nodeModulesTargets,
-  populateArgs,
   parseArgs,
+  placeOrder,
+  populateArgs,
   readLimits,
   runArgs,
+  sortableTime,
+  takePlace,
   toContainerPath,
 } from "./gate.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = fileURLToPath(new URL("./gate.mjs", import.meta.url));
+
+const limits = { cpus: 2, memory: "4g", maxRuns: 2 };
+const winRoot = "C:\\r";
+const w1 = "C:\\r\\.claude\\worktrees\\w1";
+
+function mounts(args) {
+  return args.flatMap((a, i) => (args[i - 1] === "--mount" ? [a] : []));
+}
 
 test("gate parses the command after -- and an optional log", () => {
   assert.deepEqual(parseArgs(["--", "npx", "vitest", "run", "a.test.ts"]), {
@@ -73,139 +78,84 @@ test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
 test("gate reads the limits file and refuses nonsense", () => {
   assert.deepEqual(
     readLimits(readFileSync(new URL("./gates.limits.json", import.meta.url), "utf8")),
-    {
-      cpus: 4,
-      memory: "8g",
-    },
+    { cpus: 2, memory: "4g", maxRuns: 2 },
   );
-  assert.throws(() => readLimits('{"cpus":0,"memory":"8g"}'), /cpus/);
-  assert.throws(() => readLimits('{"cpus":2,"memory":"lots"}'), /memory/);
+  assert.throws(() => readLimits('{"cpus":0,"memory":"4g","maxRuns":2}'), /cpus/);
+  assert.throws(() => readLimits('{"cpus":2,"memory":"lots","maxRuns":2}'), /memory/);
+  assert.throws(() => readLimits('{"cpus":2,"memory":"4g","maxRuns":0}'), /maxRuns/);
+  assert.throws(() => readLimits('{"cpus":2,"memory":"4g"}'), /maxRuns/);
 });
 
-const limits = { cpus: 4, memory: "8g" };
-const winRoot = "C:\\r";
+test("gate makes only the caller's worktree writable (F-496-2)", () => {
+  const run = runArgs({ hostRoot: winRoot, workTreeHost: w1, limits, hash: "abc", pid: 42 });
+  const m = mounts(run);
+  assert.deepEqual(m, [
+    "type=bind,source=c:/r,target=/repo,readonly",
+    "type=bind,source=c:/r/.claude/worktrees/w1,target=/repo/.claude/worktrees/w1",
+    "type=bind,source=c:/r/.git,target=/repo/.git,readonly",
+    "type=bind,source=c:/r/.claude/worktrees/w1/.git,target=/repo/.claude/worktrees/w1/.git,readonly",
+    "type=volume,source=quiltor-gates-nm,target=/repo/.claude/worktrees/w1/node_modules,volume-subpath=abc/node_modules",
+  ]);
+  // Every bind is read-only except the caller's own worktree.
+  const writableBinds = m.filter((x) => x.startsWith("type=bind") && !x.endsWith(",readonly"));
+  assert.deepEqual(writableBinds, [
+    "type=bind,source=c:/r/.claude/worktrees/w1,target=/repo/.claude/worktrees/w1",
+  ]);
+  assert.ok(run.includes("--rm") && run.includes("--cpus=2") && run.includes("--memory=4g"));
+  assert.ok(run.includes("quiltor.gates.run=1") && run.includes("quiltor.gates.pid=42"));
+});
 
-test("gate mounts the node_modules volume over the checkout and every worktree that has its own", () => {
-  const targets = nodeModulesTargets(winRoot, [
-    "C:/r/.claude/worktrees/dev-5",
-    "C:\\r\\.claude\\worktrees\\dev-1",
+test("gate run from the main checkout writes the main tree but never .git", () => {
+  const m = mounts(
+    runArgs({ hostRoot: winRoot, workTreeHost: winRoot, limits, hash: "abc", pid: 1 }),
+  );
+  assert.deepEqual(m, [
+    "type=bind,source=c:/r,target=/repo",
+    "type=bind,source=c:/r/.git,target=/repo/.git,readonly",
+    "type=volume,source=quiltor-gates-nm,target=/repo/node_modules,volume-subpath=abc/node_modules",
   ]);
-  assert.deepEqual(targets, [
-    "/repo/.claude/worktrees/dev-1/node_modules",
-    "/repo/.claude/worktrees/dev-5/node_modules",
-    "/repo/node_modules",
-  ]);
-  const run = runArgs({ hostRoot: winRoot, limits, hash: "abc", targets });
-  assert.ok(
-    run.includes("--cpus=4") && run.includes("--memory=8g") && run.includes("--memory-swap=8g"),
-  );
-  assert.ok(run.includes("type=bind,source=c:/r,target=/repo"));
-  for (const t of targets) {
-    assert.ok(
-      run.includes(
-        `type=volume,source=quiltor-gates-nm,target=${t},volume-subpath=abc/node_modules`,
-      ),
-      t,
-    );
-  }
-  assert.ok(
-    run.includes(`quiltor.gates.config=${containerConfig({ limits, hash: "abc", targets })}`),
-  );
-  assert.notEqual(
-    containerConfig({ limits, hash: "abc", targets }),
-    containerConfig({ limits, hash: "abe", targets }),
-  );
-  assert.notEqual(
-    containerConfig({ limits, hash: "abc", targets }),
-    containerConfig({ limits, hash: "abc", targets: targets.slice(1) }),
-  );
 });
 
 test("gate mounts the repository's .git read-only and nothing of it writable", () => {
-  const targets = nodeModulesTargets(winRoot, []);
-  const run = runArgs({ hostRoot: winRoot, limits, hash: "abc", targets });
-  assert.ok(run.includes("type=bind,source=c:/r/.git,target=/repo/.git,readonly"));
-  const gitMounts = run.filter((a) => /target=\/repo\/\.git(\/|,|$)/.test(a));
-  assert.ok(gitMounts.length > 0);
-  for (const m of gitMounts) assert.match(m, /,readonly$/, m);
-  // The checkout mount comes first, so the read-only .git lies on top of it.
-  const checkout = run.indexOf("type=bind,source=c:/r,target=/repo");
-  assert.ok(checkout >= 0 && checkout < run.indexOf(gitMounts[0]));
-});
-
-test("gate mounts node_modules only over current worktrees", () => {
-  const porcelain = [
-    "worktree C:/r",
-    "HEAD 1",
-    "branch refs/heads/main",
-    "",
-    "worktree C:/r/.claude/worktrees/dev-5",
-    "HEAD 2",
-    "branch refs/heads/dev/T-496",
-    "",
-    "worktree C:/r/.claude/worktrees/agent-old",
-    "HEAD 3",
-    "detached",
-    "prunable gitdir file points to non-existent location",
-    "",
-    "worktree C:/r/.claude/worktrees/dev-1",
-    "HEAD 4",
-    "locked",
-  ].join("\n");
-  assert.deepEqual(currentWorktrees(porcelain), [
-    "C:/r",
-    "C:/r/.claude/worktrees/dev-5",
-    "C:/r/.claude/worktrees/dev-1",
+  for (const workTreeHost of [winRoot, w1]) {
+    const m = mounts(runArgs({ hostRoot: winRoot, workTreeHost, limits, hash: "abc", pid: 1 }));
+    assert.ok(m.includes("type=bind,source=c:/r/.git,target=/repo/.git,readonly"));
+    for (const x of m.filter((x) => /target=[^,]*\/\.git(,|$)/.test(x))) {
+      assert.match(x, /,readonly$/, x);
+    }
+  }
+  const pop = mounts(populateArgs({ hostRoot: winRoot, limits, pid: 1 }));
+  assert.deepEqual(pop, [
+    "type=bind,source=c:/r,target=/repo,readonly",
+    "type=volume,source=quiltor-gates-nm,target=/nm",
   ]);
 });
 
-test("gate gives the container no extra rights", () => {
-  const targets = nodeModulesTargets(winRoot, []);
+test("gate gives the containers no extra rights", () => {
   const all = [
-    ...runArgs({ hostRoot: winRoot, limits, hash: "abc", targets }),
-    ...populateArgs({ hostRoot: winRoot, limits, hash: "abc", lockDir: "/repo" }),
-    ...execArgs({ containerCwd: "/repo", command: ["true"] }),
+    ...runArgs({ hostRoot: winRoot, workTreeHost: w1, limits, hash: "abc", pid: 1 }),
+    ...populateArgs({ hostRoot: winRoot, limits, pid: 1 }),
+    ...execArgs({ id: "c1", containerCwd: "/repo", command: ["true"] }),
   ].join(" ");
   assert.doesNotMatch(
     all,
     /--cap-add|--privileged|unconfined|--security-opt|--device|docker\.sock/,
   );
-  assert.doesNotMatch(POPULATE_SCRIPT, /mount|unshare/);
-});
-
-test("gate fills the volume read-only from the caller's lock and execs in the caller's path", () => {
-  const pop = populateArgs({
-    hostRoot: winRoot,
-    limits,
-    hash: "abc",
-    lockDir: "/repo/.claude/worktrees/dev-5",
-  });
-  assert.ok(pop.includes("--rm") && pop.includes("--cpus=4"));
-  assert.ok(pop.includes("type=bind,source=c:/r,target=/repo,readonly"));
-  const w = pop.indexOf("-w");
-  assert.deepEqual(pop.slice(w, w + 2), ["-w", "/repo/.claude/worktrees/dev-5"]);
-  assert.deepEqual(pop.slice(-2), ["populate", "abc"]);
-  const exec = execArgs({
-    containerCwd: "/repo/.claude/worktrees/dev-5",
-    command: ["npm", "run", "check"],
-  });
-  assert.deepEqual(exec, [
-    "exec",
-    "-w",
-    "/repo/.claude/worktrees/dev-5",
-    "-e",
-    "PYTHONPATH=src",
-    "quiltor-gates",
-    "npm",
-    "run",
-    "check",
-  ]);
 });
 
 test("gate gives the run no GIT_* variable; the image's git wrapper sets none either", () => {
   // F-496-1: a scratch repository built by a test (git init in a temp folder) must not
   // inherit the worktree's repository.
-  const exec = execArgs({ containerCwd: "/repo/.claude/worktrees/dev-5", command: ["env"] });
+  const exec = execArgs({ id: "c1", containerCwd: "/repo/.claude/worktrees/w1", command: ["env"] });
+  assert.deepEqual(exec, [
+    "exec",
+    "-w",
+    "/repo/.claude/worktrees/w1",
+    "-e",
+    "PYTHONPATH=src",
+    "c1",
+    "env",
+  ]);
   assert.doesNotMatch(exec.join(" "), /GIT_/);
   const wrapper = readFileSync(new URL("./gates-git.sh", import.meta.url), "utf8");
   const code = wrapper
@@ -213,20 +163,95 @@ test("gate gives the run no GIT_* variable; the image's git wrapper sets none ei
     .filter((l) => !l.trimStart().startsWith("#"))
     .join("\n");
   assert.doesNotMatch(code, /export\s+GIT_|\bGIT_[A-Z_]+=|\benv\s+GIT_/);
-  assert.match(code, /--git-dir="\/repo\/\.git\/worktrees\/\$name" --work-tree="\$d"/);
+  // Calls that create or name a repository stay plain git.
+  assert.match(code, /init \| clone\) plain/);
+  assert.match(code, /-C \| --git-dir \| --git-dir=\* \| --work-tree \| --work-tree=\*\) plain/);
   const dockerfile = readFileSync(new URL("./gates.Dockerfile", import.meta.url), "utf8");
   assert.match(dockerfile, /COPY tools\/dev\/gates-git\.sh \/usr\/local\/bin\/git/);
 });
 
-test("gate replaces the container only when no check runs in it", () => {
-  const head = "UID PID PPID C STIME TTY TIME CMD";
-  const init = "root 1 0 0 10:00 ? 00:00:00 /sbin/docker-init -- sleep infinity";
-  const sleep = "root 7 1 0 10:00 ? 00:00:00 sleep infinity";
-  const run = "root 9 0 0 10:01 ? 00:00:03 node vitest";
-  assert.equal(isIdle(`${head}\n${init}\n${sleep}\n`), true);
-  assert.equal(isIdle(`${head}\n${init}\n${sleep}\n${run}\n`), false);
-  assert.equal(isIdle(`${head}\n${run}\n`), false);
-  assert.match(busyMessage(), /not replaced under them/);
+// A fake Docker for takePlace: containers with a creation time and the pid that holds them.
+function fakeDocker({ running, alive = () => true, onSleep = () => {} }) {
+  const state = { containers: [...running], sleeps: 0, said: [], removed: [] };
+  let clock = 100;
+  return {
+    state,
+    docker: {
+      start() {
+        const id = `c${clock}`;
+        state.containers.push({ id, created: `t${clock++}`, pid: "me" });
+        return id;
+      },
+      list: () => state.containers.map((c) => ({ ...c })),
+      remove(id) {
+        state.removed.push(id);
+        state.containers = state.containers.filter((c) => c.id !== id);
+      },
+      alive,
+      sleep() {
+        state.sleeps++;
+        onSleep(state);
+      },
+      say: (t) => state.said.push(t),
+    },
+  };
+}
+
+test("gate: a third run waits until one of two finishes (D-586)", () => {
+  const two = [
+    { id: "a", created: "t001", pid: "1" },
+    { id: "b", created: "t002", pid: "2" },
+  ];
+  let admittedWhile = null;
+  const { state, docker } = fakeDocker({
+    running: two,
+    onSleep(s) {
+      // Run a finishes after the third run has looked twice.
+      if (s.sleeps === 2) s.containers = s.containers.filter((c) => c.id !== "a");
+    },
+  });
+  const id = takePlace({ max: 2, docker });
+  admittedWhile = state.containers.map((c) => c.id);
+  assert.equal(state.sleeps, 2, "the third run waited");
+  assert.ok(!admittedWhile.includes("a"), "it went only after a place was free");
+  assert.equal(admittedWhile.filter((c) => c !== id).length, 1);
+  assert.match(state.said[0], /waiting/);
+  assert.equal(state.said.length, 1, "it says so once");
+});
+
+test("gate: a run with a free place goes at once", () => {
+  const { state, docker } = fakeDocker({ running: [{ id: "a", created: "t001", pid: "1" }] });
+  takePlace({ max: 2, docker });
+  assert.equal(state.sleeps, 0);
+});
+
+test("gate: a place held by a dead gate process is freed, not waited for", () => {
+  const { state, docker } = fakeDocker({
+    running: [
+      { id: "a", created: "t001", pid: "dead" },
+      { id: "b", created: "t002", pid: "2" },
+    ],
+    alive: (pid) => pid !== "dead",
+  });
+  takePlace({ max: 2, docker });
+  assert.equal(state.sleeps, 0);
+  assert.deepEqual(state.removed, ["a"]);
+});
+
+test("gate: two runs that start together cannot both take the last place", () => {
+  // Both see each other: the older one is ranked first, so only one is admitted.
+  const order = placeOrder([
+    { id: "y", created: "t005", pid: "2" },
+    { id: "x", created: "t005", pid: "1" },
+    { id: "a", created: "t001", pid: "3" },
+  ]);
+  assert.deepEqual(
+    order.map((e) => e.id),
+    ["a", "x", "y"],
+  );
+  assert.equal(sortableTime("2026-12-07T18:00:05.1Z"), "2026-12-07T18:00:05.100000000Z");
+  assert.ok(sortableTime("2026-12-07T18:00:05.1Z") < sortableTime("2026-12-07T18:00:05.12Z"));
+  assert.equal(sortableTime("2026-12-07T18:00:05Z"), "2026-12-07T18:00:05.000000000Z");
 });
 
 test("gate reads every build version from its source file", () => {
@@ -276,12 +301,8 @@ test("gate without Docker says so and does not run the command locally", () => {
     {
       cwd: root,
       encoding: "utf8",
-      env: {
-        ...process.env,
-        // Neither docker nor git: Docker is checked before anything else.
-        PATH: "",
-        Path: "",
-      },
+      // Neither docker nor git: Docker is checked before anything else.
+      env: { ...process.env, PATH: "", Path: "" },
     },
   );
   assert.equal(r.status, 4, r.stderr);
