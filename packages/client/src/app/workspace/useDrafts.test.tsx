@@ -927,18 +927,18 @@ describe("the lock of a page that is left (T-484)", () => {
     expect(request).toHaveBeenCalledTimes(1);
   });
 
-  it("is let go of before any other listener of the page goes, wherever it was added", async () => {
-    const { request, released } = locked();
-    // A listener added before the page's own, as an autosave in another place could be.
+  it("asks for no lock on leaving, whichever pagehide listener puts the draft down first", () => {
+    const { request } = locked();
+    // A listener added before the page's own, as an autosave in another place could be. The
+    // page has put nothing down before: the draft it puts down on leaving is its first.
     let hook: ReturnType<typeof use> | undefined;
     const earlierListener = () => hook?.keep(text("beim Gehen"), LEAVING);
     window.addEventListener("pagehide", earlierListener);
     try {
       hook = use();
-      hook.keep(text("neu"));
       pageEvent("pagehide", false);
-      await waitFor(() => expect(released).toHaveLength(1));
-      expect(request).toHaveBeenCalledTimes(1);
+      expect(own(hook.drafts().page)?.value).toEqual(text("beim Gehen"));
+      expect(request).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener("pagehide", earlierListener);
     }
