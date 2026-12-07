@@ -15,13 +15,14 @@ from pathlib import Path
 
 from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.persistence.sqlite.connection import connection, has_database_header
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.purge_mark import (
     PURGE_STARTED_KEY,
     purge_marker_fits,
 )
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
 from quiltor.infrastructure.persistence.sqlite.world_creation import populate_new_world
+from quiltor.infrastructure.persistence.sqlite.world_listing import listed_meta
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
 WORLD_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -129,16 +130,8 @@ def list_worlds(
         # empty file nor take the other worlds down with it (T-234: opening a world looks it up
         # here, and a neighbour vanishing mid-list made the open answer 404).
         try:
-            # Not even opened without a database header: that would fold its log into it.
-            if unreadable is not None and path.stat().st_size and not has_database_header(path):
-                raise sqlite3.DatabaseError("file is not a database")
-            with _open_existing(path) as database:
-                meta = dict(
-                    database.execute(
-                        "SELECT key,value FROM meta WHERE key IN (?,?,?,?,?,?,?)",
-                        (*_LISTED_KEYS, config.PREVIEW_KEY),
-                    ).fetchall()
-                )
+            # Read-only: listing must not fold a damaged world's log into it (D-587).
+            meta = listed_meta(path, (*_LISTED_KEYS, config.PREVIEW_KEY))
             updated = datetime.fromtimestamp(path.stat().st_mtime).isoformat()
         except (FileNotFoundError, sqlite3.Error):
             if unreadable is not None and path.exists():

@@ -191,6 +191,35 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.assertEqual(self.database.read_bytes(), damaged)
         self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
 
+    def test_listing_leaves_a_page_damaged_world_and_its_pending_log_as_they_are(self) -> None:
+        """D-587: a valid header, a broken page and a log not yet folded in. Listing reads
+        only; it neither folds the log into the file nor removes it."""
+        _settle(self.database)
+        settled = self.database.read_bytes()
+        held = sqlite3.connect(self.database)
+        try:
+            held.execute("PRAGMA wal_autocheckpoint=0")
+            held.execute("UPDATE meta SET value=value WHERE key='owner_sub'")
+            held.execute("CREATE TABLE IF NOT EXISTS x_pending(v TEXT)")
+            held.execute("INSERT INTO x_pending VALUES (?)", (TEXT,))
+            held.commit()
+            log = Path(f"{self.database}-wal").read_bytes()
+            size = held.execute("PRAGMA page_size").fetchone()[0]
+        finally:
+            held.close()
+        payload = bytearray(settled)
+        payload[-size:] = b"\xff" * size
+        self.database.write_bytes(bytes(payload))
+        Path(f"{self.database}-shm").unlink(missing_ok=True)
+        Path(f"{self.database}-wal").write_bytes(log)
+        self.assertGreater(len(log), 0)
+        before = self.database.read_bytes()
+        self._listed()
+        self._listed(config.LOCAL_OWNER)
+        self.assertEqual(self.database.read_bytes(), before)
+        self.assertTrue(Path(f"{self.database}-wal").exists())
+        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
+
     def test_an_empty_file_without_any_copy_stays_out_of_the_list(self) -> None:
         _, answer, _ = self.server.json(
             "POST", "/api/worlds/create", {"title": "Neu", "backupUrl": ""}
