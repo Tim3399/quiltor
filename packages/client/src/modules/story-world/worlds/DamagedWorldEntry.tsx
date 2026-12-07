@@ -2,11 +2,11 @@ import { FileWarning, RotateCcw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import {
   Alert,
-  Button,
   ConfirmDialog,
   Dialog,
   IconButton,
   IRREVERSIBLE_HOLD_MS,
+  SelectableRow,
   SelectionCard,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
@@ -230,24 +230,31 @@ function DamagedWorldRestoreDialog({
       {groups.map(
         (group) =>
           group.choices.length > 0 && (
-            <section key={group.heading} aria-label={group.heading}>
+            <section
+              key={group.heading}
+              className="damaged-world-sources"
+              aria-label={group.heading}
+            >
               <h3>{group.heading}</h3>
-              <ul>
+              <ul className="damaged-world-sources__list">
                 {group.choices.map((choice) => (
                   <li key={`${choice.source}:${choice.ref}`}>
-                    <span>
-                      {choice.label}
-                      {choice.detail && choice.detail !== choice.label && (
-                        <small> · {choice.detail}</small>
-                      )}
-                    </span>
-                    <Button
+                    <SelectableRow
+                      density="regular"
+                      label={`${group.heading}: ${choice.label} – ${t("restoreWorld")}`}
+                      title={choice.label}
+                      metadata={
+                        choice.detail && choice.detail !== choice.label ? choice.detail : undefined
+                      }
+                      indicator={
+                        <span className="damaged-world-sources__action">
+                          {t("restoreWorld")}
+                          <RotateCcw />
+                        </span>
+                      }
                       disabled={running}
-                      onClick={() => void restore(choice)}
-                      aria-label={`${group.heading}: ${choice.label} – ${t("restoreWorld")}`}
-                    >
-                      {t("restoreWorld")}
-                    </Button>
+                      onSelect={() => void restore(choice)}
+                    />
                   </li>
                 ))}
               </ul>
