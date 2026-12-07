@@ -21,6 +21,10 @@ class PublicWorld(TypedDict):
     # In the trash and its permanent removal has begun and stopped: its text is whole, older
     # versions and backups may be missing (T-435).
     purgeStarted: NotRequired[bool]
+    # Its file is no readable database: it cannot be opened, only restored or removed (T-439-2).
+    damaged: NotRequired[bool]
+    # Damaged, and there is a local backup or a version to restore it from.
+    restorable: NotRequired[bool]
 
 
 @dataclass(frozen=True)
@@ -35,6 +39,8 @@ class WorldSummary:
     # Still an unchanged preview of the example world: hidden from the list until a change.
     preview: bool = False
     purge_started: bool = False
+    damaged: bool = False
+    restorable: bool = False
 
     def public(self) -> PublicWorld:
         result: PublicWorld = {
@@ -51,6 +57,9 @@ class WorldSummary:
             result["preview"] = True
         if self.purge_started:
             result["purgeStarted"] = True
+        if self.damaged:
+            result["damaged"] = True
+            result["restorable"] = self.restorable
         return result
 
 

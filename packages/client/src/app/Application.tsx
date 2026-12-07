@@ -1144,6 +1144,7 @@ export function App() {
         onPurge={purgeWorld}
         onProjectImported={session.projectImported}
         syncAvailable={capabilities?.deviceSync === true}
+        damagedWorld={session.damagedWorld}
       >
         {session.world && manuscript && figures && storyboards && (
           <Suspense

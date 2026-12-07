@@ -15,7 +15,7 @@ from pathlib import Path
 
 from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connection, has_database_header
 from quiltor.infrastructure.persistence.sqlite.purge_mark import (
     PURGE_STARTED_KEY,
     purge_marker_fits,
@@ -104,8 +104,11 @@ def list_worlds(
     paths: config.SQLitePaths,
     deleted: bool = False,
     preview: bool | None = False,
+    unreadable: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """The caller's worlds, the user's own first and those from the example world after.
+
+    `unreadable` collects the ids whose file could not be read, of every owner (T-439-2).
 
     `preview` picks the previews of the example world: False (the world list, the trash, MCP)
     leaves them out, True gives only them (the cleanup), None gives both (opening a world by
@@ -126,6 +129,9 @@ def list_worlds(
         # empty file nor take the other worlds down with it (T-234: opening a world looks it up
         # here, and a neighbour vanishing mid-list made the open answer 404).
         try:
+            # Not even opened without a database header: that would fold its log into it.
+            if unreadable is not None and path.stat().st_size and not has_database_header(path):
+                raise sqlite3.DatabaseError("file is not a database")
             with _open_existing(path) as database:
                 meta = dict(
                     database.execute(
@@ -135,6 +141,8 @@ def list_worlds(
                 )
             updated = datetime.fromtimestamp(path.stat().st_mtime).isoformat()
         except (FileNotFoundError, sqlite3.Error):
+            if unreadable is not None and path.exists():
+                unreadable.append(world_id)
             continue
         if owner_sub is not None and (meta.get("owner_sub") or config.LOCAL_OWNER) != owner_sub:
             continue

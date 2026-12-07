@@ -144,6 +144,8 @@ class BackupRouteServices:
     syncable: bool = True
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
+    # The way back to a world whose file cannot be read (T-439-2).
+    damaged_worlds: Any = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -615,6 +617,7 @@ class WebApplication:
                 self.backup_authorization,
                 self.syncable,
                 self.forget_world_damage,
+                self.application.damaged_worlds,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(

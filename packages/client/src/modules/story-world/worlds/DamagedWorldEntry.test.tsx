@@ -1,0 +1,140 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ComponentProps } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../../i18n";
+import type { DamagedWorldSources, WorldInfo } from "../model";
+import type { DamagedWorldActions } from "./DamagedWorldEntry";
+import { WorldGate } from "./WorldGate";
+
+afterEach(cleanup);
+
+const damaged: WorldInfo = {
+  id: "d",
+  title: "Kaputte Welt",
+  backupUrl: "",
+  updated: "2026-08-23T12:00:00.000Z",
+  damaged: true,
+  restorable: true,
+};
+
+const sources: DamagedWorldSources = {
+  title: "Kaputte Welt",
+  versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug" }],
+  local: [{ name: "backup-1.sqlite3", created: "2026-08-21T10:00:00", size: 4096 }],
+};
+
+function actions(overrides: Partial<DamagedWorldActions> = {}): DamagedWorldActions {
+  return {
+    sources: vi.fn().mockResolvedValue(sources),
+    restore: vi.fn().mockResolvedValue(undefined),
+    purge: vi.fn().mockResolvedValue(undefined),
+    requestKey: vi.fn().mockReturnValueOnce("key-1").mockReturnValueOnce("key-2"),
+    ...overrides,
+  };
+}
+
+function renderGate(worlds: WorldInfo[], damagedWorld: DamagedWorldActions) {
+  const props: ComponentProps<typeof WorldGate> = {
+    worlds,
+    theme: "system",
+    onTheme: vi.fn(),
+    onOpen: vi.fn().mockResolvedValue(undefined),
+    onCreate: vi.fn().mockResolvedValue(undefined),
+    onDelete: vi.fn().mockResolvedValue(undefined),
+    damagedWorld,
+  };
+  render(
+    <I18nProvider>
+      <WorldGate {...props} />
+    </I18nProvider>,
+  );
+  return props;
+}
+
+describe("A damaged world in the world list (T-439-2)", () => {
+  it("is marked and never opened: choosing it offers what it can be restored from", async () => {
+    const way = actions();
+    const props = renderGate([damaged], way);
+
+    expect(
+      screen.getByText(/Beschädigt · Diese Welt lässt sich nicht öffnen\. Du kannst sie/),
+    ).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: "„Kaputte Welt“ wiederherstellen" });
+    expect(props.onOpen).not.toHaveBeenCalled();
+    expect(way.sources).toHaveBeenCalledWith("d");
+    expect(await within(dialog).findByRole("region", { name: "Versionen" })).toBeVisible();
+    expect(within(dialog).getByRole("region", { name: "Lokale Sicherungen" })).toBeVisible();
+    expect(within(dialog).queryByRole("region", { name: "Backup-Server" })).toBeNull();
+  });
+
+  it("restores the chosen state with one key, and the same key again after a failure", async () => {
+    const restore = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("Der Backup-Server ist nicht erreichbar."))
+      .mockResolvedValueOnce(undefined);
+    const way = actions({ restore });
+    renderGate([damaged], way);
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+    const dialog = await screen.findByRole("dialog");
+    const button = await within(dialog).findByRole("button", {
+      name: /Versionen: Vor dem Umzug – Wiederherstellen/,
+    });
+
+    fireEvent.click(button);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("nicht erreichbar");
+    fireEvent.click(button);
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(restore).toHaveBeenNthCalledWith(1, "d", "version", "v1", "key-1");
+    expect(restore).toHaveBeenNthCalledWith(2, "d", "version", "v1", "key-1");
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Die Welt ist wiederhergestellt. Die beschädigte Datei ist aufgehoben.",
+    );
+  });
+
+  it("says when there is nothing to restore from, and that the file is kept", async () => {
+    const way = actions({
+      sources: vi.fn().mockResolvedValue({ title: "", versions: [], local: [] }),
+    });
+    renderGate([{ ...damaged, title: "", restorable: false }], way);
+
+    expect(screen.getByText(/Die beschädigte Datei bleibt erhalten\./)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Unbenannte Welt – Beschädigt/ }));
+    expect(
+      await screen.findByText("Für diese Welt gibt es keinen Stand zum Wiederherstellen."),
+    ).toBeVisible();
+  });
+
+  it("offers the backup server, and says when it cannot be reached", async () => {
+    const way = actions({
+      sources: vi.fn().mockResolvedValue({
+        ...sources,
+        remote: { endpoint: "https://b.test", available: false, snapshots: [] },
+      }),
+    });
+    renderGate([damaged], way);
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+
+    expect(
+      await screen.findByText("Melde dich beim Backup-Server an, um seine Stände zu sehen."),
+    ).toBeVisible();
+  });
+
+  it("removes it for good after a held confirmation that names what goes", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const way = actions();
+      renderGate([damaged], way);
+      fireEvent.click(screen.getByRole("button", { name: "Kaputte Welt – Endgültig löschen…" }));
+      const dialog = screen.getByRole("alertdialog");
+      expect(dialog).toHaveTextContent(
+        "Auch alle Versionen, Sicherungen und die beschädigte Datei",
+      );
+      expect(way.purge).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

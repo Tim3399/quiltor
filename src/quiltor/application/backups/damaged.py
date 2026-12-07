@@ -1,0 +1,235 @@
+"""The way back to a world whose file cannot be read (T-439-2).
+
+Every other way to a world opens it first, and a damaged one does not open. This one never
+opens it: what there is to restore from is found by the world's id, the owner comes from the
+world's own copies, and the damaged file is renamed aside before the existing restore runs.
+That restore then takes the path of a world whose file is missing, with its staging, receipts
+and checks (T-436). Nothing of the damaged file is deleted on the way.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, Literal, Protocol
+
+from quiltor.application.backups.errors import BackupRequestInvalid, BackupSnapshotNotFound
+from quiltor.application.backups.ports import BackupRepository, RemoteBackupGateway, SnapshotHistory
+from quiltor.application.backups.repeats import RestoreRepeats, restore_what
+from quiltor.application.backups.types import BackupAuthorization
+from quiltor.application.documents.ports import DocumentRepository
+from quiltor.application.errors import ApplicationConflict
+from quiltor.application.telemetry import UseCaseObserver
+
+Source = Literal["version", "local", "server"]
+_WHAT: dict[str, str] = {"version": "version", "local": "local", "server": "server"}
+
+
+class WorldNotDamaged(ApplicationConflict):
+    """The world opens: it is restored the usual way, never by setting its file aside."""
+
+    code = "world.not_damaged"
+    retryable = False
+
+
+class DamagedWorldStore(Protocol):
+    def require_damaged_owner(self, world_id: str, owner_sub: str) -> str: ...
+    def damage_state(self, world_id: str) -> str | None: ...
+    def require_owner(self, world_id: str, owner_sub: str | None) -> None: ...
+    def damaged_details(self, world_id: str) -> dict[str, str]: ...
+    def write_revision_floor(self, world_id: str) -> None: ...
+    def put_aside(self, world_id: str) -> Path: ...
+    def check_local_backup(self, name: str, backups: Path) -> None: ...
+    def paths_for(self, world_id: str) -> Any: ...
+
+
+class RestoreWays(Protocol):
+    """The existing restores of BackupUseCases, unchanged."""
+
+    def context(
+        self, world_id: str, endpoint_url: str, location: Any, *, title: str = ""
+    ) -> Any: ...
+    def restore_local(
+        self, name: str, location: Any, request_key: str | None = None
+    ) -> dict[str, Any]: ...
+    def restore_version(
+        self,
+        context: Any,
+        location: Any,
+        world_id: str,
+        owner_sub: str,
+        revision_id: str,
+        request_key: str | None = None,
+    ) -> dict[str, Any]: ...
+    def restore_remote(
+        self,
+        world_id: str,
+        owner_sub: str,
+        snapshot_id: str,
+        endpoint: str,
+        authorization: BackupAuthorization,
+        request_key: str | None = None,
+    ) -> dict[str, Any]: ...
+
+
+class DamagedWorldRecovery:
+    def __init__(
+        self,
+        worlds: DamagedWorldStore,
+        ways: RestoreWays,
+        documents: DocumentRepository,
+        local: BackupRepository,
+        history: SnapshotHistory,
+        remote: RemoteBackupGateway,
+        observer: UseCaseObserver,
+    ) -> None:
+        self._worlds = worlds
+        self._ways = ways
+        self._local = local
+        self._history = history
+        self._remote = remote
+        self._observer = observer
+        self._repeats = RestoreRepeats(local, documents)
+
+    def endpoint(self, world_id: str, default: str) -> str:
+        return self._worlds.damaged_details(world_id).get("backupUrl") or default
+
+    def sources(
+        self,
+        world_id: str,
+        owner_sub: str,
+        endpoint: str,
+        authorization: Callable[[], BackupAuthorization] | None,
+    ) -> dict[str, Any]:
+        """What the world can be restored from. `authorization` is None where the backup
+        server is out of reach for the deployment (D-61): then there is no server section."""
+
+        self._worlds.require_damaged_owner(world_id, owner_sub)
+        location = self._worlds.paths_for(world_id).documents
+        details = self._worlds.damaged_details(world_id)
+        context = self._ways.context(world_id, "", location, title=details.get("title", ""))
+        versions = [
+            {
+                "id": entry["id"],
+                "created": entry.get("created", ""),
+                "message": entry.get("message", ""),
+            }
+            for entry in reversed(self._history.entries(context))
+        ]
+        result: dict[str, Any] = {
+            "ok": True,
+            "title": details.get("title", ""),
+            "versions": versions,
+            "local": self._local.list_local(location.backups),
+        }
+        if authorization is not None and endpoint:
+            result["remote"] = self._remote_section(world_id, endpoint, location, authorization)
+        return result
+
+    def _remote_section(
+        self,
+        world_id: str,
+        endpoint: str,
+        location: Any,
+        authorization: Callable[[], BackupAuthorization],
+    ) -> dict[str, Any]:
+        try:
+            context = self._ways.context(world_id, endpoint, location)
+            snapshots = self._remote.snapshots(context, authorization())
+        except Exception:  # noqa: BLE001 - signed out or unreachable: the dialog says so
+            return {"endpoint": endpoint, "available": False, "snapshots": []}
+        return {
+            "endpoint": endpoint,
+            "available": True,
+            "snapshots": [
+                {
+                    "id": entry["id"],
+                    "created": entry.get("created", ""),
+                    "title": entry.get("title", ""),
+                }
+                for entry in reversed(snapshots)
+            ],
+        }
+
+    def restore(
+        self,
+        world_id: str,
+        owner_sub: str,
+        source: str,
+        ref: str,
+        request_key: str | None = None,
+        *,
+        endpoint: str = "",
+        authorization: Callable[[], BackupAuthorization] | None = None,
+    ) -> dict[str, Any]:
+        if source not in _WHAT:
+            raise BackupRequestInvalid(params={"field": "source"})
+        with self._observer.observe("backup", "restore_damaged"):
+            location = self._worlds.paths_for(world_id).documents
+            # The same request again: its restore is done, the receipt is in the world.
+            receipt = self._repeats.receipt(
+                location.database, request_key, restore_what(_WHAT[source], ref)
+            )
+            if receipt is not None:
+                return dict(receipt.answer)
+            try:
+                state = self._worlds.require_damaged_owner(world_id, owner_sub)
+            except FileNotFoundError:
+                # A world of this account that opens is restored the usual way; any other
+                # (another account's, damaged or not) stays "no such world".
+                if self._worlds.damage_state(world_id) is None and location.database.is_file():
+                    self._worlds.require_owner(world_id, owner_sub)
+                    raise WorldNotDamaged() from None
+                raise
+            self._check_source(world_id, source, ref, location, endpoint, authorization)
+            # Checked again right before, under the caller's lock (N2): another process may
+            # have restored the world since.
+            state = self._worlds.require_damaged_owner(world_id, owner_sub)
+            self._worlds.write_revision_floor(world_id)
+            if state == "damaged":
+                self._worlds.put_aside(world_id)
+            if source == "local":
+                return self._ways.restore_local(ref, location, request_key)
+            if source == "version":
+                title = self._worlds.damaged_details(world_id).get("title", "")
+                context = self._ways.context(world_id, "", location, title=title)
+                return self._ways.restore_version(
+                    context, location, world_id, owner_sub, ref, request_key
+                )
+            if authorization is None:  # the route refuses the server without it
+                raise BackupRequestInvalid(params={"field": "source"})
+            return self._ways.restore_remote(
+                world_id, owner_sub, ref, endpoint, authorization(), request_key
+            )
+
+    def _check_source(
+        self,
+        world_id: str,
+        source: str,
+        ref: str,
+        location: Any,
+        endpoint: str,
+        authorization: Callable[[], BackupAuthorization] | None,
+    ) -> None:
+        """Before the file is set aside, where it is cheap: a source that cannot work fails
+        here and the world stays as it is (F-439-15)."""
+
+        if source == "local":
+            self._worlds.check_local_backup(ref, location.backups)
+            return
+        if source == "version":
+            context = self._ways.context(world_id, "", location)
+            if not any(entry["id"] == ref for entry in self._history.entries(context)):
+                raise BackupSnapshotNotFound(params={"operation": "restore_version"})
+            return
+        if authorization is None or not endpoint:
+            raise BackupRequestInvalid(params={"field": "source"})
+        context = self._ways.context(world_id, endpoint, location)
+        available = self._remote.snapshots(context, authorization())
+        if not any(
+            entry["id"] == ref or (ref and entry["id"].startswith(ref)) for entry in available
+        ) and (ref or not available):
+            raise BackupSnapshotNotFound(params={"operation": "restore"})
+
+
+__all__ = ["DamagedWorldRecovery", "DamagedWorldStore", "WorldNotDamaged"]

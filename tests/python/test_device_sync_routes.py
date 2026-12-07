@@ -38,6 +38,9 @@ LOCAL_ROUTES = {
     ("GET", "/api/backups/location"),
     ("GET", "/api/backups/preview"),
     ("SAVE", "/api/backups/restore"),
+    # A damaged world (T-439-2): open, the server source is refused from the body (F-439-17).
+    ("GET", "/api/backups/damaged"),
+    ("SAVE", "/api/backups/damaged/restore"),
 }
 
 SYNC_FRAGMENTS = (

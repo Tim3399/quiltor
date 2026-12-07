@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
-from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.backups.errors import BackupRestoreFailed, RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.errors import WorldDamaged
@@ -17,6 +19,8 @@ from quiltor.infrastructure.persistence import mirror, world_request
 from quiltor.infrastructure.persistence.installing import restore_failed
 from quiltor.infrastructure.persistence.sqlite import (
     config,
+    damaged_worlds,
+    restore,
     restore_receipts,
     revisions,
     schema,
@@ -74,7 +78,7 @@ def _refresh_mirrors(location: DocumentLocation) -> bool:
     return True
 
 
-def _summary(record: dict[str, str]) -> WorldSummary:
+def _summary(record: Mapping[str, Any]) -> WorldSummary:
     return WorldSummary(
         id=record["id"],
         title=record["title"],
@@ -84,6 +88,8 @@ def _summary(record: dict[str, str]) -> WorldSummary:
         origin=record.get("origin", ""),
         preview=bool(record.get("previewCreatedAt")),
         purge_started=bool(record.get("purgeStarted")),
+        damaged=bool(record.get("damaged")),
+        restorable=bool(record.get("restorable")),
     )
 
 
@@ -114,10 +120,39 @@ class SQLiteWorldRepository:
         return world_catalog.WORLD_ID_RE.fullmatch(world_id or "") is not None
 
     def list(self, owner_sub: str | None = None) -> list[WorldSummary]:
-        return [
-            _summary(record)
-            for record in world_catalog.list_worlds(owner_sub=owner_sub, paths=self.paths)
-        ]
+        unreadable: list[str] = []
+        records = world_catalog.list_worlds(
+            owner_sub=owner_sub, paths=self.paths, unreadable=unreadable
+        )
+        damaged = damaged_worlds.list_damaged(owner_sub, unreadable, self.paths)
+        return [_summary(record) for record in records] + [_summary(record) for record in damaged]
+
+    def purge_damaged(self, world_id: str, owner_sub: str) -> bool:
+        return damaged_worlds.purge_damaged(world_id, owner_sub, self.paths)
+
+    # The way back to a damaged world (T-439-2): by its id, never by opening it.
+    def require_damaged_owner(self, world_id: str, owner_sub: str) -> str:
+        return damaged_worlds.require_damaged_owner(world_id, owner_sub, self.paths)
+
+    def damage_state(self, world_id: str) -> str | None:
+        return damaged_worlds.damage_state(world_id, self.paths)
+
+    def damaged_details(self, world_id: str) -> dict[str, str]:
+        entry = damaged_worlds.damaged_entry(world_id, self.paths)
+        return {"title": str(entry["title"]), "backupUrl": str(entry["backupUrl"])}
+
+    def write_revision_floor(self, world_id: str) -> None:
+        damaged_worlds.write_revision_floor(world_id, self.paths)
+
+    def put_aside(self, world_id: str) -> Path:
+        return damaged_worlds.put_aside(world_id, self.paths)
+
+    def check_local_backup(self, name: str, backups: Path) -> None:
+        try:
+            with restore.staged_backup(name, backups):
+                pass
+        except ValueError as error:
+            raise BackupRestoreFailed() from error
 
     def list_trash(self, owner_sub: str) -> list[WorldSummary]:
         return [
@@ -282,6 +317,9 @@ class SQLiteWorldRepository:
     ) -> None:
         """Refuse to write into a world that is another account's, or that changed since it
         was kept as a version (`previous_revisions`; None for a deliberate way back)."""
+        if database.is_file() and database.stat().st_size == 0:
+            # Opening it would make an empty database of it (T-439-2).
+            raise restore_failed()
         try:
             with connection(database, must_exist=True) as opened:
                 # One moment: a restore that commits in between has a receipt and other revisions.

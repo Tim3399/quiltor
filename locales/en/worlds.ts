@@ -50,4 +50,22 @@ export const worlds = {
   unreachable: "Workshop unavailable",
   restartServerHint: "Start the local server with {code} and reload the page.",
   languageChoice: "Language",
+  // A world whose file cannot be read (T-439-2, D-581, D-583).
+  damagedWorldLabel: "Damaged",
+  damagedWorldRestorable: "This world can't be opened. You can restore it from a saved state.",
+  damagedWorldKept: "This world can't be opened. The damaged file is kept.",
+  damagedWorldRestoreAction: "Restore…",
+  damagedWorldPurgeAction: "Delete permanently…",
+  damagedWorldRestoreTitle: "Restore “{title}”",
+  damagedWorldRestoreIntro:
+    "Choose a saved state. The damaged file is set aside first, not deleted.",
+  damagedWorldVersions: "Versions",
+  damagedWorldLocalBackups: "Local backups",
+  damagedWorldBackupServer: "Backup server",
+  damagedWorldServerSignIn: "Sign in to the backup server to see its saved states.",
+  damagedWorldNothing: "There is no saved state to restore this world from.",
+  damagedWorldLoading: "Looking for saved states …",
+  damagedWorldRestored: "The world has been restored. The damaged file has been kept.",
+  damagedWorldPurgeDescription:
+    "Permanently delete “{title}”? All versions, backups and the damaged file are deleted too. This can't be undone.",
 } as const;

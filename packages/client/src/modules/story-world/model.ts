@@ -212,4 +212,24 @@ export interface WorldInfo {
   /** In the trash, and its permanent removal began and stopped (T-435): text whole, older
    * versions and backups may be missing. Only the trash lists it. */
   purgeStarted?: true;
+  /** Its file is no readable database: it cannot be opened, only restored or removed (T-439-2). */
+  damaged?: true;
+  /** Damaged, and there is a local backup or a version to restore it from. */
+  restorable?: boolean;
 }
+
+/** What a damaged world can be restored from; read without opening it (T-439-2). */
+export interface DamagedWorldSources {
+  title: string;
+  versions: Array<{ id: string; created: string; message: string }>;
+  local: Array<{ name: string; created: string; size: number }>;
+  /** Absent where the deployment has no backup server (D-61). */
+  remote?: {
+    endpoint: string;
+    /** False: signed out or unreachable. */
+    available: boolean;
+    snapshots: Array<{ id: string; created: string; title: string }>;
+  };
+}
+
+export type DamagedWorldSource = "version" | "local" | "server";
