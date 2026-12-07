@@ -174,7 +174,10 @@ class ProcessPresence:
                 except OSError:
                     continue
                 try:
-                    ended = _wait_for_lock(descriptor, RELEASE_SECONDS)
+                    # One look, no wait: this runs under the start lock, and waiting on every
+                    # living neighbour kept other starts out past START_LOCK_SECONDS. A file
+                    # that still looks held stays for the next start.
+                    ended = _try_lock(descriptor)
                     if ended:
                         _unlock(descriptor)
                 finally:

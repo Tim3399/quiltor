@@ -295,6 +295,14 @@ class FileTests(unittest.TestCase):
         self.assertEqual(released, [])
         self.assertTrue((self.folder / f"{neighbour.name}.lock").exists())
 
+    def test_living_neighbours_do_not_hold_the_start_lock_up(self):
+        for _ in range(3):
+            self.joined()
+        me = self.joined()
+        began = time.monotonic()
+        me.release_ended(lambda _name: None)
+        self.assertLess(time.monotonic() - began, presence.RELEASE_SECONDS)
+
     def test_nothing_happens_without_the_start_lock(self):
         dead = self.dead()
         me = self.joined()
