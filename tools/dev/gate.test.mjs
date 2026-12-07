@@ -183,7 +183,7 @@ test("gate reads every build version from its source file", () => {
   const line = args.join(" ");
   for (const k of [
     "NODE_VERSION",
-    "PYTHON_VERSION=3.12.14",
+    "PYTHON_VERSION=3.12.10",
     "RUST_VERSION",
     "PLAYWRIGHT_VERSION",
     "RUFF_VERSION",

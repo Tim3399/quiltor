@@ -210,12 +210,12 @@ export function busyMessage() {
   ].join("\n");
 }
 
-export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersion = "3.12.14" }) {
+export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersion }) {
   const rust = /channel\s*=\s*"([^"]+)"/.exec(rustToolchain)?.[1];
   const playwright = packageJson.devDependencies?.["@playwright/test"];
   const values = {
     NODE_VERSION: toolchains.releaseToolchains?.node,
-    PYTHON_VERSION: pythonVersion,
+    PYTHON_VERSION: pythonVersion ?? toolchains.releaseToolchains?.python,
     RUST_VERSION: rust,
     PLAYWRIGHT_VERSION: playwright,
     RUFF_VERSION: toolchains.pythonBuildTools?.ruff,

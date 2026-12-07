@@ -37,8 +37,8 @@ node tools/dev/gate.mjs -- py -m unittest tests.python.test_foo   # see "Python"
 node tools/dev/gate.mjs --print-build    # prints the docker build command, versions from their source files
 ```
 
-Run the printed command from the main checkout. `QUILTOR_GATES_PYTHON=3.12.10` switches the
-Python image (default `3.12.14`, already pulled). A new Playwright, Rust or Node version means
+Run the printed command from the main checkout. `QUILTOR_GATES_PYTHON=<x.y.z>` switches the
+Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new Playwright, Rust or Node version means
 a rebuild, which downloads: report it first.
 
 The first `gate.mjs` call starts the container. It runs with Docker's default isolation: no
@@ -86,6 +86,4 @@ These run on GitHub's Windows runner (push to `int/*`, rule 30) or in the final 
 - real windows: `window_smoke`, pywebview, the tray;
 - Windows paths: WinError cases, 8.3 short names, drive letters, `\\?\` paths;
 - Windows process access (kernel32, process lists by PID);
-- GPU / WebLLM (step 2c of the final run);
-- Firefox: `editor-navigation-keys.spec.ts` (T-454); the image has Chromium only;
-- the CI-only linters (actionlint, hadolint, shellcheck, osv-scanner, cargo-deny).
+- GPU / WebLLM (step 2c of the final run).

@@ -4,21 +4,23 @@
 # Do not build this by hand with made-up versions. `node tools/dev/gate.mjs --print-build`
 # prints the build command with every version read from its source file:
 #   NODE_VERSION       distribution/toolchains.json releaseToolchains.node
-#   PYTHON_VERSION     the local python:<x> image; defaults to 3.12.14, which is already pulled
-#                      (toolchains.json pins 3.12.10 for release builds only)
+#   PYTHON_VERSION     distribution/toolchains.json releaseToolchains.python (3.12.10, D-572)
 #   RUST_VERSION       rust-toolchain.toml [toolchain].channel
 #   PLAYWRIGHT_VERSION package.json devDependencies["@playwright/test"]
 #   RUFF_VERSION       distribution/toolchains.json pythonBuildTools.ruff
 #   HATCHLING_VERSION  distribution/toolchains.json pythonBuildTools.hatchling
 #
+# The lint binaries (actionlint, hadolint, shellcheck, osv-scanner, cargo-deny) come from the
+# URLs in toolchains.json lintTools and are checked against its sha256 (D-573).
+#
 # The image carries no sources and no node_modules. Worktrees are bind-mounted at run time,
 # node_modules for Linux live in the volume quiltor-gates-nm (see tools/dev/GATES.md).
 
 ARG NODE_VERSION
-ARG PYTHON_VERSION=3.12.14
+ARG PYTHON_VERSION=3.12.10
 
-# The tag without suffix is the one pulled locally (python:3.12.14, Debian bookworm, as the
-# node base). COPY merges into /usr/local: node and npm keep their files, no name collides.
+# The tag without suffix is Debian bookworm, as the node base. COPY merges into /usr/local:
+# node and npm keep their files, no name collides.
 FROM python:${PYTHON_VERSION} AS python
 
 FROM node:${NODE_VERSION}-bookworm
@@ -52,16 +54,39 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --no-modify-path --profile minimal --default-toolchain "${RUST_VERSION}" -c rustfmt -c clippy \
  && chmod -R a+rwX /opt/rustup /opt/cargo
 
-# Chromium only, at the Playwright version of package.json, with its system packages.
-# The image has no node_modules (they live in the volume, see gate.mjs), so playwright-core of
-# that version is fetched once into a scratch folder to run its installer, then removed.
-# It is the same package npm ci puts into the volume (via @playwright/test); a second fetch of
-# about 3 MB, no other download. The browser lands in the image, not in the volume, so a new
-# lock hash does not download Chromium again.
+# Chromium and Firefox at the Playwright version of package-lock.json, with their system
+# packages, installed through node_modules/.bin/playwright. The image keeps no node_modules
+# (they live in the volume, see gate.mjs): npm ci runs in a scratch folder and is removed
+# after the install, so a new lock hash does not download the browsers again.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
-RUN npm install --no-save --no-audit --no-fund --prefix /tmp/pw "playwright-core@${PLAYWRIGHT_VERSION}" \
- && /tmp/pw/node_modules/.bin/playwright-core install --with-deps chromium \
- && rm -rf /tmp/pw /root/.npm
+COPY package.json package-lock.json /tmp/pw/
+RUN set -e; cd /tmp/pw \
+ && npm ci --ignore-scripts --no-audit --no-fund \
+ && test "$(node -p "require('@playwright/test/package.json').version")" = "${PLAYWRIGHT_VERSION}" \
+ && node_modules/.bin/playwright install --with-deps chromium firefox \
+ && cd / && rm -rf /tmp/pw /root/.npm
+
+# CI-only linters from the GitHub release URLs in toolchains.json, each checked against the
+# sha256 listed there; a mismatch fails the build.
+COPY distribution/toolchains.json /tmp/lint/toolchains.json
+RUN set -e; cd /tmp/lint; \
+    node -e 'const t=require("./toolchains.json").lintTools; for (const n of ["actionlint","hadolint","shellcheck","osv-scanner","cargo-deny"]) console.log(n, t[n].downloadUrl, t[n].sha256)' > list.txt; \
+    while read -r name url sha; do \
+      file="$name.download"; \
+      curl --proto '=https' --tlsv1.2 -fsSL -o "$file" "$url"; \
+      echo "$sha  $file" | sha256sum -c -; \
+      mkdir -p "x-$name"; \
+      case "$url" in \
+        *.tar.gz) tar -xzf "$file" -C "x-$name" ;; \
+        *.tar.xz) tar -xJf "$file" -C "x-$name" ;; \
+        *) cp "$file" "x-$name/$name" ;; \
+      esac; \
+      bin="$(find "x-$name" -type f -name "$name" | head -n1)"; \
+      test -n "$bin"; \
+      install -m 0755 "$bin" "/usr/local/bin/$name"; \
+    done < list.txt; \
+    cd /; rm -rf /tmp/lint; \
+    actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version
 
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /repo
