@@ -36,7 +36,7 @@ def open_world(handler, request: Request, app) -> None:
     _open_or_create(handler, request, app, creating=False)
 
 
-@save("/api/worlds/open-example")
+@save("/api/worlds/open-example", lifecycle=True)
 def open_example(handler, request: Request, app) -> None:
     """A fresh preview of the example world in the given language (T-214-5a, D-127).
 
@@ -58,7 +58,7 @@ def open_example(handler, request: Request, app) -> None:
     handler.send_json({"ok": True, "world": world})
 
 
-@save("/api/worlds/discard-preview")
+@save("/api/worlds/discard-preview", lifecycle=True)
 def discard_preview(handler, request: Request, app) -> None:
     """Remove the caller's preview when its tab leaves it unchanged.
 
@@ -86,7 +86,7 @@ def discard_preview(handler, request: Request, app) -> None:
     handler.send_json({"ok": True, "discarded": discarded})
 
 
-@save("/api/worlds/delete")
+@save("/api/worlds/delete", lifecycle=True)
 def delete(handler, request: Request, app) -> None:
     _world_command(handler, request, app, "delete")
 
@@ -96,7 +96,7 @@ def restore(handler, request: Request, app) -> None:
     _world_command(handler, request, app, "restore")
 
 
-@save("/api/worlds/purge")
+@save("/api/worlds/purge", lifecycle=True)
 def purge(handler, request: Request, app) -> None:
     _world_command(handler, request, app, "purge")
 

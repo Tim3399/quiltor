@@ -406,6 +406,10 @@ class WebApplication:
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    # Held while a world is looked up and while a route removes, replaces or sets aside a
+    # world's files (T-501). Order: always taken BEFORE `lock`, never while `lock` is held;
+    # re-entrant, because a lifecycle route looks its own world up under it.
+    world_lifecycle: threading.RLock = field(default_factory=threading.RLock)
     # Who else runs on this data folder; None until `starting` (T-437).
     presence: ProcessPresence | None = None
     # The sweep of `sweep_staging`, while it runs (T-435).
