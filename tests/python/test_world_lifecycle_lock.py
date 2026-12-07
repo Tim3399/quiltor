@@ -8,28 +8,37 @@ while that is held; a lookup inside `with app.lock` would turn the order round.
 from __future__ import annotations
 
 import ast
+import contextlib
 import os
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from quiltor.delivery.http import routes as api_routes
+from quiltor.infrastructure.persistence.adapters import worlds as worlds_adapter
+from quiltor.infrastructure.persistence.assistant_interactions import (
+    ApplicationAssistantWorldAccess,
+)
+from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_example_world_preview import _Server
 
 ROUTES = Path(api_routes.__file__).parent
 LOOKUPS = {"world_from_body", "resolve_world", "_resolve_world_or_respond", "world_lifecycle"}
 
-# Every route that removes a world's files (report D-T-501, fix2). Restores, sync and
+# Every route that removes or moves away a world's files (report D-T-501, fix2). Restores, sync and
 # history write into the live database in place; it never goes missing under a lookup.
 LIFECYCLE = {
     "/api/worlds/open-example",
     "/api/worlds/discard-preview",
     "/api/worlds/delete",
     "/api/worlds/purge",
+    # T-439-2: setting a damaged world aside moves the live file away (os.replace).
+    "/api/backups/damaged/restore",
+    "/api/worlds/purge-damaged",
 }
 
 
@@ -106,6 +115,109 @@ class LockWidthTests(unittest.TestCase):
                     reader.join(min(5, REQUEST_TIMEOUT))
                     waited = time.monotonic() - started
                 self.assertTrue(answers, f"{path} waited for application.lock ({waited:.1f} s)")
+
+
+class WorkerLookupTests(unittest.TestCase):
+    """F-501-3: the assistant worker looks worlds up outside HTTP, before and after a job."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.root = Path(self.temp.name)
+        self.server = _Server(self.root)
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.server.close)
+        self.paths = config.SQLitePaths.from_data_directory(self.root)
+
+    def test_the_server_hands_its_lifecycle_lock_to_the_assistant(self):
+        from quiltor.bootstrap import build_identity, build_web_application
+        from quiltor.bootstrap.application import AssistantServices
+        from tests.python.test_example_world_preview import _directories
+
+        handed: dict = {}
+
+        def capture(**kwargs):
+            handed.update(kwargs)
+            return AssistantServices(MagicMock(), MagicMock())
+
+        with patch("quiltor.bootstrap.web.build_assistant_services", side_effect=capture):
+            application = build_web_application(
+                identity=build_identity(False),
+                ensure_assistant_installed=False,
+                app_directories=_directories(self.root / "other"),
+            )
+        self.addCleanup(application.close)
+        self.assertIs(handed["lifecycle"], application.world_lifecycle)
+        self.assertIs(handed["lock"], application.lock)
+
+    def test_a_preview_left_while_the_worker_looks_it_up_stays_gone(self):
+        application = self.server.application
+        access = ApplicationAssistantWorldAccess(
+            application.application.assistant, application.world_lifecycle
+        )
+        cases = (
+            ("exists", worlds_adapter.schema, "initialize", lambda a, o, w: a.exists(o, w)),
+            (
+                "exists",
+                worlds_adapter.SQLiteWorldRepository,
+                "paths_for",
+                lambda a, o, w: a.exists(o, w),
+            ),
+            ("revisions", worlds_adapter.schema, "initialize", lambda a, o, w: a.revisions(o, w)),
+        )
+        for name, target, attribute, call in cases:
+            with self.subTest(call=name, pause=attribute):
+                status, payload, _ = self.server.json(
+                    "POST", "/api/worlds/open-example", {"lang": "de"}
+                )
+                self.assertEqual(status, 200, payload)
+                world_id = payload["world"]["id"]
+                owner = world_catalog.get_world_owner(world_id, paths=self.paths)
+                reached, go = threading.Event(), threading.Event()
+                original = getattr(target, attribute)
+
+                def paused(*args, _original=original, _reached=reached, _go=go):
+                    if threading.current_thread().name == "assistant-worker":
+                        _reached.set()
+                        _go.wait(REQUEST_TIMEOUT)
+                    return _original(*args)
+
+                left: list = []
+                with patch.object(target, attribute, paused):
+                    worker = threading.Thread(
+                        name="assistant-worker",
+                        target=lambda c=call, o=owner, w=world_id: _attempt(
+                            lambda: c(access, o, w)
+                        ),
+                    )
+                    worker.start()
+                    self.assertTrue(reached.wait(REQUEST_TIMEOUT), "the lookup never paused")
+                    leaving = threading.Thread(
+                        target=lambda w=world_id, left=left: left.append(
+                            self.server.json("POST", "/api/worlds/discard-preview", {"id": w})[1]
+                        )
+                    )
+                    leaving.start()
+                    leaving.join(0.5)  # it waits for the worker's lookup
+                    go.set()
+                    worker.join(REQUEST_TIMEOUT)
+                    leaving.join(REQUEST_TIMEOUT)
+                self.assertTrue(left and left[0]["discarded"], left)
+                self.assertFalse((self.paths.worlds / f"{world_id}.sqlite3").exists())
+                listed = self.server.json("GET", "/api/worlds")[1]["worlds"]
+                self.assertNotIn(world_id, [world["id"] for world in listed])
+                later = self.server.json("GET", f"/api/manuscript?world={world_id}")[0]
+                self.assertEqual(later, 404)
+
+
+def _attempt(call):
+    # A lookup of a world that is gone may raise; only what it leaves behind is asked.
+    with contextlib.suppress(Exception):
+        call()
 
 
 if __name__ == "__main__":

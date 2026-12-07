@@ -742,6 +742,8 @@ def build_web_application(
         selected_identity.require_token()
     public_url = _validated_public_url(selected_identity)
     lock = threading.Lock()
+    # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
+    world_lifecycle = threading.RLock()
     runtime_home = (
         app_directories.data.parent
         if app_directories is not None
@@ -759,6 +761,7 @@ def build_web_application(
             data=data,
             assistant=application.assistant,
             lock=lock,
+            lifecycle=world_lifecycle,
             observability=observability,
             capabilities=capabilities,
             inference=inference,
@@ -797,6 +800,7 @@ def build_web_application(
         public_url=public_url,
         bound_to_loopback=(os.environ.get("QUILTOR_HOST", "127.0.0.1") in LOOPBACK_HOSTS),
         lock=lock,
+        world_lifecycle=world_lifecycle,
         operation_profile=operation_profile,
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")

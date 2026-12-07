@@ -101,7 +101,7 @@ def purge(handler, request: Request, app) -> None:
     _world_command(handler, request, app, "purge")
 
 
-@save("/api/worlds/purge-damaged")
+@save("/api/worlds/purge-damaged", lifecycle=True)
 def purge_damaged(handler, request: Request, app) -> None:
     _world_command(handler, request, app, "purge_damaged")
 
