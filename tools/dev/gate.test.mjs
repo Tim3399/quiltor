@@ -112,7 +112,7 @@ test("gate mounts the node_modules volume over the checkout and every worktree t
   );
   assert.notEqual(
     containerConfig({ limits, hash: "abc", targets }),
-    containerConfig({ limits, hash: "abd", targets }),
+    containerConfig({ limits, hash: "abe", targets }),
   );
   assert.notEqual(
     containerConfig({ limits, hash: "abc", targets }),
