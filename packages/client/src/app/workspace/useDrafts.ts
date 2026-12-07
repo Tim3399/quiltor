@@ -154,8 +154,10 @@ export function useDrafts({
   // document of a reloaded page for seconds, and until then the new page could not offer its
   // draft. A switch to another tab is no leaving: the page stays open, and so does its lock.
   // The autosave puts the draft down on leaving; `goneRef` keeps that from asking for the lock
-  // again. This listener is a capturing one, so it runs before every other pagehide listener on
-  // the window, wherever they were added. The page also stops waiting for other pages' locks
+  // again. This listener is a capturing one: on the window as target, Chromium 89+, Safari and
+  // Firefox 116+ run it before the other pagehide listeners, wherever they were added; Firefox
+  // 114/115 keep the order of adding, and this one is added before the autosave's. The page also
+  // stops waiting for other pages' locks
   // (a waiting request may keep it out of the back/forward cache, F-484-2). Back from that
   // cache, it holds its lock again if it still has work put down, and looks for drafts anew.
   const goneRef = useRef(false);
