@@ -235,7 +235,7 @@ class Events(Quiet):
         self.fields: list[dict[str, Any]] = []
         self._written = threading.Condition()
 
-    def event(self, _level: str, name: str, **fields: Any) -> None:
+    def event(self, level: str, name: str, **fields: Any) -> None:
         with self._written:
             self.names.append(name)
             self.fields.append(fields)
