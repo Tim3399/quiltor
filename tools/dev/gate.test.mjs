@@ -161,6 +161,20 @@ test("gate fills the volume read-only from the caller's lock and execs in the ca
     "run",
     "check",
   ]);
+  const withGit = execArgs({
+    containerCwd: "/repo/.claude/worktrees/dev-5/tools",
+    command: ["git", "ls-files"],
+    gitDir: "/repo/.git/worktrees/dev-5",
+    workTree: "/repo/.claude/worktrees/dev-5",
+  });
+  for (const env of [
+    "GIT_DIR=/repo/.git/worktrees/dev-5",
+    "GIT_WORK_TREE=/repo/.claude/worktrees/dev-5",
+    "GIT_OPTIONAL_LOCKS=0",
+  ]) {
+    assert.equal(withGit[withGit.indexOf(env) - 1], "-e", env);
+  }
+  assert.deepEqual(withGit.slice(-3), ["quiltor-gates", "git", "ls-files"]);
 });
 
 test("gate replaces the container only when no check runs in it", () => {
@@ -223,9 +237,9 @@ test("gate without Docker says so and does not run the command locally", () => {
       encoding: "utf8",
       env: {
         ...process.env,
-        PATH: process.env.PATH.split(process.platform === "win32" ? ";" : ":")
-          .filter((p) => /git/i.test(p))
-          .join(process.platform === "win32" ? ";" : ":"),
+        // Neither docker nor git: Docker is checked before anything else.
+        PATH: "",
+        Path: "",
       },
     },
   );

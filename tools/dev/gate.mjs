@@ -191,8 +191,29 @@ export function populateArgs({ hostRoot, limits, hash, lockDir, image = IMAGE })
   ];
 }
 
-export function execArgs({ containerCwd, command }) {
-  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", CONTAINER, ...command];
+// A worktree's .git file names its git directory by a Windows path, which does not exist in
+// the container. GIT_DIR and GIT_WORK_TREE name both by their container paths instead, so
+// `git ls-files` and friends work in checks. GIT_OPTIONAL_LOCKS=0 keeps `git status` from
+// rewriting the shared index with Linux stat data; safe.directory accepts the bind mount's
+// owner.
+export function execArgs({ containerCwd, command, gitDir, workTree }) {
+  const git = gitDir
+    ? [
+        "-e",
+        `GIT_DIR=${gitDir}`,
+        "-e",
+        `GIT_WORK_TREE=${workTree}`,
+        "-e",
+        "GIT_OPTIONAL_LOCKS=0",
+        "-e",
+        "GIT_CONFIG_COUNT=1",
+        "-e",
+        "GIT_CONFIG_KEY_0=safe.directory",
+        "-e",
+        "GIT_CONFIG_VALUE_0=*",
+      ]
+    : [];
+  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", ...git, CONTAINER, ...command];
 }
 
 // `docker top` of an idle container lists docker-init and `sleep infinity` only. Any further
@@ -260,12 +281,15 @@ function now() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
-function ensureContainer({ hostRoot, limits, hash, targets, lockDir }) {
+function requireDocker() {
   const info = sh("docker", ["info", "--format", "{{.ServerVersion}}"]);
   if (info.error || info.status !== 0) {
     console.error(dockerMissingMessage(info.error?.message ?? info.stderr));
     process.exit(EXIT_NO_DOCKER);
   }
+}
+
+function ensureContainer({ hostRoot, limits, hash, targets, lockDir }) {
   const want = containerConfig({ limits, hash, targets });
   const state = sh("docker", [
     "inspect",
@@ -339,16 +363,19 @@ function main() {
     console.log(`docker ${args.join(" ")}`);
     return;
   }
+  requireDocker();
   const cwd = process.cwd();
   const top = git(["rev-parse", "--show-toplevel"], cwd);
   const hostRoot = path.dirname(
     path.resolve(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd)),
   );
   const containerCwd = toContainerPath(hostRoot, cwd);
+  const gitDir = toContainerPath(hostRoot, git(["rev-parse", "--absolute-git-dir"], cwd));
+  const workTree = toContainerPath(hostRoot, top);
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
   const hash = lockHash(readFileSync(path.join(top, "package-lock.json")));
   const targets = nodeModulesTargets(hostRoot, worktreesWithNodeModules(hostRoot, cwd));
-  ensureContainer({ hostRoot, limits, hash, targets, lockDir: toContainerPath(hostRoot, top) });
+  ensureContainer({ hostRoot, limits, hash, targets, lockDir: workTree });
 
   const dirtyCount = () => git(["status", "--porcelain"], cwd).split("\n").filter(Boolean).length;
   const sha = git(["rev-parse", "HEAD"], cwd);
@@ -362,7 +389,7 @@ function main() {
       `${logLine("start", { sha, dirty, time: now(), cmd: opts.command.join(" ") })}\n`,
     );
   }
-  const args = execArgs({ containerCwd, command: opts.command });
+  const args = execArgs({ containerCwd, command: opts.command, gitDir, workTree });
   let code;
   if (logFile) {
     const r = sh("docker", args, { maxBuffer: 1 << 30 });
