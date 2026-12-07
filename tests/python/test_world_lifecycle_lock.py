@@ -21,6 +21,7 @@ from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.persistence.adapters import worlds as worlds_adapter
 from quiltor.infrastructure.persistence.assistant_interactions import (
     ApplicationAssistantWorldAccess,
+    LockedAssistantInteractionLogger,
 )
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.request_timeout import REQUEST_TIMEOUT
@@ -258,9 +259,12 @@ class ProductWiringTests(unittest.TestCase):
     def test_the_worker_and_its_log_use_the_servers_lifecycle_lock(self):
         application = self.server.application
         jobs = application.assistant_jobs
-        self.assertIs(jobs.world_access._lifecycle, application.world_lifecycle)
-        self.assertIs(jobs.interaction_logger._lifecycle, application.world_lifecycle)
-        self.assertIs(jobs.interaction_logger._lock, application.lock)
+        access, log = jobs.world_access, jobs.interaction_logger
+        assert isinstance(access, ApplicationAssistantWorldAccess)
+        assert isinstance(log, LockedAssistantInteractionLogger)
+        self.assertIs(access._lifecycle, application.world_lifecycle)
+        self.assertIs(log._lifecycle, application.world_lifecycle)
+        self.assertIs(log._lock, application.lock)
 
     def test_recording_while_a_preview_is_being_left_does_not_deadlock(self):
         # Leaving holds world_lifecycle and is about to take app.lock; the worker records.
@@ -273,6 +277,7 @@ class ProductWiringTests(unittest.TestCase):
         self.assertEqual(status, 200, payload)
         world_id = payload["world"]["id"]
         owner = world_catalog.get_world_owner(world_id, paths=self.paths)
+        assert owner is not None
         inside, go = threading.Event(), threading.Event()
         read = server.Handler._read_json_body
 
