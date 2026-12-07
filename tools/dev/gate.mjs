@@ -218,29 +218,12 @@ export function populateArgs({ hostRoot, limits, hash, lockDir, image = IMAGE })
   ];
 }
 
-// A worktree's .git file names its git directory by a Windows path, which does not exist in
-// the container. GIT_DIR and GIT_WORK_TREE name both by their container paths instead, so
-// `git ls-files` and friends work in checks. GIT_OPTIONAL_LOCKS=0 keeps `git status` from
-// rewriting the shared index with Linux stat data; safe.directory accepts the bind mount's
-// owner.
-export function execArgs({ containerCwd, command, gitDir, workTree }) {
-  const git = gitDir
-    ? [
-        "-e",
-        `GIT_DIR=${gitDir}`,
-        "-e",
-        `GIT_WORK_TREE=${workTree}`,
-        "-e",
-        "GIT_OPTIONAL_LOCKS=0",
-        "-e",
-        "GIT_CONFIG_COUNT=1",
-        "-e",
-        "GIT_CONFIG_KEY_0=safe.directory",
-        "-e",
-        "GIT_CONFIG_VALUE_0=*",
-      ]
-    : [];
-  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", ...git, CONTAINER, ...command];
+// The run's environment carries no GIT_* variable (F-496-1): a test that builds its own
+// scratch repository would otherwise point git at the worktree's repository (D-582). Git
+// inside a worktree finds its repository through the wrapper tools/dev/gates-git.sh in the
+// image, which passes the paths as arguments instead.
+export function execArgs({ containerCwd, command }) {
+  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", CONTAINER, ...command];
 }
 
 // `docker top` of an idle container lists docker-init and `sleep infinity` only. Any further
@@ -321,12 +304,14 @@ function ensureContainer({ hostRoot, limits, hash, targets, lockDir }) {
   const state = sh("docker", [
     "inspect",
     "-f",
-    `{{.State.Running}} {{index .Config.Labels "${CONFIG_LABEL}"}}`,
+    `{{.State.Running}} {{index .Config.Labels "${CONFIG_LABEL}"}} {{.Image}}`,
     CONTAINER,
   ]);
+  // A rebuilt image (such as a new git wrapper) also replaces the container.
+  const image = sh("docker", ["image", "inspect", "-f", "{{.Id}}", IMAGE]).stdout?.trim();
   if (state.status === 0) {
-    const [running, have] = state.stdout.trim().split(" ");
-    if (have === want) {
+    const [running, have, haveImage] = state.stdout.trim().split(" ");
+    if (have === want && haveImage === image) {
       if (running === "true") return;
       const r = sh("docker", ["start", CONTAINER], { stdio: "inherit" });
       if (r.status !== 0) process.exit(r.status ?? 1);
@@ -394,7 +379,6 @@ function main() {
     path.resolve(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd)),
   );
   const containerCwd = toContainerPath(hostRoot, cwd);
-  const gitDir = toContainerPath(hostRoot, git(["rev-parse", "--absolute-git-dir"], cwd));
   const workTree = toContainerPath(hostRoot, top);
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
   const hash = lockHash(readFileSync(path.join(top, "package-lock.json")));
@@ -413,7 +397,7 @@ function main() {
       `${logLine("start", { sha, dirty, time: now(), cmd: opts.command.join(" ") })}\n`,
     );
   }
-  const args = execArgs({ containerCwd, command: opts.command, gitDir, workTree });
+  const args = execArgs({ containerCwd, command: opts.command });
   let code;
   if (logFile) {
     const r = sh("docker", args, { maxBuffer: 1 << 30 });

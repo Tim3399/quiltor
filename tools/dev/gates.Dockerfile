@@ -92,6 +92,14 @@ RUN set -e; cd /tmp/lint; \
     cd /; rm -rf /tmp/lint; \
     actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version
 
+# git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
+# the wrapper finds a worktree's repository from its .git file and passes the paths as
+# arguments. The mounted checkout belongs to another user, hence safe.directory.
+COPY tools/dev/gates-git.sh /usr/local/bin/git
+RUN sed -i 's/\r$//' /usr/local/bin/git && chmod 0755 /usr/local/bin/git \
+ && /usr/bin/git config --system safe.directory '*' \
+ && test "$(command -v git)" = /usr/local/bin/git
+
 ENV PYTHONDONTWRITEBYTECODE=1
 WORKDIR /repo
 CMD ["sleep", "infinity"]

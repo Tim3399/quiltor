@@ -12,7 +12,7 @@ From the worktree under test:
 ```bash
 node tools/dev/gate.mjs -- npx vitest run packages/client/src/foo.test.ts
 node tools/dev/gate.mjs --log C:/Users/timra/git/quiltor-kb/logs check -- npm run check
-node tools/dev/gate.mjs -- py -m unittest tests.python.test_foo   # see "Python" below
+node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py
 ```
 
 - The command runs in the container at the same path below the checkout (`/repo/...`).
@@ -30,10 +30,11 @@ node tools/dev/gate.mjs -- py -m unittest tests.python.test_foo   # see "Python"
   Example: `node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py`.
 - Git in the container reads only: the main checkout's `.git` is mounted **read-only** on top
   of `/repo` (D-582: a `git init` with inherited `GIT_DIR` once rewrote the shared config).
-  A worktree's `.git` file names a Windows path, so gate.mjs sets `GIT_DIR` and
-  `GIT_WORK_TREE` to the container paths. A test that builds its own scratch repository must
-  drop all `GIT_*` variables (see `capture-twice.test.mjs`). SHA and dirty state for the log
-  are read on the host.
+  A worktree's `.git` file names a Windows path. The image's `git` (`tools/dev/gates-git.sh`)
+  finds the worktree's repository from that file and passes `--git-dir`/`--work-tree` as
+  arguments; the run's environment has **no** `GIT_*` variable (F-496-1), so a test's own
+  scratch repository (`git init` in a temp folder) stays plain. SHA and dirty state for the
+  log are read on the host.
 - node_modules are mounted over current worktrees only; `prunable` ones are left out.
 
 ## Build and start

@@ -200,20 +200,22 @@ test("gate fills the volume read-only from the caller's lock and execs in the ca
     "run",
     "check",
   ]);
-  const withGit = execArgs({
-    containerCwd: "/repo/.claude/worktrees/dev-5/tools",
-    command: ["git", "ls-files"],
-    gitDir: "/repo/.git/worktrees/dev-5",
-    workTree: "/repo/.claude/worktrees/dev-5",
-  });
-  for (const env of [
-    "GIT_DIR=/repo/.git/worktrees/dev-5",
-    "GIT_WORK_TREE=/repo/.claude/worktrees/dev-5",
-    "GIT_OPTIONAL_LOCKS=0",
-  ]) {
-    assert.equal(withGit[withGit.indexOf(env) - 1], "-e", env);
-  }
-  assert.deepEqual(withGit.slice(-3), ["quiltor-gates", "git", "ls-files"]);
+});
+
+test("gate gives the run no GIT_* variable; the image's git wrapper sets none either", () => {
+  // F-496-1: a scratch repository built by a test (git init in a temp folder) must not
+  // inherit the worktree's repository.
+  const exec = execArgs({ containerCwd: "/repo/.claude/worktrees/dev-5", command: ["env"] });
+  assert.doesNotMatch(exec.join(" "), /GIT_/);
+  const wrapper = readFileSync(new URL("./gates-git.sh", import.meta.url), "utf8");
+  const code = wrapper
+    .split("\n")
+    .filter((l) => !l.trimStart().startsWith("#"))
+    .join("\n");
+  assert.doesNotMatch(code, /export\s+GIT_|\bGIT_[A-Z_]+=|\benv\s+GIT_/);
+  assert.match(code, /--git-dir="\/repo\/\.git\/worktrees\/\$name" --work-tree="\$d"/);
+  const dockerfile = readFileSync(new URL("./gates.Dockerfile", import.meta.url), "utf8");
+  assert.match(dockerfile, /COPY tools\/dev\/gates-git\.sh \/usr\/local\/bin\/git/);
 });
 
 test("gate replaces the container only when no check runs in it", () => {
