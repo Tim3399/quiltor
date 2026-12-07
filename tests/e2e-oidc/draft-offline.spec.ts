@@ -34,6 +34,18 @@ const stored = async (page: Page, worldId: string) =>
   (await page.request.get(`/api/manuscript?world=${worldId}`)).text();
 const offer = (page: Page) =>
   page.getByRole("heading", { name: "Ungespeicherter Entwurf gefunden: Manuskript" });
+
+/**
+ * Waits for the offer as before (5 s) and says how long after the page's load it came (T-484).
+ * The time goes into the report and the log, so a CI run shows how late a browser lets go of the
+ * page before a reload. The assertion is the same as `expect(offer(page)).toBeVisible()`.
+ */
+async function offerShown(page: Page) {
+  await expect(offer(page)).toBeVisible();
+  const ms = Math.round(await page.evaluate(() => performance.now()));
+  test.info().annotations.push({ type: "offer-after-load-ms", description: String(ms) });
+  console.log(`[T-484] draft offer ${ms} ms after load: ${test.info().titlePath.join(" > ")}`);
+}
 const draftKeys = (page: Page) =>
   page.evaluate(() =>
     Object.keys(localStorage).filter(
@@ -98,7 +110,7 @@ test.describe("leaving on purpose", () => {
     await context.setOffline(false);
     await page.reload();
     await page.unroute("**/api/manuscript?*");
-    await expect(offer(page)).toBeVisible();
+    await offerShown(page);
     await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
     await expect(page.getByLabel("Kapiteltext")).toContainText("Der Morgen lag still");
     await expect.poll(() => stored(page, worldId)).toContain("Der Morgen lag still");
@@ -119,13 +131,13 @@ test.describe("leaving on purpose", () => {
     await context.setOffline(false);
     await page.reload();
     await page.unroute("**/api/manuscript?*");
-    await expect(offer(page)).toBeVisible();
+    await offerShown(page);
     await page.keyboard.press("Escape");
     await expect(offer(page)).toHaveCount(0);
     await type(page, "Neues.");
     await expect.poll(() => stored(page, worldId)).toContain("Neues.");
     await page.reload();
-    await expect(offer(page)).toBeVisible();
+    await offerShown(page);
     expect(await draftTexts(page)).toEqual(["Entwurf."]);
   });
 
@@ -233,7 +245,7 @@ test.describe("T-427-3", () => {
     await context.setOffline(false);
     await page.reload();
     await page.unroute("**/api/manuscript?*");
-    await expect(offer(page)).toBeVisible();
+    await offerShown(page);
     let answer: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => {
       answer = resolve;

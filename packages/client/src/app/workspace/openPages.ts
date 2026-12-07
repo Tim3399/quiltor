@@ -33,6 +33,18 @@ export function holdPage(page: string): () => void {
   return release;
 }
 
+/**
+ * Resolves once `page` is no longer open (T-484). The lock is asked for and let go of at once,
+ * so it is never held against the page itself, or against one that wants it after. A browser
+ * may let go of a page that was reloaded long after the new one is there; there is no time
+ * limit, only `signal`, which ends the wait with an AbortError.
+ */
+export function whenClosed(page: string, signal: AbortSignal): Promise<void> {
+  const manager = locks();
+  if (!manager) return Promise.resolve();
+  return manager.request(`${LOCK}${page}`, { signal }, () => undefined);
+}
+
 export async function openPages(): Promise<ReadonlySet<string>> {
   try {
     const { held = [] } = (await locks()?.query()) ?? {};

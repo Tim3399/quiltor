@@ -19,7 +19,7 @@ import {
   storeIsOpen,
   withSaveMark,
 } from "./draftStore";
-import { holdPage, newPageId, openPages } from "./openPages";
+import { holdPage, newPageId, openPages, whenClosed } from "./openPages";
 import { keepsDraft, type UnsavedCause } from "./useAutosave";
 
 /** Drafts of unsaved work: when they are kept, offered and let go of (T-427). */
@@ -27,9 +27,6 @@ import { keepsDraft, type UnsavedCause } from "./useAutosave";
 /** Beyond this size, and where it does not fit, keeping costs time that typing would feel. */
 const SLOW_CHARACTERS = 2_500_000;
 const SLOW_EVERY_MS = 5000;
-
-/** A page that was just closed or reloaded may still be held for open; looked at again after. */
-const LOOK_AGAIN_MS = [300, 700, 1500, 2500];
 
 /** What became of the newest try to keep a family's unsaved value. */
 export type DraftState = "kept" | "no-space" | "not-kept";
@@ -153,6 +150,38 @@ export function useDrafts({
     holdRef.current = undefined;
   }, []);
   useEffect(() => letGo, [letGo]);
+  // A page that is left lets go of its lock itself, at once (T-484): the browser may hold the
+  // document of a reloaded page for seconds, and until then the new page could not offer its
+  // draft. A switch to another tab is no leaving: the page stays open, and so does its lock.
+  // The autosave puts the draft down on leaving; `goneRef` keeps that from asking for the lock
+  // again. This listener is a capturing one: on the window as target, Chromium 89+, Safari and
+  // Firefox 116+ run it before the other pagehide listeners, wherever they were added; Firefox
+  // 114/115 keep the order of adding, and this one is added before the autosave's. The page also
+  // stops waiting for other pages' locks
+  // (a waiting request may keep it out of the back/forward cache, F-484-2). Back from that
+  // cache, it holds its lock again if it still has work put down, and looks for drafts anew.
+  const goneRef = useRef(false);
+  const waitStop = useRef<AbortController | null>(null);
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const leave = () => {
+      goneRef.current = true;
+      letGo();
+      waitStop.current?.abort();
+    };
+    const back = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      goneRef.current = false;
+      if (putDown.size > 0) holdRef.current ??= holdPage(page);
+      setShown((count) => count + 1);
+    };
+    window.addEventListener("pagehide", leave, { capture: true });
+    window.addEventListener("pageshow", back);
+    return () => {
+      window.removeEventListener("pagehide", leave, { capture: true });
+      window.removeEventListener("pageshow", back);
+    };
+  }, [letGo, page, putDown]);
   const [decisions, setDecisions] = useState(0);
   const [postponed, setPostponed] = useState<readonly string[]>([]);
   // The session was ended and the page left; the author stayed. Nothing is sent any more, and
@@ -206,7 +235,7 @@ export function useDrafts({
       }
       // Asked for before the draft lies there for another page to find (F-427-9).
       putDown.add(family);
-      holdRef.current ??= holdPage(page);
+      if (!goneRef.current) holdRef.current ??= holdPage(page);
       const started = Date.now();
       let characters = 0;
       const kept = keepPageDraft(
@@ -358,12 +387,14 @@ export function useDrafts({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `decisions` re-reads the device's store after a decision; the holder is compared by value.
   useEffect(() => {
     let current = true;
-    let timer: number | undefined;
-    const look = async (again: readonly number[]) => {
+    const stop = new AbortController();
+    waitStop.current = stop;
+    const look = async () => {
       const open = await openPages();
       if (!current) return;
       openRef.current = open;
-      let ofOpenPage = false;
+      // Other pages whose drafts wait until they are closed; never this one.
+      const waitFor = new Set<string>();
       if (!holder || !worldId || !ready) {
         setOffer(null);
         return;
@@ -372,7 +403,7 @@ export function useDrafts({
       for (const found of listDrafts(holder)) {
         if (found.worldId !== worldId) continue;
         if (isAlive(found.page)) {
-          ofOpenPage ||= found.page !== page;
+          if (found.page !== page) waitFor.add(found.page);
           continue;
         }
         // Unsaved work of this very page comes first.
@@ -388,13 +419,20 @@ export function useDrafts({
         return;
       }
       setOffer(null);
-      if (ofOpenPage && again.length > 0)
-        timer = window.setTimeout(() => void look(again.slice(1)), again[0]);
+      // A page that was just reloaded may be let go of by the browser long after this one is
+      // there (T-484): look again when the first of them is closed, however late that is.
+      if (waitFor.size === 0) return;
+      try {
+        await Promise.race([...waitFor].map((other) => whenClosed(other, stop.signal)));
+      } catch {
+        return; // aborted with this effect or on leaving, or refused: nothing to look at
+      }
+      if (current) void look();
     };
-    void look(LOOK_AGAIN_MS);
+    void look();
     return () => {
       current = false;
-      clearTimeout(timer);
+      stop.abort();
     };
   }, [
     holderKey,
@@ -409,6 +447,7 @@ export function useDrafts({
     continued,
     serverVersion,
     page,
+    shown,
   ]);
 
   const decided = useCallback(() => {

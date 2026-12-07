@@ -19,6 +19,17 @@ const KEPT =
 const notice = (page: Page) => page.locator(".app-notice");
 const offer = (page: Page) =>
   page.getByRole("heading", { name: "Ungespeicherter Entwurf gefunden: Manuskript" });
+/**
+ * Waits for the offer as before (5 s) and says how long after the page's load it came (T-484).
+ * The time goes into the report and the log, so a CI run shows how late a browser lets go of the
+ * page before a reload. The assertion is the same as `expect(offer(page)).toBeVisible()`.
+ */
+async function offerShown(page: Page) {
+  await expect(offer(page)).toBeVisible();
+  const ms = Math.round(await page.evaluate(() => performance.now()));
+  test.info().annotations.push({ type: "offer-after-load-ms", description: String(ms) });
+  console.log(`[T-484] draft offer ${ms} ms after load: ${test.info().titlePath.join(" > ")}`);
+}
 const drafts = (page: Page) =>
   page.evaluate(() =>
     Object.keys(localStorage)
@@ -46,7 +57,7 @@ async function adoptInNewTab(context: BrowserContext, worldId: string, text: str
   return again;
 }
 async function adopt(page: Page, text: string) {
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(offer(page)).toHaveCount(0);
   await expect(editor(page)).toHaveText(text);
@@ -232,7 +243,7 @@ test("Answer lost, another tab wrote something newer, taken over: compared", asy
     encodeManuscriptV1(chapters("Anderer Tab"), revision),
   );
   await page.reload();
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
   expect(await stored(page, world.id)).toBe("Anderer Tab");
@@ -259,7 +270,7 @@ test("Taken over, answer lost, offer closed, something else saved: still offered
   await expect(notice(page)).toContainText(KEPT);
   await page.reload();
   await page.unroute("**/api/manuscript?*");
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   // The save that takes it over never reaches the server; only then is what follows a conflict.
   await cutOff(page);
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
@@ -274,7 +285,7 @@ test("Taken over, answer lost, offer closed, something else saved: still offered
   await expect(page.locator(".app-save-status")).toContainText("Gespeichert");
   expect(await drafts(page)).toEqual(["Eins Entwurf"]);
   await page.reload();
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
   expect(await stored(page, world.id)).toBe("Eins anders");
@@ -288,7 +299,7 @@ async function slowTakeover(page: Page) {
   await expect(notice(page)).toContainText(KEPT);
   await page.reload();
   await page.unroute("**/api/manuscript?*");
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   const puts: string[] = [];
   let answer: () => void = () => undefined;
   const answered = new Promise<void>((resolve) => {
@@ -316,7 +327,7 @@ test("Taking over cannot be turned away from; typing goes on afterwards", async 
   await expect(page.getByRole("button", { name: "Dialog schließen" })).toBeDisabled();
   await page.mouse.click(5, 5);
   await page.waitForTimeout(300);
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   answer();
   await expect(offer(page)).toHaveCount(0);
   await expect(editor(page)).toHaveText("Eins entwurf");
@@ -365,7 +376,7 @@ async function offeredOnOwnVersion(page: Page) {
   await page.unroute("**/api/manuscript?*");
   await retryButton(page).click();
   await expect.poll(() => stored(page, world.id)).toBe("Eins A");
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
 
   return world;
 }
@@ -410,7 +421,7 @@ test("Own save out while a takeover is answered, then lost: compared after the r
 
   await page.unroute("**/api/manuscript?*");
   await page.reload();
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
   expect(await stored(page, world.id)).toBe("Eins entwurf");
@@ -441,7 +452,7 @@ test("Undo does not reach the page behind a draft being taken over", async ({ pa
   await page.keyboard.press("Control+k");
   // Longer than the page waits before it saves an edit.
   await page.waitForTimeout(1200);
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   await expect(page.getByRole("dialog")).toHaveCount(1);
   expect(puts).toBe(1);
   answer();
@@ -459,7 +470,7 @@ test("A takeover unanswered for 30 s can be given up; its late answer changes no
   await expect(notice(page)).toContainText(KEPT);
   await page.reload();
   await page.unroute("**/api/manuscript?*");
-  await expect(offer(page)).toBeVisible();
+  await offerShown(page);
   let answer: () => void = () => undefined;
   const answered = new Promise<void>((resolve) => {
     answer = resolve;
