@@ -407,7 +407,8 @@ test("Typed while a takeover is out, whichever way: compared, neither text is lo
   await expect.poll(() => puts[0]).toContain("Eins entwurf 200");
   // Past the dialog, as a shortcut or the assistant might change the page.
   await editor(page).evaluate((element) => (element as HTMLElement).focus());
-  await page.keyboard.press("Control+End");
+  // Cmd on a Mac: the editor binds Mod-End, and Ctrl+End moves nothing there (CI run 48082469284).
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" neu");
   await expect.poll(() => puts).toHaveLength(2);
   await expect.poll(() => puts[1]).toMatch(/Eins neu 409$/);
