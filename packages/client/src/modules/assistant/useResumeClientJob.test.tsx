@@ -543,4 +543,13 @@ describe("leaving the world while the job is waited for (T-503)", () => {
     expect(history()[0].jobId).toBe(jobId);
     expect(history()[0].error).toBeUndefined();
   });
+
+  it("still records a refusal that comes while the world is open (D-598)", async () => {
+    vi.mocked(assistant.wait).mockRejectedValue(
+      new ApplicationGatewayError("refused", "invalid_request"),
+    );
+    mount();
+    await waitFor(() => expect(history()[0].error).toBeDefined());
+    expect(history()[0].jobId).toBeUndefined();
+  });
 });
