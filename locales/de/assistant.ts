@@ -46,6 +46,8 @@ export const assistant = {
   selectedChaptersScope: "den ausgewählten Kapiteln",
   allChaptersScope: "den Kapiteln im Buch",
   requestAborted: "Anfrage abgebrochen.",
+  assistantLeftBeforeAnswer:
+    "Du hast die Welt verlassen, bevor die Antwort da war. „Erneut versuchen“ holt sie ab, ohne die Frage doppelt zu stellen.",
   assistantJobErrorTimeout:
     "Die Antwort kam nicht rechtzeitig. Versuche es noch einmal, oder stelle eine engere Frage zu weniger Kapiteln.",
   assistantJobErrorRuntimeUnavailable:

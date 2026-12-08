@@ -18,6 +18,10 @@ import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./pr
 import { useBatchProgress } from "./useBatchProgress";
 import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
 
+function isLeftBeforeJob(entry: AssistantEntry): boolean {
+  return Boolean(entry.requestId) && !entry.jobId && !entry.reply && !entry.error;
+}
+
 export function useAssistantConversation({
   worldId,
   accountSub,
@@ -43,6 +47,8 @@ export function useAssistantConversation({
   const activeJobRef = useRef<string | null>(null);
   // The wait for a persisted job, which ends when the conversation does (T-503).
   const resumedWaitRef = useRef<AbortController | null>(null);
+  // The wait of a fresh send, which ends with the conversation as well (T-503-2).
+  const sendWaitRef = useRef<AbortController | null>(null);
   const unmountedRef = useRef(false);
   // React state is not a mutex. Flip this synchronously so duplicate submit events
   // in the same render turn cannot both reach the API.
@@ -166,6 +172,20 @@ export function useAssistantConversation({
     watchBatchProgress,
   ]);
 
+  // A send whose world was left before the server named its job: whether the job exists is
+  // unknown. It is not sent again by itself; the request key stays, so a retry fetches the job the
+  // server may already have, without asking twice (T-503-2).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per mount, on the history as it was read.
+  useEffect(() => {
+    persistEntries((current) =>
+      current.some(isLeftBeforeJob)
+        ? current.map((entry) =>
+            isLeftBeforeJob(entry) ? { ...entry, error: t("assistantLeftBeforeAnswer") } : entry,
+          )
+        : current,
+    );
+  }, []);
+
   // Leaving the world unmounts the conversation. A wait going on would ask without a world, and
   // the server's 400 would end the job here. Stopping it cancels nothing on the server.
   useEffect(() => {
@@ -174,6 +194,7 @@ export function useAssistantConversation({
     return () => {
       unmountedRef.current = true;
       resumedWaitRef.current?.abort();
+      sendWaitRef.current?.abort();
     };
   }, []);
 
@@ -276,6 +297,7 @@ export function useAssistantConversation({
       setSending(true);
       const controller = new AbortController();
       abortRef.current = controller;
+      sendWaitRef.current = controller;
       // A browser engine answers the job's model calls itself, beside the usual job polling.
       const { slot } = currentEngine();
       let progressInterval: number | undefined;
@@ -309,6 +331,9 @@ export function useAssistantConversation({
         );
         storeReply(id, response);
       } catch (error) {
+        // Left with its world: the job or its creation stays in the history, with its id or its
+        // request key, so nothing is asked twice (T-503-2).
+        if (unmountedRef.current) return;
         const message = controller.signal.aborted
           ? t("requestAborted")
           : assistantErrorMessage(error, t);
