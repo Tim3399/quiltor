@@ -186,7 +186,22 @@ function HoldButton({
       }}
       onBlur={cancel}
     >
-      {startedAt === null ? labels.idle : labels.active}
+      {/* Both labels share one grid cell, so the button keeps the width of the wider one and
+          never shrinks under a resting pointer when the hold starts (D-610). */}
+      <span className="ui-confirm-dialog__hold-labels">
+        <span
+          aria-hidden={startedAt !== null || undefined}
+          data-shown={startedAt === null || undefined}
+        >
+          {labels.idle}
+        </span>
+        <span
+          aria-hidden={startedAt === null || undefined}
+          data-shown={startedAt !== null || undefined}
+        >
+          {labels.active}
+        </span>
+      </span>
     </Button>
   );
 }
