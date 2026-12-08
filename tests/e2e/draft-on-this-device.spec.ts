@@ -407,7 +407,8 @@ test("Typed while a takeover is out, whichever way: compared, neither text is lo
   await expect.poll(() => puts[0]).toContain("Eins entwurf 200");
   // Past the dialog, as a shortcut or the assistant might change the page.
   await editor(page).evaluate((element) => (element as HTMLElement).focus());
-  await page.keyboard.press("Control+End");
+  // Cmd on a Mac: the editor binds Mod-End, and Ctrl+End moves nothing there (CI run 48082469284).
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" neu");
   await expect.poll(() => puts).toHaveLength(2);
   await expect.poll(() => puts[1]).toMatch(/Eins neu 409$/);
@@ -476,7 +477,7 @@ test("Own save out while a takeover is answered, then lost: compared after the r
   await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
   // Past the dialog, as the assistant might change the page.
   await editor(page).evaluate((element) => (element as HTMLElement).focus());
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" neu");
   await expect.poll(() => puts).toEqual(['"2" Eins entwurf', '"2" Eins A neu']);
   answerTakeover();
@@ -513,7 +514,7 @@ test("Undo does not reach the page behind a draft being taken over", async ({ pa
   });
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.press("Control+k");
   // Longer than the page waits before it saves an edit.
   await page.waitForTimeout(1200);

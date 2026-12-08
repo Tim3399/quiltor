@@ -59,15 +59,15 @@ test("Undo after bold returns to the saved text (P-a)", async ({ page }) => {
   await expect(chapterText(page)).toHaveText("Hallo Welt");
   const saved = manuscriptPut(page, 200);
   await chapterText(page).click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" und mehr");
   await saved;
   // The autosave must not interrupt writing: the same editor keeps the caret.
   await expect(chapterText(page)).toBeFocused();
-  await page.keyboard.press("Control+A");
-  await page.keyboard.press("Control+B");
-  await page.keyboard.press("Control+Z");
-  await page.keyboard.press("Control+Z");
+  await page.keyboard.press("ControlOrMeta+A");
+  await page.keyboard.press("ControlOrMeta+B");
+  await page.keyboard.press("ControlOrMeta+Z");
+  await page.keyboard.press("ControlOrMeta+Z");
   await expect(chapterText(page)).toHaveText("Hallo Welt");
 });
 
@@ -122,7 +122,7 @@ test("A grammar replacement right after typing is kept and saved (P-c)", async (
   await page.goto(`/?world=${world.id}`);
   await expect(chapterText(page)).toHaveText("Hallo Wlt");
   await chapterText(page).click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" und mehr");
   await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
   await page.getByRole("tab", { name: "Prüfen", exact: true }).click();
@@ -150,19 +150,19 @@ for (const pending of [false, true]) {
 
       const firstSaved = manuscriptPut(page, 200);
       await chapterText(page).click();
-      await page.keyboard.press("Control+End");
+      await page.keyboard.press("ControlOrMeta+End");
       await page.keyboard.type(" Sitzung A.");
       await firstSaved;
 
       const conflicted = manuscriptPut(second, 409);
       await chapterText(second).click();
-      await second.keyboard.press("Control+End");
+      await second.keyboard.press("ControlOrMeta+End");
       await second.keyboard.type(" Sitzung B.");
-      await second.keyboard.press("Control+A");
-      await second.keyboard.press("Control+B");
+      await second.keyboard.press("ControlOrMeta+A");
+      await second.keyboard.press("ControlOrMeta+B");
       await conflicted;
       if (pending) {
-        await second.keyboard.press("Control+End");
+        await second.keyboard.press("ControlOrMeta+End");
         await second.keyboard.type(" Noch ungespeichert.");
       }
 
