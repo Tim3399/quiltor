@@ -433,10 +433,20 @@ function now() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
 }
 
+// Some Docker CLIs answer `info --format` with exit 0 and an empty server version when the
+// daemon cannot be reached (seen on the Linux CI runner): no version means no Docker.
+export function dockerUnreachable(info) {
+  if (info.error) return info.error.message;
+  if (info.status !== 0 || !String(info.stdout ?? "").trim()) {
+    return info.stderr || "no server version";
+  }
+  return null;
+}
+
 function requireDocker() {
-  const info = sh("docker", ["info", "--format", "{{.ServerVersion}}"]);
-  if (info.error || info.status !== 0) {
-    console.error(dockerMissingMessage(info.error?.message ?? info.stderr));
+  const detail = dockerUnreachable(sh("docker", ["info", "--format", "{{.ServerVersion}}"]));
+  if (detail !== null) {
+    console.error(dockerMissingMessage(detail));
     process.exit(EXIT_NO_DOCKER);
   }
 }
