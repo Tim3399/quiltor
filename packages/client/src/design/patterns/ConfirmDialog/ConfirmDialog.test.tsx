@@ -190,4 +190,36 @@ describe("ConfirmDialog", () => {
       vi.useRealTimers();
     }
   });
+
+  // D-CI-48133783358 b: on WebKit the button resized under a resting mouse while a key was
+  // held; the pointerleave that followed cancelled the keyboard hold.
+  it("keeps a keyboard hold when the pointer leaves the button", async () => {
+    vi.useFakeTimers();
+    try {
+      const onConfirm = vi.fn();
+      render(
+        <ConfirmDialog
+          confirmation="hold"
+          holdDurationMs={100}
+          holdLabels={labels}
+          title="Element löschen?"
+          description="Das Element wird entfernt."
+          closeLabel="Dialog schließen"
+          cancelLabel="Zurück"
+          confirmLabel="Element löschen"
+          onConfirm={onConfirm}
+          onClose={() => undefined}
+        />,
+      );
+      const button = screen.getByRole("button", { name: labels.accessible });
+      fireEvent.keyDown(button, { key: " " });
+      await vi.advanceTimersByTimeAsync(40);
+      fireEvent.pointerLeave(button);
+      fireEvent.pointerUp(button);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(onConfirm).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
