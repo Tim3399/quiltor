@@ -91,6 +91,9 @@ BACKUP_FAILURES = frozenset(
         "backup.login_start_failed",
         "backup.login_callback_rejected",
         "backup.login_callback_failed",
+        "backup.damaged_sources_failed",
+        "backup.damaged_restore_request_invalid",
+        "backup.damaged_restore_failed",
     }
 )
 
@@ -434,6 +437,23 @@ class _PrivacyServer(_LiveServer):
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
             complete_login.side_effect = RuntimeError(f"{text} {path}")
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
+        # The damaged-world recovery routes (T-439-2): a source listing that fails, a body
+        # that is not JSON and a restore that fails, each with the author's text in it.
+        damaged = type(self.application.application.damaged_worlds)
+        damaged_stubs = {
+            "sources": MagicMock(side_effect=BackupGatewayError(params={"operation": "list"})),
+            "restore": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+        }
+        with patch.multiple(damaged, **damaged_stubs):
+            self.request("GET", f"/api/backups/damaged?world={world}")
+            self.request(
+                "POST", "/api/backups/damaged/restore", f'{{"{CANARIES["body_raw"]}": '.encode()
+            )
+            self.request(
+                "POST",
+                "/api/backups/damaged/restore",
+                {"worldId": world, "source": "local", "ref": path},
+            )
 
     def scenario_start_lock(self) -> None:
         """Another start on the data folder holds the start lock too long (T-437)."""
