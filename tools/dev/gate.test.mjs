@@ -767,9 +767,15 @@ test("gate without Docker says so and does not run the command locally", (t) => 
 
 test("gate takes an empty server version for an unreachable Docker", () => {
   assert.equal(dockerUnreachable({ status: 0, stdout: "29.1.0\n", stderr: "" }), null);
-  assert.match(dockerUnreachable({ status: 0, stdout: "\n", stderr: "Cannot connect" }), /Cannot connect/);
+  assert.match(
+    dockerUnreachable({ status: 0, stdout: "\n", stderr: "Cannot connect" }),
+    /Cannot connect/,
+  );
   assert.equal(dockerUnreachable({ status: 0, stdout: "", stderr: "" }), "no server version");
-  assert.match(dockerUnreachable({ status: 1, stdout: "", stderr: "error during connect" }), /connect/);
+  assert.match(
+    dockerUnreachable({ status: 1, stdout: "", stderr: "error during connect" }),
+    /connect/,
+  );
   assert.match(dockerUnreachable({ error: new Error("spawn docker ENOENT") }), /ENOENT/);
 });
 
