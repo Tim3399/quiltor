@@ -521,3 +521,26 @@ describe("a job this conversation sent itself", () => {
     await waitFor(() => expect(assistant.relayNext).toHaveBeenCalledTimes(1));
   });
 });
+
+describe("leaving the world while the job is waited for (T-503)", () => {
+  it("stops waiting and keeps the job in the history", async () => {
+    let waitSignal: AbortSignal | undefined;
+    vi.mocked(assistant.wait).mockImplementation(
+      (_id, signal) =>
+        new Promise((_resolve, reject) => {
+          waitSignal = signal;
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const view = mount();
+    await waitFor(() => expect(waitSignal).toBeDefined());
+    view.unmount();
+    await settle();
+    // A wait that outlives its world asks without one and loses the job on the 400.
+    expect(waitSignal?.aborted).toBe(true);
+    expect(history()[0].jobId).toBe(jobId);
+    expect(history()[0].error).toBeUndefined();
+  });
+});
