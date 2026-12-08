@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { describeFailure, formatResults, runChild } from "./run-pyright.mjs";
+import { describeFailure, formatResults, pyrightJobs, runChild } from "./run-pyright.mjs";
 
 test("a child killed by a signal reports the signal, not a bare FAILED", async () => {
   // Killed from outside, as the OOM killer does; a self-kill on Windows looks like exit code 1.
@@ -49,4 +49,10 @@ test("every FAILED line names a reason", () => {
     const { lines } = formatResults([{ platform: "Windows", ...result }]);
     assert.match(lines[0], /^pyright Windows: FAILED \(.+\)$/);
   }
+});
+
+test("under a cgroup memory limit the platforms run one after another", () => {
+  assert.equal(pyrightJobs("4294967296\n"), 1);
+  assert.equal(pyrightJobs("max\n"), 3);
+  assert.equal(pyrightJobs(null), 3);
 });

@@ -18,7 +18,8 @@ import { fileURLToPath } from "node:url";
  * pyright evaluates `sys.platform` for the platform it runs on, so `ctypes.windll` is fine on
  * Windows and an error on Linux. Checking only the host's platform would let a Linux-only
  * error through a local `npm run check` and surface in CI, so every run checks Windows, Linux
- * and Darwin, in parallel, and is red when any of them is. A caller that passes
+ * and Darwin, in parallel unless a cgroup memory limit applies (see pyrightJobs), and is red when
+ * any of them is. A caller that passes
  * `--pythonplatform` itself gets exactly that one platform and nothing else.
  */
 
@@ -51,6 +52,26 @@ export function describeFailure({ code, signal, error, output }) {
   if (signal === "SIGKILL") parts.push("possibly the OOM killer");
   if (!output || output.trim() === "") parts.push("no output");
   return parts.join(", ");
+}
+
+/**
+ * How many platforms to check at once. Three pyright processes together peak near 3.5 GiB, and
+ * `npm run check` runs other links next to them: in a gate container (4 GiB) the kernel's OOM
+ * killer ended one of them without output (T-505). Under a cgroup memory limit the platforms
+ * therefore run one after another; without one (a Windows or macOS host) all three at once.
+ */
+export function pyrightJobs(memoryMax) {
+  if (memoryMax === null || memoryMax === undefined) return PLATFORMS.length;
+  const text = String(memoryMax).trim();
+  return text === "" || text === "max" ? PLATFORMS.length : 1;
+}
+
+function readMemoryMax() {
+  try {
+    return readFileSync("/sys/fs/cgroup/memory.max", "utf8");
+  } catch {
+    return null;
+  }
 }
 
 /** Report lines for the per-platform results; a FAILED line always carries its reason. */
@@ -115,7 +136,13 @@ async function main() {
     )),
   });
 
-  const results = await Promise.all(PLATFORMS.map(check));
+  const jobs = pyrightJobs(readMemoryMax());
+  const results = [];
+  if (jobs >= PLATFORMS.length) {
+    results.push(...(await Promise.all(PLATFORMS.map(check))));
+  } else {
+    for (const platform of PLATFORMS) results.push(await check(platform));
+  }
   const { lines, failed } = formatResults(results);
   for (const line of lines) console.log(line);
   if (failed.length > 0) console.error(`pyright failed on: ${failed.join(", ")}`);
