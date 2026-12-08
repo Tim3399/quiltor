@@ -41,6 +41,9 @@ export function useAssistantConversation({
   const [sending, setSending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeJobRef = useRef<string | null>(null);
+  // The wait for a persisted job, which ends when the conversation does (T-503).
+  const resumedWaitRef = useRef<AbortController | null>(null);
+  const unmountedRef = useRef(false);
   // React state is not a mutex. Flip this synchronously so duplicate submit events
   // in the same render turn cannot both reach the API.
   const sendLockRef = useRef(false);
@@ -114,6 +117,7 @@ export function useAssistantConversation({
     const controller = new AbortController();
     abortRef.current = controller;
     activeJobRef.current = pending.jobId;
+    resumedWaitRef.current = controller;
     const progressInterval = pending.progressId
       ? watchBatchProgress(pending.progressId)
       : undefined;
@@ -122,6 +126,9 @@ export function useAssistantConversation({
       .wait(pending.jobId, controller.signal)
       .then((response) => storeReply(pending.id, response))
       .catch((error) => {
+        // Left with its world: only this page stopped waiting. The job runs on and stays in the
+        // history, to be waited for again when the world is opened (T-503).
+        if (unmountedRef.current) return;
         const message = controller.signal.aborted
           ? t("requestAborted")
           : assistantErrorMessage(error, t);
@@ -158,6 +165,17 @@ export function useAssistantConversation({
     t,
     watchBatchProgress,
   ]);
+
+  // Leaving the world unmounts the conversation. A wait going on would ask without a world, and
+  // the server's 400 would end the job here. Stopping it cancels nothing on the server.
+  useEffect(() => {
+    // StrictMode mounts twice: the second mount is live again.
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      resumedWaitRef.current?.abort();
+    };
+  }, []);
 
   // A client job needs more than waiting for: this page works its calls again (T-421).
   const ownJobsRef = useRef(new Set<string>());

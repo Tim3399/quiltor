@@ -544,6 +544,14 @@ describe("leaving the world while the job is waited for (T-503)", () => {
     expect(history()[0].error).toBeUndefined();
   });
 
+  it("leaves the job itself running on the server", async () => {
+    const view = mount();
+    await waitFor(() => expect(assistant.wait).toHaveBeenCalled());
+    view.unmount();
+    await settle();
+    expect(assistant.cancelJob).not.toHaveBeenCalled();
+  });
+
   it("still records a refusal that comes while the world is open (D-598)", async () => {
     vi.mocked(assistant.wait).mockRejectedValue(
       new ApplicationGatewayError("refused", "invalid_request"),
