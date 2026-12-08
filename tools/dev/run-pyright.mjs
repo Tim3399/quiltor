@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /*
@@ -23,76 +23,105 @@ import { fileURLToPath } from "node:url";
  */
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const require = createRequire(import.meta.url);
 const PLATFORMS = ["Windows", "Linux", "Darwin"];
 
-const manifestPath = require.resolve("pyright/package.json");
-const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
-const entry = join(dirname(manifestPath), manifest.bin.pyright);
-
-const probe = spawnSync(
-  process.execPath,
-  [
-    join(ROOT, "tools", "dev", "python.mjs"),
-    "--needs",
-    "typer",
-    "-c",
-    "import sys; print(sys.executable)",
-  ],
-  { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
-);
-if (probe.status !== 0) {
-  process.exit(probe.status ?? 1);
-}
-const python = probe.stdout.trim();
-const passthrough = process.argv.slice(2);
-
-const pinsPlatform = passthrough.some(
-  (arg) => arg === "--pythonplatform" || arg.startsWith("--pythonplatform="),
-);
-
-function check(platform, extra) {
-  const args = [
-    entry,
-    "--pythonpath",
-    python,
-    ...(platform ? ["--pythonplatform", platform] : []),
-    ...extra,
-  ];
+/**
+ * Runs one child and collects its output. Resolves with the exit code and the signal: a child
+ * killed by a signal (the OOM killer sends SIGKILL) has code null, and that must not be lost.
+ */
+export function runChild(command, args, { onSpawn, ...options } = {}) {
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, args, { cwd: ROOT, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    onSpawn?.(child);
     let output = "";
     child.stdout.on("data", (chunk) => (output += chunk));
     child.stderr.on("data", (chunk) => (output += chunk));
-    child.on("close", (status) => resolve({ platform, status: status ?? 1, output }));
+    child.on("error", (error) => resolve({ code: null, signal: null, error, output }));
+    child.on("close", (code, signal) => resolve({ code, signal, output }));
   });
 }
 
-if (pinsPlatform) {
-  const run = spawnSync(process.execPath, [entry, "--pythonpath", python, ...passthrough], {
-    cwd: ROOT,
-    stdio: "inherit",
-  });
-  process.exit(run.status ?? 1);
+/** Why a child did not succeed, in words; null when it did. */
+export function describeFailure({ code, signal, error, output }) {
+  if (code === 0 && !signal && !error) return null;
+  const parts = [];
+  if (error) parts.push(`could not run: ${error.message}`);
+  if (signal) parts.push(`killed by ${signal}`);
+  else if (!error) parts.push(`exit code ${code}`);
+  if (signal === "SIGKILL") parts.push("possibly the OOM killer");
+  if (!output || output.trim() === "") parts.push("no output");
+  return parts.join(", ");
 }
 
-const results = await Promise.all(PLATFORMS.map((platform) => check(platform, passthrough)));
-let failed = false;
-for (const { platform, status, output } of results) {
-  if (status === 0) {
-    console.log(`pyright ${platform}: ok`);
-    continue;
+/** Report lines for the per-platform results; a FAILED line always carries its reason. */
+export function formatResults(results) {
+  const lines = [];
+  const failed = [];
+  for (const result of results) {
+    const reason = describeFailure(result);
+    if (reason === null) {
+      lines.push(`pyright ${result.platform}: ok`);
+      continue;
+    }
+    failed.push(result.platform);
+    lines.push(`pyright ${result.platform}: FAILED (${reason})`);
+    if (result.output) lines.push(result.output.replace(/\n$/, ""));
   }
-  failed = true;
-  console.log(`pyright ${platform}: FAILED`);
-  process.stdout.write(output);
+  return { lines, failed };
 }
-if (failed) {
-  console.error(
-    `pyright failed on: ${results
-      .filter((r) => r.status !== 0)
-      .map((r) => r.platform)
-      .join(", ")}`,
+
+async function main() {
+  const require = createRequire(import.meta.url);
+  const manifestPath = require.resolve("pyright/package.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  const entry = join(dirname(manifestPath), manifest.bin.pyright);
+
+  const probe = spawnSync(
+    process.execPath,
+    [
+      join(ROOT, "tools", "dev", "python.mjs"),
+      "--needs",
+      "typer",
+      "-c",
+      "import sys; print(sys.executable)",
+    ],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
   );
+  if (probe.status !== 0) {
+    process.exit(probe.status ?? 1);
+  }
+  const python = probe.stdout.trim();
+  const passthrough = process.argv.slice(2);
+
+  const pinsPlatform = passthrough.some(
+    (arg) => arg === "--pythonplatform" || arg.startsWith("--pythonplatform="),
+  );
+
+  if (pinsPlatform) {
+    const run = spawnSync(process.execPath, [entry, "--pythonpath", python, ...passthrough], {
+      cwd: ROOT,
+      stdio: "inherit",
+    });
+    if (run.signal) console.error(`pyright: killed by ${run.signal}`);
+    process.exit(run.status ?? 1);
+  }
+
+  const check = async (platform) => ({
+    platform,
+    ...(await runChild(
+      process.execPath,
+      [entry, "--pythonpath", python, "--pythonplatform", platform, ...passthrough],
+      { cwd: ROOT },
+    )),
+  });
+
+  const results = await Promise.all(PLATFORMS.map(check));
+  const { lines, failed } = formatResults(results);
+  for (const line of lines) console.log(line);
+  if (failed.length > 0) console.error(`pyright failed on: ${failed.join(", ")}`);
+  process.exit(failed.length > 0 ? 1 : 0);
 }
-process.exit(failed ? 1 : 0);
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  await main();
+}
