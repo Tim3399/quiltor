@@ -30,10 +30,6 @@ ARG PLAYWRIGHT_VERSION
 ARG RUFF_VERSION
 ARG HATCHLING_VERSION
 
-# Every RUN below goes through bash with pipefail: a failing curl in `curl … | sh` fails the
-# build instead of piping nothing into sh (hadolint DL4006).
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-
 # Python from the official image, copied whole: interpreter, stdlib, pip and the shared library.
 COPY --from=python /usr/local/bin/ /usr/local/bin/
 COPY --from=python /usr/local/lib/ /usr/local/lib/
@@ -51,6 +47,11 @@ RUN python3.12 -m venv /opt/venv \
  && python -m pip install --no-cache-dir -r /tmp/quiltor/deps.txt "pystray>=0.19" "Pillow>=10" "hatchling==${HATCHLING_VERSION}" "ruff==${RUFF_VERSION}" \
  && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/quiltor/lint-tools.requirements.txt \
  && rm -rf /tmp/quiltor
+
+# From here on every RUN goes through bash with pipefail: a failing curl in `curl … | sh`
+# fails the build instead of piping nothing into sh (hadolint DL4006). It is set here, not at
+# the top, so the Python layers above keep their build cache.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
 # Rust for `cargo fmt --check` in `npm run check`, at the version rust-toolchain.toml pins.
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/opt/venv/bin:$PATH
