@@ -18,6 +18,7 @@ import {
   buildArgs,
   CLEAR_STALE_LOCK_SCRIPT,
   dockerMissingMessage,
+  dockerUnreachable,
   EXIT_LOCK_HELD,
   execArgs,
   holderAlive,
@@ -762,6 +763,20 @@ test("gate without Docker says so and does not run the command locally", (t) => 
   assert.equal(r.status, 4, r.stderr);
   assert.match(r.stderr, /Docker is not reachable/);
   assert.ok(!existsSync(join(wt, "SHOULD_NOT_EXIST")));
+});
+
+test("gate takes an empty server version for an unreachable Docker", () => {
+  assert.equal(dockerUnreachable({ status: 0, stdout: "29.1.0\n", stderr: "" }), null);
+  assert.match(
+    dockerUnreachable({ status: 0, stdout: "\n", stderr: "Cannot connect" }),
+    /Cannot connect/,
+  );
+  assert.equal(dockerUnreachable({ status: 0, stdout: "", stderr: "" }), "no server version");
+  assert.match(
+    dockerUnreachable({ status: 1, stdout: "", stderr: "error during connect" }),
+    /connect/,
+  );
+  assert.match(dockerUnreachable({ error: new Error("spawn docker ENOENT") }), /ENOENT/);
 });
 
 test("gate exits 2 on a usage error", () => {

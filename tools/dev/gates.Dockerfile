@@ -48,6 +48,11 @@ RUN python3.12 -m venv /opt/venv \
  && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r /tmp/quiltor/lint-tools.requirements.txt \
  && rm -rf /tmp/quiltor
 
+# From here on every RUN goes through bash with pipefail: a failing curl in `curl … | sh`
+# fails the build instead of piping nothing into sh (hadolint DL4006). It is set here, not at
+# the top, so the Python layers above keep their build cache.
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 # Rust for `cargo fmt --check` in `npm run check`, at the version rust-toolchain.toml pins.
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/opt/venv/bin:$PATH
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
@@ -61,19 +66,24 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
 # so a new lock hash does not download them again.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 COPY package-lock.json /tmp/pw/package-lock.json
-RUN set -e; cd /tmp/pw; \
+WORKDIR /tmp/pw
+# The single quotes hold JavaScript: ${e.version} is a template literal for node, not for the
+# shell, so SC2016 does not apply.
+# hadolint ignore=SC2016
+RUN set -e; \
     node -e 'const e=require("./package-lock.json").packages["node_modules/playwright-core"]; if (e.version !== process.argv[1]) { console.error(`playwright-core ${e.version} in the lock, ${process.argv[1]} expected`); process.exit(1); } console.log(e.resolved, e.integrity)' "${PLAYWRIGHT_VERSION}" > entry.txt; \
     read -r url integrity < entry.txt; \
     curl --proto '=https' --tlsv1.2 -fsSL -o core.tgz "$url"; \
     test "sha512-$(openssl dgst -sha512 -binary core.tgz | base64 -w0)" = "$integrity"; \
     mkdir core && tar -xzf core.tgz -C core --strip-components=1; \
     node core/cli.js install --with-deps chromium firefox; \
-    cd /; rm -rf /tmp/pw
+    rm -rf /tmp/pw
 
 # CI-only linters from the GitHub release URLs in toolchains.json, each checked against the
 # sha256 listed there; a mismatch fails the build.
 COPY distribution/toolchains.json /tmp/lint/toolchains.json
-RUN set -e; cd /tmp/lint; \
+WORKDIR /tmp/lint
+RUN set -e; \
     node -e 'const t=require("./toolchains.json").lintTools; for (const n of ["actionlint","hadolint","shellcheck","osv-scanner","cargo-deny"]) console.log(n, t[n].downloadUrl, t[n].sha256)' > list.txt; \
     while read -r name url sha; do \
       file="$name.download"; \
@@ -89,12 +99,13 @@ RUN set -e; cd /tmp/lint; \
       test -n "$bin"; \
       install -m 0755 "$bin" "/usr/local/bin/$name"; \
     done < list.txt; \
-    cd /; rm -rf /tmp/lint; \
+    rm -rf /tmp/lint; \
     actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version
 
 # git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
 # the wrapper finds a worktree's repository from its .git file and passes the paths as
 # arguments. The mounted checkout belongs to another user, hence safe.directory.
+WORKDIR /
 COPY tools/dev/gates-git.sh /usr/local/bin/git
 RUN sed -i 's/\r$//' /usr/local/bin/git && chmod 0755 /usr/local/bin/git \
  && /usr/bin/git config --system safe.directory '*' \
