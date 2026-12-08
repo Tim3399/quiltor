@@ -27,7 +27,7 @@ async function openNewWorld(page: Page, title: string): Promise<string> {
 }
 async function type(page: Page, text: string) {
   await page.getByLabel("Kapiteltext").click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(text);
 }
 const stored = async (page: Page, worldId: string) =>

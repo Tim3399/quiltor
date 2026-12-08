@@ -211,7 +211,7 @@ test("Two real sessions preserve both drafts before resolving a stale write", as
         response.status() === 200,
     );
     await page.getByLabel("Kapiteltext").click();
-    await page.keyboard.press("Control+End");
+    await page.keyboard.press("ControlOrMeta+End");
     await page.keyboard.type(" Sitzung A.");
     await firstSaved;
     const conflicted = second.waitForResponse(
@@ -221,7 +221,7 @@ test("Two real sessions preserve both drafts before resolving a stale write", as
         response.status() === 409,
     );
     await second.getByLabel("Kapiteltext").click();
-    await second.keyboard.press("Control+End");
+    await second.keyboard.press("ControlOrMeta+End");
     await second.keyboard.type(" Sitzung B.");
     await conflicted;
     await expect(second.getByLabel("Kapiteltext")).toContainText("Sitzung B.");

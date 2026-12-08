@@ -477,7 +477,7 @@ test("Own save out while a takeover is answered, then lost: compared after the r
   await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
   // Past the dialog, as the assistant might change the page.
   await editor(page).evaluate((element) => (element as HTMLElement).focus());
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" neu");
   await expect.poll(() => puts).toEqual(['"2" Eins entwurf', '"2" Eins A neu']);
   answerTakeover();
@@ -514,7 +514,7 @@ test("Undo does not reach the page behind a draft being taken over", async ({ pa
   });
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect.poll(() => stored(page, world.id)).toBe("Eins entwurf");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.keyboard.press("Control+k");
   // Longer than the page waits before it saves an edit.
   await page.waitForTimeout(1200);

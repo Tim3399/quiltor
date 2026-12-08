@@ -39,7 +39,7 @@ export async function loseAnswers(
 
 export async function type(page: Page, text: string) {
   await editor(page).click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(text);
 }
 

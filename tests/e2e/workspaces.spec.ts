@@ -1081,7 +1081,7 @@ test("CodeMirror keeps the text selection stable for contextual writing tools", 
   await openBlankWorld(page);
   const editor = page.getByLabel("Kapiteltext");
   await editor.fill("Der Morgen lag still über dem Hafen.");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(editor.locator(".cm-placeholder")).toBeVisible();
   await editor.fill("Der Morgen lag still über dem Hafen.");
   await editor.selectText();
@@ -1943,7 +1943,7 @@ test("The local assistant applies world edits only once confirmed, and as one un
   await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(2);
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".story-node")).toHaveCount(0);
 });
 
@@ -1999,7 +1999,7 @@ test("A real dialog over the compact assistant sheet still keeps undo from the w
   const confirm = page.getByRole("alertdialog", { name: "Neuer Chat" });
   await expect(confirm).toBeVisible();
   await expect(confirm.getByRole("button", { name: "Neuer Chat starten" })).toBeVisible();
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await page.waitForTimeout(500);
   await expect(page.locator(".story-node")).toHaveCount(1);
 });
