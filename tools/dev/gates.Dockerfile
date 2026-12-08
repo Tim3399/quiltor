@@ -99,8 +99,8 @@ RUN set -e; \
       test -n "$bin"; \
       install -m 0755 "$bin" "/usr/local/bin/$name"; \
     done < list.txt; \
-    rm -rf /tmp/lint; \
-    actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version
+    actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version; \
+    rm -rf /tmp/lint
 
 # git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
 # the wrapper finds a worktree's repository from its .git file and passes the paths as
