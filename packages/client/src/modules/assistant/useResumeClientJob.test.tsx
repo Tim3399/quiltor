@@ -1,3 +1,5 @@
+import { de } from "../../../../../locales/de";
+import en from "../../../../../locales/en";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -559,5 +561,87 @@ describe("leaving the world while the job is waited for (T-503)", () => {
     mount();
     await waitFor(() => expect(history()[0].error).toBeDefined());
     expect(history()[0].jobId).toBeUndefined();
+  });
+});
+
+describe("leaving the world during a fresh send (T-503-2)", () => {
+  type OnCreated = (job: AssistantJobState) => void;
+  let chatSignal: AbortSignal | undefined;
+  let chatKeys: string[];
+  let created: OnCreated | undefined;
+
+  beforeEach(() => {
+    stored.set("quiltor-assistant:welt", "[]");
+    chatSignal = undefined;
+    chatKeys = [];
+    created = undefined;
+    vi.spyOn(assistant, "chat").mockImplementation(
+      (_question, _history, signal, _chapters, _batch, key, onJobCreated) => {
+        chatSignal = signal;
+        chatKeys.push(key ?? "");
+        created = onJobCreated as OnCreated | undefined;
+        return new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        });
+      },
+    );
+  });
+
+  it("keeps a job the server named and waits for it again on return", async () => {
+    const view = mount();
+    act(() => {
+      void view.result.current.send(undefined, undefined, "Wer ist Ada?");
+    });
+    await waitFor(() => expect(created).toBeDefined());
+    act(() => created?.({ id: "job-sent", status: "queued" } as AssistantJobState));
+    view.unmount();
+    await settle();
+    expect(chatSignal?.aborted).toBe(true);
+    expect(assistant.cancelJob).not.toHaveBeenCalled();
+    expect(history()[0].jobId).toBe("job-sent");
+    expect(history()[0].error).toBeUndefined();
+
+    mount();
+    await waitFor(() => expect(assistant.wait).toHaveBeenCalledWith("job-sent", expect.anything()));
+  });
+
+  it("keeps the request key of a send left before its job was named, and says so", async () => {
+    const view = mount();
+    act(() => {
+      void view.result.current.send(undefined, undefined, "Wer ist Ada?");
+    });
+    await waitFor(() => expect(chatSignal).toBeDefined());
+    view.unmount();
+    await settle();
+    expect(chatSignal?.aborted).toBe(true);
+    const key = history()[0].requestId;
+    expect(key).toBeTruthy();
+    expect(history()[0].error).toBeUndefined();
+
+    const back = mount();
+    await waitFor(() => expect(history()[0].error).toBe("assistantLeftBeforeAnswer"));
+    expect(history()[0].requestId).toBe(key);
+    act(() => {
+      void back.result.current.send(history()[0].id);
+    });
+    await waitFor(() => expect(chatKeys).toHaveLength(2));
+    expect(chatKeys[1]).toBe(key);
+  });
+
+  it("names the retry button as it is labelled, in German and English", () => {
+    expect(de.assistantLeftBeforeAnswer).toContain(`„${de.retry}“`);
+    expect(en.assistantLeftBeforeAnswer).toContain(`“${en.retry}”`);
+  });
+
+  it("still records a refusal of a send while the world is open (D-598)", async () => {
+    vi.mocked(assistant.chat).mockRejectedValue(
+      new ApplicationGatewayError("refused", "invalid_request"),
+    );
+    const view = mount();
+    await act(() => view.result.current.send(undefined, undefined, "Wer ist Ada?"));
+    await waitFor(() => expect(history()[0].error).toBeDefined());
+    expect(history()[0].error).not.toBe("assistantLeftBeforeAnswer");
   });
 });

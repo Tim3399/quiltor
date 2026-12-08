@@ -44,6 +44,8 @@ export const assistant = {
   selectedChaptersScope: "the selected chapters",
   allChaptersScope: "the chapters in the book",
   requestAborted: "Request aborted.",
+  assistantLeftBeforeAnswer:
+    "You left the world before the answer arrived. “Try again” fetches it without asking twice.",
   assistantJobErrorTimeout:
     "The answer did not arrive in time. Try again, or ask a narrower question about fewer chapters.",
   assistantJobErrorRuntimeUnavailable:
