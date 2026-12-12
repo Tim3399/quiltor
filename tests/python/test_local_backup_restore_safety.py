@@ -94,6 +94,19 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
         kept = self.backups / restore.DAMAGED_DIR / "first.sqlite3"
         self.assertEqual(manuscript.load(kept)["chapters"][0]["body"], "Original manuscript")
 
+    def test_a_half_written_copy_is_not_kept_as_the_damaged_world(self):
+        def break_off(_database, target):
+            target.write_bytes(b"SQLite format 3\x00 and no more")
+            error = sqlite3.DatabaseError("database disk image is malformed")
+            error.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+            raise error
+
+        with patch.object(restore, "_copy", break_off):
+            self.assertEqual(self._back_up(), "damaged")
+        left = [path.relative_to(self.backups) for path in self.backups.rglob("*")]
+        damaged = Path(restore.DAMAGED_DIR)
+        self.assertCountEqual(left, [damaged, damaged / restore.CHECKED_NAME])
+
     def test_a_reservation_is_cleaned_up_when_the_report_fails(self):
         def fail(_check):
             raise RuntimeError("report")
