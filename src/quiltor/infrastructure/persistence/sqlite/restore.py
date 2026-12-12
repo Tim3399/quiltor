@@ -96,7 +96,7 @@ def _reserve_copy(folder: Path, kind: str) -> Path:
     """
 
     moment = datetime.now()
-    refused: OSError | None = None
+    refused: PermissionError | None = None
     for step in range(_NAME_TRIES):
         name = f"{kind}-{moment + timedelta(microseconds=step):%Y%m%d-%H%M%S-%f}"
         temp = folder / f"{name}.tmp"
@@ -112,7 +112,13 @@ def _reserve_copy(folder: Path, kind: str) -> Path:
             return temp
         with suppress(OSError):
             temp.unlink()
-    raise refused or FileExistsError(errno.EEXIST, "No free name for a safety copy", str(folder))
+    if refused is not None:
+        # Not a PermissionError: the API answers that with 403, "you may not", and the client then
+        # keeps no draft. What remains is a folder that takes no files (503, storage.read_only).
+        raise OSError(
+            errno.EROFS, "The folder for safety copies takes no files", str(folder)
+        ) from refused
+    raise FileExistsError(errno.EEXIST, "No free name for a safety copy", str(folder))
 
 
 def keep_damaged(copy: Path, backups_dir: Path, *, complete: bool = True) -> None:

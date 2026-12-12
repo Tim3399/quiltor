@@ -1,5 +1,6 @@
 """A failed or rotated restore source must never erase the active manuscript."""
 
+import errno
 import os
 import sqlite3
 import tempfile
@@ -9,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from quiltor.delivery.http import errors as http_errors
 from quiltor.infrastructure.persistence.sqlite import manuscript, restore, revisions, schema
 
 
@@ -34,6 +36,12 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
 
     def _back_up(self):
         return restore.backup_if_due(force=True, db_path=self.database, backups_dir=self.backups)
+
+    def _copies(self):
+        return (
+            ("backup", self._back_up),
+            ("damaged", lambda: restore.keep_damaged_world(self.database, self.backups)),
+        )
 
     def _clock_stands_still(self):
         """What two processes see that ask in the same tick of the clock (T-461)."""
@@ -79,10 +87,7 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
         self.assertEqual(list(self.backups.glob("*.tmp")), [])
 
     def test_another_processs_unfinished_copy_stays_untouched(self):
-        for kind, copy in (
-            ("backup", self._back_up),
-            ("damaged", lambda: restore.keep_damaged_world(self.database, self.backups)),
-        ):
+        for kind, copy in self._copies():
             with self.subTest(kind=kind), self._clock_stands_still():
                 foreign = self.backups / f"{kind}-20261201-101112-123456.tmp"
                 foreign.write_bytes(b"still being written")
@@ -117,24 +122,41 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
             )
         self.assertEqual(list(self.backups.iterdir()), [])
 
-    def test_a_name_being_removed_is_passed_over_and_the_search_is_bounded(self):
+    def _refuse_reservations(self, times, calls):
         reserve = os.open
-        for refusals in (1, 1000):
-            calls = []
 
-            def refuse(path, flags, mode=0o777, calls=calls, refusals=refusals):
+        def refuse(path, flags, mode=0o777):
+            if Path(path).suffix == ".tmp":
                 calls.append(path)
-                if len(calls) <= refusals:
-                    raise PermissionError(13, "Permission denied")
-                return reserve(path, flags, mode)
+                if len(calls) <= times:
+                    raise PermissionError(errno.EACCES, "Permission denied")
+            return reserve(path, flags, mode)
 
-            with self.subTest(refusals=refusals), patch.object(restore.os, "open", refuse):
-                if refusals == 1:
-                    self.assertEqual(self._back_up(), "ok")
-                    self.assertEqual(len(calls), 2)
-                else:
-                    self.assertRaises(PermissionError, self._back_up)
-                    self.assertEqual(len(calls), restore._NAME_TRIES)
+        return patch.object(restore.os, "open", refuse)
+
+    def test_a_name_that_is_just_being_removed_is_passed_over(self):
+        for kind, copy in self._copies():
+            calls = []
+            with self.subTest(kind=kind), self._refuse_reservations(1, calls):
+                copy()
+                self.assertEqual(len(calls), 2)
+                self.assertEqual(list(self.backups.glob("*.tmp")), [])
+        self.assertEqual(len(restore.list_backups(self.backups)), 1)
+        self.assertTrue((self.backups / restore.DAMAGED_DIR / "first.sqlite3").is_file())
+
+    def test_a_folder_that_takes_no_files_is_read_only_storage_not_a_forbidden_action(self):
+        for kind, copy in self._copies():
+            calls = []
+            with self.subTest(kind=kind), self._refuse_reservations(1000, calls):
+                with self.assertRaises(OSError) as caught:
+                    copy()
+                self.assertEqual(len(calls), restore._NAME_TRIES)
+                self.assertIsInstance(caught.exception.__cause__, PermissionError)
+                answer = http_errors.from_exception(caught.exception)
+                self.assertEqual(
+                    (answer.status, answer.code, answer.retryable), (503, "storage.read_only", True)
+                )
+                self.assertNotIn(str(self.backups), str(answer.payload()))
 
     def test_no_free_name_is_a_clear_error(self):
         with (
