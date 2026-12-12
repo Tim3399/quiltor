@@ -189,3 +189,54 @@ test("a damaged world is purged only after holding the confirmation", async ({ p
     0,
   );
 });
+
+// T-522: another program holds the world's file. The server's half is
+// tests/python/test_held_world.py.
+test("a world another program holds is listed and only opens", async ({ page }) => {
+  const hint = "Wird gerade von einem anderen Programm benutzt";
+  const held = { id: "c".repeat(32), backupUrl: "", updated: "2026-12-01T10:00:00", held: true };
+  await page.route("**/api/worlds", (route) =>
+    route.request().method() === "GET"
+      ? route.fulfill({ json: { ok: true, worlds: [{ ...held, title: "Der Hafen" }] } })
+      : route.fallback(),
+  );
+  await page.route("**/api/worlds/trash", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        worlds: [{ ...held, title: "Die Mole", deletedAt: "2026-12-01T09:00:00+01:00" }],
+      },
+    }),
+  );
+  await page.route("**/api/worlds/open", (route) =>
+    route.fulfill({
+      status: 503,
+      json: { ok: false, error: { code: "storage.locked", retryable: true } },
+    }),
+  );
+  await page.goto("/");
+  const entry = page.getByRole("button", { name: `Der Hafen – ${hint} – Welt öffnen` });
+  await expect(entry).toBeVisible();
+  await expect(page.getByText(hint)).toBeVisible();
+  // Opening is the only thing offered: no second button in the row.
+  const row = page.getByRole("listitem").filter({ hasText: "Der Hafen" });
+  await expect(row.getByRole("button")).toHaveCount(1);
+  const overflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(overflow).toBeLessThanOrEqual(0);
+
+  await entry.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(entry).toBeVisible();
+
+  await page.getByRole("button", { name: "Papierkorb", exact: true }).click();
+  const trashed = page.getByRole("dialog").getByRole("listitem").filter({ hasText: "Die Mole" });
+  await expect(trashed).toContainText(hint);
+  await expect(
+    trashed.getByRole("button", { name: "Wiederherstellen", exact: true }),
+  ).toBeDisabled();
+  await expect(
+    trashed.getByRole("button", { name: "Endgültig löschen", exact: true }),
+  ).toBeDisabled();
+});

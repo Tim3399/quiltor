@@ -25,6 +25,8 @@ class PublicWorld(TypedDict):
     damaged: NotRequired[bool]
     # Damaged, and there is a local backup or a version to restore it from.
     restorable: NotRequired[bool]
+    # Another program holds its file right now: it may be opened, nothing else (T-522).
+    held: NotRequired[bool]
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,7 @@ class WorldSummary:
     purge_started: bool = False
     damaged: bool = False
     restorable: bool = False
+    held: bool = False
 
     def public(self) -> PublicWorld:
         result: PublicWorld = {
@@ -60,6 +63,8 @@ class WorldSummary:
         if self.damaged:
             result["damaged"] = True
             result["restorable"] = self.restorable
+        if self.held:
+            result["held"] = True
         return result
 
 

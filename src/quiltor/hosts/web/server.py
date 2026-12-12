@@ -42,6 +42,7 @@ QUILTOR_AI_MODEL_NAME as the model and QUILTOR_AI_JSON_MODE=json_object for prov
 that ignore json_schema. See the README for all of them.
 """
 
+import errno
 import hmac
 import http.cookies
 import http.server
@@ -936,6 +937,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_exception(exc)
         except FileNotFoundError as exc:
             reason = "not_found"
+            self.send_exception(exc)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            reason = "storage"  # there, but another program holds its file (T-522)
             self.send_exception(exc)
         else:
             self._acts_on_world = True

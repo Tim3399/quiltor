@@ -247,6 +247,41 @@ describe("WorldGate", () => {
     expect(onRestore).toHaveBeenCalledWith("paper");
   });
 
+  describe("a world whose file another program holds (T-522)", () => {
+    const held = "Wird gerade von einem anderen Programm benutzt";
+
+    it("says so in the list, opens, and offers neither to delete nor to restore", async () => {
+      const { onOpen } = renderGate([{ ...world("h", "Gehalten"), held: true }]);
+      expect(screen.getByText(held)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Löschen|löschen|Wiederherstellen/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: `Gehalten – ${held} – Welt öffnen` }));
+      await waitFor(() => expect(onOpen).toHaveBeenCalledWith("h"));
+    });
+
+    it("says so in the trash, where nothing can be done with it until it is free", () => {
+      const deletedAt = "2026-08-24T12:00:00Z";
+      renderGate([], {
+        trash: [
+          { ...world("h", "Gehalten"), deletedAt, held: true },
+          { ...world("f", "Frei"), deletedAt },
+        ],
+        onLoadTrash: vi.fn().mockResolvedValue(undefined),
+        onRestore: vi.fn().mockResolvedValue(undefined),
+        onPurge: vi.fn().mockResolvedValue(undefined),
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Papierkorb" }));
+      const [first, second] = within(
+        screen.getByRole("dialog", { name: "Papierkorb" }),
+      ).getAllByRole("listitem");
+      expect(within(first).getByText(held)).toBeInTheDocument();
+      for (const name of ["Wiederherstellen", "Endgültig löschen"]) {
+        expect(within(first).getByRole("button", { name })).toBeDisabled();
+        expect(within(second).getByRole("button", { name })).toBeEnabled();
+      }
+      expect(within(second).queryByText(held)).toBeNull();
+    });
+  });
+
   describe("a permanent removal that stopped halfway (T-435)", () => {
     const trashed = (id: string, extra: Partial<WorldInfo> = {}) => ({
       ...world(id, `Welt ${id}`),

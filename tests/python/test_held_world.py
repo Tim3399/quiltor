@@ -1,0 +1,655 @@
+"""A sound world that another program holds is never taken for a damaged one (T-522).
+
+Nothing that could not be read is removed, replaced or put aside, and a stop anywhere leaves the
+world where its author finds it, with the text that was still only in its log.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import ctypes
+import errno
+import os
+import shutil
+import sqlite3
+import tempfile
+import unittest
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+from quiltor.application.backups.damaged import WorldNotDamaged
+from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
+from quiltor.infrastructure.persistence.sqlite import (
+    config,
+    damaged_worlds,
+    set_aside,
+    world_catalog,
+)
+from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.platform import system
+from tests.python.test_damaged_world_recovery import TEXT, _World
+from tests.python.test_example_world_preview import _Server
+
+LOGGED = "Dieser Satz steht nur im Log."
+OWNER = config.LOCAL_OWNER
+WINDOWS = system.os_name() == "windows"
+
+
+class Stop(BaseException):
+    """The process ends here: no `except OSError` and no clean-up for one runs."""
+
+
+@contextlib.contextmanager
+def simulated_hold(path: Path) -> Iterator[None]:
+    """What Windows answers while another program has the file open and shares nothing."""
+
+    real_open, real_connect = Path.open, sqlite3.connect
+    real_moves = {name: getattr(os, name) for name in ("replace", "rename")}
+
+    def refused() -> PermissionError:
+        return PermissionError(errno.EACCES, "held by another program")
+
+    def opened(self: Path, *args: Any, **options: Any) -> Any:
+        if self == path:
+            raise refused()
+        return real_open(self, *args, **options)
+
+    def connected(database: Any, *args: Any, **options: Any) -> Any:
+        if path.name in str(database):
+            raise sqlite3.OperationalError("unable to open database file")
+        return real_connect(database, *args, **options)
+
+    def move(name: str) -> Callable[[Any, Any], None]:
+        def moved(source: Any, target: Any) -> None:
+            if Path(source) == path:
+                raise refused()
+            real_moves[name](source, target)
+
+        return moved
+
+    with (
+        patch.object(Path, "open", opened),
+        patch.object(sqlite3, "connect", connected),
+        patch.object(os, "replace", move("replace")),
+        patch.object(os, "rename", move("rename")),
+    ):
+        yield
+
+
+@contextlib.contextmanager
+def real_hold(path: Path) -> Iterator[None]:
+    """A handle of this process that shares nothing (Windows only)."""
+
+    library: Any = vars(ctypes)["WinDLL"]  # absent from the types of the other platforms
+    kernel = library("kernel32", use_last_error=True)
+    kernel.CreateFileW.restype = ctypes.c_void_p
+    kernel.CreateFileW.argtypes = [
+        ctypes.c_wchar_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+    ]
+    kernel.CloseHandle.argtypes = [ctypes.c_void_p]
+    handle = kernel.CreateFileW(str(path), 0x80000000, 0, None, 3, 0x80, None)
+    assert handle != ctypes.c_void_p(-1).value, "the file could not be held"
+    try:
+        yield
+    finally:
+        kernel.CloseHandle(handle)
+
+
+HOLDS = {"simulated": simulated_hold, **({"real": real_hold} if WINDOWS else {})}
+
+
+class HeldWorldTests(_World, unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.server = _Server(Path(self.temp.name))
+        self.addCleanup(self.server.close)
+        self.paths = config.SQLitePaths.from_data_directory(Path(self.temp.name))
+        # A wait for a held file is real time; nothing here needs it.
+        quick = patch.object(world_catalog, "_REMOVE_RETRY_DELAYS", (0.001,))
+        quick.start()
+        self.addCleanup(quick.stop)
+        self._make()
+
+    # ------------------------------------------------------------------ helpers
+
+    @property
+    def worlds(self) -> Any:
+        """The repository, past HTTP: a Stop must reach the test."""
+        return self.server.application.application.worlds._worlds
+
+    def _all_files(self) -> dict[str, bytes]:
+        """Every file of the world, but the index of a log, which any reading rebuilds."""
+        data = self.paths.data
+        return {
+            path.relative_to(data).as_posix(): path.read_bytes()
+            for path in sorted(data.rglob("*"))
+            if path.is_file()
+            and self.world in path.relative_to(data).as_posix()
+            and not path.name.endswith("-shm")
+            and path.name != "revisions.json"
+        }
+
+    def _leave_text_in_the_log(self) -> None:
+        """The newest text only in the log, as a process that was killed leaves it."""
+        live = connect(self.database)
+        try:
+            live.execute("PRAGMA wal_autocheckpoint = 0")
+            live.execute("PRAGMA secure_delete = ON")
+            with live:
+                live.execute("UPDATE chapters SET body=?", (TEXT,))
+            live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            with live:
+                live.execute("UPDATE chapters SET body=?", (LOGGED,))
+            file, log = self.database.read_bytes(), Path(f"{self.database}-wal").read_bytes()
+        finally:
+            live.close()
+        self.assertNotIn(LOGGED.encode(), file)
+        self.assertIn(LOGGED.encode(), log)
+        Path(f"{self.database}-shm").unlink(missing_ok=True)
+        self.database.write_bytes(file)
+        Path(f"{self.database}-wal").write_bytes(log)
+
+    def _keep_copies(self) -> None:
+        self._keep_version()
+        self._keep_backup()
+
+    @contextlib.contextmanager
+    def _called_damaged(self) -> Iterator[None]:
+        """The first look says "damaged" of a sound world: it was held, or is sound since."""
+        real = damaged_worlds.file_state
+
+        def looked(path: Path) -> Any:
+            return "damaged" if path == self.database and path.exists() else real(path)
+
+        with patch.object(damaged_worlds, "file_state", looked):
+            yield
+
+    @contextlib.contextmanager
+    def _stopping(self, after: int) -> Iterator[list[str]]:
+        """Stop before the change of a file or folder that follows `after` others."""
+        done: list[str] = []
+        patches = []
+        for owner, name in (
+            (os, "replace"),
+            (os, "rename"),
+            (os, "link"),
+            (Path, "unlink"),
+            (Path, "write_text"),
+            (shutil, "rmtree"),
+        ):
+            real = getattr(owner, name)
+
+            def change(*args: Any, _real: Any = real, _name: str = name, **options: Any) -> Any:
+                if len(done) == after:
+                    raise Stop(f"{_name} {args}")
+                done.append(_name)
+                return _real(*args, **options)
+
+            patches.append(patch.object(owner, name, change))
+        with contextlib.ExitStack() as stack:
+            for one in patches:
+                stack.enter_context(one)
+            yield done
+
+    def _post(self, path: str, payload: dict[str, Any]) -> tuple[int, str]:
+        status, answer, _ = self.server.json("POST", path, payload)
+        error = answer.get("error") or {}
+        return status, error.get("code", "") if isinstance(error, dict) else str(error)
+
+    def _purge(self) -> tuple[int, str]:
+        return self._post("/api/worlds/purge-damaged", {"id": self.world})
+
+    def _trash(self) -> dict[str, dict[str, Any]]:
+        _, answer, _ = self.server.json("GET", "/api/worlds/trash")
+        return {world["id"]: world for world in answer["worlds"]}
+
+    def _assert_sound(self, text: str) -> None:
+        listed = self._listed()[self.world]
+        self.assertEqual(
+            (listed["title"], listed.get("damaged"), listed.get("held")),
+            ("Kaputte Welt", None, None),
+        )
+        self.assertEqual(self._text(), text)
+        self.assertEqual(self._set_aside(), [])
+
+    # ------------------------------------------------------------------ held
+
+    def test_a_held_world_stays_listed_as_held_and_never_as_damaged(self) -> None:
+        self._keep_backup()
+        for name, hold in HOLDS.items():
+            with self.subTest(name), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+                with hold(self.database):
+                    listed = self._listed()
+                    self.assertEqual(listed[self.world]["title"], "Kaputte Welt")
+                    self.assertIs(listed[self.world]["held"], True)
+                    self.assertNotIn("damaged", listed[self.world])
+                    self.assertNotIn("held", listed[self.neighbour])
+                    self.assertNotIn(self.world, self._listed("someone-else"))
+                self._assert_sound(TEXT)
+
+    def test_nothing_of_a_held_world_is_removed_replaced_or_put_aside(self) -> None:
+        self._keep_copies()
+        backup = self._keep_backup()
+        self._leave_text_in_the_log()
+        before = self._all_files()
+        self.assertGreater(len(before), 5)
+        for name, hold in HOLDS.items():
+            with self.subTest(name):
+                with hold(self.database):
+                    self.assertEqual(self._purge(), (503, "storage.locked"))
+                    status, answer, _ = self._restore("local", backup)
+                    self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+                    status, answer, _ = self.server.json(
+                        "GET", f"/api/backups/damaged?world={self.world}"
+                    )
+                    self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+                self.assertEqual(self._all_files(), before)
+        self._assert_sound(LOGGED)
+
+    def test_a_world_held_only_from_the_renaming_on_keeps_everything(self) -> None:
+        """The check said "damaged"; then the file itself cannot be moved."""
+        self._keep_copies()
+        self._leave_text_in_the_log()
+        before = self._all_files()
+        for name, hold in HOLDS.items():
+            with self.subTest(name), self._called_damaged():
+                with hold(self.database):
+                    self.assertEqual(self._purge(), (503, "storage.locked"))
+                self.assertEqual(self._all_files(), before)
+        self._assert_sound(LOGGED)
+
+    def test_a_held_world_opens_and_saves_with_a_busy_answer(self) -> None:
+        _, envelope, _ = self.server.json("GET", f"/api/manuscript?world={self.world}")
+        for name, hold in HOLDS.items():
+            with self.subTest(name), hold(self.database):
+                self.assertEqual(
+                    self._post("/api/worlds/open", {"id": self.world}), (503, "storage.locked")
+                )
+                status, answer, _ = self.server.json(
+                    "PUT", f"/api/manuscript?world={self.world}", envelope, {"If-Match": '"1"'}
+                )
+                self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+                self.assertTrue(answer["error"]["retryable"])
+
+    def test_a_world_held_only_while_it_is_looked_up_is_busy_and_not_gone(self) -> None:
+        real = world_catalog.listed_meta
+
+        def held(path: Path, keys: Any) -> Any:
+            if path == self.database:
+                raise PermissionError(errno.EACCES, "held")
+            return real(path, keys)
+
+        with patch.object(world_catalog, "listed_meta", held):
+            self.assertEqual(
+                self._post("/api/worlds/open", {"id": self.world}), (503, "storage.locked")
+            )
+
+    def test_a_world_removed_between_the_look_and_the_opening_is_gone(self) -> None:
+        @contextlib.contextmanager
+        def gone(path: Path, **_: Any) -> Iterator[None]:
+            path.unlink()
+            raise sqlite3.OperationalError("unable to open database file")
+            yield
+
+        with patch.object(world_catalog, "connection", gone):
+            self.assertIsNone(world_catalog.get_world_owner(self.world, paths=self.paths))
+
+    def test_another_account_learns_nothing_of_a_held_world(self) -> None:
+        self._keep_backup()
+        with simulated_hold(self.database):
+            for action in (self.worlds.purge_damaged, self.worlds.require_damaged_owner):
+                with self.assertRaises(FileNotFoundError):
+                    action(self.world, "someone-else")
+                with self.assertRaises(OSError) as caught:
+                    action(self.world, OWNER)
+                self.assertEqual(caught.exception.errno, errno.EBUSY)
+
+    def test_a_held_copy_stops_a_restore_before_the_revisions_are_counted(self) -> None:
+        backup = self._keep_backup()
+        damaged = self._damage("header")
+        real = damaged_worlds.file_state
+
+        def state(path: Path) -> Any:
+            return "held" if path.name == backup else real(path)
+
+        with patch.object(damaged_worlds, "file_state", state):
+            status, answer, _ = self._restore("local", backup)
+        self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+        self.assertEqual(self.database.read_bytes(), damaged)
+        self.assertEqual(self._set_aside(), [])
+
+    # ------------------------------------------------------------------ the list
+
+    def test_a_held_world_in_the_trash_stays_in_the_trash(self) -> None:
+        self._keep_backup()
+        self._post("/api/worlds/delete", {"id": self.world})
+        with simulated_hold(self.database), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+            self.assertIs(self._trash()[self.world]["held"], True)
+            self.assertNotIn(self.world, self._listed())
+            # Before it was read once, only the world itself could say that it is in the trash.
+            self.worlds._last_read.clear()
+            self.assertIs(self._listed()[self.world]["held"], True)
+        self.assertNotIn("held", self._trash()[self.world])
+        self._post("/api/worlds/restore", {"id": self.world})
+        with simulated_hold(self.database), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+            self.assertNotIn(self.world, self._trash())
+            self.assertIs(self._listed()[self.world]["held"], True)
+
+    def test_a_removed_world_is_forgotten(self) -> None:
+        self._listed()
+        self.assertIn(self.world, self.worlds._last_read)
+        self._post("/api/worlds/delete", {"id": self.world})
+        self.assertEqual(self._post("/api/worlds/purge", {"id": self.world})[0], 200)
+        self.assertNotIn(self.world, self.worlds._last_read)
+
+    def test_the_list_waits_once_for_a_held_world_and_again_after_it_was_free(self) -> None:
+        """It waits under the lock every save needs, so a file that stays unreadable costs once."""
+        pauses: list[float] = []
+        with (
+            patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0.05),
+            patch.object(adapter_module, "_HELD_PAUSE_SECONDS", 0.02),
+            patch.object(adapter_module.time, "sleep", side_effect=pauses.append),
+        ):
+            with simulated_hold(self.database):
+                self._listed()
+                self.assertTrue(pauses)
+                pauses.clear()
+                self._listed()
+                self._trash()
+                self.assertEqual(pauses, [])
+            self._listed()
+            with simulated_hold(self.database):
+                self._listed()
+            self.assertTrue(pauses)
+
+    def test_a_world_free_again_while_the_list_waits_is_listed_as_usual(self) -> None:
+        real, looks = damaged_worlds.damage_state, []
+        listed_meta = world_catalog.listed_meta
+
+        def state(world_id: str, paths: Any) -> Any:
+            looks.append(world_id)
+            return "held" if len(looks) < 3 else real(world_id, paths)
+
+        def meta(path: Path, keys: Any) -> Any:
+            if path == self.database and len(looks) < 3:
+                raise PermissionError(errno.EACCES, "held")
+            return listed_meta(path, keys)
+
+        with (
+            patch.object(damaged_worlds, "damage_state", state),
+            patch.object(world_catalog, "listed_meta", meta),
+        ):
+            self._assert_sound(TEXT)
+
+    def test_a_held_preview_is_not_discarded_loudly_and_never_stops_a_start(self) -> None:
+        status, answer, _ = self.server.json("POST", "/api/worlds/open-example", {"lang": "de"})
+        self.assertEqual(status, 200, answer)
+        preview = self.paths.worlds / f"{answer['world']['id']}.sqlite3"
+        for name, hold in HOLDS.items():
+            with self.subTest(name), hold(preview):
+                status, answer, _ = self.server.json(
+                    "POST", "/api/worlds/discard-preview", {"id": preview.stem}
+                )
+                self.assertEqual((status, answer["discarded"]), (200, False))
+                self.assertNotIn(preview.stem, self._listed())
+                with patch.object(
+                    world_catalog,
+                    "list_worlds",
+                    return_value=[
+                        {"id": preview.stem, "previewCreatedAt": "2020-01-01T00:00:00+00:00"}
+                    ],
+                ):
+                    self.worlds.prepare()
+        self.assertTrue(preview.exists())
+
+    # ------------------------------------------------------------------ sound after all
+
+    def test_a_world_that_proves_sound_once_put_aside_loses_nothing(self) -> None:
+        self._keep_copies()
+        backup = self._keep_backup()
+        self._leave_text_in_the_log()
+        before = self._all_files()
+        with self._called_damaged():
+            self.assertEqual(self._purge()[0], 404)
+            self.assertEqual(self._all_files(), before)
+            status, answer, _ = self._restore("local", backup)
+        self.assertEqual((status, answer["error"]["code"]), (409, WorldNotDamaged.code))
+        self.assertEqual(self._all_files(), before)
+        self._assert_sound(LOGGED)
+
+    def test_a_file_held_once_put_aside_goes_back_to_its_place(self) -> None:
+        self._keep_copies()
+        self._leave_text_in_the_log()
+        before = self._all_files()
+        with self._called_damaged(), patch.object(set_aside, "file_state", return_value="held"):
+            self.assertEqual(self._purge(), (503, "storage.locked"))
+        self.assertEqual(self._all_files(), before)
+        self._assert_sound(LOGGED)
+
+    def test_a_log_that_is_held_brings_the_file_back_to_it(self) -> None:
+        self._leave_text_in_the_log()
+        before = self._all_files()
+        real = os.replace
+
+        def move(source: Any, target: Any) -> None:
+            if str(source).endswith("-wal"):
+                raise PermissionError(errno.EACCES, "held")
+            real(source, target)
+
+        with self._called_damaged(), patch.object(os, "replace", move):
+            self.assertEqual(self._purge(), (503, "storage.locked"))
+        self.assertEqual(self._all_files(), before)
+        self._assert_sound(LOGGED)
+
+    def test_a_main_file_torn_while_its_log_was_written_back_is_sound_with_the_log(self) -> None:
+        """What stopping in a checkpoint leaves. Reading it changes neither file nor log."""
+        live = connect(self.database)
+        try:
+            live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            live.execute("PRAGMA wal_autocheckpoint = 0")
+            root, size = (
+                live.execute("SELECT rootpage FROM sqlite_master WHERE name='meta'").fetchone()[0],
+                live.execute("PRAGMA page_size").fetchone()[0],
+            )
+            with live:
+                live.execute("UPDATE chapters SET body=?", (LOGGED,))
+                for number in range(300):
+                    live.execute(
+                        "INSERT INTO meta(key,value) VALUES(?,?)", (f"x{number}", "y" * 60)
+                    )
+                live.execute("UPDATE meta SET value=value||''")
+            file = bytearray(self.database.read_bytes())
+            log = Path(f"{self.database}-wal").read_bytes()
+        finally:
+            live.close()
+        file[(root - 1) * size : root * size] = b"\xff" * size
+        self.database.write_bytes(file)
+        Path(f"{self.database}-wal").write_bytes(log)
+        self.assertIsNone(damaged_worlds.damage_state(self.world, self.paths))
+        self.assertEqual(self._purge()[0], 404)
+        self._listed()
+        self.assertEqual(self.database.read_bytes(), bytes(file))
+        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
+        self._assert_sound(LOGGED)
+
+    # ------------------------------------------------------------------ a stop anywhere
+
+    def _after_a_stop(self, look: str) -> None:
+        """The first thing that happens after the process is started again."""
+        if look == "start":
+            self.worlds.prepare()
+        elif look == "save":
+            status, envelope, _ = self.server.json("GET", f"/api/manuscript?world={self.world}")
+            self.assertEqual(status, 200, "an open tab must find its world again")
+            self.assertEqual(envelope["payload"]["chapters"][0]["body"], LOGGED)
+        elif look == "open":
+            self.assertEqual(self._post("/api/worlds/open", {"id": self.world})[0], 200)
+        elif look == "again":
+            self.assertEqual(self._purge()[0], 404)
+
+    def test_a_stop_anywhere_gives_a_sound_world_back_with_its_log(self) -> None:
+        """Moved away, or halfway back: file and log may lie in two places."""
+        self._keep_copies()
+        for look in ("list", "start", "save", "open", "again"):
+            stopped = 0
+            for after in range(20):
+                self._leave_text_in_the_log()
+                before = self._all_files()
+                with self.subTest(look=look, after=after):
+                    try:
+                        with self._called_damaged(), self._stopping(after):
+                            self.worlds.purge_damaged(self.world, OWNER)
+                    except Stop:
+                        stopped += 1
+                    except FileNotFoundError:
+                        self.assertEqual(self._all_files(), before)
+                        break
+                    self._after_a_stop(look)
+                    self._assert_sound(LOGGED)
+                    self.assertTrue(
+                        set(before) - {f"worlds/{self.database.name}-wal"} <= set(self._all_files())
+                    )
+            self.assertGreaterEqual(stopped, 4, "away and back are four moves")
+
+    def test_a_stop_anywhere_leaves_a_damaged_world_listed_and_removable(self) -> None:
+        for owner in (OWNER, "author"):
+            finished, stops = False, 0
+            for after in range(80):
+                with self.subTest(owner=owner, after=after):
+                    self._make()
+                    self._keep_copies()
+                    if owner != OWNER:
+                        for path in (self.database, *self.backups.glob("backup-*.sqlite3")):
+                            with contextlib.closing(sqlite3.connect(path)) as opened, opened:
+                                opened.execute(
+                                    "INSERT OR REPLACE INTO meta VALUES('owner_sub',?)", (owner,)
+                                )
+                        shutil.rmtree(self.paths.data / "history" / self.world)
+                    self._damage("header")
+                    Path(f"{self.database}-wal").write_bytes(b"newest text may be here" * 50)
+                    try:
+                        with self._stopping(after):
+                            self.worlds.purge_damaged(self.world, owner)
+                        finished = True
+                    except Stop:
+                        stops += 1
+                    if after % 2:
+                        self.worlds.prepare()
+                    listed = self._listed(owner).get(self.world)
+                    if self.database.exists() or self._set_aside():
+                        assert listed is not None, "a removal that stopped is listed"
+                        self.assertIs(listed["damaged"], True)
+                        self.assertEqual(listed["title"], "Kaputte Welt")
+                        self.assertTrue(self.worlds.purge_damaged(self.world, owner))
+                    self.assertNotIn(self.world, self._listed(owner))
+                    self.worlds.prepare()
+                    self.assertEqual(
+                        self._all_files(), {}, "nothing of it stays, its title neither"
+                    )
+                if finished:
+                    break
+            self.assertTrue(finished)
+            self.assertGreater(stops, 12)
+
+    def test_a_stop_while_a_damaged_world_is_put_aside_leaves_it_restorable(self) -> None:
+        backup = self._keep_backup()
+        real = damaged_worlds.put_aside
+        for after in range(4):
+            self._damage("header")
+            log = f"log {after}".encode() * 50
+            Path(f"{self.database}-wal").write_bytes(log)
+
+            def stopping(world_id: str, paths: Any, _after: int = after) -> Path:
+                with self._stopping(_after):
+                    return real(world_id, paths)
+
+            with self.subTest(after=after):
+                with (
+                    patch.object(damaged_worlds, "put_aside", stopping),
+                    contextlib.suppress(Stop),
+                ):
+                    self.server.application.application.damaged_worlds.restore(
+                        self.world, OWNER, "local", backup
+                    )
+                status, answer, _ = self._restore("local", backup)
+                if status != 200:
+                    self.assertEqual(answer["error"]["code"], WorldNotDamaged.code)
+                self._assert_restored(log)
+
+    def _assert_restored(self, log: bytes) -> None:
+        """The old log lies beside the file it belongs to, never beside the new world."""
+        self.assertEqual(self._text(), TEXT)
+        self.assertNotIn("damaged", self._listed()[self.world])
+        kept = self._set_aside()[-1]
+        self.assertEqual(Path(f"{kept}-wal").read_bytes(), log)
+        place = Path(f"{self.database}-wal")
+        self.assertFalse(place.exists() and log in place.read_bytes())
+
+    # ------------------------------------------------------------------ the note
+
+    def _stop_before_the_file_goes(self) -> None:
+        with (
+            patch.object(world_catalog, "_remove_database_files", side_effect=Stop),
+            self.assertRaises(Stop),
+        ):
+            self.worlds.purge_damaged(self.world, OWNER)
+
+    def test_the_note_of_a_removal_counts_only_while_the_file_is_missing(self) -> None:
+        self._damage("header")
+        self._stop_before_the_file_goes()
+        note = self.backups / damaged_worlds.DAMAGED_DIR / set_aside.NOTE_NAME
+        self.assertIn("Kaputte Welt", note.read_text("utf-8"))
+        self.assertEqual(self._listed()[self.world]["title"], "Kaputte Welt")
+        self.database.write_bytes(b"\x01" * 4096)
+        self.assertEqual(damaged_worlds.copies_meta(self.world, self.paths), [])
+        self.worlds.prepare()
+        self.assertFalse(note.exists())
+        self.assertTrue(self._set_aside())
+
+    def test_the_note_goes_when_the_world_is_restored(self) -> None:
+        backup = self._keep_backup()
+        self._damage("header")
+        with (
+            patch.object(damaged_worlds, "_remove_entries", side_effect=Stop),
+            self.assertRaises(Stop),
+        ):
+            self.worlds.purge_damaged(self.world, OWNER)
+        note = self.backups / damaged_worlds.DAMAGED_DIR / set_aside.NOTE_NAME
+        self.assertTrue(note.exists())
+        status, answer, _ = self._restore("local", backup)
+        self.assertEqual(status, 200, answer)
+        self.assertFalse(note.exists())
+
+    def test_a_world_that_is_back_stops_a_removal_before_its_backups_go(self) -> None:
+        """Another process restored it meanwhile."""
+        backup = self._keep_backup()
+        good = (self.backups / backup).read_bytes()
+        self._damage("header")
+        real = world_catalog._purge_migration_copies
+
+        def restored(*args: Any, **options: Any) -> None:
+            real(*args, **options)
+            self.database.write_bytes(good)
+
+        with patch.object(world_catalog, "_purge_migration_copies", restored):
+            self.assertEqual(self._purge(), (503, "storage.locked"))
+        self.assertEqual(self._text(), TEXT)
+        self.assertTrue((self.backups / backup).exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
