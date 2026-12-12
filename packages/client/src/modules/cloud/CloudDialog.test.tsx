@@ -247,6 +247,7 @@ describe("a sync without a confirmation (T-447)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Status aktualisieren" }));
     await waitFor(async () => expect(await syncButton()).toBeEnabled());
     vi.mocked(quiltorClient.application.synchronization.synchronize).mockResolvedValue({
+      ok: true,
       status: cloudStatus({ state: "synced" }),
       reloadRequired: false,
     });
