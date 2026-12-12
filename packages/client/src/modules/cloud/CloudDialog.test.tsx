@@ -238,6 +238,22 @@ describe("a sync without a confirmation (T-447)", () => {
     await waitFor(async () => expect(await syncButton()).toBeEnabled());
   });
 
+  it("reports a sync that was confirmed, and only that one (F-447-8)", async () => {
+    const synced = vi.fn();
+    render(shown({ ...outcomeStub, failed: () => true, synced }));
+    fireEvent.click(await syncButton());
+    await waitFor(async () => expect(await syncButton()).toBeDisabled());
+    expect(synced).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Status aktualisieren" }));
+    await waitFor(async () => expect(await syncButton()).toBeEnabled());
+    vi.mocked(quiltorClient.application.synchronization.synchronize).mockResolvedValue({
+      status: cloudStatus({ state: "synced" }),
+      reloadRequired: false,
+    });
+    fireEvent.click(await syncButton());
+    await waitFor(() => expect(synced).toHaveBeenCalledOnce());
+  });
+
   it("shows the status the check found out, with its choice", async () => {
     const outcome = { ...outcomeStub, failed: () => true };
     const { rerender } = render(shown(outcome));

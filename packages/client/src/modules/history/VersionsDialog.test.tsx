@@ -464,7 +464,7 @@ describe("startingVersionsTab", () => {
     const lost = new NetworkFailure("Verbindung weg", new TypeError("Failed to fetch"));
     restore.mockRejectedValue(lost);
     const failed = vi.fn(() => true);
-    renderDialog({
+    const { onClose } = renderDialog({
       outcome: {
         notice: <p>Ausgang unklar</p>,
         announcement: null,
@@ -476,6 +476,8 @@ describe("startingVersionsTab", () => {
       },
     });
     await chooseManualVersion();
+    // The connection hangs: the list is not read again, and the dialog can be left all the same.
+    vi.spyOn(quiltorClient.application.history, "log").mockReturnValue(new Promise(() => {}));
     fireEvent.click(screen.getByRole("button", { name: "Diese Version wiederherstellen" }));
     fireEvent.click(
       within(screen.getByRole("alertdialog")).getByRole("button", { name: "Wiederherstellen" }),
@@ -487,6 +489,9 @@ describe("startingVersionsTab", () => {
     );
     expect(screen.getByText("Ausgang unklar")).toBeInTheDocument();
     expect(screen.queryByText("Verbindung weg")).toBeNull();
+    await waitFor(() => expect(tab("Automatische Sicherungen")).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("keeps the keys of the backups tab while another one is shown", () => {

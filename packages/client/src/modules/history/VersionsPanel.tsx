@@ -257,6 +257,9 @@ export function VersionsPanel({
         // The message says what is known, and goes on saying it once the dialog is closed.
         setRestoreTarget(null);
         restoreInFlight.current = false;
+        // Before the list is read: where the connection hangs, that can take long, and the
+        // dialog must not stay locked meanwhile.
+        setRestoring(false);
         await loadLog().catch(() => undefined);
         return;
       }

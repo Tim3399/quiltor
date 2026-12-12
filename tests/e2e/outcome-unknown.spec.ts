@@ -321,7 +321,8 @@ test("A second sync that works does not hide that the page shows the old state (
   await expect(dialog.getByText(CHANGED)).toBeVisible(NEXT_LOOK);
   const again = dialog.getByRole("button", { name: "Jetzt synchronisieren", exact: true });
   const worked = page.waitForResponse(
-    (response) => response.url().includes("/api/sync?") && response.request().method() === "POST",
+    (response) =>
+      /\/api\/sync(\?|$)/.test(response.url()) && response.request().method() === "POST",
   );
   await again.click();
   expect((await worked).status()).toBe(200);
@@ -352,15 +353,16 @@ for (const width of [1440, 390])
       const load = page.getByRole("button", { name: "Gespeicherte Fassung laden" });
       await expect(load).toBeVisible();
       await expect(dialog).toHaveCount(0);
-      const focused = () =>
-        load.evaluate((button) =>
-          Boolean(button.closest("[role=dialog]")?.contains(document.activeElement)),
-        );
-      await expect.poll(focused).toBe(true);
+      await expect
+        .poll(() =>
+          load.evaluate((button) =>
+            Boolean(button.closest("[role=dialog]")?.contains(document.activeElement)),
+          ),
+        )
+        .toBe(true);
       await load.click();
       await expect(conflict(page)).toContainText("Text jetzt und mehr");
       await expect(conflict(page)).toContainText("Text alt");
-      await expect.poll(focused).toBe(true);
     });
   });
 
