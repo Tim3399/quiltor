@@ -184,6 +184,20 @@ describe("which comparison counts", () => {
     expect(view()).toBe("changed");
   });
 
+  it("does not count when the answer to a save was lost while it asked", async () => {
+    const { check, page, answerWith, view } = setup();
+    page.saving = true;
+    answerWith(async () => {
+      // The page never learns the revision its own save made.
+      page.saving = false;
+      return revisions(2);
+    });
+    check.failed(restore, lost);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view()).toBe("unclear");
+    expect(check.current()?.checkedAt).toBeNull();
+  });
+
   it("does not count when a revision of the page moved meanwhile", async () => {
     const { check, page, answerWith, view } = setup();
     answerWith(async () => {

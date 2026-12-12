@@ -137,7 +137,9 @@ describe("the message", () => {
     const sentence = screen.getByText(UNCLEAR);
     expect(sentence).toHaveAttribute("aria-live", "polite");
     expect(sentence).not.toHaveTextContent(/letzten Prüfung/);
-    expect(screen.getByText(/Bei der letzten Prüfung \(\d\d:\d\d\)/)).toBeVisible();
+    const time = screen.getByText(/Bei der letzten Prüfung \(\d\d:\d\d\)/);
+    expect(time).toBeVisible();
+    expect(time.closest("[aria-live]")).toHaveAttribute("aria-live", "off");
     expect(screen.getByRole("button", { name: "Stand prüfen" })).toBeVisible();
   });
 
