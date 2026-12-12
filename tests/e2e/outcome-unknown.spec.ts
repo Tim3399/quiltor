@@ -168,6 +168,7 @@ async function sync(
   loss: Loss = "abort",
 ) {
   const endpoint = "https://abgleich.example.test";
+  let posts = 0;
   const status = () => ({
     ok: true,
     configured: true,
@@ -189,6 +190,10 @@ async function sync(
   );
   await page.route(/\/api\/sync(\?|$)/, async (route) => {
     if (route.request().method() === "GET") return route.fulfill({ json: status() });
+    posts += 1;
+    // The first answer is lost; a second sync has nothing left to do and says so.
+    if (posts > 1)
+      return route.fulfill({ json: { ok: true, status: status(), reloadRequired: false } });
     await run();
     return lose(route, loss);
   });
@@ -298,6 +303,111 @@ test("A sync that only sent something: synced ends the unclear state", async ({ 
   );
   await expect(dialog.getByText("Projektstand mit der Cloud abgeglichen")).toBeVisible();
   await expect(dialog.getByText(SYNC_UNCLEAR)).toHaveCount(0);
+});
+
+test("A second sync that works does not hide that the page shows the old state (F-447-8)", async ({
+  page,
+}) => {
+  const id = await openWorld(page);
+  let state = "remote-pending";
+  const dialog = await sync(
+    page,
+    () => state,
+    async () => {
+      await write(page, id, "alt");
+      state = "synced";
+    },
+  );
+  await expect(dialog.getByText(CHANGED)).toBeVisible(NEXT_LOOK);
+  const again = dialog.getByRole("button", { name: "Jetzt synchronisieren", exact: true });
+  const worked = page.waitForResponse(
+    (response) => response.url().includes("/api/sync?") && response.request().method() === "POST",
+  );
+  await again.click();
+  expect((await worked).status()).toBe(200);
+  await expect(again).toBeEnabled();
+  await expect(dialog.getByText(CHANGED)).toBeVisible();
+  await closeDialog(page);
+  await loadButton(page).click();
+  await expect(editor(page)).toHaveText("Text alt");
+});
+
+for (const width of [1440, 390])
+  test.describe(`${width}px`, () => {
+    test.use({ viewport: { width, height: 844 } });
+    test("Comparing from inside the dialog opens a comparison that can be used (F-447-9)", async ({
+      page,
+    }) => {
+      await openWorld(page);
+      await page.route("**/api/manuscript?*", (route) =>
+        route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
+      );
+      await restoreVersion(page, serverRestores);
+      await closeDialog(page);
+      await type(page, " und mehr");
+      const dialog = await openDialog(page);
+      await expect(dialog.getByText(UNSAVED)).toBeVisible(NEXT_LOOK);
+      await page.unroute("**/api/manuscript?*");
+      await compareButton(page).click();
+      const load = page.getByRole("button", { name: "Gespeicherte Fassung laden" });
+      await expect(load).toBeVisible();
+      await expect(dialog).toHaveCount(0);
+      const focused = () =>
+        load.evaluate((button) =>
+          Boolean(button.closest("[role=dialog]")?.contains(document.activeElement)),
+        );
+      await expect.poll(focused).toBe(true);
+      await load.click();
+      await expect(conflict(page)).toContainText("Text jetzt und mehr");
+      await expect(conflict(page)).toContainText("Text alt");
+      await expect.poll(focused).toBe(true);
+    });
+  });
+
+test("The list of automatic backups is read again after a load (F-447-10)", async ({ page }) => {
+  await openWorld(page);
+  const dialog = await restoreBackup(page, "abort");
+  const items = dialog.locator(".backup-list-item");
+  const before = await items.count();
+  await loadButton(page).click(NEXT_LOOK);
+  await expect(dialog.getByText(CHANGED)).toHaveCount(0);
+  // The way back: the state from before the restore.
+  await expect(items).toHaveCount(before + 1);
+});
+
+test("A key in the very moment of the load is seen, not lost (F-447-11)", async ({ page }) => {
+  await openWorld(page);
+  await restoreVersion(page, serverRestores);
+  await closeDialog(page);
+  await expect(loadButton(page)).toBeVisible(NEXT_LOOK);
+  await editor(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  // Holds the last answer of the load, to hand it over in the task that also brings the key.
+  await page.evaluate(() => {
+    const real = window.fetch;
+    const held = window as unknown as { arrive?: () => void };
+    let asked = 0;
+    window.fetch = async (input, init) => {
+      const answer = await real(input, init);
+      if (!String(input).includes("/api/revisions")) return answer;
+      asked += 1;
+      if (asked < 2) return answer;
+      const text = await answer.text();
+      await new Promise<void>((resolve) => {
+        held.arrive = resolve;
+      });
+      return new Response(text, { status: 200, headers: answer.headers });
+    };
+  });
+  await loadButton(page).click();
+  await page.waitForFunction(() => "arrive" in window);
+  await page.evaluate(() => {
+    document.execCommand("insertText", false, "X");
+    (window as unknown as { arrive: () => void }).arrive();
+  });
+  await expect(strip(page).or(conflict(page)).first()).toBeVisible();
+  await expect(editor(page)).toHaveText("Text jetztX");
+  await expect(page.getByText("Neuer Stand geladen.")).toHaveCount(0);
 });
 
 test("A restore the server begins only after the first look is found by a later one", async ({
@@ -456,6 +566,54 @@ test("A chapter title still being composed is not overwritten (F-447-6)", async 
   // Leaving the field ends the composition, so the title is the author's: never lost silently.
   await expect(conflict(page).or(strip(page).getByText(/Beende zuerst/))).toBeVisible();
   await expect(editor(page)).toHaveText("Text jetzt");
+});
+
+/** As a phone keyboard holds the last word: composed and on the page, not yet committed. */
+async function composeWord(page: Page) {
+  await editor(page).click();
+  await page.keyboard.press("ControlOrMeta+End");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.imeSetComposition", { selectionStart: 5, selectionEnd: 5, text: " Wort" });
+  await expect(editor(page)).toHaveText("Text jetzt Wort");
+}
+
+test("A word still composed in the text but saved does not block the load (F-447-12)", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can drive an input method (CDP).");
+  const id = await openWorld(page);
+  await restoreVersion(page, nothing);
+  await closeDialog(page);
+  await composeWord(page);
+  await expect
+    .poll(async () => (await payload(page, id, "manuscript")).chapters[0].body)
+    .toBe("Text jetzt Wort");
+  await write(page, id, "alt");
+  await loadButton(page).click(NEXT_LOOK);
+  await expect(editor(page)).toHaveText("Text alt");
+  await expect(strip(page)).toHaveCount(0);
+  await type(page, " weiter");
+  await expect
+    .poll(async () => (await payload(page, id, "manuscript")).chapters[0].body)
+    .toBe("Text alt weiter");
+});
+
+test("A word composed in the text and not saved is kept for the comparison (F-447-12)", async ({
+  page,
+  browserName,
+}) => {
+  test.skip(browserName !== "chromium", "Only Chromium can drive an input method (CDP).");
+  const id = await openWorld(page);
+  await restoreVersion(page, serverRestores);
+  await closeDialog(page);
+  await expect(loadButton(page)).toBeVisible(NEXT_LOOK);
+  await composeWord(page);
+  await loadButton(page).or(compareButton(page)).click();
+  await conflict(page).getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  await expect(conflict(page)).toContainText("Text jetzt Wort");
+  await expect(conflict(page)).toContainText("Text alt");
+  expect((await payload(page, id, "manuscript")).chapters[0].body).toBe("Text alt");
 });
 
 for (const where of ["the text", "a field"] as const)
