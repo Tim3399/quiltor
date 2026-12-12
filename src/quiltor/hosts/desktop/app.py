@@ -14,6 +14,7 @@ integration) live behind ``quiltor.infrastructure.platform`` ports; this host st
 
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import sys
@@ -38,6 +39,21 @@ from quiltor.infrastructure.platform.startup_limits import DESKTOP_READY_SECONDS
 
 DEFAULT_PORT = 8843
 PORT_ATTEMPTS = 3
+# How often the system is asked for any free port. More than the longest run of neighbours
+# in BLOCKED_PORTS (6665-6669), since a system may hand ports out one after another.
+FREE_PORT_PROBES = 10
+
+# The ports the Fetch standard blocks (https://fetch.spec.whatwg.org/#port-blocking). A
+# browser engine does not load them, so the server would run and the window stay empty.
+# fmt: off
+BLOCKED_PORTS = frozenset({
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101,
+    102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389,
+    427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636,
+    989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+})
+# fmt: on
 
 
 def _redirect_null_streams() -> bool:
@@ -98,8 +114,10 @@ def owner_url(port: int, identity) -> str:
 
 
 def _free_port(preferred: int = DEFAULT_PORT) -> int:
-    for port in (preferred, 0):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    # A rejected port stays bound until the search ends, or the system could name it again.
+    with contextlib.ExitStack() as probes:
+        for port in (preferred, *[0] * FREE_PORT_PROBES):
+            probe = probes.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
             if os.name != "nt":
                 # Asked the way the server binds (allow_reuse_address on POSIX). Without it the
                 # connections of a window closed a moment ago, in TIME_WAIT for up to a minute,
@@ -109,9 +127,11 @@ def _free_port(preferred: int = DEFAULT_PORT) -> int:
                 probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(("127.0.0.1", port))
-                return probe.getsockname()[1]
             except OSError:
                 continue
+            found = probe.getsockname()[1]
+            if found not in BLOCKED_PORTS:
+                return found
     raise RuntimeError("Could not find a free local port to bind the Quiltor server to.")
 
 

@@ -340,3 +340,84 @@ class UsualPortTests(unittest.TestCase):
         client.close()
         server.close()
         self.assertEqual(app._free_port(port), port)
+
+
+class _SystemPorts:
+    """Stands in for the system: names the given ports in turn when asked for port 0."""
+
+    def __init__(self, *named: int, taken: tuple[int, ...] = ()) -> None:
+        self.named = list(named)
+        self.taken = taken
+        self.held: set[int] = set()
+        self.held_at_request: list[set[int]] = []
+        self.sockets = 0
+        self.closed = 0
+
+    def socket(self, *_args) -> "_SystemPortSocket":
+        self.sockets += 1
+        return _SystemPortSocket(self)
+
+
+class _SystemPortSocket:
+    def __init__(self, system: _SystemPorts) -> None:
+        self.system = system
+        self.port = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.system.closed += 1
+        self.system.held.discard(self.port)
+
+    def setsockopt(self, *_args) -> None:
+        return None
+
+    def bind(self, address) -> None:
+        port = address[1]
+        if port in self.system.taken:
+            raise OSError("in use")
+        if port == 0:
+            self.system.held_at_request.append(set(self.system.held))
+            port = self.system.named.pop(0)
+        self.port = port
+        self.system.held.add(port)
+
+    def getsockname(self):
+        return ("127.0.0.1", self.port)
+
+
+class BlockedPortTests(unittest.TestCase):
+    """T-509: a port the Fetch standard blocks never reaches the window."""
+
+    def ask(self, system: _SystemPorts, *preferred: int) -> int:
+        with patch.object(app.socket, "socket", system.socket):
+            return app._free_port(*preferred)
+
+    def test_a_blocked_port_is_passed_over_when_the_usual_one_is_taken(self):
+        system = _SystemPorts(10080, 50123, taken=(app.DEFAULT_PORT,))
+        self.assertEqual(self.ask(system), 50123)
+        self.assertEqual(system.closed, system.sockets)
+
+    def test_a_blocked_port_is_passed_over_on_a_retry(self):
+        system = _SystemPorts(10080, 50123)
+        self.assertEqual(self.ask(system, 0), 50123)
+        self.assertEqual(system.closed, system.sockets)
+
+    def test_rejected_ports_stay_bound_until_another_is_found(self):
+        system = _SystemPorts(6668, 6669, 50123)
+        self.assertEqual(self.ask(system, 0), 50123)
+        self.assertEqual(system.held_at_request, [set(), {6668}, {6668, 6669}])
+        self.assertEqual(system.held, set())
+
+    def test_the_search_ends_with_an_error_and_every_probe_closed(self):
+        blocked = sorted(app.BLOCKED_PORTS)
+        system = _SystemPorts(*blocked, taken=(app.DEFAULT_PORT,))
+        with self.assertRaisesRegex(RuntimeError, "Could not find a free local port"):
+            self.ask(system)
+        self.assertEqual(len(system.held_at_request), app.FREE_PORT_PROBES)
+        self.assertEqual(system.closed, system.sockets)
+        self.assertEqual(system.held, set())
+
+    def test_the_usual_port_is_not_blocked(self):
+        self.assertNotIn(app.DEFAULT_PORT, app.BLOCKED_PORTS)
