@@ -355,6 +355,8 @@ function fakeDocker({ running, alive = () => true, onSleep = () => {}, tick = 20
       alive,
       sleep() {
         state.sleeps++;
+        // A run that never stops waiting fails its test instead of hanging the file.
+        if (state.sleeps > 1000) assert.fail("still waiting after 1000 looks");
         state.time += tick;
         onSleep(state);
       },
