@@ -305,13 +305,25 @@ def list_damaged(
 
 
 def revision_floor(world_id: str, paths: config.SQLitePaths) -> dict[str, int]:
-    """Above every revision any copy of the world ever had, by a wide margin. A copy that cannot
-    be read now is no copy without revisions: busy, and the restore is tried again (T-522)."""
+    """Above every revision any copy of the world ever had, by a wide margin. A copy another
+    program holds is no copy without revisions: busy, and the restore is tried again. A broken
+    one says nothing and stops nothing (T-522)."""
 
-    kept = [evidence_folder(world_id, paths) / name for name in ("first.sqlite3", "latest.sqlite3")]
-    for copy in (*_local_copies(world_id, paths), *(path for path in kept if path.exists())):
-        if file_state(copy) == "held":
-            raise world_held()
+    folder = evidence_folder(world_id, paths)
+    index = paths.data / "history" / world_id / "index.jsonl"
+    for copy in (
+        *_local_copies(world_id, paths),
+        folder / "first.sqlite3",
+        folder / "latest.sqlite3",
+        index,
+    ):
+        try:
+            with copy.open("rb") as file:
+                file.read(1)
+        except FileNotFoundError:
+            continue
+        except PermissionError as error:
+            raise world_held() from error
     floor = dict.fromkeys(_KINDS, 0)
     for meta in copies_meta(world_id, paths, everything=True):
         for kind in _KINDS:

@@ -467,8 +467,9 @@ def discard_expired_previews(*, paths: config.SQLitePaths) -> list[str]:
     removed = []
     for world_id in expired_previews(paths=paths):
         # A file another process holds open (Windows) or one already gone is skipped; the
-        # next sweep tries again. Opening a new preview must not fail over an old one.
-        with contextlib.suppress(OSError, ValueError):
+        # next sweep tries again; so is a broken one (T-522). Opening a new preview must not
+        # fail over an old one.
+        with contextlib.suppress(OSError, ValueError, sqlite3.Error):
             discard_preview_world(world_id, paths=paths)
             removed.append(world_id)
     return removed

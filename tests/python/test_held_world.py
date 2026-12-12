@@ -319,18 +319,67 @@ class HeldWorldTests(_World, unittest.TestCase):
                 self.assertEqual(caught.exception.errno, errno.EBUSY)
 
     def test_a_held_copy_stops_a_restore_before_the_revisions_are_counted(self) -> None:
-        backup = self._keep_backup()
+        self._keep_copies()
+        wanted = self._keep_backup()
         damaged = self._damage("header")
-        real = damaged_worlds.file_state
+        other = self.backups / "backup-20200101-000000.sqlite3"
+        shutil.copy(self.backups / wanted, other)
+        index = self.paths.data / "history" / self.world / "index.jsonl"
+        for copy in (other, index):
+            for name, hold in HOLDS.items():
+                if name == "simulated" and copy == index:
+                    continue  # read_bytes and open are the same refusal here
+                with self.subTest(copy=copy.name, hold=name):
+                    with hold(copy):
+                        status, answer, _ = self._restore("local", wanted)
+                    self.assertEqual(
+                        (status, (answer.get("error") or {}).get("code")), (503, "storage.locked")
+                    )
+                    self.assertEqual(self.database.read_bytes(), damaged)
+                    self.assertEqual(self._set_aside(), [])
 
-        def state(path: Path) -> Any:
-            return "held" if path.name == backup else real(path)
+    def test_a_broken_copy_does_not_stop_a_restore(self) -> None:
+        wanted = self._keep_backup()
+        good = (self.backups / wanted).read_bytes()
+        self._damage("header")
+        broken = {"empty": b"", "header": b"\x00" * 4096, "cut": good[:5000]}
+        # A schema format no SQLite knows: an error that is neither damage nor a held file.
+        broken["format"] = good[:44] + b"\x00\x00\x00\x63" + good[48:]
+        for number, content in enumerate(broken.values()):
+            (self.backups / f"backup-2020010{number + 1}-000000.sqlite3").write_bytes(content)
+        status, answer, _ = self._restore("local", wanted)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self._text(), TEXT)
 
-        with patch.object(damaged_worlds, "file_state", state):
-            status, answer, _ = self._restore("local", backup)
-        self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
-        self.assertEqual(self.database.read_bytes(), damaged)
-        self.assertEqual(self._set_aside(), [])
+    def test_a_broken_old_preview_does_not_stop_a_new_one(self) -> None:
+        previews = [
+            self.server.json("POST", "/api/worlds/open-example", {"lang": "de"})[1]["world"]["id"]
+            for _ in range(2)
+        ]
+        for preview in previews:
+            with (
+                contextlib.closing(
+                    sqlite3.connect(self.paths.worlds / f"{preview}.sqlite3")
+                ) as opened,
+                opened,
+            ):
+                opened.execute(
+                    "UPDATE meta SET value='2020-01-01T00:00:00+00:00' WHERE key=?",
+                    (config.PREVIEW_KEY,),
+                )
+        broken = min(previews)  # the sweep meets it first
+        real = world_catalog.require_owner
+
+        def owner(world_id: str, *args: Any, **options: Any) -> None:
+            if world_id == broken:
+                raise sqlite3.DatabaseError("database disk image is malformed")
+            real(world_id, *args, **options)
+
+        with patch.object(world_catalog, "require_owner", owner):
+            status, answer, _ = self.server.json("POST", "/api/worlds/open-example", {"lang": "de"})
+        self.assertEqual(status, 200, answer)
+        self.assertTrue((self.paths.worlds / f"{broken}.sqlite3").exists())
+        self.assertFalse((self.paths.worlds / f"{max(previews)}.sqlite3").exists())
 
     # ------------------------------------------------------------------ the list
 
