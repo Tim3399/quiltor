@@ -105,6 +105,40 @@ test("never runs more links at once than allowed", async () => {
   assert.equal(peak, 2);
 });
 
+test("every step is named when it starts and when it ends, not only at the end (T-511)", async () => {
+  const said = [];
+  let finishB;
+  const b = new Promise((resolve) => {
+    finishB = resolve;
+  });
+  const running = runCheck(["a", "b", ...RUST_LINKS], {
+    runStep: async () => ({ code: 0, output: "" }),
+    runLink: async (link) => {
+      if (link === "b") await b;
+      return { code: link === "a" ? 1 : 0, output: `${link} output\n` };
+    },
+    jobs: 2,
+    say: (line) => said.push(line.replace(/\d+\.\d+s/, "0.0s")),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // b still runs: it is the one link with a start and no end.
+  assert.deepEqual(said, [
+    "check: start prelude: rust toolchain",
+    "check: end   prelude: rust toolchain -- ok (0.0s)",
+    "check: start a",
+    "check: start b",
+    "check: end   a -- FAILED (0.0s)",
+    "check: start check:format",
+    "check: end   check:format -- ok (0.0s)",
+  ]);
+  finishB();
+  const { results, prelude } = await running;
+  assert.equal(said.at(-1), "check: end   b -- ok (0.0s)");
+  // The report and the exit code are the same as without the lines.
+  assert.equal(exitCode(results, prelude), 1);
+  assert.match(formatReport(results, 0), /^=== a -- FAILED .*\na output\n=== b -- ok/);
+});
+
 test("QUILTOR_CHECK_JOBS overrides the default job count", () => {
   assert.equal(defaultJobs({ QUILTOR_CHECK_JOBS: "3" }), 3);
   assert.ok(defaultJobs({}) >= 1);
