@@ -189,7 +189,10 @@ def _request(
                 raise RuntimeError("Backup endpoint response is too large.")
             return body
     except urllib.error.HTTPError as exc:
-        body = exc.read(MAX_METADATA_BYTES + 1)
+        try:
+            body = exc.read(MAX_METADATA_BYTES + 1)
+        except PermissionError as blocked:
+            raise RuntimeError("Backup endpoint is unreachable.") from blocked
         if len(body) <= MAX_METADATA_BYTES:
             try:
                 value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
@@ -205,7 +208,9 @@ def _request(
                         head=head if isinstance(head, dict) else None,
                     ) from exc
         raise RuntimeError(f"Backup endpoint rejected the request ({exc.code}).") from exc
-    except urllib.error.URLError as exc:
+    except (urllib.error.URLError, PermissionError) as exc:
+        # urllib wraps a connection the system refuses, but not a refusal while the answer is
+        # read. Raw, it would pass for a refused file (T-518).
         raise RuntimeError("Backup endpoint is unreachable.") from exc
 
 
@@ -240,7 +245,10 @@ def _sync_json_request(
                 raise SyncGatewayFailure("sync.invalid_response", status=502)
             value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
     except urllib.error.HTTPError as exc:
-        body = exc.read(MAX_METADATA_BYTES + 1)
+        try:
+            body = exc.read(MAX_METADATA_BYTES + 1)
+        except PermissionError as blocked:
+            raise SyncGatewayFailure("sync.unavailable", status=502) from blocked
         value: Any = {}
         try:
             if len(body) <= MAX_METADATA_BYTES:
