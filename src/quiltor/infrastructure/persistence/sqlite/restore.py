@@ -6,7 +6,6 @@ import contextlib
 import errno
 import os
 import sqlite3
-import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
@@ -40,10 +39,6 @@ CHECKED_NAME = "checked"
 # as ever, but never this one out.
 VERIFIED_NAME = "verified"
 _NAME_TRIES = 100
-# Windows refuses to rename a file another process has open for a moment (a virus scanner, say):
-# ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION. Waited for at most this long, in seconds.
-_HELD_WINERRORS = (5, 32)
-_HELD_WAITS = (0.02, 0.05, 0.1, 0.2, 0.4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,18 +161,6 @@ def _copy(db_path: Path | None, target: Path) -> None:
         source.backup(destination)
 
 
-def _replace_when_free(source: Path, target: Path) -> None:
-    for wait in _HELD_WAITS:
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError as error:
-            if getattr(error, "winerror", None) not in _HELD_WINERRORS:
-                raise
-            time.sleep(wait)
-    os.replace(source, target)
-
-
 def backup_if_due(
     force: bool = False,
     db_path: Path | None = None,
@@ -208,7 +191,7 @@ def backup_if_due(
         if report is not None:
             report(check)
         if check.health != "damaged":
-            _replace_when_free(temp, target)
+            os.replace(temp, target)
     except BaseException:
         # As large as the world; what a crash leaves is swept at a later start (T-435). The
         # failure itself must not be hidden by one of the cleaning up.

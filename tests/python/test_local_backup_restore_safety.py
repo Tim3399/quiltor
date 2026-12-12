@@ -32,51 +32,8 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
     def _restore(self, name):
         restore.restore_backup(name, db_path=self.database, backups_dir=self.backups)
 
-    def _replace_fails(self, times, winerror):
-        """os.replace refused `times` times, as Windows does for a file in use (T-461)."""
-        calls = []
-        replace = os.replace
-
-        def refuse(source, target):
-            calls.append(target)
-            if len(calls) <= times:
-                error = PermissionError(13, "in use")
-                error.winerror = winerror
-                raise error
-            replace(source, target)
-
-        return calls, patch.object(restore.os, "replace", side_effect=refuse)
-
     def _back_up(self):
         return restore.backup_if_due(force=True, db_path=self.database, backups_dir=self.backups)
-
-    def test_a_safety_copy_held_for_a_moment_is_still_put_in_place(self):
-        for winerror in (5, 32):
-            with self.subTest(winerror=winerror):
-                before = len(restore.list_backups(self.backups))
-                calls, refused = self._replace_fails(1, winerror)
-                with refused:
-                    self.assertEqual(self._back_up(), "ok")
-                self.assertEqual(len(calls), 2)
-                self.assertEqual(len(restore.list_backups(self.backups)), before + 1)
-                self.assertEqual(list(self.backups.glob("*.tmp")), [])
-
-    def test_a_safety_copy_that_stays_held_fails_after_a_bounded_wait(self):
-        calls, refused = self._replace_fails(1000, 32)
-        with refused, patch.object(restore.time, "sleep") as sleep:
-            self.assertRaises(PermissionError, self._back_up)
-        self.assertEqual(len(calls), sleep.call_count + 1)
-        self.assertLess(sum(call.args[0] for call in sleep.call_args_list), 1)
-        self.assertEqual(list(self.backups.iterdir()), [])
-
-    def test_any_other_refusal_of_a_safety_copy_is_not_repeated(self):
-        for winerror in (None, 19):
-            with self.subTest(winerror=winerror):
-                calls, refused = self._replace_fails(1, winerror)
-                with refused:
-                    self.assertRaises(PermissionError, self._back_up)
-                self.assertEqual(len(calls), 1)
-                self.assertEqual(list(self.backups.iterdir()), [])
 
     def _clock_stands_still(self):
         """What two processes see that ask in the same tick of the clock (T-461)."""
