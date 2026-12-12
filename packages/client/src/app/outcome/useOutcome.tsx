@@ -37,6 +37,7 @@ interface OutcomePage {
   /** The open world; another one, or none, ends the look. */
   worldId: string | undefined;
   unsaved: boolean;
+  /** Kept from the first render on, so it must read a ref. */
   saving: () => boolean;
   saves: Record<DocumentFamily, { flush: () => Promise<void>; isDirty: () => boolean }>;
   /** What the page shows and what it belongs to; the same objects mean nothing changed. */
@@ -74,7 +75,7 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
       new OutcomeCheck({
         stored: () => quiltorClient.application.documents.storedRevisions(),
         own: ownRevisions,
-        saving: () => pageRef.current.saving(),
+        saving: page.saving,
         syncStatus: () => quiltorClient.application.synchronization.status(),
       }),
   );

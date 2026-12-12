@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import {
@@ -40,7 +40,6 @@ let rerenderPage: () => void;
 
 function Page() {
   const [, again] = useState(0);
-  rerenderPage = () => act(() => again((count) => count + 1));
   const [worldId, setWorldId] = useState("world-1");
   const saves = Object.fromEntries(
     FAMILIES.map((family) => [
@@ -57,7 +56,10 @@ function Page() {
     onConflict: page.onConflict,
     adopt: page.adopt,
   });
-  tracking = outcome;
+  useEffect(() => {
+    rerenderPage = () => act(() => again((count) => count + 1));
+    tracking = outcome;
+  });
   return (
     <div>
       {outcome.notice}
