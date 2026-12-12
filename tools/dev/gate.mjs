@@ -63,6 +63,11 @@ export const EXIT_PLACE_LOST = 98;
 export const DOCKER_ANSWER_MINUTES = 5;
 // How often a waiting run names the runs that hold the places.
 export const TELL_AGAIN_MINUTES = 10;
+// How often a waiting run looks for a free place. Every look costs two docker calls.
+export const LOOK_SECONDS = 10;
+// How long a holder found alive is believed without reading its start time again. Every run
+// looks at every other one, so eight runs at one minute still meant 20 PowerShells in 30 s.
+export const BELIEVE_MINUTES = 5;
 const MINUTE = 60_000;
 
 export function parseArgs(argv) {
@@ -461,6 +466,30 @@ export function holderAlive({ pid, started }, sys) {
   return now === started;
 }
 
+// holderAlive for a run that looks again and again (D-624): on Windows every start time costs a
+// PowerShell, and six waiting runs kept starting them. A holder found alive is believed for
+// BELIEVE_MINUTES as long as its pid is in use. Only "alive" is ever remembered. "Dead" always
+// comes from a fresh look, so nothing is removed because of an old start time, and a pid that
+// now belongs to another process holds its place for BELIEVE_MINUTES at most.
+export function rememberingAlive(sys, now) {
+  const seen = new Map();
+  return (entry) => {
+    const key = `${entry.pid}|${entry.started}`;
+    if (now() - (seen.get(key) ?? -Infinity) < BELIEVE_MINUTES * MINUTE) {
+      try {
+        sys.kill(Number(entry.pid), 0);
+        return true;
+      } catch (e) {
+        if (e.code === "EPERM") return true;
+      }
+    }
+    const alive = holderAlive(entry, sys);
+    if (alive) seen.set(key, now());
+    else seen.delete(key);
+    return alive;
+  };
+}
+
 // What `docker inspect` prints for a label a container does not carry.
 export const NO_VALUE = "<no value>";
 export const INSPECT_FORMAT = [
@@ -637,6 +666,10 @@ function sh(cmd, args, opts = {}) {
   return spawnSync(cmd, args, { encoding: "utf8", ...opts });
 }
 
+function pause() {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, LOOK_SECONDS * 1000);
+}
+
 // A question to Docker, or a small order: it answers in time or counts as unanswered.
 export function ask(args, run = sh) {
   return run("docker", args, { timeout: DOCKER_ANSWER_MINUTES * MINUTE, killSignal: "SIGKILL" });
@@ -709,6 +742,9 @@ const hostSys = {
   processStart: (pid) => processStart(pid),
 };
 
+// One memory for both places of a run.
+const hostAlive = rememberingAlive(hostSys, () => Date.now());
+
 function realDocker(startArgs) {
   return {
     start() {
@@ -747,10 +783,8 @@ function realDocker(startArgs) {
     },
     release,
     now: () => Date.now(),
-    alive: (entry) => holderAlive(entry, hostSys),
-    sleep() {
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000);
-    },
+    alive: hostAlive,
+    sleep: pause,
     say(text) {
       console.error(text);
     },
@@ -906,7 +940,7 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
           ownerFrom(inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash)),
         running: (owner) => ownerRunning(owner, io.ask(["ps", "-q", "--no-trunc"])),
         clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
-        sleep: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000),
+        sleep: pause,
         say: (text) => io.err(text),
         expired: clock.expired,
       });

@@ -48,7 +48,9 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   signal or read counts as alive, and so does a place whose pid or start label is missing or
   unreadable: a run removes only what it knows for certain to be dead (F-496-8). A caller whose
   own start cannot be read is refused (exit 2), since others could not judge its run.
-  Ctrl+C removes the run's own container.
+  A waiting run looks every 10 seconds. It reads the start of a living holder at most every
+  5 minutes, since that takes a PowerShell on Windows, but always freshly before it removes a
+  container (D-624). Ctrl+C removes the run's own container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3). The command's output is

@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   ask,
+  BELIEVE_MINUTES,
   buildArgs,
   CLEAR_STALE_LOCK_SCRIPT,
   commandLabel,
@@ -39,6 +40,7 @@ import {
   populateUntilDone,
   processStart,
   START_UNREADABLE,
+  LOOK_SECONDS,
   lockHash,
   logLine,
   parseArgs,
@@ -47,6 +49,7 @@ import {
   placesFrom,
   populateArgs,
   readLimits,
+  rememberingAlive,
   runArgs,
   runGate,
   sortableTime,
@@ -1198,5 +1201,79 @@ test("gate: a limit or a failure while node_modules are filled keeps the command
   assert.match(lost.log.at(-1), /exit 98 -- .*NOT a result$/);
   for (const r of [slow, red, lost]) {
     assert.ok(!r.calls.some((c) => c.command === "the-command"));
+  }
+});
+
+// A host that counts what costs a PowerShell on Windows; `procs` as for fakeSys.
+function countingSys(procs, options) {
+  const sys = fakeSys(procs, options);
+  const read = [];
+  return {
+    read,
+    kill: sys.kill,
+    processStart(pid) {
+      read.push(pid);
+      return sys.processStart(pid);
+    },
+  };
+}
+
+test("gate: a waiting run reads a living holder's start every 5 minutes, not at every look (D-624)", () => {
+  assert.ok(LOOK_SECONDS >= 10, "every look costs two docker calls");
+  const sys = countingSys({ 11: "s11", 22: "s22" });
+  const looks = (20 * 60) / LOOK_SECONDS;
+  const { state, docker } = fakeDocker({
+    running: [
+      { id: "a", created: "t001", pid: "11", started: "s11" },
+      { id: "b", created: "t002", pid: "22", started: "s22" },
+    ],
+    tick: LOOK_SECONDS * 1000,
+    onSleep(s) {
+      if (s.sleeps === looks) s.containers = s.containers.filter((c) => c.id !== "a");
+    },
+  });
+  docker.alive = rememberingAlive(sys, docker.now);
+  takePlace({ max: 2, docker });
+  assert.equal(state.sleeps, looks, "it waited 20 minutes");
+  // At 0, 5, 10 and 15 minutes; at 20 a has ended and only b is read again.
+  assert.equal(sys.read.filter((pid) => pid === 11).length, 4);
+  assert.equal(sys.read.filter((pid) => pid === 22).length, 5);
+  assert.deepEqual(state.removed, []);
+});
+
+test("gate: a reused pid holds no place for good, and only a fresh look finds a holder dead (D-624)", () => {
+  let time = 0;
+  const procs = { 11: "s11" };
+  const sys = countingSys(procs);
+  const alive = rememberingAlive(sys, () => time);
+  const holder = { pid: "11", started: "s11" };
+  assert.equal(alive(holder), true);
+  // Windows gives the pid to another process: believed for a while, not for good.
+  procs[11] = "later";
+  time = BELIEVE_MINUTES * MIN - 1;
+  assert.equal(alive(holder), true);
+  time = BELIEVE_MINUTES * MIN;
+  assert.equal(alive(holder), false);
+  assert.equal(sys.read.length, 2, "the verdict came from a fresh start time");
+  // "Dead" is not remembered: every such verdict is read again.
+  assert.equal(alive(holder), false);
+  assert.equal(sys.read.length, 3);
+  // Another holder with the same pid is not taken for the first one.
+  assert.equal(alive({ pid: "11", started: "later" }), true);
+  // A pid that is gone is noticed at once.
+  delete procs[11];
+  assert.equal(alive({ pid: "11", started: "later" }), false);
+});
+
+test("gate: what cannot be signalled or read stays alive when remembered, too (F-496-7, F-496-8)", () => {
+  let time = 0;
+  const foreign = rememberingAlive(countingSys({}, { eperm: [4] }), () => time);
+  const unreadable = rememberingAlive(countingSys({ 5: START_UNREADABLE }), () => time);
+  const unlabelled = rememberingAlive(countingSys({}), () => time);
+  for (time of [0, 1000, 2 * BELIEVE_MINUTES * MIN]) {
+    assert.equal(foreign({ pid: "4", started: "s" }), true);
+    assert.equal(unreadable({ pid: "5", started: "s" }), true);
+    assert.equal(unlabelled({ pid: NO_VALUE, started: NO_VALUE }), true);
+    assert.equal(unlabelled({ id: "x", created: "", pid: undefined, unknown: true }), true);
   }
 });
