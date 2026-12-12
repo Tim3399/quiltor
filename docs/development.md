@@ -85,7 +85,7 @@ Browser/E2E tests cover core workspaces, desktop/compact layouts, light/dark mod
 | `npm run check`                                         | All gates in a row, without building.                                                                                                                 |
 | `npm run doctor`                                        | Shows which of the four pinned runtimes deviates from `distribution/toolchains.json`. Without them, `npm run set-version` refuses the version change. |
 | `npm run probe -- "<expression>"`                       | Evaluates an expression in the running application and returns the result as JSON. Optional `--places`, `--storyboard`, `--compact` …                 |
-| `npm run mutate -- <file> --from X --to Y -- <command>` | Undoes a fix and checks whether the test notices. Success means the command fails.                                                                    |
+| `npm run mutate -- <file> --from X --to Y -- <command>` | Undoes a fix and checks whether the test notices. Success means the command passes without the change and fails with it.                              |
 
 `probe` measures through Playwright on purpose, not in the embedded browser window: a hidden
 window does not paint, no `ResizeObserver` fires there, and measurements taken there look like
@@ -102,8 +102,9 @@ node tools/dev/mutate.mjs <file> --from "<fixed text>" --to "<previous text>" --
 node tools/dev/baseline-sheet.mjs
 ```
 
-The mutation helper restores the file afterwards and succeeds only if the test command
-fails. The baseline contact sheet serves on port 4180. Platform-specific screenshots are
+The mutation helper runs the test command twice, first without the change, where it must pass
+(exit 5 if it does not), then with it, where it must fail. It restores the file afterwards.
+`--no-baseline` leaves the first run out; the verdict then says so. The baseline contact sheet serves on port 4180. Platform-specific screenshots are
 kept separately because font rasterisation differs; changed baselines need visual review.
 
 ## Language and internationalization
