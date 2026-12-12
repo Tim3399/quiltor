@@ -93,7 +93,8 @@ class WorldRouteServices:
     example_worlds: Any = None
     # A preview a save is on its way to is not discarded (T-430).
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
-    world_lifecycle: WorldLifecycleLocks = field(default_factory=WorldLifecycleLocks)
+    # No default: a table of its own would exclude nobody (T-502).
+    world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +149,8 @@ class BackupRouteServices:
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
     # The way back to a world whose file cannot be read (T-439-2).
     damaged_worlds: Any = None
-    world_lifecycle: WorldLifecycleLocks = field(default_factory=WorldLifecycleLocks)
+    # No default: a table of its own would exclude nobody (T-502).
+    world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -584,7 +586,7 @@ class WebApplication:
                 self.syncable,
                 self.application.example_worlds,
                 self.active_writes,
-                self.world_lifecycle,
+                world_lifecycle=self.world_lifecycle,
             )
         if path in {"/api/state", "/api/manuscript", "/api/storyboards", "/api/book.pdf"}:
             return DocumentRouteServices(
@@ -630,7 +632,7 @@ class WebApplication:
                 self.syncable,
                 self.forget_world_damage,
                 self.application.damaged_worlds,
-                self.world_lifecycle,
+                world_lifecycle=self.world_lifecycle,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(

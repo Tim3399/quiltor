@@ -11,7 +11,9 @@ from __future__ import annotations
 import ast
 import contextlib
 import errno
+import http.client
 import inspect
+import json
 import os
 import tempfile
 import threading
@@ -35,7 +37,14 @@ from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_example_world_preview import _Server
 
 ROUTES = Path(api_routes.__file__).parent
-LOOKUPS = {"world_from_body", "resolve_world", "_resolve_world_or_respond", "holding", "_lifecycle"}
+LOOKUPS = {
+    "world_from_body",
+    "resolve_world",
+    "_resolve_world_or_respond",
+    "_endpoint_for",
+    "holding",
+    "_lifecycle",
+}
 
 # Every route that removes or moves away a world's files (report D-T-501, fix2). Restores, sync and
 # history write into the live database in place; it never goes missing under a lookup.
@@ -122,6 +131,23 @@ class LockOrderTests(unittest.TestCase):
                 if isinstance(node, ast.expr) and _takes_world_lock(node)
             ]
             self.assertEqual(nested, [], source.name)
+
+    def test_a_route_asks_for_a_worlds_endpoint_only_under_its_lock(self):
+        # F-502-1: the question opens the world, and these routes hold no other lock.
+        calls, guarded = [], []
+        for source in SOURCES:
+            tree = ast.parse(source.read_text(encoding="utf-8"))
+            for found, nodes in (
+                (calls, ast.walk(tree)),
+                (guarded, _under(tree, _takes_world_lock)),
+            ):
+                found.extend(
+                    f"{source.name}:{node.lineno}"
+                    for node in nodes
+                    if isinstance(node, ast.Call) and _name(node.func) == "endpoint_for_world"
+                )
+        self.assertTrue(calls)
+        self.assertEqual(sorted(calls), sorted(guarded))
 
     def test_every_lifecycle_route_takes_a_worlds_lock_before_the_application_lock(self):
         for path in sorted(LIFECYCLE):
@@ -401,6 +427,38 @@ class OpenExampleSweepTests(unittest.TestCase):
         self.assertEqual(len(done), 1)
         self.assertFalse(self._file(old).exists())
 
+    def test_the_sweep_leaves_a_preview_whose_save_is_on_its_way(self):
+        # N1: only a part of the save has arrived. Opening does not wait for the rest, and the
+        # text is there afterwards.
+        old = self._open()
+        url = f"/api/manuscript?world={old}"
+        _, envelope, headers = self.server.json("GET", url)
+        envelope["payload"]["chapters"][0]["body"] += " Ein neuer Satz."
+        body = json.dumps(envelope).encode("utf-8")
+        saving = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=REQUEST_TIMEOUT)
+        self.addCleanup(saving.close)
+        saving.putrequest("PUT", url)
+        saving.putheader("Content-Type", "application/json")
+        saving.putheader("Content-Length", str(len(body)))
+        saving.putheader("If-Match", headers["ETag"])
+        saving.endheaders(body[:10])
+        writes = self.server.application.active_writes
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        underway = False
+        while not underway and time.monotonic() < deadline:
+            with writes.paused(old) as idle:
+                underway = not idle
+            time.sleep(0.01)
+        self.assertTrue(underway, "the save never arrived")
+
+        new = self._open_after([old], lambda: None)  # answers while the save is still held
+        self.assertTrue(self._file(new).exists())
+        saving.send(body[10:])
+        response = saving.getresponse()
+        self.assertEqual(response.status, 200, response.read())
+        kept = self.server.json("GET", url)[1]["payload"]["chapters"][0]["body"]
+        self.assertTrue(kept.endswith(" Ein neuer Satz."), kept)
+
     def test_the_quota_is_asked_and_the_world_made_in_one_section(self):
         # Released in between, a second request could pass the same quota.
         application = self.server.application
@@ -490,6 +548,114 @@ class DamagedRestoreLockTests(unittest.TestCase):
                 self.assertEqual((restored, answers), ([], []), "it did not wait for the lookup")
             asking.join(REQUEST_TIMEOUT)
         self.assertEqual((restored, answers), ([world_id], [200]))
+
+
+class BackupLoginLookupTests(unittest.TestCase):
+    """F-502-1: asking for the login of a world's backup server opens that world."""
+
+    ROUTES = (
+        ("GET", "/api/backup/login"),
+        ("POST", "/api/backup/login"),
+        ("POST", "/api/backup/logout"),
+    )
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.root = Path(self.temp.name)
+        self.server = _Server(self.root)
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.server.close)
+        self.paths = config.SQLitePaths.from_data_directory(self.root)
+        self.backups = self.server.application.application.backups
+
+    def _preview(self) -> str:
+        return self.server.json("POST", "/api/worlds/open-example", {"lang": "de"})[1]["world"][
+            "id"
+        ]
+
+    def _world(self) -> str:
+        return self.server.json(
+            "POST", "/api/worlds/create", {"title": "Entfernt", "backupUrl": ""}
+        )[1]["world"]["id"]
+
+    def _leave(self, world_id: str) -> list[int]:
+        return [self.server.json("POST", "/api/worlds/discard-preview", {"id": world_id})[0]]
+
+    def _purge(self, world_id: str) -> list[int]:
+        return [
+            self.server.json("POST", f"/api/worlds/{command}", {"id": world_id})[0]
+            for command in ("delete", "purge")
+        ]
+
+    def test_a_world_removed_while_its_login_is_asked_for_stays_gone(self):
+        initialize = worlds_adapter.schema.initialize
+        for method, path in self.ROUTES:
+            for make, remove in ((self._preview, self._leave), (self._world, self._purge)):
+                with self.subTest(route=f"{method} {path}", removed=remove.__name__):
+                    world_id = make()
+                    reached, go = threading.Event(), threading.Event()
+
+                    def paused(*args, _reached=reached, _go=go, **kwargs):
+                        if not _reached.is_set():  # the first to open it is the login
+                            _reached.set()
+                            _go.wait(REQUEST_TIMEOUT)
+                        return initialize(*args, **kwargs)
+
+                    asked: list[int] = []
+                    removed: list[int] = []
+
+                    def ask(_asked=asked, _method=method, _url=f"{path}?world={world_id}"):
+                        _asked.append(self.server.json(_method, _url, {})[0])
+
+                    def take_away(_removed=removed, _remove=remove, _id=world_id):
+                        _removed.extend(_remove(_id))
+
+                    with (
+                        patch.object(self.backups, "default_endpoint", lambda: ""),
+                        patch.object(worlds_adapter.schema, "initialize", paused),
+                    ):
+                        asking = threading.Thread(target=ask, daemon=True)
+                        asking.start()
+                        self.assertTrue(reached.wait(REQUEST_TIMEOUT), "the login never paused")
+                        leaving = threading.Thread(target=take_away, daemon=True)
+                        leaving.start()
+                        leaving.join(0.5)  # it waits for the login's lookup
+                        go.set()
+                        asking.join(REQUEST_TIMEOUT)
+                        leaving.join(REQUEST_TIMEOUT)
+                    self.assertEqual(len(asked), 1)
+                    self.assertEqual(set(removed), {200})
+                    self.assertFalse((self.paths.worlds / f"{world_id}.sqlite3").exists())
+                    listed = self.server.json("GET", "/api/worlds")[1]["worlds"]
+                    self.assertNotIn(world_id, [world["id"] for world in listed])
+
+    def test_the_login_server_is_asked_without_any_lock(self):
+        world_id = self._world()
+        application = self.server.application
+        held: list = []
+
+        def asked(answer):
+            def call(*_args):
+                held.append((application.lock.locked(), dict(application.world_lifecycle._entries)))
+                return answer
+
+            return call
+
+        with (
+            patch.object(self.backups, "default_endpoint", lambda: "https://backup.invalid"),
+            patch.object(self.backups, "login_status", asked({"signedIn": False})),
+            patch.object(self.backups, "begin_login", asked("https://login.invalid")),
+            patch.object(self.backups, "end_login", asked(None)),
+        ):
+            for method, path in self.ROUTES:
+                answer = self.server.json(method, f"{path}?world={world_id}", {})
+                self.assertEqual(answer[0], 200, answer)
+        self.assertEqual(held, [(False, {})] * 3)
 
 
 class _CountingLock:

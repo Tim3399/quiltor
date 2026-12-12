@@ -393,12 +393,15 @@ def _endpoint_for(request: Request, app) -> str:
     """
     world_id = request.param("world")
     if world_id:
-        try:
-            # BackupContext already falls back to the account-wide endpoint when
-            # the world names none (SnapshotStore.context), so this is resolved.
-            return app.backups.endpoint_for_world(world_id, request.session.sub)
-        except Exception:  # noqa: S110 - falls through to the default on purpose, see above
-            pass
+        # Asking opens the world, and a world removed meanwhile came back empty (F-502-1).
+        # Outside the `try`, so a lock refused to this thread is not mistaken for a bad id.
+        with app.world_lifecycle.holding(world_id):
+            try:
+                # BackupContext already falls back to the account-wide endpoint when
+                # the world names none (SnapshotStore.context), so this is resolved.
+                return app.backups.endpoint_for_world(world_id, request.session.sub)
+            except Exception:  # noqa: S110 - falls through to the default on purpose, see above
+                pass
     return app.backups.default_endpoint()
 
 

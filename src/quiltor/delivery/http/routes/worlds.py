@@ -52,8 +52,14 @@ def open_example(handler, request: Request, app) -> None:
         expired = app.example_worlds.expired_previews()
     for world_id in expired:
         # Each under its own lifecycle lock, one after the other, never two at once (T-502).
-        with app.world_lifecycle.holding(world_id), app.lock:
-            app.example_worlds.discard_expired(world_id)
+        with (
+            app.world_lifecycle.holding(world_id),
+            app.lock,
+            app.active_writes.paused(world_id) as idle,
+        ):
+            # With a save on its way it stays for the next sweep, as in discard_preview.
+            if idle:
+                app.example_worlds.discard_expired(world_id)
     try:
         # Without a lifecycle lock: nobody knows the new world's id before the answer.
         with app.lock:
