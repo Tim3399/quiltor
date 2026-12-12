@@ -613,10 +613,9 @@ class RealServersTests(processes.TwoProcessTestCase):
                     thread.start()
                 for thread in threads:
                     thread.join(60)
-                # On Windows two processes can be in each other's way over a file of the history
-                # or a safety copy (WinError 5 and 32); such a request wrote nothing and says so.
-                done = [answer for status, answer in answers if status == 200]
-                self.assertTrue(done, answers)
+                # Nor is one in the other's way over a file of the history or a safety copy (T-461).
+                self.assertEqual([status for status, _ in answers], [200] * 4, answers)
+                done = [answer for _, answer in answers]
                 self.assertEqual(done, [done[0]] * len(done))
                 self.assertEqual(self.revision(first.port, world), revision + 1)
                 self.put(second.port, world, "TABB")
