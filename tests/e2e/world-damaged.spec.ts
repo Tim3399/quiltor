@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { Page } from "@playwright/test";
+import { mockRequiredWorldDocuments } from "./support/application-api";
 import { seedManuscriptWorld } from "./support/seed";
 import { expect, test } from "./support/world-fixture";
 
@@ -208,6 +209,11 @@ test("a world another program holds is listed and only opens", async ({ page }) 
       },
     }),
   );
+  // Opening is refused, so none of these is asked for; a world that did open would be empty.
+  await mockRequiredWorldDocuments(page, {
+    manuscript: { chapters: [], words: [], activeSymbols: [] },
+    storyWorld: { nodes: [], edges: [], timeline: [], presence: [] },
+  });
   await page.route("**/api/worlds/open", (route) =>
     route.fulfill({
       status: 503,
