@@ -76,6 +76,8 @@ const categoryManifest = Object.freeze({
 const compiler = new API({ cwd: process.cwd() });
 let compilerSnapshot;
 const openFiles = new Set();
+// Files the snapshot of the current check run covers; undefined outside a run.
+let runFiles;
 
 function normalizedPath(path) {
   return path.split(sep).join("/");
@@ -106,14 +108,44 @@ function hasDebt(debt) {
   );
 }
 
-function parseCurrentSource(file, source) {
-  const absolute = resolve(file);
-  const nextSnapshot = compiler.updateSnapshot(
-    openFiles.has(absolute) ? { fileChanges: { invalidateAll: true } } : { openFiles: [absolute] },
-  );
+function replaceSnapshot(change) {
+  const nextSnapshot = compiler.updateSnapshot(change);
   compilerSnapshot?.dispose();
   compilerSnapshot = nextSnapshot;
-  openFiles.add(absolute);
+}
+
+/**
+ * Parse every file of one check run from a single snapshot: TypeScript resolves the whole project
+ * again for each snapshot. TypeScript keeps the text of an open file even when everything is
+ * invalidated, so files opened before are closed first; a later run in the same process sees the
+ * files as they are then. A file outside `paths` still gets its own snapshot.
+ */
+function withRunSnapshot(paths, run) {
+  const files = new Set(paths.map((path) => resolve(path)));
+  if (openFiles.size) {
+    replaceSnapshot({ closeFiles: [...openFiles], fileChanges: { invalidateAll: true } });
+    openFiles.clear();
+  }
+  replaceSnapshot({ openFiles: [...files], fileChanges: { invalidateAll: true } });
+  for (const file of files) openFiles.add(file);
+  runFiles = files;
+  try {
+    return run();
+  } finally {
+    runFiles = undefined;
+  }
+}
+
+function parseCurrentSource(file, source) {
+  const absolute = resolve(file);
+  if (!runFiles?.has(absolute)) {
+    replaceSnapshot(
+      openFiles.has(absolute)
+        ? { fileChanges: { invalidateAll: true } }
+        : { openFiles: [absolute] },
+    );
+    openFiles.add(absolute);
+  }
   const project = compilerSnapshot.getDefaultProjectForFile(absolute);
   const sourceFile = project?.program.getSourceFile(absolute);
   if (!project || !sourceFile || sourceFile.text !== source) {
@@ -269,11 +301,14 @@ export function createDesignSystemDebtManifest(files) {
 
 export function scanDesignSystemDebt(repositoryRoot) {
   const files = {};
-  for (const file of discoverDesignSystemDebtFiles(repositoryRoot)) {
-    const path = normalizedPath(relative(repositoryRoot, file));
-    const debt = analyzeDesignSystemDebtSource({ file, source: readFileSync(file, "utf8") });
-    if (hasDebt(debt)) files[path] = debt;
-  }
+  const sources = discoverDesignSystemDebtFiles(repositoryRoot);
+  withRunSnapshot(sources, () => {
+    for (const file of sources) {
+      const path = normalizedPath(relative(repositoryRoot, file));
+      const debt = analyzeDesignSystemDebtSource({ file, source: readFileSync(file, "utf8") });
+      if (hasDebt(debt)) files[path] = debt;
+    }
+  });
   return createDesignSystemDebtManifest(files);
 }
 

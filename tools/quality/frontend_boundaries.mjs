@@ -24,6 +24,8 @@ import {
 const compiler = new API({ cwd: process.cwd() });
 let compilerSnapshot;
 const openFiles = new Set();
+// Files the snapshot of the current check run covers; undefined outside a run.
+let runFiles;
 
 export const frontendSourceExtensions = Object.freeze([
   ".ts",
@@ -42,7 +44,36 @@ export const frontendBoundaryParserContract = Object.freeze({
   api: "typescript/unstable/sync",
 });
 
+function replaceSnapshot(change) {
+  const nextSnapshot = compiler.updateSnapshot(change);
+  compilerSnapshot?.dispose();
+  compilerSnapshot = nextSnapshot;
+}
+
+/**
+ * Parse every file of one check run from a single snapshot: TypeScript resolves the whole project
+ * again for each snapshot. TypeScript keeps the text of an open file even when everything is
+ * invalidated, so files opened before are closed first; a later run in the same process sees the
+ * files as they are then. A file outside `paths` still gets its own snapshot.
+ * The run ends with endFrontendBoundaryRun().
+ */
+export function beginFrontendBoundaryRun(paths) {
+  const files = new Set(paths.map((path) => resolve(path)));
+  if (openFiles.size) {
+    replaceSnapshot({ closeFiles: [...openFiles], fileChanges: { invalidateAll: true } });
+    openFiles.clear();
+  }
+  replaceSnapshot({ openFiles: [...files], fileChanges: { invalidateAll: true } });
+  for (const file of files) openFiles.add(file);
+  runFiles = files;
+}
+
+export function endFrontendBoundaryRun() {
+  runFiles = undefined;
+}
+
 export function closeFrontendBoundaryParser() {
+  endFrontendBoundaryRun();
   compilerSnapshot?.dispose();
   compilerSnapshot = undefined;
   compiler.close();
@@ -55,12 +86,14 @@ function isWithin(root, candidate) {
 
 function parsedDependencies(file, source) {
   const absolute = resolve(file);
-  const nextSnapshot = compiler.updateSnapshot(
-    openFiles.has(absolute) ? { fileChanges: { invalidateAll: true } } : { openFiles: [absolute] },
-  );
-  compilerSnapshot?.dispose();
-  compilerSnapshot = nextSnapshot;
-  openFiles.add(absolute);
+  if (!runFiles?.has(absolute)) {
+    replaceSnapshot(
+      openFiles.has(absolute)
+        ? { fileChanges: { invalidateAll: true } }
+        : { openFiles: [absolute] },
+    );
+    openFiles.add(absolute);
+  }
   const project = compilerSnapshot.getDefaultProjectForFile(absolute);
   const sourceFile = project?.program.getSourceFile(absolute);
   if (!project || !sourceFile || sourceFile.text !== source) {
