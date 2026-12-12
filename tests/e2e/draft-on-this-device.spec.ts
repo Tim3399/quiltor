@@ -4,9 +4,12 @@ import type { BrowserContext, Page } from "@playwright/test";
 import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import {
   chapters,
+  cutOff,
   editor,
+  hang,
   loseAnswers,
   openEditor,
+  reconnect,
   retryButton,
   stored,
   type,
@@ -102,18 +105,6 @@ const drafts = (page: Page) =>
       .map((key) => JSON.parse(localStorage.getItem(key) ?? "{}").value.chapters[0].body as string),
   );
 
-/** Nothing of the world gets through any more, while the page itself still does. */
-async function cutOff(page: Page) {
-  await page.route("**/api/manuscript?*", (route) =>
-    route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
-  );
-}
-async function hang(page: Page) {
-  await page.route("**/api/manuscript?*", (route) =>
-    route.request().method() === "PUT" ? undefined : route.fallback(),
-  );
-}
-
 /** Opens the world in a fresh tab of the same browser and takes the offered draft over. */
 async function adoptInNewTab(context: BrowserContext, worldId: string, text: string) {
   const again = await context.newPage();
@@ -146,7 +137,7 @@ test("Typed offline, reloaded: offered, taken over, saved, nothing left", async 
   await cutOff(page);
   await context.setOffline(false);
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await adopt(page, "Eins offline");
   expect(await stored(page, world.id)).toBe("Eins offline");
   await expect.poll(() => drafts(page)).toEqual([]);
@@ -177,7 +168,7 @@ test("Reloaded within the first moment after typing: not lost", async ({ page })
   await cutOff(page);
   await type(page, " sofort");
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await adopt(page, "Eins sofort");
   expect(await stored(page, world.id)).toBe("Eins sofort");
 });
@@ -210,7 +201,7 @@ test("Browser back while a save hangs: offered when the world is opened again", 
   await type(page, " zurück");
   await sent;
   await page.goBack();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await page.goto(`/?world=${world.id}`);
   await adopt(page, "Eins zurück");
   expect(await stored(page, world.id)).toBe("Eins zurück");
@@ -292,7 +283,7 @@ test("Answer lost, typed on, reloaded, taken over: no conflict", async ({ page }
   await type(page, "B");
   await expect.poll(() => drafts(page)).toEqual(["Eins AB"]);
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await adopt(page, "Eins AB");
   expect(statuses).toEqual([200]);
   expect(await stored(page, world.id)).toBe("Eins AB");
@@ -334,14 +325,14 @@ test("Taken over, answer lost, offer closed, something else saved: still offered
   await type(page, " Entwurf");
   await expect(notice(page)).toContainText(KEPT);
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await offerShown(page);
   // The save that takes it over never reaches the server; only then is what follows a conflict.
   await cutOff(page);
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(page.getByRole("dialog").getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Dialog schließen" }).click();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   const saved = page.waitForResponse(
     (response) => response.request().method() === "PUT" && response.ok(),
   );
@@ -363,7 +354,7 @@ async function slowTakeover(page: Page) {
   await type(page, " entwurf");
   await expect(notice(page)).toContainText(KEPT);
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await offerShown(page);
   const puts: string[] = [];
   let answer: () => void = () => undefined;
@@ -439,7 +430,7 @@ async function offeredOnOwnVersion(page: Page) {
     delete draft.saves;
     localStorage.setItem(own.replace(/[^:]+$/, "zu"), JSON.stringify(draft));
   });
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await retryButton(page).click();
   await expect.poll(() => stored(page, world.id)).toBe("Eins A");
   await offerShown(page);
@@ -535,7 +526,7 @@ test("A takeover unanswered for 30 s can be given up; its late answer changes no
   await type(page, " entwurf");
   await expect(notice(page)).toContainText(KEPT);
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await offerShown(page);
   let answer: () => void = () => undefined;
   const answered = new Promise<void>((resolve) => {
@@ -574,7 +565,7 @@ test("Typed without a connection: saved on its own once there is one again", asy
   await cutOff(page);
   await type(page, " von selbst");
   await expect(notice(page)).toContainText(KEPT);
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await page.clock.fastForward("00:06");
   await expect.poll(() => stored(page, world.id)).toBe("Eins von selbst");
   await expect(notice(page)).toHaveCount(0);
@@ -616,6 +607,6 @@ test("Storage full: says so, makes room in the list, keeps the draft then", asyn
   await list.getByRole("button", { name: "Dialog schließen" }).click();
   expect(await drafts(page)).toEqual(["Eins passt nicht"]);
   await page.reload();
-  await page.unroute("**/api/manuscript?*");
+  await reconnect(page);
   await adopt(page, "Eins passt nicht");
 });

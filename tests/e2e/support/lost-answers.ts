@@ -37,6 +37,36 @@ export async function loseAnswers(
   return statuses;
 }
 
+type Connection = "open" | "cut" | "hanging";
+/** Per page, so that neither a second page nor the next test of the worker inherits it. */
+const connections = new WeakMap<Page, { state: Connection }>();
+
+async function setConnection(page: Page, state: Connection): Promise<void> {
+  const known = connections.get(page);
+  if (known) {
+    known.state = state;
+    return;
+  }
+  const connection = { state };
+  connections.set(page, connection);
+  // A pattern of its own: `page.unroute("**/api/manuscript?*")` takes a test's route away, not this.
+  await page.route(/\/api\/manuscript\?/, (route) => {
+    if (route.request().method() !== "PUT" || connection.state === "open") return route.fallback();
+    return connection.state === "cut" ? route.abort("connectionreset") : undefined;
+  });
+}
+
+/** Manuscript saves fail as without a connection, until `reconnect`. */
+export const cutOff = (page: Page) => setConnection(page, "cut");
+/** Manuscript saves stay unanswered, until `reconnect`. */
+export const hang = (page: Page) => setConnection(page, "hanging");
+/**
+ * Lets saves through again and leaves the route in place. Taking a page's last route away turns
+ * Playwright's interception off; the requests a page sends at that moment, such as the first ones
+ * after a reload, are then never answered (T-499).
+ */
+export const reconnect = (page: Page) => setConnection(page, "open");
+
 export async function type(page: Page, text: string) {
   await editor(page).click();
   await page.keyboard.press("ControlOrMeta+End");
