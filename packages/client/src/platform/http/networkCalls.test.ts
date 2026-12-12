@@ -32,15 +32,23 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
-/** How often each source file matches, comments left out. */
+/**
+ * Each source file's name and code, comments left out. Read once while this file loads: on a
+ * slow disk the reading alone can take longer than one test or hook may (T-514).
+ */
+const SOURCE_CODE = sourceFiles(SOURCES).map((path) => ({
+  name: relative(SOURCES, path).replaceAll("\\", "/"),
+  code: readFileSync(path, "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|\s)\/\/.*$/gm, ""),
+}));
+
+/** How often each source file matches. */
 function mentions(pattern: RegExp): Record<string, number> {
   const found: Record<string, number> = {};
-  for (const path of sourceFiles(SOURCES)) {
-    const code = readFileSync(path, "utf8")
-      .replace(/\/\*[\s\S]*?\*\//g, "")
-      .replace(/(^|\s)\/\/.*$/gm, "");
+  for (const { name, code } of SOURCE_CODE) {
     const count = code.match(pattern)?.length ?? 0;
-    if (count) found[relative(SOURCES, path).replaceAll("\\", "/")] = count;
+    if (count) found[name] = count;
   }
   return found;
 }
