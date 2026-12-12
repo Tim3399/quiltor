@@ -117,8 +117,8 @@ function HoldButton({
   const timer = useRef<number | null>(null);
   const completed = useRef(false);
   // A hold ends only through the input that started it: a pointer leaving the button must
-  // not cancel a keyboard hold (WebKit fires pointerleave when the button resizes under a
-  // resting mouse), and a key going up must not cancel a pointer hold.
+  // not cancel a keyboard hold (the shorter label once moved the button to the other footer
+  // row, away from a resting mouse), and a key going up must not cancel a pointer hold.
   const source = useRef<"pointer" | "key" | null>(null);
 
   const cancel = () => {

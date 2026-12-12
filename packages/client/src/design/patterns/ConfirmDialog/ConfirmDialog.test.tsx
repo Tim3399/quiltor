@@ -91,7 +91,7 @@ describe("ConfirmDialog", () => {
       );
       const button = screen.getByRole("button", { name: labels.accessible });
       fireEvent.pointerDown(button, { pointerId: 1 });
-      expect(button).toHaveTextContent(labels.active);
+      expect(button.querySelector("[data-shown]")).toHaveTextContent(labels.active);
       await vi.advanceTimersByTimeAsync(200);
       expect(onConfirm).toHaveBeenCalledOnce();
       expect(onClose).toHaveBeenCalledOnce();
@@ -126,7 +126,7 @@ describe("ConfirmDialog", () => {
       fireEvent.pointerUp(button, { pointerId: 1 });
       await vi.advanceTimersByTimeAsync(200);
       expect(onConfirm).not.toHaveBeenCalled();
-      expect(button).toHaveTextContent(labels.idle);
+      expect(button.querySelector("[data-shown]")).toHaveTextContent(labels.idle);
     } finally {
       vi.useRealTimers();
     }
@@ -154,7 +154,7 @@ describe("ConfirmDialog", () => {
       fireEvent.pointerDown(button, { button: 2, pointerId: 1 });
       await vi.advanceTimersByTimeAsync(200);
       expect(onConfirm).not.toHaveBeenCalled();
-      expect(button).toHaveTextContent(labels.idle);
+      expect(button.querySelector("[data-shown]")).toHaveTextContent(labels.idle);
     } finally {
       vi.useRealTimers();
     }
@@ -191,8 +191,8 @@ describe("ConfirmDialog", () => {
     }
   });
 
-  // D-CI-48133783358 b: on WebKit the button resized under a resting mouse while a key was
-  // held; the pointerleave that followed cancelled the keyboard hold.
+  // D-CI-48133783358 b: while a key was held, the shorter label moved the button to the other
+  // footer row, away from a resting mouse; the pointerleave cancelled the keyboard hold.
   it("keeps a keyboard hold when the pointer leaves the button", async () => {
     vi.useFakeTimers();
     try {
@@ -216,6 +216,37 @@ describe("ConfirmDialog", () => {
       await vi.advanceTimersByTimeAsync(40);
       fireEvent.pointerLeave(button);
       fireEvent.pointerUp(button);
+      await vi.advanceTimersByTimeAsync(200);
+      expect(onConfirm).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps a pointer hold when a key is released", async () => {
+    vi.useFakeTimers();
+    try {
+      const onConfirm = vi.fn();
+      render(
+        <ConfirmDialog
+          confirmation="hold"
+          holdDurationMs={100}
+          holdLabels={labels}
+          title="Element löschen?"
+          description="Das Element wird entfernt."
+          closeLabel="Dialog schließen"
+          cancelLabel="Zurück"
+          confirmLabel="Element löschen"
+          onConfirm={onConfirm}
+          onClose={() => undefined}
+        />,
+      );
+      const button = screen.getByRole("button", { name: labels.accessible });
+      fireEvent.pointerDown(button, { pointerId: 1 });
+      await vi.advanceTimersByTimeAsync(40);
+      fireEvent.keyDown(button, { key: " " });
+      fireEvent.keyUp(button, { key: " " });
+      expect(onConfirm).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(200);
       expect(onConfirm).toHaveBeenCalledOnce();
     } finally {
