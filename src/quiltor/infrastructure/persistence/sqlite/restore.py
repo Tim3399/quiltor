@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import time
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
@@ -37,6 +38,10 @@ CHECKED_NAME = "checked"
 # Names the newest backup a check found healthy. While checks cannot be made, backups rotate
 # as ever, but never this one out.
 VERIFIED_NAME = "verified"
+# Windows refuses to rename a file another process has open for a moment (a virus scanner, say):
+# ERROR_ACCESS_DENIED and ERROR_SHARING_VIOLATION. Waited for at most this long, in seconds.
+_HELD_WINERRORS = (5, 32)
+_HELD_WAITS = (0.02, 0.05, 0.1, 0.2, 0.4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,6 +133,18 @@ def _copy(db_path: Path | None, target: Path) -> None:
         source.backup(destination)
 
 
+def _replace_when_free(source: Path, target: Path) -> None:
+    for wait in _HELD_WAITS:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError as error:
+            if getattr(error, "winerror", None) not in _HELD_WINERRORS:
+                raise
+            time.sleep(wait)
+    os.replace(source, target)
+
+
 def backup_if_due(
     force: bool = False,
     db_path: Path | None = None,
@@ -162,7 +179,7 @@ def backup_if_due(
         keep_damaged(temp, destination_dir)
         return check.health
     try:
-        os.replace(temp, target)
+        _replace_when_free(temp, target)
     except BaseException:
         with suppress(OSError):
             temp.unlink(missing_ok=True)
