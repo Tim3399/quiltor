@@ -395,10 +395,19 @@ test("A key in the very moment of the load is seen, not lost (F-447-11)", async 
       asked += 1;
       if (asked < 2) return answer;
       const text = await answer.text();
+      // Read already: a real body would take another task, in which the key is rendered.
+      const read = {
+        ok: true,
+        status: 200,
+        headers: answer.headers,
+        text: () => Promise.resolve(text),
+        json: () => Promise.resolve(JSON.parse(text)),
+        clone: () => read,
+      } as unknown as Response;
       await new Promise<void>((resolve) => {
         held.arrive = resolve;
       });
-      return new Response(text, { status: 200, headers: answer.headers });
+      return read;
     };
   });
   await loadButton(page).click();
