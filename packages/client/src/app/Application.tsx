@@ -963,6 +963,7 @@ export function App() {
         { ...binding },
         true,
       );
+      drafts.offerAgain();
     },
   });
   const { succeeded: endOutcome } = outcome;

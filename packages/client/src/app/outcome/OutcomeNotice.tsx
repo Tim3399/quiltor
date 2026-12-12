@@ -25,8 +25,9 @@ export function OutcomeNotice({
   busy: boolean;
   trouble: OutcomeTrouble | null;
   onCheck: () => void;
-  onLoad: () => void;
-  onCompare: () => void;
+  /** With the pressed button, which may be gone afterwards. */
+  onLoad: (button: HTMLElement) => void;
+  onCompare: (button: HTMLElement) => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
@@ -42,7 +43,12 @@ export function OutcomeNotice({
         tone="warning"
         action={
           <div className="outcome-actions">
-            <Button appearance="primary" size="compact" loading={busy} onClick={onCompare}>
+            <Button
+              appearance="primary"
+              size="compact"
+              loading={busy}
+              onClick={(event) => onCompare(event.currentTarget)}
+            >
               {t("outcomeCompare")}
             </Button>
             {close}
@@ -63,7 +69,15 @@ export function OutcomeNotice({
       action={
         <div className="outcome-actions">
           {view === "changed" ? (
-            <Button appearance="primary" size="compact" loading={busy} onClick={onLoad}>
+            <Button
+              appearance="primary"
+              size="compact"
+              loading={busy}
+              // Leaving a field may change this message, and the click would land on nothing:
+              // the field is left by the click itself.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => onLoad(event.currentTarget)}
+            >
               {t("outcomeLoad")}
             </Button>
           ) : (

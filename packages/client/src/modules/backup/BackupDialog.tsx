@@ -194,6 +194,7 @@ export function BackupDialog({
             })}
           </p>
         )}
+        {outcome?.notice}
         {error && <Alert tone="danger">{error}</Alert>}
         {restoreWarning && (
           <Alert tone="warning">

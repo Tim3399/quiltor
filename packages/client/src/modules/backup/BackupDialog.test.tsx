@@ -373,7 +373,7 @@ describe("BackupDialog", () => {
           onDocumentsReplaced={onDocumentsReplaced}
           flush={vi.fn().mockResolvedValue(undefined)}
           onClose={vi.fn()}
-          outcome={{ ...outcomeStub, failed }}
+          outcome={{ ...outcomeStub, failed, notice: unclear && <p>Ausgang unklar</p> }}
         />
       </I18nProvider>,
     );
@@ -395,6 +395,7 @@ describe("BackupDialog", () => {
     expect(onDocumentsReplaced).not.toHaveBeenCalled();
     if (unclear) expect(screen.queryByText("Verbindung weg")).toBeNull();
     else expect(screen.getByText("Verbindung weg")).toBeVisible();
+    if (unclear) expect(screen.getByText("Ausgang unklar")).toBeVisible();
   });
 
   it("sends the key of a click whose outcome is unknown again, and a new one for a known", async () => {

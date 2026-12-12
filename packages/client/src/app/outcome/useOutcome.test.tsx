@@ -200,6 +200,13 @@ describe("loading the new state", () => {
     expect(page.adopt).not.toHaveBeenCalled();
   });
 
+  it("does not leave the field before the click, which a changed message would swallow", async () => {
+    await failed();
+    const button = screen.getByRole("button", { name: "Neuen Stand laden" });
+    // False: the default, taking the focus, was prevented.
+    expect(fireEvent.mouseDown(button)).toBe(false);
+  });
+
   it("loads nothing after a save that failed for another reason", async () => {
     await failed();
     page.flush.storyboards = vi.fn().mockRejectedValue(lost);

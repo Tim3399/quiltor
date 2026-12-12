@@ -129,11 +129,9 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
   }, []);
 
   const run = useCallback(
-    async (load: boolean) => {
+    async (load: boolean, button: HTMLElement) => {
       if (busyRef.current) return;
-      pressedIn.current = document.activeElement?.closest(".outcome-actions")
-        ? document.activeElement
-        : null;
+      pressedIn.current = button;
       setTrouble(null);
       const unfinished = leaveField();
       if (unfinished) {
@@ -196,8 +194,8 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
       busy={busy}
       trouble={trouble}
       onCheck={check.ask}
-      onLoad={() => void run(true)}
-      onCompare={() => void run(false)}
+      onLoad={(button) => void run(true, button)}
+      onCompare={(button) => void run(false, button)}
       onClose={check.close}
     />
   );

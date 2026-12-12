@@ -489,6 +489,8 @@ export function useDrafts({
     setOffer(null);
     setPostponed((current) => [...current, found.key]);
   }, []);
+  /** A newer state was loaded into the page: that is such a visit (T-447). */
+  const offerAgain = useCallback(() => setPostponed([]), []);
   const discard = useCallback(
     (found: FoundDraft) => {
       removeFoundDraft(found);
@@ -579,6 +581,7 @@ export function useDrafts({
     states,
     offer,
     postpone,
+    offerAgain,
     discard,
     decided,
     goOnWith,
