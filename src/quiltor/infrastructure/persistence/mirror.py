@@ -484,7 +484,9 @@ def set_aside(path: Path, now: Callable[[], datetime] = datetime.now) -> Path:
         candidate = path.with_name(hand_name(stamp, path.name, attempt))
         if publish_exclusively(path, candidate):
             try:
-                path.unlink()
+                # Gone already where there are no hard links: the publishing was a rename, and
+                # the candidate is the only copy of the person's text (T-522).
+                path.unlink(missing_ok=True)
             except OSError:
                 # Held by another program: one name for it, not a new copy at every save.
                 candidate.unlink(missing_ok=True)
