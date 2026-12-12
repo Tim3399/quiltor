@@ -329,12 +329,13 @@ class _PrivacyServer(_LiveServer):
     def scenario_worlds(self):
         self.assertEqual(self.request("GET", self.manuscript_path(CANARIES["query_world"]))[0], 400)
         self.assertEqual(self.request("GET", self.manuscript_path(UNRESOLVED_WORLD))[0], 404)
-        with patch.object(
-            type(self.application),
-            "resolve_world",
-            side_effect=PermissionError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]),
+        # Another account's world, and one whose file the system refuses (T-518).
+        for error, status in (
+            (PermissionError(CANARIES["exception"]), 403),
+            (PermissionError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]), 503),
         ):
-            self.assertEqual(self.request("GET", self.manuscript_path())[0], 403)
+            with patch.object(type(self.application), "resolve_world", side_effect=error):
+                self.assertEqual(self.request("GET", self.manuscript_path())[0], status)
         self.request(
             "POST", "/api/assistant/jobs", {"worldId": CANARIES["query_world"], "kind": "x"}
         )
@@ -575,6 +576,24 @@ class _PrivacyServer(_LiveServer):
             ):
                 self.request("PUT", self.manuscript_path(), self.envelope())
 
+    def scenario_backup_rotation(self):
+        # An old backup that cannot be removed: the line names the world, never the file.
+        unlink = Path.unlink
+
+        def refuse(path, missing_ok=False):
+            if path.name == CANARIES["file_path"]:
+                raise PermissionError(errno.EACCES, CANARIES["exception"], str(path))
+            unlink(path, missing_ok=missing_ok)
+
+        with (
+            patch.object(restore_module, "_due", return_value=True),
+            patch.object(
+                restore_module, "expired_backups", return_value=[Path(CANARIES["file_path"])]
+            ),
+            patch.object(Path, "unlink", refuse),
+        ):
+            self.request("PUT", self.manuscript_path(), self.envelope())
+
     def scenario_assistant_result_discarded(self):
         # An orderly end puts the running job back, so the result the model then returns is
         # dropped (T-453): the line names the job's id and nothing of the job's content.
@@ -657,6 +676,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_label",
         "scenario_pdf",
         "scenario_damaged_copy",
+        "scenario_backup_rotation",
         "scenario_start_lock",
         "scenario_staging_sweep",
     )
@@ -692,6 +712,11 @@ class ServerLogPrivacyTests(_PrivacyServer):
     def test_an_unhandled_failure_logs_frames_but_not_its_text(self):
         self.scenario_unhandled()
         self.assertIn("http.unhandled", self.events())
+        self.assert_clean()
+
+    def test_an_old_backup_that_stays_is_logged_without_its_name(self):
+        self.scenario_backup_rotation()
+        self.assertIn("backup.rotation_failed", self.events())
         self.assert_clean()
 
     def test_a_storage_failure_logs_codes_but_no_path_or_text(self):

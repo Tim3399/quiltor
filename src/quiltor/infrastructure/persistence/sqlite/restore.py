@@ -172,10 +172,13 @@ def backup_if_due(
     db_path: Path | None = None,
     backups_dir: Path | None = None,
     report: Callable[[CopyCheck], None] | None = None,
+    report_rotation: Callable[[OSError], None] | None = None,
 ) -> str | None:
     """Copy the world when it is time, and say how the copy is; None when nothing was copied.
 
     A damaged copy rotates nothing out; one that could not be checked never the last verified.
+    An old backup that cannot be removed stays for the next rotation and never fails the save:
+    the new one is in place by then (T-518). `report_rotation` hears of the first such error.
     """
     destination_dir = backups_dir or config.BACKUPS
     destination_dir.mkdir(parents=True, exist_ok=True)
@@ -209,8 +212,14 @@ def backup_if_due(
         return check.health
     if check.health == "ok":
         _remember_verified(target)
+    refused: OSError | None = None
     for old in expired_backups([*files, target], _last_verified(destination_dir)):
-        old.unlink(missing_ok=True)
+        try:
+            old.unlink(missing_ok=True)
+        except OSError as error:
+            refused = refused or error
+    if refused is not None and report_rotation is not None:
+        report_rotation(refused)
     return check.health
 
 
@@ -315,6 +324,7 @@ def restore_backup(
     previous_revisions: dict[str, int] | None = None,
     request: RestoreRequest | None = None,
     report: Callable[[CopyCheck], None] | None = None,
+    report_rotation: Callable[[OSError], None] | None = None,
 ) -> None:
     source_dir = backups_dir or config.BACKUPS
     with staged_backup(name, source_dir) as staged:
@@ -337,7 +347,13 @@ def restore_backup(
         # A world whose file was set aside (T-439-2) has nothing to keep: a copy of the missing
         # file would be an empty database, the newest backup (F-439-16).
         if target.is_file():
-            backup_if_due(force=True, db_path=db_path, backups_dir=source_dir, report=report)
+            backup_if_due(
+                force=True,
+                db_path=db_path,
+                backups_dir=source_dir,
+                report=report,
+                report_rotation=report_rotation,
+            )
         with closing(connect(staged.path)) as source, closing(connect(db_path)) as destination:
             copy_database(source, destination, confirm=confirm)
 

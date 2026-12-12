@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,18 @@ class SQLiteBackupRepository:
             name = "backup.check_failed"
         self._structured_logger.event("warning", name, world_id=world_id, **check.log_fields())
 
+    def _report_rotation(self, world_id: str, error: OSError) -> None:
+        if self._structured_logger is None:
+            return
+        self._structured_logger.event(
+            "warning",
+            "backup.rotation_failed",
+            world_id=world_id,
+            error_type=type(error).__name__,
+            errno=error.errno,
+            errno_name=errno.errorcode.get(error.errno) if error.errno is not None else None,
+        )
+
     @property
     def interval_seconds(self) -> int:
         return restore.BACKUP_INTERVAL
@@ -43,6 +56,7 @@ class SQLiteBackupRepository:
             db_path=database,
             backups_dir=backups,
             report=lambda check: self._report(database.stem, check),
+            report_rotation=lambda error: self._report_rotation(database.stem, error),
         )
 
     def keep_damaged(self, database: Path, backups: Path) -> None:
@@ -70,6 +84,7 @@ class SQLiteBackupRepository:
             previous_revisions=previous_revisions,
             request=request,
             report=lambda check: self._report(database.stem, check),
+            report_rotation=lambda error: self._report_rotation(database.stem, error),
         )
 
     def find_restore(self, database: Path, key: str, owner_sub: str | None = None) -> RestoreLookup:

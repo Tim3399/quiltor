@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import os
@@ -229,6 +230,35 @@ class GrammarRouteTests(unittest.TestCase):
         app = SimpleNamespace(writing_assistance=SimpleNamespace(check=check))
         routes.check(Handler(), Request(path="/api/writing-assistance/check"), app)
         self.assertEqual(sent, ["writing_assistance.java_missing"])
+
+    def test_a_port_or_java_the_system_refuses_is_not_a_missing_consent(self):
+        from types import SimpleNamespace
+
+        from quiltor.delivery.http.routes import Request
+        from quiltor.delivery.http.routes import writing_assistance as routes
+
+        for error, expected in (
+            (PermissionError("not enabled"), (403, "writing_assistance.external_opt_in_required")),
+            (
+                PermissionError(errno.EACCES, "Permission denied", "java"),
+                (503, "writing_assistance.grammar_unavailable"),
+            ),
+        ):
+            with self.subTest(expected):
+                sent = []
+
+                def check(*_arguments, error=error):
+                    raise error
+
+                handler = SimpleNamespace(
+                    _read_json_body=lambda: {"language": "de-DE", "text": "Ein Satz."},
+                    send_api_error=lambda status, *, error_code, retryable=None, sent=sent: (
+                        sent.append((status, error_code))
+                    ),
+                )
+                app = SimpleNamespace(writing_assistance=SimpleNamespace(check=check))
+                routes.check(handler, Request(path="/api/writing-assistance/check"), app)
+                self.assertEqual(sent, [expected])
 
 
 class ExternalGrammarServerTests(unittest.TestCase):

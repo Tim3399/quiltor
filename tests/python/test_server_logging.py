@@ -423,6 +423,17 @@ class WorldResolutionTests(_LiveServer):
             self.assertEqual(answered, 403)
             self.assertEqual(self.only("world.resolve_failed")["reason"], "forbidden")
 
+        with self.subTest(reason="storage"):
+            self.fresh()
+            with patch.object(
+                type(self.application),
+                "resolve_world",
+                side_effect=PermissionError(errno.EACCES, "denied"),
+            ):
+                answered, _, _ = self.request("GET", f"/api/manuscript?world={self.world_id}")
+            self.assertEqual(answered, 503)
+            self.assertEqual(self.only("world.resolve_failed")["reason"], "storage")
+
     def test_a_world_the_request_only_names_is_not_its_world(self):
         self.fresh()
         status, _, _ = self.request("GET", f"/api/manuscript?world={UNKNOWN_WORLD}")
@@ -618,12 +629,30 @@ class StorageFailureTests(_LiveServer):
 
     def test_failures_that_are_not_storage_failures_write_no_line(self):
         for error in (
-            PermissionError(errno.EACCES, "denied"),
+            PermissionError("denied"),
             FileNotFoundError(errno.ENOENT, "x"),
         ):
             with self.subTest(type(error).__name__):
                 self.fail_with(error)
                 self.assertEqual(self.lines("storage.failed"), [])
+
+    def test_a_file_the_system_refuses_is_logged_without_its_path(self):
+        status, body = self.fail_with(
+            PermissionError(errno.EACCES, CANARY, f"/private/{CANARY}.sqlite3")
+        )
+        line = self.only("storage.failed")
+        self.assertEqual(status, 503)
+        self.assertEqual((line["code"], line["errno_name"]), ("storage.read_only", "EACCES"))
+        self.assert_body_unchanged(body, http_errors.for_status(503, code=line["code"]), line)
+        self.assertNotIn(CANARY, repr(self.capture.lines))
+        self.assertNotIn("/private", repr(self.capture.lines))
+
+    def test_a_blocked_connection_writes_no_storage_line(self):
+        blocked = PermissionError(errno.EACCES, "blocked")
+        cast(Any, blocked).winerror = 10013
+        status, _ = self.fail_with(blocked)
+        self.assertEqual(status, 500)
+        self.assertEqual(self.lines("storage.failed"), [])
 
     def test_the_log_fields_never_reach_the_response_payload(self):
         error = http_errors.from_exception(self.sqlite_error(sqlite3.SQLITE_FULL, "SQLITE_FULL"))

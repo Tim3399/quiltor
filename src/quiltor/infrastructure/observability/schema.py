@@ -154,6 +154,11 @@ EVENTS: dict[str, frozenset[str]] = {
     "backup.check_failed": frozenset(
         {"request_id", "world_id", "reason", "error_type", "sqlite_code"}
     ),
+    # An old backup could not be removed and stays for the next rotation; one line per backup
+    # made, however many stayed (T-518). Never which file.
+    "backup.rotation_failed": frozenset(
+        {"request_id", "world_id", "error_type", "errno", "errno_name"}
+    ),
     "storage.failed": frozenset(
         {"request_id", "code", "sqlite_code", "sqlite_name", "errno", "errno_name"}
     ),

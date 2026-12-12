@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { requestJson } from "../../platform/http/request";
 import {
   DRAFT_LIFETIME_MS,
   type DraftHolder,
@@ -41,6 +42,29 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "locks");
   localStorage.clear();
 });
+
+/** What the page's save makes of this answer of the server. */
+async function answered(status: number, code: string) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ ok: false, error: { code, retryable: status >= 500 } }), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    ),
+  );
+  try {
+    return await requestJson("/api/manuscript", { method: "PUT" }).then(
+      () => Promise.reject(new Error("the save was not refused")),
+      (reason: unknown) => reason,
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
 
 function use(over: Partial<Parameters<typeof useDrafts>[0]> = {}) {
   const versions = new Map<string, unknown>([["manuscript", text("Anfang")]]);
@@ -134,6 +158,18 @@ describe("keeping", () => {
       appVersion: "3.26.3",
     });
     expect(drafts().states).toEqual({ manuscript: "kept" });
+  });
+
+  it.each([
+    ["a file or folder the system refuses", 503, "storage.read_only", true],
+    ["a file another program holds open", 503, "storage.locked", true],
+    ["the world of another account", 403, "request.forbidden", false],
+  ])("after a save refused for %s (%i %s): %s", async (_name, status, code, keeps) => {
+    const reason = await answered(status, code);
+    const { keep, drafts } = use();
+    keep(text("neu"), failed(reason));
+    expect(reason).toMatchObject({ code });
+    expect(own(drafts().page)?.value).toEqual(keeps ? text("neu") : undefined);
   });
 
   it("keeps nothing for a conflict, which has its comparison", () => {

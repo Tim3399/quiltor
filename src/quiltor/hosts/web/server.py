@@ -933,7 +933,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             reason = "invalid"
             self.send_exception(exc)
         except PermissionError as exc:
-            reason = "forbidden"
+            reason = "forbidden" if http_errors.is_own_refusal(exc) else "storage"
             self.send_exception(exc)
         except FileNotFoundError as exc:
             reason = "not_found"
