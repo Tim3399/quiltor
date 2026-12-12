@@ -35,7 +35,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, cast, get_args
 
 from quiltor.application.backup_manifest import (
@@ -188,11 +188,36 @@ def _assert_no_link_or_reparse(path: Path) -> None:
             )
 
 
+_EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
+_EXTENDED_UNC_RE = re.compile(
+    r"\\\\\?\\UNC\\(?![?.]\\)([^\\/]+\\[^\\/]+(?:\\.*)?)", re.DOTALL | re.IGNORECASE
+)
+
+
+def _without_extended_prefix(path: PurePath) -> PurePath:
+    r"""The same path without Windows' `\\?\`, for a drive or a network share only.
+
+    Path.resolve leaves the prefix on when another process replaces the file while it looks
+    (T-461). Other device paths keep it, and so does one with `..`, which the prefix makes a name.
+    """
+
+    text = str(path)
+    if ".." in PureWindowsPath(text).parts:
+        return path
+    if drive := _EXTENDED_DRIVE_RE.fullmatch(text):
+        return type(path)(drive[1])
+    if share := _EXTENDED_UNC_RE.fullmatch(text):
+        return type(path)(rf"\\{share[1]}")
+    return path
+
+
 def _assert_contained(directory: Path, candidate: Path) -> None:
     _assert_no_link_or_reparse(directory)
     _assert_no_link_or_reparse(candidate)
     try:
-        candidate.resolve(strict=False).relative_to(directory.resolve(strict=False))
+        _without_extended_prefix(candidate.resolve(strict=False)).relative_to(
+            _without_extended_prefix(directory.resolve(strict=False))
+        )
     except ValueError as exc:
         raise BackupContractError(
             "unsafe_backup_destination", "Backup destination failed safety checks."
@@ -472,14 +497,10 @@ class SnapshotStore:
         digest = hashlib.sha256(payload).hexdigest()
         target = self._blob_path(ctx, digest)
         _assert_contained(ctx.root, target)
-        if target.exists():
-            # A prior crash or disk corruption must not become trusted merely
-            # because a correctly named path exists.
-            try:
-                if self._read_blob(ctx, digest) == payload:
-                    return digest
-            except BackupContractError:
-                pass
+        # A prior crash or disk corruption must not become trusted merely
+        # because a correctly named path exists.
+        if target.exists() and self._holds_blob(ctx, digest, payload):
+            return digest
         target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-rename so a crash cannot leave a half-written blob that its
         # own name claims is complete content.
@@ -492,12 +513,25 @@ class SnapshotStore:
                 # The index entry that names this blob is durable; what it names must be first.
                 handle.flush()
                 os.fsync(handle.fileno())
-            staged.replace(target)
+            try:
+                staged.replace(target)
+            except PermissionError:
+                # Windows refuses while another process has the blob open. Named by its content,
+                # it is stored once the target holds that content, whoever wrote it.
+                if not self._holds_blob(ctx, digest, payload):
+                    raise
+                staged.unlink(missing_ok=True)
         except BaseException:
             with contextlib.suppress(OSError):
                 staged.unlink(missing_ok=True)
             raise
         return digest
+
+    def _holds_blob(self, ctx: HistoryContext, digest: str, payload: bytes) -> bool:
+        try:
+            return self._read_blob(ctx, digest) == payload
+        except BackupContractError:
+            return False
 
     def _read_blob(self, ctx: HistoryContext, digest: str) -> bytes:
         path = self._blob_path(ctx, digest)

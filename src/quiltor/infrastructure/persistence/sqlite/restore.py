@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +38,7 @@ CHECKED_NAME = "checked"
 # Names the newest backup a check found healthy. While checks cannot be made, backups rotate
 # as ever, but never this one out.
 VERIFIED_NAME = "verified"
+_NAME_TRIES = 100
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,10 +88,44 @@ def _due(files: list[Path], marker: Path) -> bool:
     return not newest or datetime.now().timestamp() - max(newest) >= BACKUP_INTERVAL
 
 
-def keep_damaged(copy: Path, backups_dir: Path) -> None:
+def _reserve_copy(folder: Path, kind: str) -> Path:
+    """Make the empty `<kind>-<moment>.tmp` a copy is written to; no other call gets that name.
+
+    Two processes can ask in the same tick of the clock (T-461). The target is looked for only
+    once the name is reserved: until then the other process could still put its copy there.
+    """
+
+    moment = datetime.now()
+    refused: PermissionError | None = None
+    for step in range(_NAME_TRIES):
+        name = f"{kind}-{moment + timedelta(microseconds=step):%Y%m%d-%H%M%S-%f}"
+        temp = folder / f"{name}.tmp"
+        try:
+            os.close(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644))
+        except FileExistsError:
+            continue
+        except PermissionError as error:
+            # What Windows answers while the other process is removing a file of that name.
+            refused = error
+            continue
+        if not temp.with_suffix(".sqlite3").exists():
+            return temp
+        with suppress(OSError):
+            temp.unlink()
+    if refused is not None:
+        # Not a PermissionError: the API answers that with 403, "you may not", and the client then
+        # keeps no draft. What remains is a folder that takes no files (503, storage.read_only).
+        raise OSError(
+            errno.EROFS, "The folder for safety copies takes no files", str(folder)
+        ) from refused
+    raise FileExistsError(errno.EEXIST, "No free name for a safety copy", str(folder))
+
+
+def keep_damaged(copy: Path, backups_dir: Path, *, complete: bool = True) -> None:
     """Put a damaged copy aside, outside the rotation: the first one found and the latest.
 
-    Never in the way of a save: when it cannot be kept the copy is dropped. The marker is the
+    Never in the way of a save: when it cannot be kept, or is not complete, the copy is dropped.
+    The marker is the
     clock, so that a damaged world is not copied again at every save (F-439-5).
     """
 
@@ -97,8 +133,10 @@ def keep_damaged(copy: Path, backups_dir: Path) -> None:
     with contextlib.suppress(OSError):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / CHECKED_NAME).touch()
-        first = folder / "first.sqlite3"
-        os.replace(copy, folder / "latest.sqlite3" if first.exists() else first)
+        if complete:
+            first = folder / "first.sqlite3"
+            os.replace(copy, folder / "latest.sqlite3" if first.exists() else first)
+            return  # the name is free again, and may be another call's by now
     with contextlib.suppress(OSError):
         copy.unlink(missing_ok=True)
 
@@ -107,12 +145,13 @@ def keep_damaged_world(db_path: Path, backups_dir: Path) -> None:
     """Keep what a damaged world holds before a restore writes over it."""
 
     backups_dir.mkdir(parents=True, exist_ok=True)
-    temp = backups_dir / f"damaged-{datetime.now():%Y%m%d-%H%M%S-%f}.tmp"
+    temp = _reserve_copy(backups_dir, "damaged")
     try:
         _copy(db_path, temp)
-    except sqlite3.Error as error:
-        temp.unlink(missing_ok=True)
-        if not is_damage(error):
+    except BaseException as error:
+        with suppress(OSError):
+            temp.unlink(missing_ok=True)
+        if not (isinstance(error, sqlite3.Error) and is_damage(error)):
             raise
         return
     keep_damaged(temp, backups_dir)
@@ -143,30 +182,31 @@ def backup_if_due(
     files = sorted(destination_dir.glob("backup-*.sqlite3"))
     if not force and not _due(files, destination_dir / DAMAGED_DIR / CHECKED_NAME):
         return None
-    target = destination_dir / f"backup-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
-    temp = target.with_suffix(".tmp")
+    temp = _reserve_copy(destination_dir, "backup")
+    target = temp.with_suffix(".sqlite3")
+    complete = True
     try:
-        _copy(db_path, temp)
-        check = check_copy(temp)
-    except BaseException as error:
+        try:
+            _copy(db_path, temp)
+            check = check_copy(temp)
+        except sqlite3.Error as error:
+            if not is_damage(error):
+                raise
+            check = CopyCheck("damaged", "copy", error)
+            complete = False
+        if report is not None:
+            report(check)
+        if check.health != "damaged":
+            os.replace(temp, target)
+    except BaseException:
         # As large as the world; what a crash leaves is swept at a later start (T-435). The
         # failure itself must not be hidden by one of the cleaning up.
         with suppress(OSError):
             temp.unlink(missing_ok=True)
-        if not (isinstance(error, sqlite3.Error) and is_damage(error)):
-            raise
-        check = CopyCheck("damaged", "copy", error)
-    if report is not None:
-        report(check)
-    if check.health == "damaged":
-        keep_damaged(temp, destination_dir)
-        return check.health
-    try:
-        os.replace(temp, target)
-    except BaseException:
-        with suppress(OSError):
-            temp.unlink(missing_ok=True)
         raise
+    if check.health == "damaged":
+        keep_damaged(temp, destination_dir, complete=complete)
+        return check.health
     if check.health == "ok":
         _remember_verified(target)
     for old in expired_backups([*files, target], _last_verified(destination_dir)):
