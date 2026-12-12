@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
 import { API } from "typescript/unstable/sync";
 import {
   beginFrontendBoundaryRun,
@@ -353,7 +354,7 @@ test("a run reports a broken file and a file that the snapshot does not hold", (
   }
 });
 
-test("the architecture check finds a violation in the first, a middle and the last file", () => {
+test("the architecture check finds a violation in the first, a middle and the last file from one snapshot", () => {
   const root = resolve(fixtureRoot, "architecture-check");
   const sources = {
     "packages/client/src/app/shell/First.tsx": 'import "../../platform/http/request";',
@@ -368,12 +369,32 @@ test("the architecture check finds a violation in the first, a middle and the la
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, source, "utf8");
   }
+  // Loaded before the check: counts its snapshots, since one per file only costs time.
+  const counter = resolve(root, "count-snapshots.mjs");
+  writeFileSync(
+    counter,
+    `import { API } from ${JSON.stringify(import.meta.resolve("typescript/unstable/sync"))};
+const updateSnapshot = API.prototype.updateSnapshot;
+let snapshots = 0;
+API.prototype.updateSnapshot = function (params) {
+  snapshots += 1;
+  return updateSnapshot.call(this, params);
+};
+process.on("exit", () => console.log(\`snapshots: \${snapshots}\`));
+`,
+    "utf8",
+  );
   const check = spawnSync(
     process.execPath,
-    [resolve(process.cwd(), "tools/quality/check_architecture.mjs")],
+    [
+      "--import",
+      pathToFileURL(counter).href,
+      resolve(process.cwd(), "tools/quality/check_architecture.mjs"),
+    ],
     { cwd: root, encoding: "utf8" },
   );
   assert.equal(check.status, 1, check.stderr);
+  assert.equal(check.stdout.trim(), "snapshots: 1");
   const report = check.stderr.replaceAll("\\", "/");
   for (const expected of [
     "packages/client/src/app/shell/First.tsx: concrete platform adapters may only be composed",
