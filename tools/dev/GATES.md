@@ -47,7 +47,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3). The command's output is
   written while it runs, so the log shows where a slow run is: `npm run check` prints a line when
-  a link starts and when it ends.
+  a link starts and when it ends. The first line holds the full command, as evidence of what ran:
+  no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
   reachable. Exit 97: stopped by the time limit, not a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
@@ -94,7 +95,8 @@ Playwright, Rust or Node version means a rebuild, which downloads: report it fir
 ## Change the limits
 
 Edit `tools/dev/gates.limits.json`: `cpus` and `memory` (such as `"4g"`; swap equals memory)
-per run, `maxRuns` at once, `maxMinutes` per place. The next run uses them. `docker stats` shows each run's load.
+per run, `maxRuns` at once, `maxMinutes` per place. The next run uses them. `docker stats` shows
+each run's load.
 
 ## Clean up
 

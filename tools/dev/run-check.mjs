@@ -10,8 +10,9 @@ import { pathToFileURL } from "node:url";
  * The links used to be one `&&` chain, so a red link hid every link behind it. Here every
  * link runs, its output is buffered, and the report comes at the end in the order of LINKS:
  * one header per link with status and duration, the output of the red ones, and a summary
- * naming all red links. Before that, one line at the start and one at the end of every step is
- * printed at once, so a step that hangs or crawls can be named while it runs (T-511). The exit code is 1 when any link is red.
+ * naming all red links. Before that, one line at the start and one at the end of every step
+ * is printed at once, so a step that hangs or crawls can be named while it runs (T-511). The
+ * exit code is 1 when any link is red.
  *
  * Each link stays an npm script of its own (`npm run lint:knip`), so a single one can still
  * be run by hand. LINKS is the only place that lists them; run-check.test.mjs compares it
