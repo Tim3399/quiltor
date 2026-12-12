@@ -35,7 +35,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Iterable
 from contextlib import closing
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, cast, get_args
 
 from quiltor.application.backup_manifest import (
@@ -188,11 +188,36 @@ def _assert_no_link_or_reparse(path: Path) -> None:
             )
 
 
+_EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
+_EXTENDED_UNC_RE = re.compile(
+    r"\\\\\?\\UNC\\([^\\/]+\\[^\\/]+(?:\\.*)?)", re.DOTALL | re.IGNORECASE
+)
+
+
+def _without_extended_prefix(path: PurePath) -> PurePath:
+    r"""The same path without Windows' `\\?\`, for a drive or a network share only.
+
+    Path.resolve leaves the prefix on when another process replaces the file while it looks
+    (T-461). Other device paths keep it, and so does one with `..`, which the prefix makes a name.
+    """
+
+    text = str(path)
+    if ".." in PureWindowsPath(text).parts:
+        return path
+    if drive := _EXTENDED_DRIVE_RE.fullmatch(text):
+        return type(path)(drive[1])
+    if share := _EXTENDED_UNC_RE.fullmatch(text):
+        return type(path)(rf"\\{share[1]}")
+    return path
+
+
 def _assert_contained(directory: Path, candidate: Path) -> None:
     _assert_no_link_or_reparse(directory)
     _assert_no_link_or_reparse(candidate)
     try:
-        candidate.resolve(strict=False).relative_to(directory.resolve(strict=False))
+        _without_extended_prefix(candidate.resolve(strict=False)).relative_to(
+            _without_extended_prefix(directory.resolve(strict=False))
+        )
     except ValueError as exc:
         raise BackupContractError(
             "unsafe_backup_destination", "Backup destination failed safety checks."

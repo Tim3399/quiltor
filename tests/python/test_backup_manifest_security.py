@@ -4,7 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 from quiltor.application.backup_manifest import (
@@ -205,6 +205,66 @@ class BackupManifestSecurityTests(unittest.TestCase):
         with closing(sqlite3.connect(self.context.database)) as database:
             self.assertEqual(database.execute("SELECT value FROM marker").fetchall(), [("old",)])
         self.assertEqual(self.store.entries(self.context), [])
+
+    def _contained(self, candidate: str, directory: str = r"C:\data\root") -> None:
+        """The check with what Path.resolve answered on Windows, on every platform."""
+        root, blob = self.root / "root", self.root / "root" / "blob"
+        answers = {root: PureWindowsPath(directory), blob: PureWindowsPath(candidate)}
+        with patch.object(Path, "resolve", autospec=True, side_effect=lambda p, strict: answers[p]):
+            snapshots._assert_contained(root, blob)
+
+    def test_a_path_resolved_while_it_was_replaced_is_still_inside(self) -> None:
+        # T-461: the other process replaced the file, and resolve kept the prefix on one side.
+        self._contained(r"\\?\C:\data\root\blobs\ab\cd")
+        self._contained(r"C:\data\root\blobs\ab\cd", r"\\?\C:\data\root")
+        self._contained(r"\\?\UNC\server\share\root\blob", r"\\server\share\root")
+
+    def test_a_prefixed_path_outside_the_root_is_refused(self) -> None:
+        for candidate in (
+            r"\\?\C:\data\elsewhere\blob",
+            r"\\?\D:\data\root\blob",
+            r"\\?\C:\data\root-other\blob",
+            r"\\?\C:\data\root\..\other\blob",
+            r"C:\data\other\blob",
+            r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\data\root\blob",
+            r"\\?\GLOBALROOT\Device\HarddiskVolume1\data\root\blob",
+            r"\\.\C:\data\root\blob",
+            r"\\?\UNC\server\share\data\root\blob",
+        ):
+            with (
+                self.subTest(candidate=candidate),
+                self.assertRaises(BackupContractError) as refused,
+            ):
+                self._contained(candidate)
+            self.assertEqual(refused.exception.code, "unsafe_backup_destination")
+
+    def test_a_real_path_that_climbs_out_of_the_root_is_refused(self) -> None:
+        for candidate in (self.root / "root" / ".." / "other", self.root / "root-other"):
+            with (
+                self.subTest(candidate=candidate),
+                self.assertRaises(BackupContractError) as refused,
+            ):
+                snapshots._assert_contained(self.root / "root", candidate)
+            self.assertEqual(refused.exception.code, "unsafe_backup_destination")
+
+    def test_only_a_drive_or_a_share_loses_the_extended_prefix(self) -> None:
+        for resolved, plain in (
+            (r"\\?\C:\a\b", r"C:\a\b"),
+            (r"\\?\UNC\server\share", r"\\server\share"),
+            (r"\\?\UNC\server\share\a", r"\\server\share\a"),
+            (r"\\?\UNC\server", None),
+            (r"\\?\C:", None),
+            (r"\\?\C:\a\..\b", None),
+            (r"\\?\Volume{12345678-1234-1234-1234-123456789abc}\a", None),
+            (r"\\?\GLOBALROOT\Device\HarddiskVolume1\a", None),
+            (r"\\.\C:\a", None),
+            (r"C:\a", None),
+        ):
+            with self.subTest(resolved=resolved):
+                path = PureWindowsPath(resolved)
+                self.assertEqual(
+                    snapshots._without_extended_prefix(path), PureWindowsPath(plain or resolved)
+                )
 
     def test_a_link_beside_the_database_refuses_the_write(self) -> None:
         for suffix in ("-wal", "-shm", "-journal"):
