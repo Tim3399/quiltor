@@ -1,4 +1,5 @@
 import { type Browser, expect, type Page, request, test } from "@playwright/test";
+import { cutOff, reconnect } from "../e2e/support/lost-answers";
 
 // T-427: unsaved work of a signed-in author is kept on this device, offered again and taken over.
 // The local twin is tests/e2e/draft-on-this-device.spec.ts.
@@ -123,11 +124,6 @@ const draftTexts = (page: Page) =>
       .filter((key) => key.startsWith("quiltor.draft.v2:user:"))
       .map((key) => JSON.parse(localStorage.getItem(key) ?? "{}").value.chapters[0].body as string),
   );
-async function cutOff(page: Page) {
-  await page.route("**/api/manuscript?*", (route) =>
-    route.request().method() === "PUT" ? route.abort("connectionreset") : route.fallback(),
-  );
-}
 async function signOut(page: Page) {
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Abmelden" }).click();
@@ -174,7 +170,7 @@ test.describe("leaving on purpose", () => {
     await cutOff(page);
     await context.setOffline(false);
     await page.reload();
-    await page.unroute("**/api/manuscript?*");
+    await reconnect(page);
     await offerShown(page);
     await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
     await expect(page.getByLabel("Kapiteltext")).toContainText("Der Morgen lag still");
@@ -195,7 +191,7 @@ test.describe("leaving on purpose", () => {
     await cutOff(page);
     await context.setOffline(false);
     await page.reload();
-    await page.unroute("**/api/manuscript?*");
+    await reconnect(page);
     await offerShown(page);
     await page.keyboard.press("Escape");
     await expect(offer(page)).toHaveCount(0);
@@ -309,7 +305,7 @@ test.describe("T-427-3", () => {
     await cutOff(page);
     await context.setOffline(false);
     await page.reload();
-    await page.unroute("**/api/manuscript?*");
+    await reconnect(page);
     await offerShown(page);
     let answer: () => void = () => undefined;
     const answered = new Promise<void>((resolve) => {
