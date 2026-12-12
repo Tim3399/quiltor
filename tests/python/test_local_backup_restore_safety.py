@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
@@ -76,6 +77,101 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
                     self.assertRaises(PermissionError, self._back_up)
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(list(self.backups.iterdir()), [])
+
+    def _clock_stands_still(self):
+        """What two processes see that ask in the same tick of the clock (T-461)."""
+
+        class Still(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2026, 12, 1, 10, 11, 12, 123456, tz)
+
+        return patch.object(restore, "datetime", Still)
+
+    def _body(self, name):
+        return manuscript.load(self.backups / name)["chapters"][0]["body"]
+
+    FIRST, SECOND = "backup-20261201-101112-123456", "backup-20261201-101112-123457"
+
+    def test_two_safety_copies_of_the_same_moment_are_both_kept(self):
+        with self._clock_stands_still():
+            self.assertEqual(self._back_up(), "ok")
+            self._save("Later manuscript")
+            self.assertEqual(self._back_up(), "ok")
+        self.assertEqual(
+            [entry["name"] for entry in restore.list_backups(self.backups)],
+            [f"{self.SECOND}.sqlite3", f"{self.FIRST}.sqlite3"],
+        )
+        self.assertEqual(self._body(f"{self.FIRST}.sqlite3"), "Original manuscript")
+        self.assertEqual(self._body(f"{self.SECOND}.sqlite3"), "Later manuscript")
+        self.assertEqual(list(self.backups.glob("*.tmp")), [])
+
+    def test_a_copy_another_process_finishes_while_the_name_is_reserved_stays(self):
+        finished = self.backups / f"{self.FIRST}.sqlite3"
+        reserve = os.open
+
+        def finish_first(path, flags, mode=0o777):
+            if not finished.exists():
+                finished.write_bytes(b"the other process's copy")
+            return reserve(path, flags, mode)
+
+        with self._clock_stands_still(), patch.object(restore.os, "open", finish_first):
+            self.assertEqual(self._back_up(), "ok")
+        self.assertEqual(finished.read_bytes(), b"the other process's copy")
+        self.assertEqual(self._body(f"{self.SECOND}.sqlite3"), "Original manuscript")
+        self.assertEqual(list(self.backups.glob("*.tmp")), [])
+
+    def test_another_processs_unfinished_copy_stays_untouched(self):
+        for kind, copy in (
+            ("backup", self._back_up),
+            ("damaged", lambda: restore.keep_damaged_world(self.database, self.backups)),
+        ):
+            with self.subTest(kind=kind), self._clock_stands_still():
+                foreign = self.backups / f"{kind}-20261201-101112-123456.tmp"
+                foreign.write_bytes(b"still being written")
+                copy()
+                with patch.object(restore, "_copy", side_effect=OSError("disk")):
+                    self.assertRaises(OSError, copy)
+                self.assertEqual(foreign.read_bytes(), b"still being written")
+                self.assertEqual(list(self.backups.glob(f"{kind}-*.tmp")), [foreign])
+        kept = self.backups / restore.DAMAGED_DIR / "first.sqlite3"
+        self.assertEqual(manuscript.load(kept)["chapters"][0]["body"], "Original manuscript")
+
+    def test_a_reservation_is_cleaned_up_when_the_report_fails(self):
+        def fail(_check):
+            raise RuntimeError("report")
+
+        with self.assertRaisesRegex(RuntimeError, "report"):
+            restore.backup_if_due(
+                force=True, db_path=self.database, backups_dir=self.backups, report=fail
+            )
+        self.assertEqual(list(self.backups.iterdir()), [])
+
+    def test_a_name_being_removed_is_passed_over_and_the_search_is_bounded(self):
+        reserve = os.open
+        for refusals in (1, 1000):
+            calls = []
+
+            def refuse(path, flags, mode=0o777, calls=calls, refusals=refusals):
+                calls.append(path)
+                if len(calls) <= refusals:
+                    raise PermissionError(13, "Permission denied")
+                return reserve(path, flags, mode)
+
+            with self.subTest(refusals=refusals), patch.object(restore.os, "open", refuse):
+                if refusals == 1:
+                    self.assertEqual(self._back_up(), "ok")
+                    self.assertEqual(len(calls), 2)
+                else:
+                    self.assertRaises(PermissionError, self._back_up)
+                    self.assertEqual(len(calls), restore._NAME_TRIES)
+
+    def test_no_free_name_is_a_clear_error(self):
+        with (
+            patch.object(restore.os, "open", side_effect=FileExistsError(17, "File exists")),
+            self.assertRaisesRegex(FileExistsError, "No free name for a safety copy"),
+        ):
+            self._back_up()
 
     def test_restoring_the_oldest_backup_at_the_retention_limit_preserves_its_contents(self):
         for _ in range(restore.MAX_BACKUPS):
