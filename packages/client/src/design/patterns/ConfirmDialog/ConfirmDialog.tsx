@@ -148,7 +148,7 @@ function HoldButton({
     }, 40);
   };
 
-  const cancelFrom = (from: "pointer" | "key") => () => {
+  const cancelFrom = (from: "pointer" | "key") => {
     if (source.current === from) cancel();
   };
 
@@ -172,9 +172,9 @@ function HoldButton({
         event.currentTarget.setPointerCapture?.(event.pointerId);
         start("pointer");
       }}
-      onPointerUp={cancelFrom("pointer")}
-      onPointerCancel={cancelFrom("pointer")}
-      onPointerLeave={cancelFrom("pointer")}
+      onPointerUp={() => cancelFrom("pointer")}
+      onPointerCancel={() => cancelFrom("pointer")}
+      onPointerLeave={() => cancelFrom("pointer")}
       onKeyDown={(event) => {
         if ((event.key === " " || event.key === "Enter") && !event.repeat) {
           event.preventDefault();
@@ -182,7 +182,7 @@ function HoldButton({
         }
       }}
       onKeyUp={(event) => {
-        if (event.key === " " || event.key === "Enter") cancelFrom("key")();
+        if (event.key === " " || event.key === "Enter") cancelFrom("key");
       }}
       onBlur={cancel}
     >
