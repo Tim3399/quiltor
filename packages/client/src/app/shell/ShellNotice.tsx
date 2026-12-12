@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Alert, Button } from "../../design";
 import { useI18n } from "../../i18n";
 
@@ -22,6 +23,7 @@ export function ShellNotice({
   noSpace,
   roomMade,
   adoptedLate = false,
+  outcome = null,
   onDismiss,
 }: {
   blocked: BlockedAction | null;
@@ -34,6 +36,8 @@ export function ShellNotice({
   roomMade: boolean;
   /** A draft whose takeover was given up has been saved after all; the page shows the text without it. */
   adoptedLate?: boolean;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: ReactNode;
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
@@ -96,7 +100,7 @@ export function ShellNotice({
       </Alert>
     );
   }
-  if (!connectionLost) return null;
+  if (!connectionLost) return outcome;
   return (
     // The save status announces the same sentence; here it is only to be read.
     <Alert key="connection" tone="warning" role="status" aria-live="off">

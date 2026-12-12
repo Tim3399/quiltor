@@ -299,7 +299,8 @@ function StoryboardWorkspaceInner({
       const current = latestStateRef.current;
       const initialized = current.boards.length ? current : { ...current, boards: [fallbackBoard] };
       const next = update(initialized);
-      if (next === current) return;
+      // A board that is only filled in here is no change of the author's (T-447).
+      if (next === current || next === initialized) return;
       latestStateRef.current = next;
       onChange(next, options);
     },

@@ -1,21 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  addDeterministicMentions,
-  type Manuscript,
-  normalizeMarks,
-  reconcileMentions,
-} from "../../modules/manuscript";
-import type { DamagedWorldActions, FigureState, WorldInfo } from "../../modules/story-world";
-import type { StoryboardState } from "../../modules/storyboard";
+import type { DamagedWorldActions, WorldInfo } from "../../modules/story-world";
 import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { type LoadedWorldDocuments, linkedDocuments } from "./linkedDocuments";
 
-export type LoadedWorldDocuments = {
-  manuscript: Manuscript;
-  figures: FigureState;
-  storyboards: StoryboardState;
-  orphanedMentions: number;
-};
+export type { LoadedWorldDocuments } from "./linkedDocuments";
 
 export type WorldLoadSource = "open" | "url" | "create" | "import";
 
@@ -87,24 +76,11 @@ export function useWorldSession(
           quiltorClient.application.storyboards.load(),
         ]);
         if (generation !== loadGeneration.current) return false;
-        const reconciled = reconcileMentions(manuscript, figures.nodes);
-        const linked: Manuscript = {
-          ...reconciled.manuscript,
-          chapters: reconciled.manuscript.chapters.map((chapter) => ({
-            ...chapter,
-            mentions: addDeterministicMentions(chapter.body, chapter.mentions || [], figures.nodes),
-            ...(chapter.marks ? { marks: normalizeMarks(chapter.marks, chapter.body.length) } : {}),
-          })),
-        };
-        onDocumentsLoaded(
-          {
-            manuscript: linked,
-            figures,
-            storyboards,
-            orphanedMentions: reconciled.orphanedCount,
-          },
-          { worldId: result.world.id, generation, source },
-        );
+        onDocumentsLoaded(linkedDocuments(manuscript, figures, storyboards), {
+          worldId: result.world.id,
+          generation,
+          source,
+        });
         setWorld(result.world);
         openWorld.current = result.world;
         setPreviewExpired(false);

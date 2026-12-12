@@ -52,6 +52,15 @@ class DocumentUseCases:
                 state = self._sized_maps(state, database)
             return VersionedDocument(state, self._documents.revision(kind, database))
 
+    def revisions(self, database: Path) -> dict[str, int]:
+        """The stored revision of every document, without reading one (T-447).
+
+        The caller holds the application lock, so the three belong together.
+        """
+        if not self._documents.exists(database):
+            raise FileNotFoundError("This world does not exist.")
+        return self._documents.revision_checkpoint(database)
+
     def load_pair(self, database: Path) -> tuple[dict[str, Any], dict[str, Any]]:
         return (
             self._documents.load("manuscript", database),

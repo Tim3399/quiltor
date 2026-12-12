@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manuscriptFixture from "../../../../../contracts/fixtures/application-api/manuscript/wire.v1.json";
 import manuscriptExportFixture from "../../../../../contracts/fixtures/application-api/manuscript-export/preview.v1.json";
+import revisionsFixture from "../../../../../contracts/fixtures/application-api/revisions/stored.v1.json";
 import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
@@ -70,6 +71,31 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("document HTTP v1 boundary", () => {
+  it("reads the three stored revisions of the world in one question", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(revisionsFixture));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(application.documents.storedRevisions()).resolves.toEqual(
+      revisionsFixture.revisions,
+    );
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/revisions?world=${WORLD_ID}`);
+  });
+
+  it.each([
+    ["no revisions", { ok: true }],
+    ["a family missing", { ok: true, revisions: { manuscript: 1, figures: 1 } }],
+    [
+      "a revision that is no count",
+      { ok: true, revisions: { ...revisionsFixture.revisions, figures: "1" } },
+    ],
+    ["no confirmation", { revisions: revisionsFixture.revisions }],
+  ])("refuses stored revisions with %s", async (_, body) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(body)));
+    await expect(application.documents.storedRevisions()).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+
   it("previews, renders, and saves a reviewed manuscript EPUB", async () => {
     const fetchMock = vi
       .fn()

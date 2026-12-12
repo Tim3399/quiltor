@@ -62,6 +62,21 @@ def read_storyboards(handler, request: Request, app) -> None:
     _read(handler, request, app, kind="storyboards")
 
 
+@get("/api/revisions", world=True)
+def read_revisions(handler, request: Request, app) -> None:
+    """What is stored now, as three numbers read under one lock (T-447, D-370).
+
+    After a restore or sync whose answer was lost, the page compares them with its own.
+    """
+
+    try:
+        with app.lock:
+            revisions = app.documents.revisions(request.db_path)
+    except FileNotFoundError as exc:
+        return handler.send_exception(exc)
+    handler.send_json({"ok": True, "revisions": revisions})
+
+
 def _read(handler, request: Request, app, *, kind: DocumentKind) -> None:
     try:
         with app.lock:

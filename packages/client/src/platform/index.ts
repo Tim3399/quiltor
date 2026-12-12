@@ -30,6 +30,7 @@ export type {
   SnapshotChapterRecord,
   SnapshotKindWire,
   StoredMapImage,
+  StoredRevisions,
   SyncTarget,
   VersionedDocument,
   WritingAssistanceLookupResult,
@@ -43,7 +44,8 @@ export {
   MANUSCRIPT_IMPORT_MAX_BYTES,
   NetworkFailure,
 } from "./application";
-export { RestoreKeys } from "./application/requestKeys";
+export type { OutcomeAttempt, OutcomeTracking } from "./application/outcome";
+export { isOutcomeUnknown, RestoreKeys } from "./application/requestKeys";
 export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
 export { isDocumentV1, isSameDocumentV1 } from "./contracts/v1/documentCheck";
 export { validateNoteMarks } from "./contracts/v1/noteMark";

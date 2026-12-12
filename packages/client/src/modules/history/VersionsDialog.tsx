@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { Sheet, SheetHeader, Tab, TabList, TabPanel, Tabs } from "../../design";
 import { useI18n } from "../../i18n";
-import { RestoreKeys } from "../../platform";
+import { type OutcomeTracking, RestoreKeys } from "../../platform";
 import { BackupDialog } from "../backup";
 import { CloudDialog } from "../cloud";
 import type { Manuscript } from "../manuscript";
@@ -39,6 +39,7 @@ export function VersionsDialog({
   flush,
   manuscript,
   onDocumentsReplaced,
+  outcome,
 }: VersionsOpenOptions & {
   /** Whether this installation syncs with other devices at all; an absent answer means yes. */
   syncAvailable?: boolean;
@@ -47,6 +48,8 @@ export function VersionsDialog({
   manuscript: Manuscript;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
 }) {
   const { t } = useI18n();
   const [active, setActive] = useState<VersionsTab>(() => startingVersionsTab(tab, syncAvailable));
@@ -67,6 +70,7 @@ export function VersionsDialog({
           closeLabel={t("closeDialog")}
           onClose={guardedClose}
         />
+        {outcome?.announcement}
         <Tabs
           className="versions-dialog__tabs"
           value={active}
@@ -92,6 +96,7 @@ export function VersionsDialog({
                 autoFocusNote={focusNote}
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
+                outcome={outcome}
                 onBusyChange={setVersionsBusy}
                 restoreKeys={restoreKeys}
               />
@@ -104,6 +109,7 @@ export function VersionsDialog({
                 onClose={onClose}
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
+                outcome={outcome}
                 onBusyChange={setBackupsBusy}
                 restoreKeys={restoreKeys}
               />
@@ -119,6 +125,7 @@ export function VersionsDialog({
                     flush={flush}
                     manuscript={manuscript}
                     onDocumentsReplaced={onDocumentsReplaced}
+                    outcome={outcome}
                     onBusyChange={setSyncBusy}
                   />
                 </div>

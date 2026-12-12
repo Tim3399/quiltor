@@ -91,6 +91,11 @@ the consumer unwraps before validation and storage. `contract`, `version`, and
 non-concurrent transports. Explicit `null` is not absence and is rejected, as
 are explicit nulls for every other non-nullable optional property.
 
+`GET /api/revisions` answers the stored revision of each document of one world, read under one
+lock, with the same permission as reading the documents and without any of their content. After a
+restore or sync whose answer was lost, the client compares them with its own (T-447). A server
+without the route answers `route_not_found`.
+
 A successful save may carry `health`: `"ok"` or `"damaged"`, only when that save
 made a local backup and the copy was checked. A consumer ignores an absent or
 unknown value. An operation on a world whose file is broken fails with

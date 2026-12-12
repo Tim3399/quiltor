@@ -92,6 +92,7 @@ class RouteTableTests(unittest.TestCase):
             "/api/state",
             "/api/manuscript",
             "/api/storyboards",
+            "/api/revisions",
             "/api/place-map",
             "/api/backup",
             "/api/sync",

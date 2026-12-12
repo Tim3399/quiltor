@@ -130,6 +130,22 @@ export const shared = {
     "Quiltor antwortet nicht. Ob dein Entwurf übernommen wurde, ist unklar. Du kannst schließen und weiterschreiben. Der Entwurf bleibt in diesem Browser. Hat Quiltor ihn schon gespeichert, vergleichst du beim nächsten Speichern beide Fassungen.",
   draftAdoptedLate:
     "Quiltor hat deinen Entwurf inzwischen gespeichert. Auf dieser Seite steht noch dein Stand ohne ihn. Lade die Seite neu, um ihn zu sehen. Hast du weitergeschrieben, vergleichst du beide Fassungen beim nächsten Speichern.",
+  restoreOutcomeUnknown:
+    "Quiltor hat keine Bestätigung bekommen. Es ist unklar, ob wiederhergestellt wurde, und es kann noch laufen.",
+  syncOutcomeUnknown:
+    "Quiltor hat keine Bestätigung bekommen. Es ist unklar, ob abgeglichen wurde, und es kann noch laufen.",
+  outcomeUnchanged: "Bei der letzten Prüfung ({time}) war der gespeicherte Stand unverändert.",
+  outcomeChanged:
+    "Der gespeicherte Stand hat sich geändert. Hier siehst du noch den alten. Lade den neuen, bevor du weiterschreibst.",
+  outcomeLoad: "Neuen Stand laden",
+  outcomeChangedUnsaved:
+    "Der gespeicherte Stand hat sich geändert. Deine Änderungen hier sind noch nicht gespeichert und bleiben stehen. Vergleiche beide Fassungen.",
+  outcomeCheckFailed: "Der gespeicherte Stand ließ sich gerade nicht prüfen.",
+  outcomeCheck: "Stand prüfen",
+  outcomeCompare: "Fassungen vergleichen",
+  outcomeLoaded: "Neuer Stand geladen.",
+  outcomeLoadFailed: "Der neue Stand ließ sich gerade nicht laden. Versuche es gleich noch einmal.",
+  outcomeFieldUnfinished: "Beende zuerst die Eingabe in diesem Feld.",
   draftOfferDiscard: "Entwurf verwerfen",
   draftFamilyManuscript: "Manuskript",
   draftFamilyFigures: "Figuren und Orte",

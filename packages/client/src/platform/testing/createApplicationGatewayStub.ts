@@ -166,6 +166,7 @@ export function createApplicationGatewayStub(
       ...overrides.writingAssistance,
     },
     documents: {
+      storedRevisions: () => notStubbed("documents.storedRevisions"),
       renderBookPdf: () => notStubbed("documents.renderBookPdf"),
       saveBookPdf: () => notStubbed("documents.saveBookPdf"),
       bookPdf: () => notStubbed("documents.bookPdf"),

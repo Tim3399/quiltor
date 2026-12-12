@@ -437,6 +437,17 @@ describe("the offer", () => {
     expect(listDrafts(ADA).map((found) => found.page)).toEqual(["neu"]);
   });
 
+  it("offers a postponed draft again after a newer state was loaded (T-447)", async () => {
+    earlier("alt", text("eins"));
+    const hook = use();
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    await later();
+    expect(hook.drafts().offer).toBeNull();
+    act(() => hook.drafts().offerAgain());
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+  });
+
   it("leaves out the draft of a page that is still open", async () => {
     fakeLocks("lebt");
     earlier("lebt", text("eins"), { savedAt: Date.now() - 500 });

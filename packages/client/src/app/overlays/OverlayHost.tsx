@@ -17,6 +17,7 @@ import {
 import { loadSearchDialog } from "../../modules/search";
 import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
+import type { OutcomeTracking } from "../../platform";
 import type { Workspace, WorkspaceTarget } from "../../shared";
 import { useInstanceCapabilities } from "../../shared/capabilities";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
@@ -67,6 +68,7 @@ export function OverlayHost({
   onCommand,
   flushAll,
   onDocumentsReplaced,
+  outcome,
   syncAvailable = false,
   versionsAvailable = true,
   pendingRename,
@@ -96,6 +98,8 @@ export function OverlayHost({
   onCommand: (command: string) => void;
   flushAll: () => Promise<void>;
   onDocumentsReplaced: () => void;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
   /** Whether this server syncs with other devices (D-61): the sync tab and its command. */
   syncAvailable?: boolean;
   /** False while the open world is an example preview: the palette offers no versions. */
@@ -168,6 +172,7 @@ export function OverlayHost({
           flush={flushAll}
           manuscript={manuscript}
           onDocumentsReplaced={onDocumentsReplaced}
+          outcome={outcome}
           syncAvailable={syncAvailable}
         />
       )}

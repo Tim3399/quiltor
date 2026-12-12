@@ -460,6 +460,85 @@ describe("startingVersionsTab", () => {
     expect(restore.mock.calls[1][1]).toBe(restore.mock.calls[0][1]);
   });
 
+  it("hands an unclear outcome on, shows its message and no error (T-447)", async () => {
+    const lost = new NetworkFailure("Verbindung weg", new TypeError("Failed to fetch"));
+    restore.mockRejectedValue(lost);
+    const failed = vi.fn(() => true);
+    const { onClose } = renderDialog({
+      outcome: {
+        notice: <p>Ausgang unklar</p>,
+        announcement: null,
+        unclear: "restore",
+        syncStatus: null,
+        loads: 0,
+        failed,
+        synced: () => undefined,
+      },
+    });
+    await chooseManualVersion();
+    // The connection hangs: the list is not read again, and the dialog can be left all the same.
+    vi.spyOn(quiltorClient.application.history, "log").mockReturnValue(new Promise(() => {}));
+    fireEvent.click(screen.getByRole("button", { name: "Diese Version wiederherstellen" }));
+    fireEvent.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Wiederherstellen" }),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(failed).toHaveBeenCalledWith(
+      { kind: "restore", target: expect.stringMatching(/^version:/) },
+      lost,
+    );
+    expect(screen.getByText("Ausgang unklar")).toBeInTheDocument();
+    expect(screen.queryByText("Verbindung weg")).toBeNull();
+    await waitFor(() => expect(tab("Automatische Sicherungen")).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("stays locked for a second restore when the list of the first one arrives late (T-447)", async () => {
+    restore.mockRejectedValueOnce(new NetworkFailure("weg", new TypeError("Failed to fetch")));
+    renderDialog({
+      outcome: {
+        notice: null,
+        announcement: null,
+        unclear: "restore",
+        syncStatus: null,
+        loads: 0,
+        failed: () => true,
+        synced: () => undefined,
+      },
+    });
+    await chooseManualVersion();
+    let answerList!: () => void;
+    vi.spyOn(history, "log").mockReturnValueOnce(
+      new Promise((resolve) => {
+        answerList = () => resolve({ ok: true, commits: [beforeRestore, manual] });
+      }),
+    );
+    const confirmRestore = async () => {
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Diese Version wiederherstellen" }),
+      );
+      fireEvent.click(
+        within(screen.getByRole("alertdialog")).getByRole("button", { name: "Wiederherstellen" }),
+      );
+    };
+    await confirmRestore();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(tab("Automatische Sicherungen")).toBeEnabled());
+
+    restore.mockReturnValueOnce(new Promise(() => {}));
+    await confirmRestore();
+    await waitFor(() => expect(restore).toHaveBeenCalledTimes(2));
+    await act(async () => answerList());
+    // The late list is there, and the second restore still holds the dialog.
+    expect(
+      screen.getByRole("button", { name: /Vor Wiederherstellung, 29\.10\.2026/, hidden: true }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: "Automatische Sicherungen", hidden: true }),
+    ).toBeDisabled();
+  });
+
   it("keeps the keys of the backups tab while another one is shown", () => {
     hosted.backups.restoreKeys.length = 0;
     renderDialog({ tab: "backups" });

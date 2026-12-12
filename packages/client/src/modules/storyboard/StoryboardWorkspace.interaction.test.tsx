@@ -474,6 +474,21 @@ describe("StoryboardWorkspace interactions", () => {
     },
   );
 
+  it.each([
+    ["a world with boards", createDefaultStoryboardState()],
+    ["a world whose first board is only filled in", { boards: [], nodes: [], edges: [] }],
+  ])(
+    "changes nothing when the board's name is left as it was, in %s (T-447)",
+    (_, initialState) => {
+      const onChange = vi.fn();
+      render(<Harness initialState={initialState} onChange={onChange} />);
+      fireEvent.click(moreAction("Storyboard umbenennen"));
+      fireEvent.blur(screen.getByRole("textbox", { name: "Storyboard-Name" }));
+      expect(screen.queryByRole("textbox", { name: "Storyboard-Name" })).not.toBeInTheDocument();
+      expect(onChange).not.toHaveBeenCalled();
+    },
+  );
+
   it("adds, selects and renames another board, then places a group on it", () => {
     const onChange = vi.fn();
     render(<Harness onChange={onChange} />);

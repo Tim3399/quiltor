@@ -582,7 +582,13 @@ class WebApplication:
                 self.application.example_worlds,
                 self.active_writes,
             )
-        if path in {"/api/state", "/api/manuscript", "/api/storyboards", "/api/book.pdf"}:
+        if path in {
+            "/api/state",
+            "/api/manuscript",
+            "/api/storyboards",
+            "/api/revisions",
+            "/api/book.pdf",
+        }:
             return DocumentRouteServices(
                 self.application.documents,
                 self.lock,

@@ -340,7 +340,7 @@ class ExampleWorldPreviewRouteTests(unittest.TestCase):
         # After the lookup, which holds the application lock, and before the route takes it.
         resolve = server.Handler._resolve_world_or_respond
         logger = application.observability.logger
-        for path in ("manuscript", "state", "storyboards", "assistant/status"):
+        for path in ("manuscript", "state", "storyboards", "revisions", "assistant/status"):
             with self.subTest(path=path):
                 world = self._open_example()
                 resolved, go = threading.Event(), threading.Event()
