@@ -204,7 +204,10 @@ def _check(handler, app, slot: GrammarSlot | None = None) -> None:
             # code of its own rather than hand back text the editor has moved past.
             return _superseded(handler)
         handler.send_json(result)
-    except PermissionError:
+    except PermissionError as exc:
+        if not http_errors.is_own_refusal(exc):
+            # The system refused the port or the Java process of the local grammar server.
+            return handler.send_api_error(503, error_code="writing_assistance.grammar_unavailable")
         handler.send_api_error(
             403,
             error_code="writing_assistance.external_opt_in_required",

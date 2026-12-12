@@ -1,0 +1,265 @@
+"""A file the system refuses never costs the author the unsaved text (T-518).
+
+A 403 says "you may not", and the client keeps no draft for it. Every refusal here was a 403
+before, measured for D-T-461-2; it is a 503 now, or no failure at all when only an old backup
+could not be removed.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, cast
+from unittest.mock import patch
+
+from quiltor.bootstrap import (
+    build_application_services,
+    build_feature_availability,
+    build_observability,
+)
+from quiltor.delivery.http import errors as http_errors
+from quiltor.infrastructure.persistence.sqlite import config, restore, revisions
+from tests.python.test_example_world_preview import _Server
+
+HELD = 32  # ERROR_SHARING_VIOLATION: another program has the file open
+
+
+def refused(path: object, winerror: int | None = None) -> PermissionError:
+    error = PermissionError(errno.EACCES, "Permission denied", str(path))
+    if winerror is not None:
+        cast(Any, error).winerror = winerror
+    return error
+
+
+class RefusedFileTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.server = _Server(Path(self.temp.name))
+        self.addCleanup(self.server.close)
+        paths = config.SQLitePaths.from_data_directory(Path(self.temp.name))
+        _, answer, _ = self.server.json(
+            "POST", "/api/worlds/create", {"title": "Hafen", "backupUrl": ""}
+        )
+        self.world = answer["world"]["id"]
+        self.database = paths.worlds / f"{self.world}.sqlite3"
+        self.backups = paths.backups / self.world
+        self.assertEqual(self._save("Gesichert.")[0], 200)
+
+    def _read(self) -> dict[str, Any]:
+        status, envelope, _ = self.server.json("GET", f"/api/manuscript?world={self.world}")
+        self.assertEqual(status, 200, envelope)
+        return envelope
+
+    def _body(self) -> str:
+        return self._read()["payload"]["chapters"][0]["body"]
+
+    def _save(self, body: str) -> tuple[int, Any]:
+        envelope = self._read()
+        envelope["payload"]["chapters"] = [{"id": "k", "title": "K", "body": body, "note": ""}]
+        envelope["payload"].pop("structure", None)
+        revision = revisions.revision("manuscript", db_path=self.database)
+        status, answer, _ = self.server.json(
+            "PUT",
+            f"/api/manuscript?world={self.world}",
+            {**envelope, "revision": revision},
+            {"If-Match": f'"{revision}"'},
+        )
+        return status, answer
+
+    def _save_is_refused(self, code: str) -> None:
+        status, answer = self._save("Ungesichert.")
+        self.assertEqual((status, answer["error"]["code"]), (503, code))
+        self.assertTrue(answer["error"]["retryable"])
+        self.assertNotIn(self.world, str(answer))
+        self.assertEqual(self._body(), "Gesichert.")
+
+    def _due(self):
+        return patch.object(restore, "_due", return_value=True)
+
+    @contextmanager
+    def _refusing(self, owner: Any, name: str, error: Any):
+        """`owner.name` raises what `error` returns for its arguments, and works otherwise."""
+        real = getattr(owner, name)
+
+        def call(*arguments, **options):
+            if (found := error(*arguments)) is not None:
+                raise found
+            return real(*arguments, **options)
+
+        with patch.object(owner, name, call):
+            yield
+
+    def test_a_backup_folder_that_cannot_be_made_is_read_only_storage(self) -> None:
+        def error(path, *_):
+            return refused(path) if path == self.backups else None
+
+        with self._due(), self._refusing(Path, "mkdir", error):
+            self._save_is_refused("storage.read_only")
+        self.assertEqual(self._save("Doch noch.")[0], 200)
+
+    def test_a_new_copy_another_program_holds_is_locked_storage(self) -> None:
+        def error(_source, target):
+            return refused(target, HELD) if Path(target).name.startswith("backup-") else None
+
+        with self._due(), self._refusing(os, "replace", error):
+            self._save_is_refused("storage.locked")
+        self.assertEqual(self._save("Doch noch.")[0], 200)
+
+    def test_a_folder_of_damaged_copies_that_may_not_be_read_is_read_only_storage(self) -> None:
+        def error(path, *_):
+            return refused(path) if path.name == restore.CHECKED_NAME else None
+
+        with self._refusing(Path, "exists", error):
+            self._save_is_refused("storage.read_only")
+        self.assertEqual(self._save("Doch noch.")[0], 200)
+
+    # ------------------------------------------------------------ Rotation
+
+    def _fill_rotation(self) -> list[str]:
+        for _ in range(restore.MAX_BACKUPS + 1):
+            restore.backup_if_due(force=True, db_path=self.database, backups_dir=self.backups)
+        names = self._names()
+        self.assertEqual(len(names), restore.MAX_BACKUPS)
+        return names
+
+    def _names(self) -> list[str]:
+        return sorted(path.name for path in self.backups.glob("backup-*.sqlite3"))
+
+    def _rotation_lines(self) -> list[dict[str, Any]]:
+        logger = self.server.application.observability.logger
+        seen: list[dict[str, Any]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            if name == "backup.rotation_failed":
+                seen.append({"level": level, **fields})
+            original(level, name, **fields)
+
+        patcher = patch.object(type(logger), "event", staticmethod(event))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_old_backups_that_cannot_be_removed_never_fail_a_save(self) -> None:
+        old = self._fill_rotation()
+        seen = self._rotation_lines()
+        held = {old[0], old[1]}
+        asked: list[str] = []
+
+        def error(path, *_):
+            if path.name.startswith("backup-") and path.suffix == ".sqlite3":
+                asked.append(path.name)
+                return refused(path, HELD) if path.name in held else None
+            return None
+
+        with self._due(), self._refusing(Path, "unlink", error):
+            self.assertEqual(self._save("Eins.")[0], 200)
+            # Nothing newer goes in place of the one that stays.
+            self.assertEqual(self._names()[:-1], old)
+            self.assertEqual(asked, [old[0]])
+            asked.clear()
+            self.assertEqual(self._save("Zwei.")[0], 200)
+            self.assertEqual(self._names()[:-2], old)
+            self.assertEqual(sorted(asked), old[:2], "each is tried again")
+            # Both stay, and the third goes all the same.
+            self.assertEqual(self._save("Drei.")[0], 200)
+            self.assertEqual(self._names()[:-3], [*old[:2], *old[3:]])
+        self.assertEqual(self._body(), "Drei.")
+        line = {
+            "level": "warning",
+            "world_id": self.world,
+            "error_type": "PermissionError",
+            "errno": errno.EACCES,
+            "errno_name": "EACCES",
+        }
+        self.assertEqual(seen, [line] * 3, "one line per backup made, not per file")
+
+        with self._due():
+            self.assertEqual(self._save("Vier.")[0], 200)
+        self.assertEqual(self._names()[:-4], old[4:])
+        self.assertEqual(len(self._names()), restore.MAX_BACKUPS)
+        self.assertEqual(len(seen), 3)
+
+    def test_the_new_backup_is_complete_before_an_old_one_is_removed(self) -> None:
+        old = self._fill_rotation()
+        found: list[str] = []
+
+        def look(path, *_):
+            if path.name == old[0]:
+                new = self._names()[-1]
+                self.assertNotIn(new, old)
+                found.append(restore.check_copy(self.backups / new).health)
+            return None
+
+        with self._due(), self._refusing(Path, "unlink", look):
+            self.assertEqual(self._save("Eins.")[0], 200)
+        self.assertEqual(found, ["ok"])
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to remove an open file")
+    def test_an_old_backup_windows_holds_open_never_fails_a_save(self) -> None:
+        old = self._fill_rotation()
+        seen = self._rotation_lines()
+        with (self.backups / old[0]).open("rb"), self._due():
+            self.assertEqual(self._save("Eins.")[0], 200)
+        self.assertEqual(self._names()[:-1], old)
+        self.assertEqual([line["errno_name"] for line in seen], ["EACCES"])
+        with self._due():
+            self.assertEqual(self._save("Zwei.")[0], 200)
+        self.assertEqual(self._names()[:-2], old[2:])
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to remove such a file")
+    def test_a_read_only_old_backup_never_fails_a_save(self) -> None:
+        old = self._fill_rotation()
+        (self.backups / old[0]).chmod(stat.S_IREAD)
+        self.addCleanup((self.backups / old[0]).chmod, stat.S_IWRITE)
+        with self._due():
+            self.assertEqual(self._save("Eins.")[0], 200)
+        self.assertEqual(self._names()[:-1], old)
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to move an open file")
+    def test_a_new_copy_windows_holds_open_is_locked_storage(self) -> None:
+        real = restore.check_copy
+        handles = []
+
+        def hold(path):
+            checked = real(path)
+            handles.append(path.open("rb"))
+            return checked
+
+        try:
+            with self._due(), patch.object(restore, "check_copy", hold):
+                self._save_is_refused("storage.locked")
+        finally:
+            for handle in handles:
+                handle.close()
+
+    # ------------------------------------------------------------ What stays a 403
+
+    def test_the_world_of_another_account_stays_forbidden(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            services = build_application_services(
+                build_feature_availability(),
+                build_observability(),
+                config.SQLitePaths.from_data_directory(Path(directory)),
+            )
+            world = services.worlds.create("Hafen", "", "author")
+            with self.assertRaises(PermissionError) as caught:
+                services.worlds.open(world["id"], "someone-else")
+        answer = http_errors.from_exception(caught.exception)
+        self.assertEqual((answer.status, answer.code), (403, "request.forbidden"))
+
+
+if __name__ == "__main__":
+    unittest.main()

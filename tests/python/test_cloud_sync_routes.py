@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
 import os
@@ -412,6 +413,36 @@ class CloudSyncRouteTests(_LiveSyncServer):
         self.assertEqual(args[3], "keep-local")
         self.assertEqual(kwargs["expected_generation"], 7)
         self.assertEqual(kwargs["expected_local_fingerprint"], "a" * 64)
+
+
+class CloudSyncRefusalTests(_LiveSyncServer):
+    def test_only_a_missing_authorization_is_answered_as_one(self) -> None:
+        world_id = self.create_world(backup_url="https://cloud.example.test")
+        refused = PermissionError(errno.EACCES, "Permission denied", "private.sqlite3")
+        unauthorized = (403, "sync.authorization_unavailable")
+        for method, path, name, body in (
+            ("GET", f"/api/sync?world={world_id}", "status", None),
+            ("GET", f"/api/sync/preview?world={world_id}", "preview", None),
+            ("POST", "/api/sync", "synchronize", {"worldId": world_id, "action": "upload"}),
+        ):
+            for error, expected in (
+                (PermissionError("not authorized"), unauthorized),
+                (RuntimeError("unreachable"), unauthorized),
+                (refused, (503, "storage.read_only")),
+            ):
+                with (
+                    self.subTest(name, error=repr(error)),
+                    patch.object(
+                        type(self.application), "backup_authorization", return_value=MagicMock()
+                    ),
+                    patch.object(
+                        type(self.application.application.synchronization), name, side_effect=error
+                    ) as called,
+                ):
+                    status, answer = self.json_request(method, path, body=body)
+                    called.assert_called_once()
+                    self.assertEqual((status, answer["error"]["code"]), expected)
+                    self.assertNotIn("private", str(answer))
 
 
 class CloudSyncOwnershipRouteTests(_LiveSyncServer):
