@@ -254,6 +254,8 @@ class BackupManifestSecurityTests(unittest.TestCase):
             (r"\\?\C:\a\b", r"C:\a\b"),
             (r"\\?\UNC\server\share", r"\\server\share"),
             (r"\\?\UNC\server\share\a", r"\\server\share\a"),
+            (r"\\?\UNC\nas.local\share\a", r"\\nas.local\share\a"),
+            (r"\\?\UNC\10.0.0.5\share\a", r"\\10.0.0.5\share\a"),
             (r"\\?\UNC\server", None),
             (r"\\?\UNC\?\Volume{12345678-1234-1234-1234-123456789abc}\a", None),
             (r"\\?\UNC\.\C:\a", None),
