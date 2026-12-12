@@ -472,14 +472,10 @@ class SnapshotStore:
         digest = hashlib.sha256(payload).hexdigest()
         target = self._blob_path(ctx, digest)
         _assert_contained(ctx.root, target)
-        if target.exists():
-            # A prior crash or disk corruption must not become trusted merely
-            # because a correctly named path exists.
-            try:
-                if self._read_blob(ctx, digest) == payload:
-                    return digest
-            except BackupContractError:
-                pass
+        # A prior crash or disk corruption must not become trusted merely
+        # because a correctly named path exists.
+        if target.exists() and self._holds_blob(ctx, digest, payload):
+            return digest
         target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-rename so a crash cannot leave a half-written blob that its
         # own name claims is complete content.
@@ -492,12 +488,25 @@ class SnapshotStore:
                 # The index entry that names this blob is durable; what it names must be first.
                 handle.flush()
                 os.fsync(handle.fileno())
-            staged.replace(target)
+            try:
+                staged.replace(target)
+            except PermissionError:
+                # Windows refuses while another process has the blob open. Named by its content,
+                # it is stored once the target holds that content, whoever wrote it.
+                if not self._holds_blob(ctx, digest, payload):
+                    raise
+                staged.unlink(missing_ok=True)
         except BaseException:
             with contextlib.suppress(OSError):
                 staged.unlink(missing_ok=True)
             raise
         return digest
+
+    def _holds_blob(self, ctx: HistoryContext, digest: str, payload: bytes) -> bool:
+        try:
+            return self._read_blob(ctx, digest) == payload
+        except BackupContractError:
+            return False
 
     def _read_blob(self, ctx: HistoryContext, digest: str) -> bytes:
         path = self._blob_path(ctx, digest)
