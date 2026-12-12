@@ -45,7 +45,7 @@ function Page() {
   const [, again] = useState(0);
   const [worldId, setWorldId] = useState("world-1");
   const [text, setText] = useState("text");
-  const latestText = useLatest(text);
+  const latestTextRef = useLatest(text);
   const saves = Object.fromEntries(
     FAMILIES.map((family) => [
       family,
@@ -57,7 +57,7 @@ function Page() {
     unsaved: page.dirty.size > 0,
     saving: () => page.saving,
     saves,
-    shown: () => [...page.shown, latestText.current],
+    shown: () => [...page.shown, latestTextRef.current],
     onConflict: page.onConflict,
     adopt: page.adopt,
   });

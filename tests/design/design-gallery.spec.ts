@@ -79,6 +79,11 @@ const intentionalTextTruncationOwners = [
       "Button keeps its full accessible name while its label yields to icons in narrow hosts.",
   },
   {
+    selector: ".ui-confirm-dialog__hold-labels > span",
+    reason:
+      "The hold button carries its complete name as aria-label; confirm-dialog-hold.spec.ts proves that both labels are completely readable with every product text in each design project.",
+  },
+  {
     selector: ".ui-select-control > .ui-select-option__content > .ui-select-option__label",
     reason:
       "ListboxSelect keeps the selected value in the closed trigger and shows complete option labels when opened while the trigger label yields to its fixed chevron.",
