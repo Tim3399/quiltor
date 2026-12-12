@@ -16,13 +16,16 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from quiltor.application.backups import BackupAuthorization
+from quiltor.application.backups import BackupAuthorization, BackupGatewayError
+from quiltor.infrastructure.backup import login as login_module
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.persistence.sqlite import config
@@ -385,6 +388,81 @@ class RefreshTests(BackupLoginTestCase):
 
         self.assertEqual(backup_login.access_token(self.base), "")
         self.assertFalse(backup_login.status(self.base)["signedIn"])
+
+    def _expired_login(self) -> bytes:
+        self.issuer.access_ttl = 0
+        self._login()
+        self.issuer.access_ttl = 300
+        return self.vault_path.read_bytes()
+
+    def _assert_outage_then_renewed(self, before: bytes) -> None:
+        """The login is kept, nothing expired is handed out, and it works again afterwards."""
+        with self.assertRaises(BackupGatewayError) as caught:
+            backup_login.access_token(self.base)
+        self.assertTrue(caught.exception.retryable)
+        self.assertEqual(self.vault_path.read_bytes(), before)
+        self.assertTrue(backup_login.status(self.base)["signedIn"])
+
+        self.issuer.token_answer = None
+        # Within the pause nobody asks the issuer again.
+        grants = self.issuer.token_grants
+        with self.assertRaises(BackupGatewayError):
+            backup_login.access_token(self.base)
+        self.assertEqual(self.issuer.token_grants, grants)
+        later = time.time() + login_module.RENEWAL_PAUSE
+        with patch.object(backup_login, "_clock", lambda: later):
+            self.assertTrue(self.issuer.tokens[backup_login.access_token(self.base)]["active"])
+
+    def test_an_outage_or_a_broken_answer_does_not_sign_out(self):
+        """T-523: any failed renewal deleted the login, being offline included."""
+        for name, answer in {
+            "server error": ({"error": "temporarily_unavailable"}, 503),
+            "client refused": ({"error": "invalid_client"}, 401),
+            "refused without a reason": ({}, 400),
+            "not allowed": ({"error": "invalid_grant"}, 403),
+            "no token": ({}, 200),
+            "not an object": ([], 200),
+            "invalid lifetime": ({"access_token": "t", "expires_in": "soon"}, 200),
+        }.items():
+            with self.subTest(name):
+                before = self._expired_login()
+                self.issuer.token_answer = answer
+                self._assert_outage_then_renewed(before)
+
+    def test_an_unreachable_issuer_does_not_sign_out(self):
+        for failure in (
+            urllib.error.URLError("refused"),
+            TimeoutError("timed out"),
+            ConnectionResetError("reset"),
+        ):
+            with self.subTest(type(failure).__name__):
+                before = self._expired_login()
+                with patch.object(urllib.request.OpenerDirector, "open", side_effect=failure):
+                    with self.assertRaises(BackupGatewayError):
+                        backup_login.access_token(self.base)
+                self.assertEqual(self.vault_path.read_bytes(), before)
+
+    def test_a_login_made_during_a_renewal_survives_its_failure(self):
+        for name, answer in {
+            "refused": ({"error": "invalid_grant"}, 400),
+            "outage": ({}, 503),
+        }.items():
+            with self.subTest(name):
+                self._expired_login()
+                original = backup_login._refresh
+
+                def signed_in_again(record, answer=answer, original=original):
+                    worker = threading.Thread(target=self._login)
+                    worker.start()
+                    worker.join(timeout=10)
+                    self.issuer.token_answer = answer
+                    return original(record)
+
+                with patch.object(backup_login, "_refresh", side_effect=signed_in_again):
+                    token = backup_login.access_token(self.base)
+                self.issuer.token_answer = None
+                self.assertEqual(self._stored()["endpoints"][self.base]["access_token"], token)
+                self.assertTrue(self.issuer.tokens[token]["active"])
 
     def test_concurrent_access_refreshes_exactly_once(self):
         self.issuer.access_ttl = 0

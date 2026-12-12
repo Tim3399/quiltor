@@ -60,6 +60,8 @@ class FakeIssuer:
         #: How long an access token this issuer mints stays valid. A test that
         #: wants to exercise the refresh path sets this to 0.
         self.access_ttl = 300
+        #: (document, status) to answer every token request with, instead of doing it
+        self.token_answer: tuple[dict | list, int] | None = None
         #: Who the browser signs in as. There is no login form -- /authorize
         #: hands out a code straight away, because what is under test is the
         #: client's half of the exchange, not Keycloak's.
@@ -175,7 +177,7 @@ class FakeIssuer:
         issuer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def _json(self, payload: dict, status: int = 200) -> None:
+            def _json(self, payload: dict | list, status: int = 200) -> None:
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -291,6 +293,8 @@ class FakeIssuer:
                     return (fields.get(name) or [""])[0]
 
                 issuer.token_grants += 1
+                if issuer.token_answer is not None:
+                    return self._json(*issuer.token_answer)
                 grant = field("grant_type")
                 if grant == "authorization_code":
                     pending = issuer.codes.pop(field("code"), None)  # single use

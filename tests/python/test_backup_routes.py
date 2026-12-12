@@ -274,6 +274,31 @@ class LocalLoginRouteTests(BackupRouteTestCase):
             self.endpoint.header_for("/v1/worlds"), f"Bearer {backup_login.access_token(self.base)}"
         )
 
+    def test_an_outage_of_the_issuer_is_not_called_signed_out(self):
+        """T-523: every route that needs the token says "try again", and none sends one."""
+        world_id = self.create_world()
+        self.issuer.access_ttl = 0
+        self.sign_in()
+        self.issuer.token_answer = ({}, 503)
+        seen = len(self.endpoint.seen)
+        for method, path, body in (
+            ("GET", "/api/backup/remote", None),
+            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
+            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
+            ("GET", f"/api/sync?world={world_id}", None),
+            ("GET", f"/api/sync/preview?world={world_id}", None),
+            ("POST", "/api/sync", {"worldId": world_id, "action": "sync"}),
+        ):
+            with self.subTest(f"{method} {path.split('?')[0]}"):
+                status, _, raw = self.request(method, path, body=body)
+                self.assertEqual(status, 502, raw)
+                error = json.loads(raw)["error"]
+                self.assertEqual(
+                    (error["code"], error["retryable"]), ("backup.gateway_failed", True)
+                )
+        self.assertEqual([p for p, _ in self.endpoint.seen[seen:] if p.startswith("/v1/")], [])
+        self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
+
     def test_signing_out_forgets_the_credential(self):
         self.sign_in()
         self.assertTrue(self.json_of("POST", "/api/backup/logout", body={})["ok"])

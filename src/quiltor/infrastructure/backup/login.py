@@ -19,8 +19,9 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
 
+from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import remote
-from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
+from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway, TokenEndpointRejected
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.ports import CredentialVault, CredentialVaultError
 from quiltor.modules.identity.auth import IdentityConfiguration
@@ -33,6 +34,9 @@ DEFAULT_SCOPE = "quiltor.backup"
 # app's own login, and the record is removed on first use or once this has passed.
 PENDING_TTL = 10 * 60
 REFRESH_LEEWAY = 30
+# After a renewal that failed, nobody waits for the next one for this long: each attempt can take
+# the issuer's whole time-out, and an open dialog asks again and again.
+RENEWAL_PAUSE = 10.0
 PROBE_TTL = 5.0
 PROBE_PATIENCE = 3.0
 MAX_PENDING = 256
@@ -76,6 +80,8 @@ class BackupLoginRuntime:
         self._probing: dict[str, threading.Thread] = {}
         self._gateways: dict[str, StdlibIdentityGateway] = {}
         self._endpoint_locks: dict[str, threading.Lock] = {}
+        #: endpoint -> when its token could last not be renewed
+        self._renewal_failed: dict[str, float] = {}
 
     def path(self) -> Path:
         return self.legacy_path
@@ -278,6 +284,7 @@ class BackupLoginRuntime:
         return self.status(pending["base_url"])
 
     def _refresh(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        """The renewed record; None when the login is over: refused, or nothing to renew with."""
         refresh_token = record.get("refresh_token")
         if not isinstance(refresh_token, str) or not refresh_token:
             return None
@@ -289,7 +296,7 @@ class BackupLoginRuntime:
             )
             access = self._bounded_token(tokens, "access_token")
             if not access:
-                return None
+                raise ValueError("The issuer returned no access token.")
             updated = dict(record)
             updated["access_token"] = access
             updated["refresh_token"] = self._bounded_token(tokens, "refresh_token") or refresh_token
@@ -298,10 +305,28 @@ class BackupLoginRuntime:
             # been verified and subject-bound; the already verified account is
             # intentionally retained.
             return updated
-        except Exception:  # noqa: BLE001 - a failed refresh means no refreshed session
-            return None
+        except TokenEndpointRejected as rejected:
+            if rejected.error == "invalid_grant":
+                return None
+            # invalid_client and the like: the server's settings, not this person's login.
+            raise self._not_renewed() from rejected
+        except Exception as failed:
+            raise self._not_renewed() from failed
+
+    @staticmethod
+    def _not_renewed() -> BackupGatewayError:
+        """Retryable, and neither a PermissionError nor a RuntimeError: those mean signed out."""
+        return BackupGatewayError(params={"operation": "login"})
+
+    def _usable(self, record: dict[str, Any]) -> bool:
+        return float(record.get("expires_at", 0)) - REFRESH_LEEWAY > self._clock()
 
     def access_token(self, base_url: str) -> str:
+        """A token that is still good; "" when nobody is signed in.
+
+        A BackupGatewayError when it has expired and cannot be renewed right now: the login
+        stays, only the issuer ends it (T-523).
+        """
         base = remote.canonical_endpoint(base_url)
         with self._lock:
             endpoint_lock = self._endpoint_locks.setdefault(base, threading.Lock())
@@ -309,27 +334,41 @@ class BackupLoginRuntime:
             record = self._read(base)
             if record is None:
                 return ""
-            if float(record.get("expires_at", 0)) - REFRESH_LEEWAY > self._clock():
+            if self._usable(record):
                 return str(record.get("access_token", ""))
-            refreshed = self._refresh(record)
-            current = self._read(base)
-            if current is None:
-                return ""
-            if current.get("refresh_token") != record.get("refresh_token"):
-                return str(current.get("access_token", ""))
-            if refreshed is None:
-                self.sign_out(base)
-                return ""
+            failed_at = self._renewal_failed.get(base)
+            if failed_at is not None and 0 <= self._clock() - failed_at < RENEWAL_PAUSE:
+                raise self._not_renewed()
+            refreshed, failure = None, None
             try:
-                self._store(base, refreshed)
-            except Exception:
-                # The issuer may have spent the old refresh token. Forgetting the new one because
-                # it could not be stored would end the login.
-                with self._lock:
+                refreshed = self._refresh(record)
+            except BackupGatewayError as error:
+                failure = error
+            # One step with the check: a login that arrived meanwhile must not be removed by it.
+            with self._lock:
+                current = self._read(base)
+                if current is None:
+                    return ""
+                if current != record:
+                    # Signed in again meanwhile: what became of the old login no longer matters.
+                    if self._usable(current):
+                        return str(current.get("access_token", ""))
+                    raise self._not_renewed()
+                if failure is not None:
+                    self._renewal_failed[base] = self._clock()
+                    raise failure
+                if refreshed is None:
+                    self.sign_out(base)
+                    return ""
+                try:
+                    self._store(base, refreshed)
+                except Exception:
+                    # The issuer may have spent the old refresh token. Forgetting the new one
+                    # because it could not be stored would end the login.
                     data = self._load()
                     self._cache = {**data, "endpoints": {**data["endpoints"], base: refreshed}}
-                raise
-            return str(refreshed["access_token"])
+                    raise
+                return str(refreshed["access_token"])
 
     def status(self, base_url: str) -> dict[str, Any]:
         base = remote.canonical_endpoint(base_url)
@@ -446,10 +485,12 @@ class BackupLoginRuntime:
             if base not in data["endpoints"] and len(data["endpoints"]) >= MAX_ENDPOINTS:
                 raise RuntimeError("Backup login endpoint capacity has been reached.")
             self._save({**data, "endpoints": {**data["endpoints"], base: dict(record)}})
+            self._renewal_failed.pop(base, None)
 
     def forget_cache(self) -> None:
         with self._lock:
             self._cache = None
+            self._renewal_failed.clear()
             self._probes.clear()
             self._probing.clear()
             for gateway in self._gateways.values():
