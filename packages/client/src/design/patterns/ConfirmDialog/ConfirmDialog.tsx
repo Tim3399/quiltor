@@ -116,16 +116,22 @@ function HoldButton({
   const [progress, setProgress] = useState(0);
   const timer = useRef<number | null>(null);
   const completed = useRef(false);
+  // A hold ends only through the input that started it: a pointer leaving the button must
+  // not cancel a keyboard hold (the shorter label once moved the button to the other footer
+  // row, away from a resting mouse), and a key going up must not cancel a pointer hold.
+  const source = useRef<"pointer" | "key" | null>(null);
 
   const cancel = () => {
     if (timer.current !== null) window.clearInterval(timer.current);
     timer.current = null;
+    source.current = null;
     setStartedAt(null);
     setProgress(0);
   };
 
-  const start = () => {
-    if (startedAt !== null || completed.current) return;
+  const start = (from: "pointer" | "key") => {
+    if (startedAt !== null || source.current !== null || completed.current) return;
+    source.current = from;
     const startTime = performance.now();
     const safeDuration = Math.max(1, duration);
     setStartedAt(startTime);
@@ -140,6 +146,10 @@ function HoldButton({
         onComplete();
       }
     }, 40);
+  };
+
+  const cancelFrom = (from: "pointer" | "key") => {
+    if (source.current === from) cancel();
   };
 
   useEffect(
@@ -160,23 +170,38 @@ function HoldButton({
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.currentTarget.setPointerCapture?.(event.pointerId);
-        start();
+        start("pointer");
       }}
-      onPointerUp={cancel}
-      onPointerCancel={cancel}
-      onPointerLeave={cancel}
+      onPointerUp={() => cancelFrom("pointer")}
+      onPointerCancel={() => cancelFrom("pointer")}
+      onPointerLeave={() => cancelFrom("pointer")}
       onKeyDown={(event) => {
         if ((event.key === " " || event.key === "Enter") && !event.repeat) {
           event.preventDefault();
-          start();
+          start("key");
         }
       }}
       onKeyUp={(event) => {
-        if (event.key === " " || event.key === "Enter") cancel();
+        if (event.key === " " || event.key === "Enter") cancelFrom("key");
       }}
       onBlur={cancel}
     >
-      {startedAt === null ? labels.idle : labels.active}
+      {/* Both labels share one grid cell, so the button keeps the width of the wider one and
+          never shrinks under a resting pointer when the hold starts (D-610). */}
+      <span className="ui-confirm-dialog__hold-labels">
+        <span
+          aria-hidden={startedAt !== null || undefined}
+          data-shown={startedAt === null || undefined}
+        >
+          {labels.idle}
+        </span>
+        <span
+          aria-hidden={startedAt === null || undefined}
+          data-shown={startedAt !== null || undefined}
+        >
+          {labels.active}
+        </span>
+      </span>
     </Button>
   );
 }
