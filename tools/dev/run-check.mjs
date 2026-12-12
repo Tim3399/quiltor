@@ -222,17 +222,25 @@ function runPreludeStep(step) {
   });
 }
 
-async function main() {
+/** The whole check; returns the exit code. The parameters are for the tests. */
+export async function main({
+  links = LINKS,
+  runLink = runNpmScript,
+  runStep = runPreludeStep,
+  print = (text) => console.log(text),
+} = {}) {
   const started = Date.now();
-  const { prelude, results, aborted } = await runCheck(LINKS, {
-    runLink: runNpmScript,
-    runStep: runPreludeStep,
+  const { prelude, results, aborted } = await runCheck(links, {
+    runLink,
+    runStep,
     jobs: defaultJobs(),
-    say: (line) => console.log(line),
+    say: print,
   });
-  if (prelude.length > 0) console.log(formatPrelude(prelude));
-  if (!aborted) console.log(formatReport(results, Date.now() - started));
-  process.exitCode = exitCode(results, prelude);
+  if (prelude.length > 0) print(formatPrelude(prelude));
+  if (!aborted) print(formatReport(results, Date.now() - started));
+  return exitCode(results, prelude);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  process.exitCode = await main();
+}

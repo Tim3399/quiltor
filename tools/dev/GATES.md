@@ -25,20 +25,26 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   the moment it gets the place; waiting does not count. `--max-minutes <n>` sets another limit
   for one run. After that gate.mjs removes its **own** container and exits with 97. Such a run is
   **not a result**: the output and the last line of the log say `NOT a result`. It is not
-  started again. Filling node_modules holds a place of its own with the same limit.
+  started again. The stopped command cannot clean up: a `mutate.mjs` counter-check leaves its
+  mutation in the file. gate.mjs names the changed files and restores nothing; look at them
+  before you go on. Filling node_modules holds a place of its own with the same limit.
 - A run over `maxRuns` **waits** for a free place. At once and then every 10 minutes it names the
-  runs that hold the places: worktree, pid, since when, command. The command is shown without
-  anything that could be a secret: a word with `=`, quotes or spaces, and a word that contains
-  the value of an environment variable, appears as `...`. "queued since" instead of "since"
-  means that only the start of the container is known, not when it got the place.
+  runs that hold the places: worktree, pid, since when, command. In the command
+  these words appear as `...`: a word with `=`, a quote, a space or another special character,
+  and a word that equals the value of an environment variable (or one of its parts between
+  spaces) or contains one of at least 6 characters. A secret typed as a plain word is shown.
+  "queued since" instead of "since" means that only the start of the container is known, not
+  when it got the place.
+- If Docker answers and the run's own container is gone before the command could start (a restart
+  of Docker removes it), the run ends with exit 98 and `NOT a result` instead of waiting forever.
 - Docker has 5 minutes to answer each question. Without an answer to `docker info` or
   `docker run` the run stops with exit 4. Without an answer to `docker ps` or `docker inspect` a
   place counts as taken and nothing is removed (F-496-8).
-- Places are counted with
-  the label `quiltor.gates.run` and `docker ps`. A container whose gate.mjs process is gone is
-  removed by the next caller, so a crashed run holds no place. The process is known by its pid
-  **and** its start (labels `quiltor.gates.pid`, `quiltor.gates.started`): a pid that Windows
-  gave to a later process does not keep the place (F-496-6). A process this user may not
+- Places are counted with the label `quiltor.gates.run` and `docker ps`. A container whose
+  gate.mjs process is gone is removed by the next caller, so a crashed run holds no place. The
+  process is known by its pid **and** its start (labels `quiltor.gates.pid`,
+  `quiltor.gates.started`): a pid that Windows gave to a later process does not keep the place
+  (F-496-6). A process this user may not
   signal or read counts as alive, and so does a place whose pid or start label is missing or
   unreadable: a run removes only what it knows for certain to be dead (F-496-8). A caller whose
   own start cannot be read is refused (exit 2), since others could not judge its run.
@@ -50,7 +56,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   a link starts and when it ends. The first line holds the full command, as evidence of what ran:
   no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. Exit 97: stopped by the time limit, not a result. There is **no** local fallback.
+  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost while waiting.
+  Neither is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
   first). Parallel first runs wait on a lock `/nm/<hash>.lock` in the volume, which names the

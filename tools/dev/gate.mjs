@@ -57,6 +57,8 @@ export const EXIT_NO_DOCKER = 4;
 // The time limit ended the run. Not 5: Python's unittest exits with 5 when it ran no test, and
 // the command's own exit code is passed through.
 export const EXIT_TIME_LIMIT = 97;
+// The run's own container is gone before the command could start (F-511-2).
+export const EXIT_PLACE_LOST = 98;
 // How long Docker may take to answer a question; a `docker info` once hung for 16 minutes.
 export const DOCKER_ANSWER_MINUTES = 5;
 // How often a waiting run names the runs that hold the places.
@@ -165,7 +167,10 @@ const PLAIN_WORD = /^[\w@.,:/\\+-]+$/;
 // "=", a quote or a space (`TOKEN=…`, a `bash -c` script) becomes "...", and so does a word
 // the shell filled in from an environment variable: no such value may end up in a label.
 export function commandLabel(command, env = process.env) {
-  const values = Object.values(env).filter(Boolean);
+  // The shell splits an unquoted value at white space, so its parts count as values, too.
+  const values = Object.values(env)
+    .flatMap((v) => [v, ...v.split(/\s+/)])
+    .filter(Boolean);
   const secret = (w) => values.some((v) => w === v || (v.length >= 6 && w.includes(v)));
   const text = command.map((w) => (PLAIN_WORD.test(w) && !secret(w) ? w : "...")).join(" ");
   return text.length > 120 ? `${text.slice(0, 117)}...` : text;
@@ -398,6 +403,8 @@ export function waitingMessage({ order, id, max, now }) {
 //   now()        → milliseconds
 // The own container is started first and then ranked, so two callers that start at the same
 // moment cannot both take the last place: the older one wins, the younger one waits.
+// null when Docker answers and the own container is not there (any more): a restart of Docker
+// removes it, and waiting on would never end (F-511-2).
 export function takePlace({ max, docker }) {
   const id = docker.start();
   // Each message has its own clock, so a Docker that answers again is followed by the list.
@@ -414,6 +421,7 @@ export function takePlace({ max, docker }) {
       docker.sleep();
       continue;
     }
+    if (!entries.some((e) => e.id === id)) return null;
     // One look per foreign place and round (F-496-9): each look may start a PowerShell.
     const live = entries.filter((e) => e.id === id || docker.alive(e));
     for (const e of entries) {
@@ -573,6 +581,8 @@ export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersio
   ];
 }
 
+const PLACE_LOST = "EPLACELOST";
+
 export function timedOut(r) {
   return r.error?.code === "ETIMEDOUT";
 }
@@ -584,6 +594,7 @@ export function timedOut(r) {
 //   release(id)  → removes the own container
 export function inPlace({ max, minutes, docker, work }) {
   const id = takePlace({ max, docker });
+  if (id === null) return { status: null, error: { code: PLACE_LOST } };
   const end = docker.now() + minutes * MINUTE;
   // spawnSync takes whole milliseconds, and 0 would mean no limit.
   const clock = {
@@ -603,6 +614,14 @@ export function outcome(r, minutes) {
   if (timedOut(r)) {
     return { code: EXIT_TIME_LIMIT, note: `stopped after ${minutes} min, this is NOT a result` };
   }
+  if (r.error?.code === PLACE_LOST) {
+    return {
+      code: EXIT_PLACE_LOST,
+      note:
+        "this run's container is gone (did Docker restart?), the command did not run, " +
+        "this is NOT a result",
+    };
+  }
   return { code: r.status ?? 1, note: null };
 }
 
@@ -619,14 +638,15 @@ function sh(cmd, args, opts = {}) {
 }
 
 // A question to Docker, or a small order: it answers in time or counts as unanswered.
-function ask(args) {
-  return sh("docker", args, { timeout: DOCKER_ANSWER_MINUTES * MINUTE, killSignal: "SIGKILL" });
+export function ask(args, run = sh) {
+  return run("docker", args, { timeout: DOCKER_ANSWER_MINUTES * MINUTE, killSignal: "SIGKILL" });
 }
 
 function git(args, cwd) {
   const r = sh("git", args, { cwd });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
-  return r.stdout.trim();
+  // Not trim(): the first line of `git status --porcelain` may start with a space.
+  return r.stdout.trimEnd();
 }
 
 function stamp(d = new Date()) {
@@ -815,10 +835,32 @@ function main() {
     process.exit(EXIT_USAGE);
   }
 
+  process.exit(runGate({ opts, limits, plan, hash, containerCwd, workTree }, realIo));
+}
+
+// The changed files after a stopped run. The limit kills the container, so a command that
+// changes files for a while, as mutate.mjs does, cannot put them back (F-511-1).
+export function leftBehind(before, after) {
+  if (after.length === 0) return "gate: the worktree has no changed files.";
+  return [
+    "gate: the stopped command may have left changes behind. Nothing was restored; changed files now:",
+    ...after.map((l) => `  ${l}${before.includes(l) ? "   (listed before the run, too)" : ""}`),
+  ].join("\n");
+}
+
+// Fills node_modules, runs the command and ends the log; returns the exit code. `io` is
+// injected for the tests (realIo below):
+//   git(args)                git in the caller's folder, its output
+//   docker(args, options)    one docker call that may take long, a spawnSync result
+//   ask(args)                a question to Docker, a spawnSync result
+//   place(startArgs)         the `docker` of inPlace for a container started with these
+//   out(text), err(text)
+export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io) {
   const minutes = opts.maxMinutes ?? limits.maxMinutes;
-  const dirtyCount = () => git(["status", "--porcelain"], cwd).split("\n").filter(Boolean).length;
-  const sha = git(["rev-parse", "HEAD"], cwd);
-  const dirty = dirtyCount();
+  const changed = () => io.git(["status", "--porcelain"]).split("\n").filter(Boolean);
+  const sha = io.git(["rev-parse", "HEAD"]);
+  const before = changed();
+  const dirty = before.length;
   let logFile = null;
   if (opts.log) {
     mkdirSync(opts.log.dir, { recursive: true });
@@ -828,50 +870,51 @@ function main() {
       `${logLine("start", { sha, dirty, time: stamp(), cmd: opts.command.join(" ") })}\n`,
     );
   }
-  // The end line of the log and the exit. `note`: why the exit code is not the command's.
+  // The end line of the log and the exit code. `note`: why the code is not the command's.
   const finish = ({ code, note }) => {
+    if (note) io.err(`gate: ${note}.`);
+    if (code === EXIT_TIME_LIMIT && note) io.err(leftBehind(before, changed()));
     if (logFile) {
-      const end = git(["rev-parse", "HEAD"], cwd);
-      const dirty2 = dirtyCount();
+      const end = io.git(["rev-parse", "HEAD"]);
+      const dirty2 = changed().length;
       const line = logLine("end", { sha: end, dirty: dirty2, time: stamp(), exit: code, note });
       appendFileSync(logFile, `${endsWithNewline(logFile) ? "" : "\n"}${line}\n`);
-      console.log(`${opts.log.name} exit ${code} ${logFile}`);
+      io.out(`${opts.log.name} exit ${code} ${logFile}`);
       if (!note && (end !== sha || dirty !== 0 || dirty2 !== 0)) {
-        console.log(`INVALID: tree not clean or commit changed (dirty ${dirty} -> ${dirty2})`);
-        process.exit(EXIT_INVALID);
+        io.out(`INVALID: tree not clean or commit changed (dirty ${dirty} -> ${dirty2})`);
+        return EXIT_INVALID;
       }
     }
-    if (note) console.error(`gate: ${note}.`);
-    process.exit(code);
+    return code;
   };
 
   const populated = inPlace({
     max: limits.maxRuns,
     minutes,
-    docker: realDocker(plan.populate),
+    docker: io.place(plan.populate),
     work(id, clock) {
       const inBox = (script, ...args) =>
-        ask(["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
+        io.ask(["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
       return populateUntilDone({
         run: () =>
-          sh(
-            "docker",
-            ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash],
-            { stdio: "inherit", timeout: clock.left(), killSignal: "SIGKILL" },
-          ),
+          io.docker(["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash], {
+            stdio: "inherit",
+            timeout: clock.left(),
+            killSignal: "SIGKILL",
+          }),
         owner: () =>
           ownerFrom(inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash)),
-        running: (owner) => ownerRunning(owner, ask(["ps", "-q", "--no-trunc"])),
+        running: (owner) => ownerRunning(owner, io.ask(["ps", "-q", "--no-trunc"])),
         clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
         sleep: () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2000),
-        say: (text) => console.error(text),
+        say: (text) => io.err(text),
         expired: clock.expired,
       });
     },
   });
   if (populated.status !== 0) {
     const { code, note } = outcome(populated, minutes);
-    finish({
+    return finish({
       code,
       note: note ?? "npm ci in the node_modules volume failed, the command did not run",
     });
@@ -880,13 +923,13 @@ function main() {
   const r = inPlace({
     max: limits.maxRuns,
     minutes,
-    docker: realDocker(plan.run),
+    docker: io.place(plan.run),
     work(id, clock) {
       const args = execArgs({ id, containerCwd, command: opts.command });
       // The log grows while the command runs, so a slow step can be seen in it.
       const out = logFile ? openSync(logFile, "a") : "inherit";
       try {
-        return sh("docker", args, {
+        return io.docker(args, {
           stdio: [logFile ? "ignore" : "inherit", out, out],
           timeout: clock.left(),
           killSignal: "SIGKILL",
@@ -896,7 +939,16 @@ function main() {
       }
     },
   });
-  finish(outcome(r, minutes));
+  return finish(outcome(r, minutes));
 }
+
+const realIo = {
+  git: (args) => git(args, process.cwd()),
+  docker: (args, options) => sh("docker", args, options),
+  ask,
+  place: realDocker,
+  out: (text) => console.log(text),
+  err: (text) => console.error(text),
+};
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();

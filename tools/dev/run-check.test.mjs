@@ -9,6 +9,7 @@ import {
   formatPrelude,
   formatReport,
   LINKS,
+  main,
   planPrelude,
   RUST_LINKS,
   RUST_PRELUDE,
@@ -137,6 +138,21 @@ test("every step is named when it starts and when it ends, not only at the end (
   // The report and the exit code are the same as without the lines.
   assert.equal(exitCode(results, prelude), 1);
   assert.match(formatReport(results, 0), /^=== a -- FAILED .*\na output\n=== b -- ok/);
+});
+
+test("main prints every start and end before the report and returns the exit code (T-511)", async () => {
+  const printed = [];
+  const code = await main({
+    links: ["a", "b"],
+    runLink: fake({ b: 1 }),
+    runStep: () => assert.fail("no cargo link, no prelude"),
+    print: (text) => printed.push(text),
+  });
+  assert.equal(code, 1);
+  assert.equal(printed[0], "check: start a");
+  const count = (start) => printed.filter((text) => text.startsWith(start)).length;
+  assert.deepEqual([count("check: start "), count("check: end ")], [2, 2]);
+  assert.match(printed.at(-1), /^=== a -- ok[\s\S]*b broke[\s\S]*1 of 2 links red/);
 });
 
 test("QUILTOR_CHECK_JOBS overrides the default job count", () => {

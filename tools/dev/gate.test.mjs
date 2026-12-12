@@ -15,12 +15,15 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  ask,
   buildArgs,
   CLEAR_STALE_LOCK_SCRIPT,
   commandLabel,
   dockerMissingMessage,
   dockerUnreachable,
+  EXIT_INVALID,
   EXIT_LOCK_HELD,
+  EXIT_PLACE_LOST,
   EXIT_TIME_LIMIT,
   execArgs,
   holderAlive,
@@ -45,6 +48,7 @@ import {
   populateArgs,
   readLimits,
   runArgs,
+  runGate,
   sortableTime,
   takePlace,
   toContainerPath,
@@ -915,6 +919,11 @@ test("gate: no value of an environment variable gets into a label", () => {
   assert.equal(label("x", "--token", "s3cr3tvalue"), "x --token ...");
   assert.equal(label("x", "https://u:s3cr3tvalue@host/"), "x ...");
   assert.equal(label("x", "abc"), "x ...");
+  // The shell splits a value at white space: -u tim:secret from CURL_ARGS="-u tim:secret".
+  assert.equal(
+    commandLabel(["curl", "-u", "tim:secret", "pw"], { CURL_ARGS: "-u tim:secret", P: "pw " }),
+    "curl ... ... ...",
+  );
   assert.equal(label(...Array(60).fill("word")).length, 120);
   // Through to the arguments of both containers.
   const plan = planArgs({
@@ -1048,4 +1057,146 @@ test("gate exits 2 on a usage error", () => {
   const r = spawnSync(process.execPath, [script], { cwd: root, encoding: "utf8" });
   assert.equal(r.status, 2);
   assert.match(r.stderr, /usage/);
+});
+
+test("gate asks Docker with a limit of 5 minutes", () => {
+  const seen = [];
+  ask(["info"], (...call) => seen.push(call));
+  assert.deepEqual(seen, [["docker", ["info"], { timeout: 5 * MIN, killSignal: "SIGKILL" }]]);
+});
+
+test("gate: a run whose own container is gone ends instead of waiting forever (F-511-2)", () => {
+  const { state, docker } = fakeDocker({
+    running: [{ id: "a", created: "t001", pid: "1" }],
+    onSleep(s) {
+      if (s.sleeps > 9) assert.fail("still waiting");
+      if (s.sleeps === 2) s.containers = s.containers.filter((c) => c.id === "a");
+    },
+  });
+  const r = inPlace({
+    max: 1,
+    minutes: 45,
+    docker,
+    work: () => assert.fail("no place, no work"),
+  });
+  const { code, note } = outcome(r, 45);
+  assert.equal(code, EXIT_PLACE_LOST);
+  assert.match(note, /container is gone.*did not run.*NOT a result/);
+  assert.deepEqual([state.held, state.removed], [[], []], "nothing held, removed or restarted");
+  assert.deepEqual(
+    state.containers.map((c) => c.id),
+    ["a"],
+  );
+  assert.ok(![0, 1, 2, 3, 4, 5, EXIT_LOCK_HELD, EXIT_TIME_LIMIT, 130, 137].includes(code));
+});
+
+// runGate with everything around it injected (F-511-3). `results` are the two long docker calls
+// (npm ci, the command), `trees` what each `git status --porcelain` prints.
+function gateRun(t, { args = [], results = [{ status: 0 }, { status: 0 }], trees = [""], lost }) {
+  const dir = mkdtempSync(join(tmpdir(), "gate-flow-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const seen = { calls: [], out: [], err: [], places: [] };
+  let looks = 0;
+  const io = {
+    git: (a) => (a[0] === "status" ? trees[Math.min(looks++, trees.length - 1)] : "abcdef0123"),
+    docker(a, options) {
+      seen.calls.push({ command: a.at(-1), options });
+      // A file descriptor only with --log; without it the command writes to the terminal.
+      const out = options.stdio[1];
+      if (typeof out === "number") writeFileSync(out, "output without newline");
+      return results[seen.calls.length - 1];
+    },
+    ask: () => assert.fail("nothing to ask here"),
+    place(startArgs) {
+      const { state, docker } = fakeDocker({ running: [] });
+      seen.places.push({ startArgs, state });
+      if (lost) docker.list = () => [];
+      return docker;
+    },
+    out: (text) => seen.out.push(text),
+    err: (text) => seen.err.push(text),
+  };
+  const opts = parseArgs(args.map((a) => (a === "DIR" ? dir : a)).concat("--", "the-command"));
+  const code = runGate(
+    {
+      opts,
+      limits: { ...limits, maxMinutes: 45 },
+      plan: { populate: ["populate"], run: ["run"] },
+      hash: "h1",
+      containerCwd: "/repo/w",
+      workTree: "/repo/w",
+    },
+    io,
+  );
+  const log = existsSync(join(dir, "n-abcdef01.log"))
+    ? readFileSync(join(dir, "n-abcdef01.log"), "utf8").trimEnd().split("\n")
+    : null;
+  return { code, log, ...seen };
+}
+
+test("gate: npm ci and the command both run under the limit, --max-minutes included", (t) => {
+  for (const [args, minutes] of [
+    [[], 45],
+    [["--max-minutes", "90"], 90],
+  ]) {
+    const { calls, code } = gateRun(t, { args });
+    assert.equal(code, 0);
+    assert.deepEqual(
+      calls.map((c) => [c.command, c.options.timeout, c.options.killSignal]),
+      [
+        ["h1", minutes * MIN, "SIGKILL"],
+        ["the-command", minutes * MIN, "SIGKILL"],
+      ],
+    );
+  }
+});
+
+test("gate: a command's own exit code goes through, and a changed tree makes the log invalid", (t) => {
+  const results = [{ status: 0 }, { status: 7 }];
+  assert.equal(gateRun(t, { results }).code, 7);
+  const clean = gateRun(t, { args: ["--log", "DIR", "n"], results });
+  assert.equal(clean.code, 7);
+  assert.match(clean.log.at(-1), /^SHA abcdef0123 dirty=0 end .* exit 7$/);
+  assert.equal(clean.log.at(-2), "output without newline");
+  assert.deepEqual(clean.err, []);
+  const dirty = gateRun(t, { args: ["--log", "DIR", "n"], trees: ["", " M a"] });
+  assert.equal(dirty.code, EXIT_INVALID);
+  assert.match(dirty.out.at(-1), /INVALID.*0 -> 1/);
+});
+
+test("gate: a stopped run says so in the output and the log and names what it left (F-511-1)", (t) => {
+  for (const args of [[], ["--log", "DIR", "n"]]) {
+    const r = gateRun(t, {
+      args,
+      results: [{ status: 0 }, timeout],
+      trees: ["?? mine", " M tools/x.json\n?? mine"],
+    });
+    assert.equal(r.code, EXIT_TIME_LIMIT);
+    const said = r.err.join("\n");
+    assert.match(said, /stopped after 45 min, this is NOT a result/);
+    assert.match(said, /Nothing was restored; changed files now:\n {3}M tools\/x\.json\n/);
+    assert.match(said, /\?\? mine {3}\(listed before the run, too\)$/);
+    if (args.length) assert.match(r.log.at(-1), /exit 97 -- stopped after 45 min.*NOT a result$/);
+    // Own containers only, and no second try.
+    assert.equal(r.calls.length, 2);
+    assert.ok(r.places.every((p) => p.state.removed.length === 1));
+  }
+  const left = gateRun(t, { results: [{ status: 0 }, timeout] }).err.join("\n");
+  assert.match(left, /the worktree has no changed files/);
+});
+
+test("gate: a limit or a failure while node_modules are filled keeps the command from running", (t) => {
+  const args = ["--log", "DIR", "n"];
+  const slow = gateRun(t, { args, results: [timeout] });
+  assert.equal(slow.code, EXIT_TIME_LIMIT);
+  assert.match(slow.log.at(-1), /NOT a result$/);
+  const red = gateRun(t, { args, results: [{ status: 1 }] });
+  assert.equal(red.code, 1);
+  assert.match(red.log.at(-1), /exit 1 -- npm ci .*the command did not run$/);
+  const lost = gateRun(t, { args, lost: true });
+  assert.equal(lost.code, EXIT_PLACE_LOST);
+  assert.match(lost.log.at(-1), /exit 98 -- .*NOT a result$/);
+  for (const r of [slow, red, lost]) {
+    assert.ok(!r.calls.some((c) => c.command === "the-command"));
+  }
 });
