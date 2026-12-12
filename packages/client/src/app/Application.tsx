@@ -54,6 +54,7 @@ import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
 import { useLatest } from "../shared/hooks/useLatest";
 import { AppShell } from "./AppShell";
+import { useOutcome } from "./outcome/useOutcome";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
 import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
@@ -76,6 +77,7 @@ import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHisto
 import { useSaveRetry } from "./workspace/useSaveRetry";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
+import { linkedDocuments } from "./world/linkedDocuments";
 import { purgeWorldWith } from "./world/purgeWorld";
 import {
   type LoadedWorldDocuments,
@@ -207,6 +209,8 @@ export function App() {
         orphanedMentions: count,
       }: LoadedWorldDocuments,
       binding: WorldBinding,
+      /** The same world's documents in a newer state: the author stays in the open chapter. */
+      keepChapter = false,
     ) => {
       const latest = liveRef.current;
       const saves = latest?.saves;
@@ -238,7 +242,9 @@ export function App() {
         saves?.manuscript.accept(loadedManuscript);
         manuscriptHistory.load(loadedManuscript);
         setOrphanedMentions(count);
-        setCurrentChapterId(loadedManuscript.chapters[0]?.id || "");
+        const open = keepChapter ? latest?.currentChapterId : undefined;
+        if (!open || !loadedManuscript.chapters.some((chapter) => chapter.id === open))
+          setCurrentChapterId(loadedManuscript.chapters[0]?.id || "");
       }
       setMirrorWarnings((current) => ({
         manuscript: held.includes("manuscript") && current.manuscript,
@@ -930,10 +936,41 @@ export function App() {
       storyboardHistory.clear,
     ],
   );
+  // After a restore or sync without a confirmation (T-447).
+  const outcome = useOutcome({
+    worldId: session.world?.id,
+    unsaved: unsavedList.length > 0,
+    saving: () => savesUnderway.current > 0,
+    saves: saveByFamily,
+    shown: () => [
+      documentsBinding.current,
+      latestManuscriptRef.current,
+      latestFiguresRef.current,
+      latestStoryboardsRef.current,
+    ],
+    onConflict: setRecoveryFamily,
+    adopt: (stored) => {
+      const binding = documentsBinding.current;
+      if (!binding || !session.isSelected(binding)) return;
+      const { manuscript, storyWorld, storyboards } = quiltorClient.application;
+      loadDocuments(
+        linkedDocuments(
+          manuscript.adoptPersisted(stored.manuscript),
+          storyWorld.adoptPersisted(stored.figures),
+          storyboards.adoptPersisted(stored.storyboards),
+        ),
+        // A binding of its own: an answer still awaited belongs to the documents before.
+        { ...binding },
+        true,
+      );
+    },
+  });
+  const { succeeded: endOutcome } = outcome;
   // A restore replaced the world on the server; the documents on screen must never save over it.
   const releaseReplacedDocuments = useCallback(() => {
+    endOutcome();
     releaseDocuments({ clear: false, force: true });
-  }, [releaseDocuments]);
+  }, [endOutcome, releaseDocuments]);
   const returnToWorldSelection = useCallback(async () => {
     setBlockedAction(null);
     try {
@@ -1105,6 +1142,9 @@ export function App() {
 
   // A preview is neither synced nor versioned (§11.4.3): menu, palette and shortcut all follow this.
   const versionsAvailable = session.world?.preview !== true;
+  // The dialog shows the message itself while it is open.
+  const outcomeInDialog = overlays.overlay === "versions";
+  const outcomeNotice = outcomeInDialog ? null : outcome.notice;
   useApplicationShortcuts({
     focus: workspace.focus,
     setFocus: workspace.setFocus,
@@ -1193,7 +1233,8 @@ export function App() {
                 connectionLost ||
                 noSpaceFamily ||
                 roomMade ||
-                adoptedLate ? (
+                adoptedLate ||
+                outcomeNotice ? (
                   <>
                     {worldDamaged ? (
                       <WorldDamagedNotice
@@ -1222,6 +1263,7 @@ export function App() {
                       }
                       roomMade={roomMade}
                       adoptedLate={adoptedLate !== null}
+                      outcome={outcomeNotice}
                       onDismiss={() => {
                         // Only the message shown: a blocked action stands in front of the hint,
                         // which is still to be read once it is closed (F-427-16).
@@ -1269,6 +1311,7 @@ export function App() {
                 />
               </NoteReferenceProvider>
             </AppShell>
+            {!outcomeInDialog && outcome.announcement}
             {recoveryFamily && (
               <RecoveryDialog
                 key={recoveryFamily}
@@ -1368,6 +1411,7 @@ export function App() {
               onCommand={executeCommand}
               flushAll={flushAll}
               onDocumentsReplaced={releaseReplacedDocuments}
+              outcome={outcome}
               syncAvailable={capabilities?.deviceSync === true}
               versionsAvailable={versionsAvailable}
               pendingRename={pendingRename}

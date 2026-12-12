@@ -57,6 +57,7 @@ export type {
   ManuscriptExportPreset,
   ManuscriptExportPreview,
   ManuscriptExportWarningCode,
+  StoredRevisions,
 } from "./documents";
 export {
   ApplicationGatewayError,

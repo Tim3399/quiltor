@@ -5,6 +5,8 @@ import {
   ApplicationGatewayError,
   type CloudSyncPreview,
   type CloudSyncStatus,
+  NetworkFailure,
+  type OutcomeTracking,
   quiltorClient,
   type SyncTarget,
 } from "../../platform";
@@ -185,6 +187,87 @@ async function inspectConflict() {
   fireEvent.click(await screen.findByRole("button", { name: "Cloud-Fassung zum Vergleich laden" }));
   await screen.findByText("Cloud-Text");
 }
+
+const outcomeStub: OutcomeTracking = {
+  notice: null,
+  announcement: null,
+  unclear: null,
+  syncStatus: null,
+  loads: 0,
+  failed: () => false,
+  succeeded: () => undefined,
+};
+
+describe("a sync without a confirmation (T-447)", () => {
+  const lost = new NetworkFailure("Verbindung weg", new TypeError("Failed to fetch"));
+  // The same one at every render, as in the app: a new one reads the status again.
+  const flush = async () => undefined;
+  const shown = (outcome: OutcomeTracking) => (
+    <I18nProvider>
+      <CloudDialog
+        onDocumentsReplaced={vi.fn()}
+        flush={flush}
+        manuscript={localManuscript}
+        onClose={vi.fn()}
+        outcome={outcome}
+      />
+    </I18nProvider>
+  );
+  const syncButton = () => screen.findByRole("button", { name: "Jetzt synchronisieren" });
+  beforeEach(() => {
+    vi.mocked(quiltorClient.application.synchronization.status).mockResolvedValue(
+      cloudStatus({ state: "local-pending" }),
+    );
+    vi.mocked(quiltorClient.application.synchronization.synchronize).mockRejectedValue(lost);
+  });
+
+  it("claims nothing, gives no advice and waits for the status before the next one", async () => {
+    const failed = vi.fn(() => true);
+    render(shown({ ...outcomeStub, failed, notice: <p>Ausgang unklar</p> }));
+    fireEvent.click(await syncButton());
+    await waitFor(() =>
+      expect(failed).toHaveBeenCalledWith({ kind: "sync", action: "sync" }, lost),
+    );
+    expect(screen.getByText("Ausgang unklar")).toBeVisible();
+    expect(screen.queryByText("Verbindung weg")).toBeNull();
+    expect(screen.queryByText(/aktualisiere anschließend den Status/)).toBeNull();
+    expect(screen.queryByText(/bleibt erhalten/)).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Cloud-Stand wird geprüft …")).toBeNull());
+    expect(await syncButton()).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Status aktualisieren" }));
+    await waitFor(async () => expect(await syncButton()).toBeEnabled());
+  });
+
+  it("shows the status the check found out, with its choice", async () => {
+    const outcome = { ...outcomeStub, failed: () => true };
+    const { rerender } = render(shown(outcome));
+    fireEvent.click(await syncButton());
+    await waitFor(async () => expect(await syncButton()).toBeDisabled());
+    rerender(shown({ ...outcome, syncStatus: cloudStatus({ state: "conflict" }) }));
+    expect(
+      await screen.findByRole("button", { name: "Cloud-Fassung zum Vergleich laden" }),
+    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).toBeNull();
+  });
+
+  it("keeps the error and its advice where the outcome is known", async () => {
+    render(shown(outcomeStub));
+    fireEvent.click(await syncButton());
+    expect(await screen.findByText("Verbindung weg")).toBeVisible();
+    expect(screen.getByText(/aktualisiere anschließend den Status/)).toBeVisible();
+    expect(screen.queryByText(/bleibt erhalten/)).toBeNull();
+  });
+
+  it("reads the status again after a load, but only once when it opens after one", async () => {
+    const status = vi.mocked(quiltorClient.application.synchronization.status);
+    const { rerender } = render(shown({ ...outcomeStub, loads: 1 }));
+    await syncButton();
+    await waitFor(async () => expect(await syncButton()).toBeEnabled());
+    expect(status).toHaveBeenCalledTimes(1);
+    rerender(shown({ ...outcomeStub, loads: 2 }));
+    await waitFor(() => expect(status).toHaveBeenCalledTimes(2));
+  });
+});
 
 describe("CloudDialog", () => {
   it("offers an explicit reviewed choice when this device has no shared baseline", async () => {

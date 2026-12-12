@@ -10,6 +10,7 @@ import type {
   ManuscriptExportPreview,
   ManuscriptExportWarningCode,
   ManuscriptGateway,
+  StoredRevisions,
   StoryboardsGateway,
   StoryWorldGateway,
 } from "../application";
@@ -27,6 +28,7 @@ import {
   httpResponseError,
   readBlob,
   readJson,
+  requestJson,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -354,7 +356,21 @@ export function createDocumentsHttpGateway(
   const saveManuscriptDocx = (blob: Blob, fileName: ManuscriptDocxPreview["fileName"]) =>
     saveManuscriptExport(blob, fileName);
 
+  const storedRevisions = async (): Promise<StoredRevisions> => {
+    const data = await requestJson<Record<string, unknown> | null>(
+      withWorldQuery(state, "/api/revisions"),
+    );
+    const { manuscript, figures, storyboards } = (data?.revisions ?? {}) as Record<string, unknown>;
+    if (data?.ok !== true) invalidDocumentResponse();
+    return {
+      manuscript: safeCount(manuscript),
+      figures: safeCount(figures),
+      storyboards: safeCount(storyboards),
+    };
+  };
+
   return {
+    storedRevisions,
     renderBookPdf,
     saveBookPdf,
     bookPdf: async () => saveBookPdf(await renderBookPdf()),

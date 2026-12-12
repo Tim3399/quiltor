@@ -11,6 +11,7 @@ import {
   type CloudSyncPreview,
   type CloudSyncState,
   type CloudSyncStatus,
+  type OutcomeTracking,
   quiltorClient,
   type SyncTarget,
 } from "../../platform";
@@ -34,6 +35,7 @@ export function CloudDialog({
   onDocumentsReplaced,
   embedded = false,
   onBusyChange,
+  outcome,
 }: {
   onClose: () => void;
   flush: () => Promise<void>;
@@ -44,6 +46,8 @@ export function CloudDialog({
   embedded?: boolean;
   /** Reports a running sync or a pending reload, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
 }) {
   const { t, locale } = useI18n();
   const [status, setStatus] = useState<CloudSyncStatus | null>(null);
@@ -61,6 +65,8 @@ export function CloudDialog({
   const [target, setTarget] = useState<SyncTarget | null>(null);
   const [address, setAddress] = useState("");
   const [targetSaved, setTargetSaved] = useState(false);
+  // A sync got no confirmation: what the status says is from before it, until it is read again.
+  const [statusOutdated, setStatusOutdated] = useState(false);
   const operation = useRef(false);
 
   const load = async () => {
@@ -74,6 +80,7 @@ export function CloudDialog({
     if (!auth.configured || auth.signedIn)
       setStatus(await quiltorClient.application.synchronization.status());
     else setStatus(null);
+    setStatusOutdated(false);
   };
   useFlushedEffect(
     flush,
@@ -116,21 +123,54 @@ export function CloudDialog({
   const synchronize = (action: CloudSyncAction) =>
     run(async () => {
       setConfirmation(null);
-      const result = await quiltorClient.application.synchronization.synchronize({
-        action,
-        ...(action === "sync" || !status
-          ? {}
-          : {
-              expectedGeneration: status.remote.generation,
-              expectedLocalFingerprint: status.localFingerprint,
-            }),
-      });
+      const result = await quiltorClient.application.synchronization
+        .synchronize({
+          action,
+          ...(action === "sync" || !status
+            ? {}
+            : {
+                expectedGeneration: status.remote.generation,
+                expectedLocalFingerprint: status.localFingerprint,
+              }),
+        })
+        .catch((failure) => {
+          const recovering =
+            failure instanceof ApplicationGatewayError && failure.code === "sync.recovery_required";
+          if (recovering || !outcome?.failed({ kind: "sync", action }, failure)) throw failure;
+          return null;
+        });
+      if (!result) {
+        // The message says what is known, and goes on saying it once the dialog is closed.
+        setPreview(null);
+        setStatusOutdated(true);
+        return;
+      }
+      outcome?.succeeded();
+      setStatusOutdated(false);
       setStatus(result.status);
       setPreview(null);
       if (result.reloadRequired) onDocumentsReplaced();
       setReloadRequired(result.reloadRequired);
       setStateWarning(result.warnings?.includes("sync.state_not_saved") === true);
     });
+  // What the check found out about the sync: the dialog shows that status, with its choice.
+  const known = outcome?.syncStatus ?? null;
+  const [shownKnown, setShownKnown] = useState(known);
+  if (known !== shownKnown) {
+    setShownKnown(known);
+    if (known) {
+      setStatus(known);
+      setStatusOutdated(false);
+    }
+  }
+  const loads = outcome?.loads ?? 0;
+  const loadsRead = useRef(loads);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the status again.
+  useEffect(() => {
+    if (loads === loadsRead.current) return;
+    loadsRead.current = loads;
+    void run(load);
+  }, [loads]);
   // Setting the address needs no save first: it changes where the project syncs, not the project.
   const saveTarget = (value: string) =>
     run(async () => {
@@ -177,6 +217,7 @@ export function CloudDialog({
     preview?.generation === status.remote.generation &&
     preview?.snapshotId === status.remote.snapshotId &&
     !error &&
+    !statusOutdated &&
     !busy;
   const date = (value: string) => new Date(value).toLocaleString(locale);
   const number = (value: number) => new Intl.NumberFormat(locale).format(value);
@@ -225,6 +266,7 @@ export function CloudDialog({
           disabled={
             busy ||
             !!error ||
+            statusOutdated ||
             (readOnly && status.state !== "remote-pending" && status.state !== "synced")
           }
           onClick={() => void synchronize("sync")}
@@ -238,6 +280,7 @@ export function CloudDialog({
     <div className="cloud-sync" aria-busy={busy}>
       <p className="muted">{t("cloudManualExplanation")}</p>
       <p className="muted">{t("cloudLocalIndependence")}</p>
+      {outcome?.notice}
       {error && (
         <Alert tone="danger">
           {error}
@@ -281,7 +324,7 @@ export function CloudDialog({
       )}
       {status && (
         <>
-          {!error && !busy && (
+          {!error && !statusOutdated && !busy && (
             <p className="cloud-sync__state" role="status">
               {t(stateLabels[status.state])}
             </p>
@@ -343,7 +386,7 @@ export function CloudDialog({
               </Alert>
               <Button
                 appearance="secondary"
-                disabled={busy || !!error}
+                disabled={busy || !!error || statusOutdated}
                 onClick={() =>
                   void run(async () => {
                     const value = await quiltorClient.application.synchronization.preview();

@@ -127,6 +127,22 @@ export const shared = {
     "Quiltor isn't answering. It is unclear whether your draft was restored. You can close this and keep writing. The draft stays in this browser. If Quiltor has already saved it, you compare both versions the next time you save.",
   draftAdoptedLate:
     "Quiltor has saved your draft in the meantime. This page still shows your text without it. Reload the page to see it. If you kept writing, you compare both versions the next time you save.",
+  restoreOutcomeUnknown:
+    "Quiltor got no confirmation. It is unclear whether the restore took place, and it may still be running.",
+  syncOutcomeUnknown:
+    "Quiltor got no confirmation. It is unclear whether the sync took place, and it may still be running.",
+  outcomeUnchanged: "When last checked ({time}), the saved state was unchanged.",
+  outcomeChanged:
+    "The saved state has changed. You still see the old one here. Load the new one before you continue writing.",
+  outcomeLoad: "Load new state",
+  outcomeChangedUnsaved:
+    "The saved state has changed. Your changes here are not saved yet and stay in place. Compare both versions.",
+  outcomeCheckFailed: "The saved state could not be checked just now.",
+  outcomeCheck: "Check saved state",
+  outcomeCompare: "Compare versions",
+  outcomeLoaded: "New state loaded.",
+  outcomeLoadFailed: "The new state could not be loaded just now. Try again in a moment.",
+  outcomeFieldUnfinished: "Finish your input in this field first.",
   draftOfferDiscard: "Discard draft",
   draftFamilyManuscript: "Manuscript",
   draftFamilyFigures: "Figures and places",

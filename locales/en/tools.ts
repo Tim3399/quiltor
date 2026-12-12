@@ -18,8 +18,7 @@ export const tools = {
   cloudWorking: "Checking cloud state …",
   cloudStateNotSaved:
     "The transfer is confirmed, but its status could not be fully saved locally. Another status check or version comparison may be needed before the next synchronization.",
-  cloudErrorHelp:
-    "Your local version is retained. Check the connection or sign-in, then refresh the status.",
+  cloudErrorHelp: "Check the connection or sign-in, then refresh the status.",
   cloudReloadRequired:
     "The cloud version was applied. Your previous local version is saved in version history. Reload Quiltor before continuing.",
   cloudRecoveryRequired:

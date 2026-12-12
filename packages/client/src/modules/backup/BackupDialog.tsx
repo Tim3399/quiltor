@@ -13,7 +13,12 @@ import {
   SheetHeader,
 } from "../../design";
 import { useI18n } from "../../i18n";
-import { applicationErrorMessage, quiltorClient, RestoreKeys } from "../../platform";
+import {
+  applicationErrorMessage,
+  type OutcomeTracking,
+  quiltorClient,
+  RestoreKeys,
+} from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
 import { isChapterInBook } from "../manuscript";
 import type { BackupPreviewDocuments, BackupStorageLocation } from "./model";
@@ -38,6 +43,7 @@ export function BackupDialog({
   embedded = false,
   onBusyChange,
   restoreKeys: hostKeys,
+  outcome,
 }: {
   onClose: () => void;
   flush: () => Promise<void>;
@@ -49,6 +55,8 @@ export function BackupDialog({
   onDocumentsReplaced: () => void;
   /** Kept by the versions dialog when it hosts this one, so a change of tab keeps them. */
   restoreKeys?: RestoreKeys;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
 }) {
   const [ownKeys] = useState(() => new RestoreKeys());
   const restoreKeys = hostKeys ?? ownKeys;
@@ -120,11 +128,23 @@ export function BackupDialog({
       return;
     restoreInFlight.current = true;
     setRestoring(true);
+    setError("");
+    const named = `backup:${restoreTarget}`;
     try {
       await flush();
-      const result = await restoreKeys.attempt(`backup:${restoreTarget}`, (key) =>
-        quiltorClient.application.backup.restore(restoreTarget, key),
-      );
+      const result = await restoreKeys
+        .attempt(named, (key) => quiltorClient.application.backup.restore(restoreTarget, key))
+        .catch((reason) => {
+          if (!outcome?.failed({ kind: "restore", target: named }, reason)) throw reason;
+          return null;
+        });
+      if (!result) {
+        // The message says what is known, and goes on saying it once the dialog is closed.
+        setRestoreTarget(null);
+        setRestoring(false);
+        restoreInFlight.current = false;
+        return;
+      }
       onDocumentsReplaced();
       if (result.warnings?.includes("backup.mirror_failed")) {
         setRestoreTarget(null);
