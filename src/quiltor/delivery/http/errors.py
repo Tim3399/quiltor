@@ -93,9 +93,25 @@ def _storage_log_fields(error: Exception) -> dict[str, Any]:
     return fields
 
 
+def is_own_refusal(error: Exception) -> bool:
+    """Whether Quiltor itself said "you may not", rather than the operating system (T-518).
+
+    Both are a PermissionError. Quiltor raises its own with a text only; what the system
+    refuses carries an errno and says nothing about the person's rights in Quiltor.
+    """
+
+    return isinstance(error, PermissionError) and error.errno is None
+
+
+def _is_network_failure(error: Exception) -> bool:
+    # The Winsock codes. 10013 (a firewall) has the errno and the type of a refused file.
+    winerror = getattr(error, "winerror", None)
+    return isinstance(winerror, int) and 10000 <= winerror < 12000
+
+
 def from_exception(error: Exception) -> HttpError:
     response = _from_exception(error)
-    if response.status in {500, 503}:
+    if response.status in {500, 503} and not _is_network_failure(error):
         fields = _storage_log_fields(error)
         if fields:
             return replace(response, log_fields={"code": response.code, **fields})
@@ -142,8 +158,15 @@ def _from_exception(error: Exception) -> HttpError:
             return for_status(503, code="storage.read_only")
         if error.errno == errno.EBUSY:
             return for_status(503, code="storage.locked")
-    if isinstance(error, PermissionError):
+    if is_own_refusal(error):
         return for_status(403)
+    if isinstance(error, PermissionError):
+        if _is_network_failure(error):
+            return for_status(500)
+        # The system refused a file. Never a 403: the client keeps no draft then (T-518).
+        # 32 and 33: another program holds the file open, so a retry can help.
+        held = getattr(error, "winerror", None) in {32, 33}
+        return for_status(503, code="storage.locked" if held else "storage.read_only")
     if isinstance(error, FileNotFoundError):
         return for_status(404)
     if isinstance(error, TimeoutError):
@@ -214,6 +237,7 @@ __all__ = [
     "HttpError",
     "for_status",
     "from_exception",
+    "is_own_refusal",
     "normalize_payload",
     "normalize_response",
 ]

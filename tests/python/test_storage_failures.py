@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import ast
 import errno
 import sqlite3
 import tempfile
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.delivery.http.errors import from_exception
+from quiltor.delivery.http.errors import for_status, from_exception
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema
+
+SOURCES = Path(__file__).resolve().parents[2] / "src" / "quiltor"
 
 
 def state(body: str) -> dict:
@@ -88,6 +92,53 @@ class StorageFailureTests(unittest.TestCase):
                 self.assertEqual(error.status, 503)
                 self.assertNotIn("private", str(error.payload()))
         self.assertEqual(from_exception(PermissionError("different owner")).status, 403)
+
+    def _refusal(self, number: int, winerror: int | None = None) -> PermissionError:
+        error = PermissionError(number, "private filesystem detail", "/private/world")
+        if winerror is not None:
+            cast(Any, error).winerror = winerror
+        return error
+
+    def test_what_the_system_refuses_is_storage_and_never_forbidden(self):
+        for error, code in (
+            (self._refusal(errno.EACCES), "storage.read_only"),
+            (self._refusal(errno.EPERM), "storage.read_only"),
+            (self._refusal(errno.EACCES, 5), "storage.read_only"),
+            (self._refusal(errno.EACCES, 32), "storage.locked"),
+            (self._refusal(errno.EACCES, 33), "storage.locked"),
+        ):
+            with self.subTest(errno=error.errno, winerror=getattr(error, "winerror", None)):
+                answer = from_exception(error)
+                self.assertEqual((answer.status, answer.code), (503, code))
+                self.assertTrue(answer.retryable)
+                self.assertEqual(answer.log_fields["errno"], error.errno)
+                self.assertNotIn("private", str(answer))
+
+    def test_a_network_failure_is_no_storage_failure(self):
+        reset = ConnectionResetError(errno.ECONNRESET, "reset")
+        cast(Any, reset).winerror = 10054
+        for error in (self._refusal(errno.EACCES, 10013), reset):
+            with self.subTest(type(error).__name__):
+                answer = from_exception(error)
+                self.assertEqual((answer.status, answer.code), (500, "application.internal_error"))
+                self.assertEqual(answer.log_fields, for_status(500).log_fields)
+
+    def test_a_missing_file_and_a_timeout_keep_their_answers(self):
+        self.assertEqual(from_exception(FileNotFoundError(errno.ENOENT, "x")).status, 404)
+        self.assertEqual(from_exception(TimeoutError(errno.ETIMEDOUT, "x")).status, 504)
+
+    def test_every_refusal_of_our_own_carries_a_text_only(self):
+        # The errno is all that tells the two apart: one of ours with an errno would be a 503.
+        found = 0
+        for path in SOURCES.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not isinstance(node, ast.Raise) or not isinstance(node.exc, ast.Call):
+                    continue
+                if getattr(node.exc.func, "id", "") != "PermissionError":
+                    continue
+                found += 1
+                self.assertEqual(len(node.exc.args), 1, f"{path.name}:{node.lineno}")
+        self.assertGreater(found, 0)
 
 
 if __name__ == "__main__":
