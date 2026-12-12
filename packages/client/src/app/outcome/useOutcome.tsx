@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { flushSync } from "react-dom";
 import {
   ApplicationGatewayError,
@@ -68,7 +75,10 @@ async function saveAll(saves: OutcomePage["saves"]): Promise<DocumentFamily | "f
  * After a restore or sync without a confirmation: looks at what is stored, says what is known,
  * and loads the stored state when the author asks for it, never on its own (T-447, D-368).
  */
-export function useOutcome(page: OutcomePage): OutcomeTracking {
+export function useOutcome(page: OutcomePage): OutcomeTracking & {
+  /** The stored state replaced the page's on purpose: nothing is left to look for. */
+  replaced: () => void;
+} {
   const pageRef = useLatest(page);
   const [check] = useState(
     () =>
@@ -123,6 +133,18 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
     if (next) focusOnce(next);
   });
 
+  // Changes on their way through React when this is called are on the page once it resolves: an
+  // update of the same priority is rendered together with them. `flushSync` would not do, it
+  // leaves what a text editor reports outside an event waiting.
+  const [rendered, setRendered] = useState<{ tell: () => void } | null>(null);
+  useLayoutEffect(() => rendered?.tell(), [rendered]);
+  const allRendered = useCallback(async () => {
+    const commit = () => new Promise<void>((resolve) => setRendered({ tell: resolve }));
+    await commit();
+    // A second one starts only after the effects of the first, which mark a change as unsaved.
+    await commit();
+  }, []);
+
   const stopAt = useCallback((field: HTMLElement) => {
     field.focus();
     setTrouble("outcomeFieldUnfinished");
@@ -141,6 +163,8 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
       busyRef.current = true;
       setBusy(true);
       try {
+        // What leaving the field gave on must be there to be saved.
+        await allRendered();
         const saved = await saveAll(pageRef.current.saves);
         if (saved !== "saved") {
           if (saved !== "failed") pageRef.current.onConflict(saved);
@@ -150,6 +174,12 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
         const shown = pageRef.current.shown();
         const documents = await readStoredDocuments().catch(() => null);
         // Somebody may have gone into a field while the documents were on their way.
+        leaveField();
+        // From here to the new text on the page there is no further wait, so a key pressed until
+        // now is seen below, and one pressed later lands in the new text (F-447-11). What remains:
+        // an editor that has not reported a key yet, as it may hold one back for a few
+        // milliseconds on Android. That key would be lost with the old text.
+        await allRendered();
         const entered = leaveField();
         const now = pageRef.current;
         const untouched =
@@ -165,7 +195,7 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
           setTrouble("outcomeLoadFailed");
           return;
         }
-        // In one step: no key may land between the new revision and the new text.
+        // In one step: the new revision and the new text belong together.
         flushSync(() => {
           now.adopt(documents);
           check.loaded();
@@ -177,7 +207,7 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
         setBusy(false);
       }
     },
-    [check, stopAt],
+    [allRendered, check, stopAt],
   );
 
   const failed = useCallback<OutcomeTracking["failed"]>(
@@ -206,6 +236,7 @@ export function useOutcome(page: OutcomePage): OutcomeTracking {
     syncStatus: state?.syncStatus ?? null,
     loads,
     failed,
-    succeeded: check.end,
+    synced: check.synced,
+    replaced: check.end,
   };
 }

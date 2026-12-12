@@ -145,7 +145,7 @@ export function CloudDialog({
         setStatusOutdated(true);
         return;
       }
-      outcome?.succeeded();
+      outcome?.synced();
       setStatusOutdated(false);
       setStatus(result.status);
       setPreview(null);

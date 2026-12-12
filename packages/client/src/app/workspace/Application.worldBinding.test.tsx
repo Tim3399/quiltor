@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { I18nProvider } from "../../i18n";
 import { loadVersionsDialog } from "../../modules/history";
 import type { Manuscript } from "../../modules/manuscript";
-import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { useHistoryState } from "./useHistoryState";
 
@@ -251,12 +251,16 @@ async function restoreBackupBehindReload() {
   await openVersionsTab("Automatische Sicherungen");
   fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
   await screen.findByText("Sicherung");
+  await confirmBackupRestore();
+  return screen.findByRole("button", { name: "Quiltor neu laden" });
+}
+
+async function confirmBackupRestore() {
   fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
   const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
   const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
   fireEvent.pointerDown(confirm, { pointerId: 1 });
   await vi.advanceTimersByTimeAsync(3000);
-  return screen.findByRole("button", { name: "Quiltor neu laden" });
 }
 
 const refusedSave = (warn: { mock: { calls: unknown[][] } }) =>
@@ -283,6 +287,35 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
+  });
+
+  it("stops looking once the restore worked at the second try (F-447-13)", async () => {
+    const restore = mockBackupRestore().mockRejectedValueOnce(
+      new NetworkFailure("connection lost", new TypeError("Failed to fetch")),
+    );
+    const { documents, manuscript, storyWorld, storyboards } = quiltorClient.application;
+    const own = {
+      manuscript: manuscript.revision() ?? 0,
+      figures: storyWorld.revision() ?? 0,
+      storyboards: storyboards.revision() ?? 0,
+    };
+    const look = vi.spyOn(documents, "storedRevisions").mockResolvedValue(own);
+    const unclear = /Es ist unklar, ob wiederhergestellt wurde/;
+    await openWorldAndSaveOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
+    await openVersionsTab("Automatische Sicherungen");
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Sicherung");
+    await confirmBackupRestore();
+    expect(await screen.findByText(unclear)).toBeVisible();
+
+    await confirmBackupRestore();
+    expect(await screen.findByRole("button", { name: "Quiltor neu laden" })).toBeVisible();
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(unclear)).toBeNull();
+    const looks = look.mock.calls.length;
+    await wait(3 * 60_000);
+    expect(look).toHaveBeenCalledTimes(looks);
   });
 
   it("asks before unloading after a single edit behind the restore dialog (O1, T-100)", async () => {

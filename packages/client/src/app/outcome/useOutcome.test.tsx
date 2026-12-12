@@ -9,6 +9,7 @@ import {
   quiltorClient,
   type StoredRevisions,
 } from "../../platform";
+import { useLatest } from "../../shared/hooks/useLatest";
 import type { DocumentFamily } from "../workspace/draftStore";
 import { leaveField } from "./fields";
 import { readStoredDocuments, type StoredDocuments } from "./loadStored";
@@ -37,10 +38,14 @@ const page = {
 };
 let tracking: OutcomeTracking;
 let rerenderPage: () => void;
+/** Reports text to the page as the text editor does: outside any event React knows. */
+let report: (text: string) => void;
 
 function Page() {
   const [, again] = useState(0);
   const [worldId, setWorldId] = useState("world-1");
+  const [text, setText] = useState("text");
+  const latestText = useLatest(text);
   const saves = Object.fromEntries(
     FAMILIES.map((family) => [
       family,
@@ -52,13 +57,14 @@ function Page() {
     unsaved: page.dirty.size > 0,
     saving: () => page.saving,
     saves,
-    shown: () => page.shown,
+    shown: () => [...page.shown, latestText.current],
     onConflict: page.onConflict,
     adopt: page.adopt,
   });
   useEffect(() => {
     rerenderPage = () => act(() => again((count) => count + 1));
     tracking = outcome;
+    report = setText;
   });
   return (
     <div>
@@ -70,6 +76,8 @@ function Page() {
       <main className="app-workspace">
         <input aria-label="name" onBlur={() => onLeave()} />
         <input aria-label="alias" aria-invalid="false" />
+        {/* biome-ignore lint/a11y/useSemanticElements: the text editor is one like this. */}
+        <div role="textbox" tabIndex={0} contentEditable aria-label="text" />
       </main>
     </div>
   );
@@ -265,6 +273,16 @@ describe("loading the new state", () => {
     expect(tracking.loads).toBe(0);
   });
 
+  it("sees a key the page has not rendered yet (F-447-11)", async () => {
+    await failed();
+    peeked = async () => {
+      report("text and a key");
+      return stored;
+    };
+    await load();
+    expect(page.adopt).not.toHaveBeenCalled();
+  });
+
   it("stays locked while it loads and loads once", async () => {
     await failed();
     let finish!: () => void;
@@ -328,9 +346,29 @@ describe("reading the three documents (counterexample A)", () => {
 describe("leaving a field", () => {
   it("names the field an input method is still composing in", () => {
     const name = screen.getByRole("textbox", { name: "name" });
+    onLeave = () => name.focus();
+    name.focus();
     fireEvent.compositionStart(name);
     expect(leaveField()).toBe(name);
     fireEvent.compositionEnd(name);
     expect(leaveField()).toBeNull();
+  });
+
+  it("forgets a composition whose field lost the focus without ending it (F-447-12)", () => {
+    const name = screen.getByRole("textbox", { name: "name" });
+    name.focus();
+    fireEvent.compositionStart(name);
+    screen.getByRole("textbox", { name: "text" }).focus();
+    expect(leaveField()).toBeNull();
+  });
+
+  it("leaves the text editor only to end a composition (F-447-12)", () => {
+    const text = screen.getByRole("textbox", { name: "text" });
+    text.focus();
+    expect(leaveField()).toBeNull();
+    expect(text).toHaveFocus();
+    fireEvent.compositionStart(text);
+    expect(leaveField()).toBeNull();
+    expect(text).not.toHaveFocus();
   });
 });

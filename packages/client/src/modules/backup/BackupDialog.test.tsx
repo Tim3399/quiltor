@@ -70,7 +70,7 @@ const outcomeStub: OutcomeTracking = {
   syncStatus: null,
   loads: 0,
   failed: () => false,
-  succeeded: () => undefined,
+  synced: () => undefined,
 };
 
 function renderDialog({
@@ -109,6 +109,35 @@ const RESTORE_CONFLICTS = [
 ] as const;
 
 describe("BackupDialog", () => {
+  it("reads its list again after a load: the backup made before it is the way back (F-447-10)", async () => {
+    const list = vi
+      .spyOn(quiltorClient.application.backup, "list")
+      .mockResolvedValue({ ok: true, backups: [backups[0]] });
+    const flush = async () => undefined;
+    const shown = (loads: number) => (
+      <I18nProvider>
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={flush}
+          onClose={vi.fn()}
+          outcome={{ ...outcomeStub, loads }}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(shown(1));
+    const items = () =>
+      within(screen.getByRole("navigation", { name: "Sicherungen" })).findAllByRole("button");
+    expect(await items()).toHaveLength(1);
+    expect(list).toHaveBeenCalledOnce();
+    list.mockResolvedValue({
+      ok: true,
+      backups: [{ ...backups[0], name: "before-the-restore" }, backups[0]],
+    });
+    rerender(shown(2));
+    await waitFor(async () => expect(await items()).toHaveLength(2));
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("shows a failed initial flush without reading backup state", async () => {
     const list = vi.spyOn(quiltorClient.application.backup, "list");
     renderDialog({ flush: vi.fn().mockRejectedValue(new Error("Draft could not be saved")) });

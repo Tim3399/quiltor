@@ -390,6 +390,42 @@ describe("what the sync itself says", () => {
     expect(other.syncStatus).not.toHaveBeenCalled();
   });
 
+  it("ends only the doubt about a sync when another one is confirmed (F-447-8)", async () => {
+    const { check, answerWith, view, askedAt } = setup();
+    answerWith(async () => revisions(1, 2, 1));
+    check.failed(sync, lost);
+    await vi.advanceTimersByTimeAsync(0);
+    check.synced();
+    expect(check.current()?.unclear).toBe(false);
+    expect(view()).toBe("changed");
+    // It looks again soon, not only at the next step, and goes on after that.
+    await vi.advanceTimersByTimeAsync(6 * SECOND);
+    expect(askedAt.length).toBeGreaterThan(1);
+    const asked = askedAt.length;
+    await vi.advanceTimersByTimeAsync(2 * MINUTE);
+    expect(askedAt.length).toBeGreaterThan(asked);
+  });
+
+  it("leaves an open restore unclear when a sync is confirmed (F-447-8)", async () => {
+    const { check, view } = setup();
+    check.failed(restore, lost);
+    await vi.advanceTimersByTimeAsync(0);
+    check.synced();
+    expect(view()).toBe("unclear");
+  });
+
+  it("drops a status asked for before the sync was confirmed", async () => {
+    const { check, syncStatus } = setup();
+    let answer!: (value: CloudSyncStatus) => void;
+    syncStatus.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    check.failed(sync, lost);
+    await vi.advanceTimersByTimeAsync(0);
+    check.synced();
+    answer(status("conflict"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(check.current()?.syncStatus).toBeNull();
+  });
+
   it("leaves it unclear when the status cannot be read", async () => {
     const { check, syncStatus } = setup();
     syncStatus.mockRejectedValue(lost);

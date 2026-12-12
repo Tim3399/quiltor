@@ -82,22 +82,29 @@ export function BackupDialog({
     },
     [],
   );
-  useFlushedEffect(
-    flush,
-    async () => {
-      const [listResult, locationResult] = await Promise.all([
-        quiltorClient.application.backup.list(),
-        quiltorClient.application.backup.location(),
-      ]);
-      setItems(listResult.backups);
-      setStorage(locationResult.storage);
-      setLoaded(true);
-    },
-    (reason) => {
-      setLoaded(true);
-      setError(applicationErrorMessage(reason));
-    },
-  );
+  const loadList = async () => {
+    const [listResult, locationResult] = await Promise.all([
+      quiltorClient.application.backup.list(),
+      quiltorClient.application.backup.location(),
+    ]);
+    setItems(listResult.backups);
+    setStorage(locationResult.storage);
+    setLoaded(true);
+  };
+  useFlushedEffect(flush, loadList, (reason) => {
+    setLoaded(true);
+    setError(applicationErrorMessage(reason));
+  });
+
+  // Another state was loaded into the page: the backup made before it is the way back.
+  const loads = outcome?.loads ?? 0;
+  const loadsRead = useRef(loads);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the list again.
+  useEffect(() => {
+    if (loads === loadsRead.current) return;
+    loadsRead.current = loads;
+    void loadList().catch(() => undefined);
+  }, [loads]);
 
   const selectBackup = async (name: string) => {
     if (restoring || restoreWarning) return;

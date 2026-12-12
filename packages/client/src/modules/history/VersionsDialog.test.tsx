@@ -472,7 +472,7 @@ describe("startingVersionsTab", () => {
         syncStatus: null,
         loads: 0,
         failed,
-        succeeded: () => undefined,
+        synced: () => undefined,
       },
     });
     await chooseManualVersion();

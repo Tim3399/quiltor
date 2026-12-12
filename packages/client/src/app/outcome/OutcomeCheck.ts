@@ -146,6 +146,16 @@ export class OutcomeCheck {
     else this.set({ unclear: false, failed: false, found: {}, closedOver: null });
   };
 
+  /**
+   * A sync was confirmed. That answers an unclear one, but says nothing about the page: the sync
+   * before may have replaced what is stored, and then this one had nothing left to do (F-447-8).
+   */
+  readonly synced = () => {
+    if (this.state?.attempt.kind !== "sync" || !this.state.unclear) return;
+    this.set({ unclear: false });
+    this.ask();
+  };
+
   readonly end = () => {
     clearTimeout(this.planned);
     clearTimeout(this.wanted);
@@ -253,7 +263,8 @@ export class OutcomeCheck {
     this.syncAskedAt = Date.now();
     try {
       const status = await this.source.syncStatus();
-      if (!stillAsked()) return;
+      // Confirmed meanwhile: this status may be from before that.
+      if (!stillAsked() || !this.state?.unclear) return;
       // In a conflict an ordinary sync changes nothing, so it is over. Taking over one of the
       // versions begins in that very state: there it may still be waiting.
       const over =

@@ -20,5 +20,6 @@ export interface OutcomeTracking {
   loads: number;
   /** The POST itself failed. True where its outcome is unclear, and `notice` says so. */
   failed: (attempt: OutcomeAttempt, reason: unknown) => boolean;
-  succeeded: () => void;
+  /** A sync was confirmed: it ends only the doubt about a sync, never a finding or a restore. */
+  synced: () => void;
 }

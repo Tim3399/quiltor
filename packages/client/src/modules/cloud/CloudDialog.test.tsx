@@ -195,7 +195,7 @@ const outcomeStub: OutcomeTracking = {
   syncStatus: null,
   loads: 0,
   failed: () => false,
-  succeeded: () => undefined,
+  synced: () => undefined,
 };
 
 describe("a sync without a confirmation (T-447)", () => {

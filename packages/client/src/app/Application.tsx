@@ -948,7 +948,13 @@ export function App() {
       latestFiguresRef.current,
       latestStoryboardsRef.current,
     ],
-    onConflict: setRecoveryFamily,
+    onConflict: (family) => {
+      // The comparison would open behind the versions dialog and could not be used there
+      // (F-447-9). No restore or sync is cut off by this: each saves first, and that save ends
+      // in the same conflict.
+      overlays.close();
+      setRecoveryFamily(family);
+    },
     adopt: (stored) => {
       const binding = documentsBinding.current;
       if (!binding || !session.isSelected(binding)) return;
@@ -966,7 +972,7 @@ export function App() {
       drafts.offerAgain();
     },
   });
-  const { succeeded: endOutcome } = outcome;
+  const { replaced: endOutcome } = outcome;
   // A restore replaced the world on the server; the documents on screen must never save over it.
   const releaseReplacedDocuments = useCallback(() => {
     endOutcome();
