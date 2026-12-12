@@ -86,7 +86,7 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
         self.assertEqual(self._body(f"{self.SECOND}.sqlite3"), "Original manuscript")
         self.assertEqual(list(self.backups.glob("*.tmp")), [])
 
-    def test_another_processs_unfinished_copy_stays_untouched(self):
+    def test_the_unfinished_copy_of_another_process_stays_untouched(self):
         for kind, copy in self._copies():
             with self.subTest(kind=kind), self._clock_stands_still():
                 foreign = self.backups / f"{kind}-20261201-101112-123456.tmp"
