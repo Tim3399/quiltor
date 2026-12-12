@@ -190,7 +190,7 @@ def _assert_no_link_or_reparse(path: Path) -> None:
 
 _EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
 _EXTENDED_UNC_RE = re.compile(
-    r"\\\\\?\\UNC\\([^\\/]+\\[^\\/]+(?:\\.*)?)", re.DOTALL | re.IGNORECASE
+    r"\\\\\?\\UNC\\(?![?.]\\)([^\\/]+\\[^\\/]+(?:\\.*)?)", re.DOTALL | re.IGNORECASE
 )
 
 
