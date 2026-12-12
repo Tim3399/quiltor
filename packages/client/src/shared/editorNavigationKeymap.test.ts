@@ -119,3 +119,102 @@ describe("editorNavigationKeymap", () => {
     for (const key of taken) expect(keys).not.toContain(key);
   });
 });
+
+/**
+ * A view with a layout, which jsdom has none of: rows of 30px, of which only those up to 10px
+ * around the 200px shown are drawn. Past them every height is answered with the last line, as a
+ * guess that goes too far (T-517).
+ */
+function laidOut(options: { measure: boolean; at: number }) {
+  const ROW = 30;
+  const doc = EditorState.create({
+    doc: Array.from({ length: 100 }, () => "Kurz.").join("\n"),
+  }).doc;
+  const scroller = document.createElement("div");
+  scroller.style.overflowY = "auto";
+  const dom = scroller.appendChild(document.createElement("div"));
+  document.body.append(scroller);
+  Object.defineProperty(scroller, "clientHeight", { value: 200 });
+  scroller.getBoundingClientRect = () => ({ top: 0, bottom: 200 }) as DOMRect;
+  const top = (pos: number) => (doc.lineAt(pos).number - 1) * ROW;
+  const at = (height: number) =>
+    doc.line(Math.min(doc.lines, Math.max(1, Math.floor(height / ROW) + 1)));
+  let drawn = { from: 0, to: 0 };
+  const draw = () => {
+    drawn = { from: at(scroller.scrollTop - 10).from, to: at(scroller.scrollTop + 210).to };
+  };
+  const inDrawn = (pos: number) => pos >= drawn.from && pos <= drawn.to;
+  const view = {
+    state: {
+      doc,
+      selection: { main: EditorSelection.cursor(doc.line(options.at).from, 1) },
+    },
+    dom,
+    contentDOM: dom,
+    scrollDOM: document.createElement("div"),
+    defaultLineHeight: ROW,
+    get documentTop() {
+      return -scroller.scrollTop;
+    },
+    get viewport() {
+      return drawn;
+    },
+    coordsAtPos: (pos: number) => {
+      const y = top(pos) - scroller.scrollTop;
+      return inDrawn(pos) ? { left: 0, right: 0, top: y, bottom: y + ROW } : null;
+    },
+    lineBlockAt: (pos: number) => ({ from: doc.lineAt(pos).from, top: top(pos) }),
+    lineBlockAtHeight: (height: number) => {
+      const line = at(height);
+      return inDrawn(line.from) ? line : doc.line(height < top(drawn.from) ? 1 : doc.lines);
+    },
+    posAndSideAtCoords: ({ y }: { y: number }) => ({
+      pos: view.lineBlockAtHeight(y + scroller.scrollTop).from,
+      assoc: 1,
+    }),
+    moveVertically: (start: { head: number }, forward: boolean, distance: number) =>
+      EditorSelection.cursor(
+        view.lineBlockAtHeight(top(start.head) + (forward ? ROW + distance : -distance)).from,
+        1,
+        undefined,
+        0,
+      ),
+    dispatch: (spec: { selection?: EditorSelection }) => {
+      if (spec.selection) view.state.selection = { main: spec.selection.main };
+    },
+    ...(options.measure ? { measure: draw } : {}),
+  };
+  scroller.scrollTop = Math.max(0, (options.at - 1) * ROW - 100);
+  draw();
+  return {
+    press: (key: string) => {
+      const run = editorNavigationKeymap.find((binding) => binding.key === key)?.run;
+      run?.(view as unknown as EditorView);
+      return doc.lineAt(view.state.selection.main.head).number;
+    },
+    scroller,
+  };
+}
+
+describe("a page into lines that are not drawn", () => {
+  for (const measure of [true, false]) {
+    for (const key of ["PageDown", "PageUp"]) {
+      it(`${key} goes on, and never further than is shown, ${measure ? "with" : "without"} CodeMirror's layout pass`, () => {
+        const { press } = laidOut({ measure, at: 50 });
+        const landed = press(key);
+        const lines = key === "PageDown" ? landed - 50 : 50 - landed;
+        expect(lines).toBeGreaterThanOrEqual(1);
+        expect(lines * 30).toBeLessThanOrEqual(200);
+        // With it the step is a whole page: 200px less two lines of context.
+        if (measure) expect(lines).toBeGreaterThanOrEqual(4);
+      });
+    }
+  }
+
+  it("takes back the scrolling where nothing can be measured", () => {
+    const { press, scroller } = laidOut({ measure: false, at: 50 });
+    const before = scroller.scrollTop;
+    press("PageDown");
+    expect(scroller.scrollTop).toBe(before);
+  });
+});

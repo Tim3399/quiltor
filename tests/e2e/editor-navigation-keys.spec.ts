@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { type Browser, firefox, type Page } from "@playwright/test";
 import type { Manuscript } from "../../packages/client/src/modules/manuscript";
 import { seedManuscriptWorld } from "./support/seed";
+import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";
 
 /**
@@ -119,6 +120,114 @@ async function clickLine(page: Page, selector: string, index: number) {
   await page.locator(selector).first().locator(".cm-line").nth(index).click();
   // The click has to settle (CodeMirror reads the selection a task later) before the key.
   await page.waitForTimeout(800);
+}
+
+const numbered = (index: number) => `P${String(index + 1).padStart(3, "0")}`;
+const TALK = [
+  "„Kommst du?“, fragte Mara.",
+  "„Gleich.“",
+  "„Das hast du gestern gesagt.“",
+  "Iven schwieg.",
+];
+/** Short lines have hardly any characters but full height: the texts a page is easily misjudged in. */
+const PAGED_TEXTS = {
+  "long paragraphs around a run of short lines": LONG,
+  "narration between dialogue": Array.from(
+    { length: PARAGRAPHS },
+    (_, index) => `${numbered(index)} ${index % 6 === 0 ? SENTENCE.repeat(3) : TALK[index % 4]}`,
+  ).join("\n\n"),
+  "dialogue only": Array.from(
+    { length: PARAGRAPHS },
+    (_, index) => `${numbered(index)} ${TALK[index % 4]}`,
+  ).join("\n\n"),
+};
+
+/**
+ * One key press in the manuscript, measured in the page: how far the caret went in the text, where
+ * it stands now, and every scroll position the window painted on the way.
+ */
+async function pressPage(page: Page, key: string) {
+  await page.evaluate((selector) => {
+    const content = document.querySelector(selector) as HTMLElement & {
+      cmTile?: { view: unknown };
+      cmView?: { view: unknown };
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: CodeMirror's view, reached through its DOM node
+    const view = (content.cmTile?.view ?? content.cmView?.view) as any;
+    const scroller = document.querySelector(".editor-scroll") as HTMLElement;
+    const { head, assoc } = view.state.selection.main;
+    const caret = view.coordsAtPos(head, assoc || 1);
+    const top = view.lineBlockAt(head).top;
+    const painted = [scroller.scrollTop];
+    Object.assign(window, {
+      pressed: {
+        view,
+        scroller,
+        head,
+        painted,
+        inLine: caret ? caret.top - view.documentTop - top : 0,
+      },
+    });
+    const frame = () => {
+      painted.push(scroller.scrollTop);
+      if (painted.length < 400) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, MANUSCRIPT);
+  await page.keyboard.press(key);
+  return page.evaluate(async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: what the evaluate above left on the window
+    const { view, scroller, head: from, inLine, painted } = (window as any).pressed;
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    for (let index = 0; index < 5; index++) await frame();
+    const { anchor, head, assoc, goalColumn } = view.state.selection.main;
+    const caret = view.coordsAtPos(head, assoc || 1);
+    const box = scroller.getBoundingClientRect();
+    const bar = document.querySelector(".text-search-navigation")?.getBoundingClientRect();
+    const length = view.state.doc.length as number;
+    const seen = [...painted] as number[];
+    return {
+      from,
+      anchor: anchor as number,
+      head: head as number,
+      line: view.state.doc.lineAt(head).number as number,
+      goal: goalColumn as number | undefined,
+      // Heights above may have been measured by the press: both ends in today's heights.
+      moved: Math.round(
+        (caret?.top ?? Number.NaN) - view.documentTop - (view.lineBlockAt(from).top + inLine),
+      ),
+      shown: scroller.clientHeight as number,
+      lineHeight: view.defaultLineHeight as number,
+      visible:
+        !!caret && caret.top >= (bar?.bottom ?? box.top) - 1 && caret.bottom <= box.bottom + 1,
+      atEdge: head === 0 || head === length,
+      painted: seen.map(Math.round),
+    };
+  });
+}
+
+/** What every page has to keep: forward, by at most what is shown, visible, without a scroll back. */
+async function expectPage(page: Page, key: string, settled = true) {
+  const down = key.endsWith("PageDown");
+  const step = await pressPage(page, key);
+  const told = `${key} ${JSON.stringify(step)}`;
+  const moved = down ? step.moved : -step.moved;
+  expect(moved, `at most one screen: ${told}`).toBeLessThanOrEqual(step.shown);
+  if (!step.atEdge) {
+    expect(moved, `at least one line: ${told}`).toBeGreaterThanOrEqual(step.lineHeight * 0.8);
+    // A page is nearly a screen, not a fraction of one.
+    expect(moved, `most of a screen: ${told}`).toBeGreaterThanOrEqual(step.shown * 0.6);
+  }
+  expect(step.visible, `the caret is visible: ${told}`).toBe(true);
+  expect(step.goal, `a goal column: ${told}`).toBeDefined();
+  if (settled) {
+    const turns = step.painted.filter((top, index) => {
+      const change = index ? top - (step.painted[index - 1] as number) : 0;
+      return down ? change < -2 : change > 2;
+    });
+    expect(turns, `the picture never moves the other way: ${told}`).toEqual([]);
+  }
+  return step;
 }
 
 for (const engine of ENGINES) {
@@ -383,6 +492,128 @@ for (const engine of ENGINES) {
       });
     });
   }
+
+  for (const [name, body] of Object.entries(PAGED_TEXTS)) {
+    test(`${engine}: every page moves by at most a screen, through ${name}`, async ({
+      page,
+      baseURL,
+    }) => {
+      test.setTimeout(240_000);
+      const world = await seedManuscriptWorld(
+        page,
+        `Navigation ${crypto.randomUUID()}`,
+        { chapters: [{ id: "long", title: "Das lange Kapitel", note: "", body }] },
+        { open: false, timeout: 30_000 },
+      );
+      await inEngine(engine, page, baseURL, async (target) => {
+        await open(target, world.id);
+        for (const shift of ["", "Shift+"]) {
+          await target.locator(".editor-scroll").evaluate((scroller) => {
+            scroller.scrollTop = 0;
+          });
+          await target.waitForTimeout(300);
+          // In the upper part of the screen: the caret's line is out of the drawn text a page on.
+          await clickLine(target, MANUSCRIPT, 0);
+          let step = await expectPage(target, `${shift}PageDown`);
+          const { goal, anchor } = step;
+          let presses = 1;
+          while (!step.atEdge && presses++ < 80) {
+            step = await expectPage(target, `${shift}PageDown`);
+            expect(step.goal, "the column stays").toBeCloseTo(goal as number, 0);
+            if (shift) expect(step.anchor, "the anchor stays").toBe(anchor);
+          }
+          expect(step.atEdge, "the last page ends at the end of the text").toBe(true);
+          presses = 0;
+          do {
+            step = await expectPage(target, `${shift}PageUp`);
+            expect(step.goal, "the column stays").toBeCloseTo(goal as number, 0);
+            if (shift) expect(step.anchor, "the anchor stays").toBe(anchor);
+          } while (!step.atEdge && presses++ < 80);
+          expect(step.head, "the first page ends at the start of the text").toBe(0);
+        }
+      });
+    });
+  }
+
+  test(`${engine}: a page into text not drawn yet, from a caret scrolled away, and after the print preview`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const world = await seedManuscriptWorld(
+      page,
+      `Navigation ${crypto.randomUUID()}`,
+      {
+        chapters: [
+          {
+            id: "long",
+            title: "Das lange Kapitel",
+            note: "",
+            body: PAGED_TEXTS["narration between dialogue"],
+          },
+        ],
+      },
+      { open: false, timeout: 30_000 },
+    );
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      // Nothing above the end has been drawn yet.
+      await target.keyboard.press("ControlOrMeta+End");
+      await target.waitForTimeout(500);
+      for (let index = 0; index < 5; index++) await expectPage(target, "PageUp");
+
+      // Scrolled far away with the wheel, both ways: the page starts at the caret, not at the
+      // picture, so the picture may have to come back first.
+      for (const [wheel, key] of [
+        [-9000, "PageDown"],
+        [9000, "PageUp"],
+        [-9000, "PageUp"],
+        [9000, "PageDown"],
+      ] as const) {
+        await target.locator(".editor-scroll").hover();
+        await target.mouse.wheel(0, wheel);
+        await target.waitForTimeout(600);
+        await expectPage(target, key, false);
+      }
+
+      // The print preview covers the editor: its page keys are its own, the caret stays.
+      const before = await where(target, MANUSCRIPT);
+      await openToolbarOverflow(target, "Manuskript", "Druckansicht");
+      await expect(target.locator(".print-document")).toHaveAttribute("data-book-ready", "true", {
+        timeout: 60_000,
+      });
+      await target.keyboard.press("PageDown");
+      await target.keyboard.press("PageUp");
+      await openToolbarOverflow(target, "Manuskript", "Druckansicht");
+      await expect(target.locator(MANUSCRIPT).first()).toBeVisible();
+      await target.waitForTimeout(600);
+      expect((await where(target, MANUSCRIPT)).head, "the preview left the caret").toBe(
+        before.head,
+      );
+      await expect(target.locator(MANUSCRIPT).first()).toBeFocused();
+      await expectPage(target, "PageDown", false);
+      await expectPage(target, "PageDown");
+    });
+  });
+
+  test(`${engine}: on a narrow screen every page moves by at most a screen`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await target.setViewportSize({ width: 390, height: 844 });
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 0);
+      for (let index = 0; index < 25; index++) await expectPage(target, "PageDown");
+      for (let index = 0; index < 25; index++) await expectPage(target, "PageUp");
+    });
+  });
 
   test(`${engine}: the shortcuts of the app and the editor keep their keys`, async ({
     page,
