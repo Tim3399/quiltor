@@ -14,6 +14,9 @@ import { putVersioned } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
+// The looks are up to a minute apart.
+test.describe.configure({ timeout: 120_000 });
+
 const DIALOG = "Versionen & Sicherungen";
 const UNCLEAR = /Es ist unklar, ob wiederhergestellt wurde/;
 const SYNC_UNCLEAR = /Es ist unklar, ob abgeglichen wurde/;
