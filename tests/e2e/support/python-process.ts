@@ -65,19 +65,30 @@ export async function freePort(): Promise<number> {
   }
 }
 
+/** fetch says only "fetch failed"; the reason ("bad port", ECONNREFUSED) is in its cause. */
+function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = error.cause as { message?: string; code?: string } | undefined;
+  const reason = cause?.message || cause?.code;
+  return reason ? `${error.message} (${reason})` : error.message;
+}
+
 export async function waitFor(url: string, process_: ChildProcess, output: () => string) {
   const deadline = Date.now() + 45_000;
+  let last = "no request was made";
   while (Date.now() < deadline) {
     if (process_.exitCode !== null) break;
     try {
       const response = await fetch(url);
       if (response.status < 500) return;
-    } catch {
-      // not listening yet
+      last = `status ${response.status}`;
+    } catch (error) {
+      // Usually just not listening yet.
+      last = describeFetchError(error);
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error(`${url} did not come up.\n${output()}`);
+  throw new Error(`${url} did not come up. Last attempt: ${last}.\n${output()}`);
 }
 
 export async function terminate(child: ChildProcess) {
