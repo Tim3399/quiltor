@@ -343,6 +343,7 @@ class CacheHeaderTests(HostedHarness):
             "/api/state",
             "/api/manuscript",
             "/api/storyboards",
+            "/api/revisions",
             "/api/history",
             "/api/backups",
             "/api/backups/location",

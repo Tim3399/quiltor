@@ -128,6 +128,23 @@
       ]
     },
     {
+      "name": "application.revisions",
+      "version": 1,
+      "owner": "quiltor/application",
+      "compatibility": {
+        "policy": "major-versioned",
+        "rule": "The answer is strict; a new field or document requires a new version."
+      },
+      "schema": "application-api/revisions/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/application-api/revisions/stored.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
       "name": "application.history",
       "version": 1,
       "owner": "quiltor/application",
