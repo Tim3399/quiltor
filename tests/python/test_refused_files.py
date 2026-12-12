@@ -10,7 +10,6 @@ from __future__ import annotations
 import errno
 import os
 import stat
-import sys
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -25,6 +24,7 @@ from quiltor.bootstrap import (
 )
 from quiltor.delivery.http import errors as http_errors
 from quiltor.infrastructure.persistence.sqlite import config, restore, revisions
+from quiltor.infrastructure.platform import system
 from tests.python.test_example_world_preview import _Server
 
 HELD = 32  # ERROR_SHARING_VIOLATION: another program has the file open
@@ -207,7 +207,9 @@ class RefusedFileTests(unittest.TestCase):
             self.assertEqual(self._save("Eins.")[0], 200)
         self.assertEqual(found, ["ok"])
 
-    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to remove an open file")
+    @unittest.skipUnless(
+        system.os_name() == "windows", "only Windows refuses to remove an open file"
+    )
     def test_an_old_backup_windows_holds_open_never_fails_a_save(self) -> None:
         old = self._fill_rotation()
         seen = self._rotation_lines()
@@ -219,7 +221,9 @@ class RefusedFileTests(unittest.TestCase):
             self.assertEqual(self._save("Zwei.")[0], 200)
         self.assertEqual(self._names()[:-2], old[2:])
 
-    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to remove such a file")
+    @unittest.skipUnless(
+        system.os_name() == "windows", "only Windows refuses to remove such a file"
+    )
     def test_a_read_only_old_backup_never_fails_a_save(self) -> None:
         old = self._fill_rotation()
         (self.backups / old[0]).chmod(stat.S_IREAD)
@@ -228,7 +232,7 @@ class RefusedFileTests(unittest.TestCase):
             self.assertEqual(self._save("Eins.")[0], 200)
         self.assertEqual(self._names()[:-1], old)
 
-    @unittest.skipUnless(sys.platform == "win32", "only Windows refuses to move an open file")
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses to move an open file")
     def test_a_new_copy_windows_holds_open_is_locked_storage(self) -> None:
         real = restore.check_copy
         handles = []
