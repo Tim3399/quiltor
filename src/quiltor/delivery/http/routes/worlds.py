@@ -48,7 +48,14 @@ def open_example(handler, request: Request, app) -> None:
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
     lang = payload.get("lang") if isinstance(payload, dict) else None
+    with app.lock:
+        expired = app.example_worlds.expired_previews()
+    for world_id in expired:
+        # Each under its own lifecycle lock, one after the other, never two at once (T-502).
+        with app.world_lifecycle.holding(world_id), app.lock:
+            app.example_worlds.discard_expired(world_id)
     try:
+        # Without a lifecycle lock: nobody knows the new world's id before the answer.
         with app.lock:
             if refuse_over_quota(handler, app, request.session.sub):
                 return
@@ -72,7 +79,11 @@ def discard_preview(handler, request: Request, app) -> None:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", "")) if isinstance(payload, dict) else ""
     discarded = False
-    with app.lock, app.active_writes.paused(world_id) as idle:
+    with (
+        app.world_lifecycle.holding(world_id),
+        app.lock,
+        app.active_writes.paused(world_id) as idle,
+    ):
         try:
             # Before anything else: whether a save is under way is not for a stranger.
             app.worlds.require_owner(world_id, request.session.sub)
@@ -111,14 +122,13 @@ def _world_command(handler, request: Request, app, command: str) -> None:
         payload = handler._read_json_body()
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
-    with app.lock:
+    world_id = str(payload.get("id", ""))
+    with app.world_lifecycle.holding(world_id), app.lock:
         # A permanent removal names the trash entry it was asked for (D-410); "" is no entry.
         entry = payload.get("deletedAt") if command == "purge" else None
         extra = (entry,) if isinstance(entry, str) and entry else ()
         try:
-            changed = getattr(app.worlds, command)(
-                str(payload.get("id", "")), request.session.sub, *extra
-            )
+            changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             return handler.send_exception(exc)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world

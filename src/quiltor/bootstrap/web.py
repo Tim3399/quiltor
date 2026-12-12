@@ -19,6 +19,7 @@ from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.worlds.active_writes import ActiveWorldWrites
+from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.bootstrap.application import (
     ApplicationServices,
     AssistantServices,
@@ -92,6 +93,7 @@ class WorldRouteServices:
     example_worlds: Any = None
     # A preview a save is on its way to is not discarded (T-430).
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    world_lifecycle: WorldLifecycleLocks = field(default_factory=WorldLifecycleLocks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +148,7 @@ class BackupRouteServices:
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
     # The way back to a world whose file cannot be read (T-439-2).
     damaged_worlds: Any = None
+    world_lifecycle: WorldLifecycleLocks = field(default_factory=WorldLifecycleLocks)
 
 
 @dataclass(frozen=True, slots=True)
@@ -408,10 +411,10 @@ class WebApplication:
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
-    # Held while a world is looked up and while a route removes, replaces or sets aside a
-    # world's files (T-501). Order: always taken BEFORE `lock`, never while `lock` is held;
-    # re-entrant, because a lifecycle route looks its own world up under it.
-    world_lifecycle: threading.RLock = field(default_factory=threading.RLock)
+    # One lock per world, held while it is looked up and while a route removes, replaces or
+    # sets aside its files (T-501, T-502). Order: always taken BEFORE `lock`, never while
+    # `lock` is held, and never two worlds' at once.
+    world_lifecycle: WorldLifecycleLocks = field(default_factory=WorldLifecycleLocks)
     # Who else runs on this data folder; None until `starting` (T-437).
     presence: ProcessPresence | None = None
     # The sweep of `sweep_staging`, while it runs (T-435).
@@ -581,6 +584,7 @@ class WebApplication:
                 self.syncable,
                 self.application.example_worlds,
                 self.active_writes,
+                self.world_lifecycle,
             )
         if path in {"/api/state", "/api/manuscript", "/api/storyboards", "/api/book.pdf"}:
             return DocumentRouteServices(
@@ -626,6 +630,7 @@ class WebApplication:
                 self.syncable,
                 self.forget_world_damage,
                 self.application.damaged_worlds,
+                self.world_lifecycle,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(
@@ -743,7 +748,7 @@ def build_web_application(
     public_url = _validated_public_url(selected_identity)
     lock = threading.Lock()
     # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
-    world_lifecycle = threading.RLock()
+    world_lifecycle = WorldLifecycleLocks()
     runtime_home = (
         app_directories.data.parent
         if app_directories is not None

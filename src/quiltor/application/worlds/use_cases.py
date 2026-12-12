@@ -69,9 +69,9 @@ class WorldUseCases:
         with self._observer.observe("persistence", "discard_preview"):
             self._worlds.discard_preview(world_id, owner_sub)
 
-    def discard_expired_previews(self) -> list[str]:
-        with self._observer.observe("persistence", "discard_expired_previews"):
-            return self._worlds.discard_expired_previews()
+    def expired_previews(self) -> list[str]:
+        with self._observer.observe("persistence", "expired_previews"):
+            return self._worlds.expired_previews()
 
     def finish_promotion(self, world_id: str) -> PublicWorld:
         """After the first change of a preview: a real world with a title of its own."""

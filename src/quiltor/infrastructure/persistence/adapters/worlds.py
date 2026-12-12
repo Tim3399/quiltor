@@ -202,8 +202,8 @@ class SQLiteWorldRepository:
     def discard_preview(self, world_id: str, owner_sub: str | None) -> None:
         world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
 
-    def discard_expired_previews(self) -> list[str]:
-        return world_catalog.discard_expired_previews(paths=self.paths)
+    def expired_previews(self) -> list[str]:
+        return world_catalog.expired_previews(paths=self.paths)
 
     def finish_promotion(self, world_id: str) -> WorldSummary:
         return _summary(world_catalog.finish_promotion(world_id, paths=self.paths))

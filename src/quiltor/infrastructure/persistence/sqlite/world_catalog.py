@@ -428,29 +428,33 @@ def discard_preview_world(
     _remove_world_files(world_id, path, paths=paths)
 
 
-def discard_expired_previews(
-    *,
-    paths: config.SQLitePaths,
-    now: datetime | None = None,
-    lifetime: timedelta = PREVIEW_LIFETIME,
-) -> list[str]:
-    """Remove every unchanged preview older than `lifetime`, of every owner. Returns the ids."""
+def expired_previews(*, paths: config.SQLitePaths) -> list[str]:
+    """The ids of every unchanged preview older than PREVIEW_LIFETIME, of every owner."""
 
-    moment = now or datetime.now().astimezone()
-    removed = []
+    moment = datetime.now().astimezone()
+    found = []
     for world in list_worlds(None, paths=paths, preview=True):
         try:
             created = datetime.fromisoformat(world["previewCreatedAt"])
-            expired = moment - created >= lifetime
+            expired = moment - created >= PREVIEW_LIFETIME
         except (TypeError, ValueError):
             expired = True  # a mark nobody can read is no reason to keep a preview forever
-        if not expired:
-            continue
+        if expired:
+            found.append(world["id"])
+    return found
+
+
+def discard_expired_previews(*, paths: config.SQLitePaths) -> list[str]:
+    """Remove every expired preview and return the ids. For a start, before anyone is served;
+    a running server removes each under its own lifecycle lock (T-502)."""
+
+    removed = []
+    for world_id in expired_previews(paths=paths):
         # A file another process holds open (Windows) or one already gone is skipped; the
         # next sweep tries again. Opening a new preview must not fail over an old one.
         with contextlib.suppress(OSError, ValueError):
-            discard_preview_world(world["id"], paths=paths)
-            removed.append(world["id"])
+            discard_preview_world(world_id, paths=paths)
+            removed.append(world_id)
     return removed
 
 
@@ -579,6 +583,7 @@ __all__ = [
     "delete_world",
     "discard_expired_previews",
     "discard_preview_world",
+    "expired_previews",
     "finish_promotion",
     "free_title",
     "get_world_owner",

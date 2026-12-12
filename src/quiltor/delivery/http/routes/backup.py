@@ -273,7 +273,7 @@ def restore_damaged(handler, request: Request, app) -> None:
             raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
 
     try:
-        with app.lock:
+        with app.world_lifecycle.holding(world_id), app.lock:
             result = app.damaged_worlds.restore(
                 world_id,
                 request.session.sub,
