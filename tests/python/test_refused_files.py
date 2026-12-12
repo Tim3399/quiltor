@@ -155,13 +155,14 @@ class RefusedFileTests(unittest.TestCase):
     def test_old_backups_that_cannot_be_removed_never_fail_a_save(self) -> None:
         old = self._fill_rotation()
         seen = self._rotation_lines()
-        held = {old[0], old[1]}
+        # Any OSError, not only a refusal: a file server answers "busy" (R1).
+        held = {old[0]: refused(old[0], HELD), old[1]: OSError(errno.EBUSY, "busy", old[1])}
         asked: list[str] = []
 
         def error(path, *_):
             if path.name.startswith("backup-") and path.suffix == ".sqlite3":
                 asked.append(path.name)
-                return refused(path, HELD) if path.name in held else None
+                return held.get(path.name)
             return None
 
         with self._due(), self._refusing(Path, "unlink", error):
@@ -184,13 +185,33 @@ class RefusedFileTests(unittest.TestCase):
             "errno": errno.EACCES,
             "errno_name": "EACCES",
         }
-        self.assertEqual(seen, [line] * 3, "one line per backup made, not per file")
+        busy = {**line, "error_type": "OSError", "errno": errno.EBUSY, "errno_name": "EBUSY"}
+        self.assertEqual(seen, [line, busy, busy], "one line per backup made, not per file")
 
         with self._due():
             self.assertEqual(self._save("Vier.")[0], 200)
         self.assertEqual(self._names()[:-4], old[4:])
         self.assertEqual(len(self._names()), restore.MAX_BACKUPS)
         self.assertEqual(len(seen), 3)
+
+    def test_an_old_backup_that_stays_never_fails_a_restore_and_is_reported(self) -> None:
+        old = self._fill_rotation()
+        self.assertEqual(self._save("Danach.")[0], 200)
+        seen = self._rotation_lines()
+
+        def error(path, *_):
+            return refused(path, HELD) if path.name == old[0] else None
+
+        with self._refusing(Path, "unlink", error):
+            status, answer, _ = self.server.json(
+                "POST", "/api/backups/restore", {"worldId": self.world, "name": old[-1]}
+            )
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self._body(), "Gesichert.")
+        self.assertEqual(self._names()[:-1], old)
+        self.assertEqual(
+            [(line["world_id"], line["errno_name"]) for line in seen], [(self.world, "EACCES")]
+        )
 
     def test_the_new_backup_is_complete_before_an_old_one_is_removed(self) -> None:
         old = self._fill_rotation()
