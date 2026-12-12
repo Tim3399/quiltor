@@ -130,9 +130,9 @@ test("--no-baseline runs once and says that the green run is missing", (t) => {
 
 test("an unknown argument before the -- is refused", (t) => {
   const { target, probe } = scratch(t);
-  const run = mutate(target, ["node", probe], {}, ["--no-basline"]);
+  const run = mutate(target, ["node", probe], {}, ["--baseline"]);
   assert.equal(run.status, 2, run.stdout + run.stderr);
-  assert.match(run.stderr, /Unknown argument before the --: --no-basline/);
+  assert.match(run.stderr, /Unknown argument before the --: --baseline/);
 });
 
 test("an edit made during the first run is not overwritten", (t) => {
