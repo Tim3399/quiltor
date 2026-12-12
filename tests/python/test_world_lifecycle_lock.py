@@ -451,6 +451,47 @@ class OpenExampleSweepTests(unittest.TestCase):
         self.assertEqual(self.server.json("GET", f"/api/manuscript?world={world_id}")[0], 200)
 
 
+class DamagedRestoreLockTests(unittest.TestCase):
+    """F-502-2: the route takes the lock of the world it restores, from the server's own table."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.server = _Server(Path(self.temp.name))
+        self.addCleanup(self.temp.cleanup)
+        self.addCleanup(self.server.close)
+
+    def test_restoring_a_damaged_world_waits_for_a_lookup_of_that_world(self):
+        world_id = self.server.json(
+            "POST", "/api/worlds/create", {"title": "Beschädigt", "backupUrl": ""}
+        )[1]["world"]["id"]
+        restored: list = []
+        answers: list = []
+
+        def restore(asked_id, *_args, **_kwargs):
+            restored.append(asked_id)
+            return {"ok": True}
+
+        def ask():
+            body = {"worldId": world_id, "source": "version", "ref": "x"}
+            answers.append(self.server.json("POST", "/api/backups/damaged/restore", body)[0])
+
+        # What restoring does is tested in test_damaged_world_recovery; here only when it starts.
+        damaged = self.server.application.application.damaged_worlds
+        with patch.object(damaged, "restore", restore):
+            asking = threading.Thread(target=ask, daemon=True)
+            with self.server.application.world_lifecycle.holding(world_id):
+                asking.start()
+                asking.join(0.5)
+                self.assertEqual((restored, answers), ([], []), "it did not wait for the lookup")
+            asking.join(REQUEST_TIMEOUT)
+        self.assertEqual((restored, answers), ([world_id], [200]))
+
+
 class _CountingLock:
     """The application lock, and how often it has been taken."""
 
