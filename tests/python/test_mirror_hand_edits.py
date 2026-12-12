@@ -415,6 +415,50 @@ class WithoutHardLinksTests(unittest.TestCase):
                     {kept.name: "Von der Autorin."},
                 )
 
+    def test_a_name_goes_only_where_both_are_known_to_be_one_file(self) -> None:
+        """With hard links: held is one name, and what cannot be told keeps both."""
+        refused = PermissionError(13, "held by another program")
+        for method, left in (("unlink", ["a.md"]), ("samefile", ["Von Hand", "a.md"])):
+            with self.subTest(method), tempfile.TemporaryDirectory() as raw:
+                path = Path(raw) / "a.md"
+                path.write_text("Von der Autorin.", encoding="utf-8")
+                real = getattr(Path, method)
+
+                def held(
+                    self: Path, *args: object, _path: Path = path, _real=real, **options: object
+                ) -> object:
+                    if self == _path:
+                        raise refused
+                    return _real(self, *args, **options)
+
+                with patch.object(Path, method, held), self.assertRaises(PermissionError):
+                    mirror.set_aside(path)
+                entries = sorted(Path(raw).iterdir(), key=lambda entry: entry.name)
+                self.assertEqual([entry.name[: len(HAND) - 1] for entry in entries], left)
+                for entry in entries:
+                    self.assertEqual(entry.read_text("utf-8"), "Von der Autorin.")
+
+    def test_a_file_that_appears_under_the_old_name_meanwhile_stays(self) -> None:
+        """An editor saves again right after the rename: that text is nobody's double."""
+        from quiltor.infrastructure.persistence import world_request
+
+        real = world_request.publish_exclusively
+        with tempfile.TemporaryDirectory() as raw:
+            path = Path(raw) / "a.md"
+            path.write_text("Alt.", encoding="utf-8")
+
+            def publish(staged: Path, final: Path) -> bool:
+                done = real(staged, final)
+                path.write_text("Neu.", encoding="utf-8")
+                return done
+
+            with (
+                patch.object(os, "link", side_effect=OSError(1, "no hard links")),
+                patch.object(world_request, "publish_exclusively", publish),
+            ):
+                kept = mirror.set_aside(path)
+            self.assertEqual((kept.read_text("utf-8"), path.read_text("utf-8")), ("Alt.", "Neu."))
+
 
 if __name__ == "__main__":
     unittest.main()
