@@ -54,9 +54,11 @@ class RestrictedFileCredentialVault:
         self.path = path
 
     def _load(self) -> dict[str, str]:
+        # Only a missing file is an empty vault. Any other read error leaves as it is: taken
+        # for "empty", the next write dropped every other entry (T-523).
         try:
             document = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             return {}
         secrets = document.get("secrets") if isinstance(document, dict) else None
         if not isinstance(secrets, dict):
@@ -161,11 +163,15 @@ class WindowsDpapiCredentialVault(RestrictedFileCredentialVault):
             ctypes.windll.kernel32.LocalFree(result.pbData)
 
     def _load(self) -> dict[str, str]:
+        # A read error stays an OSError: the file may be readable in a moment, which is no
+        # statement about the vault (T-523).
         try:
-            encrypted = base64.b64decode(self.path.read_bytes(), validate=True)
-            document = json.loads(self._unprotect(encrypted).decode("utf-8"))
+            stored = self.path.read_bytes()
         except FileNotFoundError:
             return {}
+        try:
+            encrypted = base64.b64decode(stored, validate=True)
+            document = json.loads(self._unprotect(encrypted).decode("utf-8"))
         except (OSError, ValueError, UnicodeError, json.JSONDecodeError) as exc:
             raise CredentialVaultError("The Windows credential vault is unreadable.") from exc
         secrets = document.get("secrets") if isinstance(document, dict) else None
@@ -237,7 +243,11 @@ class MacOsKeychainCredentialVault:
 
 
 class LinuxSecretServiceCredentialVault:
-    """Freedesktop Secret Service adapter through ``secret-tool``."""
+    """Freedesktop Secret Service adapter through ``secret-tool``.
+
+    It exits 1 both when nothing is stored and when it failed, and only a failure says why on
+    stderr. That text is never passed on. A failure without any text reads as "nothing stored".
+    """
 
     def read(self, service: str, account: str) -> str | None:
         result = subprocess.run(
@@ -247,6 +257,8 @@ class LinuxSecretServiceCredentialVault:
             check=False,
         )
         if result.returncode:
+            if result.stderr.strip():
+                raise CredentialVaultError("Secret Service lookup failed.")
             return None
         return result.stdout.rstrip("\n")
 
@@ -271,11 +283,14 @@ class LinuxSecretServiceCredentialVault:
             raise CredentialVaultError(result.stderr.strip() or "Secret Service update failed.")
 
     def delete(self, service: str, account: str) -> None:
-        subprocess.run(
+        result = subprocess.run(
             ["secret-tool", "clear", "service", service, "account", account],
             capture_output=True,
+            text=True,
             check=False,
         )
+        if result.returncode and result.stderr.strip():
+            raise CredentialVaultError("Secret Service delete failed.")
 
 
 def default_credential_vault() -> CredentialVault:

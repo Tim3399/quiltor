@@ -15,13 +15,14 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
 
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
-from quiltor.infrastructure.platform.ports import CredentialVault
+from quiltor.infrastructure.platform.ports import CredentialVault, CredentialVaultError
 from quiltor.modules.identity.auth import IdentityConfiguration
 
 DEFAULT_CLIENT_ID = "quiltor-desktop"
@@ -319,7 +320,15 @@ class BackupLoginRuntime:
             if refreshed is None:
                 self.sign_out(base)
                 return ""
-            self._store(base, refreshed)
+            try:
+                self._store(base, refreshed)
+            except Exception:
+                # The issuer may have spent the old refresh token. Forgetting the new one because
+                # it could not be stored would end the login.
+                with self._lock:
+                    data = self._load()
+                    self._cache = {**data, "endpoints": {**data["endpoints"], base: refreshed}}
+                raise
             return str(refreshed["access_token"])
 
     def status(self, base_url: str) -> dict[str, Any]:
@@ -345,8 +354,16 @@ class BackupLoginRuntime:
         base = remote.canonical_endpoint(base_url)
         with self._lock:
             data = self._load()
-            if data["endpoints"].pop(base, None) is not None:
-                self._save(data)
+            if base not in data["endpoints"]:
+                return
+            # First, and it has to work: a leftover old file would sign the person in again.
+            self.legacy_path.unlink(missing_ok=True)
+            remaining = {key: value for key, value in data["endpoints"].items() if key != base}
+            if remaining:
+                self._save({**data, "endpoints": remaining})
+            else:
+                self._vault.delete(VAULT_SERVICE, VAULT_ACCOUNT)
+                self._cache = {**data, "endpoints": {}}
 
     @staticmethod
     def _normalise(parsed: Any) -> dict[str, Any]:
@@ -363,41 +380,60 @@ class BackupLoginRuntime:
                         endpoints[base] = dict(record)
         return {"version": 1, "endpoints": endpoints}
 
-    def _load(self) -> dict[str, Any]:
-        if self._cache is not None:
-            return self._cache
+    def _stored(self) -> dict[str, Any]:
+        secret = self._vault.read(VAULT_SERVICE, VAULT_ACCOUNT)
         try:
-            secret = self._vault.read(VAULT_SERVICE, VAULT_ACCOUNT)
-            parsed = json.loads(secret) if secret else {}
-        except (OSError, ValueError):
-            parsed = {}
-        self._cache = self._normalise(parsed)
-        if self._cache["endpoints"] or not self.legacy_path.exists():
-            return self._cache
-        try:
-            legacy = self._normalise(json.loads(self.legacy_path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            return self._cache
-        if legacy["endpoints"]:
-            self._vault.write(VAULT_SERVICE, VAULT_ACCOUNT, json.dumps(legacy, ensure_ascii=False))
-            self.legacy_path.unlink(missing_ok=True)
-            self._cache = legacy
-        return self._cache
+            return self._normalise(json.loads(secret) if secret else {})
+        except ValueError:
+            return self._normalise({})
 
-    def _save(self, data: dict[str, Any]) -> None:
-        if len(data["endpoints"]) > MAX_ENDPOINTS:
-            raise RuntimeError("Backup login endpoint capacity has been reached.")
-        self._cache = data
-        if not data["endpoints"]:
-            self._vault.delete(VAULT_SERVICE, VAULT_ACCOUNT)
-            self.legacy_path.unlink(missing_ok=True)
-            return
+    def _write(self, data: dict[str, Any]) -> None:
         self._vault.write(
             VAULT_SERVICE,
             VAULT_ACCOUNT,
             json.dumps(data, ensure_ascii=False, separators=(",", ":")),
         )
-        self.legacy_path.unlink(missing_ok=True)
+
+    def _load(self) -> dict[str, Any]:
+        """The stored logins. A read error is neither swallowed nor remembered (T-523).
+
+        Taken for "no logins", it made the next login overwrite those of every other endpoint.
+        """
+        if self._cache is None:
+            self._cache = self._with_legacy(self._stored())
+        return self._cache
+
+    def _with_legacy(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Take the old plaintext file over; it goes only once the vault holds all of it."""
+        try:
+            legacy = self._normalise(json.loads(self.legacy_path.read_text(encoding="utf-8")))
+        except (FileNotFoundError, ValueError):
+            return data
+        missing = {
+            base: record
+            for base, record in legacy["endpoints"].items()
+            if base not in data["endpoints"]
+        }
+        if missing:
+            data = {**data, "endpoints": {**data["endpoints"], **missing}}
+            self._write(data)
+            if self._stored() != data:
+                raise CredentialVaultError("The credential vault did not keep the logins.")
+        if legacy["endpoints"]:
+            # Everything in it is in the vault now. If it cannot go yet, a later start tries again.
+            with suppress(OSError):
+                self.legacy_path.unlink(missing_ok=True)
+        return data
+
+    def _save(self, data: dict[str, Any]) -> None:
+        """Store `data`, and believe it only once it is stored."""
+        if len(data["endpoints"]) > MAX_ENDPOINTS:
+            raise RuntimeError("Backup login endpoint capacity has been reached.")
+        self._write(data)
+        self._cache = data
+        # `_load` has taken over what was in it, so it is only a leftover here.
+        with suppress(OSError):
+            self.legacy_path.unlink(missing_ok=True)
 
     def _read(self, base: str) -> dict[str, Any] | None:
         with self._lock:
@@ -409,8 +445,7 @@ class BackupLoginRuntime:
             data = self._load()
             if base not in data["endpoints"] and len(data["endpoints"]) >= MAX_ENDPOINTS:
                 raise RuntimeError("Backup login endpoint capacity has been reached.")
-            data["endpoints"][base] = dict(record)
-            self._save(data)
+            self._save({**data, "endpoints": {**data["endpoints"], base: dict(record)}})
 
     def forget_cache(self) -> None:
         with self._lock:

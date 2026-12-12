@@ -8,12 +8,14 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from typing import cast
 from unittest.mock import MagicMock, patch
 
 from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.adapters.credentials import (
     InMemoryCredentialVault,
+    LinuxSecretServiceCredentialVault,
     RestrictedFileCredentialVault,
     WindowsDpapiCredentialVault,
 )
@@ -214,6 +216,46 @@ class CredentialVaultTests(unittest.TestCase):
                     self.assertEqual(adapter.read("service", "account"), "secret")
                     adapter.delete("service", "account")
                     self.assertIsNone(adapter.read("service", "account"))
+
+    def test_a_read_error_is_not_an_empty_vault(self):
+        """T-523: the next write would drop every other entry."""
+
+        def same(payload: bytes) -> bytes:
+            return payload
+
+        for kind in (RestrictedFileCredentialVault, WindowsDpapiCredentialVault):
+            with self.subTest(kind=kind.__name__), tempfile.TemporaryDirectory() as folder:
+                vault = kind(Path(folder) / "vault")
+                if isinstance(vault, WindowsDpapiCredentialVault):
+                    self.enterContext(patch.object(vault, "_protect", side_effect=same))
+                    self.enterContext(patch.object(vault, "_unprotect", side_effect=same))
+                vault.write("service", "one", "secret")
+                before = vault.path.read_bytes()
+                held = PermissionError(13, "held")
+                with (
+                    patch.object(Path, "read_text", side_effect=held),
+                    patch.object(Path, "read_bytes", side_effect=held),
+                ):
+                    for attempt in (
+                        lambda vault=vault: vault.read("service", "one"),
+                        lambda vault=vault: vault.write("service", "two", "other"),
+                        lambda vault=vault: vault.delete("service", "one"),
+                    ):
+                        with self.assertRaises(PermissionError):
+                            attempt()
+                self.assertEqual(vault.path.read_bytes(), before)
+
+    def test_secret_tool_tells_a_failure_from_nothing_stored(self):
+        vault = LinuxSecretServiceCredentialVault()
+        run = "quiltor.infrastructure.platform.adapters.credentials.subprocess.run"
+        with patch(run, return_value=CompletedProcess([], 1, "", "")):
+            self.assertIsNone(vault.read("service", "account"))
+            vault.delete("service", "account")
+        with patch(run, return_value=CompletedProcess([], 1, "", "private detail")):
+            for attempt in (vault.read, vault.delete):
+                with self.assertRaises(CredentialVaultError) as caught:
+                    attempt("service", "account")
+                self.assertNotIn("private detail", str(caught.exception))
 
     def test_dpapi_file_adapter_persists_only_protected_payload(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -33,13 +33,20 @@ class JsonSyncStateStore:
         return self.root / f"{self._key(world_id, endpoint, account_id)}.json"
 
     def load(self, world_id: str, endpoint: str, account_id: str) -> dict[str, Any] | None:
-        path = self._path(world_id, endpoint, account_id)
+        """None: never synchronized, or the content is broken.
+
+        Only a missing file means "never". Any other read error leaves as it is: taken for
+        "never", it hid a conflict and the next save dropped the baseline (T-523).
+        """
         try:
-            payload = path.read_bytes()
-            if len(payload) > _MAX_BYTES:
-                return None
+            payload = self._path(world_id, endpoint, account_id).read_bytes()
+        except FileNotFoundError:
+            return None
+        if len(payload) > _MAX_BYTES:
+            return None
+        try:
             document = json.loads(payload)
-        except (OSError, UnicodeError, ValueError):
+        except ValueError:
             return None
         if not isinstance(document, dict) or document.get("format") != _FORMAT:
             return None

@@ -27,6 +27,7 @@ from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.platform.adapters.credentials import RestrictedFileCredentialVault
+from quiltor.infrastructure.platform.ports import CredentialVaultError
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.narrowing import present
 
@@ -99,6 +100,9 @@ class FakeBackupEndpoint:
         self._httpd.shutdown()
         self._httpd.server_close()
         self._thread.join(timeout=5)
+
+
+OTHER = "https://other.example.test"
 
 
 class BackupLoginTestCase(unittest.TestCase):
@@ -481,6 +485,137 @@ class StorageTests(BackupLoginTestCase):
         self.assertFalse(self.vault_path.exists())
         self.assertEqual(backup_login.access_token(self.base), "")
         self.assertFalse(backup_login.status(self.base)["signedIn"])
+
+    def _restarted(self) -> None:
+        """Only what is stored is left, as after a restart."""
+        backup_login.forget_cache()
+
+    def _endpoints(self) -> set[str]:
+        return set(self._stored()["endpoints"])
+
+    @staticmethod
+    def _record(token: str = "token") -> dict:
+        return {
+            "access_token": token,
+            "refresh_token": "",
+            "expires_at": time.time() + 3600,
+            "issuer": "",
+        }
+
+    def test_a_login_during_a_read_error_keeps_the_logins_of_other_endpoints(self):
+        """T-523: an unreadable store was taken for an empty one and then written over."""
+        self._login()
+        before = self.vault_path.read_bytes()
+        self._restarted()
+
+        with patch.object(Path, "read_text", side_effect=PermissionError(13, "held")):
+            for attempt in (
+                lambda: backup_login.access_token(self.base),
+                lambda: backup_login.status(self.base),
+                lambda: backup_login._store(OTHER, self._record()),
+                lambda: backup_login.sign_out(self.base),
+            ):
+                with self.assertRaises(PermissionError):
+                    attempt()
+        self.assertEqual(self.vault_path.read_bytes(), before)
+
+        # The error is not remembered, and the next login joins the first one.
+        self.assertTrue(backup_login.access_token(self.base))
+        backup_login._store(OTHER, self._record())
+        self.assertEqual(self._endpoints(), {self.base, OTHER})
+
+    def _as_legacy_file(self) -> bytes:
+        self._login()
+        legacy = json.dumps(self._stored()).encode()
+        self.vault.delete(backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT)
+        backup_login.path().write_bytes(legacy)
+        self._restarted()
+        return legacy
+
+    def test_an_unreadable_legacy_file_is_neither_ignored_nor_deleted(self):
+        legacy = self._as_legacy_file()
+        real = Path.read_text
+
+        def held(path, *args, **kwargs):
+            if path == backup_login.path():
+                raise PermissionError(13, "held")
+            return real(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", held):
+            with self.assertRaises(PermissionError):
+                backup_login._store(OTHER, self._record())
+        self.assertEqual(backup_login.path().read_bytes(), legacy)
+
+        backup_login._store(OTHER, self._record())
+        self.assertEqual(self._endpoints(), {self.base, OTHER})
+        self.assertFalse(backup_login.path().exists())
+
+    def test_the_legacy_file_stays_until_the_vault_holds_all_of_it(self):
+        legacy = self._as_legacy_file()
+        with patch.object(self.vault, "write"):  # accepts everything, keeps nothing
+            with self.assertRaises(CredentialVaultError):
+                backup_login.access_token(self.base)
+        self.assertEqual(backup_login.path().read_bytes(), legacy)
+        self.assertTrue(backup_login.access_token(self.base))
+        self.assertFalse(backup_login.path().exists())
+
+    def test_a_legacy_file_beside_a_filled_vault_is_taken_over_too(self):
+        self._as_legacy_file()
+        self.vault.write(
+            backup_login.VAULT_SERVICE,
+            backup_login.VAULT_ACCOUNT,
+            json.dumps({"version": 1, "endpoints": {OTHER: self._record()}}),
+        )
+        self.assertTrue(backup_login.access_token(self.base))
+        self.assertEqual(self._endpoints(), {self.base, OTHER})
+        self.assertFalse(backup_login.path().exists())
+
+    def test_broken_content_does_not_lock_anybody_out(self):
+        self.vault_path.write_text("not json", encoding="utf-8")
+        backup_login.path().write_text("not json", encoding="utf-8")
+        self.assertTrue(self._login()["signedIn"])
+        self.assertEqual(self._endpoints(), {self.base})
+
+    def test_a_login_that_could_not_be_stored_is_not_believed(self):
+        self._login()
+        with patch.object(self.vault, "write", side_effect=PermissionError(13, "held")):
+            with self.assertRaises(PermissionError):
+                backup_login._store(OTHER, self._record())
+        self.assertEqual(backup_login.access_token(OTHER), "")
+        self.assertTrue(backup_login.access_token(self.base))
+
+    def test_a_sign_out_that_could_not_be_stored_is_not_believed(self):
+        self._login()
+        with patch.object(self.vault, "delete", side_effect=PermissionError(13, "held")):
+            with self.assertRaises(PermissionError):
+                backup_login.sign_out(self.base)
+        self.assertTrue(backup_login.status(self.base)["signedIn"])
+        self._restarted()
+        self.assertTrue(backup_login.status(self.base)["signedIn"])
+
+    def test_a_legacy_file_that_cannot_go_stops_the_sign_out(self):
+        """Left behind, it would sign the person in again at the next start."""
+        self._as_legacy_file()
+        with patch.object(Path, "unlink", side_effect=PermissionError(13, "held")):
+            self.assertTrue(backup_login.access_token(self.base))
+            with self.assertRaises(PermissionError):
+                backup_login.sign_out(self.base)
+        self.assertTrue(backup_login.status(self.base)["signedIn"])
+        backup_login.sign_out(self.base)
+        self._restarted()
+        self.assertFalse(backup_login.status(self.base)["signedIn"])
+
+    def test_a_renewed_token_that_could_not_be_stored_is_not_lost(self):
+        """The issuer has spent the old refresh token, so the new one is the login."""
+        self.issuer.access_ttl = 0
+        self._login()
+        self.issuer.access_ttl = 300
+        with patch.object(self.vault, "write", side_effect=PermissionError(13, "held")):
+            with self.assertRaises(PermissionError):
+                backup_login.access_token(self.base)
+        grants = self.issuer.token_grants
+        self.assertTrue(backup_login.access_token(self.base))
+        self.assertEqual(self.issuer.token_grants, grants)
 
     def test_two_endpoints_are_kept_apart(self):
         other = FakeBackupEndpoint(self.issuer.url)
