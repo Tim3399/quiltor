@@ -706,7 +706,8 @@ class ProductWiringTests(unittest.TestCase):
 
         def record():
             while not stop.is_set():
-                for world_id in (*preview[-1:], created):
+                # Mostly the preview about to be left: only there can the two orders meet.
+                for world_id in (*preview[-1:] * 4, created):
                     _attempt(lambda w=world_id: jobs.world_access.revisions(owner, w))
                     _attempt(
                         lambda w=world_id: jobs.interaction_logger.record(
@@ -724,6 +725,7 @@ class ProductWiringTests(unittest.TestCase):
                     wrong.append(("open", status))
                     continue
                 preview.append(answer["world"]["id"])
+                time.sleep(0.05)  # the workers turn to it and queue for application.lock
                 status, answer, _ = self.server.json(
                     "POST", "/api/worlds/discard-preview", {"id": preview[-1]}
                 )
@@ -737,7 +739,10 @@ class ProductWiringTests(unittest.TestCase):
         ]
         for thread in threads:
             thread.start()
-        time.sleep(4)
+        # Ten previews left: enough for a reversed order to meet its counterpart.
+        enough = time.monotonic() + 2 * self.TIMEOUT
+        while rounds["leave"] < 10 and time.monotonic() < enough:
+            time.sleep(0.05)
         stop.set()
         deadline = time.monotonic() + self.TIMEOUT
         for thread in threads:
