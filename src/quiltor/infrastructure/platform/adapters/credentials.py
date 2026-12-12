@@ -10,11 +10,20 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
+from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
 
 from quiltor.infrastructure.platform import directories, system
-from quiltor.infrastructure.platform.ports import CredentialVault, CredentialVaultError
+from quiltor.infrastructure.platform.ports import (
+    CredentialVault,
+    CredentialVaultBroken,
+    CredentialVaultError,
+)
+
+#: Unreadable files kept beside the vault. None is ever deleted, so one more is refused.
+MAX_SET_ASIDE = 3
 
 _lock = threading.RLock()
 
@@ -101,6 +110,10 @@ class RestrictedFileCredentialVault:
 class WindowsDpapiCredentialVault(RestrictedFileCredentialVault):
     """Per-user DPAPI encrypted file; ciphertext is useless to another user."""
 
+    def __init__(self, path: Path, on_set_aside: Callable[[], None] | None = None) -> None:
+        super().__init__(path)
+        self.on_set_aside = on_set_aside
+
     class _Blob(ctypes.Structure):
         _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
 
@@ -156,7 +169,7 @@ class WindowsDpapiCredentialVault(RestrictedFileCredentialVault):
         ]
         unprotect.restype = wintypes.BOOL
         if not unprotect(ctypes.byref(source), None, None, None, None, 0x1, ctypes.byref(result)):
-            raise CredentialVaultError("Windows could not decrypt Quiltor credentials.")
+            raise CredentialVaultBroken("Windows could not decrypt Quiltor credentials.")
         try:
             return ctypes.string_at(result.pbData, result.cbData)
         finally:
@@ -168,31 +181,88 @@ class WindowsDpapiCredentialVault(RestrictedFileCredentialVault):
         try:
             stored = self.path.read_bytes()
         except FileNotFoundError:
-            return {}
+            # A start that ended while a broken file was being replaced: the old one is aside
+            # already, the new one is complete but not in its place yet.
+            try:
+                self._staged.replace(self.path)
+            except FileNotFoundError:
+                return {}
+            stored = self.path.read_bytes()
         try:
-            encrypted = base64.b64decode(stored, validate=True)
-            document = json.loads(self._unprotect(encrypted).decode("utf-8"))
-        except (OSError, ValueError, UnicodeError, json.JSONDecodeError) as exc:
-            raise CredentialVaultError("The Windows credential vault is unreadable.") from exc
+            document = json.loads(self._unprotect(base64.b64decode(stored, validate=True)))
+        except ValueError as exc:
+            raise CredentialVaultBroken("The Windows credential vault is unreadable.") from exc
         secrets = document.get("secrets") if isinstance(document, dict) else None
-        return (
-            {str(key): str(value) for key, value in secrets.items()}
-            if isinstance(secrets, dict)
-            else {}
-        )
+        if not isinstance(secrets, dict):
+            raise CredentialVaultBroken("The Windows credential vault is unreadable.")
+        return {str(key): str(value) for key, value in secrets.items()}
+
+    @property
+    def _staged(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.new")
+
+    def _encrypted(self, secrets: dict[str, str]) -> bytes:
+        clear = json.dumps({"version": 1, "secrets": secrets}, ensure_ascii=False).encode()
+        return base64.b64encode(self._protect(clear))
 
     def _save(self, secrets: dict[str, str]) -> None:
         if not secrets:
+            # First: without the file itself, a leftover would be taken for the vault.
+            self._staged.unlink(missing_ok=True)
             self.path.unlink(missing_ok=True)
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        clear = json.dumps({"version": 1, "secrets": secrets}, ensure_ascii=False).encode()
-        payload = base64.b64encode(self._protect(clear))
+        payload = self._encrypted(secrets)
         handle = os.open(str(self.path), os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600)
         try:
             os.write(handle, payload)
         finally:
             os.close(handle)
+
+    def write(self, service: str, account: str, secret: str) -> None:
+        with _lock:
+            try:
+                super().write(service, account, secret)
+            except CredentialVaultBroken:
+                self._replace_broken({_key(service, account): secret})
+
+    def _replace_broken(self, secrets: dict[str, str]) -> None:
+        """Put the file nobody can read aside and store `secrets` in its place (D-639).
+
+        Whenever this ends, the old file is in its place or the new one is complete: it is
+        written in full first, and `_load` finishes what stopped between the two renames.
+        """
+        aside = self._free_name()
+        payload = self._encrypted(secrets)
+        with self._staged.open("wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            # A rename keeps the access rights, and the content stays encrypted.
+            self.path.rename(aside)
+            try:
+                self._staged.replace(self.path)
+            except OSError:
+                # If it is there, another process read in between and has finished it.
+                if not os.path.lexists(self.path):
+                    aside.rename(self.path)
+                    raise
+        except OSError:
+            # Only beside the old file: alone, the complete new one is what the next read takes.
+            if os.path.lexists(self.path):
+                with suppress(OSError):
+                    self._staged.unlink(missing_ok=True)
+            raise
+        if self.on_set_aside is not None:
+            self.on_set_aside()
+
+    def _free_name(self) -> Path:
+        for number in range(1, MAX_SET_ASIDE + 1):
+            candidate = self.path.with_name(f"{self.path.name}.broken-{number}")
+            if not os.path.lexists(candidate):
+                return candidate
+        raise CredentialVaultError("Too many unreadable credential files are kept already.")
 
 
 class MacOsKeychainCredentialVault:
@@ -293,8 +363,10 @@ class LinuxSecretServiceCredentialVault:
             raise CredentialVaultError("Secret Service delete failed.")
 
 
-def default_credential_vault() -> CredentialVault:
+def default_credential_vault(on_set_aside: Callable[[], None] | None = None) -> CredentialVault:
     """Select one credential adapter at composition time.
+
+    `on_set_aside` hears that an unreadable file was put aside for a new one.
 
     ``QUILTOR_CREDENTIAL_BACKEND=file`` is an explicit escape hatch for
     containers, tests and keychain-less sessions. It never silently downgrades
@@ -310,7 +382,7 @@ def default_credential_vault() -> CredentialVault:
     if selected not in ("", "auto"):
         raise ValueError(f"Unknown credential backend: {selected}")
     if system.os_name() == "windows":
-        return WindowsDpapiCredentialVault(paths.config / "credentials.dpapi")
+        return WindowsDpapiCredentialVault(paths.config / "credentials.dpapi", on_set_aside)
     if system.os_name() == "macos" and shutil.which("security"):
         return MacOsKeychainCredentialVault()
     if system.os_name() == "linux" and shutil.which("secret-tool"):

@@ -296,6 +296,12 @@ class LocalLoginRouteTests(BackupRouteTestCase):
                 self.assertEqual(
                     (error["code"], error["retryable"]), ("backup.gateway_failed", True)
                 )
+        # A person's upload is a real attempt, whatever failed a moment ago.
+        grants = self.issuer.token_grants
+        self.request(
+            "POST", "/api/backup", body={"worldId": world_id, "message": "m", "push": True}
+        )
+        self.assertEqual(self.issuer.token_grants, grants + 1)
         self.assertEqual([p for p, _ in self.endpoint.seen[seen:] if p.startswith("/v1/")], [])
         self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
 

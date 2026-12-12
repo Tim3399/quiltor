@@ -39,6 +39,7 @@ from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.platform.adapters.credentials import WindowsDpapiCredentialVault
 from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
 
@@ -489,6 +490,19 @@ class _PrivacyServer(_LiveServer):
         ):
             self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
 
+    def scenario_login_store(self):
+        # A broken file of the backup logins is put aside for a new one: the composed runtime,
+        # with the folder's name, the server and the token as canaries (D-639). No real DPAPI.
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(folder) / CANARIES["file_path"].replace("/", "_").replace("\\", "_")
+        path.write_bytes(CANARIES["exception"].encode())
+        notify = self.application.observability.logger
+        vault = WindowsDpapiCredentialVault(
+            path, lambda: notify.event("warning", "backup.login_store_set_aside")
+        )
+        with patch.object(vault, "_protect", side_effect=lambda payload: payload):
+            vault.write("service", CANARIES["file_path"], CANARIES["api_key"])
+
     def scenario_backup_remote(self):
         # The gateway's own line when a call to the endpoint fails, with the author's text,
         # a world-named path and the token in the exception (T-123). It runs on the
@@ -655,6 +669,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
+        "scenario_login_store",
         "scenario_pdf",
         "scenario_damaged_copy",
         "scenario_start_lock",
@@ -757,6 +772,15 @@ class ServerLogPrivacyTests(_PrivacyServer):
             self.assertLessEqual(
                 set(line) - {"event", "level", "timestamp"}, {"request_id", "error_type"}
             )
+        self.assert_clean()
+
+    def test_a_login_store_put_aside_logs_the_event_and_nothing_about_it(self):
+        self.scenario_login_store()
+        lines = [line for line in self.parsed() if line["event"] == "backup.login_store_set_aside"]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertEqual(line["level"], "warning")
+            self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})
         self.assert_clean()
 
     def test_a_failed_backup_request_drops_a_field_it_does_not_list(self):

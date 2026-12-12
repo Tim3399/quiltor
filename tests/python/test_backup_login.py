@@ -29,8 +29,11 @@ from quiltor.infrastructure.backup import login as login_module
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.platform.adapters.credentials import RestrictedFileCredentialVault
-from quiltor.infrastructure.platform.ports import CredentialVaultError
+from quiltor.infrastructure.platform.adapters.credentials import (
+    RestrictedFileCredentialVault,
+    WindowsDpapiCredentialVault,
+)
+from quiltor.infrastructure.platform.ports import CredentialVaultBroken, CredentialVaultError
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.narrowing import present
 
@@ -404,7 +407,7 @@ class RefreshTests(BackupLoginTestCase):
         self.assertTrue(backup_login.status(self.base)["signedIn"])
 
         self.issuer.token_answer = None
-        # Within the pause nobody asks the issuer again.
+        # Within the pause nobody asks the issuer again, unless a person starts it.
         grants = self.issuer.token_grants
         with self.assertRaises(BackupGatewayError):
             backup_login.access_token(self.base)
@@ -412,6 +415,17 @@ class RefreshTests(BackupLoginTestCase):
         later = time.time() + login_module.RENEWAL_PAUSE
         with patch.object(backup_login, "_clock", lambda: later):
             self.assertTrue(self.issuer.tokens[backup_login.access_token(self.base)]["active"])
+
+    def test_a_person_does_not_wait_for_the_pause(self):
+        self._expired_login()
+        self.issuer.token_answer = ({}, 503)
+        for _ in range(2):
+            grants = self.issuer.token_grants
+            with self.assertRaises(BackupGatewayError):
+                backup_login.access_token(self.base, retry_now=True)
+            self.assertEqual(self.issuer.token_grants, grants + 1)
+        self.issuer.token_answer = None
+        self.assertTrue(backup_login.access_token(self.base, retry_now=True))
 
     def test_an_outage_or_a_broken_answer_does_not_sign_out(self):
         """T-523: any failed renewal deleted the login, being offline included."""
@@ -653,6 +667,32 @@ class StorageTests(BackupLoginTestCase):
         backup_login.path().write_text("not json", encoding="utf-8")
         self.assertTrue(self._login()["signedIn"])
         self.assertEqual(self._endpoints(), {self.base})
+
+    def test_a_broken_dpapi_vault_reads_as_signed_out_and_takes_a_new_login(self):
+        """D-639. A temporary file and no real DPAPI."""
+        vault = WindowsDpapiCredentialVault(self.data / "dpapi")
+        vault.path.write_bytes(b"broken")
+        self.enterContext(patch.object(vault, "_protect", side_effect=lambda payload: payload))
+        self.enterContext(patch.object(vault, "_unprotect", side_effect=lambda payload: payload))
+        self.enterContext(patch.object(backup_login, "_vault", vault))
+
+        self.assertFalse(backup_login.status(self.base)["signedIn"])
+        self.assertEqual(backup_login.access_token(self.base), "")
+        backup_login.sign_out(self.base)
+        self.assertEqual([path.name for path in self.data.iterdir()], ["dpapi"])
+
+        self.assertTrue(self._login()["signedIn"])
+        self.assertFalse(backup_login.status(OTHER)["signedIn"])
+        self._restarted()
+        self.assertTrue(backup_login.access_token(self.base))
+        self.assertEqual((self.data / "dpapi.broken-1").read_bytes(), b"broken")
+
+    def test_a_vault_that_can_be_decrypted_again_has_its_logins_back(self):
+        self._login()
+        self._restarted()
+        with patch.object(self.vault, "read", side_effect=CredentialVaultBroken("refused")):
+            self.assertFalse(backup_login.status(self.base)["signedIn"])
+        self.assertTrue(backup_login.status(self.base)["signedIn"])
 
     def test_a_login_that_could_not_be_stored_is_not_believed(self):
         self._login()

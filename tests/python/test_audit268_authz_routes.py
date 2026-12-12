@@ -388,7 +388,7 @@ class SyncAndSecretsTests(TwoAccountsTests):
         authorizer = EndpointBoundBackupAuthorizer(
             default_endpoint="https://backup.example",
             environment_token="ENV-TOKEN",
-            endpoint_token=lambda endpoint: (
+            endpoint_token=lambda endpoint, *, retry_now=False: (
                 "LOGIN-TOKEN" if endpoint == "https://other.example" else ""
             ),
         )

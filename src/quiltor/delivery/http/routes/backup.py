@@ -126,7 +126,9 @@ def snapshot(handler, request: Request, app) -> None:
 
     try:
         authorization = (
-            app.backup_authorization(world.backup.endpoint_url, request.session) if push else None
+            app.backup_authorization(world.backup.endpoint_url, request.session, retry_now=True)
+            if push
+            else None
         )
     except (PermissionError, RuntimeError):
         return handler.send_exception(
@@ -161,7 +163,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
     if not endpoint:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
-        authorization = app.backup_authorization(endpoint, request.session)
+        authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
         with app.lock:
             result = app.backups.restore_remote(
                 world_id,
@@ -268,7 +270,7 @@ def restore_damaged(handler, request: Request, app) -> None:
 
     def authorization():
         try:
-            return app.backup_authorization(endpoint, request.session)
+            return app.backup_authorization(endpoint, request.session, retry_now=True)
         except (PermissionError, RuntimeError) as error:
             raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
 

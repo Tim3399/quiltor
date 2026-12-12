@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import base64
 import json
 import os
 import tempfile
@@ -21,7 +22,10 @@ from quiltor.infrastructure.platform.adapters.credentials import (
 )
 from quiltor.infrastructure.platform.adapters.processes import NativeProcessSupervisor
 from quiltor.infrastructure.platform.ports import CredentialVault, ProcessSupervisor
-from quiltor.infrastructure.platform.ports.credentials import CredentialVaultError
+from quiltor.infrastructure.platform.ports.credentials import (
+    CredentialVaultBroken,
+    CredentialVaultError,
+)
 from quiltor.infrastructure.platform.runtime_target import (
     Architecture,
     DistributionChannel,
@@ -244,6 +248,137 @@ class CredentialVaultTests(unittest.TestCase):
                         with self.assertRaises(PermissionError):
                             attempt()
                 self.assertEqual(vault.path.read_bytes(), before)
+
+    def _broken_vault(self, content: bytes = b"not base64") -> WindowsDpapiCredentialVault:
+        """A DPAPI vault in a temporary folder whose file is broken; no real DPAPI involved."""
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        vault = WindowsDpapiCredentialVault(Path(folder) / "vault", MagicMock())
+        self.enterContext(patch.object(vault, "_protect", side_effect=lambda payload: payload))
+        self.enterContext(patch.object(vault, "_unprotect", side_effect=lambda payload: payload))
+        vault.path.write_bytes(content)
+        return vault
+
+    def _files(self, vault: WindowsDpapiCredentialVault) -> dict[str, bytes]:
+        return {path.name: path.read_bytes() for path in vault.path.parent.iterdir()}
+
+    def test_a_broken_dpapi_file_is_put_aside_only_for_a_new_entry(self):
+        for content in (b"not base64", base64.b64encode(b"no json"), base64.b64encode(b"{}")):
+            with self.subTest(content):
+                vault = self._broken_vault(content)
+                for attempt in (vault.read, vault.delete):
+                    with self.assertRaises(CredentialVaultBroken):
+                        attempt("service", "account")
+                self.assertEqual(self._files(vault), {"vault": content})
+                cast(MagicMock, vault.on_set_aside).assert_not_called()
+
+                inode = vault.path.stat().st_ino
+                vault.write("service", "account", "new")
+                self.assertEqual(vault.read("service", "account"), "new")
+                self.assertEqual(set(self._files(vault)), {"vault", "vault.broken-1"})
+                kept = vault.path.with_name("vault.broken-1")
+                # Renamed, not copied: so its access rights are the original's.
+                self.assertEqual((kept.read_bytes(), kept.stat().st_ino), (content, inode))
+                cast(MagicMock, vault.on_set_aside).assert_called_once_with()
+
+    def test_a_refused_decryption_keeps_the_file_and_may_pass(self):
+        vault = self._broken_vault()
+        vault.path.unlink()
+        vault.write("service", "account", "old")
+        refused = CredentialVaultBroken("refused")
+        with patch.object(vault, "_unprotect", side_effect=refused):
+            with self.assertRaises(CredentialVaultBroken):
+                vault.read("service", "account")
+        self.assertEqual(vault.read("service", "account"), "old")
+
+    def test_a_read_error_puts_nothing_aside(self):
+        vault = self._broken_vault()
+        with patch.object(Path, "read_bytes", side_effect=PermissionError(13, "held")):
+            with self.assertRaises(PermissionError):
+                vault.write("service", "account", "new")
+        self.assertEqual(self._files(vault), {"vault": b"not base64"})
+
+    def test_a_fourth_broken_dpapi_file_is_refused(self):
+        vault = self._broken_vault()
+        for number in (1, 2, 3):
+            vault.path.with_name(f"vault.broken-{number}").write_bytes(b"kept")
+        before = self._files(vault)
+        with self.assertRaises(CredentialVaultError):
+            vault.write("service", "account", "new")
+        self.assertEqual(self._files(vault), before)
+
+    def test_a_failure_while_replacing_puts_the_broken_file_back(self):
+        failure = OSError(28, "full")
+        for step in ("encrypt", "stage", "aside", "into place"):
+            with self.subTest(step):
+                vault = self._broken_vault()
+                stop = {
+                    "encrypt": lambda vault=vault: patch.object(
+                        vault, "_protect", side_effect=CredentialVaultError("refused")
+                    ),
+                    "stage": lambda: patch.object(os, "fsync", side_effect=failure),
+                    "aside": lambda: patch.object(Path, "rename", side_effect=failure),
+                    "into place": lambda: patch.object(Path, "replace", side_effect=failure),
+                }[step]
+                with stop(), self.assertRaises((OSError, CredentialVaultError)):
+                    vault.write("service", "account", "new")
+                files = self._files(vault)
+                self.assertEqual(files.pop("vault"), b"not base64")
+                self.assertLessEqual(set(files), {"vault.new"})
+                cast(MagicMock, vault.on_set_aside).assert_not_called()
+
+    def test_a_crash_at_any_step_leaves_the_old_file_or_the_new_entry(self):
+        class Crash(BaseException):
+            """Not an Exception: nothing may tidy up after it, as after a power cut."""
+
+        for step, name, crashed in (
+            ("before the new file is complete", "fsync", "old"),
+            ("before the old one is aside", "rename", "old"),
+            ("between the two renames", "replace", "new"),
+        ):
+            with self.subTest(step):
+                vault = self._broken_vault()
+                owner = os if name == "fsync" else Path
+                with patch.object(owner, name, side_effect=Crash), self.assertRaises(Crash):
+                    vault.write("service", "account", "new")
+
+                again = WindowsDpapiCredentialVault(vault.path)
+                with (
+                    patch.object(again, "_protect", side_effect=lambda payload: payload),
+                    patch.object(again, "_unprotect", side_effect=lambda payload: payload),
+                ):
+                    if crashed == "new":
+                        self.assertFalse(vault.path.exists())
+                        self.assertEqual(again.read("service", "account"), "new")
+                        self.assertEqual(set(self._files(vault)), {"vault", "vault.broken-1"})
+                    else:
+                        with self.assertRaises(CredentialVaultBroken):
+                            again.read("service", "account")
+                        self.assertEqual(vault.path.read_bytes(), b"not base64")
+                        again.write("service", "account", "new")
+                        # Nothing left over may come back once the entry is deleted.
+                        again.delete("service", "account")
+                        self.assertIsNone(again.read("service", "account"))
+
+    def test_a_leftover_new_file_does_not_bring_a_deleted_entry_back(self):
+        vault = self._broken_vault()
+        vault.path.unlink()
+        vault.write("service", "account", "secret")
+        vault.path.with_name("vault.new").write_bytes(vault.path.read_bytes())
+        vault.delete("service", "account")
+        self.assertIsNone(vault.read("service", "account"))
+
+    def test_another_process_may_finish_the_replacement(self):
+        vault = self._broken_vault()
+        real = Path.replace
+
+        def finished_elsewhere(path, target):
+            real(path, target)
+            raise FileNotFoundError(2, "gone")
+
+        with patch.object(Path, "replace", finished_elsewhere):
+            vault.write("service", "account", "new")
+        self.assertEqual(vault.read("service", "account"), "new")
+        self.assertEqual(set(self._files(vault)), {"vault", "vault.broken-1"})
 
     def test_secret_tool_tells_a_failure_from_nothing_stored(self):
         vault = LinuxSecretServiceCredentialVault()

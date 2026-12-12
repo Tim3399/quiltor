@@ -150,8 +150,8 @@ class OidcBackupLoginGateway:
     def complete(self, code: str, state: str, redirect_uri: str) -> None:
         self._runtime.complete(code, state, redirect_uri)
 
-    def access_token(self, endpoint: str) -> str:
-        return self._runtime.access_token(endpoint)
+    def access_token(self, endpoint: str, *, retry_now: bool = False) -> str:
+        return self._runtime.access_token(endpoint, retry_now=retry_now)
 
 
 __all__ = ["HttpRemoteBackupGateway", "OidcBackupLoginGateway"]

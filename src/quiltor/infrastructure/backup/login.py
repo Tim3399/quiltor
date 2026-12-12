@@ -23,7 +23,11 @@ from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway, TokenEndpointRejected
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
-from quiltor.infrastructure.platform.ports import CredentialVault, CredentialVaultError
+from quiltor.infrastructure.platform.ports import (
+    CredentialVault,
+    CredentialVaultBroken,
+    CredentialVaultError,
+)
 from quiltor.modules.identity.auth import IdentityConfiguration
 
 DEFAULT_CLIENT_ID = "quiltor-desktop"
@@ -34,9 +38,9 @@ DEFAULT_SCOPE = "quiltor.backup"
 # app's own login, and the record is removed on first use or once this has passed.
 PENDING_TTL = 10 * 60
 REFRESH_LEEWAY = 30
-# After a renewal that failed, nobody waits for the next one for this long: each attempt can take
-# the issuer's whole time-out, and an open dialog asks again and again.
-RENEWAL_PAUSE = 10.0
+# After a renewal that failed, the next one waits this long, as for the app's own sign-in: each
+# attempt can take the issuer's whole time-out. What a person starts themself does not wait.
+RENEWAL_PAUSE = 60.0
 PROBE_TTL = 5.0
 PROBE_PATIENCE = 3.0
 MAX_PENDING = 256
@@ -321,8 +325,10 @@ class BackupLoginRuntime:
     def _usable(self, record: dict[str, Any]) -> bool:
         return float(record.get("expires_at", 0)) - REFRESH_LEEWAY > self._clock()
 
-    def access_token(self, base_url: str) -> str:
+    def access_token(self, base_url: str, *, retry_now: bool = False) -> str:
         """A token that is still good; "" when nobody is signed in.
+
+        `retry_now`: a person asked for this, so a renewal that just failed is tried again.
 
         A BackupGatewayError when it has expired and cannot be renewed right now: the login
         stays, only the issuer ends it (T-523).
@@ -336,7 +342,7 @@ class BackupLoginRuntime:
                 return ""
             if self._usable(record):
                 return str(record.get("access_token", ""))
-            failed_at = self._renewal_failed.get(base)
+            failed_at = None if retry_now else self._renewal_failed.get(base)
             if failed_at is not None and 0 <= self._clock() - failed_at < RENEWAL_PAUSE:
                 raise self._not_renewed()
             refreshed, failure = None, None
@@ -438,31 +444,40 @@ class BackupLoginRuntime:
 
         Taken for "no logins", it made the next login overwrite those of every other endpoint.
         """
-        if self._cache is None:
-            self._cache = self._with_legacy(self._stored())
+        if self._cache is not None:
+            return self._cache
+        try:
+            data = self._stored()
+        except CredentialVaultBroken:
+            # Nobody is signed in, and a new login can be made. Not remembered and nothing
+            # written: the vault puts the broken file aside only for a new login (D-639).
+            return self._with(self._normalise({}), self._legacy())
+        self._cache = self._take_over(data, self._legacy())
         return self._cache
 
-    def _with_legacy(self, data: dict[str, Any]) -> dict[str, Any]:
-        """Take the old plaintext file over; it goes only once the vault holds all of it."""
+    def _legacy(self) -> dict[str, Any]:
+        """What the old plaintext file still holds; empty without one or with a broken one."""
         try:
-            legacy = self._normalise(json.loads(self.legacy_path.read_text(encoding="utf-8")))
+            return self._normalise(json.loads(self.legacy_path.read_text(encoding="utf-8")))
         except (FileNotFoundError, ValueError):
-            return data
-        missing = {
-            base: record
-            for base, record in legacy["endpoints"].items()
-            if base not in data["endpoints"]
-        }
-        if missing:
-            data = {**data, "endpoints": {**data["endpoints"], **missing}}
-            self._write(data)
-            if self._stored() != data:
+            return self._normalise({})
+
+    @staticmethod
+    def _with(data: dict[str, Any], legacy: dict[str, Any]) -> dict[str, Any]:
+        return {**data, "endpoints": {**legacy["endpoints"], **data["endpoints"]}}
+
+    def _take_over(self, data: dict[str, Any], legacy: dict[str, Any]) -> dict[str, Any]:
+        """The old file goes only once the vault was read back and holds all of it."""
+        merged = self._with(data, legacy)
+        if merged != data:
+            self._write(merged)
+            if self._stored() != merged:
                 raise CredentialVaultError("The credential vault did not keep the logins.")
         if legacy["endpoints"]:
-            # Everything in it is in the vault now. If it cannot go yet, a later start tries again.
+            # If it cannot go yet, a later start tries again.
             with suppress(OSError):
                 self.legacy_path.unlink(missing_ok=True)
-        return data
+        return merged
 
     def _save(self, data: dict[str, Any]) -> None:
         """Store `data`, and believe it only once it is stored."""
@@ -470,9 +485,10 @@ class BackupLoginRuntime:
             raise RuntimeError("Backup login endpoint capacity has been reached.")
         self._write(data)
         self._cache = data
-        # `_load` has taken over what was in it, so it is only a leftover here.
-        with suppress(OSError):
-            self.legacy_path.unlink(missing_ok=True)
+        # `data` holds what `_load` found in the old file, which is only a leftover now.
+        with suppress(OSError, CredentialVaultError):
+            if self.legacy_path.exists() and self._stored() == data:
+                self.legacy_path.unlink(missing_ok=True)
 
     def _read(self, base: str) -> dict[str, Any] | None:
         with self._lock:

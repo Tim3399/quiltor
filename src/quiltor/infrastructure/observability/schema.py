@@ -154,6 +154,9 @@ EVENTS: dict[str, frozenset[str]] = {
     "backup.check_failed": frozenset(
         {"request_id", "world_id", "reason", "error_type", "sqlite_code"}
     ),
+    # The file of the backup logins could not be understood and was put aside for a new login
+    # (D-639). Nothing about the file or the servers in it.
+    "backup.login_store_set_aside": frozenset({"request_id"}),
     "storage.failed": frozenset(
         {"request_id", "code", "sqlite_code", "sqlite_name", "errno", "errno_name"}
     ),
