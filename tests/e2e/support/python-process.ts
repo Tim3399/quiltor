@@ -33,7 +33,21 @@ export function pythonCommand(): [string, string[]] {
   throw new Error("No Python found for a spec's own server; set PLAYWRIGHT_PYTHON.");
 }
 
-export function freePort(): Promise<number> {
+/**
+ * The ports the Fetch standard blocks (https://fetch.spec.whatwg.org/#bad-port). Node's
+ * fetch answers them with "bad port" and Chromium refuses to load them, so a server there
+ * runs and is never reached. The Windows CI moves the dynamic range down to 10000, which
+ * makes 10080 an ordinary answer of listen(0).
+ */
+const BAD_PORTS = new Set([
+  1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102,
+  103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465,
+  512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993,
+  995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566, 6665, 6666, 6667, 6668,
+  6669, 6679, 6697, 10080,
+]);
+
+function anyPort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once("error", reject);
@@ -44,19 +58,37 @@ export function freePort(): Promise<number> {
   });
 }
 
+export async function freePort(): Promise<number> {
+  for (;;) {
+    const port = await anyPort();
+    if (!BAD_PORTS.has(port)) return port;
+  }
+}
+
+/** fetch says only "fetch failed"; the reason ("bad port", ECONNREFUSED) is in its cause. */
+function describeFetchError(error: unknown): string {
+  if (!(error instanceof Error)) return String(error);
+  const cause = error.cause as { message?: string; code?: string } | undefined;
+  const reason = cause?.message || cause?.code;
+  return reason ? `${error.message} (${reason})` : error.message;
+}
+
 export async function waitFor(url: string, process_: ChildProcess, output: () => string) {
   const deadline = Date.now() + 45_000;
+  let last = "no request was made";
   while (Date.now() < deadline) {
     if (process_.exitCode !== null) break;
     try {
       const response = await fetch(url);
       if (response.status < 500) return;
-    } catch {
-      // not listening yet
+      last = `status ${response.status}`;
+    } catch (error) {
+      // Usually just not listening yet.
+      last = describeFetchError(error);
     }
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
-  throw new Error(`${url} did not come up.\n${output()}`);
+  throw new Error(`${url} did not come up. Last attempt: ${last}.\n${output()}`);
 }
 
 export async function terminate(child: ChildProcess) {
