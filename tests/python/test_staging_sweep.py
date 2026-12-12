@@ -32,6 +32,7 @@ OTHER = "fedcba9876543210" * 2
 IMPORT = f".{WORLD}.importing.sqlite3"
 KEYED = f".{WORLD}.{OTHER}.importing.sqlite3"
 BACKUP = "backup-20261201-101112-123456.tmp"
+DAMAGED = "damaged-20261201-101112-123456.tmp"
 BLOB = ".quiltor-blob-ab12_x9z"
 OLD = staging_sweep.MIN_AGE_SECONDS + 60
 
@@ -116,6 +117,8 @@ class SweepTests(SweepTestCase):
             ),
             self.write(self.backups / BACKUP),
             self.write(self.backups / f"{BACKUP}-journal"),
+            self.write(self.backups / DAMAGED),
+            self.write(self.backups / f"{DAMAGED}-journal"),
             self.write(self.blobs / BLOB),
         ]
         self.assertEqual(self.sweep(), (len(orphans), 0))
@@ -160,6 +163,12 @@ class SweepTests(SweepTestCase):
                         "backup-20261201-101112-123456.tmpx",
                         "backup-20261201-101112-123456.tmp-wal",
                         "xbackup-20261201-101112-123456.tmp",
+                        "damaged-20261201-101112-123456.sqlite3",
+                        "damaged-20261201-101112-12345.tmp",
+                        "damaged-20261201-101112-123456.tmpx",
+                        "damaged-20261201-101112-123456.tmp-wal",
+                        "xdamaged-20261201-101112-123456.tmp",
+                        "damaged.tmp",
                         IMPORT,
                         BLOB,
                     )
@@ -204,12 +213,32 @@ class SweepTests(SweepTestCase):
             ]
         )
 
+    def test_finished_copies_of_a_damaged_world_stay_with_their_folder(self):
+        """T-515: only the unfinished copy beside the folder goes, nothing inside it."""
+        kept = self.backups / restore.DAMAGED_DIR
+        stay = [
+            self.write(kept / name)
+            for name in (
+                "first.sqlite3",
+                "latest.sqlite3",
+                "world-20261201-101112-123456.sqlite3",
+                "world-20261201-101112-123456.sqlite3-wal",
+                "checked",
+                DAMAGED,
+            )
+        ]
+        os.utime(kept, (self.now - OLD, self.now - OLD))
+        orphan = self.write(self.backups / DAMAGED)
+        self.assert_all_stay([kept, *stay], (1, 0))
+        self.assertFalse(orphan.exists())
+
     def test_a_young_one_stays(self):
         young = staging_sweep.MIN_AGE_SECONDS - 60
         self.assert_all_stay(
             [
                 self.write(self.worlds / IMPORT, young),
                 self.write(self.backups / BACKUP, young),
+                self.write(self.backups / DAMAGED, young),
                 self.write(self.blobs / BLOB, young),
             ]
         )
@@ -477,6 +506,40 @@ class WriterTests(SweepTestCase):
 
         source.backup.side_effect = backup
         return source
+
+    def test_the_copy_of_a_damaged_world_is_named_for_the_sweep_and_never_the_only_one(self):
+        """T-515: at every step a crash can hit, the world or its finished copy is there."""
+        source = self.worlds / f"{WORLD}.sqlite3"
+        with closing(sqlite3.connect(source)) as database:
+            database.execute("CREATE TABLE t(x)")
+            database.commit()
+        self.backups.mkdir(parents=True)
+        steps: list[str] = []
+        real_copy, real_replace = restore._copy, os.replace
+
+        def look(step: str) -> None:
+            steps.append(step)
+            names = [path.name for path in self.backups.glob("*.tmp*")]
+            self.assertEqual(len(names), 0 if step == "kept" else 1, step)
+            for name in names:
+                self.assertTrue(staging_sweep._AREAS[1].name.fullmatch(name), name)
+            with closing(sqlite3.connect(source)) as database:
+                self.assertEqual(database.execute("SELECT count(*) FROM t").fetchone(), (0,))
+
+        def copy(database, target):
+            look("reserved")
+            real_copy(database, target)
+            look("copied")
+
+        def replace(old, new):
+            look("before the rename")
+            real_replace(old, new)
+            look("kept")
+
+        with patch.object(restore, "_copy", copy), patch.object(restore.os, "replace", replace):
+            restore.keep_damaged_world(source, self.backups)
+        self.assertEqual(steps, ["reserved", "copied", "before the rename", "kept"])
+        self.assertTrue((self.backups / restore.DAMAGED_DIR / "first.sqlite3").is_file())
 
     def test_a_blob_that_fails_leaves_nothing_and_is_named_for_the_sweep(self):
         root = self.data / "history" / WORLD

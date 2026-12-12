@@ -59,10 +59,12 @@ _AREAS = (
         ("worlds",),
         re.compile(r"(\.[0-9a-f]{32}(?:\.[0-9a-f]{32})?\.importing\.sqlite3)(-wal|-shm|-journal)?"),
     ),
-    # A local safety copy that was still being written (sqlite/restore.py).
+    # A local safety copy, or the copy of a damaged world, that was still being written
+    # (sqlite/restore.py). The damaged world is in its place until that copy is done, so what
+    # a crash leaves here was not the only one (T-515).
     _Area(
         ("backups", _WORLD),
-        re.compile(r"(backup-[0-9]{8}-[0-9]{6}-[0-9]{6}\.tmp)(-journal)?"),
+        re.compile(r"((?:backup|damaged)-[0-9]{8}-[0-9]{6}-[0-9]{6}\.tmp)(-journal)?"),
     ),
     # A history blob that was still being written (backup/snapshots.py).
     _Area(
