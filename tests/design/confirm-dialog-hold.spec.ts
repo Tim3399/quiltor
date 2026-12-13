@@ -49,6 +49,8 @@ test("the hold button keeps its width while it is held", async ({ page }) => {
 // D-630: the button confirms something final, so neither label may ever be cut off. The story has
 // one text of its own; this measures the texts of every place that uses the hold dialog.
 async function expectEveryTextReadable(page: Page) {
+  // Every place and both languages in one test: on a loaded machine that takes longer than one story.
+  test.setTimeout(180_000);
   const { dialogs, actions } = heldActions();
   expect(dialogs, "hold dialogs in the product").toBeGreaterThan(0);
   expect(actions, "every hold dialog names its action through holdToConfirm").toHaveLength(dialogs);
