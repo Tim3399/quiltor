@@ -689,6 +689,15 @@ jobs:
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python
 
+      # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
+      # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never
+      # skips, when the venv does not end up with that pip.
+      - name: MLX repair with the pip of the MLX lock
+        if: runner.os == 'macOS'
+        env:
+          QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"
+        run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests
+
       # Formatting and clippy are platform independent and run once, on Linux.
       - name: Portable core
         run: cargo --locked test --workspace --all-targets

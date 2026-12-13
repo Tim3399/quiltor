@@ -739,6 +739,29 @@ class DesktopBuildContractTests(unittest.TestCase):
                 bundle.bundled_binaries("macos-app-store")
         self.assertIn("runtime", str(caught.exception))
 
+    def test_a_store_build_ships_the_runtime_from_either_folder_where_it_is_looked_up(self):
+        files = ("llama-server.exe", "ggml-base.dll", "libomp140.x86_64.dll")
+        for folder, others in (("runtime", ()), ("runtime/llamacpp", ("quiltor-installed.json",))):
+            with self.subTest(folder), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / folder).mkdir(parents=True)
+                for name in (*files, *others):
+                    (root / folder / name).write_bytes(b"")
+                with patch.object(bundle, "REPO_ROOT", root):
+                    shipped = bundle.bundled_binaries("macos-app-store")
+                self.assertEqual({Path(source).name for source, _ in shipped}, set(files))
+                self.assertEqual({target for _, target in shipped}, {"runtime"})
+
+    def test_a_runtime_placed_by_hand_is_shipped_rather_than_an_installed_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary) / "runtime"
+            (runtime / "llamacpp").mkdir(parents=True)
+            for folder in (runtime, runtime / "llamacpp"):
+                (folder / "llama-server").write_bytes(b"")
+            with patch.object(bundle, "REPO_ROOT", Path(temporary)):
+                shipped = bundle.bundled_binaries("macos-app-store")
+        self.assertEqual(shipped, [(str(runtime / "llama-server"), "runtime")])
+
     def test_spec_consumes_profile_driven_bundle_data(self):
         spec = (PYINSTALLER_ROOT / "quiltor.spec").read_text(encoding="utf-8")
         self.assertIn("bundle.build_profile_id()", spec)
