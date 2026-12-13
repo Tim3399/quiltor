@@ -345,6 +345,13 @@ class BackupLoginRuntime:
                 return ""
             if self._usable(record):
                 return str(record.get("access_token", ""))
+            # Another process may have renewed it already, and spent the refresh token this one
+            # remembers (T-529). Its renewed login is taken instead of being renewed again.
+            record = self._read(base, fresh=True)
+            if record is None:
+                return ""
+            if self._usable(record):
+                return str(record.get("access_token", ""))
             failed_at = None if retry_now else self._renewal_failed.get(base)
             if failed_at is not None and 0 <= self._clock() - failed_at < RENEWAL_PAUSE:
                 raise self._not_renewed()
@@ -355,11 +362,15 @@ class BackupLoginRuntime:
                 failure = error
             # One step with the check: a login that arrived meanwhile must not be removed by it.
             with self._lock:
-                current = self._read(base)
+                # From the vault, not from what this process remembers: another process may
+                # have renewed meanwhile, and the issuer refused this one for that (T-529).
+                current = self._read(base, fresh=True)
                 if current is None:
                     return ""
                 if current != record:
-                    # Signed in again meanwhile: what became of the old login no longer matters.
+                    # Signed in again or renewed elsewhere meanwhile: what became of this
+                    # attempt no longer matters. A login that is not usable yet is renewed by
+                    # the next request, with what the vault holds now.
                     if self._usable(current):
                         return str(current.get("access_token", ""))
                     raise self._not_renewed()
@@ -369,7 +380,7 @@ class BackupLoginRuntime:
                 if refreshed is None:
                     # With a broken vault the record stays, and the issuer refuses it each time.
                     with suppress(CredentialVaultBroken):
-                        self.sign_out(base)
+                        self._sign_out(base, only=record)
                     return ""
                 try:
                     self._store(base, refreshed)
@@ -400,13 +411,22 @@ class BackupLoginRuntime:
         }
 
     def sign_out(self, base_url: str) -> None:
-        base = remote.canonical_endpoint(base_url)
+        self._sign_out(remote.canonical_endpoint(base_url))
+
+    def _sign_out(self, base: str, *, only: dict[str, Any] | None = None) -> None:
+        """`only`: remove the login only while the vault holds exactly this record.
+
+        A refused renewal signs out with it, so a login another process has renewed or made
+        meanwhile stays (T-529). A person signing out removes whatever is there.
+        """
         with self._lock:
             # A broken vault may hold this very login, and may be readable again later. So this
             # raises and changes nothing, instead of reporting a sign-out that is none (D-647).
             self._stored()
-            data = self._load()
+            data = self._fresh()
             if base not in data["endpoints"]:
+                return
+            if only is not None and data["endpoints"][base] != only:
                 return
             # First, and it has to work: a leftover old file would sign the person in again.
             self.legacy_path.unlink(missing_ok=True)
@@ -512,14 +532,24 @@ class BackupLoginRuntime:
             if self.legacy_path.exists() and self._stored() == data:
                 self.legacy_path.unlink(missing_ok=True)
 
-    def _read(self, base: str) -> dict[str, Any] | None:
+    def _fresh(self) -> dict[str, Any]:
+        """What the vault holds now, not what this process read before (T-529).
+
+        Another Quiltor process on this machine shares the vault: writing on top of a stale
+        copy dropped the logins it had added or renewed meanwhile.
+        """
         with self._lock:
-            record = self._load()["endpoints"].get(base)
+            self._cache = None
+            return self._load()
+
+    def _read(self, base: str, *, fresh: bool = False) -> dict[str, Any] | None:
+        with self._lock:
+            record = (self._fresh() if fresh else self._load())["endpoints"].get(base)
             return dict(record) if isinstance(record, dict) else None
 
     def _store(self, base: str, record: dict[str, Any]) -> None:
         with self._lock:
-            data = self._load()
+            data = self._fresh()
             if base not in data["endpoints"] and len(data["endpoints"]) >= MAX_ENDPOINTS:
                 raise RuntimeError("Backup login endpoint capacity has been reached.")
             self._save({**data, "endpoints": {**data["endpoints"], base: dict(record)}})

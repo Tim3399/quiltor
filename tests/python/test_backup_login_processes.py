@@ -1,0 +1,199 @@
+"""Two Quiltor processes on one machine share one credential store (T-529).
+
+The desktop app, the local server and the CLI each keep their own copy of the stored logins.
+Each process here is a real one with a login runtime of its own, on one file vault in a
+temporary folder, against the fake issuer, which hands out a new refresh token with every
+renewal and refuses the spent one, as real providers do. Nothing here prints a token.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+
+import _isolation  # noqa: F401
+
+from quiltor.infrastructure.backup.login import BackupLoginRuntime
+from quiltor.infrastructure.platform.adapters.credentials import RestrictedFileCredentialVault
+from tests.python.fake_issuer import FakeIssuer
+from tests.python.test_backup_login import REDIRECT, FakeBackupEndpoint
+
+SOURCES = Path(__file__).resolve().parents[2] / "src"
+
+# One login runtime per process, driven line by line over stdin. It answers with what a
+# person would see, never with a token.
+WORKER = r"""
+import json, sys
+from pathlib import Path
+from quiltor.infrastructure.backup.login import BackupLoginRuntime
+from quiltor.infrastructure.platform.adapters.credentials import RestrictedFileCredentialVault
+
+data = Path(sys.argv[1])
+runtime = BackupLoginRuntime(
+    vault=RestrictedFileCredentialVault(data / "vault.json"),
+    data_directory=data,
+    allow_insecure_loopback=True,
+)
+for line in sys.stdin:
+    command = json.loads(line)
+    try:
+        if command["op"] == "begin":
+            answer = runtime.begin(command["base"], command["redirect"])
+        elif command["op"] == "complete":
+            done = runtime.complete(command["code"], command["state"], command["redirect"])
+            answer = bool(done["signedIn"])
+        elif command["op"] == "token":
+            answer = "token" if runtime.access_token(command["base"]) else "signed out"
+        else:
+            answer = runtime.status(command["base"])["signedIn"]
+    except Exception as error:
+        answer = "error " + type(error).__name__
+    print(json.dumps(answer), flush=True)
+"""
+
+
+class Process:
+    def __init__(self, data: Path) -> None:
+        self._process = subprocess.Popen(
+            [sys.executable, "-c", WORKER, str(data)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(SOURCES)},
+        )
+
+    def __call__(self, **command: Any) -> Any:
+        assert self._process.stdin and self._process.stdout
+        self._process.stdin.write(json.dumps(command) + "\n")
+        self._process.stdin.flush()
+        return json.loads(self._process.stdout.readline())
+
+    def close(self) -> None:
+        assert self._process.stdin
+        self._process.stdin.close()
+        self._process.wait(timeout=10)
+
+
+class TwoProcessesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name)
+        self.issuer = FakeIssuer().start()
+        self.addCleanup(self.issuer.stop)
+        self.endpoints = [FakeBackupEndpoint(self.issuer.url) for _ in range(2)]
+        for endpoint in self.endpoints:
+            self.addCleanup(endpoint.stop)
+        self.bases = [endpoint.url for endpoint in self.endpoints]
+
+    def _process(self) -> Process:
+        process = Process(self.data)
+        self.addCleanup(process.close)
+        return process
+
+    def _login(self, process: Process, base: str) -> None:
+        url = process(op="begin", base=base, redirect=REDIRECT)
+        code, state = self.issuer.authorize(url)
+        self.assertTrue(process(op="complete", code=code, state=state, redirect=REDIRECT))
+
+    def _signed_in_for_a_new_process(self) -> list[bool]:
+        fresh = Process(self.data)
+        try:
+            return [fresh(op="status", base=base) for base in self.bases]
+        finally:
+            fresh.close()
+
+    def test_a_renewal_in_one_process_does_not_sign_the_other_out(self) -> None:
+        """The other one still remembers the spent refresh token."""
+        first, second = self._process(), self._process()
+        self.issuer.access_ttl = 0  # every token is expired the moment it is issued
+        self._login(first, self.bases[0])
+        self.assertTrue(second(op="status", base=self.bases[0]))
+
+        self.assertEqual(second(op="token", base=self.bases[0]), "token")
+        self.assertEqual(first(op="token", base=self.bases[0]), "token")
+
+        self.assertEqual(self._signed_in_for_a_new_process(), [True, False])
+
+    def test_a_login_renewed_elsewhere_is_taken_without_asking_the_issuer(self) -> None:
+        first, second = self._process(), self._process()
+        self.issuer.access_ttl = 0
+        self._login(first, self.bases[0])
+        self.issuer.access_ttl = 300
+        self.assertEqual(second(op="token", base=self.bases[0]), "token")
+
+        grants = self.issuer.token_grants
+        self.assertEqual(first(op="token", base=self.bases[0]), "token")
+        self.assertEqual(self.issuer.token_grants, grants, "the renewed login is still good")
+
+    def test_two_processes_signing_in_at_two_servers_keep_both(self) -> None:
+        first, second = self._process(), self._process()
+        # Both have read the store before either signs in.
+        self.assertFalse(first(op="status", base=self.bases[0]))
+        self.assertFalse(second(op="status", base=self.bases[1]))
+
+        self._login(first, self.bases[0])
+        self._login(second, self.bases[1])
+
+        self.assertEqual(self._signed_in_for_a_new_process(), [True, True])
+
+
+class RenewedElsewhereTests(unittest.TestCase):
+    """The issuer refuses a renewal because another process renewed first (T-529).
+
+    Two runtimes in one process stand for two processes: each has its own copy of the store,
+    as a process has. Only here can the other renewal land exactly between reading the store
+    and asking the issuer.
+    """
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        data = Path(temp.name)
+        self.issuer = FakeIssuer().start()
+        self.addCleanup(self.issuer.stop)
+        endpoint = FakeBackupEndpoint(self.issuer.url)
+        self.addCleanup(endpoint.stop)
+        self.base = endpoint.url
+
+        def runtime() -> BackupLoginRuntime:
+            made = BackupLoginRuntime(
+                vault=RestrictedFileCredentialVault(data / "vault.json"),
+                data_directory=data,
+                allow_insecure_loopback=True,
+            )
+            self.addCleanup(made.close)
+            return made
+
+        self.first, self.second = runtime(), runtime()
+
+    def test_a_refusal_after_a_renewal_elsewhere_keeps_that_renewal(self) -> None:
+        self.issuer.access_ttl = 0
+        code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
+        self.first.complete(code, state, REDIRECT)
+        self.second.status(self.base)
+        self.issuer.access_ttl = 300
+
+        refresh = self.first._refresh
+
+        def renewed_elsewhere_first(record: dict[str, Any]) -> dict[str, Any] | None:
+            # The other process renews and stores before this one reaches the issuer.
+            self.assertTrue(self.second.access_token(self.base))
+            return refresh(record)
+
+        self.first._refresh = renewed_elsewhere_first  # type: ignore[method-assign]
+        token = self.first.access_token(self.base)
+
+        self.assertTrue(token, "the login renewed elsewhere is taken, not signed out")
+        self.assertTrue(self.issuer.tokens[token]["active"])
+        self.assertTrue(self.second.status(self.base)["signedIn"])
+
+
+if __name__ == "__main__":
+    unittest.main()
