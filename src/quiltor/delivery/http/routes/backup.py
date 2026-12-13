@@ -181,7 +181,9 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
     except ApplicationError as exc:
         _observe_failure(app, "backup.remote_restore_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
+    except OSError as exc:
+        # Only a connection that failed is the backup server's fault. Any other
+        # exception is a defect here and goes to the server's own handler (T-537).
         _observe_failure(app, "backup.remote_restore_failed", exc)
         handler.send_exception(BackupGatewayError(params={"operation": "restore_remote"}))
 

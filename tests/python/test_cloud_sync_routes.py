@@ -596,6 +596,30 @@ class CloudConnectionTests(_LiveSyncServer):
         self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"))
         self.assertTrue(answer["error"]["params"]["snapshotCreated"])
 
+    def test_a_defect_while_restoring_is_no_gateway_failure(self) -> None:
+        # Only a failed connection is the backup server's fault (T-537). A defect in
+        # Quiltor goes to the server's own handler, which logs it.
+        world_id = self.create_world(backup_url="https://backup.example")
+        backups = type(self.application.application.backups)
+        for error, status in ((RuntimeError("defect"), 500), (TypeError("defect"), 400)):
+            seen = self._failures()
+
+            def broken(_self, _endpoint, _session, *, retry_now=False, error=error):
+                raise error
+
+            with (
+                self.subTest(type(error).__name__),
+                patch.object(backups, "default_endpoint", return_value="https://backup.example"),
+                patch.object(type(self.application), "backup_authorization", broken),
+            ):
+                code, answer = self.json_request(
+                    "POST", "/api/backup/restore", body={"worldId": world_id}
+                )
+                self.assertNotEqual(answer["error"]["code"], "backup.gateway_failed")
+                # A TypeError still answers 400 request.invalid until T-538 narrows that.
+                self.assertEqual(code, status, answer)
+                self.assertEqual(seen, ["http.unhandled"])
+
 
 class CloudSyncOwnershipRouteTests(_LiveSyncServer):
     hosted = True
