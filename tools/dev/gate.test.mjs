@@ -211,7 +211,12 @@ test("gate gives the containers no extra rights", () => {
 test("gate gives the run no GIT_* variable; the image's git wrapper sets none either", () => {
   // F-496-1: a scratch repository built by a test (git init in a temp folder) must not
   // inherit the worktree's repository.
-  const exec = execArgs({ id: "c1", containerCwd: "/repo/.claude/worktrees/w1", command: ["env"] });
+  const exec = execArgs({
+    id: "c1",
+    containerCwd: "/repo/.claude/worktrees/w1",
+    command: ["env"],
+    env: {},
+  });
   assert.deepEqual(exec, [
     "exec",
     "-w",
@@ -1113,7 +1118,7 @@ function gateRun(
   const io = {
     git: (a) => (a[0] === "status" ? trees[Math.min(looks++, trees.length - 1)] : "abcdef0123"),
     docker(a, options) {
-      seen.calls.push({ command: a.at(-1), options });
+      seen.calls.push({ command: a.at(-1), args: a, options });
       // A file descriptor only with --log; without it the command writes to the terminal.
       const out = options.stdio[1];
       if (typeof out === "number") writeFileSync(out, "output without newline");
@@ -1483,4 +1488,27 @@ test("run-check as a process ends with 1 when a link is red (F-511-6)", {
     },
   );
   assert.equal(r.status, 1, r.stdout + r.stderr);
+});
+
+test("gate gives Playwright one worker per CPU of its quota, unless a value is set", () => {
+  // D-GATE-GAL-1: four workers on a two-CPU quota pushed gallery chunks past their timeout.
+  const workers = (args) => args.filter((arg) => arg.startsWith("PLAYWRIGHT_WORKERS="));
+  const run = { id: "c1", containerCwd: "/repo", command: ["true"] };
+  assert.deepEqual(workers(execArgs({ ...run, cpus: 2, env: {} })), ["PLAYWRIGHT_WORKERS=2"]);
+  assert.deepEqual(workers(execArgs({ ...run, cpus: 1.5, env: {} })), ["PLAYWRIGHT_WORKERS=1"]);
+  // A value set by the caller or the CI stays as it is.
+  assert.deepEqual(workers(execArgs({ ...run, cpus: 2, env: { PLAYWRIGHT_WORKERS: "3" } })), [
+    "PLAYWRIGHT_WORKERS=3",
+  ]);
+  const exec = execArgs({ ...run, cpus: 2, env: {} });
+  assert.ok(exec.indexOf("PLAYWRIGHT_WORKERS=2") < exec.indexOf("c1"), "an option of exec");
+});
+
+test("gate: the command runs with the workers of the CPU quota (D-GATE-GAL-1)", (t) => {
+  const { calls } = gateRun(t, {});
+  const expected = process.env.PLAYWRIGHT_WORKERS?.trim() || String(limits.cpus);
+  assert.ok(
+    calls.at(-1).args.includes(`PLAYWRIGHT_WORKERS=${expected}`),
+    calls.at(-1).args.join(" "),
+  );
 });
