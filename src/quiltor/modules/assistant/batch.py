@@ -245,11 +245,15 @@ class _PartCount:
     ``done`` holds the finished parts only. A part is reported when it begins and never when it
     ends, so the count is not full while the job still works. ``total`` is an estimate.
 
-    How many parts a later group takes is known only once it runs. Until the first estimate
-    arrives each group counts as one; from then on a later group is estimated from its size
-    (``sizes``, its manuscript tokens) at the tokens one part was seen to carry, so the total
-    barely moves when the group starts (T-530, N1). The tokens per part are a lower bound
+    How many parts a later group takes is known only once it runs. A group is estimated from
+    its size (``sizes``, its manuscript tokens) at the tokens one part was seen to carry, so the
+    total barely moves when the group starts (T-530, N1). The tokens per part are a lower bound
     (size / parts), so the guess leans to more parts, not fewer.
+
+    Only a group of more than one part says how much a part carries: a group that fits into one
+    says only that the part held at least that much, and a short first chapter would make every
+    later one look like hundreds of parts (F-530-2). Until then a part counts as
+    ``per_part`` tokens, the group budget.
     """
 
     def __init__(
@@ -257,8 +261,10 @@ class _PartCount:
         report: Callable[[int, int, str], None],
         groups: int,
         sizes: list[int] | None = None,
+        per_part: float = BATCH_GROUP_TOKEN_BUDGET,
     ) -> None:
         self._report = report
+        self._assumed = per_part
         self._sizes = list(sizes) if sizes is not None else [0] * groups
         self._finished = 0
         self._titles = ""
@@ -274,17 +280,16 @@ class _PartCount:
         self._emit(1, self._guess(self._size))
 
     def part(self, part: int, parts: int) -> None:
-        if self._size and parts >= 1:
+        if self._size and parts > 1:
             self._per_part = max(self._per_part, self._size / parts)
         self._emit(part, parts)
 
     def _later(self) -> int:
-        if not self._per_part:
-            return len(self._sizes)
         return sum(self._guess(size) for size in self._sizes)
 
     def _guess(self, size: int) -> int:
-        return max(1, math.ceil(size / self._per_part)) if self._per_part else 1
+        per_part = self._per_part or self._assumed
+        return max(1, math.ceil(size / per_part)) if per_part else 1
 
     def _emit(self, part: int, parts: int) -> None:
         self._part = part

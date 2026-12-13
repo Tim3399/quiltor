@@ -131,6 +131,20 @@ class PartCountTests(unittest.TestCase):
         self.assertEqual(done, sorted(done))
         self.assertEqual(sorted(set(done)), list(range(15)))
 
+    def test_a_short_first_chapter_in_one_part_does_not_inflate_the_rest(self) -> None:
+        # F-530-2: 300 tokens in one part say only that a part holds at least 300. Learnt from
+        # them, three chapters of 30,000 looked like 100 parts each ("Teil 1 von etwa 301").
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(
+            lambda *report: seen.append(report), 4, [300, 30000, 30000, 30000], per_part=3500
+        )
+        count.open_group("Prolog")
+        count.part(1, 1)
+        self.assertEqual(seen[-1], (0, 28, "Prolog"))  # 1 + 3 x ceil(30000 / 3500)
+        count.open_group("K1")
+        count.part(1, 6)  # the first real estimate: 5000 tokens a part
+        self.assertEqual(seen[-1], (1, 1 + 6 + 6 + 6, "K1"))
+
     def test_the_size_estimate_leans_to_more_parts(self) -> None:
         seen: list[tuple[int, int, str]] = []
         count = _PartCount(lambda *report: seen.append(report), 2, [300, 450])
