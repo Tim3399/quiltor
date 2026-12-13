@@ -889,7 +889,7 @@ class HeldWorldTests(_World, unittest.TestCase):
                 refused.append(str(source))
                 error = PermissionError(errno.EACCES, "refused")
                 if held:
-                    error.winerror = 32  # type: ignore[attr-defined]
+                    setattr(error, "winerror", 32)  # noqa: B010 - unknown off Windows
                 raise error
             real(source, target, *args, **options)
 
