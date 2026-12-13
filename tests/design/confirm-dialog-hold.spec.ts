@@ -88,6 +88,13 @@ async function expectEveryTextReadable(page: Page) {
               ),
           );
           expect(cut, `"${text}" is cut off`).toEqual([]);
+          // A label that does not wrap widens the button past the dialog instead.
+          const outside = await hold.evaluate((button) => {
+            const inner = button.getBoundingClientRect();
+            const dialog = button.closest('[role="alertdialog"]')?.getBoundingClientRect();
+            return !dialog || inner.left < dialog.left || inner.right > dialog.right;
+          });
+          expect(outside, `"${text}" makes the button wider than its dialog`).toBe(false);
         };
 
         const size = () =>
