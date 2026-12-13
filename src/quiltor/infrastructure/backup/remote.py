@@ -191,8 +191,8 @@ def _request(
     except urllib.error.HTTPError as exc:
         try:
             body = exc.read(MAX_METADATA_BYTES + 1)
-        except PermissionError as blocked:
-            raise RuntimeError("Backup endpoint is unreachable.") from blocked
+        except OSError as broken:
+            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
         if len(body) <= MAX_METADATA_BYTES:
             try:
                 value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
@@ -208,10 +208,10 @@ def _request(
                         head=head if isinstance(head, dict) else None,
                     ) from exc
         raise RuntimeError(f"Backup endpoint rejected the request ({exc.code}).") from exc
-    except (urllib.error.URLError, PermissionError) as exc:
-        # urllib wraps a connection the system refuses, but not a refusal while the answer is
-        # read. Raw, it would pass for a refused file (T-518).
-        raise RuntimeError("Backup endpoint is unreachable.") from exc
+    except OSError as exc:
+        # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
+        # the answer is read. Raw, those would pass for a failure of our own storage (T-518).
+        raise SyncGatewayFailure("sync.unavailable", status=502) from exc
 
 
 def _sync_json_request(
@@ -247,8 +247,8 @@ def _sync_json_request(
     except urllib.error.HTTPError as exc:
         try:
             body = exc.read(MAX_METADATA_BYTES + 1)
-        except PermissionError as blocked:
-            raise SyncGatewayFailure("sync.unavailable", status=502) from blocked
+        except OSError as broken:
+            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
         value: Any = {}
         try:
             if len(body) <= MAX_METADATA_BYTES:
