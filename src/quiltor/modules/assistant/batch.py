@@ -4,7 +4,6 @@ rough time estimate shown before a user opts into batch mode."""
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Callable
 from typing import Any
 
@@ -81,7 +80,7 @@ def batch_summary_reply(
     frontend needs -- see locales/{de,en}/assistant.ts's batchSummary key."""
     return {
         "message": (
-            f"{chapter_count} Kapitel in {group_count} Gruppen verarbeitet, {proposal_count} Vorschläge vorbereitet. "
+            f"{chapter_count} Kapitel verarbeitet, {proposal_count} Vorschläge vorbereitet. "
             "Jeder Vorschlag kann einzeln geprüft und übernommen werden."
         ),
         "messageKey": "batchSummary",
@@ -239,25 +238,32 @@ def _merge_accumulated(
     }
 
 
-def _report_part(
-    progress: AssistantProgressStore,
-    owner_sub: str,
-    world_id: str,
-    progress_id: str | None,
-    done: int,
-    params: dict[str, Any],
-    part: int,
-    parts: int,
-) -> None:
-    if progress_id:
-        progress.update(
-            owner_sub,
-            world_id,
-            progress_id,
-            done,
-            "chapterGroupPartLabel",
-            {**params, "part": part, "parts": parts},
-        )
+class _PartCount:
+    """Reports the running part of a batch job, counted over all its groups (T-530).
+
+    ``done`` holds the finished parts only. How many parts a later group takes is unknown until
+    it runs, so each counts as one: ``total`` is an estimate and can grow. A part is reported
+    when it begins and never when it ends, so the count is not full while the job still works.
+    """
+
+    def __init__(self, report: Callable[[int, int, str], None], groups: int) -> None:
+        self._report = report
+        self._groups_left = groups
+        self._finished = 0
+        self._titles = ""
+        self._part = 0
+
+    def open_group(self, titles: str) -> None:
+        self._finished += self._part
+        self._groups_left -= 1
+        self._titles = titles
+        self.part(1, 1)
+
+    def part(self, part: int, parts: int) -> None:
+        self._part = part
+        done = self._finished + part - 1
+        total = self._finished + max(part, parts) + self._groups_left
+        self._report(done, total, self._titles)
 
 
 def run_batches(
@@ -311,6 +317,20 @@ def run_batches(
     sources: list[dict[str, Any]] = []
     envelopes: list[dict[str, Any]] = []
     clarification_candidates: list[dict[str, Any]] = []
+
+    def report(done: int, total: int, titles: str) -> None:
+        if progress_id:
+            progress.update(
+                owner_sub,
+                world_id,
+                progress_id,
+                done,
+                "chapterGroupPartLabel" if total > 1 else "chapterGroupLabel",
+                {"titles": titles, "part": done + 1, "parts": total},
+                total,
+            )
+
+    count = _PartCount(report, len(groups))
     if progress_id:
         progress.start(owner_sub, world_id, progress_id, len(groups))
     try:
@@ -321,26 +341,13 @@ def run_batches(
             if run is not None and run.stopped:
                 run.skip(manuscript, group)
                 continue
-            label_params = {
-                "index": index,
-                "total": len(groups),
-                "titles": ", ".join(titles[cid] for cid in group),
-            }
-            label = f"Kapitel {index}/{len(groups)}: " + label_params["titles"]
+            group_titles = ", ".join(titles[cid] for cid in group)
+            label = f"Kapitel {index}/{len(groups)}: {group_titles}"
+            count.open_group(group_titles)
             merged_figures = _merge_accumulated(figures, accumulated)
 
-            # A chapter taken in parts (T-330) shows which part of the group is running.
-            extra: dict[str, Any] = {
-                "on_part": functools.partial(
-                    _report_part,
-                    progress,
-                    owner_sub,
-                    world_id,
-                    progress_id,
-                    index - 1,
-                    label_params,
-                )
-            }
+            # A chapter taken in parts (T-330) shows which part is running.
+            extra: dict[str, Any] = {"on_part": count.part}
             if should_stop is not None:
                 extra["should_stop"] = should_stop
             if run is not None:
@@ -360,15 +367,6 @@ def run_batches(
             )
             if run is not None and not result:
                 # Not one part of this group was answered: it leaves nothing but what is missing.
-                if progress_id:
-                    progress.update(
-                        owner_sub,
-                        world_id,
-                        progress_id,
-                        index,
-                        "chapterGroupLabel",
-                        label_params,
-                    )
                 continue
             result = without_open_candidates(result, open_choice_ids(earlier))
             if result.get("clarification"):
@@ -392,15 +390,6 @@ def run_batches(
                         *(result.get("agentTrace") or []),
                     ]
                 )
-                if progress_id:
-                    progress.update(
-                        owner_sub,
-                        world_id,
-                        progress_id,
-                        index,
-                        "chapterGroupLabel",
-                        label_params,
-                    )
                 continue
             proposals = result.get("proposals") or []
             result_sources = [
@@ -451,15 +440,6 @@ def run_batches(
                     ),
                 }
             )
-            if progress_id:
-                progress.update(
-                    owner_sub,
-                    world_id,
-                    progress_id,
-                    index,
-                    "chapterGroupLabel",
-                    label_params,
-                )
     finally:
         if progress_id:
             progress.finish(owner_sub, world_id, progress_id)

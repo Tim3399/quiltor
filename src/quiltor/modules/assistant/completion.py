@@ -117,7 +117,6 @@ class CompletionRuntime(Protocol):
     # Set by the hull before each part: how many parts it may still make; None outside one.
     _extraction_parts_left: int | None
     # Set by an extraction call: the parts the remaining chapters still need, this one included.
-    _extraction_estimate: int | None
 
     def _invoke_with_growth(
         self, payload: dict[str, Any], prompt_tokens: int
@@ -588,6 +587,12 @@ def complete_request(
             world_id=world_id,
             world_revision=world_revision,
             should_stop=should_stop,
+            on_estimate=(
+                # Before the part goes to the model: the first part says what is ahead too (T-530).
+                (lambda estimate: on_part(done + 1, done + max(1, estimate)))
+                if parts and on_part is not None
+                else None
+            ),
         )
 
     if not parts:
@@ -695,9 +700,6 @@ def complete_request(
             break
         current, positions = rest, left_positions
         origin = original_paragraphs(manuscript, current, ids, positions, repeated)
-        if on_part is not None:
-            estimate = runtime._extraction_estimate or 0
-            on_part(index + 1, index + max(1, estimate - 1))
     if run is None and not job.succeeded and job.first_error is not None:
         raise job.first_error
     if not results:
@@ -809,6 +811,7 @@ def _complete_once(
     world_id: str = "",
     world_revision: int = 0,
     should_stop: Callable[[], bool] | None = None,
+    on_estimate: Callable[[int], None] | None = None,
 ) -> dict[str, Any]:
     started_at = time.monotonic()
     runtime._invocation_metrics = []
@@ -1224,11 +1227,20 @@ def _complete_once(
             if needed and not carried:
                 raise ExtractionIncompleteError("No part of the chapter fits into this call.")
             estimate = _parts_needed(needed, carried)
-            runtime._extraction_estimate = estimate
             if estimate > parts_left:
                 raise ChapterTooLongError(
                     f"The chapter needs about {estimate} parts; at most {parts_left} are left."
                 )
+            if on_estimate is not None:
+                # The rounded estimate says two when the call carries all that is left.
+                sent_texts = {(chunk.id, chunk.text) for chunk in carrying}
+                complete = all(
+                    (chunk.id, chunk.text) in sent_texts
+                    for chunk in chunks
+                    if chunk.kind in manuscript_kinds
+                    and chunk.target.get("id") in set(chapter_ids or [])
+                )
+                on_estimate(1 if complete else max(2, estimate))
     max_tokens = min(budget.answer, headroom)
     payload = {
         "model": "local",

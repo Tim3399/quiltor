@@ -6,9 +6,11 @@ from pathlib import Path
 
 import _isolation  # noqa: F401
 
+from quiltor.bootstrap.application import ASSISTANT_PROGRESS_SECONDS, RELAY_DEADLINE_LIMITS
 from quiltor.infrastructure.persistence.assistant_progress import (
     SQLiteAssistantProgressStore,
 )
+from quiltor.modules.assistant.batch import _PartCount
 from tests.python.narrowing import present
 
 
@@ -49,6 +51,72 @@ class AssistantProgressStoreTests(unittest.TestCase):
         self.store.start("alice", "world-a", "old", 1)
         self.now += 301
         self.assertIsNone(self.store.read("alice", "world-a", "old"))
+
+    def test_an_update_corrects_the_estimated_total(self) -> None:
+        self.store.start("alice", "world-a", "progress", 1)
+        self.store.update("alice", "world-a", "progress", 1, "chapterGroupPartLabel", {}, 3)
+        state = present(self.store.read("alice", "world-a", "progress"))
+        self.assertEqual((state["done"], state["total"]), (1, 3))
+
+    def test_an_expired_entry_of_an_ended_or_cancelled_job_never_comes_back(self) -> None:
+        """Only `start` creates one (T-530): a late report of a job that is over is dropped."""
+        for name, finished in (("finished", True), ("cancelled", False)):
+            with self.subTest(job=name):
+                self.store.start("alice", "world-a", name, 2)
+                if finished:
+                    self.store.finish("alice", "world-a", name)
+                self.now += 301
+                self.store.update("alice", "world-a", name, 1, "chapterGroupLabel", {}, 2)
+                self.assertIsNone(self.store.read("alice", "world-a", name))
+
+    def test_a_report_creates_no_entry_for_another_account(self) -> None:
+        self.store.start("alice", "world-a", "progress", 2)
+        self.store.update("bob", "world-a", "progress", 1, "chapterGroupLabel", {"titles": "x"}, 2)
+        self.assertIsNone(self.store.read("bob", "world-a", "progress"))
+        self.assertEqual(present(self.store.read("alice", "world-a", "progress"))["done"], 0)
+
+    def test_the_product_keeps_the_entry_as_long_as_one_part_may_take(self) -> None:
+        longest_part = RELAY_DEADLINE_LIMITS["QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"][2] * 60
+        store = SQLiteAssistantProgressStore(
+            self.path, clock=lambda: self.now, ttl_seconds=ASSISTANT_PROGRESS_SECONDS
+        )
+        store.start("alice", "world-a", "long", 2)
+        self.now += longest_part
+        self.assertIsNotNone(store.read("alice", "world-a", "long"))
+        store.update("alice", "world-a", "long", 1, "chapterGroupPartLabel", {}, 2)
+        self.assertEqual(present(store.read("alice", "world-a", "long"))["done"], 1)
+
+
+class PartCountTests(unittest.TestCase):
+    """The reports of a job: finished parts over all chapters (T-530)."""
+
+    def reports(self, *groups: list[tuple[int, int]]) -> list[tuple[int, int, str]]:
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(lambda *report: seen.append(report), len(groups))
+        for index, parts in enumerate(groups):
+            count.open_group(f"K{index + 1}")
+            for part, estimate in parts:
+                count.part(part, estimate)
+        return seen
+
+    def test_one_part_is_never_reported_as_done(self) -> None:
+        self.assertEqual(self.reports([(1, 1)]), [(0, 1, "K1")] * 2)
+
+    def test_the_parts_of_one_chapter_count(self) -> None:
+        self.assertEqual(
+            self.reports([(1, 3), (2, 3), (3, 3)]),
+            [(0, 1, "K1"), (0, 3, "K1"), (1, 3, "K1"), (2, 3, "K1")],
+        )
+
+    def test_the_parts_of_all_chapters_count_as_one_row(self) -> None:
+        self.assertEqual(
+            self.reports([(1, 2), (2, 2)], [(1, 2), (2, 2)]),
+            [(0, 2, "K1"), (0, 3, "K1"), (1, 3, "K1"), (2, 3, "K2"), (2, 4, "K2"), (3, 4, "K2")],
+        )
+
+    def test_the_running_part_never_exceeds_the_estimate(self) -> None:
+        for done, total, _ in self.reports([(1, 2), (2, 2), (3, 2), (4, 3)], [(1, 1)]):
+            self.assertLess(done, total)
 
 
 if __name__ == "__main__":

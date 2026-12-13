@@ -101,7 +101,9 @@ class SQLiteAssistantProgressStore:
         done: int,
         label_key: str,
         label_params: dict[str, Any],
+        total: int | None = None,
     ) -> None:
+        """Never creates an entry: a job that ended or was cancelled gets none back (T-530)."""
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
         encoded = json.dumps(label_params, ensure_ascii=False, separators=(",", ":"))
@@ -110,10 +112,11 @@ class SQLiteAssistantProgressStore:
             connection.execute(
                 """
                 UPDATE assistant_progress
-                SET done=?, label_key=?, label_params_json=?, updated_at=?
+                SET done=?, total=COALESCE(?, total), label_key=?, label_params_json=?,
+                    updated_at=?
                 WHERE owner_sub=? AND world_id=? AND progress_id=?
                 """,
-                (done, label_key, encoded, now, owner_sub, world_id, progress_id),
+                (done, total, label_key, encoded, now, owner_sub, world_id, progress_id),
             )
 
     def finish(self, owner_sub: str, world_id: str, progress_id: str) -> None:

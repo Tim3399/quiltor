@@ -292,12 +292,10 @@ describe("the sentence of a partial extraction", () => {
         },
         t,
       );
-    expect(summary([PERSON])).toContain(
-      "2 Kapitel in 2 Gruppen verarbeitet, 1 Vorschlag vorbereitet.",
-    );
+    expect(summary([PERSON])).toContain("2 Kapitel verarbeitet, 1 Vorschlag vorbereitet.");
     expect(summary([PERSON, PERSON])).toContain("verarbeitet, 2 Vorschläge vorbereitet.");
     localStorage.setItem(uiLocaleStorageKey, "en");
-    expect(summary([PERSON])).toContain("preparing 1 proposal.");
+    expect(summary([PERSON])).toContain("Prepared 1 proposal.");
     localStorage.removeItem(uiLocaleStorageKey);
     expect(resolveAssistantMessage(partial([entry()]), t)).toMatch(/^1 Vorschlag vorbereitet, /);
   });

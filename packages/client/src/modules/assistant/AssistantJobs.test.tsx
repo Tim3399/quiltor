@@ -183,7 +183,7 @@ describe("assistant job lifecycle", () => {
     fireEvent.click(await screen.findByText("In Kapitel-Gruppen ausführen"));
 
     const progress = await screen.findByRole("progressbar", {
-      name: "Kapitel-Gruppen werden verarbeitet … (1/2)",
+      name: "Kapitel werden gelesen …",
     });
     expect(progress).toHaveAttribute("aria-valuenow", "1");
     expect(progress).toHaveAttribute("aria-valuemax", "2");

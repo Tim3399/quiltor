@@ -834,8 +834,11 @@ class ExtractionPartsTests(CompletionBudgetTests):
         self.assertEqual(len(sent), len(inference.calls))
         parts = [params for key, params in updates if key == "chapterGroupPartLabel"]
         self.assertEqual(
-            [params["part"] for params in parts], list(range(2, len(inference.calls) + 1))
+            [params["part"] for params in parts], list(range(1, len(inference.calls) + 1))
         )
+        self.assertTrue(all(params["part"] <= params["parts"] for params in parts), parts)
+        # The last part carries all that is left and says so (T-530).
+        self.assertEqual(parts[-1]["part"], parts[-1]["parts"])
 
     def test_the_metrics_sum_the_parts(self):
         manuscript, chapter_id, _ = marked_chapter(2000)
@@ -963,13 +966,17 @@ class ExtractionPartsTests(CompletionBudgetTests):
         stopped = {"now": False}
         done_calls: list[int] = []
 
-        def update(*args: Any) -> None:
-            if args[4] == "chapterGroupLabel":
+        complete = runtime.complete
+
+        def group_then_stop(*args: Any, **options: Any) -> dict[str, Any]:
+            result = complete(*args, **options)
+            if not options.get("run_batches"):
                 stopped["now"] = True
                 done_calls.append(len(inference.calls))
+            return result
 
         with (
-            mock.patch.object(runtime.progress, "update", side_effect=update),
+            mock.patch.object(runtime, "complete", side_effect=group_then_stop),
             self.assertRaises(InferenceUnavailableError) as raised,
         ):
             runtime.complete(

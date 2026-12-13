@@ -41,7 +41,6 @@ class AssistantRuntime:
     _extraction_context: list[Any] | None = None
     _extraction_world: dict[str, Any] | None = None
     _extraction_parts_left: int | None = None
-    _extraction_estimate: int | None = None
 
     def __init__(
         self,

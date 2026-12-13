@@ -43,6 +43,17 @@ describe("WebLLM panel (T-61 part 7)", () => {
     expect(screen.getByText("42%")).toBeInTheDocument();
   });
 
+  it("moves instead of standing at 0 or 100 percent while nothing is countable (T-530)", () => {
+    for (const progress of [0, 0.004, 1]) {
+      const { unmount } = renderPanel(storeIn({ phase: "downloading", progress }));
+      const bar = screen.getByRole("progressbar", { name: "Lade das Modell …" });
+      expect(bar).toHaveAttribute("data-indeterminate", "true");
+      expect(bar).not.toHaveAttribute("aria-valuenow");
+      expect(screen.queryByText(/%/)).not.toBeInTheDocument();
+      unmount();
+    }
+  });
+
   it("shows a loaded model as a quiet status line, not a box (T-275-F6)", () => {
     const { container } = renderPanel(storeIn({ phase: "ready" }));
     expect(container.querySelector(".ui-alert, .webllm-panel")).toBeNull();

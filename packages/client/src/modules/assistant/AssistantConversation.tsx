@@ -122,17 +122,20 @@ export function AssistantConversation({
         <ProgressBar
           id={batchProgressId}
           className="assistant-progress"
-          label={`${
+          label={
             batchProgress.labelKey
               ? t(batchProgress.labelKey, batchProgress.labelParams)
               : t("processingChapterGroups")
-          }${batchProgress.total ? ` (${batchProgress.done}/${batchProgress.total})` : ""}`}
-          value={batchProgress.total ? batchProgress.done : undefined}
+          }
+          // Nothing finished yet: the moving bar, not an empty one (T-530).
+          value={batchProgress.done || undefined}
           max={batchProgress.total || undefined}
           valueLabel={
-            batchProgress.total ? `${batchProgress.done}/${batchProgress.total}` : undefined
+            batchProgress.done
+              ? t("chapterPartsDone", { done: batchProgress.done, total: batchProgress.total })
+              : undefined
           }
-          showValue
+          active
         />
       )}
       {/* No live region here: the engine's panel announces the wait and says more about it. */}

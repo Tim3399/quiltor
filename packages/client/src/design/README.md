@@ -155,7 +155,7 @@ visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix un
 | `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü          |
 | `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State         |
 | `Popover`          | Nicht modales, positioniertes Overlay                     |
-| `ProgressBar`      | Semantischer bestimmter oder unbestimmter Fortschritt     |
+| `ProgressBar`      | Bestimmter oder unbestimmter Fortschritt; `active` = läuft |
 | `SaveStatus`       | Kompakter Speicher- und Synchronisationszustand           |
 | `ScrollArea`       | Semantikerhaltende, gestaltete Scrollfläche               |
 | `Sheet`            | Modale Seitenfläche mit Fokusvertrag                      |

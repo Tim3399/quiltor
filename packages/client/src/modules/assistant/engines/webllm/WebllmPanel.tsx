@@ -19,6 +19,8 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
     useEffect(() => {
       void store.refresh();
     }, []);
+    const loaded = state.phase === "downloading" ? Math.round(state.progress * 100) : 0;
+    const percent = loaded > 0 && loaded < 100 ? loaded : undefined;
     const download = () => void store.download().catch(() => {});
     const remove = () => void store.remove();
     const removeButton = (
@@ -84,8 +86,10 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
           <ProgressBar
             id={progressId}
             label={t("webllmDownloading")}
-            value={Math.round(state.progress * 100)}
-            valueLabel={`${Math.round(state.progress * 100)}%`}
+            // No number before the first piece is loaded, and none while the GPU is prepared
+            // after the last one: the bar moves instead of standing empty or full (T-530).
+            value={percent}
+            valueLabel={percent === undefined ? undefined : `${percent}%`}
             showValue
           />
         )}
