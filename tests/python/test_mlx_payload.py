@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor import resources
 from quiltor.infrastructure.inference import installer, mlx_payload
 from quiltor.infrastructure.inference.install_manifest import PINNED_MODELS
 from quiltor.infrastructure.inference.runtimes import mlx
@@ -237,6 +238,10 @@ class MlxCompletenessTests(unittest.TestCase):
         self.assertEqual(mlx_payload.missing_packages(self.venv), [])
 
 
+# Set by the macOS CI step that proves the repair with the pip of the MLX lock.
+PIP_OF_THE_LOCK = "QUILTOR_TEST_PIP_OF_THE_MLX_LOCK"
+
+
 def _wheel(folder: Path, name: str) -> Path:
     """A wheel of one empty module, built here: pip installs it without a network."""
     distribution = name.replace("_", "-")
@@ -278,6 +283,7 @@ class RealPipRepairTests(unittest.TestCase):
         self.venv = root / "venv"
         subprocess.run([sys.executable, "-m", "venv", str(self.venv)], check=True)
         self.python = installer._venv_python(self.venv)
+        self.use_pip_of_the_lock()
         offline = patch.dict(
             os.environ,
             {
@@ -294,6 +300,33 @@ class RealPipRepairTests(unittest.TestCase):
             check=True,
         )
         self.packages = next((self.venv / "lib").glob("python*/site-packages"))
+
+    def use_pip_of_the_lock(self) -> None:
+        """In CI (PIP_OF_THE_LOCK=1) the venv gets the pip the MLX lock pins, from PyPI."""
+        version = subprocess.run(
+            [str(self.python), "-m", "pip", "--version"], capture_output=True, text=True, check=True
+        ).stdout.split()[1]
+        if os.environ.get(PIP_OF_THE_LOCK) != "1":
+            print(f"\nreal pip {version} (the venv's own)", file=sys.stderr)
+            return
+        lock = resources.sidecar_asset(installer.MLX_REQUIREMENTS_ASSET).read_text(encoding="utf-8")
+        entries = installer._lock_entries(lock, ["pip"])
+        pinned = entries.split("==", 1)[1].split()[0]
+        requirements = self.venv.parent / "pip.txt"
+        requirements.write_text(entries, encoding="utf-8")
+        subprocess.run(
+            [
+                str(self.python),
+                *("-m", "pip", "install", "--quiet", "--require-hashes"),
+                *("--only-binary=:all:", "--no-deps", "-r", str(requirements)),
+            ],
+            check=True,
+        )
+        version = subprocess.run(
+            [str(self.python), "-m", "pip", "--version"], capture_output=True, text=True, check=True
+        ).stdout.split()[1]
+        print(f"\nreal pip {version} (the MLX lock pins {pinned})", file=sys.stderr)
+        self.assertEqual(version, pinned, "the venv does not run the pip of the MLX lock")
 
     def repair(self) -> None:
         with (
