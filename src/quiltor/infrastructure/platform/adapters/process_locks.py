@@ -99,6 +99,8 @@ class ByteRangeLocks:
         self._turns: dict[tuple[str, int], _Turns] = {}
         self._mine = threading.local()
         self._report: ReportUnavailable | None = None
+        #: Bytes a release failed to give back; given back again before they are asked for (N4).
+        self._stuck: set[tuple[int, int]] = set()
 
     def report_unavailable_to(self, report: ReportUnavailable) -> None:
         self._report = report
@@ -135,9 +137,17 @@ class ByteRangeLocks:
             mine.add((path, key))
             try:
                 yield "held"
-            finally:
+            except BaseException as failure:
+                # The caller's own failure stays what it was (a 409 stays a 409): a release
+                # that fails as well is noted on it, never put in its place (N5).
                 mine.discard((path, key))
-                self._give(turns, descriptor, key, shared=shared)
+                try:
+                    self._give(turns, descriptor, key, shared=shared)
+                except OSError as release:
+                    failure.add_note(f"giving the process lock back failed: {release!r}")
+                raise
+            mine.discard((path, key))
+            self._give(turns, descriptor, key, shared=shared)
         finally:
             self._leave(path, key, turns)
 
@@ -217,6 +227,9 @@ class ByteRangeLocks:
                 turns.condition.notify_all()
 
     def _ask_the_system(self, descriptor: int, key: int, *, shared: bool, deadline: float) -> None:
+        if (descriptor, key) in self._stuck:
+            self._ranges.unlock(descriptor, key)
+            self._stuck.discard((descriptor, key))
         tries = 0
         while not self._ranges.try_lock(descriptor, key, shared=shared):
             left = deadline - time.monotonic()
@@ -236,7 +249,11 @@ class ByteRangeLocks:
             try:
                 if last:
                     # A failure is raised, never swallowed: the system may still hold the byte.
-                    self._ranges.unlock(descriptor, key)
+                    try:
+                        self._ranges.unlock(descriptor, key)
+                    except OSError:
+                        self._stuck.add((descriptor, key))
+                        raise
             finally:
                 turns.condition.notify_all()
 
@@ -315,7 +332,8 @@ class WindowsRanges:
 
     def unlock(self, descriptor: int, key: int) -> None:
         failure = self._call(descriptor, key, None)
-        if failure:
+        # 158, ERROR_NOT_LOCKED: the byte is free already, which is what was asked for.
+        if failure and failure != 158:
             raise OSError(errno.EIO, f"UnlockFileEx failed ({failure})")
 
 
