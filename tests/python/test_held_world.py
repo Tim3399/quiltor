@@ -764,6 +764,19 @@ class HeldWorldTests(_World, unittest.TestCase):
                 if name != "_purge_migration_copies":  # the versions went in the step before
                     self.assertLessEqual(history, set(self._all_files()))
 
+    def test_a_restore_keeps_a_log_at_the_place_of_a_file_put_aside(self) -> None:
+        """N7: a log that belongs to no file any more is kept, as a restore elsewhere does."""
+        stray = b"Y: a log at the world's place. " * 40
+        backup = self._keep_backup()
+        self._damage("header")
+        Path(f"{self.database}-wal").write_bytes(b"X: the damaged file's own log. " * 40)
+        damaged_worlds.put_aside(self.world, self.paths)
+        Path(f"{self.database}-wal").write_bytes(stray)
+        self.assertEqual(self._restore("local", backup)[0], 200)
+        kept = [path for path in self.paths.worlds.glob(f"{self.database.name}-wal.orphan-*")]
+        self.assertEqual([path.read_bytes() for path in kept], [stray])
+        self.assertEqual(self._text(), TEXT)
+
     # ------------------------------------------------------------------ guards (F-522-4)
 
     def _older_sound_file(self) -> Path:
