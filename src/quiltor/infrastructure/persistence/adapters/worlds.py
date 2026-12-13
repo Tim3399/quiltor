@@ -312,7 +312,11 @@ class SQLiteWorldRepository:
         world_catalog.require_owner(world_id, owner_sub, paths=self.paths)
 
     def discard_preview(self, world_id: str, owner_sub: str | None) -> None:
-        world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        try:
+            world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        except sqlite3.Error as error:
+            # It cannot say that it is a preview, so it stays; opening a new one goes on (T-522).
+            raise ValueError("This preview cannot be read.") from error
 
     def expired_previews(self) -> list[str]:
         return world_catalog.expired_previews(paths=self.paths)

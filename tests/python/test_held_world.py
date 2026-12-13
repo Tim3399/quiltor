@@ -376,6 +376,8 @@ class HeldWorldTests(_World, unittest.TestCase):
             real(world_id, *args, **options)
 
         with patch.object(world_catalog, "require_owner", owner):
+            self.worlds.prepare()
+            self.assertTrue((self.paths.worlds / f"{broken}.sqlite3").exists())
             status, answer, _ = self.server.json("POST", "/api/worlds/open-example", {"lang": "de"})
         self.assertEqual(status, 200, answer)
         self.assertTrue((self.paths.worlds / f"{broken}.sqlite3").exists())
