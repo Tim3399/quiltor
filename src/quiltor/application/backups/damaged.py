@@ -10,6 +10,7 @@ and checks (T-436). Nothing of the damaged file is deleted on the way.
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -118,13 +119,19 @@ class DamagedWorldRecovery:
         owner_sub: str,
         endpoint: str,
         authorization: Callable[[], BackupAuthorization] | None,
+        *,
+        locked: Callable[[], AbstractContextManager[Any]] = nullcontext,
     ) -> dict[str, Any]:
         """What the world can be restored from. `authorization` is None where the backup
-        server is out of reach for the deployment (D-61): then there is no server section."""
+        server is out of reach for the deployment (D-61): then there is no server section.
 
-        result, context = self.local_sources(
-            world_id, owner_sub, endpoint if authorization is not None else ""
-        )
+        `locked` gives the caller's lock. It is held while this machine is read, and let go
+        before the server is asked (T-525)."""
+
+        with locked():
+            result, context = self.local_sources(
+                world_id, owner_sub, endpoint if authorization is not None else ""
+            )
         if authorization is not None and context is not None:
             result["remote"] = self.remote_section(context, endpoint, authorization)
         return result
@@ -213,18 +220,32 @@ class DamagedWorldRecovery:
         *,
         endpoint: str = "",
         authorization: Callable[[], BackupAuthorization] | None = None,
-        stock: Any = None,
+        locked: Callable[[], AbstractContextManager[Any]] = nullcontext,
     ) -> dict[str, Any]:
-        """`stock` (from `gather`) makes step 3 of a restore from the server: every check is
-        made again, then the world is set aside and restored from the stock, without the
-        network. Without it the server is asked here, as before T-525."""
+        """`locked` gives the caller's locks (the world's lifecycle lock, then app.lock). They
+        are held for each step that reads or changes the world, and never while the server is
+        asked (T-525). A restore from the server takes three steps:
+
+        1. locked: the receipt, the owner and the damage are checked; nothing changes;
+        2. unlocked: the version and the files the history lacks are fetched and checked;
+        3. locked: everything is checked again, then the world is set aside and restored from
+           what step 2 fetched, without the network.
+        """
         if source not in _WHAT:
             raise BackupRequestInvalid(params={"field": "source"})
-        answer = self._restore(
-            world_id, owner_sub, source, ref, request_key, endpoint, authorization, stock
-        )
-        # A permanent removal that had begun and stopped is off the table (T-522).
-        self._worlds.forget_removal(world_id)
+        stock = None
+        if source == "server" and authorization is not None:
+            with locked():
+                begun = self.begin_server(world_id, owner_sub, ref, request_key, endpoint)
+            if isinstance(begun, dict):
+                return begun
+            stock = self.gather(begun, authorization)
+        with locked():
+            answer = self._restore(
+                world_id, owner_sub, source, ref, request_key, endpoint, authorization, stock
+            )
+            # A permanent removal that had begun and stopped is off the table (T-522).
+            self._worlds.forget_removal(world_id)
         return answer
 
     def _restore(
