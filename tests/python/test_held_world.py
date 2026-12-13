@@ -13,6 +13,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+import time
 import unittest
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -875,22 +876,42 @@ class HeldWorldTests(_World, unittest.TestCase):
         return backup
 
     @contextlib.contextmanager
-    def _renames_refused(self, suffix: str, times: int | None = None) -> Iterator[list[str]]:
-        """Another program holds the log at the place: renaming it is refused (`times` times)."""
+    def _renames_refused(
+        self, suffix: str, times: int | None = None, *, held: bool = True
+    ) -> Iterator[list[str]]:
+        """Renaming the log at the place is refused (`times` times): by another program that
+        holds it (Windows' sharing violation, 32), or for want of rights (`held=False`)."""
         real = os.rename
         refused: list[str] = []
 
         def rename(source: Any, target: Any, *args: Any, **options: Any) -> None:
             if str(source).endswith(suffix) and (times is None or len(refused) < times):
                 refused.append(str(source))
-                raise PermissionError(errno.EACCES, "held by another program")
+                error = PermissionError(errno.EACCES, "refused")
+                if held:
+                    error.winerror = 32  # type: ignore[attr-defined]
+                raise error
             real(source, target, *args, **options)
 
+        delays = (0, 0, 0, 0, 0) if held else installing.HELD_RETRY_DELAYS
         with (
-            patch.object(installing, "HELD_RETRY_DELAYS", (0, 0, 0, 0, 0)),
+            patch.object(installing, "HELD_RETRY_DELAYS", delays),
             patch.object(installing.os, "rename", rename),
         ):
             yield refused
+
+    def test_a_log_refused_for_want_of_rights_answers_read_only_at_once(self) -> None:
+        """F-535-1: nobody holds the file, so waiting cannot help; T-518's answer, unchanged."""
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        with self._renames_refused("-journal", held=False) as refused:
+            started = time.monotonic()
+            status, answer, _ = self._restore("local", backup)
+            took = time.monotonic() - started
+        self.assertEqual((status, answer["error"]["code"]), (503, "storage.read_only"))
+        self.assertEqual(len(refused), 1)
+        self.assertLess(took, sum(installing.HELD_RETRY_DELAYS) / 2)
+        self.assertEqual(self._all_files(), before)
 
     def test_a_restore_waits_for_a_held_log_then_answers_busy_with_nothing_changed(self) -> None:
         backup = self._strays_beside_a_world_put_aside()
