@@ -109,8 +109,10 @@ def _is_network_failure(error: Exception) -> bool:
     return isinstance(winerror, int) and 10000 <= winerror < 12000
 
 
-def from_exception(error: Exception) -> HttpError:
-    response = _from_exception(error)
+def from_exception(error: Exception, *, held: bool = False) -> HttpError:
+    """`held`: the host found another program holding the file the system refused."""
+
+    response = for_status(503, code="storage.locked") if held else _from_exception(error)
     if response.status in {500, 503} and not _is_network_failure(error):
         fields = _storage_log_fields(error)
         if fields:

@@ -68,7 +68,7 @@ from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
-from quiltor.infrastructure.platform.system import force_utf8_streams
+from quiltor.infrastructure.platform.system import force_utf8_streams, who_refuses
 from quiltor.modules.identity import service as identity
 from quiltor.modules.identity.service import SESSION_COOKIE
 
@@ -427,10 +427,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         operation = {"/api/worlds/open": "open", "/api/backup": "version"}.get(path)
         return {"operation": operation} if operation and self.command == "POST" else {}
 
+    def _is_held(self, error: Exception) -> bool:
+        """Whether a refusal that looks like "read-only" is another program holding the file.
+
+        open() reports both with the same errno and no WinError, and SQLite falls back to
+        reading a held world, so its first write finds the database read-only (T-518).
+        """
+        if isinstance(error, PermissionError):
+            unclear = error.errno is not None and getattr(error, "winerror", None) is None
+            # Free again by now: it was held a moment ago.
+            return (
+                unclear
+                and isinstance(error.filename, str)
+                and who_refuses(error.filename) != "rights"
+            )
+        code = getattr(error, "sqlite_errorcode", None)
+        if code not in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN} or not self._world_id:
+            return False
+        paths = self.application.application.worlds.paths_for(self._world_id)
+        refusal = who_refuses(str(paths.documents.database))
+        # What cannot be opened may be another file, such as a new backup: only a holder counts.
+        return refusal == "holder" or (refusal == "nobody" and code == sqlite3.SQLITE_READONLY)
+
+    def names_world(self, world_id: str) -> None:
+        """The world whose file a refusal by SQLite is about, which its errors never name."""
+        assistant = self.path.startswith("/api/assistant")  # with a database of its own
+        if not assistant and self.application.application.worlds.is_valid_id(world_id):
+            self._world_id = world_id
+
     def send_exception(self, error: Exception) -> None:
         if isinstance(error, WorldDamaged):
             error = WorldDamaged(params=self._damaged_operation())
-        response = http_errors.from_exception(error)
+        response = http_errors.from_exception(error, held=self._is_held(error))
         if response.log_fields:
             self.application.observability.logger.event(
                 "error", "storage.failed", **response.log_fields
@@ -923,6 +951,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
         reason: str
+        self.names_world(world_id)
         try:
             # Under the lock every removal of this world's files takes: opening migrates and so
             # creates a database that is missing, and a preview discarded in between came back
@@ -998,6 +1027,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._bytes_out = 0
         self._request_body_read = False
         self._acts_on_world = False
+        self._world_id = ""
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
         # whatever the client sent.
