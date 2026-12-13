@@ -19,6 +19,7 @@ import _isolation  # noqa: F401
 from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.adapters.credentials import (
     LEFTOVER_AGE,
+    WRITER,
     InMemoryCredentialVault,
     LinuxSecretServiceCredentialVault,
     RestrictedFileCredentialVault,
@@ -499,14 +500,15 @@ class DpapiFileTests(unittest.TestCase):
 
     def test_the_file_another_process_is_writing_stays(self):
         """T-529: taking it away made the other process's write fail and lose a renewal."""
-        other = os.getpid() + 1
+        # Another writer, maybe with the same process id in another container (F-529-1).
+        other = "w" + "0" * 16 if WRITER != "w" + "0" * 16 else "w" + "1" * 16
         for step in ("write", "delete"):
             with self.subTest(step):
                 vault = self._vault()
                 vault.write("service", "account", "old")
                 writing = vault.path.with_name(f".vault.{other}.abc.tmp")
                 stopped = vault.path.with_name(f".vault.{other}.def.tmp")
-                own = vault.path.with_name(f".vault.{os.getpid()}.ghi.tmp")
+                own = vault.path.with_name(f".vault.{WRITER}.ghi.tmp")
                 for leftover in (writing, stopped, own):
                     leftover.write_bytes(b"secret")
                 long_ago = time.time() - LEFTOVER_AGE - 1
@@ -518,6 +520,26 @@ class DpapiFileTests(unittest.TestCase):
                 self.assertTrue(writing.exists(), "the file another process is writing")
                 self.assertFalse(stopped.exists(), "what a stopped process left long ago")
                 self.assertFalse(own.exists(), "what this process left")
+
+    def test_a_file_taken_away_by_another_cleanup_is_written_again(self):
+        """Another process took it for a stopped write: after a clock jump, or an older
+        version that knows no writer marks (T-529)."""
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        real = Path.replace
+        taken = []
+
+        def taken_away_once(path, target):
+            if path.suffix == ".tmp" and not taken:
+                taken.append(path)
+                path.unlink()
+            return real(path, target)
+
+        with patch.object(Path, "replace", taken_away_once):
+            vault.write("service", "account", "new")
+        self.assertEqual(len(taken), 1)
+        self.assertEqual(vault.read("service", "account"), "new")
+        self.assertEqual(set(self._files(vault)), {"vault"})
 
     def test_every_file_is_created_for_its_owner_only(self):
         """Seen at the call, so it is checked on Windows as well."""

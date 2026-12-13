@@ -6,6 +6,7 @@ import base64
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
+from secrets import token_hex
 
 from quiltor.infrastructure.platform import directories, system
 from quiltor.infrastructure.platform.ports import (
@@ -53,6 +55,9 @@ class InMemoryCredentialVault:
 #: How old the unfinished file of another process has to be before it counts as stopped. A
 #: write takes milliseconds; this only has to outlast a very slow disk (T-529).
 LEFTOVER_AGE = 600.0
+#: Marks the unfinished files of this process, drawn once (T-529).
+WRITER = "w" + token_hex(8)
+_MARK = re.compile(r"w[0-9a-f]{16}")
 
 
 class RestrictedFileCredentialVault:
@@ -106,17 +111,18 @@ class RestrictedFileCredentialVault:
         """What a stopped write left beside the vault. `_load` never reads these.
 
         Not the file another process is writing right now (T-529): taking it away made that
-        process's write fail and lose a renewed login. Its name carries the writer's process
-        id; a file of another process counts as stopped only once it is LEFTOVER_AGE old. A
-        name without an id is from a version before this one, so no write of now.
+        process's write fail and lose a renewed login. Its name carries a mark drawn once by
+        the process that writes it, not the process id: two containers on one config folder
+        both run as process 1. A file of another writer counts as stopped only once it is
+        LEFTOVER_AGE old; a name without a mark is from a version before this one.
         """
-        own = f".{self.path.name}.{os.getpid()}."
+        own = f".{self.path.name}.{WRITER}."
         others = f".{self.path.name}."
         now = time.time()
         found = []
         for path in self.path.parent.glob(f".{self.path.name}.*.tmp"):
             writer = path.name[len(others) :].split(".", 1)[0]
-            if path.name.startswith(own) or not writer.isdigit():
+            if path.name.startswith(own) or not _MARK.fullmatch(writer):
                 found.append(path)
                 continue
             with suppress(OSError):
@@ -136,7 +142,7 @@ class RestrictedFileCredentialVault:
                 leftover.unlink(missing_ok=True)
         # mkstemp creates it with 0600, so no byte is ever readable for others.
         handle, name = tempfile.mkstemp(
-            prefix=f".{self.path.name}.{os.getpid()}.", suffix=".tmp", dir=self.path.parent
+            prefix=f".{self.path.name}.{WRITER}.", suffix=".tmp", dir=self.path.parent
         )
         written = Path(name)
         try:
@@ -159,7 +165,13 @@ class RestrictedFileCredentialVault:
             return
         written = self._written(secrets)
         try:
-            written.replace(self.path)
+            try:
+                written.replace(self.path)
+            except FileNotFoundError:
+                # Taken away by another process that took it for a stopped write, after a
+                # clock jump or by a version before this one: written once more (T-529).
+                written = self._written(secrets)
+                written.replace(self.path)
         except OSError:
             with suppress(OSError):
                 written.unlink()
@@ -431,6 +443,7 @@ def default_credential_vault(on_set_aside: Callable[[], None] | None = None) -> 
 
 __all__ = [
     "LEFTOVER_AGE",
+    "WRITER",
     "InMemoryCredentialVault",
     "LinuxSecretServiceCredentialVault",
     "MacOsKeychainCredentialVault",
