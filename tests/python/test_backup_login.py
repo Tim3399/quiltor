@@ -20,6 +20,7 @@ import urllib.parse
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from quiltor.application.backups import BackupAuthorization

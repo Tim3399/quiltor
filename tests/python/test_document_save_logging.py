@@ -10,6 +10,8 @@ import json
 import unittest
 from copy import deepcopy
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http import errors as http_errors
 from quiltor.infrastructure.observability import schema as log_schema
 from tests.python.test_server_logging import CANARY, _LiveServer

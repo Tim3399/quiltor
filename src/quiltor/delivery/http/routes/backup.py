@@ -21,6 +21,7 @@ from quiltor.application.backups import (
     BackupRequestInvalid,
     BackupRestoreFailed,
 )
+from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
@@ -150,7 +151,7 @@ def snapshot(handler, request: Request, app) -> None:
 @save("/api/backup/restore", device_sync=True)
 def restore_from_endpoint(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
     except Exception:
         payload = {}
     world_id = str(payload.get("worldId", ""))
@@ -248,7 +249,9 @@ def damaged_sources(handler, request: Request, app) -> None:
 @save("/api/backups/damaged/restore", lifecycle=True)
 def restore_damaged(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
+    except BodyNotAnObject as exc:
+        return handler.send_exception(exc)
     except Exception as exc:
         _observe_failure(app, "backup.damaged_restore_request_invalid", exc)
         return handler.send_exception(BackupRequestInvalid(params={"operation": "restore_damaged"}))
@@ -273,7 +276,7 @@ def restore_damaged(handler, request: Request, app) -> None:
             raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
 
     try:
-        with app.lock:
+        with app.world_lifecycle.holding(world_id), app.lock:
             result = app.damaged_worlds.restore(
                 world_id,
                 request.session.sub,
@@ -393,12 +396,15 @@ def _endpoint_for(request: Request, app) -> str:
     """
     world_id = request.param("world")
     if world_id:
-        try:
-            # BackupContext already falls back to the account-wide endpoint when
-            # the world names none (SnapshotStore.context), so this is resolved.
-            return app.backups.endpoint_for_world(world_id, request.session.sub)
-        except Exception:  # noqa: S110 - falls through to the default on purpose, see above
-            pass
+        # Asking opens the world, and a world removed meanwhile came back empty (F-502-1).
+        # Outside the `try`, so a lock refused to this thread is not mistaken for a bad id.
+        with app.world_lifecycle.holding(world_id):
+            try:
+                # BackupContext already falls back to the account-wide endpoint when
+                # the world names none (SnapshotStore.context), so this is resolved.
+                return app.backups.endpoint_for_world(world_id, request.session.sub)
+            except Exception:  # noqa: S110 - falls through to the default on purpose, see above
+                pass
     return app.backups.default_endpoint()
 
 

@@ -17,6 +17,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.test_example_world_preview import _Server
 

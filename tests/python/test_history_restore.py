@@ -12,6 +12,8 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.infrastructure.backup.snapshots import _manifest_digests
 from quiltor.infrastructure.persistence.sqlite import config

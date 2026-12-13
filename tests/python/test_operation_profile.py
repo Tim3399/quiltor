@@ -3,6 +3,8 @@
 import unittest
 from types import SimpleNamespace
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.web import WebApplication, operation_profile_for
 from quiltor.infrastructure.platform.runtime_target import ProcessRole
 

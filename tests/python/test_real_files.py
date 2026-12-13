@@ -16,6 +16,8 @@ from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.place_maps import PlaceMapUseCases
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
 from quiltor.infrastructure.persistence.adapters.place_maps import SQLitePlaceMapRepository

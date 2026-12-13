@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.hosts.desktop import window_storage as module
 from quiltor.hosts.desktop.window_storage import WindowStorage, window_storage
 from quiltor.infrastructure.platform import system

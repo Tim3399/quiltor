@@ -33,6 +33,28 @@ export function pythonCommand(): [string, string[]] {
   throw new Error("No Python found for a spec's own server; set PLAYWRIGHT_PYTHON.");
 }
 
+/** Folders and files of the person at this machine that would win over QUILTOR_HOME. */
+const MACHINE_PATHS = new Set([
+  "QUILTOR_DATA_DIR",
+  "QUILTOR_MODELS_DIR",
+  "QUILTOR_LOG_FILE",
+  "QUILTOR_AI_BINARY",
+  "QUILTOR_AI_MODEL",
+]);
+
+/**
+ * This process's environment for a spec's own Quiltor: whatever the machine has set, data,
+ * models and settings lie below `home`, and a sign-in stays in memory (D-T-527-2).
+ */
+export function isolatedEnvironment(home: string): NodeJS.ProcessEnv {
+  const inherited = Object.entries(process.env).filter(([name]) => !MACHINE_PATHS.has(name));
+  return {
+    ...Object.fromEntries(inherited),
+    QUILTOR_HOME: home,
+    QUILTOR_CREDENTIAL_BACKEND: "memory",
+  };
+}
+
 /**
  * The ports the Fetch standard blocks (https://fetch.spec.whatwg.org/#bad-port). Node's
  * fetch answers them with "bad port" and Chromium refuses to load them, so a server there

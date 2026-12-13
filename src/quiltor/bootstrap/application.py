@@ -28,6 +28,7 @@ from quiltor.application.synchronization import SynchronizationUseCases
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds import WorldUseCases
 from quiltor.application.worlds.example import ExampleWorldSource, ExampleWorldUseCases
+from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.adapters import (
     HttpRemoteBackupGateway,
@@ -535,7 +536,7 @@ def build_assistant_services(
     capabilities: FeatureAvailability,
     inference: InferenceEngine | None = None,
     # The web application's world_lifecycle; taken before `lock` (T-501).
-    lifecycle: threading.RLock | None = None,
+    lifecycle: WorldLifecycleLocks | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
     progress = SQLiteAssistantProgressStore(data / "assistant-progress.sqlite3")
@@ -551,7 +552,7 @@ def build_assistant_services(
         debug_enabled=debug_enabled,
     )
     tickets = RelayTicketStore()
-    lifecycle = lifecycle if lifecycle is not None else threading.RLock()
+    lifecycle = lifecycle if lifecycle is not None else WorldLifecycleLocks()
     interactions = LockedAssistantInteractionLogger(assistant, lock, lifecycle)
     jobs = AssistantJobRunner(
         runtime,

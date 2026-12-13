@@ -8,6 +8,8 @@ that keeps an SVG -- markup a browser will execute -- out of the store.
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.place_map_image import (
     MAX_IMAGE_BYTES,
     UnsupportedImage,

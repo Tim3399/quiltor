@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.capabilities import Feature
 from quiltor.bootstrap import build_feature_availability
 from quiltor.infrastructure.inference import installer, transfer

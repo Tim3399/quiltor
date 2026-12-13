@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupAuthorization
 from quiltor.infrastructure.persistence.sqlite import config
 from tests.python import restore_stops

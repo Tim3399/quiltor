@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.persistence.sqlite import restore

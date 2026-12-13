@@ -6,6 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.project_transfer import (
     MAX_ARCHIVE_BYTES,
     InvalidProjectArchive,

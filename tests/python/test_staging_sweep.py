@@ -18,6 +18,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import web
 from quiltor.hosts.web import server
 from quiltor.infrastructure.backup.snapshots import BackupContext, SnapshotStore
@@ -25,7 +27,7 @@ from quiltor.infrastructure.persistence import staging_sweep
 from quiltor.infrastructure.persistence.sqlite import restore
 from quiltor.infrastructure.platform.process_presence import ALONE, OTHERS, UNKNOWN
 from tests.python.test_audit268_backupserver_storage import make_directory_link
-from tests.python.test_two_processes import SERVER, TwoProcessTestCase
+from tests.python.test_two_processes import SERVER, Running, TwoProcessTestCase
 
 WORLD = "0123456789abcdef" * 2
 OTHER = "fedcba9876543210" * 2
@@ -685,6 +687,13 @@ class RealStartTests(TwoProcessTestCase):
             time.sleep(0.05)
         return not path.exists()
 
+    def logged(self, running: Running, text: str, seconds: float = 20) -> bool:
+        """The server runs on and writes when it gets there, not when its effect shows."""
+        deadline = time.monotonic() + seconds
+        while text not in running.text() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        return text in running.text()
+
     def test_a_start_beside_a_living_process_sweeps_nothing_and_one_alone_does(self):
         first = self.started()
         orphan = self.orphan()
@@ -705,13 +714,14 @@ class RealStartTests(TwoProcessTestCase):
         os.utime(path, (old, old))
         server = self.started()
         self.assertTrue(self.gone(path))
-        self.assertIn("storage.staging_swept", server.text())
+        # Logged after the whole sweep, so a moment after the file is gone.
+        self.assertTrue(self.logged(server, "storage.staging_swept"), server.text())
         self.assertNotIn(WORLD, server.text())
 
     def test_a_long_sweep_delays_neither_the_start_nor_the_end(self):
         running = self.start(code=SLOW_SWEEP)
         self.assertTrue(running.up(30), running.text())
-        self.assertIn("sweeping", running.text())
+        self.assertTrue(self.logged(running, "sweeping"), running.text())
         self.assertNotIn("stopped sweeping", running.text())
         running.stop()
         self.assertIn("stopped sweeping", running.text())

@@ -13,6 +13,8 @@ import urllib.parse
 from http.cookies import SimpleCookie
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.errors import PdfRendererError
 from quiltor.modules.identity.service import OWNER_COOKIE_MAX_AGE, LocalIdentity
 from tests.python.request_timeout import REQUEST_TIMEOUT

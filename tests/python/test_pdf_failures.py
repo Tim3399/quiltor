@@ -14,6 +14,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application import PdfRendererError
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request

@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore

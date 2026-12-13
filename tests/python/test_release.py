@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLING = REPO_ROOT / "distribution" / "tooling"
 sys.path.insert(0, str(TOOLING))
@@ -447,7 +449,10 @@ class PreflightContractTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch.dict(
                 release_preflight.os.environ,
-                {"QUILTOR_AI_URL": "http://model.example:11435"},
+                {
+                    "QUILTOR_AI_URL": "http://model.example:11435",
+                    "QUILTOR_MODELS_DIR": "the machine's own models",
+                },
             ),
             patch.object(
                 release_preflight, "mkdtemp", return_value=str(Path(directory) / "browser-data")
@@ -462,6 +467,8 @@ class PreflightContractTests(unittest.TestCase):
         environment = popen.call_args.kwargs["env"]
         self.assertEqual(environment["QUILTOR_AI_URL"], "http://127.0.0.1:1")
         self.assertEqual(environment["QUILTOR_DATA_DIR"], str(Path(directory) / "browser-data"))
+        self.assertEqual(environment["QUILTOR_HOME"], str(Path(directory) / "browser-data"))
+        self.assertNotIn("QUILTOR_MODELS_DIR", environment)
 
     def test_browser_failure_and_cleanup_failure_keep_both_causes(self):
         browser_error = release_preflight.PreflightError("browser gate failed")

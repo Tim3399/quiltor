@@ -11,6 +11,7 @@ import json
 import unittest
 from typing import Any, cast
 
+import _isolation  # noqa: F401
 import test_assistant_budget as parts
 import test_assistant_runtime as runtime_tests
 from test_assistant_budget import EXTRACTION, FIGURES, marked_chapter

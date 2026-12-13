@@ -242,6 +242,7 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     report = home.parent / f"{name}.json"
     environment = os.environ | {"QUILTOR_HOME": str(home), "PYTHONUTF8": "1"}
     environment.pop("QUILTOR_DATA_DIR", None)
+    environment.pop("QUILTOR_MODELS_DIR", None)
     command = [sys.executable, str(Path(__file__).resolve()), "--window", step]
     command += ["--report", str(report), "--watch-seconds", str(watch_seconds)]
     if os.environ.get("SMOKE_DIAGNOSE") == "1":

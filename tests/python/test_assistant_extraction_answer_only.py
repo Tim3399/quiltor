@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
 from test_assistant_budget import EXTRACTION
 from test_assistant_runtime import _Progress
 from test_world_selection import manuscript, test_world

@@ -4,6 +4,8 @@ import ast
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DOMAIN = REPO_ROOT / "src" / "quiltor" / "domain" / "story_world"
 ASSISTANT = REPO_ROOT / "src" / "quiltor" / "modules" / "assistant"

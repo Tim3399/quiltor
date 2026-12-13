@@ -13,6 +13,8 @@ from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application import backup_manifest
 from quiltor.application.backup_manifest import (
     BackupContractError,

@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 

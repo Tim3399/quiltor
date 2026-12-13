@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.documents.ports import RevisionConflict
 from quiltor.application.errors import (
     ApplicationForbidden,

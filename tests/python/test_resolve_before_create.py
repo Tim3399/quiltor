@@ -2,6 +2,8 @@ import copy
 import unittest
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world import StoryWorldUseCases
 from quiltor.domain.story_world import (
     ResolutionProof,

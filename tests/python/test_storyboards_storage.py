@@ -17,6 +17,8 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.storyboard import valid_storyboard_document
 from quiltor.infrastructure.persistence.sqlite import config, revisions, schema, storyboards
 from quiltor.infrastructure.persistence.sqlite.connection import connection as sqlite_connection

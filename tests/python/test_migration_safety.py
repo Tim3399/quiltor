@@ -10,6 +10,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.document_wire_v1 import decode_document_v1, encode_document_v1
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.domain.story_world.knowledge import build_knowledge, retrieve

@@ -7,6 +7,8 @@ from contextlib import closing
 from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import (
     BackupContractError,
     build_manifest_files,

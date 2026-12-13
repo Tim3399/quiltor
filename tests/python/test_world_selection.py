@@ -20,6 +20,8 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import chapter_parts
 from quiltor.modules.assistant.world_selection import (
     SELECTED_WORLD_HEADER,
