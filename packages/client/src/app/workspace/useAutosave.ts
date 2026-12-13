@@ -34,14 +34,25 @@ function isWorldQuota(reason: unknown): boolean {
 }
 
 /**
+ * The world itself is missing: deleted on another device, in the trash, or an expired preview
+ * (T-528). Told by the server's own code: a 404 of a proxy, or of a server without this route,
+ * says nothing about the world.
+ */
+function isWorldMissing(reason: unknown): boolean {
+  return reason instanceof ApplicationGatewayError && reason.code === "request.not_found";
+}
+
+/**
  * Whether a refused or unanswered save is one to keep a draft for (T-427): the session ended,
- * the account is over its limit, the connection is gone, or the server -- or a proxy without
- * one behind it -- answers with an error of its own. Not a conflict: that has its comparison.
+ * the account is over its limit, the world is missing, the connection is gone, or the server --
+ * or a proxy without one behind it -- answers with an error of its own. Not a conflict: that has
+ * its comparison.
  */
 export function keepsDraft(reason: unknown): boolean {
   return (
     isSessionEnded(reason) ||
     isWorldQuota(reason) ||
+    isWorldMissing(reason) ||
     reason instanceof NetworkFailure ||
     (reason instanceof ApplicationGatewayError && reason.category === "unavailable")
   );
