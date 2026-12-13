@@ -153,8 +153,6 @@ class TwoProcessesTests(unittest.TestCase):
 
     def test_a_sign_out_in_one_process_is_seen_by_the_other_at_once(self) -> None:
         """Signed out means nothing goes to the cloud any more, from any process (F-529-2)."""
-        if not self.marker_written:
-            self.skipTest("seen only through the marker")
         first, second = self._process(), self._process()
         self._login(first, self.bases[0])
         self.assertTrue(second(op="status", base=self.bases[0]))
@@ -270,8 +268,6 @@ class RenewedElsewhereTests(unittest.TestCase):
 
     def test_a_login_stored_elsewhere_after_a_sign_out_here_counts_here(self) -> None:
         """Signed out here, then another process signs in: this one sees it (F-529-2)."""
-        if not self.marker_written:
-            self.skipTest("seen only through the marker")
         code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
         self.first.complete(code, state, REDIRECT)
         self.first.sign_out(self.base)
@@ -305,6 +301,22 @@ class RenewedElsewhereTests(unittest.TestCase):
         self.first._sign_out(self.base, only=refused)
 
         self.assertTrue(self.second._fresh()["endpoints"].get(self.base))
+
+    def test_a_write_elsewhere_right_after_this_one_is_not_missed(self) -> None:
+        """Another process writes between this write and its marker (F-529-5)."""
+        code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
+        self.first.complete(code, state, REDIRECT)
+        write = self.first._write
+
+        def and_then_elsewhere(data: dict[str, Any]) -> None:
+            write(data)
+            self.second.sign_out(self.base)
+
+        self.first._write = and_then_elsewhere  # type: ignore[method-assign]
+        self.first._save(self.first._fresh())
+        self.first._write = write  # type: ignore[method-assign]
+
+        self.assertFalse(self.first.status(self.base)["signedIn"])
 
 
 class TwoProcessesWithoutMarkerTests(TwoProcessesTests):

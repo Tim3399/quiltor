@@ -549,9 +549,11 @@ class BackupLoginRuntime:
         Taken for "no logins", it made the next login overwrite those of every other endpoint.
         """
         data = self._cache
-        if data is not None and self._marker_state() != self._cache_marker:
+        marker_now = self._marker_state() if data is not None else None
+        if data is not None and (marker_now is None or marker_now != self._cache_marker):
             # Another process wrote since: what this one remembers may be a login signed out
-            # there, or miss one made or renewed there (F-529-2).
+            # there, or miss one made or renewed there (F-529-2). Without a marker nobody can
+            # tell, so the copy is never believed (F-529-6).
             data = self._cache = None
         if data is None:
             marker = self._marker_state()
@@ -603,8 +605,9 @@ class BackupLoginRuntime:
             raise RuntimeError("Backup login endpoint capacity has been reached.")
         self._write(data)
         self._cache = data
-        # This process wrote it: what it remembers is the store, until another one writes.
-        self._cache_marker = self._marker_state()
+        # Not believed until it is read back: another process may write between this write
+        # and the marker, and the marker after it then tells nothing (F-529-5).
+        self._cache_marker = None
         self._unstored.clear()
         # `data` holds what `_load` found in the old file, which is only a leftover now.
         with suppress(OSError, CredentialVaultError):
