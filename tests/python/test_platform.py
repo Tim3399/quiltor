@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.adapters.credentials import (
     InMemoryCredentialVault,

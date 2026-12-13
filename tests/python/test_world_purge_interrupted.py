@@ -25,6 +25,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog, world_purge
 from tests.python.purge_stop_child import STOPS

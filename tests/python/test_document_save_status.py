@@ -10,6 +10,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.document_wire_v1 import encode_document_v1
 from quiltor.bootstrap import (
     build_application_services,

@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import build_identity
 from quiltor.hosts.desktop import app as desktop_app
 from quiltor.hosts.web import server as web_server

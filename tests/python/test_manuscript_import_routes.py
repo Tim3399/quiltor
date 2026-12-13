@@ -6,6 +6,8 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.manuscript_import import InvalidManuscriptFile, ManuscriptLimitExceeded
 from quiltor.delivery.http import routes
 from quiltor.delivery.http.routes import Request

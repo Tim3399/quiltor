@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupGatewayError, WorldBackupContext
 from quiltor.application.backups.errors import BackupEndpointNotConfigured
 from quiltor.application.synchronization import (

@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant.engines import CLOUD, SERVER, WEBLLM, ClientEngineFailure
 from quiltor.modules.assistant.jobs import AssistantJobRunner

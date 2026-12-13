@@ -15,6 +15,8 @@ import urllib.parse
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.web import trusted_proxies
 from quiltor.infrastructure.identity.runtime import MAX_SESSIONS_PER_SUB

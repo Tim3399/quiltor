@@ -17,23 +17,49 @@ in another pid namespace (WSL, a container) could not judge whether a run is sti
 node tools/dev/gate.mjs -- npx vitest run packages/client/src/foo.test.ts
 node tools/dev/gate.mjs --log C:/Users/timra/git/quiltor-kb/logs check -- npm run check
 node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py
+node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.spec.ts --repeat-each=20
 ```
 
 - The command runs in the container at the same path below the checkout (`/repo/...`).
-- A run over the limit **waits** for a free place and says so once. Places are counted with
-  the label `quiltor.gates.run` and `docker ps`. A container whose gate.mjs process is gone is
-  removed by the next caller, so a crashed run holds no place. The process is known by its pid
-  **and** its start (labels `quiltor.gates.pid`, `quiltor.gates.started`): a pid that Windows
-  gave to a later process does not keep the place (F-496-6). A process this user may not
+- A run may hold its place for `maxMinutes` from `tools/dev/gates.limits.json` (45), counted from
+  the moment it gets the place; waiting does not count. `--max-minutes <n>` sets another limit
+  for one run. After that gate.mjs removes its **own** container and exits with 97. Such a run is
+  **not a result**: the output and the last line of the log say `NOT a result`. It is not
+  started again. The stopped command cannot clean up: a `mutate.mjs` counter-check leaves its
+  mutation in the file. gate.mjs names the changed files and restores nothing; look at them
+  before you go on. Filling node_modules holds a place of its own with the same limit.
+- A run over `maxRuns` **waits** for a free place. At once and then every 10 minutes it names the
+  runs that hold the places: worktree, pid, since when, command. In the command
+  these words appear as `...`: a word with `=`, a quote, a space or another special character,
+  and a word that equals the value of an environment variable (or one of its parts between
+  spaces) or contains one of at least 6 characters. A secret typed as a plain word is shown.
+  "queued since" instead of "since" means that only the start of the container is known, not
+  when it got the place.
+- If Docker answers and the run's own container is gone before the command could start (a restart
+  of Docker removes it), the run ends with exit 98 and `NOT a result` instead of waiting forever.
+- Docker has 5 minutes to answer each question. Without an answer to `docker info` or
+  `docker run` the run stops with exit 4. Without an answer to `docker ps` or `docker inspect` a
+  place counts as taken and nothing is removed (F-496-8).
+- Places are counted with the label `quiltor.gates.run` and `docker ps`. A container whose
+  gate.mjs process is gone is removed by the next caller, so a crashed run holds no place. The
+  process is known by its pid **and** its start (labels `quiltor.gates.pid`,
+  `quiltor.gates.started`): a pid that Windows gave to a later process does not keep the place
+  (F-496-6). A process this user may not
   signal or read counts as alive, and so does a place whose pid or start label is missing or
   unreadable: a run removes only what it knows for certain to be dead (F-496-8). A caller whose
   own start cannot be read is refused (exit 2), since others could not judge its run.
-  Ctrl+C removes the run's own container.
+  A waiting run looks every 10 seconds. It reads the start of a living holder at most every
+  5 minutes, since that takes a PowerShell on Windows, but always freshly before it removes a
+  container (D-624). Ctrl+C removes the run's own container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
-  A changed commit or a dirty tree makes the run invalid (exit 3).
+  A changed commit or a dirty tree makes the run invalid (exit 3). The command's output is
+  written while it runs, so the log shows where a slow run is: `npm run check` prints a line when
+  a link starts and when it ends. The first line holds the full command, as evidence of what ran:
+  no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. There is **no** local fallback.
+  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost while waiting.
+  Neither is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
   first). Parallel first runs wait on a lock `/nm/<hash>.lock` in the volume, which names the
@@ -78,7 +104,8 @@ Playwright, Rust or Node version means a rebuild, which downloads: report it fir
 ## Change the limits
 
 Edit `tools/dev/gates.limits.json`: `cpus` and `memory` (such as `"4g"`; swap equals memory)
-per run, `maxRuns` at once. The next run uses them. `docker stats` shows each run's load.
+per run, `maxRuns` at once, `maxMinutes` per place. The next run uses them. `docker stats` shows
+each run's load.
 
 ## Clean up
 

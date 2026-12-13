@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.synchronization import SynchronizationUseCases

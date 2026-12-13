@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http.errors import from_exception
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema
 

@@ -2,6 +2,8 @@ import json
 import unittest
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference.shared.contract import count_tokens, invoke_chat
 from quiltor.modules.assistant.jobs import classify_assistant_error
 from quiltor.modules.assistant.ports import InferenceValidationError

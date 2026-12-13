@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import AssistantServices, build_identity, build_web_application
 from quiltor.bootstrap.web import (
     AssistantRouteServices,

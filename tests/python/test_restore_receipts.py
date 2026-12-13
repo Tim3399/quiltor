@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import repeats
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreTargetChanged
 from quiltor.application.backups.repeats import FirstSights

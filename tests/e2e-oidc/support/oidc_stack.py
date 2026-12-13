@@ -66,13 +66,20 @@ def main() -> None:
     environment = {
         **os.environ,
         "PYTHONPATH": str(ROOT / "src"),
+        # Settings and sign-ins lie below the home folder, the data where it always was here.
+        "QUILTOR_HOME": str(data),
         "QUILTOR_DATA_DIR": str(data),
         "QUILTOR_OIDC_ISSUER": issuer.url,
         "QUILTOR_OIDC_CLIENT_ID": CLIENT_ID,
         "QUILTOR_OIDC_ALLOW_INSECURE_LOOPBACK": "1",
         "QUILTOR_PUBLIC_URL": f"http://127.0.0.1:{args.port}",
     }
-    for name in ("QUILTOR_OIDC_CLIENT_SECRET", "QUILTOR_AI_URL", "QUILTOR_AI_KEY"):
+    for name in (
+        "QUILTOR_OIDC_CLIENT_SECRET",
+        "QUILTOR_AI_URL",
+        "QUILTOR_AI_KEY",
+        "QUILTOR_MODELS_DIR",  # a folder of this machine, not of the run (D-T-527-2)
+    ):
         environment.pop(name, None)
     server = subprocess.Popen(
         [sys.executable, str(ROOT / "apps" / "web" / "server.py"), str(args.port), "--no-open"],

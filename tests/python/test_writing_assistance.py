@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http.errors import from_exception
 from quiltor.infrastructure.persistence.writing_assistance import (
     DICTIONARY_SCHEMA,

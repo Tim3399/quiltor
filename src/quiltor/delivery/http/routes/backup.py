@@ -21,6 +21,7 @@ from quiltor.application.backups import (
     BackupRequestInvalid,
     BackupRestoreFailed,
 )
+from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
@@ -150,7 +151,7 @@ def snapshot(handler, request: Request, app) -> None:
 @save("/api/backup/restore", device_sync=True)
 def restore_from_endpoint(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
     except Exception:
         payload = {}
     world_id = str(payload.get("worldId", ""))
@@ -248,7 +249,9 @@ def damaged_sources(handler, request: Request, app) -> None:
 @save("/api/backups/damaged/restore", lifecycle=True)
 def restore_damaged(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
+    except BodyNotAnObject as exc:
+        return handler.send_exception(exc)
     except Exception as exc:
         _observe_failure(app, "backup.damaged_restore_request_invalid", exc)
         return handler.send_exception(BackupRequestInvalid(params={"operation": "restore_damaged"}))

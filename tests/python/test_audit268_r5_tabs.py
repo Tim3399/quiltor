@@ -11,6 +11,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http.routes import writing_assistance
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 from tests.python.test_audit268_r2_c import CHECK, OK_RESULT

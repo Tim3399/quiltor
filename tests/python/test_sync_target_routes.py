@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.modules.identity.auth import SessionData
 from tests.python.test_server_logging import _LiveServer

@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
 from quiltor.application.backups.errors import RestoreTargetChanged

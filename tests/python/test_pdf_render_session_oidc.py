@@ -17,6 +17,8 @@ import json
 import unittest
 import urllib.parse
 
+import _isolation  # noqa: F401
+
 from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_identity_support import PUBLIC_URL, SESSION_COOKIE, HostedHarness
 

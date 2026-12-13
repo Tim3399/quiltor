@@ -17,10 +17,13 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from tests.python.logged_requests import logged_requests
 from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     SESSION_COOKIE,
@@ -313,19 +316,20 @@ class AccessLogTests(HostedHarness):
 
     def test_no_secret_a_request_carries_reaches_the_log(self) -> None:
         canaries = ["CNRYa" + "x" * 30, "CNRYb" + "y" * 30, "CNRYc" + "z" * 30, "CNRYd" + "w" * 30]
-        self.request(
-            "GET",
-            f"/auth/callback?code={canaries[0]}&state={canaries[1]}",
-            cookies={"quiltor_login_state": canaries[1]},
-        )
-        self.request("GET", f"/api/state?renderToken={canaries[2]}&token={canaries[3]}")
-        self.request(
-            "GET",
-            "/api/whoami",
-            headers={"Authorization": f"Bearer {canaries[0]}"},
-            cookies={SESSION_COOKIE: canaries[1]},
-        )
-        self.request("GET", f"/api/nothing-{canaries[2]}")
+        with logged_requests("/auth/callback", "/api/state", "/api/whoami", "unmatched_api"):
+            self.request(
+                "GET",
+                f"/auth/callback?code={canaries[0]}&state={canaries[1]}",
+                cookies={"quiltor_login_state": canaries[1]},
+            )
+            self.request("GET", f"/api/state?renderToken={canaries[2]}&token={canaries[3]}")
+            self.request(
+                "GET",
+                "/api/whoami",
+                headers={"Authorization": f"Bearer {canaries[0]}"},
+                cookies={SESSION_COOKIE: canaries[1]},
+            )
+            self.request("GET", f"/api/nothing-{canaries[2]}")
         text = self.log.text()
         for canary in canaries:
             self.assertNotIn(canary, text)

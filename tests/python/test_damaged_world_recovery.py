@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import PropertyMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.application.errors import WorldDamaged

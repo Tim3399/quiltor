@@ -12,6 +12,8 @@ import time
 from collections import Counter
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
     DELIVER_SECONDS,
@@ -23,6 +25,7 @@ from quiltor.infrastructure.inference.relay.tickets import (
 from quiltor.modules.assistant.completion import _run_part
 from quiltor.modules.assistant.engines import ClientEngineFailure
 from quiltor.modules.assistant.ports import InferenceTimeoutError
+from tests.python.logged_requests import logged_requests
 from tests.python.narrowing import present
 from tests.python.test_assistant_relay_engine import (
     ALICE,
@@ -622,7 +625,11 @@ class ResumeRouteTests(RelayRouteTestCase):
 
     def test_the_runner_is_not_logged(self):
         job = self._job()
-        with self.assertLogs("quiltor", level="DEBUG") as captured:
+        resume, following = "/api/assistant/relay/resume", "/api/assistant/relay/next"
+        with (
+            self.assertLogs("quiltor", level="DEBUG") as captured,
+            logged_requests(resume, following, resume),
+        ):
             self._resume({"job": job, "runner": "LEAK-resume"})
             self._next_as(job, "LEAK-resume")
             self._resume({"job": job, "runner": "LEAK resume"})

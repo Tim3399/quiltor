@@ -380,6 +380,9 @@ def _run_browser_suite(repo_root: Path, *, python: str, npm: str) -> None:
     try:
         server_environment = os.environ.copy()
         server_environment["QUILTOR_DATA_DIR"] = str(data_directory)
+        # Settings and sign-ins too; a model folder of this machine is not the run's to touch.
+        server_environment["QUILTOR_HOME"] = str(data_directory)
+        server_environment.pop("QUILTOR_MODELS_DIR", None)
         # Product/design browser gates do not exercise a real model. An explicit
         # endpoint uses the existing external-runtime contract and prevents a
         # checkout's installed multi-gigabyte model from starting in the preflight.

@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import ClassVar
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference import install_manifest, installer, transfer
 from quiltor.infrastructure.inference.install_manifest import ArtifactManifest
 from quiltor.infrastructure.writing_assistance import languagetool

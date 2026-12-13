@@ -24,6 +24,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import LOOPBACK_HOSTS, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_policy, csp_mode

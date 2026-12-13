@@ -1,5 +1,7 @@
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.modules.assistant.prompts import system_prompt
 
 

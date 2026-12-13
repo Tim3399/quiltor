@@ -3,6 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 TYPER_AVAILABLE = importlib.util.find_spec("typer") is not None
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE = REPO_ROOT / "src" / "quiltor"
