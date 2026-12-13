@@ -10,6 +10,7 @@ from collections import defaultdict, deque
 
 from quiltor.application.errors import ApplicationError
 from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.routes import Request, get, save
 
 # The grammar check runs on one LanguageTool that every account of a hosted server shares,
@@ -135,7 +136,7 @@ def install_grammar(handler, request: Request, app) -> None:
 @save("/api/writing-assistance/lookup")
 def lookup(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
         handler.send_json(
             app.writing_assistance.lookup(
                 str(payload.get("language", "")),
@@ -191,7 +192,7 @@ def _superseded(handler) -> None:
 
 def _check(handler, app, slot: GrammarSlot | None = None) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
         words = payload.get("customWords", [])
         if not isinstance(words, list):
             raise ValueError("invalid project dictionary")

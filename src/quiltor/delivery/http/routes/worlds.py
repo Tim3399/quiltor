@@ -9,6 +9,7 @@ below are the same lines either way (trivially satisfied when there is one user)
 from __future__ import annotations
 
 from quiltor.application.worlds.example import ExampleWorldFailed
+from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_over_quota
@@ -125,7 +126,7 @@ def purge_damaged(handler, request: Request, app) -> None:
 
 def _world_command(handler, request: Request, app, command: str) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
     except (TypeError, ValueError) as exc:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", ""))
@@ -156,7 +157,7 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
     that the world exists and belongs to the caller.
     """
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
         if creating and str(payload.get("backupUrl", "")).strip() and not app.syncable:
             # A sync target is device sync, which a hosted server refuses (D-61).
             return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
