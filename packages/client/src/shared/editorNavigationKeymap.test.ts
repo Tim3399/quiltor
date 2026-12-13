@@ -121,11 +121,18 @@ describe("editorNavigationKeymap", () => {
 });
 
 /**
- * A view with a layout, which jsdom has none of: rows of 30px, of which only those up to 10px
- * around the 200px shown are drawn. Past them every height is answered with the last line, as a
- * guess that goes too far (T-517).
+ * A view with a layout, which jsdom has none of: 200px are shown, and only the rows up to 10px
+ * around them and the caret's own are drawn, as in CodeMirror. Past them every height is answered
+ * with the last line, as a guess that goes too far (T-517). A row counts 30px until it is drawn,
+ * then `height`. `margin` is what lies over the top of the text, as the search bar does.
  */
-function laidOut(options: { measure: boolean; at: number }) {
+function laidOut(options: {
+  measure: boolean;
+  at: number;
+  height?: (line: number) => number;
+  margin?: number;
+  anchor?: number;
+}) {
   const ROW = 30;
   const doc = EditorState.create({
     doc: Array.from({ length: 100 }, () => "Kurz.").join("\n"),
@@ -136,18 +143,35 @@ function laidOut(options: { measure: boolean; at: number }) {
   document.body.append(scroller);
   Object.defineProperty(scroller, "clientHeight", { value: 200 });
   scroller.getBoundingClientRect = () => ({ top: 0, bottom: 200 }) as DOMRect;
-  const top = (pos: number) => (doc.lineAt(pos).number - 1) * ROW;
-  const at = (height: number) =>
-    doc.line(Math.min(doc.lines, Math.max(1, Math.floor(height / ROW) + 1)));
+  const heights = Array.from({ length: 100 }, () => ROW);
+  const top = (pos: number) =>
+    heights.slice(0, doc.lineAt(pos).number - 1).reduce((sum, height) => sum + height, 0);
+  const at = (height: number) => {
+    let line = 1;
+    for (let sum = heights[0] as number; line < 100 && sum <= height; line++) {
+      sum += heights[line] as number;
+    }
+    return doc.line(line);
+  };
   let drawn = { from: 0, to: 0 };
   const draw = () => {
     drawn = { from: at(scroller.scrollTop - 10).from, to: at(scroller.scrollTop + 210).to };
+    const last = doc.lineAt(drawn.to).number;
+    for (let line = doc.lineAt(drawn.from).number; line <= last; line++) {
+      heights[line - 1] = options.height?.(line) ?? ROW;
+    }
   };
   const inDrawn = (pos: number) => pos >= drawn.from && pos <= drawn.to;
+  const scrolls: { y: string; head: number; empty: boolean }[] = [];
   const view = {
     state: {
       doc,
-      selection: { main: EditorSelection.cursor(doc.line(options.at).from, 1) },
+      facet: () => [() => (options.margin ? { top: options.margin } : null)],
+      selection: {
+        main: options.anchor
+          ? EditorSelection.range(doc.line(options.anchor).from, doc.line(options.at).from)
+          : EditorSelection.cursor(doc.line(options.at).from, 1),
+      },
     },
     dom,
     contentDOM: dom,
@@ -161,26 +185,27 @@ function laidOut(options: { measure: boolean; at: number }) {
     },
     coordsAtPos: (pos: number) => {
       const y = top(pos) - scroller.scrollTop;
-      return inDrawn(pos) ? { left: 0, right: 0, top: y, bottom: y + ROW } : null;
+      const row = heights[doc.lineAt(pos).number - 1] as number;
+      return inDrawn(pos) || pos === view.state.selection.main.head
+        ? { left: 0, right: 0, top: y, bottom: y + row }
+        : null;
     },
-    lineBlockAt: (pos: number) => ({ from: doc.lineAt(pos).from, top: top(pos) }),
     lineBlockAtHeight: (height: number) => {
       const line = at(height);
       return inDrawn(line.from) ? line : doc.line(height < top(drawn.from) ? 1 : doc.lines);
     },
-    posAndSideAtCoords: ({ y }: { y: number }) => ({
-      pos: view.lineBlockAtHeight(y + scroller.scrollTop).from,
-      assoc: 1,
-    }),
-    moveVertically: (start: { head: number }, forward: boolean, distance: number) =>
-      EditorSelection.cursor(
-        view.lineBlockAtHeight(top(start.head) + (forward ? ROW + distance : -distance)).from,
-        1,
-        undefined,
-        0,
-      ),
-    dispatch: (spec: { selection?: EditorSelection }) => {
+    moveVertically: (start: { head: number }, forward: boolean, distance: number) => {
+      const row = heights[doc.lineAt(start.head).number - 1] as number;
+      const y = top(start.head) + (forward ? row + distance : -distance);
+      return EditorSelection.cursor(view.lineBlockAtHeight(y).from, 1, undefined, 0);
+    },
+    dispatch: (spec: {
+      selection?: EditorSelection;
+      effects?: { value: { y: string; range: { head: number; empty: boolean } } };
+    }) => {
       if (spec.selection) view.state.selection = { main: spec.selection.main };
+      const scroll = spec.effects?.value;
+      if (scroll) scrolls.push({ y: scroll.y, head: scroll.range.head, empty: scroll.range.empty });
     },
     ...(options.measure ? { measure: draw } : {}),
   };
@@ -192,7 +217,11 @@ function laidOut(options: { measure: boolean; at: number }) {
       run?.(view as unknown as EditorView);
       return doc.lineAt(view.state.selection.main.head).number;
     },
+    /** The pixels between the tops of two lines, with everything measured so far. */
+    between: (a: number, b: number) => Math.abs(top(doc.line(a).from) - top(doc.line(b).from)),
+    view,
     scroller,
+    scrolls,
   };
 }
 
@@ -216,5 +245,61 @@ describe("a page into lines that are not drawn", () => {
     const before = scroller.scrollTop;
     press("PageDown");
     expect(scroller.scrollTop).toBe(before);
+  });
+
+  for (const [key, edge] of [
+    ["PageDown", "end"],
+    ["PageUp", "start"],
+  ] as const) {
+    it(`${key} brings the caret in at the edge it comes from, and only the caret`, () => {
+      for (const shift of ["", "Shift-"]) {
+        // The selection shrinks: its other end lies where the caret is going.
+        const { press, scrolls, view } = laidOut({
+          measure: true,
+          at: 50,
+          ...(shift ? { anchor: key === "PageDown" ? 90 : 10 } : {}),
+        });
+        press(`${shift}${key}`);
+        expect(scrolls).toEqual([{ y: edge, head: view.state.selection.main.head, empty: true }]);
+      }
+    });
+  }
+
+  it("brings back the row it started from when the caret was out of the picture", () => {
+    for (const [key, edge, scrollTop] of [
+      ["PageDown", "end", 1530],
+      ["PageUp", "start", 1260],
+    ] as const) {
+      // The caret sits just outside the picture, and its target inside it.
+      const { press, scrolls, view, scroller } = laidOut({ measure: true, at: 50 });
+      scroller.scrollTop = scrollTop;
+      (view as unknown as { measure: () => void }).measure();
+      press(key);
+      expect(scrolls.map((scroll) => scroll.y)).toEqual([edge]);
+    }
+  });
+
+  it("scrolls on while rows of another height than guessed push the target out again", () => {
+    const { press, between } = laidOut({ measure: true, at: 50, height: () => 14 });
+    const landed = press("PageUp");
+    expect(between(landed, 50)).toBeGreaterThanOrEqual(120);
+    expect(between(landed, 50)).toBeLessThanOrEqual(200);
+  });
+
+  it("leaves out what the search bar covers", () => {
+    const { press } = laidOut({ measure: true, at: 50, margin: 60 });
+    expect(press("PageDown") - 50).toBeLessThanOrEqual(3);
+  });
+
+  it("takes a shorter step where a tall row would leave out text", () => {
+    const { press, between } = laidOut({
+      measure: true,
+      at: 50,
+      height: (line) => (line === 55 ? 170 : 30),
+    });
+    const landed = press("PageDown");
+    // The last row shown before, line 53, is still there once the row it lands on is at the end.
+    expect(between(53, landed + 1)).toBeLessThanOrEqual(200);
+    expect(landed).toBeGreaterThan(50);
   });
 });
