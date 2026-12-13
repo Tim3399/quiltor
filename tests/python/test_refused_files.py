@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import os
+import sqlite3
 import stat
 import tempfile
 import unittest
@@ -23,6 +24,7 @@ from quiltor.bootstrap import (
     build_observability,
 )
 from quiltor.delivery.http import errors as http_errors
+from quiltor.hosts.web import server as web_server
 from quiltor.infrastructure.persistence.sqlite import config, restore, revisions
 from quiltor.infrastructure.platform import system
 from tests.python.test_example_world_preview import _Server
@@ -35,6 +37,25 @@ def refused(path: object, winerror: int | None = None) -> PermissionError:
     if winerror is not None:
         cast(Any, error).winerror = winerror
     return error
+
+
+def sqlite_error(code: int) -> sqlite3.OperationalError:
+    error = sqlite3.OperationalError("refused")
+    error.sqlite_errorcode = code
+    return error
+
+
+@contextmanager
+def held(path: Path, *, others_may_read: bool = False):
+    """What a virus scanner or a sync client does under Windows."""
+    winapi: Any = __import__("_winapi")  # absent from the types of the other platforms
+    handle = winapi.CreateFile(
+        str(path), winapi.GENERIC_READ, int(others_may_read), 0, winapi.OPEN_EXISTING, 0, 0
+    )
+    try:
+        yield
+    finally:
+        winapi.CloseHandle(handle)
 
 
 class RefusedFileTests(unittest.TestCase):
@@ -124,6 +145,87 @@ class RefusedFileTests(unittest.TestCase):
         with self._refusing(Path, "exists", error):
             self._save_is_refused("storage.read_only")
         self.assertEqual(self._save("Doch noch.")[0], 200)
+
+    # ------------------------------------------------------------ Held or read-only
+
+    def test_only_a_holder_makes_an_unclear_refusal_a_busy_file(self) -> None:
+        unclear = refused(self.database)
+        read_only = sqlite_error(sqlite3.SQLITE_READONLY)
+        closed = sqlite_error(sqlite3.SQLITE_CANTOPEN)
+        locked, protected = (503, "storage.locked"), (503, "storage.read_only")
+        unknown = (500, "application.internal_error")
+        for error, who, expected in (
+            (unclear, "holder", locked),
+            (unclear, "nobody", locked),
+            (unclear, "rights", protected),
+            (read_only, "holder", locked),
+            (read_only, "nobody", locked),
+            (read_only, "rights", protected),
+            (closed, "holder", locked),
+            # The world opens: what did not may be another file, such as a new backup.
+            (closed, "nobody", unknown),
+            (closed, "rights", unknown),
+        ):
+            with (
+                self.subTest(repr(error), who=who),
+                patch.object(web_server, "who_refuses", return_value=who) as asked,
+                patch.object(restore, "backup_if_due", side_effect=error),
+            ):
+                status, answer = self._save("Danach.")
+                self.assertEqual((status, answer["error"]["code"]), expected)
+                asked.assert_called_once_with(str(self.database))
+
+    def test_a_refusal_that_is_clear_asks_nobody(self) -> None:
+        for error in (
+            refused(self.database, 5),
+            refused(self.database, HELD),
+            PermissionError("not yours"),
+        ):
+            with (
+                self.subTest(repr(error)),
+                patch.object(web_server, "who_refuses") as asked,
+                patch.object(restore, "backup_if_due", side_effect=error),
+            ):
+                self._save("Danach.")
+                asked.assert_not_called()
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses an open file")
+    def test_windows_tells_a_held_file_from_a_read_only_one(self) -> None:
+        file = Path(self.temp.name) / "copy.bin"
+        file.write_bytes(b"x")
+
+        def opening(*_arguments, **_options) -> None:
+            with file.open("r+b"):
+                self.fail("the file could be opened")
+
+        def answer() -> str:
+            with patch.object(restore, "backup_if_due", side_effect=opening):
+                status, answer = self._save("Danach.")
+            self.assertEqual(status, 503, answer)
+            return answer["error"]["code"]
+
+        with held(file):
+            self.assertEqual(answer(), "storage.locked")
+        with held(file, others_may_read=True):
+            self.assertEqual(answer(), "storage.locked")
+        file.chmod(stat.S_IREAD)
+        self.addCleanup(file.chmod, stat.S_IWRITE)
+        self.assertEqual(answer(), "storage.read_only")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses an open file")
+    def test_a_world_others_may_only_read_is_busy_and_a_read_only_one_is_not(self) -> None:
+        def delete() -> str:
+            status, answer, _ = self.server.json("POST", "/api/worlds/delete", {"id": self.world})
+            self.assertEqual(status, 503, answer)
+            return answer["error"]["code"]
+
+        with held(self.database, others_may_read=True):
+            self._save_is_refused("storage.locked")
+            self.assertEqual(delete(), "storage.locked")
+        self.database.chmod(stat.S_IREAD)
+        self.addCleanup(self.database.chmod, stat.S_IWRITE)
+        self._save_is_refused("storage.read_only")
+        self.assertEqual(delete(), "storage.read_only")
 
     # ------------------------------------------------------------ Rotation
 

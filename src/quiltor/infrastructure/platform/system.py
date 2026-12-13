@@ -38,6 +38,7 @@ in_os_app_package = _impl.in_os_app_package
 os_name = _impl.os_name
 machine_arch = _impl.machine_arch
 process_start = _impl.process_start
+who_refuses = _impl.who_refuses
 
 
 def force_utf8_streams() -> None:
@@ -63,4 +64,5 @@ __all__ = [
     "reveal_in_file_manager",
     "spawn_flags",
     "strip_quarantine",
+    "who_refuses",
 ]

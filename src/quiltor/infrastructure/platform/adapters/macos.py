@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from quiltor.infrastructure.platform.constants import APP_NAME
-from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
 # os.rename onto an existing file replaces it.
@@ -40,6 +40,10 @@ def reveal_in_file_manager(path: Path) -> None:
     NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(
         [NSURL.fileURLWithPath_(str(path))]
     )
+
+
+def who_refuses(path: str) -> Refusal:
+    return "rights"  # an open file is never refused here
 
 
 def spawn_flags() -> int:
