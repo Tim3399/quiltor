@@ -34,7 +34,7 @@ from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_s
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
-from quiltor.infrastructure.persistence.sqlite.world_state import world_held
+from quiltor.infrastructure.persistence.sqlite.world_state import file_state, world_held
 
 _log = logging.getLogger(__name__)
 
@@ -157,19 +157,33 @@ class SQLiteWorldRepository:
         # Readable by now, or back at its place: it belongs in the list like any other.
         readable = frozenset(world_id for world_id, state in states.items() if state is None)
         if readable:
+            # A sound file whose log another program holds reads as sound alone, and not with
+            # its log: it is held, not gone (F-522-1).
+            still: list[str] = []
             records += world_catalog.list_worlds(
                 owner_sub=owner_sub,
                 paths=self.paths,
                 deleted=deleted,
+                unreadable=still,
                 only=readable,
                 seen=self._last_read,
             )
+            # Only a file that is sound alone: an empty one, which nothing can read, stays out.
+            sound = [world_id for world_id in still if self._sound_alone(world_id)]
+            states.update(dict.fromkeys(sound, "held"))
         held = [
             entry
             for world_id, state in states.items()
             if state == "held" and (entry := self._held_entry(world_id, owner_sub, deleted))
         ]
         return records, [world_id for world_id in unreadable if states[world_id]], held
+
+    def _sound_alone(self, world_id: str) -> bool:
+        path = world_catalog.world_db_path(world_id, paths=self.paths)
+        try:
+            return file_state(path) == "healthy"
+        except FileNotFoundError:
+            return False
 
     def _states(
         self, unreadable: builtins.list[str]
