@@ -605,7 +605,8 @@ class _PrivacyServer(_LiveServer):
         )
         failure = RuntimeError(f"{text} {path} {CANARIES['api_key']}")
         with patch.object(backup_adapters.remote, "worlds", side_effect=failure):
-            with self.assertRaises(RuntimeError):
+            # What the server does wrong leaves the gateway as a gateway failure (T-537).
+            with self.assertRaises(BackupGatewayError):
                 gateway.worlds(f"https://{path}.example", MagicMock())
 
     def scenario_assistant_claim(self):

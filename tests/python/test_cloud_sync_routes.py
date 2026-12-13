@@ -663,7 +663,7 @@ class CloudConnectionTests(_LiveSyncServer):
             (OSError(errno.EROFS, "Read-only file system"), (503, "storage.read_only")),
         ):
             with (
-                self.subTest(errno.errorcode[error.errno]),
+                self.subTest(errno=error.errno),
                 patch.object(backups, "default_endpoint", return_value="https://backup.example"),
                 patch.object(backups, "restore_remote", side_effect=error),
             ):
@@ -717,7 +717,7 @@ class _WrongCloud:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def log_message(self, *_args) -> None:
+            def log_message(self, format: str, *args: object) -> None:
                 pass
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
