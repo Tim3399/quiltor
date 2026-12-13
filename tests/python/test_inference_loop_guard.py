@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference import engine as engine_module
 
 

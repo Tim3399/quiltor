@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import build_knowledge, chapter_parts, retrieve
 from quiltor.infrastructure.inference.relay.engine import RelayInferenceEngine
 from quiltor.infrastructure.inference.relay.tickets import RelayTicketStore

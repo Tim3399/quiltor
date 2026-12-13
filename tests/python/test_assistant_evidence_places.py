@@ -11,6 +11,8 @@ from dataclasses import replace
 from typing import Any
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
 from quiltor.modules.assistant import completion
 from quiltor.modules.assistant.extraction_run import (

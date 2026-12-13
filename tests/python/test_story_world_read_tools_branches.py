@@ -15,6 +15,8 @@ import unittest
 from typing import Any, cast
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world.queries import StoryWorldQueries
 from quiltor.application.story_world.read_tools import (
     MAX_READ_TOOL_CALLS,

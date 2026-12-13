@@ -2,6 +2,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.infrastructure.persistence.mirror import (
     markdown_body,

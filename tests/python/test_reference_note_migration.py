@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.domain.storyboard import valid_storyboard_document

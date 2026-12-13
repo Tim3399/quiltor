@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.hosts.web import server
 from tests.python.test_audit268_identity_support import HostedHarness
 

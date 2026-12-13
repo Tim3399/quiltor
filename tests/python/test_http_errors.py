@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupGatewayError
 from quiltor.application.documents import RevisionConflict
 from quiltor.delivery.http import errors

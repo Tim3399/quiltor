@@ -12,6 +12,8 @@ import time
 from collections import Counter
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
     DELIVER_SECONDS,

@@ -5,6 +5,8 @@ from __future__ import annotations
 import unittest
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.manuscript.story_time import StoryTimeAnchorIssue, story_time_anchor_issue
 from tests.python.narrowing import present
 

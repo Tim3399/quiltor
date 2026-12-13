@@ -20,6 +20,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application import decode_document_v1
 from quiltor.application.backups import CopyCheck
 from quiltor.application.document_wire_v1 import DocumentKind

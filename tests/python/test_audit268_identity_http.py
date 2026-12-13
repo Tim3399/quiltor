@@ -17,6 +17,8 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server

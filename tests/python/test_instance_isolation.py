@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity
 from quiltor.bootstrap.web import build_web_application
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation

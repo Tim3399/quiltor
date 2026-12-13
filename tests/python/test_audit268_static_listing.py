@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import unittest
 
+import _isolation  # noqa: F401
+
 from tests.python.test_audit268_identity_support import HostedHarness
 
 

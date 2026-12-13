@@ -13,6 +13,8 @@ import time
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore

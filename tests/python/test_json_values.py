@@ -3,6 +3,8 @@
 import unittest
 from types import MappingProxyType
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.json_values import as_array, as_mapping, as_object
 
 

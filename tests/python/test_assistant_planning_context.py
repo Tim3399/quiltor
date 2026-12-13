@@ -1,5 +1,7 @@
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import KnowledgeContextClass
 from quiltor.modules.assistant.planning_context import (
     MAX_PLANNING_CONTEXT_CHUNKS,

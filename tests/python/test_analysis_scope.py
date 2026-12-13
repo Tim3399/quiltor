@@ -1,6 +1,8 @@
 import copy
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import build_knowledge, retrieve
 from quiltor.modules.assistant.batch import run_batches
 

@@ -19,6 +19,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.sqlite import config, schema, world_catalog
 
 _REAL_UNLINK = Path.unlink

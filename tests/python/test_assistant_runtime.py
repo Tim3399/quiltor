@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world import StoryWorldReadTools
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.modules.assistant import (

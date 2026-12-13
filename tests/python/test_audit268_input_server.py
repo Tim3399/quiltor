@@ -11,6 +11,8 @@ import unittest
 import zipfile
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.manuscript_import.errors import InvalidManuscriptFile
 from quiltor.domain.story_world.place_map_image import UnsupportedImage, identify
 from quiltor.hosts.web import server

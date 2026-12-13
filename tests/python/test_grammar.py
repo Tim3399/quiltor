@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http import errors as http_errors
 from quiltor.infrastructure.writing_assistance import LanguageToolManager
 from quiltor.modules.writing_assistance.errors import (

@@ -8,6 +8,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.document_wire_v1 import InvalidDocumentWireV1, encode_document_v1
 from quiltor.application.manuscript_import import (
     ConflictingManuscriptRequest,

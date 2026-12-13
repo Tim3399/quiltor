@@ -22,6 +22,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.delivery.http import routes as api_routes
 from quiltor.delivery.http.routes import worlds as worlds_routes

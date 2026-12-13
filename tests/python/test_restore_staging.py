@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.platform import restore_staging, system
 from quiltor.infrastructure.platform.restore_staging import (
     MARKER,

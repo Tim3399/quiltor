@@ -23,6 +23,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.application.worlds.example import ExampleWorldFailed
 from quiltor.bootstrap import build_identity, build_web_application

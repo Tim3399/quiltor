@@ -19,6 +19,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups.ports import BackupRepository
 from quiltor.application.backups.use_cases import BackupUseCases
 from quiltor.application.documents import DocumentUseCases
