@@ -582,6 +582,18 @@ class StorageTests(BackupLoginTestCase):
         """Only what is stored is left, as after a restart."""
         backup_login.forget_cache()
 
+    @staticmethod
+    def _held(held: Path):
+        """Only this one file cannot be read, so no other read error can hide a missing one."""
+        real = Path.read_text
+
+        def read_text(path, *args, **kwargs):
+            if path == held:
+                raise PermissionError(13, "held")
+            return real(path, *args, **kwargs)
+
+        return patch.object(Path, "read_text", read_text)
+
     def _endpoints(self) -> set[str]:
         return set(self._stored()["endpoints"])
 
@@ -600,7 +612,7 @@ class StorageTests(BackupLoginTestCase):
         before = self.vault_path.read_bytes()
         self._restarted()
 
-        with patch.object(Path, "read_text", side_effect=PermissionError(13, "held")):
+        with self._held(self.vault_path):
             for attempt in (
                 lambda: backup_login.access_token(self.base),
                 lambda: backup_login.status(self.base),
@@ -626,14 +638,7 @@ class StorageTests(BackupLoginTestCase):
 
     def test_an_unreadable_legacy_file_is_neither_ignored_nor_deleted(self):
         legacy = self._as_legacy_file()
-        real = Path.read_text
-
-        def held(path, *args, **kwargs):
-            if path == backup_login.path():
-                raise PermissionError(13, "held")
-            return real(path, *args, **kwargs)
-
-        with patch.object(Path, "read_text", held):
+        with self._held(backup_login.path()):
             with self.assertRaises(PermissionError):
                 backup_login._store(OTHER, self._record())
         self.assertEqual(backup_login.path().read_bytes(), legacy)
@@ -667,6 +672,12 @@ class StorageTests(BackupLoginTestCase):
         backup_login.path().write_text("not json", encoding="utf-8")
         self.assertTrue(self._login()["signedIn"])
         self.assertEqual(self._endpoints(), {self.base})
+
+        # The same for a vault that is fine and an entry in it that is not.
+        self.vault.write(backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT, "not json")
+        self._restarted()
+        self.assertFalse(backup_login.status(self.base)["signedIn"])
+        self.assertTrue(self._login()["signedIn"])
 
     def test_a_broken_dpapi_vault_reads_as_signed_out_and_takes_a_new_login(self):
         """D-639. A temporary file and no real DPAPI."""
