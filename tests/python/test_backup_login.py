@@ -759,13 +759,21 @@ class StorageTests(BackupLoginTestCase):
         self.assertTrue(backup_login.access_token(self.base))
 
     def test_a_renewal_beside_a_broken_vault_is_stored(self):
+        """It also ends the case in which signing out keeps failing (D-647)."""
         self._broken_beside_legacy(self.base, OTHER, expired=True)
+        with self.assertRaises(CredentialVaultBroken):
+            backup_login.sign_out(self.base)
         renewed = self._record("renewed")
         with patch.object(backup_login, "_refresh", return_value=renewed):
             self.assertEqual(backup_login.access_token(self.base), "renewed")
         self.assertEqual(self._endpoints(), {self.base, OTHER})
         [aside] = self.data.glob(f"{self.vault_path.name}.broken-*")
         self.assertEqual(aside.read_bytes(), b"broken")
+
+        backup_login.sign_out(self.base)
+        self._restarted()
+        self.assertFalse(backup_login.status(self.base)["signedIn"])
+        self.assertEqual(self._endpoints(), {OTHER})
 
     def test_a_vault_refused_for_a_while_is_not_replaced_by_what_was_known_meanwhile(self):
         """F-523-1: the part from the old file was remembered as the whole store."""

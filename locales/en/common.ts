@@ -36,6 +36,7 @@ export const common = {
     "This request belongs to a different restore. Your current state is unchanged. Reload the page and try again.",
   errorBackupRestoreTargetChanged:
     "The world was changed in the meantime, for example in another window. Your current state is unchanged. Reload the page and try again.",
+  errorBackupSignOutFailed: "Signing out did not work. You are still signed in. Try again later.",
   errorSyncForbiddenHosted:
     "This server does not sync with other devices. Your versions are already stored on the server.",
   errorWorldDamaged: "The file of this world is damaged. Existing backups are kept.",

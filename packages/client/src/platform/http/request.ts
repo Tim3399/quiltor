@@ -122,6 +122,7 @@ function localizedStructuredErrorMessage(
   // A 409 of a restore has nothing to compare, unlike a save: its own advice (T-472).
   if (code === "backup.conflicting_request") return messages.errorBackupConflictingRequest;
   if (code === "backup.restore_target_changed") return messages.errorBackupRestoreTargetChanged;
+  if (code === "backup.sign_out_failed") return messages.errorBackupSignOutFailed;
   if (code === "sync.forbidden_hosted") return messages.errorSyncForbiddenHosted;
   // Retrying cannot help: the file of the world is broken (T-439).
   if (code === "world.damaged") {

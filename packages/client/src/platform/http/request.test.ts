@@ -142,6 +142,25 @@ describe("HTTP application errors", () => {
     });
   });
 
+  it("says that a failed sign-out left the person signed in", async () => {
+    const error = { code: "backup.sign_out_failed", params: {}, retryable: true };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ ok: false, error }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    await expect(requestJson("/api/backup/logout")).rejects.toMatchObject({
+      code: error.code,
+      message:
+        "Das Abmelden hat nicht geklappt. Du bist weiterhin angemeldet. Versuche es später noch einmal.",
+      retryable: true,
+    });
+  });
+
   it.each([
     ["backup_content_integrity", "Diese Version ist beschädigt"],
     ["backup_content_unavailable", "Der Inhalt dieser Version konnte nicht abgerufen werden"],

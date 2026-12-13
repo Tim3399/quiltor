@@ -39,6 +39,8 @@ export const common = {
     "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
   errorBackupRestoreTargetChanged:
     "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  errorBackupSignOutFailed:
+    "Das Abmelden hat nicht geklappt. Du bist weiterhin angemeldet. Versuche es später noch einmal.",
   errorSyncForbiddenHosted:
     "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten. Deine Versionen liegen bereits auf dem Server.",
   errorWorldDamaged:
