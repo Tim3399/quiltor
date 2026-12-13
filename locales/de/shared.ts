@@ -75,7 +75,8 @@ export const shared = {
   // the progress bar shows it, and a number of seconds would have rounded the actual
   // one-and-a-half-second duration up or down.
   holdAriaLabel: "{label} – gedrückt halten zum Bestätigen",
-  holdToConfirm: "{label} · gedrückt halten",
+  // The space before the dot does not break: on two lines the dot stays with the action.
+  holdToConfirm: "{label}\u00a0· gedrückt halten",
   keepHolding: "Weiter halten …",
   undoHint: "Lässt sich mit {shortcut} rückgängig machen.",
   unsaved: "Ungespeichert",
