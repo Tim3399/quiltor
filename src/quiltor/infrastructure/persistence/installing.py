@@ -10,6 +10,7 @@ database is left exactly as it is (T-436).
 from __future__ import annotations
 
 import contextlib
+import errno
 import logging
 import os
 import shutil
@@ -28,6 +29,7 @@ from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.persistence.sqlite.copying import STALLED_AFTER_SECONDS, copy_database
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.sqlite.world_state import world_held
 from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
 _log = logging.getLogger(__name__)
@@ -166,27 +168,52 @@ def _publish(staged: Path, target: Path) -> None:
 def set_orphans_aside(target: Path) -> None:
     """A WAL without its database would be replayed into the new one.
 
-    It may be the last copy of somebody's text, so it is kept under another name; what cannot
-    be moved stops the restore.
+    It may be the last copy of somebody's text, so it is kept under another name. All of it or
+    nothing: a log another program holds is waited for a moment, then the restore stops as busy
+    (503) with every log back under its own name (T-535). What else cannot be moved stops it.
     """
 
     stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
-    for suffix in ("-wal", "-journal"):
-        orphan = Path(f"{target}{suffix}")
-        if not orphan.exists():
-            continue
-        if orphan.stat().st_size == 0:
-            orphan.unlink(missing_ok=True)
-            continue
-        aside = orphan.with_name(f"{orphan.name}.orphan-{stamp}")
-        try:
+    moved: list[tuple[Path, Path]] = []
+    try:
+        for suffix in ("-wal", "-journal"):
+            orphan = Path(f"{target}{suffix}")
+            if not orphan.exists() or orphan.stat().st_size == 0:
+                continue
+            aside = orphan.with_name(f"{orphan.name}.orphan-{stamp}")
             if aside.exists():
-                raise FileExistsError(str(aside))
-            os.rename(orphan, aside)
+                raise restore_failed() from FileExistsError(str(aside))
+            _while_held(partial(os.rename, orphan, aside))
+            moved.append((orphan, aside))
+        # Empty, or rebuilt from the WAL: neither holds anything of its own.
+        for suffix in ("-wal", "-journal", "-shm"):
+            leftover = Path(f"{target}{suffix}")
+            if suffix == "-shm" or (leftover.exists() and leftover.stat().st_size == 0):
+                _while_held(partial(leftover.unlink, missing_ok=True))
+    except BaseException:
+        for orphan, aside in reversed(moved):
+            with contextlib.suppress(OSError):
+                os.rename(aside, orphan)
+        raise
+
+
+def _while_held(action: Callable[[], object]) -> None:
+    """Again for a moment while another program holds the file, then busy (503, T-535)."""
+
+    for delay in (*HELD_RETRY_DELAYS, None):
+        try:
+            action()
+            return
         except OSError as error:
-            raise restore_failed() from error
-    # Rebuilt from the WAL; it holds nothing of its own.
-    Path(f"{target}-shm").unlink(missing_ok=True)
+            # The system's refusal carries an errno; one without is Quiltor's own (T-518).
+            busy = error.errno == errno.EBUSY or (
+                isinstance(error, PermissionError) and error.errno is not None
+            )
+            if not busy:
+                raise restore_failed() from error
+            if delay is None:
+                raise world_held() from error
+            time.sleep(delay)
 
 
 def _sync_directory(directory: Path) -> None:
@@ -199,4 +226,7 @@ def _sync_directory(directory: Path) -> None:
             os.close(descriptor)
 
 
-__all__ = ["install_world", "restore_failed", "set_orphans_aside"]
+#: How long a restore waits for a log another program holds: about 1.55 s in all.
+HELD_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+
+__all__ = ["HELD_RETRY_DELAYS", "install_world", "restore_failed", "set_orphans_aside"]
