@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -17,6 +18,7 @@ import _isolation  # noqa: F401
 
 from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.adapters.credentials import (
+    LEFTOVER_AGE,
     InMemoryCredentialVault,
     LinuxSecretServiceCredentialVault,
     RestrictedFileCredentialVault,
@@ -494,6 +496,28 @@ class DpapiFileTests(unittest.TestCase):
         vault.path.with_name(".vault.stopped.tmp").write_bytes(b"secret")
         vault.delete("service", "account")
         self.assertEqual(self._files(vault), {})
+
+    def test_the_file_another_process_is_writing_stays(self):
+        """T-529: taking it away made the other process's write fail and lose a renewal."""
+        other = os.getpid() + 1
+        for step in ("write", "delete"):
+            with self.subTest(step):
+                vault = self._vault()
+                vault.write("service", "account", "old")
+                writing = vault.path.with_name(f".vault.{other}.abc.tmp")
+                stopped = vault.path.with_name(f".vault.{other}.def.tmp")
+                own = vault.path.with_name(f".vault.{os.getpid()}.ghi.tmp")
+                for leftover in (writing, stopped, own):
+                    leftover.write_bytes(b"secret")
+                long_ago = time.time() - LEFTOVER_AGE - 1
+                os.utime(stopped, (long_ago, long_ago))
+                if step == "write":
+                    vault.write("service", "account", "new")
+                else:
+                    vault.delete("service", "account")
+                self.assertTrue(writing.exists(), "the file another process is writing")
+                self.assertFalse(stopped.exists(), "what a stopped process left long ago")
+                self.assertFalse(own.exists(), "what this process left")
 
     def test_every_file_is_created_for_its_owner_only(self):
         """Seen at the call, so it is checked on Windows as well."""

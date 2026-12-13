@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
@@ -47,6 +48,11 @@ class InMemoryCredentialVault:
 
     def delete(self, service: str, account: str) -> None:
         self._secrets.pop(_key(service, account), None)
+
+
+#: How old the unfinished file of another process has to be before it counts as stopped. A
+#: write takes milliseconds; this only has to outlast a very slow disk (T-529).
+LEFTOVER_AGE = 600.0
 
 
 class RestrictedFileCredentialVault:
@@ -97,8 +103,26 @@ class RestrictedFileCredentialVault:
         return self.path.with_name(f"{self.path.name}.new")
 
     def _unfinished(self) -> list[Path]:
-        """What a write that was stopped left beside the vault. `_load` never reads these."""
-        return list(self.path.parent.glob(f".{self.path.name}.*.tmp"))
+        """What a stopped write left beside the vault. `_load` never reads these.
+
+        Not the file another process is writing right now (T-529): taking it away made that
+        process's write fail and lose a renewed login. Its name carries the writer's process
+        id; a file of another process counts as stopped only once it is LEFTOVER_AGE old. A
+        name without an id is from a version before this one, so no write of now.
+        """
+        own = f".{self.path.name}.{os.getpid()}."
+        others = f".{self.path.name}."
+        now = time.time()
+        found = []
+        for path in self.path.parent.glob(f".{self.path.name}.*.tmp"):
+            writer = path.name[len(others) :].split(".", 1)[0]
+            if path.name.startswith(own) or not writer.isdigit():
+                found.append(path)
+                continue
+            with suppress(OSError):
+                if now - path.stat().st_mtime > LEFTOVER_AGE:
+                    found.append(path)
+        return found
 
     def _written(self, secrets: dict[str, str]) -> Path:
         """A complete new file beside the vault, under a name nobody reads."""
@@ -112,7 +136,7 @@ class RestrictedFileCredentialVault:
                 leftover.unlink(missing_ok=True)
         # mkstemp creates it with 0600, so no byte is ever readable for others.
         handle, name = tempfile.mkstemp(
-            prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent
+            prefix=f".{self.path.name}.{os.getpid()}.", suffix=".tmp", dir=self.path.parent
         )
         written = Path(name)
         try:
@@ -406,6 +430,7 @@ def default_credential_vault(on_set_aside: Callable[[], None] | None = None) -> 
 
 
 __all__ = [
+    "LEFTOVER_AGE",
     "InMemoryCredentialVault",
     "LinuxSecretServiceCredentialVault",
     "MacOsKeychainCredentialVault",
