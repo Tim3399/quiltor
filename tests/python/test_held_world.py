@@ -29,7 +29,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.platform import system
-from tests.python.test_damaged_world_recovery import TEXT, _World
+from tests.python.test_damaged_world_recovery import TEXT, _settle, _World
 from tests.python.test_example_world_preview import _Server
 
 LOGGED = "Dieser Satz steht nur im Log."
@@ -734,23 +734,106 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertEqual(status, 200, answer)
         self.assertFalse(note.exists())
 
-    def test_a_world_that_is_back_before_anything_went_keeps_all_of_it(self) -> None:
-        """Another process restored it between putting aside and the first removal."""
-        self._keep_version()
-        backup = self._keep_backup()
-        good = (self.backups / backup).read_bytes()
+    def test_a_world_that_is_back_between_two_removals_keeps_what_is_left(self) -> None:
+        """Another process restored it while a removal ran (F-522-3)."""
+        steps = (
+            (damaged_worlds, "_write_note"),
+            (damaged_worlds, "remove_restore_leftovers"),
+            (world_catalog, "_purge_restore_orphans"),
+            (world_catalog, "_purge_migration_copies"),
+        )
+        for owner, name in steps:
+            with self.subTest(name):
+                self._make()
+                self._keep_version()
+                backup = self._keep_backup()
+                good = (self.backups / backup).read_bytes()
+                self._damage("header")
+                history = {path for path in self._all_files() if path.startswith("history/")}
+                self.assertTrue(history)
+                real = getattr(owner, name)
+
+                def restored(*args: Any, _real: Any = real, _good: bytes = good, **options: Any):
+                    _real(*args, **options)
+                    self.database.write_bytes(_good)
+
+                with patch.object(owner, name, restored):
+                    self.assertEqual(self._purge(), (503, "storage.locked"))
+                self.assertEqual(self._text(), TEXT)
+                self.assertTrue((self.backups / backup).exists())
+                if name != "_purge_migration_copies":  # the versions went in the step before
+                    self.assertLessEqual(history, set(self._all_files()))
+
+    # ------------------------------------------------------------------ guards (F-522-4)
+
+    def _older_sound_file(self) -> Path:
+        """A sound older file among those put aside, from an earlier stop."""
+        self._save_text("ALT: der zur Seite gelegte Stand.")
+        _settle(self.database)
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        older = folder / "world-20260101-000000-000000.sqlite3"
+        shutil.copy(self.database, older)
+        self._save_text(TEXT)
+        _settle(self.database)
+        return older
+
+    def test_a_removal_judges_every_file_put_aside_and_keeps_a_sound_older_one(self) -> None:
+        self._keep_backup()
+        self._older_sound_file()
         self._damage("header")
-        before = {path for path in self._all_files() if "damaged" not in path}
-        real = damaged_worlds._write_note
+        self.assertNotEqual(self._purge()[0], 200)
+        self.assertEqual(self._text(), "ALT: der zur Seite gelegte Stand.")
 
-        def restored(*args: Any, **options: Any) -> None:
-            real(*args, **options)
-            self.database.write_bytes(good)
+    def test_nothing_is_put_back_over_a_log_at_the_worlds_place(self) -> None:
+        stray = b"Y: a log at the world's place. " * 40
+        self._keep_backup()
+        self._leave_text_in_the_log()
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        os.replace(self.database, aside)
+        os.replace(f"{self.database}-wal", f"{aside}-wal")
+        place = Path(f"{self.database}-wal")
+        place.write_bytes(stray)
+        log = Path(f"{aside}-wal").read_bytes()
+        with patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+            self.assertIs(self._listed()[self.world]["held"], True)
+        self.assertEqual(place.read_bytes(), stray)
+        self.assertEqual(Path(f"{aside}-wal").read_bytes(), log)
+        self.assertFalse(self.database.exists())
 
-        with patch.object(damaged_worlds, "_write_note", restored):
+    def test_a_held_file_among_those_put_aside_makes_the_world_held(self) -> None:
+        self._keep_backup()
+        older = self._older_sound_file()
+        self._damage("header")
+        damaged_worlds.put_aside(self.world, self.paths)
+        with simulated_hold(older), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+            self.assertIs(self._listed()[self.world]["held"], True)
             self.assertEqual(self._purge(), (503, "storage.locked"))
-        self.assertEqual(self._text(), TEXT)
-        self.assertLessEqual(before - {f"worlds/{self.database.name}"}, set(self._all_files()))
+        self.assertTrue(older.exists())
+        self._listed()  # free again: the sound file goes back to its place
+        self.assertEqual(self._text(), "ALT: der zur Seite gelegte Stand.")
+
+    def test_an_sqlite_refusal_that_is_no_damage_makes_the_world_held(self) -> None:
+        self._keep_copies()
+        before = self._all_files()
+        real = sqlite3.connect
+
+        def connected(database: Any, *args: Any, **options: Any) -> Any:
+            name = str(database).replace("\\", "/")
+            if f"{self.world}.sqlite3" in name or (self.world in name and "/damaged/" in name):
+                raise sqlite3.OperationalError("database is locked")
+            return real(database, *args, **options)
+
+        with (
+            patch.object(sqlite3, "connect", connected),
+            patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0),
+        ):
+            self.assertIs(self._listed()[self.world]["held"], True)
+            self.assertEqual(self._purge(), (503, "storage.locked"))
+        self.assertEqual(self._all_files(), before)
+        self._assert_sound(TEXT)
 
     def test_a_world_that_is_back_stops_a_removal_before_its_backups_go(self) -> None:
         """Another process restored it meanwhile."""

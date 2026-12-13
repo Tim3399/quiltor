@@ -419,15 +419,19 @@ def purge_damaged(world_id: str, owner_sub: str | None, paths: config.SQLitePath
     path = world_catalog.world_db_path(world_id, paths=paths)
     folder = evidence_folder(world_id, paths)
     _write_note(world_id, paths)
+    for step in (
+        partial(
+            remove_restore_leftovers, world_id, paths=paths, retry=world_catalog._retry_while_held
+        ),
+        partial(world_catalog._purge_restore_orphans, world_id, paths=paths),
+        partial(world_catalog._remove_world_folders, world_id, paths=paths, backups=False),
+        partial(world_catalog._purge_migration_copies, world_id, paths=paths),
+    ):
+        if path.exists():
+            # Another process restored it meanwhile: what is left is its own again (F-522-3).
+            raise world_held()
+        step()
     if path.exists():
-        # Back at its place before anything went, from another process (F-522-3).
-        raise world_held()
-    remove_restore_leftovers(world_id, paths=paths, retry=world_catalog._retry_while_held)
-    world_catalog._purge_restore_orphans(world_id, paths=paths)
-    world_catalog._remove_world_folders(world_id, paths=paths, backups=False)
-    world_catalog._purge_migration_copies(world_id, paths=paths)
-    if path.exists():
-        # Another process restored it meanwhile; its backups are its own again.
         raise world_held()
     _remove_entries(folder.parent, lambda name: name == DAMAGED_DIR)
     _remove_entries(folder, lambda name: name == NOTE_NAME or name.startswith("world-"))
