@@ -934,6 +934,23 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertEqual(kept, {f"{self.database.name}-journal": journal})
         self.assertEqual(self._text(), TEXT)
 
+    def test_a_log_still_there_after_a_missing_file_answer_stops_the_restore(self) -> None:
+        """F-535-3: a name too long for Windows answers FileNotFoundError, the log stays."""
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        real = installing.os.rename
+
+        def rename(source: Any, target: Any) -> None:
+            if str(source).endswith("-journal") and ".orphan-" in str(target):
+                raise FileNotFoundError(2, "The filename or extension is too long", str(target))
+            real(source, target)
+
+        with patch.object(installing.os, "rename", rename):
+            status, answer, _ = self._restore("local", backup)
+        self.assertNotEqual(status, 200)
+        self.assertEqual(answer["error"]["code"], "backup_restore_failed")
+        self.assertEqual(self._all_files(), before)
+
     def test_a_restore_waits_for_a_held_log_then_answers_busy_with_nothing_changed(self) -> None:
         backup = self._strays_beside_a_world_put_aside()
         before = self._all_files()

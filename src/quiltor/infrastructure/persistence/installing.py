@@ -185,8 +185,12 @@ def set_orphans_aside(target: Path) -> None:
                 raise restore_failed() from FileExistsError(str(aside))
             try:
                 _while_held(partial(os.rename, orphan, aside))
-            except FileNotFoundError:
+            except FileNotFoundError as error:
                 # Gone between the look and the renaming: nothing left to keep (F-535-2).
+                # A target name too long for Windows says the same while the log is still
+                # there; it would be replayed into the new world (F-535-3).
+                if orphan.exists():
+                    raise restore_failed() from error
                 continue
             moved.append((orphan, aside))
         # Empty, or rebuilt from the WAL: neither holds anything of its own.
