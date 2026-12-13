@@ -277,6 +277,24 @@ export const POPULATE_SCRIPT = [
   "fi",
 ].join("\n");
 
+// Asks whether /nm/<hash> is filled, in a container that holds no place: it only reads the
+// volume and ends at once (N1). .complete is written last and a fill never deletes a directory
+// that has it, so a "yes" cannot be overtaken by a refill; anything else means filling as before.
+export function filledArgs(hash, image = IMAGE) {
+  return [
+    "run",
+    "--rm",
+    "--network",
+    "none",
+    "--mount",
+    `type=volume,source=${NM_VOLUME},target=/nm,readonly`,
+    image,
+    "test",
+    "-e",
+    `/nm/${hash}/.complete`,
+  ];
+}
+
 // Removes the lock only if `owner` still names the dead container it was judged by.
 export const CLEAR_STALE_LOCK_SCRIPT = [
   'nm=$GATES_NM; [ -n "$nm" ] || nm=/nm; l="$nm/$1.lock"',
@@ -621,6 +639,8 @@ export function timedOut(r) {
 // `clock.left()` to its docker call as timeout. `docker` as for takePlace, and:
 //   hold(id)     → notes that the place is taken now
 //   release(id)  → removes the own container
+//   gone(id)     → whether the own container no longer exists; asked only after a command
+//                  that failed, so that a 137 of Docker's own is not taken for the command's
 export function inPlace({ max, minutes, docker, work }) {
   const id = takePlace({ max, docker });
   if (id === null) return { status: null, error: { code: PLACE_LOST } };
@@ -632,7 +652,12 @@ export function inPlace({ max, minutes, docker, work }) {
   };
   try {
     docker.hold(id);
-    return work(id, clock);
+    const r = work(id, clock);
+    // A container removed under a running command ends it like a kill (F-511-5).
+    if (r.status !== 0 && !timedOut(r) && docker.gone(id)) {
+      return { status: null, error: { code: PLACE_LOST, during: true } };
+    }
+    return r;
   } finally {
     docker.release(id);
   }
@@ -642,6 +667,14 @@ export function inPlace({ max, minutes, docker, work }) {
 export function outcome(r, minutes) {
   if (timedOut(r)) {
     return { code: EXIT_TIME_LIMIT, note: `stopped after ${minutes} min, this is NOT a result` };
+  }
+  if (r.error?.code === PLACE_LOST && r.error.during) {
+    return {
+      code: EXIT_PLACE_LOST,
+      note:
+        "this run's container went away while the command ran (did Docker restart?), " +
+        "this is NOT a result",
+    };
   }
   if (r.error?.code === PLACE_LOST) {
     return {
@@ -743,7 +776,7 @@ const hostSys = {
 };
 
 // One memory for both places of a run.
-const hostAlive = rememberingAlive(hostSys, () => Date.now());
+export const hostAlive = rememberingAlive(hostSys, () => Date.now());
 
 function realDocker(startArgs) {
   return {
@@ -782,6 +815,11 @@ function realDocker(startArgs) {
       ask(["rename", id, placeName(id, Date.now())]);
     },
     release,
+    gone(id) {
+      const r = ask(["inspect", "-f", "{{.Id}}", id]);
+      // No answer is no proof that it still runs: then the run is not taken for a result.
+      return timedOut(r) || (r.status !== 0 && /no such (object|container)/i.test(r.stderr ?? ""));
+    },
     now: () => Date.now(),
     alive: hostAlive,
     sleep: pause,
@@ -888,6 +926,7 @@ export function leftBehind(before, after) {
 //   docker(args, options)    one docker call that may take long, a spawnSync result
 //   ask(args)                a question to Docker, a spawnSync result
 //   place(startArgs)         the `docker` of inPlace for a container started with these
+//   filled(hash)             whether node_modules for this lock file are complete already
 //   out(text), err(text)
 export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io) {
   const minutes = opts.maxMinutes ?? limits.maxMinutes;
@@ -907,7 +946,9 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
   // The end line of the log and the exit code. `note`: why the code is not the command's.
   const finish = ({ code, note }) => {
     if (note) io.err(`gate: ${note}.`);
-    if (code === EXIT_TIME_LIMIT && note) io.err(leftBehind(before, changed()));
+    if ((code === EXIT_TIME_LIMIT || code === EXIT_PLACE_LOST) && note) {
+      io.err(leftBehind(before, changed()));
+    }
     if (logFile) {
       const end = io.git(["rev-parse", "HEAD"]);
       const dirty2 = changed().length;
@@ -922,30 +963,37 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
     return code;
   };
 
-  const populated = inPlace({
-    max: limits.maxRuns,
-    minutes,
-    docker: io.place(plan.populate),
-    work(id, clock) {
-      const inBox = (script, ...args) =>
-        io.ask(["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
-      return populateUntilDone({
-        run: () =>
-          io.docker(["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash], {
-            stdio: "inherit",
-            timeout: clock.left(),
-            killSignal: "SIGKILL",
-          }),
-        owner: () =>
-          ownerFrom(inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash)),
-        running: (owner) => ownerRunning(owner, io.ask(["ps", "-q", "--no-trunc"])),
-        clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
-        sleep: pause,
-        say: (text) => io.err(text),
-        expired: clock.expired,
+  const populated = io.filled(hash)
+    ? { status: 0 }
+    : inPlace({
+        max: limits.maxRuns,
+        minutes,
+        docker: io.place(plan.populate),
+        work(id, clock) {
+          const inBox = (script, ...args) =>
+            io.ask(["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
+          return populateUntilDone({
+            run: () =>
+              io.docker(
+                ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash],
+                {
+                  stdio: "inherit",
+                  timeout: clock.left(),
+                  killSignal: "SIGKILL",
+                },
+              ),
+            owner: () =>
+              ownerFrom(
+                inBox(`cat "/nm/$1.lock/owner" 2>/dev/null || test -d "/nm/$1.lock"`, hash),
+              ),
+            running: (owner) => ownerRunning(owner, io.ask(["ps", "-q", "--no-trunc"])),
+            clear: (owner) => inBox(CLEAR_STALE_LOCK_SCRIPT, hash, owner),
+            sleep: pause,
+            say: (text) => io.err(text),
+            expired: clock.expired,
+          });
+        },
       });
-    },
-  });
   if (populated.status !== 0) {
     const { code, note } = outcome(populated, minutes);
     return finish({
@@ -976,11 +1024,12 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
   return finish(outcome(r, minutes));
 }
 
-const realIo = {
+export const realIo = {
   git: (args) => git(args, process.cwd()),
   docker: (args, options) => sh("docker", args, options),
   ask,
   place: realDocker,
+  filled: (hash) => ask(filledArgs(hash)).status === 0,
   out: (text) => console.log(text),
   err: (text) => console.error(text),
 };
