@@ -270,7 +270,8 @@ class _PartCount:
         self._finished += self._part
         self._size = self._sizes.pop(0) if self._sizes else 0
         self._titles = titles
-        self._emit(1, 1)
+        # Its own size gives the guess too, until its first part says better.
+        self._emit(1, self._guess(self._size))
 
     def part(self, part: int, parts: int) -> None:
         if self._size and parts >= 1:
@@ -280,7 +281,10 @@ class _PartCount:
     def _later(self) -> int:
         if not self._per_part:
             return len(self._sizes)
-        return sum(max(1, math.ceil(size / self._per_part)) for size in self._sizes)
+        return sum(self._guess(size) for size in self._sizes)
+
+    def _guess(self, size: int) -> int:
+        return max(1, math.ceil(size / self._per_part)) if self._per_part else 1
 
     def _emit(self, part: int, parts: int) -> None:
         self._part = part
