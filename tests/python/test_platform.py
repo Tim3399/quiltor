@@ -446,16 +446,24 @@ class DpapiFileTests(unittest.TestCase):
         class Crash(BaseException):
             """Not an Exception: nothing may tidy up after it, as after a power cut."""
 
-        for step, owner, name in (
-            ("before the new file is complete", os, "fsync"),
-            ("before it is in place", Path, "replace"),
+        real = Path.replace
+
+        def stopped(path, target):
+            # Only the new file: reading looks for a replacement to finish, by the same call.
+            if path.suffix == ".tmp":
+                raise Crash
+            return real(path, target)
+
+        for step, crash in (
+            ("before the new file is complete", patch.object(os, "fsync", side_effect=Crash)),
+            ("before it is in place", patch.object(Path, "replace", stopped)),
         ):
             for old in ("old", None):
                 with self.subTest(step, old=old):
                     vault = self._vault()
                     if old:
                         vault.write("service", "account", old)
-                    with patch.object(owner, name, side_effect=Crash), self.assertRaises(Crash):
+                    with crash, self.assertRaises(Crash):
                         vault.write("service", "account", "new")
                     # Something is left over, and nobody takes it for the vault.
                     self.assertTrue(set(self._files(vault)) - {"vault"})
