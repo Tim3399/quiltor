@@ -816,9 +816,10 @@ function realDocker(startArgs) {
     },
     release,
     gone(id) {
-      const r = ask(["inspect", "-f", "{{.Id}}", id]);
-      // No answer is no proof that it still runs: then the run is not taken for a result.
-      return timedOut(r) || (r.status !== 0 && /no such (object|container)/i.test(r.stderr ?? ""));
+      const r = ask(["inspect", "-f", "{{.State.Running}}", id]);
+      // Only a clear "it runs" keeps the result. An error, a timeout or a daemon that is
+      // restarting ("Cannot connect to the Docker daemon") counts as gone (F-511-7).
+      return !(r.status === 0 && !timedOut(r) && String(r.stdout ?? "").trim() === "true");
     },
     now: () => Date.now(),
     alive: hostAlive,

@@ -1387,7 +1387,12 @@ if (a[0] === "run") {
   process.exit(0);
 }
 if (a[0] === "ps") { console.log(all().map((c) => c.id).join("\\n")); process.exit(0); }
-if (a[0] === "inspect" && a[2] === "{{.Id}}") process.exit(fs.existsSync(file(a[3])) ? 0 : 1);
+if (a[0] === "inspect" && a[2] === "{{.State.Running}}") {
+  if (process.env.FAKE_DAEMON === "down") { console.error("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"); process.exit(1); }
+  if (!fs.existsSync(file(a[3]))) process.exit(1);
+  console.log("true");
+  process.exit(0);
+}
 if (a[0] === "inspect") {
   for (const c of all().filter((c) => a.slice(3).includes(c.id))) {
     console.log([c.id, c.created, label(c, "quiltor.gates.pid"), label(c, "quiltor.gates.started"), c.name, label(c, "quiltor.gates.worktree"), label(c, "quiltor.gates.command")].join("|"));
@@ -1465,6 +1470,26 @@ test("gate as a process: the exit code goes out, the limit and the log reach doc
   const log = readFileSync(join(logs, readdirSync(logs)[0]), "utf8");
   assert.match(log, /output of the command/);
   assert.match(log, /exit 97 -- stopped after 0\.02 min, this is NOT a result/);
+});
+
+test("gate as a process: a daemon that cannot be reached after the command means 98 (F-511-7)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, (t) => {
+  const { wt, bin, state, env } = scratchWorktree(t, "gate-daemon-");
+  const r = spawnSync(process.execPath, [script, "--", "the-command"], {
+    cwd: wt,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: {
+      ...env,
+      PATH: `${bin}${path.delimiter}${env.PATH}`,
+      FAKE_DOCKER_DIR: state,
+      FAKE_EXEC: "7",
+      FAKE_DAEMON: "down",
+    },
+  });
+  assert.equal(r.status, 98, r.stderr);
+  assert.match(readFileSync(join(state, "calls.log"), "utf8"), /^inspect -f \{\{\.State\.Running\}\}/m);
 });
 
 test("run-check as a process ends with 1 when a link is red (F-511-6)", {
