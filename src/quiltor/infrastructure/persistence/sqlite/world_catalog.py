@@ -24,6 +24,8 @@ from quiltor.infrastructure.persistence.sqlite.schema import initialize
 from quiltor.infrastructure.persistence.sqlite.world_creation import (
     MAX_TITLE_LENGTH,
     free_title,
+    normalize_backup_url,
+    normalize_create_arguments,
     populate_new_world,
 )
 from quiltor.infrastructure.persistence.sqlite.world_listing import listed_meta
@@ -178,32 +180,6 @@ def list_worlds(
     # Stable: the order within each group stays the one the files have.
     result.sort(key=lambda world: world.get("origin") == EXAMPLE_ORIGIN)
     return result
-
-
-def normalize_backup_url(value: str) -> str:
-    """Accept HTTPS endpoints and explicit HTTP loopback development endpoints."""
-
-    url = value.strip().removesuffix("/")
-    if not url:
-        return ""
-    match = re.fullmatch(
-        r"(https?)://([A-Za-z0-9.-]+)(?::(\d+))?(/[A-Za-z0-9_./-]*)?",
-        url,
-    )
-    if not match:
-        raise ValueError("Enter a valid backup endpoint URL, e.g. https://backup.example.com")
-    scheme, host = match.group(1), match.group(2)
-    if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("Use https:// for a remote backup endpoint.")
-    return url
-
-
-def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
-    """The title and sync target a new world is made with, or ValueError."""
-    clean = " ".join(title.split()).strip()
-    if not clean or len(clean) > MAX_TITLE_LENGTH:
-        raise ValueError("The world title must contain between 1 and 100 characters.")
-    return clean, normalize_backup_url(backup_url)
 
 
 def create_world(
@@ -579,6 +555,7 @@ def _require_trashed_world(
 
 __all__ = [
     "EXAMPLE_ORIGIN",
+    "MAX_TITLE_LENGTH",
     "ORIGIN_KEY",
     "PREVIEW_LIFETIME",
     "WORLD_ID_RE",
@@ -592,6 +569,7 @@ __all__ = [
     "get_world_owner",
     "list_worlds",
     "normalize_backup_url",
+    "normalize_create_arguments",
     "purge_world",
     "require_owner",
     "restore_world",
