@@ -156,7 +156,9 @@ function pageThrough(
   // How far the picture would go past that line, with the caret at the edge it comes in from.
   const excess = (range: SelectionRange) => {
     const row = view.coordsAtPos(range.head, range.assoc || 1);
-    if (!row) return 0;
+    // Landed past the drawn lines: CodeMirror reaches over a row's edge, and the rows there are
+    // only guessed, so the step is not known. One line less (F-517-4).
+    if (!row) return line;
     const edge = forward ? row.bottom + EDGE - height : row.top - EDGE + height;
     return forward ? edge - (caret().top + keep) : caret().top + keep - edge;
   };

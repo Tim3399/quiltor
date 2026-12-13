@@ -132,6 +132,8 @@ function laidOut(options: {
   height?: (line: number) => number;
   margin?: number;
   anchor?: number;
+  /** How far past the asked distance CodeMirror's vertical move reaches, as it does at a row's edge. */
+  reach?: number;
 }) {
   const ROW = 30;
   const doc = EditorState.create({
@@ -196,7 +198,8 @@ function laidOut(options: {
     },
     moveVertically: (start: { head: number }, forward: boolean, distance: number) => {
       const row = heights[doc.lineAt(start.head).number - 1] as number;
-      const y = top(start.head) + (forward ? row + distance : -distance);
+      const reach = options.reach ?? 0;
+      const y = top(start.head) + (forward ? row + distance + reach : -distance - reach);
       return EditorSelection.cursor(view.lineBlockAtHeight(y).from, 1, undefined, 0);
     },
     dispatch: (spec: {
@@ -276,6 +279,20 @@ describe("a page into lines that are not drawn", () => {
       (view as unknown as { measure: () => void }).measure();
       press(key);
       expect(scrolls.map((scroll) => scroll.y)).toEqual([edge]);
+    }
+  });
+
+  it("does not land past the drawn lines, where the step is only guessed", () => {
+    for (const key of ["PageUp", "PageDown"]) {
+      const { press, view } = laidOut({ measure: false, at: 50, reach: 40 });
+      press(key);
+      const { head } = view.state.selection.main;
+      expect(head, key).not.toBe(view.state.doc.line(50).from);
+      // The caret's own line always has coordinates, so ask the drawn range itself.
+      expect(
+        head >= view.viewport.from && head <= view.viewport.to,
+        `${key} lands on a drawn line`,
+      ).toBe(true);
     }
   });
 
