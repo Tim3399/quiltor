@@ -382,6 +382,59 @@ class CloudSyncApplicationTest(unittest.TestCase):
             "Cloud sync conflict (local)",
         )
 
+    def test_an_unreadable_sync_state_stops_the_sync_and_stays_as_it_is(self):
+        """T-523: it was taken for "never synchronized", which hid the conflict."""
+        self.test_initial_push_and_explicit_fresh_device_pull_link_both_devices()
+        self._save("a", "Remote")
+        self._sync("a")
+        self._save("b", "Local")
+        context, service = self.devices["b"]
+        states = context.database.parent / "sync"
+        before = {path.name: path.read_bytes() for path in states.iterdir()}
+        real = Path.read_bytes
+
+        def held(path):
+            if path.parent == states:
+                raise PermissionError(13, "held")
+            return real(path)
+
+        with patch.object(Path, "read_bytes", held):
+            with self.assertRaises(PermissionError):
+                service.status(context, "owner", self.authorization)
+            with self.assertRaises(PermissionError):
+                self._sync("b")
+        self.assertEqual({path.name: path.read_bytes() for path in states.iterdir()}, before)
+        self.assertEqual(service.status(context, "owner", self.authorization)["state"], "conflict")
+
+    def test_the_upload_never_drops_the_baseline_over_a_read_error(self):
+        self._sync("a")
+        self._save("a", "Edited")
+        context, _ = self.devices["a"]
+        states = context.database.parent / "sync"
+        before = {path.name: path.read_bytes() for path in states.iterdir()}
+        real, reads = Path.read_bytes, []
+
+        def held_the_second_time(path):
+            if path.parent == states:
+                reads.append(path)
+                if len(reads) == 2:
+                    raise PermissionError(13, "held")
+            return real(path)
+
+        with patch.object(Path, "read_bytes", held_the_second_time):
+            with self.assertRaises(PermissionError):
+                self._sync("a")
+        self.assertEqual({path.name: path.read_bytes() for path in states.iterdir()}, before)
+        self.assertEqual(self._sync("a")["state"], "synced")
+
+    def test_a_broken_sync_state_still_reads_as_never_synchronized(self):
+        self._sync("a")
+        context, service = self.devices["a"]
+        for path in (context.database.parent / "sync").iterdir():
+            path.write_bytes(b"\xff not json")
+        status = service.status(context, "owner", self.authorization)
+        self.assertEqual(status["state"], "unlinked")
+
     def test_sync_snapshots_carry_their_kind_on_both_devices(self):
         """Each device labels what it writes itself. A snapshot that arrives from the
         other device has no label here and reads as its kind through its name."""

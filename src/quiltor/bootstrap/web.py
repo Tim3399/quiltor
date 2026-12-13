@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from quiltor import resources
@@ -136,6 +136,12 @@ class AssistantRouteServices:
     relay_tickets: Any = None
 
 
+class BackupAuthorizationSource(Protocol):
+    def __call__(
+        self, base_url: str, session: SessionData | None, /, *, retry_now: bool = False
+    ) -> BackupAuthorization: ...
+
+
 @dataclass(frozen=True, slots=True)
 class BackupRouteServices:
     backups: Any
@@ -143,7 +149,7 @@ class BackupRouteServices:
     identity: Identity
     observability: ObservabilityServices
     lock: threading.Lock
-    backup_authorization: Callable[[str, SessionData | None], BackupAuthorization]
+    backup_authorization: BackupAuthorizationSource
     syncable: bool = True
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
@@ -157,7 +163,7 @@ class BackupRouteServices:
 class SynchronizationRouteServices:
     synchronization: Any
     lock: threading.Lock
-    backup_authorization: Callable[[str, SessionData | None], BackupAuthorization]
+    backup_authorization: BackupAuthorizationSource
     worlds: Any = None
     default_endpoint: Callable[[], str] = lambda: ""
 
@@ -565,14 +571,14 @@ class WebApplication:
         return self.identity.redeem_render_token(token)
 
     def backup_authorization(
-        self, base_url: str, session: SessionData | None
+        self, base_url: str, session: SessionData | None, *, retry_now: bool = False
     ) -> BackupAuthorization:
         # A hosted server offers no device sync (D-61), so no route reaches this there
         # (T-87 S). Refuse rather than fall back to the local login: that credential
         # belongs to whoever runs the process, not to the person asking (T-157).
         if self.identity.multi_user:
             raise PermissionError("Device sync is not offered on a hosted server.")
-        return self.backup_authorizer.authorize_local(base_url)
+        return self.backup_authorizer.authorize_local(base_url, retry_now=retry_now)
 
     def close(self) -> None:
         self.assistant_jobs.close()

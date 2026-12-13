@@ -34,6 +34,7 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupGatewayError, CopyCheck
+from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
@@ -41,6 +42,7 @@ from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.platform.adapters.credentials import WindowsDpapiCredentialVault
 from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
 
@@ -91,6 +93,7 @@ BACKUP_FAILURES = frozenset(
         "backup.local_restore_request_invalid",
         "backup.local_restore_failed",
         "backup.login_start_failed",
+        "backup.logout_failed",
         "backup.login_callback_rejected",
         "backup.login_callback_failed",
         "backup.damaged_sources_failed",
@@ -428,6 +431,7 @@ class _PrivacyServer(_LiveServer):
             "commit": MagicMock(side_effect=BackupGatewayError(params={"operation": "upload"})),
             "restore_remote": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
             "restore_local": MagicMock(side_effect=OSError(errno.ENOENT, text, path)),
+            "end_login": MagicMock(side_effect=BackupSignOutFailed(f"{text} {path}")),
             "begin_login": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
             "complete_login": complete_login,
         }
@@ -444,6 +448,7 @@ class _PrivacyServer(_LiveServer):
             self.request("POST", "/api/backups/restore", f'{{"{CANARIES["body_raw"]}": '.encode())
             self.request("POST", "/api/backups/restore", {"worldId": world, "name": path})
             self.request("POST", f"/api/backup/login?world={world}", {})
+            self.request("POST", f"/api/backup/logout?world={world}", {})
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
             complete_login.side_effect = RuntimeError(f"{text} {path}")
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
@@ -498,6 +503,19 @@ class _PrivacyServer(_LiveServer):
             SnapshotStore, "_append_label", side_effect=OSError(errno.ENOSPC, text, path)
         ):
             self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
+
+    def scenario_login_store(self):
+        # A broken file of the backup logins is put aside for a new one: the composed runtime,
+        # with the folder's name, the server and the token as canaries (D-639). No real DPAPI.
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(folder) / CANARIES["file_path"].replace("/", "_").replace("\\", "_")
+        path.write_bytes(CANARIES["exception"].encode())
+        notify = self.application.observability.logger
+        vault = WindowsDpapiCredentialVault(
+            path, lambda: notify.event("warning", "backup.login_store_set_aside")
+        )
+        with patch.object(vault, "_protect", side_effect=lambda payload: payload):
+            vault.write("service", CANARIES["file_path"], CANARIES["api_key"])
 
     def scenario_backup_remote(self):
         # The gateway's own line when a call to the endpoint fails, with the author's text,
@@ -683,6 +701,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
+        "scenario_login_store",
         "scenario_pdf",
         "scenario_damaged_copy",
         "scenario_backup_rotation",
@@ -791,6 +810,15 @@ class ServerLogPrivacyTests(_PrivacyServer):
             self.assertLessEqual(
                 set(line) - {"event", "level", "timestamp"}, {"request_id", "error_type"}
             )
+        self.assert_clean()
+
+    def test_a_login_store_put_aside_logs_the_event_and_nothing_about_it(self):
+        self.scenario_login_store()
+        lines = [line for line in self.parsed() if line["event"] == "backup.login_store_set_aside"]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertEqual(line["level"], "warning")
+            self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})
         self.assert_clean()
 
     def test_a_failed_backup_request_drops_a_field_it_does_not_list(self):

@@ -68,6 +68,7 @@ from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscrip
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
+from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.feature_availability import (
     DistributionCapabilitySource,
     HostCapabilitySource,
@@ -181,6 +182,9 @@ def build_application_services(
     backup_login = BackupLoginRuntime(
         client_id=os.environ.get("QUILTOR_BACKUP_CLIENT_ID", "quiltor-desktop"),
         data_directory=lambda: worlds.data_directory,
+        vault=default_credential_vault(
+            lambda: observability.logger.event("warning", "backup.login_store_set_aside")
+        ),
         allow_insecure_loopback=(
             os.environ.get("QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK", "") == "1"
         ),

@@ -15,13 +15,19 @@ import threading
 import time
 import urllib.parse
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any, cast
 
+from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import remote
-from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
+from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway, TokenEndpointRejected
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
-from quiltor.infrastructure.platform.ports import CredentialVault
+from quiltor.infrastructure.platform.ports import (
+    CredentialVault,
+    CredentialVaultBroken,
+    CredentialVaultError,
+)
 from quiltor.modules.identity.auth import IdentityConfiguration
 
 DEFAULT_CLIENT_ID = "quiltor-desktop"
@@ -32,6 +38,9 @@ DEFAULT_SCOPE = "quiltor.backup"
 # app's own login, and the record is removed on first use or once this has passed.
 PENDING_TTL = 10 * 60
 REFRESH_LEEWAY = 30
+# After a renewal that failed, the next one waits this long, as for the app's own sign-in: each
+# attempt can take the issuer's whole time-out. What a person starts themself does not wait.
+RENEWAL_PAUSE = 60.0
 PROBE_TTL = 5.0
 PROBE_PATIENCE = 3.0
 MAX_PENDING = 256
@@ -70,11 +79,16 @@ class BackupLoginRuntime:
         self._gateway_factory = gateway_factory
         self._lock = threading.RLock()
         self._pending: dict[str, dict[str, Any]] = {}
+        #: what the vault holds; None until it could be read as a whole
         self._cache: dict[str, Any] | None = None
+        #: endpoint -> renewed record the vault did not take yet
+        self._unstored: dict[str, dict[str, Any]] = {}
         self._probes: dict[str, tuple[float, tuple[str, str, bool]]] = {}
         self._probing: dict[str, threading.Thread] = {}
         self._gateways: dict[str, StdlibIdentityGateway] = {}
         self._endpoint_locks: dict[str, threading.Lock] = {}
+        #: endpoint -> when its token could last not be renewed
+        self._renewal_failed: dict[str, float] = {}
 
     def path(self) -> Path:
         return self.legacy_path
@@ -277,6 +291,7 @@ class BackupLoginRuntime:
         return self.status(pending["base_url"])
 
     def _refresh(self, record: dict[str, Any]) -> dict[str, Any] | None:
+        """The renewed record; None when the login is over: refused, or nothing to renew with."""
         refresh_token = record.get("refresh_token")
         if not isinstance(refresh_token, str) or not refresh_token:
             return None
@@ -288,7 +303,7 @@ class BackupLoginRuntime:
             )
             access = self._bounded_token(tokens, "access_token")
             if not access:
-                return None
+                raise ValueError("The issuer returned no access token.")
             updated = dict(record)
             updated["access_token"] = access
             updated["refresh_token"] = self._bounded_token(tokens, "refresh_token") or refresh_token
@@ -297,10 +312,30 @@ class BackupLoginRuntime:
             # been verified and subject-bound; the already verified account is
             # intentionally retained.
             return updated
-        except Exception:  # noqa: BLE001 - a failed refresh means no refreshed session
-            return None
+        except TokenEndpointRejected as rejected:
+            if rejected.error == "invalid_grant":
+                return None
+            # invalid_client and the like: the server's settings, not this person's login.
+            raise self._not_renewed() from rejected
+        except Exception as failed:
+            raise self._not_renewed() from failed
 
-    def access_token(self, base_url: str) -> str:
+    @staticmethod
+    def _not_renewed() -> BackupGatewayError:
+        """Retryable, and neither a PermissionError nor a RuntimeError: those mean signed out."""
+        return BackupGatewayError(params={"operation": "login"})
+
+    def _usable(self, record: dict[str, Any]) -> bool:
+        return float(record.get("expires_at", 0)) - REFRESH_LEEWAY > self._clock()
+
+    def access_token(self, base_url: str, *, retry_now: bool = False) -> str:
+        """A token that is still good; "" when nobody is signed in.
+
+        `retry_now`: a person asked for this, so a renewal that just failed is tried again.
+
+        A BackupGatewayError when it has expired and cannot be renewed right now: the login
+        stays, only the issuer ends it (T-523).
+        """
         base = remote.canonical_endpoint(base_url)
         with self._lock:
             endpoint_lock = self._endpoint_locks.setdefault(base, threading.Lock())
@@ -308,19 +343,42 @@ class BackupLoginRuntime:
             record = self._read(base)
             if record is None:
                 return ""
-            if float(record.get("expires_at", 0)) - REFRESH_LEEWAY > self._clock():
+            if self._usable(record):
                 return str(record.get("access_token", ""))
-            refreshed = self._refresh(record)
-            current = self._read(base)
-            if current is None:
-                return ""
-            if current.get("refresh_token") != record.get("refresh_token"):
-                return str(current.get("access_token", ""))
-            if refreshed is None:
-                self.sign_out(base)
-                return ""
-            self._store(base, refreshed)
-            return str(refreshed["access_token"])
+            failed_at = None if retry_now else self._renewal_failed.get(base)
+            if failed_at is not None and 0 <= self._clock() - failed_at < RENEWAL_PAUSE:
+                raise self._not_renewed()
+            refreshed, failure = None, None
+            try:
+                refreshed = self._refresh(record)
+            except BackupGatewayError as error:
+                failure = error
+            # One step with the check: a login that arrived meanwhile must not be removed by it.
+            with self._lock:
+                current = self._read(base)
+                if current is None:
+                    return ""
+                if current != record:
+                    # Signed in again meanwhile: what became of the old login no longer matters.
+                    if self._usable(current):
+                        return str(current.get("access_token", ""))
+                    raise self._not_renewed()
+                if failure is not None:
+                    self._renewal_failed[base] = self._clock()
+                    raise failure
+                if refreshed is None:
+                    # With a broken vault the record stays, and the issuer refuses it each time.
+                    with suppress(CredentialVaultBroken):
+                        self.sign_out(base)
+                    return ""
+                try:
+                    self._store(base, refreshed)
+                except Exception:
+                    # The issuer may have spent the old refresh token. Forgetting the new one
+                    # because it could not be stored would end the login.
+                    self._unstored[base] = refreshed
+                    raise
+                return str(refreshed["access_token"])
 
     def status(self, base_url: str) -> dict[str, Any]:
         base = remote.canonical_endpoint(base_url)
@@ -344,9 +402,21 @@ class BackupLoginRuntime:
     def sign_out(self, base_url: str) -> None:
         base = remote.canonical_endpoint(base_url)
         with self._lock:
+            # A broken vault may hold this very login, and may be readable again later. So this
+            # raises and changes nothing, instead of reporting a sign-out that is none (D-647).
+            self._stored()
             data = self._load()
-            if data["endpoints"].pop(base, None) is not None:
-                self._save(data)
+            if base not in data["endpoints"]:
+                return
+            # First, and it has to work: a leftover old file would sign the person in again.
+            self.legacy_path.unlink(missing_ok=True)
+            remaining = {key: value for key, value in data["endpoints"].items() if key != base}
+            if remaining:
+                self._save({**data, "endpoints": remaining})
+            else:
+                self._vault.delete(VAULT_SERVICE, VAULT_ACCOUNT)
+                self._cache = {**data, "endpoints": {}}
+                self._unstored.clear()
 
     @staticmethod
     def _normalise(parsed: Any) -> dict[str, Any]:
@@ -363,41 +433,84 @@ class BackupLoginRuntime:
                         endpoints[base] = dict(record)
         return {"version": 1, "endpoints": endpoints}
 
-    def _load(self) -> dict[str, Any]:
-        if self._cache is not None:
-            return self._cache
+    def _stored(self) -> dict[str, Any]:
+        secret = self._vault.read(VAULT_SERVICE, VAULT_ACCOUNT)
         try:
-            secret = self._vault.read(VAULT_SERVICE, VAULT_ACCOUNT)
-            parsed = json.loads(secret) if secret else {}
-        except (OSError, ValueError):
-            parsed = {}
-        self._cache = self._normalise(parsed)
-        if self._cache["endpoints"] or not self.legacy_path.exists():
-            return self._cache
-        try:
-            legacy = self._normalise(json.loads(self.legacy_path.read_text(encoding="utf-8")))
-        except (OSError, ValueError):
-            return self._cache
-        if legacy["endpoints"]:
-            self._vault.write(VAULT_SERVICE, VAULT_ACCOUNT, json.dumps(legacy, ensure_ascii=False))
-            self.legacy_path.unlink(missing_ok=True)
-            self._cache = legacy
-        return self._cache
+            return self._normalise(json.loads(secret) if secret else {})
+        except ValueError:
+            return self._normalise(self._from_hex(secret or ""))
 
-    def _save(self, data: dict[str, Any]) -> None:
-        if len(data["endpoints"]) > MAX_ENDPOINTS:
-            raise RuntimeError("Backup login endpoint capacity has been reached.")
-        self._cache = data
-        if not data["endpoints"]:
-            self._vault.delete(VAULT_SERVICE, VAULT_ACCOUNT)
-            self.legacy_path.unlink(missing_ok=True)
-            return
+    @staticmethod
+    def _from_hex(secret: str) -> Any:
+        """What a macOS keychain reportedly gives back for text that is not ASCII.
+
+        `_write` stores ASCII only; this is for what older versions stored.
+        """
+        try:
+            return json.loads(bytes.fromhex(secret).decode("utf-8"))
+        except ValueError:
+            return {}
+
+    def _write(self, data: dict[str, Any]) -> None:
         self._vault.write(
             VAULT_SERVICE,
             VAULT_ACCOUNT,
-            json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            json.dumps(data, separators=(",", ":")),
         )
-        self.legacy_path.unlink(missing_ok=True)
+
+    def _load(self) -> dict[str, Any]:
+        """The stored logins. A read error is neither swallowed nor remembered (T-523).
+
+        Taken for "no logins", it made the next login overwrite those of every other endpoint.
+        """
+        data = self._cache
+        if data is None:
+            try:
+                data = self._stored()
+            except CredentialVaultBroken:
+                # Only what the old file holds, so this is not remembered: it is not the whole
+                # store. Nothing is written either: the vault puts the broken file aside only to
+                # keep a new or a renewed login (D-639).
+                data = self._with(self._normalise({}), self._legacy())
+            else:
+                data = self._cache = self._take_over(data, self._legacy())
+        return {**data, "endpoints": {**data["endpoints"], **self._unstored}}
+
+    def _legacy(self) -> dict[str, Any]:
+        """What the old plaintext file still holds; empty without one or with a broken one."""
+        try:
+            return self._normalise(json.loads(self.legacy_path.read_text(encoding="utf-8")))
+        except (FileNotFoundError, ValueError):
+            return self._normalise({})
+
+    @staticmethod
+    def _with(data: dict[str, Any], legacy: dict[str, Any]) -> dict[str, Any]:
+        return {**data, "endpoints": {**legacy["endpoints"], **data["endpoints"]}}
+
+    def _take_over(self, data: dict[str, Any], legacy: dict[str, Any]) -> dict[str, Any]:
+        """The old file goes only once the vault was read back and holds all of it."""
+        merged = self._with(data, legacy)
+        if merged != data:
+            self._write(merged)
+            if self._stored() != merged:
+                raise CredentialVaultError("The credential vault did not keep the logins.")
+        if legacy["endpoints"]:
+            # If it cannot go yet, a later start tries again.
+            with suppress(OSError):
+                self.legacy_path.unlink(missing_ok=True)
+        return merged
+
+    def _save(self, data: dict[str, Any]) -> None:
+        """Store `data`, and believe it only once it is stored."""
+        if len(data["endpoints"]) > MAX_ENDPOINTS:
+            raise RuntimeError("Backup login endpoint capacity has been reached.")
+        self._write(data)
+        self._cache = data
+        self._unstored.clear()
+        # `data` holds what `_load` found in the old file, which is only a leftover now.
+        with suppress(OSError, CredentialVaultError):
+            if self.legacy_path.exists() and self._stored() == data:
+                self.legacy_path.unlink(missing_ok=True)
 
     def _read(self, base: str) -> dict[str, Any] | None:
         with self._lock:
@@ -409,12 +522,14 @@ class BackupLoginRuntime:
             data = self._load()
             if base not in data["endpoints"] and len(data["endpoints"]) >= MAX_ENDPOINTS:
                 raise RuntimeError("Backup login endpoint capacity has been reached.")
-            data["endpoints"][base] = dict(record)
-            self._save(data)
+            self._save({**data, "endpoints": {**data["endpoints"], base: dict(record)}})
+            self._renewal_failed.pop(base, None)
 
     def forget_cache(self) -> None:
         with self._lock:
             self._cache = None
+            self._unstored.clear()
+            self._renewal_failed.clear()
             self._probes.clear()
             self._probing.clear()
             for gateway in self._gateways.values():

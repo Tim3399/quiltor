@@ -161,6 +161,9 @@ EVENTS: dict[str, frozenset[str]] = {
     "backup.rotation_failed": frozenset(
         {"request_id", "world_id", "error_type", "errno", "errno_name"}
     ),
+    # The file of the backup logins could not be understood and was put aside for a new login
+    # (D-639). Nothing about the file or the servers in it.
+    "backup.login_store_set_aside": frozenset({"request_id"}),
     "storage.failed": frozenset(
         {"request_id", "code", "sqlite_code", "sqlite_name", "errno", "errno_name"}
     ),
@@ -183,6 +186,7 @@ EVENTS: dict[str, frozenset[str]] = {
             "backup.local_restore_request_invalid",
             "backup.local_restore_failed",
             "backup.login_start_failed",
+            "backup.logout_failed",
             "backup.login_callback_rejected",
             "backup.login_callback_failed",
             "backup.damaged_sources_failed",

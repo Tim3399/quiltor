@@ -313,8 +313,8 @@ class BackupUseCases:
     def complete_login(self, code: str, state: str, redirect_uri: str) -> None:
         self._login.complete(code, state, redirect_uri)
 
-    def access_token(self, endpoint: str) -> str:
-        return self._login.access_token(endpoint)
+    def access_token(self, endpoint: str, *, retry_now: bool = False) -> str:
+        return self._login.access_token(endpoint, retry_now=retry_now)
 
 
 __all__ = ["BackupUseCases"]

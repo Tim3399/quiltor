@@ -6,6 +6,7 @@ from quiltor.application.errors import (
     ApplicationForbidden,
     ApplicationGatewayError,
     ApplicationNotFound,
+    ApplicationUnavailable,
     InvalidApplicationInput,
 )
 
@@ -25,6 +26,12 @@ class BackupAuthorizationUnavailable(ApplicationForbidden):
 
 class BackupGatewayError(ApplicationGatewayError):
     code = "backup.gateway_failed"
+
+
+class BackupSignOutFailed(ApplicationUnavailable):
+    """The stored login could not be removed, so it still counts."""
+
+    code = "backup.sign_out_failed"
 
 
 class BackupSnapshotNotFound(ApplicationNotFound):
@@ -62,6 +69,7 @@ __all__ = [
     "BackupGatewayError",
     "BackupRequestInvalid",
     "BackupRestoreFailed",
+    "BackupSignOutFailed",
     "BackupSnapshotNotFound",
     "ConflictingRestoreRequest",
     "RestoreAlreadyDone",
