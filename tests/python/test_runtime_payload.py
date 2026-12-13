@@ -12,6 +12,8 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference import installer, runtime_payload
 from quiltor.infrastructure.inference.runtimes import llamacpp
 from quiltor.infrastructure.platform import system

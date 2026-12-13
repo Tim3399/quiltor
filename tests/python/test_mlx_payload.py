@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference import installer, mlx_payload
 from quiltor.infrastructure.inference.install_manifest import PINNED_MODELS
 from quiltor.infrastructure.inference.runtimes import mlx
