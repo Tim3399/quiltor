@@ -43,6 +43,12 @@ class Stop(BaseException):
     """The process ends here: no `except OSError` and no clean-up for one runs."""
 
 
+def _foreign_table(path: Path) -> None:
+    with contextlib.closing(connect(path)) as database:
+        database.execute("CREATE TABLE other (x)")
+        database.commit()
+
+
 @contextlib.contextmanager
 def simulated_hold(path: Path) -> Iterator[None]:
     """What Windows answers while another program has the file open and shares nothing."""
@@ -778,6 +784,50 @@ class HeldWorldTests(_World, unittest.TestCase):
         kept = [path for path in self.paths.worlds.glob(f"{self.database.name}-wal.orphan-*")]
         self.assertEqual([path.read_bytes() for path in kept], [stray])
         self.assertEqual(self._text(), TEXT)
+
+    def test_a_sound_file_without_a_world_is_not_listed_as_held(self) -> None:
+        """F-522-5: a creation that stopped right after opening the file leaves one."""
+        stray = self.paths.worlds / f"{'a' * 32}.sqlite3"
+        for name, make in {
+            "empty": lambda: connect(stray).close(),
+            "foreign table": lambda: _foreign_table(stray),
+        }.items():
+            with self.subTest(name), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+                make()
+                self.assertNotIn("a" * 32, self._listed())
+                self.assertNotIn("a" * 32, self._listed())
+                stray.unlink()
+
+    def test_a_restore_that_stopped_after_opening_the_file_can_be_done_again(self) -> None:
+        """F-522-6: the empty file it left counts as missing while one is put aside."""
+        backup = self._keep_backup()
+        self._damage("header")
+        damaged_worlds.put_aside(self.world, self.paths)
+        connect(self.database).close()  # the state a stop after `connect(db_path)` leaves
+        listed = self._listed()[self.world]
+        self.assertIs(listed.get("damaged"), True)
+        self.assertNotIn("held", listed)
+        before = sorted(self.backups.glob("backup-*.sqlite3"))
+        status, answer, _ = self._restore("local", backup)
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self._text(), TEXT)
+        self.assertEqual(sorted(self.backups.glob("backup-*.sqlite3")), before)
+
+    def test_a_sound_file_put_aside_goes_back_over_a_file_without_a_world(self) -> None:
+        """F-522-6, neighbour: what is at the place holds nothing, the file put aside the world."""
+        self._keep_backup()
+        _settle(self.database)
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        shutil.move(self.database, aside)
+        connect(self.database).close()
+        with patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+            listed = self._listed()[self.world]
+        self.assertNotIn("held", listed)
+        self.assertNotIn("damaged", listed)
+        self.assertFalse(aside.exists())
+        self._assert_sound(TEXT)
 
     # ------------------------------------------------------------------ guards (F-522-4)
 

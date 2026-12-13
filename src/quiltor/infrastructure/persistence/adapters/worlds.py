@@ -34,7 +34,11 @@ from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_s
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
-from quiltor.infrastructure.persistence.sqlite.world_state import file_state, world_held
+from quiltor.infrastructure.persistence.sqlite.world_state import (
+    file_state,
+    holds_no_world,
+    world_held,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -181,7 +185,8 @@ class SQLiteWorldRepository:
     def _sound_alone(self, world_id: str) -> bool:
         path = world_catalog.world_db_path(world_id, paths=self.paths)
         try:
-            return file_state(path) == "healthy"
+            # A sound file that holds no world is not one another program holds (F-522-5).
+            return file_state(path) == "healthy" and not holds_no_world(path)
         except FileNotFoundError:
             return False
 
