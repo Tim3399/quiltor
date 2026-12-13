@@ -64,6 +64,30 @@ def holds_no_world(path: Path) -> bool:
     return False
 
 
+def is_empty_database(path: Path) -> bool:
+    """Nothing in it at all: no table, and no log or journal with anything in it (F-522-7).
+
+    Only such a file may be removed; anything else without a world is set aside (D-641).
+    """
+
+    if any(_has_content(Path(f"{path}{suffix}")) for suffix in ("-wal", "-journal")):
+        return False
+    try:
+        if not has_database_header(path):
+            return False
+        with contextlib.closing(sqlite3.connect(immutable_uri(path), uri=True, timeout=1)) as db:
+            return db.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def _has_content(path: Path) -> bool:
+    try:
+        return path.stat().st_size > 0
+    except FileNotFoundError:
+        return False
+
+
 def _read(uri: str) -> FileState:
     try:
         with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1)) as database:
@@ -76,4 +100,4 @@ def _read(uri: str) -> FileState:
     return "healthy"
 
 
-__all__ = ["FileState", "file_state", "holds_no_world", "world_held"]
+__all__ = ["FileState", "file_state", "holds_no_world", "is_empty_database", "world_held"]
