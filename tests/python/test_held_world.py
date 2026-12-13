@@ -813,6 +813,22 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertEqual(self._text(), TEXT)
         self.assertEqual(sorted(self.backups.glob("backup-*.sqlite3")), before)
 
+    def test_a_sound_file_put_aside_goes_back_over_a_file_without_a_world(self) -> None:
+        """F-522-6, neighbour: what is at the place holds nothing, the file put aside the world."""
+        self._keep_backup()
+        _settle(self.database)
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        shutil.move(self.database, aside)
+        connect(self.database).close()
+        with patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+            listed = self._listed()[self.world]
+        self.assertNotIn("held", listed)
+        self.assertNotIn("damaged", listed)
+        self.assertFalse(aside.exists())
+        self._assert_sound(TEXT)
+
     # ------------------------------------------------------------------ guards (F-522-4)
 
     def _older_sound_file(self) -> Path:

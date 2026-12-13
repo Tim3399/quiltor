@@ -48,7 +48,11 @@ from quiltor.infrastructure.persistence.sqlite.set_aside import (
     put_aside,
     set_aside_files,
 )
-from quiltor.infrastructure.persistence.sqlite.world_state import file_state, world_held
+from quiltor.infrastructure.persistence.sqlite.world_state import (
+    file_state,
+    holds_no_world,
+    world_held,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -81,6 +85,10 @@ def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
     path = world_catalog.world_db_path(world_id, paths=paths)
     try:
         state = file_state(path)
+        if state == "healthy" and _stands_in_for_one_aside(world_id, path, paths):
+            # Out of the way first: a sound file put aside goes back to this place.
+            world_catalog._remove_database_files(path)
+            raise FileNotFoundError(path)
         if state == "damaged" and path.stat().st_size == 0 and not _has_copy(world_id, paths):
             # An empty file without any copy is a world whose creation stopped, not a damaged one.
             return None
@@ -90,6 +98,13 @@ def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
     except OSError:
         return "held"
     return None if state == "healthy" else state
+
+
+def _stands_in_for_one_aside(world_id: str, path: Path, paths: config.SQLitePaths) -> bool:
+    """A file without a world at the place of one put aside counts as missing, and goes: a
+    restore that stopped after opening it left it, and it holds nothing (F-522-6)."""
+
+    return _has_set_aside(world_id, paths) and holds_no_world(path)
 
 
 def _read_meta(database: sqlite3.Connection) -> dict[str, str]:

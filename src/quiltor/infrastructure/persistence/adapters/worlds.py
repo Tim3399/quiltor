@@ -280,9 +280,6 @@ class SQLiteWorldRepository:
     def put_aside(self, world_id: str) -> Path:
         return damaged_worlds.put_aside(world_id, self.paths)
 
-    def clear_place(self, world_id: str) -> None:
-        damaged_worlds.clear_place(world_id, self.paths)
-
     def check_local_backup(self, name: str, backups: Path) -> None:
         try:
             with restore.staged_backup(name, backups):
