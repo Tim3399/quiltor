@@ -43,9 +43,11 @@ class Stop(BaseException):
     """The process ends here: no `except OSError` and no clean-up for one runs."""
 
 
-def _foreign_table(path: Path) -> None:
+def _foreign_table(path: Path, *, row: bool = False) -> None:
     with contextlib.closing(connect(path)) as database:
         database.execute("CREATE TABLE other (x)")
+        if row:
+            database.execute("INSERT INTO other VALUES ('a row of something else')")
         database.commit()
 
 
@@ -828,6 +830,37 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertNotIn("damaged", listed)
         self.assertFalse(aside.exists())
         self._assert_sound(TEXT)
+
+    def test_a_file_without_a_world_that_holds_anything_is_kept_not_removed(self) -> None:
+        """F-522-7: only an empty file goes; one with a table or an open journal is set aside."""
+        journal = b"J: an open rollback journal. " * 40
+        for name, make in {
+            "a foreign table with a row": lambda: _foreign_table(self.database, row=True),
+            "an open rollback journal": lambda: (
+                connect(self.database).close(),
+                Path(f"{self.database}-journal").write_bytes(journal),
+            ),
+        }.items():
+            with self.subTest(name):
+                self._make()
+                backup = self._keep_backup()
+                self._damage("header")
+                damaged_worlds.put_aside(self.world, self.paths)
+                make()
+                content = {
+                    path.name: path.read_bytes()
+                    for path in self.paths.worlds.glob(f"{self.database.name}*")
+                    # The index is rebuilt from the log; an empty log holds nothing.
+                    if not path.name.endswith("-shm") and path.stat().st_size
+                }
+                self.assertIs(self._listed()[self.world].get("damaged"), True)
+                kept = {
+                    path.name.split(".orphan-")[0]: path.read_bytes()
+                    for path in self.paths.worlds.glob(f"{self.database.name}*.orphan-*")
+                }
+                self.assertEqual(kept, content)
+                self.assertEqual(self._restore("local", backup)[0], 200)
+                self.assertEqual(self._text(), TEXT)
 
     # ------------------------------------------------------------------ guards (F-522-4)
 

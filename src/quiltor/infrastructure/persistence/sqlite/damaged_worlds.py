@@ -51,6 +51,7 @@ from quiltor.infrastructure.persistence.sqlite.set_aside import (
 from quiltor.infrastructure.persistence.sqlite.world_state import (
     file_state,
     holds_no_world,
+    is_empty_database,
     world_held,
 )
 
@@ -86,8 +87,12 @@ def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
     try:
         state = file_state(path)
         if state == "healthy" and _stands_in_for_one_aside(world_id, path, paths):
-            # Out of the way first: a sound file put aside goes back to this place.
-            world_catalog._remove_database_files(path)
+            # Out of the way first: a sound file put aside goes back to this place. Only an
+            # empty one goes; anything else is kept beside it (F-522-7, D-641).
+            if is_empty_database(path):
+                world_catalog._remove_database_files(path)
+            else:
+                _keep_as_orphan(path)
             raise FileNotFoundError(path)
         if state == "damaged" and path.stat().st_size == 0 and not _has_copy(world_id, paths):
             # An empty file without any copy is a world whose creation stopped, not a damaged one.
@@ -100,9 +105,28 @@ def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
     return None if state == "healthy" else state
 
 
+def _keep_as_orphan(path: Path) -> None:
+    """Rename a file that holds no world, and its logs, to `<name>.orphan-<moment>`.
+
+    The logs go first and the file last: a stop in between leaves the file at the place,
+    which the next look judges again, and nothing is lost.
+    """
+
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
+    for suffix in ("-wal", "-journal", ""):
+        source = Path(f"{path}{suffix}")
+        if suffix and source.exists() and source.stat().st_size == 0:
+            # An empty log holds nothing; a reading may have left it.
+            world_catalog._retry_while_held(partial(_unlink, source))
+        elif source.exists():
+            target = source.with_name(f"{source.name}.orphan-{stamp}")
+            world_catalog._retry_while_held(partial(os.rename, source, target))
+    world_catalog._retry_while_held(partial(_unlink, Path(f"{path}-shm")))
+
+
 def _stands_in_for_one_aside(world_id: str, path: Path, paths: config.SQLitePaths) -> bool:
-    """A file without a world at the place of one put aside counts as missing, and goes: a
-    restore that stopped after opening it left it, and it holds nothing (F-522-6)."""
+    """A file without a world at the place of one put aside counts as missing: a restore that
+    stopped after opening it leaves one (F-522-6). It goes when empty, else is kept aside."""
 
     return _has_set_aside(world_id, paths) and holds_no_world(path)
 
