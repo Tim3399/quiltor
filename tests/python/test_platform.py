@@ -6,6 +6,8 @@ import ast
 import base64
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -16,7 +18,8 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.infrastructure.platform import directories
+from quiltor.infrastructure.platform import directories, system
+from quiltor.infrastructure.platform.adapters import credentials
 from quiltor.infrastructure.platform.adapters.credentials import (
     LEFTOVER_AGE,
     WRITER,
@@ -44,6 +47,7 @@ from quiltor.infrastructure.platform.runtime_target import (
     parse_profile,
     target_for_profile,
 )
+from tests.python.narrowing import present
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -540,6 +544,72 @@ class DpapiFileTests(unittest.TestCase):
         self.assertEqual(len(taken), 1)
         self.assertEqual(vault.read("service", "account"), "new")
         self.assertEqual(set(self._files(vault)), {"vault"})
+
+    @staticmethod
+    def _held() -> PermissionError:
+        """What Windows raises while another process has the file open (F-529-4)."""
+        error = PermissionError(13, "Access is denied", None, 5)
+        if getattr(error, "winerror", None) != 5:
+            error.winerror = 5  # type: ignore[attr-defined]  # not on POSIX
+        return error
+
+    def test_a_vault_file_another_process_has_open_is_read_and_written_a_moment_later(self):
+        for name in ("read_bytes", "replace"):
+            with self.subTest(name):
+                vault = self._vault()
+                vault.write("service", "account", "old")
+                real, refused = getattr(Path, name), []
+
+                def held_twice(path, *args, real=real, refused=refused):
+                    the_vault = path.name == "vault" or path.suffix == ".tmp"
+                    if the_vault and len(refused) < 2:
+                        refused.append(path)
+                        raise self._held()
+                    return real(path, *args)
+
+                with patch.object(Path, name, held_twice):
+                    vault.write("service", "account", "new")
+                self.assertEqual(len(refused), 2)
+                self.assertEqual(vault.read("service", "account"), "new")
+
+    def test_a_vault_file_held_too_long_is_an_error_not_empty_and_not_stored(self):
+        for name in ("read_bytes", "replace"):
+            with self.subTest(name):
+                vault = self._vault()
+                vault.write("service", "account", "old")
+                before = self._files(vault)
+                with (
+                    patch.object(credentials, "HELD_RETRY_DELAYS", (0.01,)),
+                    patch.object(Path, name, side_effect=self._held()),
+                    self.assertRaises(PermissionError),
+                ):
+                    vault.write("service", "account", "new")
+                self.assertEqual(self._files(vault), before)
+                self.assertEqual(vault.read("service", "account"), "old")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
+    def test_a_vault_file_another_process_reads_is_written_after_it(self):
+        """A real second process holds the file open for reading, as Windows sees it."""
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys, time\n"
+                "with open(sys.argv[1], 'rb') as held:\n"
+                "    print('open', flush=True)\n"
+                "    time.sleep(0.5)\n",
+                str(vault.path),
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(present(holder.stdout).close)
+        self.addCleanup(holder.wait, 10)
+        self.assertEqual(present(holder.stdout).readline().strip(), "open")
+        vault.write("service", "account", "new")
+        self.assertEqual(vault.read("service", "account"), "new")
 
     def test_every_file_is_created_for_its_owner_only(self):
         """Seen at the call, so it is checked on Windows as well."""

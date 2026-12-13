@@ -55,6 +55,33 @@ class InMemoryCredentialVault:
 #: How old the unfinished file of another process has to be before it counts as stopped. A
 #: write takes milliseconds; this only has to outlast a very slow disk (T-529).
 LEFTOVER_AGE = 600.0
+#: How long a read or a write of the vault file waits while another process has it open: about
+#: 1.55 s in all, the steps of the other waits for a held file (T-535).
+HELD_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+#: Windows refuses with these while another process has the file open: access denied (a
+#: replace onto a file being read), sharing and lock violation.
+_HELD_WINERRORS = (5, 32, 33)
+
+
+def _while_another_holds[T](action: Callable[[], T]) -> T:
+    """`action`, again for a moment while another process has the vault file open (F-529-4).
+
+    Windows lets no file be replaced while another process reads it, and no file be read while
+    it is being replaced. Every Quiltor process reads before it writes, so two of them meet
+    here. After the last step the refusal is raised as it is: a read that failed is never "no
+    login", and a write that failed is never taken for stored.
+    """
+    for delay in (*HELD_RETRY_DELAYS, None):
+        try:
+            return action()
+        except PermissionError as error:
+            held = getattr(error, "winerror", None) in _HELD_WINERRORS
+            if not held or delay is None:
+                raise
+            time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 #: Marks the unfinished files of this process, drawn once (T-529).
 WRITER = "w" + token_hex(8)
 _MARK = re.compile(r"w[0-9a-f]{16}")
@@ -84,7 +111,7 @@ class RestrictedFileCredentialVault:
         # readable in a moment, and taken for "empty", the next write dropped every other entry
         # (T-523).
         try:
-            stored = self.path.read_bytes()
+            stored = _while_another_holds(self.path.read_bytes)
         except FileNotFoundError:
             # A start that ended while a broken file was being replaced: the old one is aside
             # already, the new one is complete but not in its place yet.
@@ -161,17 +188,17 @@ class RestrictedFileCredentialVault:
             # First: without the vault itself, a replacement would be taken for it.
             for leftover in (self._replacement, *self._unfinished()):
                 leftover.unlink(missing_ok=True)
-            self.path.unlink(missing_ok=True)
+            _while_another_holds(lambda: self.path.unlink(missing_ok=True))
             return
         written = self._written(secrets)
         try:
             try:
-                written.replace(self.path)
+                _while_another_holds(lambda: written.replace(self.path))
             except FileNotFoundError:
                 # Taken away by another process that took it for a stopped write, after a
                 # clock jump or by a version before this one: written once more (T-529).
                 written = self._written(secrets)
-                written.replace(self.path)
+                _while_another_holds(lambda: written.replace(self.path))
         except OSError:
             with suppress(OSError):
                 written.unlink()
@@ -442,6 +469,7 @@ def default_credential_vault(on_set_aside: Callable[[], None] | None = None) -> 
 
 
 __all__ = [
+    "HELD_RETRY_DELAYS",
     "LEFTOVER_AGE",
     "WRITER",
     "InMemoryCredentialVault",
