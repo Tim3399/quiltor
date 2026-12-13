@@ -7,6 +7,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -62,11 +63,16 @@ class MlxCompletenessTests(unittest.TestCase):
         with (
             patch.object(installer, "is_store_distribution", return_value=False),
             patch.object(installer, "is_apple_silicon", return_value=True),
-            patch.object(installer.subprocess, "run") as run,
+            patch.object(installer.subprocess, "run", side_effect=self.pip) as run,
             contextlib.redirect_stdout(io.StringIO()),
         ):
             installer.install_mlx_runtime(paths=self.paths)
         return ["pip" if "pip" in call.args[0] else "venv" for call in run.call_args_list]
+
+    def pip(self, command: list[str], **_options) -> None:
+        """A pip run that finishes every package, as a real one would."""
+        if "pip" in command:
+            self.environment(*mlx_payload.PACKAGES)
 
     def install_model(self, *, stop_at: str = "") -> list[str]:
         fetched: list[str] = []
@@ -99,6 +105,7 @@ class MlxCompletenessTests(unittest.TestCase):
         self.model_files(*FILES)
         for packages in ((), ("mlx",), ("mlx", "llguidance")):
             with self.subTest(packages):
+                shutil.rmtree(self.packages, ignore_errors=True)
                 self.environment(*packages)
                 self.assertFalse(installer.is_configured(self.paths.home))
                 self.assertFalse(self.starts())
@@ -142,6 +149,78 @@ class MlxCompletenessTests(unittest.TestCase):
         self.assertFalse(mlx_payload.model_unfinished(self.model))
         self.model_files("model.safetensors.index.json")
         self.assertTrue(mlx_payload.model_unfinished(self.model))
+
+    def test_a_package_pip_calls_satisfied_is_reinstalled_by_force(self):
+        # Probe V1 of the review: pip leaves a package without RECORD as it is.
+        self.environment(*mlx_payload.PACKAGES)
+        (self.packages / "mlx_lm-1.0.dist-info" / "RECORD").unlink()
+        commands: list[list[str]] = []
+        repaired: list[str] = []
+
+        def pip(command: list[str], **_options) -> None:
+            commands.append(command)
+            if "--force-reinstall" in command:
+                repaired.append(Path(command[-1]).read_text(encoding="utf-8"))
+                self.environment(*mlx_payload.PACKAGES)
+
+        with (
+            patch.object(installer, "is_store_distribution", return_value=False),
+            patch.object(installer, "is_apple_silicon", return_value=True),
+            patch.object(installer.subprocess, "run", side_effect=pip),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            installer.install_mlx_runtime(paths=self.paths)
+        self.assertIn("Installed MLX runtime", said.getvalue())
+        self.assertEqual(len(repaired), 1)
+        forced = commands[-1]
+        self.assertIn("--require-hashes", forced)
+        self.assertIn("--no-deps", forced)
+        names = [line.split("==")[0] for line in repaired[0].splitlines() if "==" in line]
+        self.assertEqual(names, ["mlx-lm"])
+        self.assertIn("--hash=sha256:", repaired[0])
+        self.assertEqual(mlx_payload.missing_packages(self.venv), [])
+
+    def test_a_package_that_stays_incomplete_fails_the_installation(self):
+        self.environment("mlx", "llguidance")
+        with (
+            patch.object(installer, "is_store_distribution", return_value=False),
+            patch.object(installer, "is_apple_silicon", return_value=True),
+            patch.object(installer.subprocess, "run"),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+            self.assertRaises(SystemExit) as failure,
+        ):
+            installer.install_mlx_runtime(paths=self.paths)
+        self.assertIn("mlx_lm", str(failure.exception))
+        self.assertNotIn("Installed MLX runtime", said.getvalue())
+
+    def test_a_part_beside_its_whole_file_is_a_leftover(self):
+        # Probe M1 of the review.
+        self.environment(*mlx_payload.PACKAGES)
+        self.model_files(*FILES)
+        (self.model / "model.safetensors.part").write_text("cut")
+        self.assertFalse(mlx_payload.model_unfinished(self.model))
+        self.assertTrue(self.starts())
+        (self.model / "model.safetensors").unlink()
+        self.assertTrue(mlx_payload.model_unfinished(self.model))
+
+    def test_a_model_installing_cannot_finish_says_what_to_do(self):
+        # Probe M2 of the review: the index of a split upload beside one whole file.
+        self.model = self.paths.mlx_models / REPOSITORY.split("/")[-1]
+        self.model_files(*FILES)
+        index = {"weight_map": {"a": "model-00001-of-00002.safetensors"}}
+        (self.model / "model.safetensors.index.json").write_text(json.dumps(index))
+        self.assertTrue(mlx_payload.model_unfinished(self.model))
+        with self.assertRaises(SystemExit) as failure:
+            self.install_model()
+        message = str(failure.exception)
+        self.assertIn("model-00001-of-00002.safetensors", message)
+        self.assertIn("install again", message)
+
+    def test_something_that_is_no_folder_is_no_model(self):
+        self.paths.mlx_models.mkdir(parents=True)
+        self.model.write_text("not a folder")
+        self.assertEqual(mlx_payload.unfinished_files(self.model), [self.model.name])
+        self.assertEqual(mlx_payload.finished_models(self.paths.mlx_models), [])
 
     def test_doubt_counts_as_complete(self):
         self.environment()

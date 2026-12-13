@@ -307,7 +307,7 @@ class OlderInstallationTests(_Home):
                     runtime_payload.write_note(self.runtime, sizes)
                 held = PermissionError(13, "held")
                 with (
-                    patch.object(Path, "read_bytes", side_effect=held),
+                    patch.object(Path, "open", side_effect=held),
                     patch.object(Path, "read_text", side_effect=held),
                     patch.object(Path, "stat", side_effect=held),
                 ):
@@ -408,6 +408,83 @@ class HeldFilesOnWindowsTests(_Home):
         self.assertTrue((self.published / "llama.dll").exists())
         self.install()
         self.assertIsNotNone(self.found())
+
+
+class BuildsOfOnesOwnTests(_Home):
+    def test_a_build_whose_ggml_comes_from_the_system_keeps_running(self):
+        # Probe L3 of the review: ggml-base and its CPU backends lie in a system folder.
+        system_folder = self.root / "lib"
+        local = {"ggml-base.dll", "ggml-cpu-x64.dll", "ggml-cpu-zen4.dll"}
+        fill(self.runtime, {name: body for name, body in WINDOWS.items() if name not in local})
+        fill(system_folder, {name: WINDOWS[name] for name in local})
+        with patch.object(runtime_payload, "_system_folders", return_value=[system_folder]):
+            self.assertEqual(self.found(), self.runtime / "llama-server.exe")
+
+    def test_a_published_folder_with_files_of_ones_own_is_kept_aside(self):
+        self.install()
+        (self.published / "ggml-cuda.dll").write_bytes(b"a build of one's own")
+        (self.published / "ggml.dll").unlink()
+        self.assertIsNone(self.found())
+        said = self.install()
+        kept = self.runtime / "llamacpp.previous"
+        self.assertIn(str(kept), said)
+        self.assertEqual((kept / "ggml-cuda.dll").read_bytes(), b"a build of one's own")
+        self.assertEqual(self.found(), self.published / "llama-server.exe")
+        self.assertEqual(self.workspaces(), [])
+
+    def test_a_changed_size_counts_as_ones_own_too_and_nothing_is_overwritten(self):
+        self.install()
+        (self.runtime / "llamacpp.previous").mkdir()
+        (self.published / "ggml.dll").write_bytes(b"patched")
+        (self.published / "llama.dll").unlink()
+        said = self.install()
+        self.assertIn("llamacpp.previous-2", said)
+        self.assertEqual(
+            (self.runtime / "llamacpp.previous-2" / "ggml.dll").read_bytes(), b"patched"
+        )
+
+    def test_a_folder_of_only_quiltors_files_is_replaced_without_a_copy(self):
+        self.install()
+        (self.published / "ggml.dll").unlink()
+        said = self.install()
+        self.assertNotIn("previous", said)
+        self.assertEqual(sorted(item.name for item in self.runtime.iterdir()), ["llamacpp"])
+
+
+class DamagedFilesTests(_Home):
+    def test_no_damaged_byte_lets_an_error_out_of_the_check(self):
+        # Probe P1 of the review: one byte at a time, in each format the check reads.
+        images = {
+            "pe": WINDOWS["llama-server-impl.dll"],
+            "elf": LINUX["llama-server"],
+            "macho": MACOS["llama-server"],
+        }
+        target = self.root / "image"
+        read = runtime_payload._read_imports.__wrapped__
+        for label, image in images.items():
+            with self.subTest(label):
+                for position in range(len(image)):
+                    for value in (0xFF, 0x80):
+                        damaged = bytearray(image)
+                        damaged[position] = value
+                        target.write_bytes(bytes(damaged))
+                        try:
+                            read(target, 0, 0)
+                        except Exception as error:
+                            self.fail(f"byte {position} = {value:#x}: {error!r}")
+
+    def test_an_empty_file_is_not_understood(self):
+        target = self.root / "empty"
+        target.write_bytes(b"")
+        self.assertEqual(runtime_payload._read_imports.__wrapped__(target, 0, 0), ())
+
+    def test_only_the_headers_are_read_not_the_whole_file(self):
+        # Note N3: a GPU build's library can weigh hundreds of megabytes.
+        target = self.root / "large.dll"
+        target.write_bytes(WINDOWS["llama.dll"] + bytes(4 * 1024 * 1024))
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("read whole")):
+            imports = runtime_payload._read_imports.__wrapped__(target, 0, 0)
+        self.assertEqual(imports, ("ggml-base.dll",))
 
 
 if __name__ == "__main__":

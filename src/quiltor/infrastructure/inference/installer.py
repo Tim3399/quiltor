@@ -386,13 +386,21 @@ def _stage_runtime(payload: list[Path], stage: Path, binary_name: str) -> None:
         raise _runtime_failure(f"{', '.join(missing)} is missing")
 
 
-def _publish_runtime(stage: Path, target: Path, aside: Path, binary_name: str) -> None:
-    """Put the finished folder in place in one rename; on failure the old one is back."""
+def _publish_runtime(stage: Path, target: Path, aside: Path, binary_name: str) -> Path | None:
+    """Put the finished folder in place in one rename; on failure the old one is back.
+
+    An old folder holding only Quiltor's own files goes to ``aside`` and is removed with the
+    workspace. One the user changed is kept beside the new one; its place is returned.
+    """
     moved = False
+    kept: Path | None = None
     try:
         if target.exists():
             if not runtime_payload.missing_files(target, binary_name):
-                return  # another installation finished first
+                return None  # another installation finished first
+            if runtime_payload.foreign_changes(target):
+                kept = _free_name(target.with_name(f"{target.name}.previous"))
+                aside = kept
             _with_retries(lambda: target.rename(aside))
             moved = True
         _with_retries(lambda: stage.rename(target))
@@ -401,6 +409,15 @@ def _publish_runtime(stage: Path, target: Path, aside: Path, binary_name: str) -
             with contextlib.suppress(OSError):
                 _with_retries(lambda: aside.rename(target))
         raise _runtime_failure("its folder could not be put in place", exc) from None
+    return kept
+
+
+def _free_name(path: Path) -> Path:
+    candidate, number = path, 1
+    while candidate.exists() or candidate.is_symlink():
+        number += 1
+        candidate = path.with_name(f"{path.name}-{number}")
+    return candidate
 
 
 def install_runtime(
@@ -475,11 +492,13 @@ def install_runtime(
             raise _runtime_failure("its folder could not be created", exc) from None
         try:
             _stage_runtime(payload, workspace / "new", binary_name)
-            _publish_runtime(workspace / "new", target, workspace / "old", binary_name)
+            kept = _publish_runtime(workspace / "new", target, workspace / "old", binary_name)
         except OSError as exc:
             raise _runtime_failure("its files could not be prepared", exc) from None
         finally:
             shutil.rmtree(workspace, ignore_errors=True)
+    if kept is not None:
+        print(f"Kept the previous runtime folder, which held changed files, at {kept}")
     print(f"Installed {target / binary_name}")
 
 
@@ -562,9 +581,61 @@ def install_mlx_runtime(
         ],
         check=True,
     )
+    _repair_mlx_packages(venv_python, selected.mlx_venv)
     print(f"Installed MLX runtime at {selected.mlx_venv}")
     if on_progress:
         on_progress("Runtime", 100)
+
+
+def _repair_mlx_packages(venv_python: Path, venv: Path) -> None:
+    """Reinstall what pip calls present but left unrecorded; fail if it is still missing."""
+    missing = mlx_payload.missing_packages(venv)
+    if not missing:
+        return
+    # pip answers "already satisfied" for a package without RECORD, so only a forced
+    # reinstall of exactly these packages, from the same hash-bound lock, repairs them.
+    print(f"Reinstalling incomplete MLX packages: {', '.join(missing)} ...")
+    lock = resources.sidecar_asset(MLX_REQUIREMENTS_ASSET).read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as folder:
+        requirements = Path(folder) / "repair.txt"
+        requirements.write_text(_lock_entries(lock, missing), encoding="utf-8")
+        subprocess.run(
+            [
+                str(venv_python),
+                "-m",
+                "pip",
+                "install",
+                "--require-hashes",
+                "--only-binary=:all:",
+                "--force-reinstall",
+                "--no-deps",
+                "-r",
+                str(requirements),
+            ],
+            check=True,
+        )
+    still = mlx_payload.missing_packages(venv)
+    if still:
+        raise SystemExit(
+            f"The MLX runtime was not installed: {', '.join(still)} is incomplete. Please try again."
+        )
+
+
+def _lock_entries(lock: str, packages: list[str]) -> str:
+    """The entries of the lock, hashes included, that install the named packages."""
+
+    def normal(name: str) -> str:
+        return re.sub(r"[-_.]+", "_", name).casefold()
+
+    wanted = {normal(name) for name in packages}
+    entries: list[str] = []
+    keep = False
+    for line in lock.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):
+            keep = normal(re.split(r"[=<>!~ ;\\[]", line, maxsplit=1)[0]) in wanted
+        if keep and not line.startswith("#"):
+            entries.append(line)
+    return "\n".join(entries) + "\n"
 
 
 def install_mlx_model(
@@ -611,6 +682,15 @@ def install_mlx_model(
             else None,
         )
     unfinished.unlink(missing_ok=True)
+    # The repository may not publish what the folder still waits for (an index of an older,
+    # split upload beside a whole file); then installing again would not help either.
+    left = mlx_payload.unfinished_files(target_dir)
+    if left:
+        raise SystemExit(
+            f"The MLX model {repository_leaf} is still incomplete: {', '.join(left)} is missing "
+            f"and is not published by {repo}. Move the folder {repository_leaf} out of the MLX "
+            "models folder and install again."
+        )
     print(f"Installed MLX model at {target_dir}")
 
 

@@ -40,18 +40,31 @@ def missing_packages(venv: Path) -> list[str]:
 
 def model_unfinished(model: Path) -> bool:
     """True when a download into this folder was interrupted."""
-    if not absent(model / UNFINISHED) or absent(model / "config.json"):
-        return True
+    return bool(unfinished_files(model))
+
+
+def unfinished_files(model: Path) -> list[str]:
+    """What keeps this model from being finished; empty when it is, or cannot be told.
+
+    Something that is not a folder at all is not a model, so it is never finished.
+    """
     try:
-        if any(name.endswith(".part") for name in os.listdir(model)):
-            return True
+        if not model.is_dir():
+            return [model.name]
+        names = os.listdir(model)
     except OSError:
-        return False
+        return []
+    if not absent(model / UNFINISHED):
+        return [UNFINISHED]
+    if absent(model / "config.json"):
+        return ["config.json"]
+    # A .part whose file is complete beside it is a leftover, not a running download.
+    parts = [name for name in names if name.endswith(".part") and absent(model / name[:-5])]
     needed = _weights(model)
     for repository, pin in PINNED_MODELS.items():
         if repository.rsplit("/", 1)[-1] == model.name:
             needed |= set(pin.files) - _NOT_LOADED
-    return any(absent(model / name) for name in needed)
+    return sorted(parts + [name for name in needed if absent(model / name)])
 
 
 def finished_models(folder: Path) -> list[Path]:
@@ -68,4 +81,11 @@ def _weights(model: Path) -> set[str]:
         return set()
 
 
-__all__ = ["PACKAGES", "UNFINISHED", "finished_models", "missing_packages", "model_unfinished"]
+__all__ = [
+    "PACKAGES",
+    "UNFINISHED",
+    "finished_models",
+    "missing_packages",
+    "model_unfinished",
+    "unfinished_files",
+]

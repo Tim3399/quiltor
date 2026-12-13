@@ -13,10 +13,13 @@ from __future__ import annotations
 
 import functools
 import json
+import mmap
 import os
 import re
 import struct
 from pathlib import Path
+
+_Image = bytes | mmap.mmap
 
 FOLDER = "llamacpp"
 NOTE = "quiltor-installed.json"
@@ -71,7 +74,9 @@ def missing_libraries(folder: Path, binary_name: str) -> list[str]:
             missing.append(name)
     # The CPU backends are opened while the server runs, so no import names them. One of the
     # variants is enough; without ggml-base (older builds) the CPU code is part of ggml itself.
-    if any(_GGML_BASE.match(name) for name in seen) and not _has_cpu_backend(folder, seen):
+    # A ggml-base from the system loads its backends from there, so only a local one counts.
+    local_base = any(_GGML_BASE.match(name) and not absent(folder / name) for name in seen)
+    if local_base and not _has_cpu_backend(folder, seen):
         missing.append("ggml-cpu")
     return sorted(missing)
 
@@ -83,6 +88,21 @@ def _has_cpu_backend(folder: Path, seen: set[str]) -> bool:
         return any(_GGML_CPU.match(name) for name in os.listdir(folder))
     except OSError:
         return True
+
+
+def foreign_changes(folder: Path) -> bool:
+    """True unless the folder holds nothing but files of Quiltor's note, in the noted sizes.
+
+    A folder Quiltor may replace without asking; anything else in it is the user's.
+    """
+    sizes = _read_note(folder)
+    if sizes is None:
+        return True
+    try:
+        names = [name for name in os.listdir(folder) if name != NOTE]
+    except OSError:
+        return True
+    return any(name not in sizes or absent(folder / name, sizes[name]) for name in names)
 
 
 def absent(path: Path, size: int | None = None) -> bool:
@@ -124,22 +144,35 @@ def _imports(path: Path) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=128)
 def _read_imports(path: Path, _size: int, _changed: int) -> tuple[str, ...]:
-    """Libraries the file cannot load without; empty when the format is not understood."""
-    data = path.read_bytes()
+    """Libraries the file cannot load without; empty when the format is not understood.
+
+    The file is mapped, not read: only the pages of its headers are touched, so a library of
+    several hundred megabytes costs no more memory than a small one. Whatever goes wrong while
+    reading a damaged file means "not understood".
+    """
     try:
-        if data[:2] == b"MZ":
-            return tuple(_pe_imports(data))
-        if data[:6] == b"\x7fELF\x02\x01":
-            return tuple(_elf_imports(data))
-        if data[:4] == b"\xcf\xfa\xed\xfe":
-            return tuple(_macho_imports(data))
-    except (struct.error, ValueError, IndexError):
+        with (
+            path.open("rb") as handle,
+            mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as data,
+        ):
+            if data[:2] == b"MZ":
+                return tuple(_pe_imports(data))
+            if data[:6] == b"\x7fELF\x02\x01":
+                return tuple(_elf_imports(data))
+            if data[:4] == b"\xcf\xfa\xed\xfe":
+                return tuple(_macho_imports(data))
+    except Exception:  # noqa: BLE001, S110 - a damaged file must never stop the check
         pass
     return ()
 
 
-def _text(data: bytes, offset: int) -> str:
-    return data[offset : data.index(b"\0", offset)].decode("utf-8", "replace")
+def _text(data: _Image, offset: int) -> str:
+    if offset < 0:
+        raise ValueError("Offset lies before the file.")
+    end = data.find(b"\0", offset)
+    if end < 0:
+        raise ValueError("Text runs past the end of the file.")
+    return data[offset:end].decode("utf-8", "replace")
 
 
 def _file_offset(address: int, areas: list[tuple[int, int, int]]) -> int:
@@ -149,7 +182,7 @@ def _file_offset(address: int, areas: list[tuple[int, int, int]]) -> int:
     raise ValueError("Address lies outside the file.")
 
 
-def _pe_imports(data: bytes) -> list[str]:
+def _pe_imports(data: _Image) -> list[str]:
     """The import table of a Windows image; delay-loaded libraries are not in it."""
     header = struct.unpack_from("<I", data, 60)[0]
     sections, optional_size = (
@@ -175,7 +208,7 @@ def _pe_imports(data: bytes) -> list[str]:
     return names
 
 
-def _elf_imports(data: bytes) -> list[str]:
+def _elf_imports(data: _Image) -> list[str]:
     """DT_NEEDED of a 64-bit little-endian ELF file that looks for libraries beside itself."""
     headers = struct.unpack_from("<Q", data, 32)[0]
     entry_size, count = struct.unpack_from("<HH", data, 54)
@@ -200,7 +233,7 @@ def _elf_imports(data: bytes) -> list[str]:
     return [_text(data, strings + value) for tag, value in tags if tag == 1]
 
 
-def _macho_imports(data: bytes) -> list[str]:
+def _macho_imports(data: _Image) -> list[str]:
     """Libraries a 64-bit Mach-O file loads from beside itself; weak ones may be absent."""
     names, rpaths, command = [], [], 32
     for _ in range(struct.unpack_from("<I", data, 16)[0]):
@@ -225,6 +258,7 @@ __all__ = [
     "FOLDER",
     "NOTE",
     "absent",
+    "foreign_changes",
     "installed_binary",
     "missing_files",
     "missing_libraries",
