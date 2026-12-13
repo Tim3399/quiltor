@@ -90,6 +90,11 @@ def remote_worlds(handler, request: Request, app) -> None:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
         authorization = app.backup_authorization(endpoint, request.session)
+    except (PermissionError, RuntimeError):
+        return handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "list_remote_worlds"})
+        )
+    try:
         handler.send_json(
             {
                 "ok": True,
@@ -98,11 +103,10 @@ def remote_worlds(handler, request: Request, app) -> None:
             }
         )
     except ApplicationError as exc:
+        # The gateway turns what the backup server does wrong into an ApplicationError; anything
+        # else is a defect or local storage and goes to the server's own handler (T-537).
         _observe_failure(app, "backup.remote_worlds_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
-        _observe_failure(app, "backup.remote_worlds_failed", exc)
-        handler.send_exception(BackupGatewayError(params={"operation": "list_remote_worlds"}))
 
 
 @save("/api/backup")
@@ -167,6 +171,11 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
         authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
+    except (PermissionError, RuntimeError):
+        return handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
+        )
+    try:
         with app.lock:
             result = app.backups.restore_remote(
                 world_id,
@@ -179,13 +188,9 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         app.forget_world_damage(world_id)
         handler.send_json(result)
     except ApplicationError as exc:
+        # As in remote_worlds: the backup server's faults arrive as an ApplicationError (T-537).
         _observe_failure(app, "backup.remote_restore_failed", exc)
         handler.send_exception(exc)
-    except OSError as exc:
-        # Only a connection that failed is the backup server's fault. Any other
-        # exception is a defect here and goes to the server's own handler (T-537).
-        _observe_failure(app, "backup.remote_restore_failed", exc)
-        handler.send_exception(BackupGatewayError(params={"operation": "restore_remote"}))
 
 
 @save("/api/backups/restore")
