@@ -22,6 +22,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application.backups.damaged import WorldNotDamaged
+from quiltor.infrastructure.persistence import installing
 from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
 from quiltor.infrastructure.persistence.sqlite import (
     config,
@@ -861,6 +862,119 @@ class HeldWorldTests(_World, unittest.TestCase):
                 self.assertEqual(kept, content)
                 self.assertEqual(self._restore("local", backup)[0], 200)
                 self.assertEqual(self._text(), TEXT)
+
+    # ------------------------------------------------------------------ held logs (T-535)
+
+    def _strays_beside_a_world_put_aside(self) -> str:
+        backup = self._keep_backup()
+        self._damage("header")
+        Path(f"{self.database}-wal").write_bytes(b"X: the damaged file's own log. " * 40)
+        damaged_worlds.put_aside(self.world, self.paths)
+        Path(f"{self.database}-wal").write_bytes(b"Y: a log at the world's place. " * 40)
+        Path(f"{self.database}-journal").write_bytes(b"J: a journal at the place. " * 40)
+        return backup
+
+    @contextlib.contextmanager
+    def _renames_refused(self, suffix: str, times: int | None = None) -> Iterator[list[str]]:
+        """Another program holds the log at the place: renaming it is refused (`times` times)."""
+        real = os.rename
+        refused: list[str] = []
+
+        def rename(source: Any, target: Any, *args: Any, **options: Any) -> None:
+            if str(source).endswith(suffix) and (times is None or len(refused) < times):
+                refused.append(str(source))
+                raise PermissionError(errno.EACCES, "held by another program")
+            real(source, target, *args, **options)
+
+        with (
+            patch.object(installing, "HELD_RETRY_DELAYS", (0, 0, 0, 0, 0)),
+            patch.object(installing.os, "rename", rename),
+        ):
+            yield refused
+
+    def test_a_restore_waits_for_a_held_log_then_answers_busy_with_nothing_changed(self) -> None:
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        for name, suffix in {
+            "the first log": "-wal",
+            "the second, the first moved": "-journal",
+        }.items():
+            with self.subTest(name), self._renames_refused(suffix) as refused:
+                status, answer, _ = self._restore("local", backup)
+                self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+                self.assertEqual(len(refused), 6)  # the first try and five more
+                self.assertEqual(self._all_files(), before)
+        status, _, _ = self._restore("local", backup)
+        self.assertEqual(status, 200)
+        kept = sorted(
+            path.name.split(".orphan-")[0] for path in self.paths.worlds.glob("*.orphan-*")
+        )
+        self.assertEqual(kept, [f"{self.database.name}-journal", f"{self.database.name}-wal"])
+        self.assertEqual(self._text(), TEXT)
+
+    @contextlib.contextmanager
+    def _events(self) -> Iterator[list[tuple[str, dict[str, Any]]]]:
+        logger = self.server.application.observability.logger
+        seen: list[tuple[str, dict[str, Any]]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            seen.append((name, fields))
+            original(level, name, **fields)
+
+        with patch.object(type(logger), "event", staticmethod(event)):
+            yield seen
+
+    def test_every_restore_route_over_a_held_log_answers_busy_without_a_traceback(self) -> None:
+        """T-535: the routes that set logs at a missing world's place aside, over HTTP."""
+        version = self._keep_version()
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        for source, ref in {"local": backup, "version": version}.items():
+            with self.subTest(source), self._renames_refused("-journal"), self._events() as seen:
+                status, answer, _ = self._restore(source, ref)
+                self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+                self.assertEqual(self._all_files(), before)
+                names = [name for name, _ in seen]
+                self.assertNotIn("http.unhandled", names)
+                self.assertFalse([f for _, f in seen if "traceback" in f or "exc_info" in f])
+        self.assertEqual(self._restore("version", version)[0], 200)
+        self.assertEqual(self._text(), TEXT)
+
+    def test_a_log_held_for_a_moment_does_not_stop_a_restore(self) -> None:
+        backup = self._strays_beside_a_world_put_aside()
+        with self._renames_refused("-wal", times=2) as refused:
+            self.assertEqual(self._restore("local", backup)[0], 200)
+        self.assertEqual(len(refused), 2)
+        self.assertEqual(self._text(), TEXT)
+
+    @unittest.skipUnless(WINDOWS, "only Windows refuses to rename an open file")
+    def test_a_log_another_program_really_holds_stops_a_restore_as_busy(self) -> None:
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        with patch.object(installing, "HELD_RETRY_DELAYS", (0, 0, 0, 0, 0)):
+            with real_hold(Path(f"{self.database}-journal")):
+                status, answer, _ = self._restore("local", backup)
+            self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+            self.assertEqual(self._all_files(), before)
+            self.assertEqual(self._restore("local", backup)[0], 200)
+
+    def test_installing_a_world_stops_as_busy_before_anything_moves(self) -> None:
+        staged = Path(self.temp.name) / "staged.sqlite3"
+        shutil.copy(self.backups / self._keep_backup(), staged)
+        target = Path(self.temp.name) / "new" / "world.sqlite3"
+        target.parent.mkdir()
+        Path(f"{target}-wal").write_bytes(b"W" * 100)
+        Path(f"{target}-journal").write_bytes(b"J" * 100)
+        with self._renames_refused("-journal"):
+            with self.assertRaises(OSError) as raised:
+                installing.install_world(staged, target)
+        self.assertEqual(raised.exception.errno, errno.EBUSY)
+        self.assertEqual(
+            sorted(path.name for path in target.parent.iterdir()),
+            ["world.sqlite3-journal", "world.sqlite3-wal"],
+        )
+        self.assertEqual(Path(f"{target}-wal").read_bytes(), b"W" * 100)
 
     # ------------------------------------------------------------------ guards (F-522-4)
 
