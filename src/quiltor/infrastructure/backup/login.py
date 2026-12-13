@@ -11,6 +11,9 @@ from __future__ import annotations
 import hmac
 import json
 import math
+import os
+import secrets
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -22,6 +25,7 @@ from typing import Any, cast
 from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway, TokenEndpointRejected
+from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.ports import (
     CredentialVault,
@@ -41,6 +45,9 @@ REFRESH_LEEWAY = 30
 # After a renewal that failed, the next one waits this long, as for the app's own sign-in: each
 # attempt can take the issuer's whole time-out. What a person starts themself does not wait.
 RENEWAL_PAUSE = 60.0
+# How long a refused renewal waits for another process to store the one it has just made,
+# before it signs out (T-529).
+SIGN_OUT_GRACE = 1.0
 PROBE_TTL = 5.0
 PROBE_PATIENCE = 3.0
 MAX_PENDING = 256
@@ -49,6 +56,16 @@ MAX_ISSUERS = 16
 MAX_PROBES = 128
 VAULT_SERVICE = "app.quiltor.backup"
 VAULT_ACCOUNT = "endpoints"
+# Replaced by every process that writes the stored logins, so the others see that what they
+# remember is old with one stat instead of a read of the keychain (T-529). Not the lock file.
+CHANGE_MARKER = "backup-login.changed"
+
+
+def _expiry(record: dict[str, Any]) -> float:
+    try:
+        return float(record.get("expires_at", 0))
+    except (TypeError, ValueError):
+        return 0.0
 
 
 class BackupLoginRuntime:
@@ -68,6 +85,7 @@ class BackupLoginRuntime:
         clock: Callable[[], float] = time.time,
         allow_insecure_loopback: bool = False,
         gateway_factory: Callable[[str], StdlibIdentityGateway] | None = None,
+        change_marker: Path | Callable[[], Path] | None = None,
     ) -> None:
         if not client_id or len(client_id) > 255:
             raise ValueError("Invalid backup OAuth client id.")
@@ -77,6 +95,11 @@ class BackupLoginRuntime:
         self._clock = clock
         self._allow_insecure_loopback = allow_insecure_loopback
         self._gateway_factory = gateway_factory
+        self._change_marker = change_marker or (
+            lambda: directories.current().config / CHANGE_MARKER
+        )
+        #: how the change marker looked when `_cache` was read
+        self._cache_marker: tuple[int, int, int] | None = None
         self._lock = threading.RLock()
         self._pending: dict[str, dict[str, Any]] = {}
         #: what the vault holds; None until it could be read as a whole
@@ -377,19 +400,31 @@ class BackupLoginRuntime:
                 if failure is not None:
                     self._renewal_failed[base] = self._clock()
                     raise failure
-                if refreshed is None:
-                    # With a broken vault the record stays, and the issuer refuses it each time.
-                    with suppress(CredentialVaultBroken):
-                        self._sign_out(base, only=record)
+                if refreshed is not None:
+                    try:
+                        self._store(base, refreshed)
+                    except Exception:
+                        # The issuer may have spent the old refresh token. Forgetting the new
+                        # one because it could not be stored would end the login.
+                        self._unstored[base] = refreshed
+                        raise
+                    return str(refreshed["access_token"])
+            # Refused while the vault still holds the refused login. Almost always another
+            # process has just renewed it and is about to store that: it gets a moment, without
+            # holding anyone else up, before this login counts as ended (T-529).
+            time.sleep(SIGN_OUT_GRACE)
+            with self._lock:
+                current = self._read(base, fresh=True)
+                if current is None:
                     return ""
-                try:
-                    self._store(base, refreshed)
-                except Exception:
-                    # The issuer may have spent the old refresh token. Forgetting the new one
-                    # because it could not be stored would end the login.
-                    self._unstored[base] = refreshed
-                    raise
-                return str(refreshed["access_token"])
+                if current != record:
+                    if self._usable(current):
+                        return str(current.get("access_token", ""))
+                    raise self._not_renewed()
+                # With a broken vault the record stays, and the issuer refuses it each time.
+                with suppress(CredentialVaultBroken):
+                    self._sign_out(base, only=record)
+                return ""
 
     def status(self, base_url: str) -> dict[str, Any]:
         base = remote.canonical_endpoint(base_url)
@@ -435,7 +470,8 @@ class BackupLoginRuntime:
                 self._save({**data, "endpoints": remaining})
             else:
                 self._vault.delete(VAULT_SERVICE, VAULT_ACCOUNT)
-                self._cache = {**data, "endpoints": {}}
+                self._changed()
+                self._cache = None
                 self._unstored.clear()
 
     @staticmethod
@@ -477,6 +513,35 @@ class BackupLoginRuntime:
             VAULT_ACCOUNT,
             json.dumps(data, separators=(",", ":")),
         )
+        self._changed()
+
+    def _marker(self) -> Path:
+        marker = self._change_marker
+        return marker() if callable(marker) else marker
+
+    def _marker_state(self) -> tuple[int, int, int] | None:
+        """None: there is no marker, or it cannot be looked at."""
+        try:
+            seen = self._marker().stat()
+        except OSError:
+            return None
+        return (seen.st_ino, seen.st_mtime_ns, seen.st_size)
+
+    def _changed(self) -> None:
+        """Tell the other processes that the stored logins changed. Without it they find out
+        only when they write; nothing here fails a sign-in."""
+        with suppress(OSError):
+            marker = self._marker()
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            handle, name = tempfile.mkstemp(prefix=f".{marker.name}.", dir=marker.parent)
+            try:
+                with os.fdopen(handle, "w", encoding="ascii") as stream:
+                    stream.write(secrets.token_hex(8))
+                os.replace(name, marker)
+            except OSError:
+                with suppress(OSError):
+                    os.unlink(name)
+                raise
 
     def _load(self) -> dict[str, Any]:
         """The stored logins. A read error is neither swallowed nor remembered (T-523).
@@ -484,7 +549,12 @@ class BackupLoginRuntime:
         Taken for "no logins", it made the next login overwrite those of every other endpoint.
         """
         data = self._cache
+        if data is not None and self._marker_state() != self._cache_marker:
+            # Another process wrote since: what this one remembers may be a login signed out
+            # there, or miss one made or renewed there (F-529-2).
+            data = self._cache = None
         if data is None:
+            marker = self._marker_state()
             try:
                 data = self._stored()
             except CredentialVaultBroken:
@@ -494,7 +564,14 @@ class BackupLoginRuntime:
                 data = self._with(self._normalise({}), self._legacy())
             else:
                 data = self._cache = self._take_over(data, self._legacy())
-        return {**data, "endpoints": {**data["endpoints"], **self._unstored}}
+                self._cache_marker = marker if marker == self._marker_state() else None
+        endpoints = dict(data["endpoints"])
+        for base, unstored in self._unstored.items():
+            # Not over a login another process stored since that is newer (F-529-3).
+            stored = endpoints.get(base)
+            if stored is None or _expiry(unstored) >= _expiry(stored):
+                endpoints[base] = unstored
+        return {**data, "endpoints": endpoints}
 
     def _legacy(self) -> dict[str, Any]:
         """What the old plaintext file still holds; empty without one or with a broken one."""
@@ -526,6 +603,8 @@ class BackupLoginRuntime:
             raise RuntimeError("Backup login endpoint capacity has been reached.")
         self._write(data)
         self._cache = data
+        # This process wrote it: what it remembers is the store, until another one writes.
+        self._cache_marker = self._marker_state()
         self._unstored.clear()
         # `data` holds what `_load` found in the old file, which is only a leftover now.
         with suppress(OSError, CredentialVaultError):

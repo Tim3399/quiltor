@@ -13,6 +13,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -39,6 +41,7 @@ runtime = BackupLoginRuntime(
     vault=RestrictedFileCredentialVault(data / "vault.json"),
     data_directory=data,
     allow_insecure_loopback=True,
+    change_marker=data / "changed",
 )
 for line in sys.stdin:
     command = json.loads(line)
@@ -48,6 +51,9 @@ for line in sys.stdin:
         elif command["op"] == "complete":
             done = runtime.complete(command["code"], command["state"], command["redirect"])
             answer = bool(done["signedIn"])
+        elif command["op"] == "sign out":
+            runtime.sign_out(command["base"])
+            answer = None
         elif command["op"] == "token":
             answer = "token" if runtime.access_token(command["base"]) else "signed out"
         else:
@@ -132,6 +138,18 @@ class TwoProcessesTests(unittest.TestCase):
         self.assertEqual(first(op="token", base=self.bases[0]), "token")
         self.assertEqual(self.issuer.token_grants, grants, "the renewed login is still good")
 
+    def test_a_sign_out_in_one_process_is_seen_by_the_other_at_once(self) -> None:
+        """Signed out means nothing goes to the cloud any more, from any process (F-529-2)."""
+        first, second = self._process(), self._process()
+        self._login(first, self.bases[0])
+        self.assertTrue(second(op="status", base=self.bases[0]))
+        self.assertEqual(second(op="token", base=self.bases[0]), "token")
+
+        first(op="sign out", base=self.bases[0])
+
+        self.assertFalse(second(op="status", base=self.bases[0]))
+        self.assertEqual(second(op="token", base=self.bases[0]), "signed out")
+
     def test_two_processes_signing_in_at_two_servers_keep_both(self) -> None:
         first, second = self._process(), self._process()
         # Both have read the store before either signs in.
@@ -167,6 +185,7 @@ class RenewedElsewhereTests(unittest.TestCase):
                 vault=RestrictedFileCredentialVault(data / "vault.json"),
                 data_directory=data,
                 allow_insecure_loopback=True,
+                change_marker=data / "changed",
             )
             self.addCleanup(made.close)
             return made
@@ -193,6 +212,69 @@ class RenewedElsewhereTests(unittest.TestCase):
         self.assertTrue(token, "the login renewed elsewhere is taken, not signed out")
         self.assertTrue(self.issuer.tokens[token]["active"])
         self.assertTrue(self.second.status(self.base)["signedIn"])
+
+    def _expired_login(self) -> None:
+        self.issuer.access_ttl = 0
+        code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
+        self.first.complete(code, state, REDIRECT)
+        self.second.status(self.base)
+        self.issuer.access_ttl = 300
+
+    def test_a_refusal_waits_for_the_renewal_the_other_process_is_storing(self) -> None:
+        """Refused, and the vault still holds the refused login: the other process has
+        renewed and stores it a moment later (T-529)."""
+        self._expired_login()
+        spent = threading.Event()
+        refresh_there = self.second._refresh
+
+        def renew_then_store_late(record: dict[str, Any]) -> dict[str, Any] | None:
+            renewed = refresh_there(record)
+            spent.set()
+            time.sleep(0.4)  # stored well within SIGN_OUT_GRACE
+            return renewed
+
+        self.second._refresh = renew_then_store_late  # type: ignore[method-assign]
+        elsewhere = threading.Thread(target=self.second.access_token, args=(self.base,))
+        refresh_here = self.first._refresh
+
+        def refused_after_the_other(record: dict[str, Any]) -> dict[str, Any] | None:
+            elsewhere.start()
+            self.assertTrue(spent.wait(10))
+            return refresh_here(record)
+
+        self.first._refresh = refused_after_the_other  # type: ignore[method-assign]
+        token = self.first.access_token(self.base)
+        elsewhere.join(10)
+
+        self.assertTrue(token, "the renewal stored during the pause is taken")
+        self.assertTrue(self.second.status(self.base)["signedIn"])
+        self.assertTrue(self.first.status(self.base)["signedIn"])
+
+    def test_a_login_stored_elsewhere_after_a_sign_out_here_counts_here(self) -> None:
+        """Signed out here, then another process signs in: this one sees it (F-529-2)."""
+        code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
+        self.first.complete(code, state, REDIRECT)
+        self.first.sign_out(self.base)
+        self.assertFalse(self.first.status(self.base)["signedIn"])
+
+        code, state = self.issuer.authorize(self.second.begin(self.base, REDIRECT))
+        self.second.complete(code, state, REDIRECT)
+
+        self.assertTrue(self.first.status(self.base)["signedIn"])
+
+    def test_an_older_unstored_renewal_does_not_overwrite_a_newer_one(self) -> None:
+        """F-529-3: what this process could not store is not newer than what another stored."""
+        code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
+        self.first.complete(code, state, REDIRECT)
+        stale = dict(self.first._fresh()["endpoints"][self.base], expires_at=1)
+        self.first._unstored[self.base] = stale
+        code, state = self.issuer.authorize(self.second.begin(self.base, REDIRECT))
+        self.second.complete(code, state, REDIRECT)
+        newer = self.second._fresh()["endpoints"][self.base]
+
+        self.first._save(self.first._fresh())
+
+        self.assertEqual(self.second._fresh()["endpoints"][self.base], newer)
 
 
 if __name__ == "__main__":
