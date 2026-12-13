@@ -490,6 +490,13 @@ class _BrokenCloud:
                 body = json.dumps(whole)
                 connection.sendall((head.format(200, len(body)) + body).encode())
                 return
+            if self.how == "cuts off":
+                # Chunked, and closed in the middle of a chunk: http.client raises IncompleteRead,
+                # which is no OSError (F-518-4).
+                chunked = "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n"
+                chunked += "Transfer-Encoding: chunked\r\n\r\n64\r\n{{"
+                connection.sendall(chunked.format(self.status).encode())
+                return
             connection.sendall((head.format(self.status, 100) + "{").encode())
             if self.how == "stalls":
                 self.release.wait(REQUEST_TIMEOUT)
@@ -549,7 +556,7 @@ class CloudConnectionTests(_LiveSyncServer):
 
     def test_a_cloud_that_stalls_or_resets_while_answering_is_unavailable(self) -> None:
         seen = self._failures()
-        for how in ("stalls", "resets"):
+        for how in ("stalls", "resets", "cuts off"):
             for status in (200, 500):
                 with self.subTest(how, status=status):
                     cloud = _BrokenCloud(how, status)
@@ -559,7 +566,7 @@ class CloudConnectionTests(_LiveSyncServer):
 
     def test_a_cloud_that_breaks_off_at_the_account_is_unavailable(self) -> None:
         seen = self._failures()
-        for how in ("stalls", "resets"):
+        for how in ("stalls", "resets", "cuts off"):
             for status in (200, 500):
                 cloud = _BrokenCloud(how, status, at_account=True)
                 self.addCleanup(cloud.close)
