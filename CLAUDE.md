@@ -50,10 +50,13 @@ test fail:
 node tools/dev/mutate.mjs <file> --from "<text>" --to "<text>" -- <command>
 ```
 
-Success means the command fails; the file is restored afterwards. The command after `--`
-runs without a shell, so `&&`, pipes and redirections need `-- bash -c "a && b"`. From
-PowerShell a bare `bash` is WSL: name Git Bash by its path. A command that cannot be
-started exits 2.
+The command runs twice: without the change it must pass, with it it must fail. Exit 5 means
+it was red already and nothing was proven. Read the end of the red run: it must fail at the
+assertion you expect, not at an import or syntax error. The file is restored afterwards.
+
+The command after `--` runs without a shell, so `&&`, pipes and redirections need
+`-- bash -c "a && b"`. From PowerShell a bare `bash` is WSL: name Git Bash by its path. A
+command that cannot be started exits 2.
 
 ## Toolchains are pinned, exactly
 
