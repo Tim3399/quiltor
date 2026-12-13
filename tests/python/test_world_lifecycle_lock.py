@@ -129,12 +129,13 @@ def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef]:
 
 
 def _lock_helpers(functions: dict[str, ast.FunctionDef]) -> set[str]:
-    """The module's own functions that take a lock, such as `_world_locks`: `with` one of them
-    holds what it takes."""
+    """The module's own context managers that take a lock, such as `_world_locks`: `with` one
+    of them holds what it takes. A route that takes a lock is none: it does not yield."""
     return {
         name
         for name, function in functions.items()
-        if any(
+        if any(isinstance(node, ast.Yield) for node in ast.walk(function))
+        and any(
             isinstance(node, ast.With)
             and any(
                 _takes_application_lock(item.context_expr) or _takes_world_lock(item.context_expr)
