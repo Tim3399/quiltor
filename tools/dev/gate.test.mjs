@@ -1489,7 +1489,10 @@ test("gate as a process: a daemon that cannot be reached after the command means
     },
   });
   assert.equal(r.status, 98, r.stderr);
-  assert.match(readFileSync(join(state, "calls.log"), "utf8"), /^inspect -f \{\{\.State\.Running\}\}/m);
+  assert.match(
+    readFileSync(join(state, "calls.log"), "utf8"),
+    /^inspect -f \{\{\.State\.Running\}\}/m,
+  );
 });
 
 test("run-check as a process ends with 1 when a link is red (F-511-6)", {
