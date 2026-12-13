@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import type { EditorView } from "@codemirror/view";
 import { type Browser, firefox, type Page } from "@playwright/test";
 import type { Manuscript } from "../../packages/client/src/modules/manuscript";
 import { seedManuscriptWorld } from "./support/seed";
@@ -142,6 +143,45 @@ const PAGED_TEXTS = {
     (_, index) => `${numbered(index)} ${TALK[index % 4]}`,
   ).join("\n\n"),
 };
+
+/**
+ * Runs of dialogue, short and very tall paragraphs, in an order drawn from a fixed seed: the
+ * Critic's text C, where a page landed on a row that was not drawn yet (F-517-4).
+ */
+function mixedText(seed: number, talk: number, tall: number) {
+  let state = seed >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const talkLines = [
+    "„Ja.“",
+    "„Nein, niemals.“",
+    "Iven schwieg.",
+    "„Kommst du?“, fragte Mara.",
+    "…",
+  ];
+  const out: string[] = [];
+  while (out.join("\n").length < 45_000 && out.length < 1400) {
+    const run = 1 + Math.floor(next() * 30);
+    const kind = next();
+    for (let index = 0; index < run; index++) {
+      if (kind < talk) out.push(talkLines[Math.floor(next() * talkLines.length)] as string, "");
+      else if (kind < talk + 0.08) out.push("");
+      else if (kind < talk + 0.08 + tall) {
+        out.push(SENTENCE.repeat(40 + Math.floor(next() * 40)), "");
+        break;
+      } else {
+        out.push(SENTENCE.repeat(1 + Math.floor(next() * 6)), "");
+        if (index > 5) break;
+      }
+    }
+  }
+  return out.map((line, index) => (line ? `${index} ${line}` : line)).join("\n");
+}
 
 /**
  * One key press in the manuscript or a note, measured in the page: how far the caret went in the
@@ -713,6 +753,64 @@ for (const engine of ENGINES) {
       await target.keyboard.press("Enter");
       await expect(target.locator(".text-search-navigation")).toBeVisible();
       await clickLine(target, MANUSCRIPT, 2);
+      for (let index = 0; index < 15; index++) await expectPage(target, "PageDown");
+      for (let index = 0; index < 12; index++) await expectPage(target, "PageUp");
+    });
+  });
+
+  // CodeMirror's vertical move reaches a little past the distance asked for; at the edge of the
+  // drawn lines that lands on a row whose height is only guessed, and the page went over the
+  // picture: 336px of 277 in Firefox, 124px under the search bar in Chromium (F-517-4).
+  test(`${engine}: a page never lands past the drawn lines, through tall and short paragraphs`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const world = await seedManuscriptWorld(
+      page,
+      `Navigation ${crypto.randomUUID()}`,
+      { chapters: [{ id: "mixed", title: "Gemischt", note: "", body: mixedText(33, 0.3, 0.3) }] },
+      { open: false, timeout: 30_000 },
+    );
+    await inEngine(engine, page, baseURL, async (target) => {
+      await target.setViewportSize({ width: 1100, height: 400 });
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 0);
+      await target.keyboard.press("ControlOrMeta+End");
+      await target.waitForTimeout(700);
+      for (let index = 0; index < 22; index++) await expectPage(target, "PageUp");
+      for (let index = 0; index < 10; index++) await expectPage(target, "Shift+PageUp");
+
+      await target.setViewportSize({ width: 1280, height: 800 });
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      await target.keyboard.press("ControlOrMeta+KeyF");
+      await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
+      await target.keyboard.press("Enter");
+      await expect(target.locator(".text-search-navigation")).toBeVisible();
+      await target.waitForTimeout(900);
+      // The caret in the middle of what the bar leaves free, as a click puts it there.
+      await target.evaluate((selector) => {
+        const content = document.querySelector(selector) as HTMLElement & {
+          cmTile?: { view: EditorView };
+          cmView?: { view: EditorView };
+        };
+        const view = (content.cmTile?.view ?? content.cmView?.view) as EditorView;
+        const scroller = document.querySelector(".editor-scroll") as HTMLElement;
+        const box = scroller.getBoundingClientRect();
+        const top =
+          document.querySelector(".text-search-navigation")?.getBoundingClientRect().bottom ??
+          box.top;
+        const bottom = box.top + scroller.clientHeight;
+        const left = view.contentDOM.getBoundingClientRect();
+        const anchor = view.posAtCoords(
+          { x: left.left + 1 + 0.565 * (left.width - 2), y: top + 20 + 0.5 * (bottom - top - 40) },
+          false,
+        );
+        view.focus();
+        view.dispatch({ selection: { anchor } });
+      }, MANUSCRIPT);
+      await target.waitForTimeout(500);
       for (let index = 0; index < 15; index++) await expectPage(target, "PageDown");
       for (let index = 0; index < 12; index++) await expectPage(target, "PageUp");
     });
