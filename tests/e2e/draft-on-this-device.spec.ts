@@ -597,6 +597,23 @@ test("The world is deleted for good on another device: what is typed is kept at 
   await expect.poll(() => drafts(page)).toEqual(["Eins noch da und mehr"]);
 });
 
+/**
+ * The trash and the way back each move the world's version on, so the server takes the text only
+ * after the author has compared: their own version is kept here.
+ */
+async function keepMineAfterComparing(page: Page, text: string) {
+  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
+  await expect(compared).toContainText(text);
+  // Deciding is possible only once both versions are safe as a file.
+  const downloaded = page.waitForEvent("download");
+  await compared.getByRole("button", { name: "Beide Fassungen als JSON herunterladen" }).click();
+  await downloaded;
+  await compared.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" }).click();
+  await expect(compared).toHaveCount(0);
+  await expect(editor(page)).toHaveText(text);
+}
+
 test("The world is in the trash: kept at once, offered after restoring it (T-528)", async ({
   page,
 }) => {
@@ -607,12 +624,14 @@ test("The world is in the trash: kept at once, offered after restoring it (T-528
   await page.goto("about:blank");
   await elsewhere(page, "restore", world.id);
   await page.goto(`/?world=${world.id}`);
-  await adopt(page, "Eins im Papierkorb");
+  await offerShown(page);
+  await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
+  await keepMineAfterComparing(page, "Eins im Papierkorb");
   await expect.poll(() => stored(page, world.id)).toBe("Eins im Papierkorb");
   await expect.poll(() => drafts(page)).toEqual([]);
 });
 
-test("The world comes back from the trash while the page is open: saved, no draft left (T-528)", async ({
+test("The world comes back from the trash while the page is open: compared, saved, no draft left (T-528)", async ({
   page,
 }) => {
   const world = await openEditor(page);
@@ -621,6 +640,8 @@ test("The world comes back from the trash while the page is open: saved, no draf
   await expect.poll(() => drafts(page)).toEqual(["Eins weg"]);
   await elsewhere(page, "restore", world.id);
   await type(page, " und zurück");
+  await page.getByRole("button", { name: "Entwurf retten" }).click();
+  await keepMineAfterComparing(page, "Eins weg und zurück");
   await expect.poll(() => stored(page, world.id)).toBe("Eins weg und zurück");
   await expect.poll(() => drafts(page)).toEqual([]);
   await page.reload();
