@@ -435,7 +435,7 @@ class _PrivacyServer(_LiveServer):
             "preview_local": MagicMock(side_effect=OSError(errno.EACCES, text, path)),
             "list_remote_worlds": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
             "commit": MagicMock(side_effect=BackupGatewayError(params={"operation": "upload"})),
-            "restore_remote": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            "restore_remote": MagicMock(side_effect=OSError(errno.ECONNRESET, text, path)),
             "restore_local": MagicMock(side_effect=OSError(errno.ENOENT, text, path)),
             "end_login": MagicMock(side_effect=BackupSignOutFailed(f"{text} {path}")),
             "begin_login": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
