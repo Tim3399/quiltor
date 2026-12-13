@@ -5,7 +5,6 @@ import io
 import os
 import shutil
 import struct
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -393,7 +392,7 @@ class EveryReaderAsksTheSameQuestionTests(_Home):
             self.assertEqual(spawn.call_args.args[0][0], str(self.runtime / "llama-server.exe"))
 
 
-@unittest.skipUnless(sys.platform == "win32", "only Windows refuses to replace a file in use")
+@unittest.skipUnless(system.os_name() == "windows", "only Windows refuses to replace a file in use")
 class HeldFilesOnWindowsTests(_Home):
     def test_a_running_older_server_does_not_stop_the_installation(self):
         fill(self.runtime, WINDOWS, without="ggml-base.dll")
