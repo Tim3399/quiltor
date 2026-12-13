@@ -6,17 +6,17 @@ const BATCH_PROGRESS_POLL_MS = 1500;
 
 /**
  * What the bar shows after a report (T-530). The server counts finished parts, and its total is
- * an estimate that can grow: the bar keeps its place then instead of going back, and it is never
- * full while the job still runs. The label always follows the report.
+ * an estimate that can grow. The numbers always follow the report, so what is read out matches
+ * the label (F-530-1); only the filled share is held, so the bar keeps its place instead of
+ * going back, and it is never full while the job still runs.
  */
 export function advanceProgress(
   shown: AssistantBatchProgress | null,
   report: AssistantBatchProgress,
 ): AssistantBatchProgress {
-  const share = (value: AssistantBatchProgress | null) =>
-    value?.total ? value.done / value.total : 0;
-  if (share(report) < 1 && share(report) >= share(shown)) return report;
-  return { ...report, done: shown?.done ?? 0, total: shown?.total ?? 0 };
+  const share = (value: AssistantBatchProgress) => (value.total ? value.done / value.total : 0);
+  const held = shown ? (shown.share ?? share(shown)) : 0;
+  return { ...report, share: Math.min(Math.max(share(report), held), 0.99) };
 }
 
 export function useBatchProgress() {

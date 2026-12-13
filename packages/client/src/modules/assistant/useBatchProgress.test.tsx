@@ -69,21 +69,31 @@ describe("the bar of a world update (T-530)", () => {
     );
     expect(progress.closest("[aria-live], [role=status], [role=alert]")).toBeNull();
   });
+
+  it("reads out the count of the label while the fill holds its place (F-530-1)", () => {
+    const { container, progress } = bar({ ...part(5, 11), share: 4 / 7 });
+    expect(progress).toHaveAttribute("aria-valuetext", "5 von etwa 11 Teilen fertig");
+    expect(Number(progress.getAttribute("aria-valuenow"))).toBeCloseTo((4 / 7) * 11);
+    expect(container.querySelector(".assistant-progress")).toHaveTextContent(
+      /^Liest: Der Hafen\. Teil 6 von etwa 11$/,
+    );
+  });
 });
 
 describe("advanceProgress", () => {
-  it("keeps its place when the estimate grows, with the new label", () => {
-    const shown = advanceProgress(part(1, 2), part(1, 4));
-    expect([shown.done, shown.total]).toEqual([1, 2]);
-    expect(shown.labelParams).toEqual(part(1, 4).labelParams);
-    const next = advanceProgress(shown, part(3, 4));
-    expect([next.done, next.total]).toEqual([3, 4]);
+  it("keeps its place when the estimate grows, and counts what the report says (F-530-1)", () => {
+    const shown = advanceProgress(advanceProgress(null, part(4, 7)), part(5, 11));
+    expect([shown.done, shown.total]).toEqual([5, 11]);
+    expect(shown.share).toBeCloseTo(4 / 7);
+    expect(shown.labelParams).toEqual(part(5, 11).labelParams);
+    const next = advanceProgress(shown, part(9, 11));
+    expect(next.share).toBeCloseTo(9 / 11);
   });
 
   it("is never full while the job runs", () => {
-    const shown = advanceProgress(part(1, 2), part(2, 2));
-    expect([shown.done, shown.total]).toEqual([1, 2]);
-    expect(advanceProgress(null, part(1, 1)).done).toBe(0);
+    const shown = advanceProgress(advanceProgress(null, part(1, 2)), part(2, 2));
+    expect(shown.share).toBeLessThan(1);
+    expect(advanceProgress(null, part(0, 1)).share).toBe(0);
   });
 });
 

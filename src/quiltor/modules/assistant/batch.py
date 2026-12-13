@@ -4,6 +4,7 @@ rough time estimate shown before a user opts into batch mode."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -241,28 +242,50 @@ def _merge_accumulated(
 class _PartCount:
     """Reports the running part of a batch job, counted over all its groups (T-530).
 
-    ``done`` holds the finished parts only. How many parts a later group takes is unknown until
-    it runs, so each counts as one: ``total`` is an estimate and can grow. A part is reported
-    when it begins and never when it ends, so the count is not full while the job still works.
+    ``done`` holds the finished parts only. A part is reported when it begins and never when it
+    ends, so the count is not full while the job still works. ``total`` is an estimate.
+
+    How many parts a later group takes is known only once it runs. Until the first estimate
+    arrives each group counts as one; from then on a later group is estimated from its size
+    (``sizes``, its manuscript tokens) at the tokens one part was seen to carry, so the total
+    barely moves when the group starts (T-530, N1). The tokens per part are a lower bound
+    (size / parts), so the guess leans to more parts, not fewer.
     """
 
-    def __init__(self, report: Callable[[int, int, str], None], groups: int) -> None:
+    def __init__(
+        self,
+        report: Callable[[int, int, str], None],
+        groups: int,
+        sizes: list[int] | None = None,
+    ) -> None:
         self._report = report
-        self._groups_left = groups
+        self._sizes = list(sizes) if sizes is not None else [0] * groups
         self._finished = 0
         self._titles = ""
         self._part = 0
+        self._size = 0
+        self._per_part = 0.0
 
     def open_group(self, titles: str) -> None:
         self._finished += self._part
-        self._groups_left -= 1
+        self._size = self._sizes.pop(0) if self._sizes else 0
         self._titles = titles
-        self.part(1, 1)
+        self._emit(1, 1)
 
     def part(self, part: int, parts: int) -> None:
+        if self._size and parts >= 1:
+            self._per_part = max(self._per_part, self._size / parts)
+        self._emit(part, parts)
+
+    def _later(self) -> int:
+        if not self._per_part:
+            return len(self._sizes)
+        return sum(max(1, math.ceil(size / self._per_part)) for size in self._sizes)
+
+    def _emit(self, part: int, parts: int) -> None:
         self._part = part
         done = self._finished + part - 1
-        total = self._finished + max(part, parts) + self._groups_left
+        total = self._finished + max(part, parts) + self._later()
         self._report(done, total, self._titles)
 
 
@@ -330,7 +353,12 @@ def run_batches(
                 total,
             )
 
-    count = _PartCount(report, len(groups))
+    bodies = {chapter["id"]: str(chapter.get("body") or "") for chapter in chapters}
+    count = _PartCount(
+        report,
+        len(groups),
+        [sum(count_tokens(bodies.get(cid, "")) for cid in group) for group in groups],
+    )
     if progress_id:
         progress.start(owner_sub, world_id, progress_id, len(groups))
     try:

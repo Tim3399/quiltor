@@ -128,7 +128,13 @@ export function AssistantConversation({
               : t("processingChapterGroups")
           }
           // Nothing finished yet: the moving bar, not an empty one (T-530).
-          value={batchProgress.done || undefined}
+          // The fill is the held share; what is read out is the report's count (F-530-1).
+          value={
+            batchProgress.done
+              ? (batchProgress.share ?? batchProgress.done / batchProgress.total) *
+                batchProgress.total
+              : undefined
+          }
           max={batchProgress.total || undefined}
           valueLabel={
             batchProgress.done

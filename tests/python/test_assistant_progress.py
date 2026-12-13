@@ -114,6 +114,28 @@ class PartCountTests(unittest.TestCase):
             [(0, 2, "K1"), (0, 3, "K1"), (1, 3, "K1"), (2, 3, "K2"), (2, 4, "K2"), (3, 4, "K2")],
         )
 
+    def test_a_later_chapter_is_estimated_from_its_size_before_it_starts(self) -> None:
+        # Three chapters of five parts each (N1): once the first says five, the others are
+        # counted as five too, instead of one each and a bar that waits at 3 of 15.
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(lambda *report: seen.append(report), 3, [500, 500, 500])
+        for index in range(3):
+            count.open_group(f"K{index + 1}")
+            for part in range(1, 6):
+                count.part(part, 5)
+        totals = [total for _, total, _ in seen]
+        self.assertEqual(totals[0], 3)
+        self.assertEqual(set(totals[1:]), {15})
+        self.assertEqual([done for done, _, _ in seen if done], list(range(1, 15)))
+
+    def test_the_size_estimate_leans_to_more_parts(self) -> None:
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(lambda *report: seen.append(report), 2, [300, 450])
+        count.open_group("K1")
+        count.part(1, 3)
+        # 100 tokens a part at most: the 450 of the second chapter count as five parts.
+        self.assertEqual(seen[-1], (0, 8, "K1"))
+
     def test_the_running_part_never_exceeds_the_estimate(self) -> None:
         for done, total, _ in self.reports([(1, 2), (2, 2), (3, 2), (4, 3)], [(1, 1)]):
             self.assertLess(done, total)
