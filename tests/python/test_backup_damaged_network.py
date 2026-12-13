@@ -240,13 +240,23 @@ class SlowBackupServerTests(_World, BackupServerCase):
         self._untouched(damaged)
         self.assertTrue(self._listed()[self.world]["damaged"])
 
+    def _files(self) -> dict[Path, bytes]:
+        """Every file of the data folder but the logs a database keeps beside itself."""
+        return {
+            path: path.read_bytes()
+            for path in self.paths.data.rglob("*")
+            if path.is_file() and not path.name.endswith(("-wal", "-shm", ".log"))
+        }
+
     def _while_fetching(self, meanwhile: Callable[[], None], key: str | None = None):
+        """The restore's answer, and the data folder as it was once `meanwhile` had run."""
         with self._still() as still:
             restoring = self._in_background(lambda: self._restore("server", "", key))
             self._wait_for(still)
             meanwhile()
+            before = self._files()
             still.go.set()
-            return restoring.join()
+            return (*restoring.join(), before)
 
     def test_a_world_restored_meanwhile_is_not_set_aside(self) -> None:
         backup = self._keep_backup()
@@ -256,8 +266,9 @@ class SlowBackupServerTests(_World, BackupServerCase):
             status, answer, _ = self._restore("local", backup)
             self.assertEqual(status, 200, answer)
 
-        status, answer, _ = self._while_fetching(restore_locally)
+        status, answer, _, before = self._while_fetching(restore_locally)
         self.assertEqual((status, answer["error"]["code"]), (409, "world.not_damaged"))
+        self.assertEqual(self._files(), before)  # checked again before the first change
         self.assertEqual(len(self._set_aside()), 1)  # the local restore's, and only that
         self.assertEqual(self._text(), TEXT)
 
@@ -297,25 +308,28 @@ class SlowBackupServerTests(_World, BackupServerCase):
             )
             self.assertEqual(status, 200, answer)
 
-        status, answer, _ = self._while_fetching(purge)
+        status, answer, _, before = self._while_fetching(purge)
         self.assertEqual(status, 404, answer)
+        self.assertEqual(self._files(), before)
         self.assertFalse(self.database.exists())
         self.assertNotIn(self.world, self._listed())
 
     def test_a_world_that_cannot_be_read_meanwhile_is_busy(self) -> None:
         damaged = self._damage("meta")
         held = patch.object(damaged_worlds, "file_state", side_effect=OSError("held"))
-        status, answer, _ = self._while_fetching(held.start)
+        status, answer, _, before = self._while_fetching(held.start)
         held.stop()
         self.assertEqual(status, 503, answer)
+        self.assertEqual(self._files(), before)
         self._untouched(damaged)
 
     def test_a_world_of_another_account_meanwhile_is_no_such_world(self) -> None:
         damaged = self._damage("meta")
         other = patch.object(damaged_worlds, "owner_of", return_value="someone-else")
-        status, answer, _ = self._while_fetching(other.start)
+        status, answer, _, before = self._while_fetching(other.start)
         other.stop()
         self.assertEqual(status, 404, answer)
+        self.assertEqual(self._files(), before)
         self._untouched(damaged)
 
     def test_deleting_and_saving_another_world_meanwhile_answer_at_once(self) -> None:
@@ -326,7 +340,7 @@ class SlowBackupServerTests(_World, BackupServerCase):
             status, answer = self._quick("POST", "/api/worlds/delete", {"id": self.neighbour})
             self.assertEqual(status, 200, answer)
 
-        status, answer, _ = self._while_fetching(other_worlds)
+        status, answer, _, _ = self._while_fetching(other_worlds)
         self.assertEqual(status, 200, answer)
         self.assertEqual(self._text(), TEXT)
         self.assertNotIn(self.neighbour, self._listed())

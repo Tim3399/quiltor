@@ -292,18 +292,25 @@ def restore_damaged(handler, request: Request, app) -> None:
     ref = str(payload.get("ref", ""))
     request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
     try:
-        # The restore takes these locks for each step and lets them go while it asks the
-        # server (T-525), so a slow backup server holds up no other request.
-        result = app.damaged_worlds.restore(
-            world_id,
-            request.session.sub,
-            source,
-            ref,
-            request_key,
-            endpoint=endpoint,
-            authorization=authorization if source == "server" else None,
-            locked=lambda: _world_locks(app, world_id),
-        )
+        if source == "server":
+            # The restore takes these locks for each step and lets them go while it asks the
+            # server (T-525), so a slow backup server holds up no other request.
+            result = app.damaged_worlds.restore(
+                world_id,
+                request.session.sub,
+                source,
+                ref,
+                request_key,
+                endpoint=endpoint,
+                authorization=authorization,
+                locked=lambda: _world_locks(app, world_id),
+            )
+        else:
+            # From this machine: no network, one step under both locks.
+            with _world_locks(app, world_id):
+                result = app.damaged_worlds.restore(
+                    world_id, request.session.sub, source, ref, request_key
+                )
         app.forget_world_damage(world_id)
         handler.send_json(result)
     except (FileNotFoundError, PermissionError) as exc:
