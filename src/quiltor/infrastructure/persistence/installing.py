@@ -206,14 +206,21 @@ def _while_held(action: Callable[[], object]) -> None:
             return
         except OSError as error:
             # The system's refusal carries an errno; one without is Quiltor's own (T-518).
-            busy = error.errno == errno.EBUSY or (
-                isinstance(error, PermissionError) and error.errno is not None
-            )
-            if not busy:
+            if error.errno is None:
                 raise restore_failed() from error
+            # Only a file another program holds is worth waiting for; missing rights or a
+            # read-only disk stay what they are and answer at once, as in T-518 (F-535-1).
+            if not _held(error):
+                raise
             if delay is None:
                 raise world_held() from error
             time.sleep(delay)
+
+
+def _held(error: OSError) -> bool:
+    """EBUSY, or Windows' sharing and lock violations (32, 33): what the API calls locked."""
+
+    return error.errno == errno.EBUSY or getattr(error, "winerror", None) in {32, 33}
 
 
 def _sync_directory(directory: Path) -> None:
