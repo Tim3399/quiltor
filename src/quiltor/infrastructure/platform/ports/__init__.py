@@ -9,6 +9,11 @@ from quiltor.infrastructure.platform.ports.credentials import (
 from quiltor.infrastructure.platform.ports.directories import AppDirectories
 from quiltor.infrastructure.platform.ports.documents import DocumentAccess
 from quiltor.infrastructure.platform.ports.pdf import PdfRenderer
+from quiltor.infrastructure.platform.ports.process_locks import (
+    LockState,
+    ProcessLocks,
+    ProcessLockTimeout,
+)
 from quiltor.infrastructure.platform.ports.processes import ProcessSupervisor
 from quiltor.infrastructure.platform.ports.system import Refusal, SystemAdapter
 from quiltor.infrastructure.platform.ports.updates import UpdateProvider, UpdateStatus
@@ -20,7 +25,10 @@ __all__ = [
     "CredentialVaultBroken",
     "CredentialVaultError",
     "DocumentAccess",
+    "LockState",
     "PdfRenderer",
+    "ProcessLockTimeout",
+    "ProcessLocks",
     "ProcessSupervisor",
     "Refusal",
     "SystemAdapter",

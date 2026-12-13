@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import platform
 import subprocess
 import tempfile
 from pathlib import Path
 
+from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
@@ -83,3 +85,8 @@ def os_name() -> str:
 
 def machine_arch() -> str:
     return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+
+
+@functools.cache
+def process_locks() -> ByteRangeLocks:
+    return ByteRangeLocks(PosixRanges())
