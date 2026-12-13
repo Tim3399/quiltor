@@ -589,7 +589,7 @@ def complete_request(
             should_stop=should_stop,
             on_estimate=(
                 # Before the part goes to the model: the first part says what is ahead too (T-530).
-                (lambda estimate: on_part(done + 1, done + max(1, estimate)))
+                (lambda estimate, report=on_part: report(done + 1, done + max(1, estimate)))
                 if parts and on_part is not None
                 else None
             ),
