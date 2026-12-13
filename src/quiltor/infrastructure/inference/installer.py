@@ -592,8 +592,10 @@ def _repair_mlx_packages(venv_python: Path, venv: Path) -> None:
     missing = mlx_payload.missing_packages(venv)
     if not missing:
         return
-    # pip answers "already satisfied" for a package without RECORD, so only a forced
-    # reinstall of exactly these packages, from the same hash-bound lock, repairs them.
+    # pip answers "already satisfied" for a package without RECORD, and refuses to uninstall
+    # it for --force-reinstall ("no RECORD file was found"). --ignore-installed writes the
+    # package over the old one without uninstalling, from the same hash-bound lock, and
+    # leaves one dist-info with its RECORD.
     print(f"Reinstalling incomplete MLX packages: {', '.join(missing)} ...")
     lock = resources.sidecar_asset(MLX_REQUIREMENTS_ASSET).read_text(encoding="utf-8")
     with tempfile.TemporaryDirectory() as folder:
@@ -607,7 +609,7 @@ def _repair_mlx_packages(venv_python: Path, venv: Path) -> None:
                 "install",
                 "--require-hashes",
                 "--only-binary=:all:",
-                "--force-reinstall",
+                "--ignore-installed",
                 "--no-deps",
                 "-r",
                 str(requirements),

@@ -4,12 +4,16 @@ Built folders only: nothing is downloaded, no MLX runs, and no real Mac was invo
 """
 
 import contextlib
+import hashlib
 import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
@@ -152,7 +156,7 @@ class MlxCompletenessTests(unittest.TestCase):
         self.model_files("model.safetensors.index.json")
         self.assertTrue(mlx_payload.model_unfinished(self.model))
 
-    def test_a_package_pip_calls_satisfied_is_reinstalled_by_force(self):
+    def test_a_package_pip_calls_satisfied_is_installed_again(self):
         # Probe V1 of the review: pip leaves a package without RECORD as it is.
         self.environment(*mlx_payload.PACKAGES)
         (self.packages / "mlx_lm-1.0.dist-info" / "RECORD").unlink()
@@ -161,7 +165,7 @@ class MlxCompletenessTests(unittest.TestCase):
 
         def pip(command: list[str], **_options) -> None:
             commands.append(command)
-            if "--force-reinstall" in command:
+            if "--ignore-installed" in command:
                 repaired.append(Path(command[-1]).read_text(encoding="utf-8"))
                 self.environment(*mlx_payload.PACKAGES)
 
@@ -230,6 +234,92 @@ class MlxCompletenessTests(unittest.TestCase):
             self.assertEqual(mlx_payload.missing_packages(self.venv), [])
         self.packages.rmdir()
         self.packages.parent.rmdir()
+        self.assertEqual(mlx_payload.missing_packages(self.venv), [])
+
+
+def _wheel(folder: Path, name: str) -> Path:
+    """A wheel of one empty module, built here: pip installs it without a network."""
+    distribution = name.replace("_", "-")
+    info = f"{name}-1.0.dist-info"
+    path = folder / f"{name}-1.0-py3-none-any.whl"
+    with zipfile.ZipFile(path, "w") as wheel:
+        wheel.writestr(f"{name}/__init__.py", "")
+        wheel.writestr(
+            f"{info}/METADATA", f"Metadata-Version: 2.1\nName: {distribution}\nVersion: 1.0\n"
+        )
+        wheel.writestr(
+            f"{info}/WHEEL",
+            "Wheel-Version: 1.0\nGenerator: quiltor-tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+        wheel.writestr(
+            f"{info}/RECORD",
+            f"{name}/__init__.py,,\n{info}/METADATA,,\n{info}/WHEEL,,\n{info}/RECORD,,\n",
+        )
+    return path
+
+
+@unittest.skipIf(os.name == "nt", "MLX runs on macOS; a Windows venv has no lib/pythonX.Y")
+class RealPipRepairTests(unittest.TestCase):
+    """The repair against a real pip, with wheels built here and no package index."""
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        wheels = root / "wheels"
+        wheels.mkdir()
+        lock = ""
+        for name in mlx_payload.PACKAGES:
+            wheel = _wheel(wheels, name)
+            digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
+            lock += f"{name.replace('_', '-')}==1.0 \\\n    --hash=sha256:{digest}\n"
+        self.lock = root / "requirements.lock"
+        self.lock.write_text(lock, encoding="utf-8")
+        self.venv = root / "venv"
+        subprocess.run([sys.executable, "-m", "venv", str(self.venv)], check=True)
+        self.python = installer._venv_python(self.venv)
+        offline = patch.dict(
+            os.environ,
+            {
+                "PIP_NO_INDEX": "1",
+                "PIP_FIND_LINKS": str(wheels),
+                "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+            },
+        )
+        offline.start()
+        self.addCleanup(offline.stop)
+        subprocess.run(
+            [str(self.python), "-m", "pip", "install", "--quiet", "--no-deps"]
+            + [str(path) for path in sorted(wheels.iterdir())],
+            check=True,
+        )
+        self.packages = next((self.venv / "lib").glob("python*/site-packages"))
+
+    def repair(self) -> None:
+        with (
+            patch.object(installer.resources, "sidecar_asset", return_value=self.lock),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            installer._repair_mlx_packages(self.python, self.venv)
+
+    def infos(self, name: str) -> list[str]:
+        return sorted(item.name for item in self.packages.glob(f"{name}-*.dist-info"))
+
+    def test_a_package_left_without_record_is_whole_again(self):
+        # Probe V1 of the review: what a stopped pip run leaves behind.
+        (self.packages / "mlx_lm-1.0.dist-info" / "RECORD").unlink()
+        (self.packages / "mlx_lm" / "__init__.py").write_text("cut")
+        self.assertEqual(mlx_payload.missing_packages(self.venv), ["mlx_lm"])
+        self.repair()
+        self.assertEqual(mlx_payload.missing_packages(self.venv), [])
+        self.assertEqual(self.infos("mlx_lm"), ["mlx_lm-1.0.dist-info"])
+        self.assertEqual((self.packages / "mlx_lm" / "__init__.py").read_text(), "")
+
+    def test_an_intact_package_installed_again_lies_there_once(self):
+        with patch.object(mlx_payload, "missing_packages", side_effect=[["mlx"], []]):
+            self.repair()
+        self.assertEqual(self.infos("mlx"), ["mlx-1.0.dist-info"])
+        self.assertFalse((self.packages / "mlx-1.0.dist-info" / "RECORD").stat().st_size == 0)
         self.assertEqual(mlx_payload.missing_packages(self.venv), [])
 
 
