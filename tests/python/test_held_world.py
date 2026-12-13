@@ -912,6 +912,35 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertEqual(kept, [f"{self.database.name}-journal", f"{self.database.name}-wal"])
         self.assertEqual(self._text(), TEXT)
 
+    @contextlib.contextmanager
+    def _events(self) -> Iterator[list[tuple[str, dict[str, Any]]]]:
+        logger = self.server.application.observability.logger
+        seen: list[tuple[str, dict[str, Any]]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            seen.append((name, fields))
+            original(level, name, **fields)
+
+        with patch.object(type(logger), "event", staticmethod(event)):
+            yield seen
+
+    def test_every_restore_route_over_a_held_log_answers_busy_without_a_traceback(self) -> None:
+        """T-535: the routes that set logs at a missing world's place aside, over HTTP."""
+        version = self._keep_version()
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        for source, ref in {"local": backup, "version": version}.items():
+            with self.subTest(source), self._renames_refused("-journal"), self._events() as seen:
+                status, answer, _ = self._restore(source, ref)
+                self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
+                self.assertEqual(self._all_files(), before)
+                names = [name for name, _ in seen]
+                self.assertNotIn("http.unhandled", names)
+                self.assertFalse([f for _, f in seen if "traceback" in f or "exc_info" in f])
+        self.assertEqual(self._restore("version", version)[0], 200)
+        self.assertEqual(self._text(), TEXT)
+
     def test_a_log_held_for_a_moment_does_not_stop_a_restore(self) -> None:
         backup = self._strays_beside_a_world_put_aside()
         with self._renames_refused("-wal", times=2) as refused:
