@@ -17,6 +17,7 @@ from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
+from quiltor.infrastructure.persistence.installing import set_orphans_aside
 from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
 from quiltor.infrastructure.persistence.sqlite.connection import (
     connect,
@@ -326,6 +327,10 @@ def restore_backup(
             }
         target = db_path or config.DB
         expected = previous_revisions
+        if not target.exists():
+            # A log at the place of a file that was set aside belongs to no file; the copy would
+            # open it and SQLite drop it, though it may hold text (N7).
+            set_orphans_aside(target)
 
         def confirm() -> None:
             _refuse_changed_target(target, expected, request)

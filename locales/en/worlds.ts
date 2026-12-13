@@ -51,6 +51,7 @@ export const worlds = {
   restartServerHint: "Start the local server with {code} and reload the page.",
   languageChoice: "Language",
   // A world whose file cannot be read (T-439-2, D-581, D-583).
+  heldWorldLabel: "Currently in use by another program",
   damagedWorldLabel: "Damaged",
   damagedWorldRestorable: "This world can't be opened. You can restore it from a saved state.",
   damagedWorldKept: "This world can't be opened. The damaged file is kept.",

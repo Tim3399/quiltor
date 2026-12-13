@@ -53,6 +53,7 @@ export const worlds = {
   restartServerHint: "Starte den lokalen Server mit {code} und lade die Seite neu.",
   languageChoice: "Sprache",
   // A world whose file cannot be read (T-439-2, D-581, D-583).
+  heldWorldLabel: "Wird gerade von einem anderen Programm benutzt",
   damagedWorldLabel: "Beschädigt",
   damagedWorldRestorable:
     "Diese Welt lässt sich nicht öffnen. Du kannst sie aus einem gespeicherten Stand wiederherstellen.",

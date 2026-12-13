@@ -275,6 +275,20 @@ export function WorldGate({
                     actions={damagedWorld}
                     onRestored={() => setDamagedRestored(true)}
                   />
+                ) : world.held ? (
+                  // Another program holds its file (T-522): opening may work by now, and nothing
+                  // that would replace or remove the world is offered.
+                  <SelectionCard
+                    dashed={world.origin === "example"}
+                    label={`${world.title || t("untitledWorld")} – ${t("heldWorldLabel")} – ${t("openWorld")}`}
+                    title={world.title || t("untitledWorld")}
+                    description={t("heldWorldLabel")}
+                    descriptionLayout="wrap"
+                    leading={<BookOpen />}
+                    indicator={<ChevronRight />}
+                    disabled={busy}
+                    onSelect={() => void run(() => onOpen(world.id))}
+                  />
                 ) : (
                   <SelectionCard
                     dashed={world.origin === "example"}
@@ -488,11 +502,12 @@ export function WorldGate({
                           {t("trashPurgeInterrupted")}
                         </p>
                       )}
+                      {world.held && <p className="world-trash-meta">{t("heldWorldLabel")}</p>}
                     </div>
                     <div className="world-trash-actions">
                       <Button
                         icon={<RotateCcw />}
-                        disabled={busy}
+                        disabled={busy || world.held}
                         onClick={() => {
                           void restore(world.id);
                         }}
@@ -502,7 +517,7 @@ export function WorldGate({
                       <Button
                         icon={<Trash2 />}
                         tone="danger"
-                        disabled={busy}
+                        disabled={busy || world.held}
                         onClick={() => setPurgeTarget(world)}
                       >
                         {t("purgeWorld")}

@@ -13,29 +13,22 @@ from pathlib import Path
 
 from quiltor.infrastructure.persistence.sqlite.connection import (
     has_database_header,
-    immutable_uri,
+    has_log,
+    read_only_uri,
 )
 
 
-def read_only_uri(path: Path) -> str:
-    """Read-only, but not immutable: a pending log is still read."""
-
-    return immutable_uri(path).replace("&immutable=1", "")
-
-
 def listed_meta(path: Path, keys: tuple[str, ...]) -> dict[str, str]:
-    """The `meta` values of a world; FileNotFoundError when the file holds no world."""
+    """The `meta` values of a world; FileNotFoundError when the file holds no world, any other
+    OSError or sqlite3.Error when it cannot be read."""
 
     # Opening an empty file turns it into an empty database (T-439); it holds no world.
     if path.stat().st_size == 0:
         raise FileNotFoundError("This world does not exist.")
-    if not has_database_header(path):
+    if not has_database_header(path) and not has_log(path):
         raise sqlite3.DatabaseError("file is not a database")
     placeholders = ",".join("?" for _ in keys)
-    try:
-        database = sqlite3.connect(read_only_uri(path), uri=True, timeout=15)
-    except sqlite3.OperationalError as error:
-        raise FileNotFoundError("This world does not exist.") from error
+    database = sqlite3.connect(read_only_uri(path), uri=True, timeout=15)
     try:
         return dict(
             database.execute(

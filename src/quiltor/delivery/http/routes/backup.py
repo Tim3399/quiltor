@@ -238,7 +238,7 @@ def damaged_sources(handler, request: Request, app) -> None:
                 endpoint,
                 _damaged_authorization(app, request, endpoint) if app.syncable else None,
             )
-    except (FileNotFoundError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         return handler.send_exception(exc)
     except ApplicationError as exc:
         _observe_failure(app, "backup.damaged_sources_failed", exc)

@@ -216,6 +216,8 @@ export interface WorldInfo {
   damaged?: true;
   /** Damaged, and there is a local backup or a version to restore it from. */
   restorable?: boolean;
+  /** Another program holds its file right now: it may be opened, nothing else (T-522). */
+  held?: true;
 }
 
 /** What a damaged world can be restored from; read without opening it (T-439-2). */

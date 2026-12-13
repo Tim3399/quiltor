@@ -533,7 +533,16 @@ class WebApplication:
         self.sweeping.start()
 
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
-        opened = self.application.worlds.open(world_id, session.sub)
+        try:
+            opened = self.application.worlds.open(world_id, session.sub)
+        except FileNotFoundError:
+            # A stop may have left a sound world put aside; a save from an open tab must find it
+            # again (T-522). `lock` after the lifecycle the caller holds, never the other way.
+            with self.lock:
+                back = self.application.worlds.bring_back(world_id)
+            if not back:
+                raise
+            opened = self.application.worlds.open(world_id, session.sub)
         location = opened.paths.documents
         context = self.application.backups.context(
             world_id,

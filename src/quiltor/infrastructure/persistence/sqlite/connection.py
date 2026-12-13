@@ -12,12 +12,21 @@ from quiltor.infrastructure.persistence.sqlite import config
 
 def has_database_header(path: Path) -> bool:
     """Whether a file starts like an SQLite database; read without opening it as one, since
-    opening a damaged world for writing folds its log into it (T-439-2)."""
+    opening a damaged world for writing folds its log into it (T-439-2).
+
+    A file that cannot be read raises its OSError: that is no answer, least of all "no" (T-522).
+    """
+
+    with path.open("rb") as file:
+        return file.read(16) == b"SQLite format 3\x00"
+
+
+def has_log(path: Path) -> bool:
+    """Whether a write-ahead log with anything in it lies beside a database."""
 
     try:
-        with path.open("rb") as file:
-            return file.read(16) == b"SQLite format 3\x00"
-    except OSError:
+        return Path(f"{path}-wal").stat().st_size > 0
+    except FileNotFoundError:
         return False
 
 
@@ -32,6 +41,12 @@ def immutable_uri(path: Path) -> str:
     if not uri.startswith("file:///"):
         uri = "file:////" + uri.removeprefix("file://")
     return f"{uri}?mode=ro&immutable=1"
+
+
+def read_only_uri(path: Path) -> str:
+    """Read-only, but not immutable: a pending log is still read."""
+
+    return immutable_uri(path).replace("&immutable=1", "")
 
 
 def connect(

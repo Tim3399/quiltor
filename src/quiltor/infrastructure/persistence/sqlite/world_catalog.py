@@ -21,8 +21,15 @@ from quiltor.infrastructure.persistence.sqlite.purge_mark import (
     purge_marker_fits,
 )
 from quiltor.infrastructure.persistence.sqlite.schema import initialize
-from quiltor.infrastructure.persistence.sqlite.world_creation import populate_new_world
+from quiltor.infrastructure.persistence.sqlite.world_creation import (
+    MAX_TITLE_LENGTH,
+    free_title,
+    normalize_backup_url,
+    normalize_create_arguments,
+    populate_new_world,
+)
 from quiltor.infrastructure.persistence.sqlite.world_listing import listed_meta
+from quiltor.infrastructure.persistence.sqlite.world_state import world_held
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
 WORLD_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -30,7 +37,6 @@ ORIGIN_KEY = config.ORIGIN_KEY
 EXAMPLE_ORIGIN = config.EXAMPLE_ORIGIN
 # An unchanged preview left behind (a crash, a lost beacon) is removed after this long (F20).
 PREVIEW_LIFETIME = timedelta(hours=24)
-MAX_TITLE_LENGTH = 100
 _LISTED_KEYS = (
     "world_title",
     "backup_endpoint",
@@ -64,7 +70,12 @@ def _open_existing(path: Path) -> Iterator[sqlite3.Connection]:
             yield database
     except sqlite3.OperationalError as error:
         message = str(error)
-        if "unable to open database file" in message or "no such table: meta" in message:
+        if "no such table: meta" in message:
+            raise FileNotFoundError("This world does not exist.") from error
+        if "unable to open database file" in message:
+            # Gone between the look and the opening, or there and held by another program.
+            if path.exists():
+                raise world_held() from error
             raise FileNotFoundError("This world does not exist.") from error
         raise
 
@@ -106,10 +117,14 @@ def list_worlds(
     deleted: bool = False,
     preview: bool | None = False,
     unreadable: list[str] | None = None,
+    only: frozenset[str] | None = None,
+    seen: dict[str, tuple[str, dict[str, str]]] | None = None,
 ) -> list[dict[str, str]]:
     """The caller's worlds, the user's own first and those from the example world after.
 
     `unreadable` collects the ids whose file could not be read, of every owner (T-439-2).
+    `only` looks at these ids alone. `seen` takes the owner and the entry of every world that was
+    read, whatever the other arguments leave out (T-522).
 
     `preview` picks the previews of the example world: False (the world list, the trash, MCP)
     leaves them out, True gives only them (the cleanup), None gives both (opening a world by
@@ -119,7 +134,7 @@ def list_worlds(
     candidates = [
         (path.stem, path)
         for path in sorted(paths.worlds.glob("*.sqlite3"))
-        if WORLD_ID_RE.fullmatch(path.stem)
+        if WORLD_ID_RE.fullmatch(path.stem) and (only is None or path.stem in only)
     ]
     result = []
     for world_id, path in candidates:
@@ -133,63 +148,38 @@ def list_worlds(
             # Read-only: listing must not fold a damaged world's log into it (D-587).
             meta = listed_meta(path, (*_LISTED_KEYS, config.PREVIEW_KEY))
             updated = datetime.fromtimestamp(path.stat().st_mtime).isoformat()
-        except (FileNotFoundError, sqlite3.Error):
+        except (OSError, sqlite3.Error):
             if unreadable is not None and path.exists():
                 unreadable.append(world_id)
             continue
-        if owner_sub is not None and (meta.get("owner_sub") or config.LOCAL_OWNER) != owner_sub:
-            continue
+        owner = meta.get("owner_sub") or config.LOCAL_OWNER
         deleted_at = meta.get("deleted_at") or ""
-        if bool(deleted_at) != deleted:
-            continue
         preview_created_at = meta.get(config.PREVIEW_KEY) or ""
-        if preview is not None and bool(preview_created_at) != preview:
-            continue
         origin = meta.get(ORIGIN_KEY) or ""
         purge_started = bool(deleted_at) and purge_marker_fits(
             world_id, deleted_at, meta.get(PURGE_STARTED_KEY)
         )
-        result.append(
-            {
-                "id": world_id,
-                "title": meta.get("world_title") or world_id,
-                "backupUrl": meta.get("backup_endpoint") or "",
-                "updated": updated,
-                **({"deletedAt": deleted_at} if deleted_at else {}),
-                **({"origin": origin} if origin else {}),
-                **({"purgeStarted": True} if purge_started else {}),
-                **({"previewCreatedAt": preview_created_at} if preview_created_at else {}),
-            }
-        )
+        entry = {
+            "id": world_id,
+            "title": meta.get("world_title") or world_id,
+            "backupUrl": meta.get("backup_endpoint") or "",
+            "updated": updated,
+            **({"deletedAt": deleted_at} if deleted_at else {}),
+            **({"origin": origin} if origin else {}),
+            **({"purgeStarted": True} if purge_started else {}),
+            **({"previewCreatedAt": preview_created_at} if preview_created_at else {}),
+        }
+        if seen is not None:
+            seen[world_id] = (owner, entry)
+        if (
+            (owner_sub is None or owner == owner_sub)
+            and bool(deleted_at) == deleted
+            and (preview is None or bool(preview_created_at) == preview)
+        ):
+            result.append(entry)
     # Stable: the order within each group stays the one the files have.
     result.sort(key=lambda world: world.get("origin") == EXAMPLE_ORIGIN)
     return result
-
-
-def normalize_backup_url(value: str) -> str:
-    """Accept HTTPS endpoints and explicit HTTP loopback development endpoints."""
-
-    url = value.strip().removesuffix("/")
-    if not url:
-        return ""
-    match = re.fullmatch(
-        r"(https?)://([A-Za-z0-9.-]+)(?::(\d+))?(/[A-Za-z0-9_./-]*)?",
-        url,
-    )
-    if not match:
-        raise ValueError("Enter a valid backup endpoint URL, e.g. https://backup.example.com")
-    scheme, host = match.group(1), match.group(2)
-    if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("Use https:// for a remote backup endpoint.")
-    return url
-
-
-def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
-    """The title and sync target a new world is made with, or ValueError."""
-    clean = " ".join(title.split()).strip()
-    if not clean or len(clean) > MAX_TITLE_LENGTH:
-        raise ValueError("The world title must contain between 1 and 100 characters.")
-    return clean, normalize_backup_url(backup_url)
 
 
 def create_world(
@@ -370,9 +360,11 @@ def _retry_while_held(action: Callable[[], None]) -> None:
             time.sleep(delay)
 
 
-def _remove_world_folders(world_id: str, *, paths: config.SQLitePaths) -> None:
+def _remove_world_folders(
+    world_id: str, *, paths: config.SQLitePaths, backups: bool = True
+) -> None:
     for directory in (
-        paths.backups / world_id,
+        *((paths.backups / world_id,) if backups else ()),
         paths.data / "history" / world_id,
         paths.data / "manuscripts" / world_id,
         paths.data / "profiles" / world_id,
@@ -451,8 +443,9 @@ def discard_expired_previews(*, paths: config.SQLitePaths) -> list[str]:
     removed = []
     for world_id in expired_previews(paths=paths):
         # A file another process holds open (Windows) or one already gone is skipped; the
-        # next sweep tries again. Opening a new preview must not fail over an old one.
-        with contextlib.suppress(OSError, ValueError):
+        # next sweep tries again; so is a broken one (T-522). Opening a new preview must not
+        # fail over an old one.
+        with contextlib.suppress(OSError, ValueError, sqlite3.Error):
             discard_preview_world(world_id, paths=paths)
             removed.append(world_id)
     return removed
@@ -488,24 +481,10 @@ def finish_promotion(world_id: str, *, paths: config.SQLitePaths) -> dict[str, s
             database.execute(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)", (title,)
             )
-    record = next(
-        world for world in list_worlds(owner, paths=paths, preview=None) if world["id"] == world_id
-    )
-    return record
-
-
-def free_title(title: str, taken: set[str]) -> str:
-    """`title`, or `title (n)` with the smallest n >= 2 no other world has."""
-
-    if title not in taken:
-        return title
-    number = 2
-    while True:
-        suffix = f" ({number})"
-        candidate = title[: MAX_TITLE_LENGTH - len(suffix)].rstrip() + suffix
-        if candidate not in taken:
-            return candidate
-        number += 1
+    for world in list_worlds(owner, paths=paths, preview=None):
+        if world["id"] == world_id:
+            return world
+    raise world_held()  # written a moment ago, and another program holds it since (T-522)
 
 
 def _advance_document_revisions(database: sqlite3.Connection) -> None:
@@ -576,6 +555,7 @@ def _require_trashed_world(
 
 __all__ = [
     "EXAMPLE_ORIGIN",
+    "MAX_TITLE_LENGTH",
     "ORIGIN_KEY",
     "PREVIEW_LIFETIME",
     "WORLD_ID_RE",
@@ -589,6 +569,7 @@ __all__ = [
     "get_world_owner",
     "list_worlds",
     "normalize_backup_url",
+    "normalize_create_arguments",
     "purge_world",
     "require_owner",
     "restore_world",

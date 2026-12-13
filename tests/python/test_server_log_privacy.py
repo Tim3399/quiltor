@@ -340,6 +340,13 @@ class _PrivacyServer(_LiveServer):
         self.request(
             "POST", "/api/assistant/jobs", {"worldId": CANARIES["query_world"], "kind": "x"}
         )
+        worlds = type(self.application.application.worlds)
+        with patch.object(
+            worlds, "delete", side_effect=OSError(errno.EBUSY, CANARIES["exception"])
+        ):
+            self.assertEqual(
+                self.request("POST", "/api/worlds/delete", {"id": self.world_id})[0], 503
+            )
 
     def _failing_route(self, path: str, error_or_route):
         route = error_or_route

@@ -23,6 +23,12 @@ describe("The wire of a damaged world", () => {
     expect(() => decodeWorldInfoV1({ ...wire, restorable: 1 })).toThrow();
   });
 
+  it("keeps the mark of a world another program holds and refuses a wrong one (T-522)", () => {
+    const wire = { id: "h", title: "Gehalten", backupUrl: "", updated: "x", held: true };
+    expect(decodeWorldInfoV1(wire)).toEqual(wire);
+    expect(() => decodeWorldInfoV1({ ...wire, held: false })).toThrow();
+  });
+
   it("reads the sources and refuses a malformed answer", () => {
     expect(decodeDamagedWorldSourcesV1({ ok: true, ...sources })).toEqual(sources);
     expect(() => decodeDamagedWorldSourcesV1({ title: "x", versions: [{}], local: [] })).toThrow();

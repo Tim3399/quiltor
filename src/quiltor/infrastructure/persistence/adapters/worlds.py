@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import builtins
 import logging
 import sqlite3
-from collections.abc import Mapping
+import time
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +34,7 @@ from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_s
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
+from quiltor.infrastructure.persistence.sqlite.world_state import file_state, world_held
 
 _log = logging.getLogger(__name__)
 
@@ -40,6 +43,10 @@ _log = logging.getLogger(__name__)
 # the moment it is there.
 _RESTORE_ID = "restore_id"
 _MIRRORS_STALE = "mirrors_stale"
+
+# How long a list waits for worlds another program holds, for all of them together.
+_HELD_WAIT_SECONDS = 1.5
+_HELD_PAUSE_SECONDS = 0.1
 
 
 def _meta(database: Path, key: str) -> str:
@@ -87,6 +94,7 @@ def _summary(record: Mapping[str, Any]) -> WorldSummary:
         preview=bool(record.get("previewCreatedAt")),
         purge_started=bool(record.get("purgeStarted")),
         damaged=bool(record.get("damaged")),
+        held=bool(record.get("held")),
         restorable=bool(record.get("restorable")),
     )
 
@@ -97,6 +105,12 @@ class SQLiteWorldRepository:
     ) -> None:
         self.paths = paths
         self._structured_logger = structured_logger
+        # Owner and list entry of every world as last read. Used only to show a world whose file
+        # is held right now; never to decide what may be done with it (T-522).
+        self._last_read: dict[str, tuple[str, dict[str, str]]] = {}
+        # Held worlds the list has waited for already. It waits under the application lock, so a
+        # file that stays unreadable must not cost every list, and every save behind it, again.
+        self._waited_for: set[str] = set()
 
     @property
     def data_directory(self) -> Path:
@@ -111,6 +125,7 @@ class SQLiteWorldRepository:
         self.paths.backups.mkdir(parents=True, exist_ok=True)
         self.paths.worlds.mkdir(parents=True, exist_ok=True)
         schema.initialize(self.paths.database)
+        damaged_worlds.sweep_notes(self.paths)
         # Previews nobody changed or discarded: a crash, a closed laptop, a lost beacon.
         world_catalog.discard_expired_previews(paths=self.paths)
 
@@ -118,15 +133,127 @@ class SQLiteWorldRepository:
         return world_catalog.WORLD_ID_RE.fullmatch(world_id or "") is not None
 
     def list(self, owner_sub: str | None = None) -> list[WorldSummary]:
+        records, unreadable, held = self._read_list(owner_sub, deleted=False)
+        damaged = damaged_worlds.list_damaged(owner_sub, unreadable, self.paths)
+        return [_summary(record) for record in (*records, *damaged, *held)]
+
+    def _read_list(
+        self, owner_sub: str | None, *, deleted: bool
+    ) -> tuple[builtins.list[dict[str, str]], builtins.list[str], builtins.list[dict[str, Any]]]:
+        """The worlds that can be read, the ids of the others, and the entries of those held by
+        another program. Under the caller's application lock: a sound file that was put aside
+        goes back to its place here."""
+
         unreadable: list[str] = []
         records = world_catalog.list_worlds(
-            owner_sub=owner_sub, paths=self.paths, unreadable=unreadable
+            owner_sub=owner_sub,
+            paths=self.paths,
+            deleted=deleted,
+            unreadable=unreadable,
+            seen=self._last_read,
         )
-        damaged = damaged_worlds.list_damaged(owner_sub, unreadable, self.paths)
-        return [_summary(record) for record in records] + [_summary(record) for record in damaged]
+        unreadable += damaged_worlds.missing_worlds(self.paths)
+        states = self._states(unreadable)
+        # Readable by now, or back at its place: it belongs in the list like any other.
+        readable = frozenset(world_id for world_id, state in states.items() if state is None)
+        if readable:
+            # A sound file whose log another program holds reads as sound alone, and not with
+            # its log: it is held, not gone (F-522-1).
+            still: list[str] = []
+            records += world_catalog.list_worlds(
+                owner_sub=owner_sub,
+                paths=self.paths,
+                deleted=deleted,
+                unreadable=still,
+                only=readable,
+                seen=self._last_read,
+            )
+            # Only a file that is sound alone: an empty one, which nothing can read, stays out.
+            sound = [world_id for world_id in still if self._sound_alone(world_id)]
+            states.update(dict.fromkeys(sound, "held"))
+        held = [
+            entry
+            for world_id, state in states.items()
+            if state == "held" and (entry := self._held_entry(world_id, owner_sub, deleted))
+        ]
+        return records, [world_id for world_id in unreadable if states[world_id]], held
+
+    def _sound_alone(self, world_id: str) -> bool:
+        path = world_catalog.world_db_path(world_id, paths=self.paths)
+        try:
+            return file_state(path) == "healthy"
+        except FileNotFoundError:
+            return False
+
+    def _states(
+        self, unreadable: builtins.list[str]
+    ) -> dict[str, damaged_worlds.WorldState | None]:
+        """The state of every world the list could not read, waiting a moment for held ones."""
+
+        def look(ids: Iterable[str]) -> dict[str, damaged_worlds.WorldState | None]:
+            return {world_id: damaged_worlds.damage_state(world_id, self.paths) for world_id in ids}
+
+        states = look(unreadable)
+        self._waited_for.intersection_update(unreadable)
+        deadline = time.monotonic() + _HELD_WAIT_SECONDS
+        while (
+            waiting := [
+                world_id
+                for world_id, state in states.items()
+                if state == "held" and world_id not in self._waited_for
+            ]
+        ) and time.monotonic() < deadline:
+            time.sleep(_HELD_PAUSE_SECONDS)
+            states.update(look(waiting))
+        self._waited_for.update(waiting)
+        return states
+
+    def _held_entry(
+        self, world_id: str, owner_sub: str | None, deleted: bool
+    ) -> dict[str, Any] | None:
+        """A held world as it was last read, or as its copies describe it. Only the world itself
+        knows that it is in the trash; before it was read once it is listed among the others."""
+
+        if world_id in self._last_read:
+            owner, entry = self._last_read[world_id]
+            if entry.get("previewCreatedAt"):
+                return None
+        else:
+            found = damaged_worlds.damaged_entry(world_id, self.paths)
+            owner = str(found["_owner"])
+            entry = {key: str(found[key]) for key in ("id", "title", "backupUrl", "updated")}
+        if (owner_sub is not None and owner != owner_sub) or bool(
+            entry.get("deletedAt")
+        ) != deleted:
+            return None
+        return {**entry, "held": True}
+
+    def _remember(self, world_id: str) -> None:
+        """Read a world's entry again after it went to the trash, came back, or went for good."""
+
+        self._last_read.pop(world_id, None)
+        world_catalog.list_worlds(
+            paths=self.paths, only=frozenset({world_id}), seen=self._last_read
+        )
+
+    def bring_back(self, world_id: str) -> bool:
+        """Put the sound file of a world back that a stop left put aside; whether the world is
+        at its place now. Under the caller's application lock. OSError (busy) while it is held.
+
+        An open tab saves into such a world before anyone has looked at the list: it must not be
+        told that its world is gone."""
+
+        if not self.is_valid_id(world_id):
+            return False
+        path = world_catalog.world_db_path(world_id, paths=self.paths)
+        if not path.exists() and damaged_worlds.damage_state(world_id, self.paths) == "held":
+            raise world_held()
+        return path.exists()
 
     def purge_damaged(self, world_id: str, owner_sub: str) -> bool:
-        return damaged_worlds.purge_damaged(world_id, owner_sub, self.paths)
+        removed = damaged_worlds.purge_damaged(world_id, owner_sub, self.paths)
+        self._last_read.pop(world_id, None)
+        return removed
 
     # The way back to a damaged world (T-439-2): by its id, never by opening it.
     def require_damaged_owner(self, world_id: str, owner_sub: str) -> str:
@@ -141,6 +268,9 @@ class SQLiteWorldRepository:
 
     def write_revision_floor(self, world_id: str) -> None:
         damaged_worlds.write_revision_floor(world_id, self.paths)
+
+    def forget_removal(self, world_id: str) -> None:
+        damaged_worlds.forget_note(world_id, self.paths)
 
     def put_aside(self, world_id: str) -> Path:
         return damaged_worlds.put_aside(world_id, self.paths)
@@ -157,12 +287,8 @@ class SQLiteWorldRepository:
             raise BackupRestoreFailed()
 
     def list_trash(self, owner_sub: str) -> list[WorldSummary]:
-        return [
-            _summary(record)
-            for record in world_catalog.list_worlds(
-                owner_sub=owner_sub, paths=self.paths, deleted=True
-            )
-        ]
+        records, _, held = self._read_list(owner_sub, deleted=True)
+        return [_summary(record) for record in (*records, *held)]
 
     def create(
         self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
@@ -190,23 +316,30 @@ class SQLiteWorldRepository:
         return _summary(found) if found else None
 
     def create_preview(self, title: str, owner_sub: str) -> WorldSummary:
-        return _summary(
-            world_catalog.create_world(
-                title, "", owner_sub=owner_sub, paths=self.paths, preview=True
-            )
+        created = world_catalog.create_world(
+            title, "", owner_sub=owner_sub, paths=self.paths, preview=True
         )
+        self._remember(created["id"])  # held later, it must not be listed as a world
+        return _summary(created)
 
     def require_owner(self, world_id: str, owner_sub: str | None) -> None:
         world_catalog.require_owner(world_id, owner_sub, paths=self.paths)
 
     def discard_preview(self, world_id: str, owner_sub: str | None) -> None:
-        world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        try:
+            world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        except sqlite3.Error as error:
+            # It cannot say that it is a preview, so it stays; opening a new one goes on (T-522).
+            raise ValueError("This preview cannot be read.") from error
 
     def expired_previews(self) -> list[str]:
         return world_catalog.expired_previews(paths=self.paths)
 
     def finish_promotion(self, world_id: str) -> WorldSummary:
-        return _summary(world_catalog.finish_promotion(world_id, paths=self.paths))
+        self._last_read.pop(world_id, None)  # a world now: it is listed while it is held
+        promoted = world_catalog.finish_promotion(world_id, paths=self.paths)
+        self._remember(world_id)
+        return _summary(promoted)
 
     def set_backup_url(self, world_id: str, backup_url: str) -> str:
         return world_catalog.set_backup_url(world_id, backup_url, paths=self.paths)
@@ -238,17 +371,21 @@ class SQLiteWorldRepository:
         migrated = schema.initialize(paths.documents.database)
         if migrated or _mirrors_are_stale(paths.documents.database):
             self.refresh_mirrors(world_id)
+        unreadable: list[str] = []
         record = next(
             (
                 world
                 # None: a preview of the example world is opened by its id too, and says so.
                 for world in world_catalog.list_worlds(
-                    owner_sub=owner_sub, paths=self.paths, preview=None
+                    owner_sub=owner_sub, paths=self.paths, preview=None, unreadable=unreadable
                 )
                 if world["id"] == world_id
             ),
             None,
         )
+        if record is None and world_id in unreadable:
+            # It was read a moment ago: held since, not gone.
+            raise world_held()
         if record is None:
             raise FileNotFoundError("This world does not exist.")
         return OpenedWorld(_summary(record), paths)
@@ -270,15 +407,21 @@ class SQLiteWorldRepository:
         )
 
     def delete(self, world_id: str, owner_sub: str) -> bool:
-        return world_catalog.delete_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        changed = world_catalog.delete_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        self._remember(world_id)
+        return changed
 
     def restore(self, world_id: str, owner_sub: str) -> WorldRestore:
-        return world_catalog.restore_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        restored = world_catalog.restore_world(world_id, owner_sub=owner_sub, paths=self.paths)
+        self._remember(world_id)
+        return restored
 
     def purge(self, world_id: str, owner_sub: str, deleted_at: str | None = None) -> bool:
-        return world_catalog.purge_world(
+        removed = world_catalog.purge_world(
             world_id, owner_sub=owner_sub, paths=self.paths, deleted_at=deleted_at
         )
+        self._remember(world_id)
+        return removed
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         path = world_catalog.world_db_path(world_id, paths=self.paths)

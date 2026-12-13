@@ -8,6 +8,8 @@ below are the same lines either way (trivially satisfied when there is one user)
 
 from __future__ import annotations
 
+import errno
+
 from quiltor.application.worlds.example import ExampleWorldFailed
 from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.request_keys import parse_request_key
@@ -101,6 +103,10 @@ def discard_preview(handler, request: Request, app) -> None:
             return handler.send_exception(exc)
         except (FileNotFoundError, ValueError):
             discarded = False
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            discarded = False  # another program holds it: the next sweep takes it (T-522)
     handler.send_json({"ok": True, "discarded": discarded})
 
 
@@ -137,6 +143,14 @@ def _world_command(handler, request: Request, app, command: str) -> None:
         try:
             changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
         except (FileNotFoundError, PermissionError, ValueError) as exc:
+            return handler.send_exception(exc)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            # Another program holds its file: a state to wait out, not a failure (F-522-2).
+            handler.log_rejection(
+                "world.command_held", operation=command, world_id=world_id or None
+            )
             return handler.send_exception(exc)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
     # already there and says so instead of failing (T-431). `already` appears only then.
@@ -179,6 +193,7 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
             else:
                 world_id = str(payload.get("id", ""))
                 try:
+                    app.worlds.bring_back(world_id)
                     world = app.worlds.open(world_id, owner).summary.public()
                 except FileNotFoundError as exc:
                     return handler.send_exception(exc)

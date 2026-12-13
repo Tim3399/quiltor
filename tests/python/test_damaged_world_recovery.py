@@ -523,8 +523,8 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.assertEqual(floor["manuscript"], 7_000_000 + damaged_worlds.REVISION_RESERVE)
 
     def test_a_file_held_while_set_aside_lands_beside_its_log_on_the_next_attempt(self) -> None:
-        """F-439-23: the log goes first; when the file itself is held, the next attempt puts it
-        under the same name as the log already set aside."""
+        """F-439-23: file and log end up under one name, also when the first attempt met a held
+        file. That attempt moves neither of them (T-522)."""
         self._damage("header")
         log = b"newest text may be here" * 50
         Path(f"{self.database}-wal").write_bytes(log)
@@ -542,6 +542,8 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         ):
             damaged_worlds.put_aside(self.world, self.paths)
         self.assertTrue(self.database.exists())
+        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
+        self.assertEqual(self._set_aside(), [])
         target = damaged_worlds.put_aside(self.world, self.paths)
         self.assertEqual(Path(f"{target}-wal").read_bytes(), log)
         self.assertEqual(self._set_aside(), [target])

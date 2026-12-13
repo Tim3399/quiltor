@@ -62,7 +62,8 @@ grep '"event": "http.error"' quiltor-server.log
 | `http.unhandled`               | an exception no route handled, with `error_type` and a `traceback` |
 | `document.save_rejected`       | a save refused for its content or revision                         |
 | `document.save_conflict`       | a save refused because the document changed in the meantime        |
-| `world.resolve_failed`         | the requested world is invalid, forbidden or missing (`reason`)    |
+| `world.resolve_failed`         | the world is invalid, forbidden, missing or held (`reason`)        |
+| `world.command_held`           | a delete, restore or removal of a world another program holds      |
 | `world.damaged`                | the file of a world was found broken; `reason` names the step      |
 | `backup.check_failed`          | a world's backups cannot be checked for damage, once per start     |
 | `storage.failed`               | the database or the disk failed, with the raw error code           |

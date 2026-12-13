@@ -148,7 +148,7 @@ def _publish(staged: Path, target: Path) -> None:
         # Copying took a while; a WAL beside a world that is there by now is that world's own.
         if target.exists():
             raise RestoreTargetChanged()
-        _set_orphans_aside(target)
+        set_orphans_aside(target)
         try:
             published = publish_exclusively(beside, target)
         except WorldRequestClaimed as error:
@@ -163,7 +163,7 @@ def _publish(staged: Path, target: Path) -> None:
         beside.unlink(missing_ok=True)
 
 
-def _set_orphans_aside(target: Path) -> None:
+def set_orphans_aside(target: Path) -> None:
     """A WAL without its database would be replayed into the new one.
 
     It may be the last copy of somebody's text, so it is kept under another name; what cannot
@@ -199,4 +199,4 @@ def _sync_directory(directory: Path) -> None:
             os.close(descriptor)
 
 
-__all__ = ["install_world", "restore_failed"]
+__all__ = ["install_world", "restore_failed", "set_orphans_aside"]

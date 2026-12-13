@@ -11,6 +11,7 @@ export interface WorldInfoWireV1 {
   purgeStarted?: true;
   damaged?: true;
   restorable?: boolean;
+  held?: true;
 }
 
 export function decodeWorldInfoV1(value: unknown): WorldInfo {
@@ -23,6 +24,7 @@ export function decodeWorldInfoV1(value: unknown): WorldInfo {
     ...(wire.origin ? { origin: wire.origin } : {}),
     ...(wire.preview ? { preview: wire.preview } : {}),
     ...(wire.damaged ? { damaged: wire.damaged, restorable: wire.restorable === true } : {}),
+    ...(wire.held ? { held: wire.held } : {}),
   };
 }
 
@@ -59,7 +61,8 @@ function requireWorldInfo(value: unknown): WorldInfoWireV1 {
     (wire.preview !== undefined && wire.preview !== true) ||
     (wire.purgeStarted !== undefined && wire.purgeStarted !== true) ||
     (wire.damaged !== undefined && wire.damaged !== true) ||
-    (wire.restorable !== undefined && typeof wire.restorable !== "boolean")
+    (wire.restorable !== undefined && typeof wire.restorable !== "boolean") ||
+    (wire.held !== undefined && wire.held !== true)
   ) {
     throw new TypeError("Invalid world wire value");
   }

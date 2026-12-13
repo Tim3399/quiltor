@@ -149,6 +149,8 @@ EVENTS: dict[str, frozenset[str]] = {
     "world.resolve_failed": frozenset({"request_id", "world_id", "world_id_invalid", "reason"}),
     # A check or a read that found a world's file broken: the step that found it and the
     # error's type, never what the world holds (T-439).
+    # A command on a world whose file another program holds; answered 503 (T-522).
+    "world.command_held": frozenset({"request_id", "world_id", "operation"}),
     "world.damaged": frozenset({"request_id", "world_id", "reason", "error_type", "sqlite_code"}),
     # The copies of a world cannot be checked, so damage would go unseen. Once per start.
     "backup.check_failed": frozenset(

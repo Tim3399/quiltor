@@ -35,6 +35,7 @@ class WorldNotDamaged(ApplicationConflict):
 class DamagedWorldStore(Protocol):
     def require_damaged_owner(self, world_id: str, owner_sub: str) -> str: ...
     def damage_state(self, world_id: str) -> str | None: ...
+    def forget_removal(self, world_id: str) -> None: ...
     def require_owner(self, world_id: str, owner_sub: str | None) -> None: ...
     def damaged_details(self, world_id: str) -> dict[str, str]: ...
     def write_revision_floor(self, world_id: str) -> None: ...
@@ -165,6 +166,23 @@ class DamagedWorldRecovery:
     ) -> dict[str, Any]:
         if source not in _WHAT:
             raise BackupRequestInvalid(params={"field": "source"})
+        answer = self._restore(
+            world_id, owner_sub, source, ref, request_key, endpoint, authorization
+        )
+        # A permanent removal that had begun and stopped is off the table (T-522).
+        self._worlds.forget_removal(world_id)
+        return answer
+
+    def _restore(
+        self,
+        world_id: str,
+        owner_sub: str,
+        source: str,
+        ref: str,
+        request_key: str | None,
+        endpoint: str,
+        authorization: Callable[[], BackupAuthorization] | None,
+    ) -> dict[str, Any]:
         with self._observer.observe("backup", "restore_damaged"):
             location = self._worlds.paths_for(world_id).documents
             # The same request again: its restore is done, the receipt is in the world.
@@ -188,7 +206,11 @@ class DamagedWorldRecovery:
             state = self._worlds.require_damaged_owner(world_id, owner_sub)
             self._worlds.write_revision_floor(world_id)
             if state == "damaged":
-                self._worlds.put_aside(world_id)
+                try:
+                    self._worlds.put_aside(world_id)
+                except FileNotFoundError:
+                    # Sound after all: it is back at its place and nothing was replaced (T-522).
+                    raise WorldNotDamaged() from None
             if source == "local":
                 return self._ways.restore_local(ref, location, request_key)
             if source == "version":

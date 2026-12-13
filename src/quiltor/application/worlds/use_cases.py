@@ -87,6 +87,10 @@ class WorldUseCases:
         with self._observer.observe("persistence", "open_world"):
             return self._worlds.open(world_id, owner_sub)
 
+    def bring_back(self, world_id: str) -> bool:
+        """Whether a world whose file was put aside is at its place again. Under the lock."""
+        return self._worlds.bring_back(world_id)
+
     def paths_for(self, world_id: str) -> WorldPaths:
         return self._worlds.paths_for(world_id)
 

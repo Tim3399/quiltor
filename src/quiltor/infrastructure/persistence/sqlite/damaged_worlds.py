@@ -9,8 +9,11 @@ does not count it and only a permanent removal of the world takes it.
 
 A world whose file is missing while such a set-aside file exists is damaged too: a restore that
 failed after setting the file aside, or a stop in between, must leave the author a way back
-(F-439-15). Nothing else makes that state: a permanent removal and a discarded preview remove
-`backups/<id>` before the database.
+(F-439-15). A permanent removal of a damaged world makes that state first, on purpose: the file
+that was put aside and checked is what keeps the world listed until everything else is gone.
+
+A file that cannot be read is neither: it is "held", and then nothing is removed, replaced or put
+aside (T-522). What another world or account is told stays "no such world".
 """
 
 from __future__ import annotations
@@ -21,47 +24,45 @@ import json
 import logging
 import os
 import re
+import shutil
 import sqlite3
 import zlib
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
 from quiltor.application.backup_manifest import DATABASE_NAME, validate_manifest
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
-from quiltor.infrastructure.persistence.sqlite.connection import has_database_header, immutable_uri
-from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.sqlite.connection import immutable_uri
 from quiltor.infrastructure.persistence.sqlite.restore import DAMAGED_DIR
 from quiltor.infrastructure.persistence.sqlite.restore_leftovers import (
     remove_restore_leftovers,
 )
 from quiltor.infrastructure.persistence.sqlite.revision_floor import REVISIONS_NAME, floor_path
+from quiltor.infrastructure.persistence.sqlite.set_aside import (
+    NOTE_NAME,
+    aside_state,
+    evidence_folder,
+    put_aside,
+    set_aside_files,
+)
+from quiltor.infrastructure.persistence.sqlite.world_state import file_state, world_held
 
 _log = logging.getLogger(__name__)
 
 DamageState = Literal["damaged", "set_aside"]
+WorldState = DamageState | Literal["held"]
 #: What a restore of a damaged world sets the revisions above: the newest of every copy, plus
 #: this. A tab that kept the world open before the damage may have saved far past every good
 #: copy; its revision must never be the restored one (F2, F-439-18).
 REVISION_RESERVE = 1_000_000
 _KINDS = ("manuscript", "figures", "storyboards")
-_SET_ASIDE = re.compile(r"world-[0-9]{8}-[0-9]{6}-[0-9]{6}\.sqlite3")
+_NOTED = ("owner_sub", "world_title", "backup_endpoint")
 _SQLITE_HEADER = b"SQLite format 3\x00"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _unknown_owner_said: set[str] = set()
-
-
-def _evidence(world_id: str, paths: config.SQLitePaths) -> Path:
-    return paths.backups / world_id / DAMAGED_DIR
-
-
-def set_aside_files(world_id: str, paths: config.SQLitePaths) -> list[Path]:
-    try:
-        names = os.listdir(_evidence(world_id, paths))
-    except OSError:
-        return []
-    return sorted(_evidence(world_id, paths) / name for name in names if _SET_ASIDE.fullmatch(name))
 
 
 def _has_copy(world_id: str, paths: config.SQLitePaths) -> bool:
@@ -70,25 +71,25 @@ def _has_copy(world_id: str, paths: config.SQLitePaths) -> bool:
     return history.is_file() or any(backups.glob("backup-*.sqlite3"))
 
 
-def damage_state(world_id: str, paths: config.SQLitePaths) -> DamageState | None:
-    """ "damaged" for a file that cannot be read, "set_aside" for one that was put aside."""
+def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
+    """ "damaged" for a file that is broken, "set_aside" for one that was put aside, "held" for
+    one that cannot be read now; None for a sound world and for none at all.
+
+    A sound file that was put aside goes back to its place on the way (under the caller's
+    application lock, see `set_aside`)."""
 
     path = world_catalog.world_db_path(world_id, paths=paths)
-    if not path.exists():
-        return "set_aside" if set_aside_files(world_id, paths) else None
-    if path.stat().st_size == 0:
-        # An empty file without any copy is a world whose creation stopped, not a damaged one.
-        return "damaged" if _has_copy(world_id, paths) else None
-    if not has_database_header(path):
-        return "damaged"
-    # Read only and immutable: opening it for writing would fold its log into the damaged file
-    # and remove the log, which is evidence (T-439-2).
     try:
-        with contextlib.closing(sqlite3.connect(immutable_uri(path), uri=True)) as database:
-            database.execute("SELECT value FROM meta WHERE key='owner_sub'").fetchone()
-    except sqlite3.Error as error:
-        return "damaged" if is_damage(error) else None
-    return None
+        state = file_state(path)
+        if state == "damaged" and path.stat().st_size == 0 and not _has_copy(world_id, paths):
+            # An empty file without any copy is a world whose creation stopped, not a damaged one.
+            return None
+    except FileNotFoundError:
+        aside = aside_state(world_id, paths)
+        return "set_aside" if aside == "damaged" else "held" if aside == "held" else None
+    except OSError:
+        return "held"
+    return None if state == "healthy" else state
 
 
 def _read_meta(database: sqlite3.Connection) -> dict[str, str]:
@@ -202,9 +203,13 @@ def copies_meta(
                 break
     if everything:
         for name in ("first.sqlite3", "latest.sqlite3"):
-            meta = _file_meta(_evidence(world_id, paths) / name)
+            meta = _file_meta(evidence_folder(world_id, paths) / name)
             if meta is not None:
                 found.append(meta)
+    if not world_catalog.world_db_path(world_id, paths=paths).exists():
+        note = _read_note(world_id, paths)
+        if note is not None:
+            found.append(note)
     return found
 
 
@@ -225,7 +230,8 @@ def require_damaged_owner(
     world_id: str, owner_sub: str | None, paths: config.SQLitePaths
 ) -> DamageState:
     """The state of a damaged world of this account; anything else is "no such world" (404),
-    another account's world included, so that the answer says nothing about it."""
+    another account's world included, so that the answer says nothing about it. A world that
+    cannot be read now is busy (503), and only its owner is told so (T-522)."""
 
     if not world_catalog.WORLD_ID_RE.fullmatch(world_id or ""):
         raise ValueError("Invalid world id.")
@@ -235,6 +241,8 @@ def require_damaged_owner(
     owner = owner_of(world_id, copies_meta(world_id, paths))
     if owner_sub is not None and owner != owner_sub:
         raise FileNotFoundError("This world does not exist.")
+    if state == "held":
+        raise world_held()
     return state
 
 
@@ -257,19 +265,37 @@ def damaged_entry(world_id: str, paths: config.SQLitePaths) -> dict[str, object]
     }
 
 
+def missing_worlds(paths: config.SQLitePaths) -> list[str]:
+    """The worlds whose file is missing while one was put aside."""
+
+    try:
+        names = os.listdir(paths.backups)
+    except OSError:
+        return []
+    return [
+        name
+        for name in names
+        if world_catalog.WORLD_ID_RE.fullmatch(name)
+        and _has_set_aside(name, paths)
+        and not world_catalog.world_db_path(name, paths=paths).exists()
+    ]
+
+
+def _has_set_aside(world_id: str, paths: config.SQLitePaths) -> bool:
+    try:
+        return bool(set_aside_files(world_id, paths))
+    except OSError:
+        return False
+
+
 def list_damaged(
     owner_sub: str | None, unreadable: list[str], paths: config.SQLitePaths
 ) -> list[dict[str, object]]:
-    """The damaged worlds of an account: those the list could not read, and those set aside."""
+    """The damaged worlds of an account, of the ids the caller found unreadable or set aside."""
 
-    candidates = set(unreadable)
-    with contextlib.suppress(OSError):
-        for name in os.listdir(paths.backups):
-            if world_catalog.WORLD_ID_RE.fullmatch(name) and set_aside_files(name, paths):
-                candidates.add(name)
     result = []
-    for world_id in sorted(candidates):
-        if damage_state(world_id, paths) is None:
+    for world_id in sorted(unreadable):
+        if damage_state(world_id, paths) not in ("damaged", "set_aside"):
             continue
         entry = damaged_entry(world_id, paths)
         owner = entry.pop("_owner")
@@ -279,8 +305,25 @@ def list_damaged(
 
 
 def revision_floor(world_id: str, paths: config.SQLitePaths) -> dict[str, int]:
-    """Above every revision any copy of the world ever had, by a wide margin."""
+    """Above every revision any copy of the world ever had, by a wide margin. A copy another
+    program holds is no copy without revisions: busy, and the restore is tried again. A broken
+    one says nothing and stops nothing (T-522)."""
 
+    folder = evidence_folder(world_id, paths)
+    index = paths.data / "history" / world_id / "index.jsonl"
+    for copy in (
+        *_local_copies(world_id, paths),
+        folder / "first.sqlite3",
+        folder / "latest.sqlite3",
+        index,
+    ):
+        try:
+            with copy.open("rb") as file:
+                file.read(1)
+        except FileNotFoundError:
+            continue
+        except PermissionError as error:
+            raise world_held() from error
     floor = dict.fromkeys(_KINDS, 0)
     for meta in copies_meta(world_id, paths, everything=True):
         for kind in _KINDS:
@@ -297,48 +340,107 @@ def write_revision_floor(world_id: str, paths: config.SQLitePaths) -> None:
     os.replace(temp, target)
 
 
-def put_aside(world_id: str, paths: config.SQLitePaths) -> Path:
-    """Rename the damaged file and its log into the evidence folder; never copy, never delete.
-
-    The log goes first: the newest text may be in it. A handle that keeps a file open is waited
-    for as on removal and is "busy" after that (N5); what was moved stays where it is, and the
-    next attempt puts the file beside it under the same name (F-439-23).
-    """
-
-    path = world_catalog.world_db_path(world_id, paths=paths)
-    folder = _evidence(world_id, paths)
-    folder.mkdir(parents=True, exist_ok=True)
-    target = _unfinished(folder) or folder / f"world-{datetime.now():%Y%m%d-%H%M%S-%f}.sqlite3"
-    for suffix in ("-wal", "-shm", ""):
-        source = Path(f"{path}{suffix}")
-        if source.exists():
-            world_catalog._retry_while_held(
-                lambda source=source, suffix=suffix: os.replace(source, Path(f"{target}{suffix}"))
-            )
-    return target
+def _read_note(world_id: str, paths: config.SQLitePaths) -> dict[str, str] | None:
+    try:
+        value = json.loads((evidence_folder(world_id, paths) / NOTE_NAME).read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(value, dict):
+        return None
+    return {key: text for key in _NOTED if isinstance(text := value.get(key), str)}
 
 
-def _unfinished(folder: Path) -> Path | None:
-    """The newest file set aside only in part: its log or index is there, the file is not."""
+def _write_note(world_id: str, paths: config.SQLitePaths) -> None:
+    """Keep what only the copies say before the first of them goes: without it the account
+    neither sees a removal that stopped nor can finish it."""
 
-    for log in sorted(folder.glob("world-*.sqlite3-*"), reverse=True):
-        main = Path(str(log).rsplit("-", 1)[0])
-        if _SET_ASIDE.fullmatch(main.name) and not main.exists():
-            return main
-    return None
+    found = copies_meta(world_id, paths)
+    note = {
+        key: value
+        for key in _NOTED[1:]
+        if (value := next((m[key] for m in found if m.get(key)), ""))
+    }
+    if len({meta.get("owner_sub") or config.LOCAL_OWNER for meta in found}) == 1:
+        note["owner_sub"] = found[0].get("owner_sub") or config.LOCAL_OWNER
+    target = evidence_folder(world_id, paths) / NOTE_NAME
+    temp = target.with_name(f"{NOTE_NAME}.tmp")
+    temp.write_text(json.dumps(note), encoding="utf-8")
+    os.replace(temp, target)
+
+
+def forget_note(world_id: str, paths: config.SQLitePaths) -> None:
+    """The world is back: what was noted for its removal is out of date."""
+
+    with contextlib.suppress(OSError):
+        (evidence_folder(world_id, paths) / NOTE_NAME).unlink(missing_ok=True)
+
+
+def sweep_notes(paths: config.SQLitePaths) -> None:
+    """At a start: a note beside no file that was put aside is the last trace of a removal that
+    was done, and the title of a removed world must not stay. One of a world that is there is
+    out of date."""
+
+    for note in paths.backups.glob(f"*/{DAMAGED_DIR}/{NOTE_NAME}*"):
+        world_id = note.parent.parent.name
+        with contextlib.suppress(OSError):
+            path = world_catalog.world_db_path(world_id, paths=paths)
+            if not path.exists() and set_aside_files(world_id, paths):
+                continue
+            note.unlink(missing_ok=True)
+            if not path.exists():
+                # Only what is empty by now: anything left in there is not this sweep's.
+                note.parent.rmdir()
+                note.parent.parent.rmdir()
+
+
+def _remove_entries(folder: Path, keep: Callable[[str], bool]) -> None:
+    for name in sorted(os.listdir(folder)):
+        entry = folder / name
+        if not keep(name):
+            action = partial(shutil.rmtree, entry) if entry.is_dir() else partial(_unlink, entry)
+            world_catalog._retry_while_held(action)
+
+
+def _unlink(path: Path) -> None:
+    path.unlink(missing_ok=True)
 
 
 def purge_damaged(world_id: str, owner_sub: str | None, paths: config.SQLitePaths) -> bool:
-    """Remove a damaged world for good, in the order of a permanent removal: the database last,
-    so that a removal that stops halfway leaves the world listed and removable (F3)."""
+    """Remove a damaged world for good. A stop anywhere leaves it listed and removable (F3).
 
-    require_damaged_owner(world_id, owner_sub, paths)
+    The file is put aside and checked there before anything is deleted, so a world that is held
+    or sound loses nothing (T-522). What was put aside goes last: it keeps the world listed.
+    """
+
+    if require_damaged_owner(world_id, owner_sub, paths) == "damaged":
+        put_aside(world_id, paths)
+        # What goes is all that lies there, older files too, so all of it must be broken.
+        require_damaged_owner(world_id, owner_sub, paths)
     path = world_catalog.world_db_path(world_id, paths=paths)
-    remove_restore_leftovers(world_id, paths=paths, retry=world_catalog._retry_while_held)
-    world_catalog._purge_restore_orphans(world_id, paths=paths)
-    world_catalog._remove_world_folders(world_id, paths=paths)
-    world_catalog._purge_migration_copies(world_id, paths=paths)
-    world_catalog._remove_database_files(path)
+    folder = evidence_folder(world_id, paths)
+    _write_note(world_id, paths)
+    for step in (
+        partial(
+            remove_restore_leftovers, world_id, paths=paths, retry=world_catalog._retry_while_held
+        ),
+        partial(world_catalog._purge_restore_orphans, world_id, paths=paths),
+        partial(world_catalog._remove_world_folders, world_id, paths=paths, backups=False),
+        partial(world_catalog._purge_migration_copies, world_id, paths=paths),
+    ):
+        if path.exists():
+            # Another process restored it meanwhile: what is left is its own again (F-522-3).
+            raise world_held()
+        step()
+    if path.exists():
+        raise world_held()
+    _remove_entries(folder.parent, lambda name: name == DAMAGED_DIR)
+    _remove_entries(folder, lambda name: name == NOTE_NAME or name.startswith("world-"))
+    # A log that belongs to no file any more may hold text too.
+    for leftover in (Path(f"{path}-wal"), Path(f"{path}-shm")):
+        world_catalog._retry_while_held(partial(_unlink, leftover))
+    for aside in set_aside_files(world_id, paths):
+        world_catalog._remove_database_files(aside)
+    world_catalog._retry_while_held(partial(shutil.rmtree, folder.parent))
     return True
 
 
@@ -347,11 +449,14 @@ __all__ = [
     "copies_meta",
     "damage_state",
     "damaged_entry",
+    "forget_note",
     "list_damaged",
+    "missing_worlds",
     "purge_damaged",
     "put_aside",
     "require_damaged_owner",
     "revision_floor",
     "set_aside_files",
+    "sweep_notes",
     "write_revision_floor",
 ]
