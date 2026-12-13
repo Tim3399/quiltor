@@ -25,6 +25,8 @@ export const assistant = {
   assistantInstalledByOperator: "Wird vom Betreiber eingerichtet",
   installingAssistant: "Wird eingerichtet … {percent}%",
   installingAssistantStep: "{phase} … {percent}%",
+  installingAssistantPending: "Wird eingerichtet …",
+  installingAssistantStepPending: "{phase} …",
   installPhaseRuntime: "Laufzeit wird geladen",
   installPhaseModel: "Sprachmodell wird geladen",
   installPhaseVerifying: "Wird geprüft",

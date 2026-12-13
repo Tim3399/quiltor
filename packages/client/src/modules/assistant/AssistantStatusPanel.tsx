@@ -9,7 +9,7 @@ import {
 } from "../../shared/capabilities";
 import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels } from "./engines/useEngineLabels";
-import { installStepLabel } from "./installPhase";
+import { installPercent, installStepLabel } from "./installPhase";
 import type { AssistantAvailability, AssistantInstallState } from "./useAssistantAvailability";
 import "./AssistantStatusPanel.css";
 
@@ -125,9 +125,9 @@ export function AssistantStatusPanel({
             <ProgressBar
               id={installProgressId}
               label={installStepLabel(installState, t)}
-              value={installState.percent}
-              valueLabel={`${installState.percent}%`}
-              showValue
+              value={installPercent(installState)}
+              valueLabel={`${installPercent(installState) ?? ""}%`}
+              showValue={installPercent(installState) !== undefined}
             />
           ) : status.installed ? (
             <Button

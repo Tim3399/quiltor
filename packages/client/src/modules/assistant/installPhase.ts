@@ -27,13 +27,31 @@ export function installPhaseLabel(phase: string, t: (key: MessageKey) => string)
   return known ? t(known) : reported;
 }
 
-/** The whole progress caption: the step if one is known, the percentage always. */
+/**
+ * The percentage worth showing, or nothing (T-533).
+ *
+ * Only a download reports real numbers. Resolving a release, verifying a checksum,
+ * installing packages and the smoke test report 0 or stay at 100 for minutes, and
+ * a bar standing there reads as a stall. Without a number in between, the bar moves
+ * without one instead of inventing progress.
+ */
+export function installPercent(state: { percent: number }): number | undefined {
+  const percent = Math.round(state.percent);
+  return percent > 0 && percent < 100 ? percent : undefined;
+}
+
+/** The whole progress caption: the step if one is known, the percentage when it is real. */
 export function installStepLabel(
   state: { phase: string; percent: number },
   t: (key: MessageKey) => string,
 ): string {
-  const percent = String(state.percent);
+  const real = installPercent(state);
   const step = installPhaseLabel(state.phase, t);
+  if (real === undefined)
+    return step
+      ? t("installingAssistantStepPending").replace("{phase}", step)
+      : t("installingAssistantPending");
+  const percent = String(real);
   if (!step) return t("installingAssistant").replace("{percent}", percent);
   return t("installingAssistantStep").replace("{phase}", step).replace("{percent}", percent);
 }
