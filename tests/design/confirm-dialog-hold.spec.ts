@@ -151,3 +151,37 @@ test("both hold labels are completely readable at 320 px", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });
   await expectEveryTextReadable(page);
 });
+
+// T-524: the approved two-line label has block padding above and below it, at rest and held.
+test("the hold button keeps its block padding on two lines at 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/?story=ConfirmDialog%2FHoldToConfirm&theme=light");
+  const hold = page.locator(".ui-confirm-dialog__hold");
+  await expect(hold).toBeVisible();
+  await page
+    .locator(".ui-confirm-dialog__hold-labels > span")
+    .first()
+    .evaluate(
+      (span, text) => {
+        if (span.firstChild) span.firstChild.nodeValue = text;
+      },
+      de.holdToConfirm.replace("{label}", de.restoreBackup),
+    );
+  const padding = () =>
+    hold.evaluate((button) => {
+      const style = getComputedStyle(button);
+      const lines = button
+        .querySelector(".ui-confirm-dialog__hold-labels")
+        ?.getBoundingClientRect();
+      return { top: style.paddingTop, bottom: style.paddingBottom, label: lines?.height ?? 0 };
+    });
+  const atRest = await padding();
+  expect(atRest.label, "the label is on two lines").toBeGreaterThan(24);
+  expect(parseFloat(atRest.top), "padding above the label").toBeGreaterThan(0);
+  expect(atRest.bottom).toBe(atRest.top);
+  await hold.focus();
+  await page.keyboard.down("Space");
+  await expect(hold).toHaveAttribute("data-holding", "true");
+  expect(await padding()).toEqual(atRest);
+  await page.keyboard.up("Space");
+});
