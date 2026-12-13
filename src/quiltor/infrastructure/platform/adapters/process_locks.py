@@ -32,7 +32,8 @@ from quiltor.infrastructure.platform.ports.process_locks import (
     ReportUnavailable,
 )
 
-#: The pauses between tries, as for a file another program holds (T-535); cut at the timeout.
+#: The pauses between tries, as for a file another program holds (T-535); the last one repeats
+#: until the timeout, which cuts the final pause short (F-536-6).
 RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
 KEY_LIMIT = 2**31
 
@@ -216,14 +217,13 @@ class ByteRangeLocks:
                 turns.condition.notify_all()
 
     def _ask_the_system(self, descriptor: int, key: int, *, shared: bool, deadline: float) -> None:
-        for delay in (*RETRY_DELAYS, None):
-            if self._ranges.try_lock(descriptor, key, shared=shared):
-                return
+        tries = 0
+        while not self._ranges.try_lock(descriptor, key, shared=shared):
             left = deadline - time.monotonic()
-            if delay is None or left <= 0:
+            if left <= 0:
                 raise ProcessLockTimeout()
-            time.sleep(min(delay, left))
-        raise AssertionError("unreachable")
+            time.sleep(min(RETRY_DELAYS[min(tries, len(RETRY_DELAYS) - 1)], left))
+            tries += 1
 
     def _give(self, turns: _Turns, descriptor: int, key: int, *, shared: bool) -> None:
         with turns.condition:
@@ -233,9 +233,12 @@ class ByteRangeLocks:
             else:
                 turns.writer = False
                 last = True
-            if last:
-                self._ranges.unlock(descriptor, key)
-            turns.condition.notify_all()
+            try:
+                if last:
+                    # A failure is raised, never swallowed: the system may still hold the byte.
+                    self._ranges.unlock(descriptor, key)
+            finally:
+                turns.condition.notify_all()
 
 
 class PosixRanges:

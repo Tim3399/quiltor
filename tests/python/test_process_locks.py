@@ -104,6 +104,52 @@ class ProcessLockTests(unittest.TestCase):
             self.assertEqual(other_process_gets(self.file, X), "busy")
         self.assertEqual(other_process_gets(self.file, X), "held")
 
+    def test_a_longer_timeout_waits_for_as_long_as_it_says(self) -> None:
+        """F-536-6: the pauses go on at the last one until the timeout, not 1.55 s in all."""
+        helper = self._helper(X)
+        self.assertEqual(helper.answer, "held")
+        started = time.monotonic()
+        with self.assertRaises(ProcessLockTimeout):
+            with self.locks.hold(self.file, X, timeout=1):
+                pass
+        self.assertAlmostEqual(time.monotonic() - started, 1, delta=0.35)
+        threading.Timer(3, helper.release).start()
+        started = time.monotonic()
+        with self.locks.hold(self.file, X, timeout=10) as state:
+            self.assertEqual(state, "held")
+        self.assertGreater(time.monotonic() - started, 2.5)
+
+    def test_a_failed_release_is_reported_and_the_next_thread_still_gets_its_turn(self) -> None:
+        """F-536-7: the waiting thread is woken even when giving the byte back fails."""
+        real = self.locks._ranges.unlock
+        failures: list[int] = []
+
+        def unlock_then_fail(descriptor: int, key: int) -> None:
+            real(descriptor, key)
+            if not failures:
+                failures.append(key)
+                raise OSError(errno.EIO, "unlock failed")
+
+        holds, waited = threading.Event(), []
+
+        def second() -> None:
+            holds.wait(5)
+            started = time.monotonic()
+            with self.locks.hold(self.file, X, timeout=8):
+                waited.append(time.monotonic() - started)
+
+        thread = threading.Thread(target=second)
+        thread.start()
+        with patch.object(self.locks._ranges, "unlock", unlock_then_fail):
+            with self.assertRaises(OSError) as raised:
+                with self.locks.hold(self.file, X, timeout=0):
+                    holds.set()
+                    time.sleep(0.2)
+            thread.join(10)
+        self.assertEqual(raised.exception.errno, errno.EIO)
+        self.assertEqual(len(waited), 1)
+        self.assertLess(waited[0], 2)
+
     def test_no_timeout_means_one_try(self) -> None:
         helper = self._helper(X)
         self.assertEqual(helper.answer, "held")
