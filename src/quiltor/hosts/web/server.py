@@ -58,7 +58,6 @@ import time
 import traceback
 import webbrowser
 from collections.abc import Callable
-from contextlib import nullcontext
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -924,10 +923,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
         reason: str
         try:
-            # Under the lock every removal of a world's files takes: opening migrates and so
+            # Under the lock every removal of this world's files takes: opening migrates and so
             # creates a database that is missing, and a preview discarded in between came back
             # as a real, listed world (T-501). Never under app.lock (WebApplication.lock): the lock order.
-            with self.application.world_lifecycle:
+            with self.application.world_lifecycle.holding(world_id):
                 world = self.application.resolve_world(session, world_id)
         except ValueError as exc:
             reason = "invalid"
@@ -1183,15 +1182,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
 
         request = api_routes.Request(path=path, query=query, session=session)
-        # Outermost, before the route takes app.lock (WebApplication.lock): the lock order (T-501).
-        with self.application.world_lifecycle if registration.lifecycle else nullcontext():
-            if registration.world and table is api_routes.SAVE:
-                # Announced before the world is looked up, so leaving a preview cannot remove
-                # it under a save whose body is still arriving (T-430).
-                world_id = (query.get("world") or [""])[0]
-                with self.application.active_writes.writing(world_id):
-                    return self._run_route(registration, request, path, query)
-            return self._run_route(registration, request, path, query)
+        if registration.world and table is api_routes.SAVE:
+            # Announced before the world is looked up, so leaving a preview cannot remove
+            # it under a save whose body is still arriving (T-430).
+            world_id = (query.get("world") or [""])[0]
+            with self.application.active_writes.writing(world_id):
+                return self._run_route(registration, request, path, query)
+        return self._run_route(registration, request, path, query)
 
     def _run_route(self, registration, request, path: str, query: dict[str, list[str]]) -> None:
         session = request.session
