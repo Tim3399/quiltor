@@ -241,6 +241,55 @@ class HeldWorldTests(_World, unittest.TestCase):
                     self.assertNotIn(self.world, self._listed("someone-else"))
                 self._assert_sound(TEXT)
 
+    @contextlib.contextmanager
+    def _log_held_simulated(self) -> Iterator[None]:
+        """The file reads alone, but not with its log: that is what a held log leaves."""
+        real = world_catalog.listed_meta
+
+        def listed(path: Path, *args: Any, **options: Any) -> Any:
+            if path == self.database:
+                raise sqlite3.OperationalError("unable to open database file")
+            return real(path, *args, **options)
+
+        with patch.object(world_catalog, "listed_meta", listed):
+            yield
+
+    def test_a_world_whose_log_is_held_stays_listed_as_held(self) -> None:
+        self._leave_text_in_the_log()
+        log = Path(f"{self.database}-wal")
+        holds = {"simulated": self._log_held_simulated}
+        if WINDOWS:
+            holds["real"] = lambda: real_hold(log)
+        before = self._all_files()
+        for name, hold in holds.items():
+            with self.subTest(name), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+                with hold():
+                    listed = self._listed()
+                    self.assertIs(listed[self.world]["held"], True)
+                    self.assertNotIn("damaged", listed[self.world])
+                    self.assertNotIn(self.world, self._listed("someone-else"))
+                self.assertEqual(self._all_files(), before)
+        self._assert_sound(LOGGED)
+
+    def test_a_command_on_a_held_world_is_logged_as_expected_without_a_traceback(self) -> None:
+        logger = self.server.application.observability.logger
+        seen: list[tuple[str, dict[str, Any]]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            seen.append((name, fields))
+            original(level, name, **fields)
+
+        with (
+            patch.object(type(logger), "event", staticmethod(event)),
+            simulated_hold(self.database),
+        ):
+            self.assertEqual(self._purge(), (503, "storage.locked"))
+        names = [name for name, _ in seen]
+        self.assertNotIn("http.unhandled", names)
+        held = [fields for name, fields in seen if name == "world.command_held"]
+        self.assertEqual(held, [{"operation": "purge_damaged", "world_id": self.world}])
+
     def test_nothing_of_a_held_world_is_removed_replaced_or_put_aside(self) -> None:
         self._keep_copies()
         backup = self._keep_backup()
@@ -684,6 +733,24 @@ class HeldWorldTests(_World, unittest.TestCase):
         status, answer, _ = self._restore("local", backup)
         self.assertEqual(status, 200, answer)
         self.assertFalse(note.exists())
+
+    def test_a_world_that_is_back_before_anything_went_keeps_all_of_it(self) -> None:
+        """Another process restored it between putting aside and the first removal."""
+        self._keep_version()
+        backup = self._keep_backup()
+        good = (self.backups / backup).read_bytes()
+        self._damage("header")
+        before = {path for path in self._all_files() if "damaged" not in path}
+        real = damaged_worlds._write_note
+
+        def restored(*args: Any, **options: Any) -> None:
+            real(*args, **options)
+            self.database.write_bytes(good)
+
+        with patch.object(damaged_worlds, "_write_note", restored):
+            self.assertEqual(self._purge(), (503, "storage.locked"))
+        self.assertEqual(self._text(), TEXT)
+        self.assertLessEqual(before - {f"worlds/{self.database.name}"}, set(self._all_files()))
 
     def test_a_world_that_is_back_stops_a_removal_before_its_backups_go(self) -> None:
         """Another process restored it meanwhile."""

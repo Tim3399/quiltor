@@ -143,6 +143,14 @@ def _world_command(handler, request: Request, app, command: str) -> None:
             changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
         except (FileNotFoundError, PermissionError, ValueError) as exc:
             return handler.send_exception(exc)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY:
+                raise
+            # Another program holds its file: a state to wait out, not a failure (F-522-2).
+            handler.log_rejection(
+                "world.command_held", operation=command, world_id=world_id or None
+            )
+            return handler.send_exception(exc)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
     # already there and says so instead of failing (T-431). `already` appears only then.
     if not changed:
