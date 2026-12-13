@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 import de from "../../locales/de";
 import en from "../../locales/en";
 
@@ -48,7 +48,9 @@ test("the hold button keeps its width while it is held", async ({ page }) => {
 
 // D-630: the button confirms something final, so neither label may ever be cut off. The story has
 // one text of its own; this measures the texts of every place that uses the hold dialog.
-test("both hold labels are completely readable with every product text", async ({ page }) => {
+async function expectEveryTextReadable(page: Page) {
+  // Every place and both languages in one test: on a loaded machine that takes longer than one story.
+  test.setTimeout(180_000);
   const { dialogs, actions } = heldActions();
   expect(dialogs, "hold dialogs in the product").toBeGreaterThan(0);
   expect(actions, "every hold dialog names its action through holdToConfirm").toHaveLength(dialogs);
@@ -77,19 +79,109 @@ test("both hold labels are completely readable with every product text", async (
           const cut = await hold.evaluate((button) =>
             [...button.querySelectorAll<HTMLElement>("span")]
               .filter((span) => getComputedStyle(span).visibility === "visible")
-              .filter((span) => span.scrollWidth > span.clientWidth)
-              .map((span) => `${span.textContent}: ${span.scrollWidth} > ${span.clientWidth}`),
+              .filter(
+                (span) =>
+                  span.scrollWidth > span.clientWidth || span.scrollHeight > span.clientHeight,
+              )
+              .map(
+                (span) =>
+                  `${span.textContent}: ${span.scrollWidth} x ${span.scrollHeight} in ` +
+                  `${span.clientWidth} x ${span.clientHeight}`,
+              ),
           );
           expect(cut, `"${text}" is cut off`).toEqual([]);
+          // A label that does not wrap widens the button, its dialog and the page instead.
+          const outside = await hold.evaluate((button) => {
+            const box = button.getBoundingClientRect();
+            const dialog = button.closest('[role="alertdialog"]');
+            const page = document.documentElement.clientWidth;
+            return [
+              ...(box.left < 0 || box.right > page ? ["button leaves the page"] : []),
+              ...(button.scrollWidth > button.clientWidth ? ["button overflows"] : []),
+              ...(dialog && dialog.scrollWidth > dialog.clientWidth ? ["dialog overflows"] : []),
+              ...(document.documentElement.scrollWidth > page ? ["page scrolls sideways"] : []),
+            ];
+          });
+          expect(outside, `"${text}" does not fit`).toEqual([]);
         };
 
+        const size = () =>
+          hold.evaluate((button) => {
+            const { width, height } = button.getBoundingClientRect();
+            return { width, height };
+          });
+
         await expectReadable(labels[0] ?? "");
+        const lines = await hold.evaluate((button) => {
+          const node = button.querySelector(".ui-confirm-dialog__hold-labels > span")?.firstChild;
+          const byTop = new Map<number, string>();
+          for (const [index, character] of [...(node?.textContent ?? "")].entries()) {
+            const range = document.createRange();
+            range.setStart(node as Node, index);
+            range.setEnd(node as Node, index + 1);
+            const top = Math.round(range.getBoundingClientRect().top);
+            byTop.set(top, (byTop.get(top) ?? "") + character);
+          }
+          // The space at the break is on no line.
+          return [...byTop.values()]
+            .map((line) => line.replaceAll("\u00a0", " ").trim())
+            .filter(Boolean);
+        });
+        // On two lines, the action and what to do stay together (T-524).
+        const hint = (texts.holdToConfirm ?? "").split("· ")[1] ?? "";
+        expect([[`${label} · ${hint}`], [`${label} ·`, hint]]).toContainEqual(lines);
+        const atRest = await size();
         await hold.focus();
         await page.keyboard.down("Space");
         await expect(hold).toHaveAttribute("data-holding", "true");
         await expectReadable(labels[1] ?? "");
+        expect(await size()).toEqual(atRest);
         await page.keyboard.up("Space");
       });
     }
   }
+}
+
+test("both hold labels are completely readable with every product text", async ({ page }) => {
+  await expectEveryTextReadable(page);
+});
+
+// T-524: the narrowest window, also a desktop at 400 % zoom. Here the longest text needs two lines.
+test("both hold labels are completely readable at 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await expectEveryTextReadable(page);
+});
+
+// T-524: the approved two-line label has block padding above and below it, at rest and held.
+test("the hold button keeps its block padding on two lines at 320 px", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/?story=ConfirmDialog%2FHoldToConfirm&theme=light");
+  const hold = page.locator(".ui-confirm-dialog__hold");
+  await expect(hold).toBeVisible();
+  await page
+    .locator(".ui-confirm-dialog__hold-labels > span")
+    .first()
+    .evaluate(
+      (span, text) => {
+        if (span.firstChild) span.firstChild.nodeValue = text;
+      },
+      de.holdToConfirm.replace("{label}", de.restoreBackup),
+    );
+  const padding = () =>
+    hold.evaluate((button) => {
+      const style = getComputedStyle(button);
+      const lines = button
+        .querySelector(".ui-confirm-dialog__hold-labels")
+        ?.getBoundingClientRect();
+      return { top: style.paddingTop, bottom: style.paddingBottom, label: lines?.height ?? 0 };
+    });
+  const atRest = await padding();
+  expect(atRest.label, "the label is on two lines").toBeGreaterThan(24);
+  expect(parseFloat(atRest.top), "padding above the label").toBeGreaterThan(0);
+  expect(atRest.bottom).toBe(atRest.top);
+  await hold.focus();
+  await page.keyboard.down("Space");
+  await expect(hold).toHaveAttribute("data-holding", "true");
+  expect(await padding()).toEqual(atRest);
+  await page.keyboard.up("Space");
 });

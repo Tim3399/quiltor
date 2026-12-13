@@ -164,6 +164,9 @@ function HoldButton({
       className="ui-confirm-dialog__hold"
       appearance="primary"
       tone="danger"
+      // Keeps the block padding of the approved two-line label (T-524). Readability comes from
+      // text-wrap: balance in ConfirmDialog.css, which already lifts the button's nowrap.
+      labelOverflow="wrap"
       aria-label={labels.accessible}
       data-holding={startedAt !== null || undefined}
       style={{ "--hold-progress": progress } as React.CSSProperties}

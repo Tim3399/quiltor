@@ -74,7 +74,8 @@ export const shared = {
   // names a number of seconds: the progress bar shows the short duration, and any number would have
   // been rounded up or down anyway at one and a half seconds.
   holdAriaLabel: "{label} – press and hold to confirm",
-  holdToConfirm: "{label} · press and hold",
+  // The space before the dot does not break: on two lines the dot stays with the action.
+  holdToConfirm: "{label}\u00a0· press and hold",
   keepHolding: "Keep holding …",
   undoHint: "Can be undone with {shortcut}.",
   unsaved: "Unsaved",

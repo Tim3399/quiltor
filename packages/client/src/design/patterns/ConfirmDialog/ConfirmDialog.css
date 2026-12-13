@@ -56,14 +56,14 @@
 
 .ui-confirm-dialog__hold-labels {
   display: grid;
+  align-items: center;
   min-width: 0;
 }
 
 .ui-confirm-dialog__hold-labels > span {
   grid-area: 1 / 1;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  text-wrap: balance;
 }
 
 .ui-confirm-dialog__hold-labels > span:not([data-shown]) {
