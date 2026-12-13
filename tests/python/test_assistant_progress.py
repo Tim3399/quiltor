@@ -126,7 +126,10 @@ class PartCountTests(unittest.TestCase):
         totals = [total for _, total, _ in seen]
         self.assertEqual(totals[0], 3)
         self.assertEqual(set(totals[1:]), {15})
-        self.assertEqual([done for done, _, _ in seen if done], list(range(1, 15)))
+        done = [done for done, _, _ in seen]
+        # Opening a chapter and its first estimate report the same count twice.
+        self.assertEqual(done, sorted(done))
+        self.assertEqual(sorted(set(done)), list(range(15)))
 
     def test_the_size_estimate_leans_to_more_parts(self) -> None:
         seen: list[tuple[int, int, str]] = []
