@@ -35,6 +35,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -191,7 +192,7 @@ def _request(
     except urllib.error.HTTPError as exc:
         try:
             body = exc.read(MAX_METADATA_BYTES + 1)
-        except OSError as broken:
+        except (OSError, http.client.HTTPException) as broken:
             raise SyncGatewayFailure("sync.unavailable", status=502) from broken
         if len(body) <= MAX_METADATA_BYTES:
             try:
@@ -208,9 +209,9 @@ def _request(
                         head=head if isinstance(head, dict) else None,
                     ) from exc
         raise RuntimeError(f"Backup endpoint rejected the request ({exc.code}).") from exc
-    except OSError as exc:
+    except (OSError, http.client.HTTPException) as exc:
         # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
-        # the answer is read. Raw, those would pass for a failure of our own storage (T-518).
+        # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc
 
 
@@ -247,7 +248,7 @@ def _sync_json_request(
     except urllib.error.HTTPError as exc:
         try:
             body = exc.read(MAX_METADATA_BYTES + 1)
-        except OSError as broken:
+        except (OSError, http.client.HTTPException) as broken:
             raise SyncGatewayFailure("sync.unavailable", status=502) from broken
         value: Any = {}
         try:
@@ -270,7 +271,7 @@ def _sync_json_request(
             status=exc.code,
             head=head if isinstance(head, dict) else None,
         ) from exc
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc
     if not isinstance(value, dict):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
