@@ -41,7 +41,7 @@ runtime = BackupLoginRuntime(
     vault=RestrictedFileCredentialVault(data / "vault.json"),
     data_directory=data,
     allow_insecure_loopback=True,
-    change_marker=data / "changed",
+    change_marker=Path(sys.argv[2]),
 )
 for line in sys.stdin:
     command = json.loads(line)
@@ -65,9 +65,9 @@ for line in sys.stdin:
 
 
 class Process:
-    def __init__(self, data: Path) -> None:
+    def __init__(self, data: Path, marker: Path) -> None:
         self._process = subprocess.Popen(
-            [sys.executable, "-c", WORKER, str(data)],
+            [sys.executable, "-c", WORKER, str(data), str(marker)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -86,11 +86,24 @@ class Process:
         self._process.wait(timeout=10)
 
 
+def _marker(data: Path, written: bool) -> Path:
+    """Where a process notes that it changed the store. Unwritable when `written` is False:
+    beneath a file, as for a read-only config folder. Each of the other protections has to
+    hold without it (T-529)."""
+    if written:
+        return data / "changed"
+    (data / "not-a-folder").write_text("")
+    return data / "not-a-folder" / "changed"
+
+
 class TwoProcessesTests(unittest.TestCase):
+    marker_written = True
+
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name)
+        self.marker = _marker(self.data, self.marker_written)
         self.issuer = FakeIssuer().start()
         self.addCleanup(self.issuer.stop)
         self.endpoints = [FakeBackupEndpoint(self.issuer.url) for _ in range(2)]
@@ -99,7 +112,7 @@ class TwoProcessesTests(unittest.TestCase):
         self.bases = [endpoint.url for endpoint in self.endpoints]
 
     def _process(self) -> Process:
-        process = Process(self.data)
+        process = Process(self.data, self.marker)
         self.addCleanup(process.close)
         return process
 
@@ -109,7 +122,7 @@ class TwoProcessesTests(unittest.TestCase):
         self.assertTrue(process(op="complete", code=code, state=state, redirect=REDIRECT))
 
     def _signed_in_for_a_new_process(self) -> list[bool]:
-        fresh = Process(self.data)
+        fresh = Process(self.data, self.marker)
         try:
             return [fresh(op="status", base=base) for base in self.bases]
         finally:
@@ -140,6 +153,8 @@ class TwoProcessesTests(unittest.TestCase):
 
     def test_a_sign_out_in_one_process_is_seen_by_the_other_at_once(self) -> None:
         """Signed out means nothing goes to the cloud any more, from any process (F-529-2)."""
+        if not self.marker_written:
+            self.skipTest("seen only through the marker")
         first, second = self._process(), self._process()
         self._login(first, self.bases[0])
         self.assertTrue(second(op="status", base=self.bases[0]))
@@ -163,6 +178,8 @@ class TwoProcessesTests(unittest.TestCase):
 
 
 class RenewedElsewhereTests(unittest.TestCase):
+    marker_written = True
+
     """The issuer refuses a renewal because another process renewed first (T-529).
 
     Two runtimes in one process stand for two processes: each has its own copy of the store,
@@ -174,6 +191,7 @@ class RenewedElsewhereTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         data = Path(temp.name)
+        marker = _marker(data, self.marker_written)
         self.issuer = FakeIssuer().start()
         self.addCleanup(self.issuer.stop)
         endpoint = FakeBackupEndpoint(self.issuer.url)
@@ -185,7 +203,7 @@ class RenewedElsewhereTests(unittest.TestCase):
                 vault=RestrictedFileCredentialVault(data / "vault.json"),
                 data_directory=data,
                 allow_insecure_loopback=True,
-                change_marker=data / "changed",
+                change_marker=marker,
             )
             self.addCleanup(made.close)
             return made
@@ -252,6 +270,8 @@ class RenewedElsewhereTests(unittest.TestCase):
 
     def test_a_login_stored_elsewhere_after_a_sign_out_here_counts_here(self) -> None:
         """Signed out here, then another process signs in: this one sees it (F-529-2)."""
+        if not self.marker_written:
+            self.skipTest("seen only through the marker")
         code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
         self.first.complete(code, state, REDIRECT)
         self.first.sign_out(self.base)
@@ -275,6 +295,24 @@ class RenewedElsewhereTests(unittest.TestCase):
         self.first._save(self.first._fresh())
 
         self.assertEqual(self.second._fresh()["endpoints"][self.base], newer)
+
+    def test_a_refused_login_is_removed_only_while_it_is_what_is_stored(self) -> None:
+        """Between the last read and the removal another process renewed it (T-529)."""
+        self._expired_login()
+        refused = dict(self.first._fresh()["endpoints"][self.base])
+        self.assertTrue(self.second.access_token(self.base))
+
+        self.first._sign_out(self.base, only=refused)
+
+        self.assertTrue(self.second._fresh()["endpoints"].get(self.base))
+
+
+class TwoProcessesWithoutMarkerTests(TwoProcessesTests):
+    marker_written = False
+
+
+class RenewedElsewhereWithoutMarkerTests(RenewedElsewhereTests):
+    marker_written = False
 
 
 if __name__ == "__main__":
