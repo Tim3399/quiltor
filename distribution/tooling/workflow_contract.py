@@ -1949,7 +1949,9 @@ def validate_full_mode_runs_everything(sources: dict[Path, str]) -> None:
 STEP_CONDITIONS = (
     re.compile(r"matrix\.[a-z_]+ == (?:\d+|'[^'\n]*')"),
     re.compile(r"matrix\.[a-z_]+ != ''"),
-    re.compile(r"runner\.os [!=]= 'Windows'"),
+    # Fixed per runner: Windows and macOS each run in every full matrix, so a step bound to one
+    # of them still runs in full mode (D-T-527-6). Linux is not named: no step needs it.
+    re.compile(r"runner\.os [!=]= '(?:Windows|macOS)'"),
 )
 # Status functions are for collecting results after a test step, so only uploads may use them.
 UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")

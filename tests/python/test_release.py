@@ -3790,6 +3790,18 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 1,
             ),
             (
+                "a step bound to Linux",
+                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'Linux'\n",
+                1,
+            ),
+            (
+                "a bare matrix value",
+                "        if: runner.os == 'macOS'\n",
+                "        if: matrix.x\n",
+                1,
+            ),
+            (
                 "a multi-line condition",
                 "        if: runner.os == 'Windows'\n",
                 "        if: >-\n          runner.os == 'Windows'\n",
