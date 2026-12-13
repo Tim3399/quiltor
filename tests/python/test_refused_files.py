@@ -18,6 +18,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import (
     build_application_services,
     build_feature_availability,
