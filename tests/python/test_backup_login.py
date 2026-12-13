@@ -12,6 +12,8 @@ import json
 import os
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -30,6 +32,8 @@ from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.platform.adapters.credentials import (
+    InMemoryCredentialVault,
+    MacOsKeychainCredentialVault,
     RestrictedFileCredentialVault,
     WindowsDpapiCredentialVault,
 )
@@ -585,14 +589,14 @@ class StorageTests(BackupLoginTestCase):
     @staticmethod
     def _held(held: Path):
         """Only this one file cannot be read, so no other read error can hide a missing one."""
-        real = Path.read_text
+        real = Path.open
 
-        def read_text(path, *args, **kwargs):
+        def opened(path, *args, **kwargs):
             if path == held:
                 raise PermissionError(13, "held")
             return real(path, *args, **kwargs)
 
-        return patch.object(Path, "read_text", read_text)
+        return patch.object(Path, "open", opened)
 
     def _endpoints(self) -> set[str]:
         return set(self._stored()["endpoints"])
@@ -689,14 +693,171 @@ class StorageTests(BackupLoginTestCase):
 
         self.assertFalse(backup_login.status(self.base)["signedIn"])
         self.assertEqual(backup_login.access_token(self.base), "")
-        backup_login.sign_out(self.base)
+        with self.assertRaises(CredentialVaultBroken):
+            backup_login.sign_out(self.base)
         self.assertEqual([path.name for path in self.data.iterdir()], ["dpapi"])
 
         self.assertTrue(self._login()["signedIn"])
         self.assertFalse(backup_login.status(OTHER)["signedIn"])
         self._restarted()
         self.assertTrue(backup_login.access_token(self.base))
-        self.assertEqual((self.data / "dpapi.broken-1").read_bytes(), b"broken")
+        [aside] = self.data.glob("dpapi.broken-*")
+        self.assertEqual(aside.read_bytes(), b"broken")
+
+    def _broken_beside_legacy(self, *endpoints: str, expired: bool = False) -> dict[str, bytes]:
+        """A broken vault file, and the old plaintext file with a login for each endpoint."""
+        self.vault_path.write_bytes(b"broken")
+        record = {**self._record(), "refresh_token": "r", "expires_at": 0 if expired else 1e12}
+        backup_login.path().write_text(
+            json.dumps({"version": 1, "endpoints": dict.fromkeys(endpoints, record)}),
+            encoding="utf-8",
+        )
+        self._restarted()
+        return self._data_files()
+
+    def _data_files(self) -> dict[str, bytes]:
+        return {path.name: path.read_bytes() for path in self.data.iterdir()}
+
+    def test_signing_out_beside_a_broken_vault_fails_and_changes_nothing(self):
+        """D-647: the file may hold this login, and may be readable again later."""
+        before = self._broken_beside_legacy(self.base, OTHER)
+        for endpoint in (self.base, OTHER, "https://third.example.test"):
+            with self.subTest(endpoint), self.assertRaises(CredentialVaultBroken):
+                backup_login.sign_out(endpoint)
+        self.assertEqual(self._data_files(), before)
+        self.assertEqual(backup_login.access_token(self.base), "token")
+
+        # A new login puts the broken file aside, and then signing out works.
+        self.assertTrue(self._login()["signedIn"])
+        backup_login.sign_out(self.base)
+        self._restarted()
+        self.assertFalse(backup_login.status(self.base)["signedIn"])
+        self.assertEqual(backup_login.access_token(OTHER), "token")
+
+    def test_signing_out_of_a_vault_that_broke_meanwhile_changes_nothing(self):
+        self._login()
+        self.vault_path.write_bytes(b"broken")
+        with self.assertRaises(CredentialVaultBroken):
+            backup_login.sign_out(self.base)
+        self.assertEqual(self._data_files(), {self.vault_path.name: b"broken"})
+        self.assertTrue(backup_login.access_token(self.base))
+
+    def test_a_refused_login_beside_a_broken_vault_reads_as_signed_out(self):
+        before = self._broken_beside_legacy(self.base, expired=True)
+        with patch.object(backup_login, "_refresh", return_value=None):
+            self.assertEqual(backup_login.access_token(self.base), "")
+        self.assertEqual(self._data_files(), before)
+
+    def test_a_failed_sign_out_keeps_every_login(self):
+        self._login()
+        backup_login._store(OTHER, self._record())
+        before = self._data_files()
+        with patch.object(Path, "replace", side_effect=PermissionError(13, "held")):
+            with self.assertRaises(PermissionError):
+                backup_login.sign_out(self.base)
+        self.assertEqual(self._data_files(), before)
+        self.assertTrue(backup_login.access_token(self.base))
+
+    def test_a_renewal_beside_a_broken_vault_is_stored(self):
+        self._broken_beside_legacy(self.base, OTHER, expired=True)
+        renewed = self._record("renewed")
+        with patch.object(backup_login, "_refresh", return_value=renewed):
+            self.assertEqual(backup_login.access_token(self.base), "renewed")
+        self.assertEqual(self._endpoints(), {self.base, OTHER})
+        [aside] = self.data.glob(f"{self.vault_path.name}.broken-*")
+        self.assertEqual(aside.read_bytes(), b"broken")
+
+    def test_a_vault_refused_for_a_while_is_not_replaced_by_what_was_known_meanwhile(self):
+        """F-523-1: the part from the old file was remembered as the whole store."""
+        third = "https://third.example.test"
+        self.vault.write(
+            backup_login.VAULT_SERVICE,
+            backup_login.VAULT_ACCOUNT,
+            json.dumps({"version": 1, "endpoints": {OTHER: self._record()}}),
+        )
+        whole = self.vault_path.read_bytes()
+        self._broken_beside_legacy(self.base, expired=True)
+        renewed = self._record("renewed")
+        with (
+            patch.object(backup_login, "_refresh", return_value=renewed),
+            patch.object(self.vault, "write", side_effect=PermissionError(13, "held")),
+            self.assertRaises(PermissionError),
+        ):
+            backup_login.access_token(self.base)
+        # The renewed one is kept in memory, and the vault can be read again.
+        self.assertEqual(backup_login.access_token(self.base), "renewed")
+        self.vault_path.write_bytes(whole)
+        backup_login._store(third, self._record())
+        self.assertEqual(self._endpoints(), {self.base, OTHER, third})
+        self.assertEqual(self._stored()["endpoints"][self.base]["access_token"], "renewed")
+
+    def _named(self, name: str) -> str:
+        record = {**self._record(), "name": name}
+        return json.dumps({"version": 1, "endpoints": {self.base: record}}, ensure_ascii=False)
+
+    def test_a_name_with_an_umlaut_survives_a_keychain_that_answers_in_hex(self):
+        """F-523-2. A stand-in: what it does is reported of the macOS keychain."""
+
+        class HexKeychain(InMemoryCredentialVault):
+            def read(self, service, account):
+                secret = super().read(service, account)
+                return secret if secret is None or secret.isascii() else secret.encode().hex()
+
+        vault = HexKeychain()
+        self.enterContext(patch.object(backup_login, "_vault", vault))
+        key = (backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT)
+
+        # Stored by an older version.
+        vault.write(*key, self._named("Jürgen"))
+        self.assertNotIn("{", present(vault.read(*key)))
+        self._restarted()
+        self.assertEqual(backup_login.status(self.base)["name"], "Jürgen")
+
+        # Stored by this one.
+        backup_login._store(OTHER, {**self._record(), "name": "Jörg"})
+        self.assertTrue(present(vault.read(*key)).startswith("{"))
+        self._restarted()
+        self.assertEqual(backup_login.status(self.base)["name"], "Jürgen")
+        self.assertEqual(backup_login.status(OTHER)["name"], "Jörg")
+
+    def test_hex_that_is_none_of_our_logins_reads_as_before(self):
+        for secret in ("abc", "ff00", b"hello".hex(), b"[1]".hex(), b'{"other": 1}'.hex()):
+            with self.subTest(secret):
+                self.vault.write(backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT, secret)
+                self._restarted()
+                self.assertFalse(backup_login.status(self.base)["signedIn"])
+                self.assertEqual(
+                    self.vault.read(backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT), secret
+                )
+
+    @unittest.skipUnless(
+        sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true",
+        "creates a keychain, so only on the macOS runner",
+    )
+    def test_a_name_with_an_umlaut_survives_the_real_keychain(self):
+        """In a keychain of its own; nothing here names or opens the login keychain."""
+        keychain = self.data / "quiltor-test.keychain-db"
+
+        def security(*arguments: str) -> None:
+            subprocess.run(["security", *arguments], check=True, capture_output=True, timeout=60)
+
+        security("create-keychain", "-p", "test", str(keychain))
+        # Not addCleanup: that runs after tearDown, which has removed the folder by then.
+        try:
+            security("unlock-keychain", "-p", "test", str(keychain))
+            vault = MacOsKeychainCredentialVault(keychain)
+            self.enterContext(patch.object(backup_login, "_vault", vault))
+            key = (backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT)
+
+            vault.write(*key, self._named("Jürgen"))
+            self._restarted()
+            self.assertEqual(backup_login.status(self.base)["name"], "Jürgen")
+            backup_login._store(OTHER, self._record())
+            self._restarted()
+            self.assertEqual(backup_login.status(self.base)["name"], "Jürgen")
+            self.assertTrue(backup_login.status(OTHER)["signedIn"])
+        finally:
+            security("delete-keychain", str(keychain))
 
     def test_a_vault_that_can_be_decrypted_again_has_its_logins_back(self):
         self._login()

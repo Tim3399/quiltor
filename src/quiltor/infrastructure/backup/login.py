@@ -79,7 +79,10 @@ class BackupLoginRuntime:
         self._gateway_factory = gateway_factory
         self._lock = threading.RLock()
         self._pending: dict[str, dict[str, Any]] = {}
+        #: what the vault holds; None until it could be read as a whole
         self._cache: dict[str, Any] | None = None
+        #: endpoint -> renewed record the vault did not take yet
+        self._unstored: dict[str, dict[str, Any]] = {}
         self._probes: dict[str, tuple[float, tuple[str, str, bool]]] = {}
         self._probing: dict[str, threading.Thread] = {}
         self._gateways: dict[str, StdlibIdentityGateway] = {}
@@ -364,15 +367,16 @@ class BackupLoginRuntime:
                     self._renewal_failed[base] = self._clock()
                     raise failure
                 if refreshed is None:
-                    self.sign_out(base)
+                    # With a broken vault the record stays, and the issuer refuses it each time.
+                    with suppress(CredentialVaultBroken):
+                        self.sign_out(base)
                     return ""
                 try:
                     self._store(base, refreshed)
                 except Exception:
                     # The issuer may have spent the old refresh token. Forgetting the new one
                     # because it could not be stored would end the login.
-                    data = self._load()
-                    self._cache = {**data, "endpoints": {**data["endpoints"], base: refreshed}}
+                    self._unstored[base] = refreshed
                     raise
                 return str(refreshed["access_token"])
 
@@ -398,6 +402,9 @@ class BackupLoginRuntime:
     def sign_out(self, base_url: str) -> None:
         base = remote.canonical_endpoint(base_url)
         with self._lock:
+            # A broken vault may hold this very login, and may be readable again later. So this
+            # raises and changes nothing, instead of reporting a sign-out that is none (D-647).
+            self._stored()
             data = self._load()
             if base not in data["endpoints"]:
                 return
@@ -409,6 +416,7 @@ class BackupLoginRuntime:
             else:
                 self._vault.delete(VAULT_SERVICE, VAULT_ACCOUNT)
                 self._cache = {**data, "endpoints": {}}
+                self._unstored.clear()
 
     @staticmethod
     def _normalise(parsed: Any) -> dict[str, Any]:
@@ -430,13 +438,24 @@ class BackupLoginRuntime:
         try:
             return self._normalise(json.loads(secret) if secret else {})
         except ValueError:
-            return self._normalise({})
+            return self._normalise(self._from_hex(secret or ""))
+
+    @staticmethod
+    def _from_hex(secret: str) -> Any:
+        """What a macOS keychain reportedly gives back for text that is not ASCII.
+
+        `_write` stores ASCII only; this is for what older versions stored.
+        """
+        try:
+            return json.loads(bytes.fromhex(secret).decode("utf-8"))
+        except ValueError:
+            return {}
 
     def _write(self, data: dict[str, Any]) -> None:
         self._vault.write(
             VAULT_SERVICE,
             VAULT_ACCOUNT,
-            json.dumps(data, ensure_ascii=False, separators=(",", ":")),
+            json.dumps(data, separators=(",", ":")),
         )
 
     def _load(self) -> dict[str, Any]:
@@ -444,16 +463,18 @@ class BackupLoginRuntime:
 
         Taken for "no logins", it made the next login overwrite those of every other endpoint.
         """
-        if self._cache is not None:
-            return self._cache
-        try:
-            data = self._stored()
-        except CredentialVaultBroken:
-            # Nobody is signed in, and a new login can be made. Not remembered and nothing
-            # written: the vault puts the broken file aside only for a new login (D-639).
-            return self._with(self._normalise({}), self._legacy())
-        self._cache = self._take_over(data, self._legacy())
-        return self._cache
+        data = self._cache
+        if data is None:
+            try:
+                data = self._stored()
+            except CredentialVaultBroken:
+                # Only what the old file holds, so this is not remembered: it is not the whole
+                # store. Nothing is written either: the vault puts the broken file aside only to
+                # keep a new or a renewed login (D-639).
+                data = self._with(self._normalise({}), self._legacy())
+            else:
+                data = self._cache = self._take_over(data, self._legacy())
+        return {**data, "endpoints": {**data["endpoints"], **self._unstored}}
 
     def _legacy(self) -> dict[str, Any]:
         """What the old plaintext file still holds; empty without one or with a broken one."""
@@ -485,6 +506,7 @@ class BackupLoginRuntime:
             raise RuntimeError("Backup login endpoint capacity has been reached.")
         self._write(data)
         self._cache = data
+        self._unstored.clear()
         # `data` holds what `_load` found in the old file, which is only a leftover now.
         with suppress(OSError, CredentialVaultError):
             if self.legacy_path.exists() and self._stored() == data:
@@ -506,6 +528,7 @@ class BackupLoginRuntime:
     def forget_cache(self) -> None:
         with self._lock:
             self._cache = None
+            self._unstored.clear()
             self._renewal_failed.clear()
             self._probes.clear()
             self._probing.clear()

@@ -179,6 +179,7 @@ EVENTS: dict[str, frozenset[str]] = {
             "backup.local_restore_request_invalid",
             "backup.local_restore_failed",
             "backup.login_start_failed",
+            "backup.logout_failed",
             "backup.login_callback_rejected",
             "backup.login_callback_failed",
             "backup.damaged_sources_failed",

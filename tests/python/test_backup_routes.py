@@ -31,6 +31,7 @@ from typing import cast
 from unittest.mock import MagicMock, patch
 
 from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.hosts.web import server
 from quiltor.infrastructure.backup import remote
@@ -38,7 +39,7 @@ from quiltor.infrastructure.backup.adapters import OidcBackupLoginGateway
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.platform.adapters.credentials import InMemoryCredentialVault
-from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.ports import AppDirectories, CredentialVaultBroken
 from quiltor.modules.identity import service as identity
 from tests.python import late_body
 from tests.python.fake_issuer import FakeIssuer
@@ -296,14 +297,39 @@ class LocalLoginRouteTests(BackupRouteTestCase):
                 self.assertEqual(
                     (error["code"], error["retryable"]), ("backup.gateway_failed", True)
                 )
-        # A person's upload is a real attempt, whatever failed a moment ago.
-        grants = self.issuer.token_grants
-        self.request(
-            "POST", "/api/backup", body={"worldId": world_id, "message": "m", "push": True}
+        # What a person starts is a real attempt, whatever failed a moment ago.
+        damaged = patch.object(
+            DamagedWorldRecovery,
+            "restore",
+            lambda *_args, authorization, **_kwargs: authorization(),
         )
-        self.assertEqual(self.issuer.token_grants, grants + 1)
+        for path, body in (
+            ("/api/backup", {"worldId": world_id, "message": "m", "push": True}),
+            ("/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
+            ("/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
+        ):
+            with self.subTest(attempt=path), damaged:
+                grants = self.issuer.token_grants
+                status, _, raw = self.request("POST", path, body=body)
+                self.assertEqual(status, 502, raw)
+                self.assertEqual(self.issuer.token_grants, grants + 1)
         self.assertEqual([p for p, _ in self.endpoint.seen[seen:] if p.startswith("/v1/")], [])
         self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
+
+    def test_a_sign_out_that_fails_says_so_and_stays_signed_in(self):
+        """D-647: success only when the login is gone, and no 500 when it is not."""
+        self.sign_in()
+        for failure in (CredentialVaultBroken("private"), PermissionError(13, "private")):
+            with self.subTest(type(failure).__name__):
+                with patch.object(backup_login, "sign_out", side_effect=failure):
+                    status, _, raw = self.request("POST", "/api/backup/logout", body={})
+                self.assertEqual(status, 503, raw)
+                error = json.loads(raw)["error"]
+                self.assertEqual(
+                    (error["code"], error["retryable"]), ("backup.sign_out_failed", True)
+                )
+                self.assertNotIn(b"private", raw)
+                self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
 
     def test_signing_out_forgets_the_credential(self):
         self.sign_in()

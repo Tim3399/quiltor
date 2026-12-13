@@ -32,6 +32,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 from quiltor.application.backups import BackupGatewayError, CopyCheck
+from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
@@ -90,6 +91,7 @@ BACKUP_FAILURES = frozenset(
         "backup.local_restore_request_invalid",
         "backup.local_restore_failed",
         "backup.login_start_failed",
+        "backup.logout_failed",
         "backup.login_callback_rejected",
         "backup.login_callback_failed",
         "backup.damaged_sources_failed",
@@ -419,6 +421,7 @@ class _PrivacyServer(_LiveServer):
             "commit": MagicMock(side_effect=BackupGatewayError(params={"operation": "upload"})),
             "restore_remote": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
             "restore_local": MagicMock(side_effect=OSError(errno.ENOENT, text, path)),
+            "end_login": MagicMock(side_effect=BackupSignOutFailed(f"{text} {path}")),
             "begin_login": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
             "complete_login": complete_login,
         }
@@ -435,6 +438,7 @@ class _PrivacyServer(_LiveServer):
             self.request("POST", "/api/backups/restore", f'{{"{CANARIES["body_raw"]}": '.encode())
             self.request("POST", "/api/backups/restore", {"worldId": world, "name": path})
             self.request("POST", f"/api/backup/login?world={world}", {})
+            self.request("POST", f"/api/backup/logout?world={world}", {})
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
             complete_login.side_effect = RuntimeError(f"{text} {path}")
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")

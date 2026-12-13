@@ -7,10 +7,12 @@ from collections.abc import Callable
 from typing import Any, TypeVar
 
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
+from quiltor.infrastructure.platform.ports import CredentialVaultError
 
 T = TypeVar("T")
 
@@ -145,7 +147,10 @@ class OidcBackupLoginGateway:
         return self._runtime.begin(endpoint, redirect_uri)
 
     def sign_out(self, endpoint: str) -> None:
-        self._runtime.sign_out(endpoint)
+        try:
+            self._runtime.sign_out(endpoint)
+        except (OSError, CredentialVaultError) as error:
+            raise BackupSignOutFailed() from error
 
     def complete(self, code: str, state: str, redirect_uri: str) -> None:
         self._runtime.complete(code, state, redirect_uri)

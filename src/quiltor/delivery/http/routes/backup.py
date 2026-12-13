@@ -469,7 +469,11 @@ def login_end(handler, request: Request, app) -> None:
     until it expires or is revoked there."""
     endpoint = _endpoint_for(request, app)
     if endpoint:
-        app.backups.end_login(endpoint)
+        try:
+            app.backups.end_login(endpoint)
+        except ApplicationError as exc:
+            _observe_failure(app, "backup.logout_failed", exc)
+            return handler.send_exception(exc)
     handler.send_json({"ok": True, "signedIn": False})
 
 
