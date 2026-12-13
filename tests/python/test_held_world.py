@@ -947,8 +947,8 @@ class HeldWorldTests(_World, unittest.TestCase):
 
         with patch.object(installing.os, "rename", rename):
             status, answer, _ = self._restore("local", backup)
-        self.assertNotEqual(status, 200)
-        self.assertEqual(answer["error"]["code"], "backup_restore_failed")
+        self.assertEqual(status, 400)
+        self.assertEqual(answer["error"]["code"], "backup.restore_failed")
         self.assertEqual(self._all_files(), before)
 
     def test_a_restore_waits_for_a_held_log_then_answers_busy_with_nothing_changed(self) -> None:
