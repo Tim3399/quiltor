@@ -16,6 +16,7 @@ from quiltor.infrastructure.identity.runtime import (
     ROLE_FRESH_SECONDS,
     ROLE_REFRESH_PAUSE_SECONDS,
 )
+from tests.python.logged_requests import logged_requests
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 
 
@@ -388,7 +389,8 @@ class RenderTokenTests(HostedHarness):
         alice = self.login("alice")
         world = self.create_world(alice)
         token = self.issue(alice, world)
-        self.request("GET", f"/api/state?world={world}&renderToken={token}")
+        with logged_requests("/api/state"):
+            self.request("GET", f"/api/state?world={world}&renderToken={token}")
         self.assertNotIn(token, self.log.text())
 
     @unittest.expectedFailure
@@ -432,7 +434,8 @@ class MasterTokenTests(HostedHarness):
                 self.assertFalse([c for c in cookies if c.startswith(SESSION_COOKIE + "=")])
 
     def test_a_query_token_never_reaches_the_log_under_oidc(self) -> None:
-        self.request("GET", "/api/whoami?token=CNRYtokenAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        with logged_requests("/api/whoami"):
+            self.request("GET", "/api/whoami?token=CNRYtokenAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         self.assertNotIn("CNRYtoken", self.log.text())
 
 
