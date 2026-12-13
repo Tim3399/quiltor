@@ -238,27 +238,27 @@ class BackupProtocolTest(unittest.TestCase):
         authorization = BackupAuthorization(self.endpoint, TOKEN)
         calls = (
             (
-                RuntimeError,
+                "bytes",
                 lambda: remote._request("GET", self.endpoint, "/x", None, "", 5, authorization),
             ),
             (
-                SyncGatewayFailure,
+                "json",
                 lambda: remote._sync_json_request("GET", self.endpoint, "/x", authorization),
             ),
         )
-        for expected, call in calls:
+        for name, call in calls:
             with (
-                self.subTest(expected.__name__, phase="connect"),
+                self.subTest(name, phase="connect"),
                 patch.object(socket, "create_connection", blocked),
-                self.assertRaises(expected),
+                self.assertRaises(SyncGatewayFailure),
             ):
                 call()
             for status in (200, 503):
                 seen.update(headers=0, status=status)
                 with (
-                    self.subTest(expected.__name__, phase="body", status=status),
+                    self.subTest(name, phase="body", status=status),
                     patch.object(socket.SocketIO, "readinto", read_headers_only),
-                    self.assertRaises(expected) as caught,
+                    self.assertRaises(SyncGatewayFailure) as caught,
                 ):
                     call()
                 self.assertIsInstance(caught.exception.__cause__, PermissionError)
