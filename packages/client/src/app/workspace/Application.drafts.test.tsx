@@ -251,6 +251,24 @@ describe("a save the server did not confirm", () => {
     await offer();
   });
 
+  it("leaves one at once when the world is missing, and lets go of it once it is back (T-528)", async () => {
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(
+      new ApplicationGatewayError("Nicht gefunden.", "request.not_found", {
+        category: "not_found",
+        status: 404,
+      }),
+    );
+    renderApp();
+    await type("Anfang");
+    await waitFor(() => expect(drafts().map(({ value }) => body(value))).toEqual(["Anfang+"]), {
+      timeout: 3000,
+    });
+    // Restored from the trash meanwhile: the next save gets through.
+    save.mockResolvedValue(saved);
+    await type("Anfang+");
+    await waitFor(() => expect(draftKeys()).toEqual([]), { timeout: 3000 });
+  });
+
   it("is let go of once the page stayed and the save was confirmed", async () => {
     vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
     renderApp();

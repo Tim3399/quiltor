@@ -15,7 +15,7 @@ import {
   type,
 } from "./support/lost-answers";
 import { putVersioned } from "./support/seed";
-import { expect, test } from "./support/world-fixture";
+import { expect, registerTestWorld, test } from "./support/world-fixture";
 
 const KEPT =
   "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
@@ -570,6 +570,88 @@ test("Typed without a connection: saved on its own once there is one again", asy
   await expect.poll(() => stored(page, world.id)).toBe("Eins von selbst");
   await expect(notice(page)).toHaveCount(0);
   await expect(retryButton(page)).toHaveCount(0);
+});
+
+/** A command about the world, as another device sends it. */
+async function elsewhere(page: Page, command: string, id: string) {
+  const answer = await page.request.post(`/api/worlds/${command}`, { data: { id } });
+  expect(answer.ok(), await answer.text()).toBe(true);
+}
+/** Types and waits for the server to refuse the save because the world is missing. */
+async function typeIntoMissingWorld(page: Page, text: string) {
+  const refused = page.waitForResponse((r) => r.request().method() === "PUT");
+  await type(page, text);
+  expect((await refused).status()).toBe(404);
+}
+
+test("The world is deleted for good on another device: what is typed is kept at once (T-528)", async ({
+  page,
+}) => {
+  const world = await openEditor(page);
+  await elsewhere(page, "delete", world.id);
+  await elsewhere(page, "purge", world.id);
+  await typeIntoMissingWorld(page, " noch da");
+  // With the page still open and shown: a browser that crashes now loses nothing.
+  await expect.poll(() => drafts(page)).toEqual(["Eins noch da"]);
+  await typeIntoMissingWorld(page, " und mehr");
+  await expect.poll(() => drafts(page)).toEqual(["Eins noch da und mehr"]);
+});
+
+test("The world is in the trash: kept at once, offered after restoring it (T-528)", async ({
+  page,
+}) => {
+  const world = await openEditor(page);
+  await elsewhere(page, "delete", world.id);
+  await typeIntoMissingWorld(page, " im Papierkorb");
+  await expect.poll(() => drafts(page)).toEqual(["Eins im Papierkorb"]);
+  await page.goto("about:blank");
+  await elsewhere(page, "restore", world.id);
+  await page.goto(`/?world=${world.id}`);
+  await adopt(page, "Eins im Papierkorb");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins im Papierkorb");
+  await expect.poll(() => drafts(page)).toEqual([]);
+});
+
+test("The world comes back from the trash while the page is open: saved, no draft left (T-528)", async ({
+  page,
+}) => {
+  const world = await openEditor(page);
+  await elsewhere(page, "delete", world.id);
+  await typeIntoMissingWorld(page, " weg");
+  await expect.poll(() => drafts(page)).toEqual(["Eins weg"]);
+  await elsewhere(page, "restore", world.id);
+  await type(page, " und zurück");
+  await expect.poll(() => stored(page, world.id)).toBe("Eins weg und zurück");
+  await expect.poll(() => drafts(page)).toEqual([]);
+  await page.reload();
+  await expect(editor(page)).toHaveText("Eins weg und zurück");
+  await expect(offer(page)).toHaveCount(0);
+});
+
+/** Opens a preview of the example world, which another tab's visit removes as expired. */
+async function openVanishedPreview(page: Page) {
+  await page.goto("/");
+  const opened = page.waitForResponse((r) => r.url().endsWith("open-example") && r.ok());
+  await page.getByRole("button", { name: "Hilfe", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Beispielwelt öffnen" }).click();
+  const { id } = (await (await opened).json()).world as { id: string };
+  registerTestWorld(page, id);
+  await expect(editor(page)).toBeVisible();
+  await elsewhere(page, "discard-preview", id);
+}
+
+test("A preview that is gone: what is typed is kept at once (T-528)", async ({ page }) => {
+  await openVanishedPreview(page);
+  await typeIntoMissingWorld(page, " Mein Satz.");
+  await expect(page.getByText("Diese Vorschau ist abgelaufen.")).toBeVisible();
+  await expect.poll(async () => (await drafts(page)).join()).toContain("Mein Satz.");
+});
+
+test("A preview that is gone and was not changed leaves no draft (T-528)", async ({ page }) => {
+  await openVanishedPreview(page);
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Hilfe", exact: true })).toBeVisible();
+  expect(await drafts(page)).toEqual([]);
 });
 
 test("Storage full: says so, makes room in the list, keeps the draft then", async ({ page }) => {
