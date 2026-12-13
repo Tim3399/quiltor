@@ -50,6 +50,20 @@ def file_state(path: Path) -> FileState:
     return state
 
 
+def holds_no_world(path: Path) -> bool:
+    """A sound database without a world in it: what a creation or a restore that stopped right
+    after opening the file leaves (F-522-5, F-522-6). It holds nothing to keep."""
+
+    try:
+        if not has_database_header(path):
+            return False
+        with contextlib.closing(sqlite3.connect(immutable_uri(path), uri=True, timeout=1)) as db:
+            db.execute("SELECT value FROM meta WHERE key='owner_sub'").fetchone()
+    except (OSError, sqlite3.Error) as error:
+        return "no such table" in str(error) and not has_log(path)
+    return False
+
+
 def _read(uri: str) -> FileState:
     try:
         with contextlib.closing(sqlite3.connect(uri, uri=True, timeout=1)) as database:
@@ -62,4 +76,4 @@ def _read(uri: str) -> FileState:
     return "healthy"
 
 
-__all__ = ["FileState", "file_state", "world_held"]
+__all__ = ["FileState", "file_state", "holds_no_world", "world_held"]
