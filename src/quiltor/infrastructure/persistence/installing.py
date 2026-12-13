@@ -183,7 +183,11 @@ def set_orphans_aside(target: Path) -> None:
             aside = orphan.with_name(f"{orphan.name}.orphan-{stamp}")
             if aside.exists():
                 raise restore_failed() from FileExistsError(str(aside))
-            _while_held(partial(os.rename, orphan, aside))
+            try:
+                _while_held(partial(os.rename, orphan, aside))
+            except FileNotFoundError:
+                # Gone between the look and the renaming: nothing left to keep (F-535-2).
+                continue
             moved.append((orphan, aside))
         # Empty, or rebuilt from the WAL: neither holds anything of its own.
         for suffix in ("-wal", "-journal", "-shm"):
