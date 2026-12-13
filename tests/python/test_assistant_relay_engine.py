@@ -19,6 +19,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import build_assistant_services
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (

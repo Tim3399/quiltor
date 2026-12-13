@@ -8,6 +8,8 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant.jobs import (
     AssistantJobRunner,

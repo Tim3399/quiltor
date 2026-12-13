@@ -16,6 +16,8 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application import decode_document_v1
 from quiltor.application.backups import BackupRepository
 from quiltor.application.documents import DocumentKind, DocumentLocation, DocumentUseCases

@@ -11,6 +11,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
     ROLE_FRESH_SECONDS,

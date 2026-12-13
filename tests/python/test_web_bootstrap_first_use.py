@@ -5,6 +5,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity
 from quiltor.bootstrap.web import build_web_application
 from quiltor.infrastructure.persistence.sqlite import config

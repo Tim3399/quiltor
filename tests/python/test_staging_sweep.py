@@ -18,6 +18,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import web
 from quiltor.hosts.web import server
 from quiltor.infrastructure.backup.snapshots import BackupContext, SnapshotStore

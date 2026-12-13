@@ -1,6 +1,8 @@
 import copy
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world.read_tools import read_tool_catalog
 from quiltor.modules.assistant.schema_lint import NOT_ENFORCED, SchemaLintError, lint
 from quiltor.modules.assistant.schemas import (

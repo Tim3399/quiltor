@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore

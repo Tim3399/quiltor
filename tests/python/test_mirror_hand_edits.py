@@ -8,6 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import BackupContractError, _validate_logical_path
 from quiltor.bootstrap import (
     build_application_services,

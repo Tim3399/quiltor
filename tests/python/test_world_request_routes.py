@@ -15,6 +15,8 @@ import threading
 import unittest
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.worlds.errors import WorldRequestClaimed
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 

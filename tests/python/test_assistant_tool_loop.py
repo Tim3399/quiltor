@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.modules.assistant.ports import InferenceValidationError
 from quiltor.modules.assistant.tool_loop import (
     EXPECTED_READ_TOOL_NAMES,

@@ -12,6 +12,8 @@ import copy
 import unittest
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.name_parts import name_part_owners, without_address
 from quiltor.modules.assistant.proposal_resolution import resolve_proposals
 from tests.python.test_assistant_budget import EXTRACTION, CompletionBudgetTests

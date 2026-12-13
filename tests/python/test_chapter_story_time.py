@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupRepository
 from quiltor.application.documents import (
     DocumentLocation,

@@ -19,6 +19,8 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from tests.python.module_loader import load_module_from_path
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"

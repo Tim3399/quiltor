@@ -14,6 +14,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.sqlite import config, revisions
 from tests.python.test_cloud_sync_application import _Remote
 from tests.python.test_server_logging import _LiveServer

@@ -16,6 +16,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.storyboard.model import (
     MAX_BOARDS,
     MAX_EDGES,

@@ -15,6 +15,8 @@ import unittest
 from contextlib import suppress
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from tests.python import late_body
 from tests.python.request_timeout import REQUEST_TIMEOUT
 

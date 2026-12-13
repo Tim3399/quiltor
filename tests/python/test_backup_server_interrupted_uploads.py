@@ -21,6 +21,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from tests.python.test_audit268_backupserver_storage import make_directory_link
 from tests.python.test_audit268_backupserver_support import (
     PUBLIC_URL,

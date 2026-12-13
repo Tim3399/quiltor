@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.errors import PdfExportUnavailable
 from quiltor.delivery.http.routes import Request
 from quiltor.delivery.http.routes.documents import book_pdf

@@ -8,6 +8,8 @@ import re
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.modules.assistant.engines import CLIENT_FAILURE_CODES, EXTRACTION_FAILURE_CODES
 from quiltor.modules.assistant.jobs import classify_assistant_error
 

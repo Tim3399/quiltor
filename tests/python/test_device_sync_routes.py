@@ -11,6 +11,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from tests.python.test_server_logging import _LiveServer

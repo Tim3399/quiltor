@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupUseCases, WorldBackupContext
 from quiltor.application.backups.ports import SnapshotHistory
 from quiltor.application.documents import DocumentLocation

@@ -22,6 +22,8 @@ import urllib.request
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 SMALL_DISK = "QUILTOR_TEST_SMALL_DISK"
 SIZE_MB = 24

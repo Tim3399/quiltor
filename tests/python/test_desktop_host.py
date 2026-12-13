@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.hosts.desktop import app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
 

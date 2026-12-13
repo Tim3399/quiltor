@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor import resources
 from quiltor.infrastructure.inference import engine as engine_module
 from quiltor.infrastructure.inference.runtimes import llamacpp, mlx

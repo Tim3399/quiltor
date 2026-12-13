@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters import linux, macos, windows
 from quiltor.infrastructure.platform.ports.system import SystemAdapter

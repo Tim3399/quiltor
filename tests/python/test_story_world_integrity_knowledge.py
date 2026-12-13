@@ -13,6 +13,8 @@ import copy
 import unittest
 from typing import Any, ClassVar
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.integrity import (
     WorldValidation,
     presence_consistency_issues,

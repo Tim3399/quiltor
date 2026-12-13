@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupAuthorization
 from quiltor.application.capabilities import (
     FREE_LOCAL_PRODUCT,

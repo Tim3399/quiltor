@@ -19,6 +19,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.delivery.http import world_quota
 from quiltor.delivery.http.routes import writing_assistance

@@ -3,6 +3,8 @@ import json
 import unittest
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world import (
     MAX_READ_TOOL_CALLS,
     MAX_READ_TOOL_OUTPUT_BYTES,

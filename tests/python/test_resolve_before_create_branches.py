@@ -17,6 +17,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world import resolve_before_create as module
 from quiltor.domain.story_world.resolve_before_create import (
     EnsureDecision,

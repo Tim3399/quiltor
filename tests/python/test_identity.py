@@ -16,6 +16,8 @@ import unittest
 from typing import Any, cast
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity
 from quiltor.infrastructure.identity import InMemoryRenderTokenStore, SQLiteOwnerIdentityStore
 from quiltor.infrastructure.identity.runtime import (

@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PYINSTALLER_ROOT = REPO_ROOT / "distribution" / "desktop" / "pyinstaller"
 TOOLING_ROOT = REPO_ROOT / "distribution" / "tooling"

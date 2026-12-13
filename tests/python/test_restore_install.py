@@ -19,6 +19,8 @@ from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.worlds.errors import WorldRequestClaimed

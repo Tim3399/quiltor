@@ -20,6 +20,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.writing_assistance import (
     SCHEMA,
     SQLiteWritingAssistanceRepository,

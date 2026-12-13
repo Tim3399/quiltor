@@ -3,6 +3,8 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.world_state import (
     UNKNOWN,
     WorldStateError,

@@ -10,6 +10,8 @@ from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 
 

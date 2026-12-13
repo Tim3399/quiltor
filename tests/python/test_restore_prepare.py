@@ -10,6 +10,8 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.infrastructure.backup import SnapshotStore

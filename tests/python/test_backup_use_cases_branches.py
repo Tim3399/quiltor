@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups.errors import BackupSnapshotNotFound
 from quiltor.application.backups.use_cases import BackupUseCases
 from quiltor.application.documents.types import DocumentLocation

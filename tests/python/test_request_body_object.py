@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http import routes as api_routes
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from tests.python.request_timeout import REQUEST_TIMEOUT

@@ -23,6 +23,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import validate_manifest
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
