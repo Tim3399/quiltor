@@ -365,8 +365,25 @@ export function populateArgs({
 // scratch repository would otherwise point git at the worktree's repository (D-582). Git
 // inside a worktree finds its repository through the wrapper tools/dev/gates-git.sh in the
 // image, which passes the paths as arguments instead.
-export function execArgs({ id, containerCwd, command }) {
-  return ["exec", "-w", containerCwd, "-e", "PYTHONPATH=src", id, ...command];
+//
+// D-GATE-GAL-1: Playwright starts as many workers as its config names unless
+// PLAYWRIGHT_WORKERS says otherwise, and a container sees every CPU of the host while its quota
+// allows `cpus`. Four Chromium workers on two CPUs took 2.6 times as long per gallery chunk and
+// ran out of the 45 s test timeout. The run gets one worker per CPU of its quota; a value the
+// caller already set, the CI's included, is passed on unchanged.
+export function execArgs({ id, containerCwd, command, cpus, env = process.env }) {
+  const set = env.PLAYWRIGHT_WORKERS?.trim();
+  const workers = set || (cpus ? String(Math.max(1, Math.floor(cpus))) : "");
+  return [
+    "exec",
+    "-w",
+    containerCwd,
+    "-e",
+    "PYTHONPATH=src",
+    ...(workers ? ["-e", `PLAYWRIGHT_WORKERS=${workers}`] : []),
+    id,
+    ...command,
+  ];
 }
 
 // Docker prints creation times as RFC 3339 with up to nine fraction digits and drops trailing
@@ -1008,7 +1025,7 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
     minutes,
     docker: io.place(plan.run),
     work(id, clock) {
-      const args = execArgs({ id, containerCwd, command: opts.command });
+      const args = execArgs({ id, containerCwd, command: opts.command, cpus: limits.cpus });
       // The log grows while the command runs, so a slow step can be seen in it.
       const out = logFile ? openSync(logFile, "a") : "inherit";
       try {
