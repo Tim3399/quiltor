@@ -103,6 +103,45 @@ describe("assistant job lifecycle", () => {
     expect(api.chat).not.toHaveBeenCalled();
   });
 
+  it("shows the running part of a resumed world update (T-530)", async () => {
+    preferences.set(
+      "quiltor-assistant:world-resume-batch",
+      JSON.stringify([
+        {
+          id: "entry-1",
+          question: "Trage nach.",
+          applied: [],
+          requestId: "request-1",
+          jobId: "job-1",
+          progressId: "progress-1",
+          runBatches: true,
+        },
+      ]),
+    );
+    vi.mocked(api.progress).mockResolvedValue({
+      ok: true,
+      progress: {
+        total: 3,
+        done: 1,
+        labelKey: "chapterGroupPartLabel",
+        labelParams: { titles: "Der Hafen", part: 2, parts: 3 },
+        startedAt: 1,
+        updatedAt: 2,
+      },
+    });
+    vi.mocked(api.wait).mockReturnValue(new Promise(() => {}));
+
+    setup("world-resume-batch");
+
+    const progress = await screen.findByRole("progressbar", {
+      name: "Liest: Der Hafen. Teil 2 von etwa 3",
+    });
+    expect(api.progress).toHaveBeenCalledWith("progress-1");
+    expect(progress).toHaveAttribute("aria-valuenow", "1");
+    expect(progress).toHaveAttribute("aria-valuetext", "1 von etwa 3 Teilen fertig");
+    expect(api.chat).not.toHaveBeenCalled();
+  });
+
   it("retries the same question after an error", async () => {
     vi.mocked(api.chat)
       .mockRejectedValueOnce(new Error("Das lokale Modell ist nicht erreichbar."))
