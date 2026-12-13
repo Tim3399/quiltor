@@ -228,4 +228,39 @@ describe("assistant job lifecycle", () => {
     expect(progress).toHaveAttribute("aria-valuemax", "2");
     await act(async () => resolveBatch(reply()));
   });
+
+  it("keeps the bar moving without a value while no part is finished (T-530)", async () => {
+    let resolveBatch!: (value: AssistantReply) => void;
+    vi.mocked(api.progress).mockResolvedValue({
+      ok: true,
+      progress: { total: 2, done: 0, startedAt: 1, updatedAt: 2 },
+    });
+    vi.mocked(api.chat)
+      .mockResolvedValueOnce(
+        reply({
+          broadScope: { chapterCount: 2, estimateSeconds: 10 },
+        }),
+      )
+      .mockImplementationOnce(
+        (_question, _history, _signal, _chapterIds, _batch, _key, onJobCreated) => {
+          onJobCreated?.(job({ id: "job-batch", progressId: "progress-1" }));
+          return new Promise((resolve) => {
+            resolveBatch = resolve;
+          });
+        },
+      );
+
+    setup("world-batch");
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Prüfe alle Kapitel.");
+    fireEvent.click(await screen.findByText("In Kapitel-Gruppen ausführen"));
+
+    await waitFor(() => expect(api.progress).toHaveBeenCalled());
+    const progress = await screen.findByRole("progressbar", {
+      name: "Kapitel werden gelesen …",
+    });
+    expect(progress).not.toHaveAttribute("aria-valuenow");
+    expect(progress).not.toHaveAttribute("aria-valuetext");
+    await act(async () => resolveBatch(reply()));
+  });
 });
