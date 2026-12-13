@@ -38,6 +38,27 @@ def missing_packages(venv: Path) -> list[str]:
     return [name for name in PACKAGES if name not in installed] if folders else []
 
 
+def unrecorded(venv: Path) -> list[Path]:
+    """Every dist-info of the environment that lacks RECORD: what a stopped pip run leaves.
+
+    pip can neither uninstall nor upgrade such a package ("no RECORD file was found").
+    """
+    found: list[Path] = []
+    try:
+        for name in os.listdir(venv / "lib"):
+            if not name.startswith("python"):
+                continue
+            folder = venv / "lib" / name / "site-packages"
+            found += [
+                folder / item
+                for item in os.listdir(folder)
+                if item.endswith(".dist-info") and absent(folder / item / "RECORD")
+            ]
+    except OSError:
+        return []
+    return sorted(found)
+
+
 def model_unfinished(model: Path) -> bool:
     """True when a download into this folder was interrupted."""
     return bool(unfinished_files(model))
@@ -88,4 +109,5 @@ __all__ = [
     "missing_packages",
     "model_unfinished",
     "unfinished_files",
+    "unrecorded",
 ]
