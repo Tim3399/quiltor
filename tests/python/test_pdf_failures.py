@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application import PdfRendererError
+from quiltor.application import PdfExportUnavailable, PdfRendererError
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request
 from quiltor.delivery.http.routes.documents import book_pdf
@@ -84,6 +84,18 @@ class CategoryTests(unittest.TestCase):
             with self.assertRaises(PdfRendererError) as caught:
                 rendered(URL)
         self.assertEqual(caught.exception.category, "browser_launch_failed")
+
+    def test_a_helper_process_the_system_forbids_makes_the_export_unavailable(self):
+        def run(argv, **kwargs):
+            raise PermissionError(13, "Permission denied", "node")
+
+        rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
+        with patch("quiltor.infrastructure.pdf.node_chromium._run", run):
+            with self.assertRaises(PdfExportUnavailable) as caught:
+                rendered(URL)
+        answer = http_errors.from_exception(caught.exception)
+        self.assertEqual((answer.status, answer.code), (501, "pdf.unavailable"))
+        self.assertEqual(answer.log_fields, {}, "no storage failed")
 
     def test_only_the_sandbox_category_asks_the_operator_to_act(self):
         sandbox = PdfRendererError("sandbox_unavailable", 1)
