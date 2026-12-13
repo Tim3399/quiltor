@@ -27,7 +27,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   **not a result**: the output and the last line of the log say `NOT a result`. It is not
   started again. The stopped command cannot clean up: a `mutate.mjs` counter-check leaves its
   mutation in the file. gate.mjs names the changed files and restores nothing; look at them
-  before you go on. Filling node_modules holds a place of its own with the same limit.
+  before you go on. Filling node_modules holds a place of its own with the same limit; when they
+  are complete already, a short container without a place says so and the run queues only once.
 - A run over `maxRuns` **waits** for a free place. At once and then every 10 minutes it names the
   runs that hold the places: worktree, pid, since when, command. In the command
   these words appear as `...`: a word with `=`, a quote, a space or another special character,
@@ -37,6 +38,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   when it got the place.
 - If Docker answers and the run's own container is gone before the command could start (a restart
   of Docker removes it), the run ends with exit 98 and `NOT a result` instead of waiting forever.
+  If it goes while the command runs, the run ends the same way and names the changed files, as
+  at the time limit. A command that ends with 137 itself while its container is there keeps it.
 - Docker has 5 minutes to answer each question. Without an answer to `docker info` or
   `docker run` the run stops with exit 4. Without an answer to `docker ps` or `docker inspect` a
   place counts as taken and nothing is removed (F-496-8).
@@ -58,7 +61,7 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   a link starts and when it ends. The first line holds the full command, as evidence of what ran:
   no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost while waiting.
+  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran.
   Neither is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
