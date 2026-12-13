@@ -110,6 +110,7 @@ def _reversed_orders(tree: ast.AST) -> list[str]:
 # routes: a slow server would stop every save. The runtime check of the same is
 # test_backup_damaged_network.py.
 NETWORK = {
+    "sources",  # asks the server once it has let go of the lock `locked=` gives it
     "remote_section",
     "gather",
     "prepare_remote",
@@ -123,20 +124,81 @@ NETWORK = {
 NETWORK_UNDER_LOCK_UNTIL_T526 = {"snapshot", "restore_from_endpoint"}
 
 
-def _network_under_a_lock(tree: ast.AST) -> list[str]:
-    found: list[str] = []
-    for function in ast.walk(tree):
-        if not isinstance(function, ast.FunctionDef):
-            continue
-        if function.name in NETWORK_UNDER_LOCK_UNTIL_T526:
-            continue
-        for takes in (_takes_application_lock, _takes_world_lock):
-            found.extend(
-                f"{function.name}:{node.lineno} {_name(node.func)}"
-                for node in _under(function, takes)
-                if isinstance(node, ast.Call) and _name(node.func) in NETWORK
+def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef]:
+    return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
+
+
+def _lock_helpers(functions: dict[str, ast.FunctionDef]) -> set[str]:
+    """The module's own functions that take a lock, such as `_world_locks`: `with` one of them
+    holds what it takes."""
+    return {
+        name
+        for name, function in functions.items()
+        if any(
+            isinstance(node, ast.With)
+            and any(
+                _takes_application_lock(item.context_expr) or _takes_world_lock(item.context_expr)
+                for item in node.items
             )
-    return found
+            for node in ast.walk(function)
+        )
+    }
+
+
+def _asks_the_server(functions: dict[str, ast.FunctionDef]) -> set[str]:
+    """NETWORK and every function of the module that calls one of them, at any depth."""
+    asking = set(NETWORK)
+    while True:
+        more = {
+            name
+            for name, function in functions.items()
+            if name not in asking
+            and any(
+                isinstance(node, ast.Call) and _name(node.func) in asking
+                for node in ast.walk(function)
+            )
+        }
+        if not more:
+            return asking
+        asking |= more
+
+
+def _is_server_restore(node: ast.Call) -> bool:
+    """`restore(...)` that may go to the server: it is given an authorization or the source
+    "server". A restore from this machine is given neither."""
+    if _name(node.func) != "restore":
+        return False
+    return any(keyword.arg == "authorization" for keyword in node.keywords) or any(
+        isinstance(argument, ast.Constant) and argument.value == "server" for argument in node.args
+    )
+
+
+def _network_under_a_lock(tree: ast.AST) -> list[str]:
+    functions = _functions(tree)
+    helpers = _lock_helpers(functions)
+    asking = _asks_the_server(functions) - helpers
+
+    def takes(expression: ast.expr) -> bool:
+        return (
+            _takes_application_lock(expression)
+            or _takes_world_lock(expression)
+            or (isinstance(expression, ast.Call) and _name(expression.func) in helpers)
+        )
+
+    found: list[str] = []
+    for function in functions.values():
+        if function.name in NETWORK_UNDER_LOCK_UNTIL_T526 or function.name in helpers:
+            continue
+        found.extend(
+            f"{function.name}:{node.lineno} {_name(node.func)}"
+            for node in _under(function, takes)
+            if isinstance(node, ast.Call)
+            and (_name(node.func) in asking or _is_server_restore(node))
+        )
+    return sorted(set(found))
+
+
+_HELPER = "def _locks(app, w):\n    with app.world_lifecycle.holding(w), app.lock:\n        yield\n"
 
 
 class LockOrderTests(unittest.TestCase):
@@ -150,6 +212,24 @@ class LockOrderTests(unittest.TestCase):
             ("def f():\n    with holding(w), app.lock:\n        remote_section(c)\n", True),
             ("def f():\n    with app.lock:\n        x = 1\n    gather(p)\n", False),
             ("def snapshot():\n    with app.lock:\n        gather(p)\n", False),
+            # F-525-2: a helper that takes the locks, sources() under app.lock, a restore
+            # that may go to the server, and a helper that asks the server.
+            (_HELPER + "def f():\n    with _locks(app, w):\n        gather(p)\n", True),
+            ("def f():\n    with app.lock:\n        d.sources(w, o, e, a)\n", True),
+            (
+                "def f():\n    with holding(w), app.lock:\n        d.restore(w, o, 'server', r)\n",
+                True,
+            ),
+            (
+                "def f():\n    with app.lock:\n        d.restore(w, o, s, r, authorization=a)\n",
+                True,
+            ),
+            ("def f():\n    with app.lock:\n        d.restore(w, o, s, r, k)\n", False),
+            ("def ask():\n    gather(p)\ndef f():\n    with app.lock:\n        ask()\n", True),
+            (
+                _HELPER + "def f():\n    with _locks(app, w):\n        d.restore(w, o, s, r)\n",
+                False,
+            ),
         ):
             with self.subTest(code=code):
                 self.assertEqual(bool(_network_under_a_lock(ast.parse(code))), found)
