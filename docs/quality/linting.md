@@ -7,15 +7,16 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs the 17 links that used to be one
-`&&` chain side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 21 links, once a single
+`&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
 
-- **Output.** Buffered per link and printed at the end in the fixed order of `LINKS`: a header
-  with status and duration for every link, the output of the red ones, and a summary naming
-  all red links. The exit code is 1 when any link is red; a red link no longer hides the ones
-  behind it.
+- **Output.** One line when a link starts and one when it ends, printed at once, so a link that
+  hangs can be named while it runs. The links' own output is buffered and printed at the end in
+  the fixed order of `LINKS`: a header with status and duration for every link, the output of
+  the red ones, and a summary naming all red links. The exit code is 1 when any
+  link is red; a red link no longer hides the ones behind it.
 - **Why parallel is safe.** No link writes into the tree: the format links only check, ruff
   and biome do not fix, and the `node --test` links write nothing. eslint, pyright and knip
   keep their caches in separate places. The shared resource is the CPU, hence the cap.
