@@ -562,6 +562,7 @@ def install_mlx_runtime(
         on_progress("Runtime", 0)
     print(f"Creating MLX virtual environment at {selected.mlx_venv} ...")
     subprocess.run([sys.executable, "-m", "venv", str(selected.mlx_venv)], check=True)
+    _set_unrecorded_aside(selected.mlx_venv)
     print("Installing MLX runtime packages (mlx, mlx-lm, llguidance) ...")
     # One install from the lock, pip itself included: --require-hashes binds every
     # package to the hashes in the repository, so a replaced upload on PyPI fails
@@ -585,6 +586,20 @@ def install_mlx_runtime(
     print(f"Installed MLX runtime at {selected.mlx_venv}")
     if on_progress:
         on_progress("Runtime", 100)
+
+
+def _set_unrecorded_aside(venv: Path) -> None:
+    """Move the dist-info of a package pip left without RECORD out of the environment.
+
+    pip cannot uninstall such a package, so an install of a newer version from the lock would
+    fail on every try. Without its dist-info pip installs over it; the folder is kept, not
+    deleted, and nothing else in the environment is touched.
+    """
+    for info in mlx_payload.unrecorded(venv):
+        aside = _free_name(venv / "unrecorded-dist-info" / info.name)
+        aside.parent.mkdir(exist_ok=True)
+        print(f"Setting aside {info.name}, which pip left without RECORD, at {aside}")
+        info.rename(aside)
 
 
 def _repair_mlx_packages(venv_python: Path, venv: Path) -> None:

@@ -242,15 +242,15 @@ class MlxCompletenessTests(unittest.TestCase):
 PIP_OF_THE_LOCK = "QUILTOR_TEST_PIP_OF_THE_MLX_LOCK"
 
 
-def _wheel(folder: Path, name: str) -> Path:
+def _wheel(folder: Path, name: str, version: str = "1.0") -> Path:
     """A wheel of one empty module, built here: pip installs it without a network."""
     distribution = name.replace("_", "-")
-    info = f"{name}-1.0.dist-info"
-    path = folder / f"{name}-1.0-py3-none-any.whl"
+    info = f"{name}-{version}.dist-info"
+    path = folder / f"{name}-{version}-py3-none-any.whl"
     with zipfile.ZipFile(path, "w") as wheel:
         wheel.writestr(f"{name}/__init__.py", "")
         wheel.writestr(
-            f"{info}/METADATA", f"Metadata-Version: 2.1\nName: {distribution}\nVersion: 1.0\n"
+            f"{info}/METADATA", f"Metadata-Version: 2.1\nName: {distribution}\nVersion: {version}\n"
         )
         wheel.writestr(
             f"{info}/WHEEL",
@@ -271,7 +271,7 @@ class RealPipRepairTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
-        wheels = root / "wheels"
+        self.wheels = wheels = root / "wheels"
         wheels.mkdir()
         lock = ""
         for name in mlx_payload.PACKAGES:
@@ -280,7 +280,9 @@ class RealPipRepairTests(unittest.TestCase):
             lock += f"{name.replace('_', '-')}==1.0 \\\n    --hash=sha256:{digest}\n"
         self.lock = root / "requirements.lock"
         self.lock.write_text(lock, encoding="utf-8")
-        self.venv = root / "venv"
+        self.paths = installer.InstallerPaths.from_home(root / "home")
+        self.venv = self.paths.mlx_venv
+        self.venv.parent.mkdir(parents=True, exist_ok=True)
         subprocess.run([sys.executable, "-m", "venv", str(self.venv)], check=True)
         self.python = installer._venv_python(self.venv)
         self.use_pip_of_the_lock()
@@ -335,6 +337,16 @@ class RealPipRepairTests(unittest.TestCase):
         ):
             installer._repair_mlx_packages(self.python, self.venv)
 
+    def install(self, lock: Path) -> str:
+        with (
+            patch.object(installer, "is_store_distribution", return_value=False),
+            patch.object(installer, "is_apple_silicon", return_value=True),
+            patch.object(installer.resources, "sidecar_asset", return_value=lock),
+            contextlib.redirect_stdout(io.StringIO()) as said,
+        ):
+            installer.install_mlx_runtime(paths=self.paths)
+        return said.getvalue()
+
     def infos(self, name: str) -> list[str]:
         return sorted(item.name for item in self.packages.glob(f"{name}-*.dist-info"))
 
@@ -347,6 +359,27 @@ class RealPipRepairTests(unittest.TestCase):
         self.assertEqual(mlx_payload.missing_packages(self.venv), [])
         self.assertEqual(self.infos("mlx_lm"), ["mlx_lm-1.0.dist-info"])
         self.assertEqual((self.packages / "mlx_lm" / "__init__.py").read_text(), "")
+
+    def test_an_older_package_without_record_does_not_block_a_newer_one(self):
+        # F-527-6: pip cannot uninstall mlx-lm 1.0 to put the 2.0 of the lock in its place.
+        newer = _wheel(self.wheels, "mlx_lm", "2.0")
+        lock = self.lock.read_text(encoding="utf-8").replace("mlx-lm==1.0", "mlx-lm==2.0", 1)
+        old_hash = lock.split("mlx-lm==2.0 \\\n    --hash=sha256:", 1)[1].split()[0]
+        lock = lock.replace(old_hash, hashlib.sha256(newer.read_bytes()).hexdigest())
+        newer_lock = self.lock.with_name("newer.lock")
+        newer_lock.write_text(lock, encoding="utf-8")
+        (self.packages / "mlx_lm-1.0.dist-info" / "RECORD").unlink()
+        intact = (self.packages / "mlx-1.0.dist-info" / "RECORD").read_bytes()
+
+        said = self.install(newer_lock)
+
+        self.assertIn("Installed MLX runtime", said)
+        self.assertEqual(self.infos("mlx_lm"), ["mlx_lm-2.0.dist-info"])
+        self.assertEqual(mlx_payload.missing_packages(self.venv), [])
+        kept = self.venv / "unrecorded-dist-info" / "mlx_lm-1.0.dist-info"
+        self.assertTrue((kept / "METADATA").is_file(), "set aside, not deleted")
+        self.assertIn(str(kept), said)
+        self.assertEqual((self.packages / "mlx-1.0.dist-info" / "RECORD").read_bytes(), intact)
 
     def test_an_intact_package_installed_again_lies_there_once(self):
         with patch.object(mlx_payload, "missing_packages", side_effect=[["mlx"], []]):
