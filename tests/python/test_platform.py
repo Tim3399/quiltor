@@ -550,7 +550,7 @@ class DpapiFileTests(unittest.TestCase):
         """What Windows raises while another process has the file open (F-529-4)."""
         error = PermissionError(13, "Access is denied", None, 5)
         if getattr(error, "winerror", None) != 5:
-            error.winerror = 5  # type: ignore[attr-defined]  # not on POSIX
+            setattr(error, "winerror", 5)  # noqa: B010  # not set on POSIX
         return error
 
     def test_a_vault_file_another_process_has_open_is_read_and_written_a_moment_later(self):

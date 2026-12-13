@@ -43,6 +43,8 @@ runtime = BackupLoginRuntime(
     allow_insecure_loopback=True,
     change_marker=Path(sys.argv[2]),
 )
+if sys.argv[3] == "frozen":
+    runtime._changed = lambda: None
 for line in sys.stdin:
     command = json.loads(line)
     try:
@@ -65,9 +67,9 @@ for line in sys.stdin:
 
 
 class Process:
-    def __init__(self, data: Path, marker: Path) -> None:
+    def __init__(self, data: Path, marker: Path, frozen: str = "") -> None:
         self._process = subprocess.Popen(
-            [sys.executable, "-c", WORKER, str(data), str(marker)],
+            [sys.executable, "-c", WORKER, str(data), str(marker), frozen],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
@@ -86,10 +88,15 @@ class Process:
         self._process.wait(timeout=10)
 
 
-def _marker(data: Path, written: bool) -> Path:
+def _marker(data: Path, written: bool | str) -> Path:
     """Where a process notes that it changed the store. Unwritable when `written` is False:
     beneath a file, as for a read-only config folder. Each of the other protections has to
     hold without it (T-529)."""
+    if written == "frozen":
+        # There, but nobody changes it: as when one process cannot replace it. What a process
+        # remembers then looks current, and every other protection has to hold (T-529).
+        (data / "changed").write_text("0")
+        return data / "changed"
     if written:
         return data / "changed"
     (data / "not-a-folder").write_text("")
@@ -97,7 +104,7 @@ def _marker(data: Path, written: bool) -> Path:
 
 
 class TwoProcessesTests(unittest.TestCase):
-    marker_written = True
+    marker_written: bool | str = True
 
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
@@ -112,7 +119,9 @@ class TwoProcessesTests(unittest.TestCase):
         self.bases = [endpoint.url for endpoint in self.endpoints]
 
     def _process(self) -> Process:
-        process = Process(self.data, self.marker)
+        process = Process(
+            self.data, self.marker, "frozen" if self.marker_written == "frozen" else "-"
+        )
         self.addCleanup(process.close)
         return process
 
@@ -122,7 +131,9 @@ class TwoProcessesTests(unittest.TestCase):
         self.assertTrue(process(op="complete", code=code, state=state, redirect=REDIRECT))
 
     def _signed_in_for_a_new_process(self) -> list[bool]:
-        fresh = Process(self.data, self.marker)
+        fresh = Process(
+            self.data, self.marker, "frozen" if self.marker_written == "frozen" else "-"
+        )
         try:
             return [fresh(op="status", base=base) for base in self.bases]
         finally:
@@ -153,6 +164,8 @@ class TwoProcessesTests(unittest.TestCase):
 
     def test_a_sign_out_in_one_process_is_seen_by_the_other_at_once(self) -> None:
         """Signed out means nothing goes to the cloud any more, from any process (F-529-2)."""
+        if self.marker_written == "frozen":
+            self.skipTest("seen only through a marker that changes")
         first, second = self._process(), self._process()
         self._login(first, self.bases[0])
         self.assertTrue(second(op="status", base=self.bases[0]))
@@ -176,7 +189,7 @@ class TwoProcessesTests(unittest.TestCase):
 
 
 class RenewedElsewhereTests(unittest.TestCase):
-    marker_written = True
+    marker_written: bool | str = True
 
     """The issuer refuses a renewal because another process renewed first (T-529).
 
@@ -207,6 +220,13 @@ class RenewedElsewhereTests(unittest.TestCase):
             return made
 
         self.first, self.second = runtime(), runtime()
+        if self.marker_written == "frozen":
+            for made in (self.first, self.second):
+                made._changed = lambda: None  # type: ignore[method-assign]
+
+    def _needs_the_marker(self) -> None:
+        if self.marker_written == "frozen":
+            self.skipTest("seen only through a marker that changes")
 
     def test_a_refusal_after_a_renewal_elsewhere_keeps_that_renewal(self) -> None:
         self.issuer.access_ttl = 0
@@ -268,6 +288,7 @@ class RenewedElsewhereTests(unittest.TestCase):
 
     def test_a_login_stored_elsewhere_after_a_sign_out_here_counts_here(self) -> None:
         """Signed out here, then another process signs in: this one sees it (F-529-2)."""
+        self._needs_the_marker()
         code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
         self.first.complete(code, state, REDIRECT)
         self.first.sign_out(self.base)
@@ -304,6 +325,7 @@ class RenewedElsewhereTests(unittest.TestCase):
 
     def test_a_write_elsewhere_right_after_this_one_is_not_missed(self) -> None:
         """Another process writes between this write and its marker (F-529-5)."""
+        self._needs_the_marker()
         code, state = self.issuer.authorize(self.first.begin(self.base, REDIRECT))
         self.first.complete(code, state, REDIRECT)
         write = self.first._write
@@ -325,6 +347,14 @@ class TwoProcessesWithoutMarkerTests(TwoProcessesTests):
 
 class RenewedElsewhereWithoutMarkerTests(RenewedElsewhereTests):
     marker_written = False
+
+
+class TwoProcessesWithFrozenMarkerTests(TwoProcessesTests):
+    marker_written = "frozen"
+
+
+class RenewedElsewhereWithFrozenMarkerTests(RenewedElsewhereTests):
+    marker_written = "frozen"
 
 
 if __name__ == "__main__":
