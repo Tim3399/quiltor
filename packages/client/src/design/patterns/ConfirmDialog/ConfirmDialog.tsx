@@ -164,7 +164,6 @@ function HoldButton({
       className="ui-confirm-dialog__hold"
       appearance="primary"
       tone="danger"
-      labelOverflow="wrap"
       aria-label={labels.accessible}
       data-holding={startedAt !== null || undefined}
       style={{ "--hold-progress": progress } as React.CSSProperties}
