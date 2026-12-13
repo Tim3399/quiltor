@@ -507,7 +507,10 @@ class CloudConnectionTests(_LiveSyncServer):
         signed_in = patch.object(
             type(self.application),
             "backup_authorization",
-            lambda _self, endpoint, _session: BackupAuthorization(endpoint, "token"),
+            # The signature of WebApplication.backup_authorization, retry_now included (T-523).
+            lambda _self, endpoint, _session, *, retry_now=False: BackupAuthorization(
+                endpoint, "token"
+            ),
         )
         signed_in.start()
         self.addCleanup(signed_in.stop)

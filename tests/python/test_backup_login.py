@@ -13,7 +13,6 @@ import os
 import socket
 import stat
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -32,6 +31,7 @@ from quiltor.infrastructure.backup import login as login_module
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.persistence.sqlite import config
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import (
     InMemoryCredentialVault,
     MacOsKeychainCredentialVault,
@@ -840,7 +840,7 @@ class StorageTests(BackupLoginTestCase):
                 )
 
     @unittest.skipUnless(
-        sys.platform == "darwin" and os.environ.get("GITHUB_ACTIONS") == "true",
+        system.os_name() == "macos" and os.environ.get("GITHUB_ACTIONS") == "true",
         "creates a keychain, so only on the macOS runner",
     )
     def test_a_name_with_an_umlaut_survives_the_real_keychain(self):
