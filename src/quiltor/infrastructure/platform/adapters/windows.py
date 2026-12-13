@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import cast
 
 from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UNREADABLE
-from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
 # os.rename onto an existing file fails (WinError 183) instead of replacing it.
 RENAME_REFUSES_EXISTING_TARGET = True
+# ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
+SHARING_VIOLATIONS = (32, 33)
 
 
 def app_directories() -> AppDirectories:
@@ -36,6 +38,28 @@ def reveal_in_file_manager(path: Path) -> None:
     if sys.platform != "win32":
         raise OSError("Opening a path with its default handler is implemented for Windows only.")
     os.startfile(str(path))  # noqa: S606 - opens a local path with its default handler
+
+
+def who_refuses(path: str) -> Refusal:
+    """Why an open of `path` was refused a moment ago.
+
+    open() reports a held file and a read-only one with the same errno and no WinError; the
+    system itself tells them apart. Opens an existing file and changes nothing.
+    """
+    if sys.platform != "win32":
+        return "rights"
+    import _winapi
+
+    share_everything = 0x1 | 0x2 | 0x4
+    for access in (_winapi.GENERIC_READ, _winapi.GENERIC_READ | _winapi.GENERIC_WRITE):
+        try:
+            handle = _winapi.CreateFile(
+                path, access, share_everything, 0, _winapi.OPEN_EXISTING, 0, 0
+            )
+        except OSError as error:
+            return "holder" if error.winerror in SHARING_VIOLATIONS else "rights"
+        _winapi.CloseHandle(handle)
+    return "nobody"
 
 
 def spawn_flags() -> int:

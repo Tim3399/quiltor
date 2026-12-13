@@ -136,6 +136,18 @@ describe("keeping", () => {
     expect(drafts().states).toEqual({ manuscript: "kept" });
   });
 
+  it.each([
+    ["a file or folder the system refuses", "storage.read_only", "unavailable", true],
+    ["a file another program holds open", "storage.locked", "unavailable", true],
+    ["the world of another account", "request.forbidden", "forbidden", false],
+  ] as const)("after a save refused for %s (%s, %s): %s", (_name, code, category, keeps) => {
+    // The HTTP adapter's own test says which category an answer of the server gets.
+    const reason = new ApplicationGatewayError("Text", code, { category });
+    const { keep, drafts } = use();
+    keep(text("neu"), failed(reason));
+    expect(own(drafts().page)?.value).toEqual(keeps ? text("neu") : undefined);
+  });
+
   it("keeps nothing for a conflict, which has its comparison", () => {
     const { keep } = use();
     keep(

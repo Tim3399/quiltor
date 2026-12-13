@@ -8,6 +8,7 @@ from quiltor.application.synchronization import (
     SyncRequestInvalid,
     SyncTargetInvalid,
 )
+from quiltor.delivery.http.errors import is_own_refusal
 from quiltor.delivery.http.routes import Request, get, save
 
 
@@ -28,6 +29,13 @@ def _send_failure(handler, error: SyncGatewayFailure) -> None:
         },
         error.status,
     )
+
+
+def _send_unauthorized(handler, error: PermissionError | RuntimeError) -> None:
+    if isinstance(error, PermissionError) and not is_own_refusal(error):
+        # The system refused a file of the world or its history; signing in again cannot help.
+        return handler.send_exception(error)
+    _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
 
 
 def _target(app, world_url: str) -> dict:
@@ -114,8 +122,8 @@ def sync_status(handler, request: Request, app) -> None:
         _send_failure(handler, exc)
     except ApplicationError as exc:
         handler.send_exception(exc)
-    except (PermissionError, RuntimeError):
-        _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 @get("/api/sync/preview", world=True, device_sync=True)
@@ -137,8 +145,8 @@ def sync_preview(handler, request: Request, app) -> None:
         _send_failure(handler, exc)
     except ApplicationError as exc:
         handler.send_exception(exc)
-    except (PermissionError, RuntimeError):
-        _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 @save("/api/sync", device_sync=True)
@@ -195,8 +203,8 @@ def synchronize(handler, request: Request, app) -> None:
         _send_failure(handler, exc)
     except ApplicationError as exc:
         handler.send_exception(exc)
-    except (PermissionError, RuntimeError):
-        _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 __all__ = ["sync_preview", "sync_status", "synchronize"]

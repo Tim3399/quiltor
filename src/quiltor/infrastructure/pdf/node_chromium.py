@@ -14,7 +14,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from quiltor.application.errors import PdfRendererError
+from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
 from quiltor.infrastructure.platform import process_tree
 
 #: How long the server waits for one render before it gives up and kills the
@@ -130,6 +130,9 @@ def renderer(script: Path, base: Path):
                 raise PdfRendererError("timeout") from None
             except FileNotFoundError:
                 raise PdfRendererError("browser_launch_failed") from None
+            except PermissionError:
+                # The system forbids the helper process. Raw, it would pass for refused storage.
+                raise PdfExportUnavailable("The PDF helper process may not be started.") from None
             if result.returncode != 0:
                 raise PdfRendererError(
                     classify_failure(f"{result.stderr or ''}\n{result.stdout or ''}"),

@@ -322,6 +322,27 @@ describe("HTTP application errors", () => {
     });
   });
 
+  it("reads a refused file and a cloud without an answer as unavailable, never as forbidden", async () => {
+    // "unavailable" is what keeps the draft (useDrafts) and invites another try.
+    const generic = "Quiltor ist vorübergehend nicht erreichbar. Versuche es gleich erneut.";
+    for (const [status, code, category, message] of [
+      [503, "storage.read_only", "unavailable", undefined],
+      [503, "storage.locked", "unavailable", undefined],
+      [502, "sync.unavailable", "unavailable", generic],
+      [504, "application.gateway_timeout", "unavailable", generic],
+      [403, "request.forbidden", "forbidden", undefined],
+    ] as const) {
+      const retryable = status !== 403;
+      await expect(failingWith(status, { code, retryable })).rejects.toMatchObject({
+        code,
+        category,
+        retryable,
+        status,
+        ...(message ? { message } : {}),
+      });
+    }
+  });
+
   it("names the server's own limit when too many jobs are open", async () => {
     await expect(
       failingWith(429, {
