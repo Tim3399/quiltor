@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups.damaged import WorldNotDamaged
 from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
 from quiltor.infrastructure.persistence.sqlite import (
