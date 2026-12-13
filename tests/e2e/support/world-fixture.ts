@@ -171,8 +171,9 @@ export const test = base.extend<WorldCleanupFixtures, WorldCleanupWorkerFixtures
   worldCleanup: [
     async ({ page, baseURL, pendingWorldIds }, use, testInfo) => {
       const testIds = new Set<string>();
-      const server = baseURL ?? process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:8010";
-      registries.set(page, { testIds, pending: pendingWorldIds, server });
+      // No other address to fall back to: on :8010 a real server with real worlds may be running.
+      if (!baseURL) throw new Error("The world cleanup needs the baseURL of the test's server.");
+      registries.set(page, { testIds, pending: pendingWorldIds, server: baseURL });
 
       try {
         await use(true);
@@ -187,7 +188,7 @@ export const test = base.extend<WorldCleanupFixtures, WorldCleanupWorkerFixtures
             failures.push(`page: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
-        failures.push(...(await deleteRegisteredWorlds(server, testIds)));
+        failures.push(...(await deleteRegisteredWorlds(baseURL, testIds)));
         const failedIds = new Set(
           failures.map((failure) => failure.slice(0, failure.indexOf(":"))),
         );

@@ -29,9 +29,17 @@ test("a test makes a world and loses its browser", async ({ page, context }) => 
   await context.close();
 });
 
-test("the world of the test before is gone from the server that had it", async ({ request }) => {
-  expect(made).toHaveLength(1);
+test("a test that fails makes a world and loses its browser", async ({ page, context }) => {
+  test.fail();
+  made.push((await createTestWorld(page, "Gescheiterter Test")).id);
+  await context.close();
+  expect("this test", "fails on purpose").toBe("green");
+});
+
+test("the worlds of both tests are gone from the server that had them", async ({ request }) => {
+  expect(made).toHaveLength(2);
   const answer = await request.get("/api/worlds");
   expect(answer.ok()).toBe(true);
-  expect(await answer.text()).not.toContain(made[0] as string);
+  const worlds = await answer.text();
+  for (const id of made) expect(worlds).not.toContain(id);
 });
