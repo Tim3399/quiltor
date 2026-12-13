@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import errno
 
+from quiltor.application.errors import RequestInvalid
 from quiltor.application.worlds.example import ExampleWorldFailed
 from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.request_keys import parse_request_key
@@ -49,7 +50,7 @@ def open_example(handler, request: Request, app) -> None:
     """
     try:
         payload = handler._read_json_body()
-    except (TypeError, ValueError) as exc:
+    except RequestInvalid as exc:
         return handler.send_exception(exc)
     lang = payload.get("lang") if isinstance(payload, dict) else None
     with app.lock:
@@ -85,9 +86,13 @@ def discard_preview(handler, request: Request, app) -> None:
     """
     try:
         payload = handler._read_json_body()
-    except (TypeError, ValueError) as exc:
+    except RequestInvalid as exc:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", "")) if isinstance(payload, dict) else ""
+    if not app.worlds.is_valid_id(world_id):
+        # Like any id of the wrong form, and before a file name is made of it: a long one
+        # failed in the file system with a 500 (F-538-3).
+        return handler.send_json({"ok": True, "discarded": False})
     discarded = False
     with (
         app.world_lifecycle.holding(world_id),
@@ -102,7 +107,7 @@ def discard_preview(handler, request: Request, app) -> None:
                 discarded = True
         except PermissionError as exc:
             return handler.send_exception(exc)
-        except (FileNotFoundError, ValueError):
+        except (FileNotFoundError, RequestInvalid):
             discarded = False
         except OSError as exc:
             if exc.errno != errno.EBUSY:
@@ -134,7 +139,7 @@ def purge_damaged(handler, request: Request, app) -> None:
 def _world_command(handler, request: Request, app, command: str) -> None:
     try:
         payload = json_object(handler._read_json_body())
-    except (TypeError, ValueError) as exc:
+    except RequestInvalid as exc:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", ""))
     handler.names_world(world_id)
@@ -144,7 +149,7 @@ def _world_command(handler, request: Request, app, command: str) -> None:
         extra = (entry,) if isinstance(entry, str) and entry else ()
         try:
             changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
-        except (FileNotFoundError, PermissionError, ValueError) as exc:
+        except (FileNotFoundError, PermissionError, RequestInvalid) as exc:
             return handler.send_exception(exc)
         except OSError as exc:
             if exc.errno != errno.EBUSY:

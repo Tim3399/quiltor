@@ -33,6 +33,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.errors import RequestInvalid
 from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 from quiltor.modules.assistant.engines import (
@@ -230,7 +231,7 @@ class AssistantJobStore:
 
         key = idempotency_key.strip()
         if not key or len(key) > 200:
-            raise ValueError("Idempotency-Key must contain between 1 and 200 characters.")
+            raise RequestInvalid("Idempotency-Key must contain between 1 and 200 characters.")
 
         digest = _request_hash(intent)
         request_json = json.dumps(execution, ensure_ascii=False, separators=(",", ":"))

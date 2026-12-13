@@ -39,7 +39,7 @@ def diff(handler, request: Request, app) -> None:
 @get("/api/history/chapter-text", world=True)
 def chapter_text(handler, request: Request, app) -> None:
     chapter = request.param("chapter")
-    if not chapter.isdigit():
+    if not chapter.isdecimal():
         return handler.send_exception(HistoryRequestInvalid(params={"field": "chapter"}))
     title = request.param("title")
     if not title.strip():
@@ -76,7 +76,7 @@ def chapter_timeline(handler, request: Request, app) -> None:
     if not chapter_id.strip() or len(chapter_id) > 200:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "chapterId"}))
     limit = request.param("limit", "20")
-    if not (limit.isdigit() and 1 <= int(limit) <= 50):
+    if not (limit.isdecimal() and 1 <= int(limit) <= 50):
         return handler.send_exception(HistoryRequestInvalid(params={"field": "limit"}))
     before = request.param("before", "")
     if len(before) > 200:

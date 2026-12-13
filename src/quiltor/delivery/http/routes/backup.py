@@ -24,6 +24,7 @@ from quiltor.application.backups import (
     BackupRestoreFailed,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
@@ -128,7 +129,11 @@ def snapshot(handler, request: Request, app) -> None:
     if getattr(world, "preview", False):
         # A preview of the example world keeps no history until it is the author's (T-214-5a).
         return handler.send_api_error(409, error_code="world.preview", retryable=False)
-    message = (payload.get("message") or "").strip()
+    message = payload.get("message") or ""
+    if not isinstance(message, str):
+        # A number or a list failed with a 500 (F-538-3).
+        return handler.send_exception(RequestInvalid(params={"field": "message"}))
+    message = message.strip()
     push = bool(payload.get("push"))
     if push and not app.syncable:
         # Keeping a version stays open; uploading it to an endpoint is device sync,
@@ -259,7 +264,7 @@ def damaged_sources(handler, request: Request, app) -> None:
             _damaged_authorization(app, request, endpoint) if app.syncable else None,
             locked=lambda: app.lock,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, RequestInvalid) as exc:
         return handler.send_exception(exc)
     except ApplicationError as exc:
         _observe_failure(app, "backup.damaged_sources_failed", exc)

@@ -605,7 +605,7 @@ class CloudConnectionTests(_LiveSyncServer):
         # goes to the server's own handler, which logs it.
         world_id = self.create_world(backup_url="https://backup.example")
         backups = type(self.application.application.backups)
-        for error, status in ((RuntimeError("defect"), 500), (TypeError("defect"), 400)):
+        for error, status in ((RuntimeError("defect"), 500), (TypeError("defect"), 500)):
             seen = self._failures()
             with (
                 self.subTest(type(error).__name__),
@@ -614,7 +614,6 @@ class CloudConnectionTests(_LiveSyncServer):
             ):
                 code, answer = self._restore(world_id)
                 self.assertNotEqual(answer["error"]["code"], "backup.gateway_failed")
-                # A TypeError still answers 400 request.invalid until T-538 narrows that.
                 self.assertEqual(code, status, answer)
                 self.assertEqual(seen, ["http.unhandled"])
 

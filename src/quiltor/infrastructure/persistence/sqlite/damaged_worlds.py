@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Literal
 
 from quiltor.application.backup_manifest import DATABASE_NAME, validate_manifest
+from quiltor.application.errors import InvalidWorldId
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from quiltor.infrastructure.persistence.sqlite.connection import immutable_uri
 from quiltor.infrastructure.persistence.sqlite.restore import DAMAGED_DIR
@@ -290,7 +291,7 @@ def require_damaged_owner(
     cannot be read now is busy (503), and only its owner is told so (T-522)."""
 
     if not world_catalog.WORLD_ID_RE.fullmatch(world_id or ""):
-        raise ValueError("Invalid world id.")
+        raise InvalidWorldId("Invalid world id.")
     state = damage_state(world_id, paths, moving)
     if state is None:
         raise FileNotFoundError("This world does not exist.")

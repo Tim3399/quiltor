@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from quiltor.application.errors import RequestInvalid
 
-class BodyNotAnObject(ValueError):
+
+class BodyNotAnObject(RequestInvalid):
     """The body is valid JSON, but a list, a text, a number or null: 400 `request.invalid`."""
 
     def __init__(self) -> None:

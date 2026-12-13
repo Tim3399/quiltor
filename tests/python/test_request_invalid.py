@@ -1,0 +1,260 @@
+"""Only a marked input error answers 400 `request.invalid`; a defect answers 500 (T-538)."""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import _isolation  # noqa: F401
+
+from quiltor.application import InvalidWorldId, RequestInvalid
+from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.request_bodies import BodyNotAnObject
+from quiltor.hosts.web.server import RequestBodyRejected
+from tests.python.test_example_world_preview import _Server
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "src" / "quiltor"
+
+# The boundary: what a route or the server itself raises or catches. Deeper code raises
+# plenty of ValueErrors that are no input error; the boundary must not answer them as one.
+BOUNDARY = (*sorted((SOURCE / "delivery" / "http").rglob("*.py")), SOURCE / "hosts/web/server.py")
+
+# A bare ValueError or TypeError at the boundary, each with the reason it is no input error
+# that a route answers as one. The key is (file below src/quiltor, function).
+ALLOWED = {
+    ("delivery/http/world_quota.py", "_env_int"): "an environment variable, with a default",
+    ("delivery/http/routes/writing_assistance.py", "_env_int"): (
+        "an environment variable, with a default"
+    ),
+    ("delivery/http/routes/backup.py", "preview_local_backup"): (
+        "a stored version that cannot be read answers backup.preview_failed, its own code"
+    ),
+    ("delivery/http/routes/backup.py", "login_callback"): (
+        "every failure of the callback answers the same page; the log keeps the reason"
+    ),
+    ("delivery/http/routes/documents.py", "_write"): (
+        "decoding the client's document is a pure check of its input "
+        "(document.invalid_wire), and an If-Match header parsed with a fallback"
+    ),
+    ("delivery/http/routes/manuscript_import.py", "_content"): "one base64 decode of the body",
+    ("delivery/http/routes/place_maps.py", "upload_place_map"): "one base64 decode of the body",
+    ("delivery/http/routes/project_transfer.py", "_read_archive"): (
+        "one int() of the Content-Length header"
+    ),
+    ("hosts/web/server.py", "_origin_of"): "one urlparse of a configured or sent origin",
+    ("hosts/web/server.py", "send_header"): "one int() of the server's own header",
+    ("hosts/web/server.py", "_read_json_body"): "one int(), raised as RequestBodyRejected",
+    ("hosts/web/server.py", "_discard_unread_body"): "one int() of the Content-Length header",
+    ("hosts/web/server.py", "login_client_address"): "ip_address() of the peer and the proxy",
+    ("hosts/web/server.py", "_log_request"): "one int() of the Content-Length header",
+}
+
+BARE = {"ValueError", "TypeError"}
+
+
+def _named(node: ast.expr | None) -> set[str]:
+    if node is None:
+        return set()
+    items = node.elts if isinstance(node, ast.Tuple) else [node]
+    return {item.id for item in items if isinstance(item, ast.Name)}
+
+
+def bare_sites(path: Path) -> list[tuple[str, int, str]]:
+    """(function, line, kind) of every bare ValueError or TypeError raised or caught."""
+
+    found: list[tuple[str, int, str]] = []
+    stack: list[str] = []
+
+    class Visitor(ast.NodeVisitor):
+        def visit_FunctionDef(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+            stack.append(node.name)
+            self.generic_visit(node)
+            stack.pop()
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ExceptHandler(self, node: ast.ExceptHandler) -> None:
+            if _named(node.type) & BARE:
+                found.append((stack[-1] if stack else "<module>", node.lineno, "except"))
+            self.generic_visit(node)
+
+        def visit_Raise(self, node: ast.Raise) -> None:
+            raised = node.exc.func if isinstance(node.exc, ast.Call) else node.exc
+            if isinstance(raised, ast.Name) and raised.id in BARE:
+                found.append((stack[-1] if stack else "<module>", node.lineno, "raise"))
+
+    Visitor().visit(ast.parse(path.read_text(encoding="utf-8")))
+    return found
+
+
+class BoundaryGuardTests(unittest.TestCase):
+    def test_the_boundary_raises_and_catches_only_marked_input_errors(self) -> None:
+        unmarked = [
+            f"{path.relative_to(SOURCE).as_posix()}:{line} {kind} in {function}()"
+            for path in BOUNDARY
+            for function, line, kind in bare_sites(path)
+            if (path.relative_to(SOURCE).as_posix(), function) not in ALLOWED
+        ]
+        self.assertEqual(unmarked, [], "raise or catch RequestInvalid, or name the reason")
+
+    def test_every_allowed_site_still_exists(self) -> None:
+        present = {
+            (path.relative_to(SOURCE).as_posix(), function)
+            for path in BOUNDARY
+            for function, _, _ in bare_sites(path)
+        }
+        self.assertEqual(set(ALLOWED) - present, set(), "an allowed site is gone: drop it")
+
+    def test_the_guard_sees_a_bare_catch_and_a_bare_raise(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "route.py"
+            path.write_text(
+                "def route():\n"
+                "    try:\n"
+                "        pass\n"
+                "    except (OSError, ValueError):\n"
+                "        raise TypeError('x')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(bare_sites(path), [("route", 4, "except"), ("route", 5, "raise")])
+
+
+class MappingTests(unittest.TestCase):
+    def test_a_marked_input_error_is_400(self) -> None:
+        for error in (
+            RequestInvalid("x"),
+            InvalidWorldId("x"),
+            RequestBodyRejected("json"),
+            BodyNotAnObject(),
+        ):
+            with self.subTest(type(error).__name__):
+                response = http_errors.from_exception(error)
+                self.assertEqual((response.status, response.code), (400, "request.invalid"))
+
+    def test_a_plain_value_or_type_error_is_500(self) -> None:
+        for error in (
+            ValueError("x"),
+            TypeError("x"),
+            json.JSONDecodeError("x", "{", 1),
+            UnicodeDecodeError("utf-8", b"\xff", 0, 1, "x"),
+        ):
+            with self.subTest(type(error).__name__):
+                self.assertEqual(http_errors.from_exception(error).status, 500)
+
+    def test_a_marked_error_is_still_a_value_error(self) -> None:
+        # Callers that caught the plain ValueError before keep catching it.
+        self.assertIsInstance(InvalidWorldId("x"), ValueError)
+        self.assertIsInstance(RequestBodyRejected("json"), ValueError)
+
+
+class LiveTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.server = _Server(Path(self.temp.name))
+        self.addCleanup(self.server.close)
+        self.application = self.server.application
+        status, answer, _ = self.server.json(
+            "POST", "/api/worlds/create", {"title": "Welt", "backupUrl": ""}
+        )
+        self.assertEqual(status, 200, answer)
+        self.world = answer["world"]["id"]
+
+    def _unhandled(self) -> list[dict[str, Any]]:
+        logger = self.application.observability.logger
+        seen: list[dict[str, Any]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            if name == "http.unhandled":
+                seen.append(fields)
+            original(level, name, **fields)
+
+        patcher = patch.object(type(logger), "event", staticmethod(event))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def _code(self, method: str, path: str, body: object = None) -> tuple[int, str | None]:
+        status, answer, _ = self.server.json(method, path, body)
+        return status, ((answer or {}).get("error") or {}).get("code")
+
+    def test_a_defect_in_the_depth_is_500_with_one_line(self) -> None:
+        # F-538-1, one case per kind of route: one that lets it rise, one that catches every
+        # exception and passes it on, and the world lookup every world route goes through.
+        worlds = type(self.application.application.worlds)
+        cases = (
+            (
+                patch.object(worlds, "delete", side_effect=ValueError("defect")),
+                ("POST", "/api/worlds/delete", {"id": self.world}),
+            ),
+            (
+                patch.object(worlds, "create", side_effect=ValueError("defect")),
+                ("POST", "/api/worlds/create", {"title": "Zweite", "backupUrl": ""}),
+            ),
+            (
+                patch.object(
+                    type(self.application), "resolve_world", side_effect=ValueError("defect")
+                ),
+                ("GET", f"/api/manuscript?world={self.world}", None),
+            ),
+        )
+        for patcher, request in cases:
+            seen = self._unhandled()
+            with self.subTest(request[1]), patcher:
+                status, code = self._code(*request)
+                self.assertEqual((status, code), (500, "application.internal_error"))
+                self.assertEqual(len(seen), 1, seen)
+
+    def test_each_input_error_is_400_with_its_code(self) -> None:
+        long_title = "x" * 101
+        for request, expected in (
+            (("POST", "/api/worlds/create", {"title": long_title}), "request.invalid"),
+            (
+                ("POST", "/api/worlds/create", {"title": "W", "backupUrl": "ftp://x"}),
+                "request.invalid",
+            ),
+            (("POST", "/api/worlds/delete", {"id": "nicht-hex"}), "request.invalid"),
+            (("POST", "/api/worlds/restore", {"id": self.world}), "request.invalid"),
+            (("GET", "/api/manuscript?world=nicht-hex", None), "request.invalid"),
+            (("GET", "/api/backups/damaged?world=nicht-hex", None), "request.invalid"),
+            # F-538-3: a message that is no text failed with a 500.
+            (("POST", "/api/backup", {"worldId": self.world, "message": 5}), "request.invalid"),
+            (
+                ("POST", "/api/writing-assistance/check", {"text": "a", "customWords": "x"}),
+                "request.invalid",
+            ),
+            (
+                (
+                    "GET",
+                    f"/api/history/chapter-text?world={self.world}&chapter=%C2%B2&title=x",
+                    None,
+                ),
+                "history.request_invalid",
+            ),
+        ):
+            with self.subTest(request[1], body=request[2]):
+                self.assertEqual(self._code(*request), (400, expected))
+
+    def test_a_preview_id_too_long_for_a_file_name_is_simply_not_discarded(self) -> None:
+        # F-538-3: like any id of the wrong form, not a 500 from the file system.
+        status, answer, _ = self.server.json(
+            "POST", "/api/worlds/discard-preview", {"id": "1" * 400}
+        )
+        self.assertEqual((status, answer), (200, {"ok": True, "discarded": False}))
+
+
+if __name__ == "__main__":
+    unittest.main()

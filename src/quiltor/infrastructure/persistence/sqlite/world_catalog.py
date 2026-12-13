@@ -13,6 +13,7 @@ from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from quiltor.application.errors import InvalidWorldId, RequestInvalid
 from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -229,7 +230,7 @@ def set_backup_url(
     """
 
     if not WORLD_ID_RE.fullmatch(world_id):
-        raise ValueError("Invalid world identifier.")
+        raise InvalidWorldId("Invalid world identifier.")
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
@@ -263,7 +264,7 @@ def delete_world(
     """
 
     if not WORLD_ID_RE.fullmatch(world_id):
-        raise ValueError("Invalid world identifier.")
+        raise InvalidWorldId("Invalid world identifier.")
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         return False
@@ -410,7 +411,7 @@ def discard_preview_world(
     """
 
     if not WORLD_ID_RE.fullmatch(world_id):
-        raise ValueError("Invalid world identifier.")
+        raise InvalidWorldId("Invalid world identifier.")
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
@@ -527,7 +528,7 @@ def _purge_restore_orphans(world_id: str, *, paths: config.SQLitePaths) -> None:
 
 def _require_world(world_id: str, owner_sub: str | None, *, paths: config.SQLitePaths) -> Path:
     if not WORLD_ID_RE.fullmatch(world_id):
-        raise ValueError("Invalid world identifier.")
+        raise InvalidWorldId("Invalid world identifier.")
     path = world_db_path(world_id, paths=paths)
     if not path.exists():
         raise FileNotFoundError("This world does not exist.")
@@ -549,7 +550,7 @@ def _require_trashed_world(
 ) -> Path:
     path = _require_world(world_id, owner_sub, paths=paths)
     if not _is_trashed(path):
-        raise ValueError("Only trashed worlds can be restored or permanently deleted.")
+        raise RequestInvalid("Only trashed worlds can be restored or permanently deleted.")
     return path
 
 

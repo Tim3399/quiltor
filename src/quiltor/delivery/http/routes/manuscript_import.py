@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import binascii
 
+from quiltor.application.errors import RequestInvalid
 from quiltor.application.manuscript_import import (
     MAX_DOCX_BYTES,
     InvalidManuscriptFile,
@@ -108,7 +109,7 @@ def import_manuscript_v2(handler, request: Request, app) -> None:
 def _payload(handler, required: set[str], optional: set[str] | None = None) -> dict:
     try:
         payload = handler._read_json_body()
-    except (UnicodeDecodeError, ValueError, TypeError) as error:
+    except RequestInvalid as error:
         raise InvalidManuscriptFile("The import request is not valid JSON.") from error
     if (
         not isinstance(payload, dict)

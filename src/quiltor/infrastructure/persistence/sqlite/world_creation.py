@@ -6,6 +6,7 @@ import re
 import sqlite3
 import uuid
 
+from quiltor.application.errors import RequestInvalid
 from quiltor.infrastructure.persistence.sqlite import config
 
 MAX_TITLE_LENGTH = 100
@@ -69,18 +70,18 @@ def normalize_backup_url(value: str) -> str:
         url,
     )
     if not match:
-        raise ValueError("Enter a valid backup endpoint URL, e.g. https://backup.example.com")
+        raise RequestInvalid("Enter a valid backup endpoint URL, e.g. https://backup.example.com")
     scheme, host = match.group(1), match.group(2)
     if scheme == "http" and host not in ("localhost", "127.0.0.1", "::1"):
-        raise ValueError("Use https:// for a remote backup endpoint.")
+        raise RequestInvalid("Use https:// for a remote backup endpoint.")
     return url
 
 
 def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
-    """The title and sync target a new world is made with, or ValueError."""
+    """The title and sync target a new world is made with, or RequestInvalid."""
     clean = " ".join(title.split()).strip()
     if not clean or len(clean) > MAX_TITLE_LENGTH:
-        raise ValueError("The world title must contain between 1 and 100 characters.")
+        raise RequestInvalid("The world title must contain between 1 and 100 characters.")
     return clean, normalize_backup_url(backup_url)
 
 

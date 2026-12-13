@@ -14,7 +14,7 @@ from typing import Any
 from quiltor.application.backups.errors import BackupRestoreFailed, RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.documents import DocumentLocation
-from quiltor.application.errors import WorldDamaged
+from quiltor.application.errors import InvalidWorldId, WorldDamaged
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 from quiltor.domain.manuscript import chapters_in_tree_order
@@ -391,7 +391,7 @@ class SQLiteWorldRepository:
 
     def _open(self, world_id: str, owner_sub: str | None) -> OpenedWorld:
         if not self.is_valid_id(world_id):
-            raise ValueError("Invalid world id.")
+            raise InvalidWorldId("Invalid world id.")
         owner = world_catalog.get_world_owner(world_id, paths=self.paths)
         if owner is None:
             raise FileNotFoundError("This world does not exist.")
@@ -422,7 +422,7 @@ class SQLiteWorldRepository:
 
     def paths_for(self, world_id: str) -> WorldPaths:
         if not self.is_valid_id(world_id):
-            raise ValueError("Invalid world id.")
+            raise InvalidWorldId("Invalid world id.")
         manuscripts = self.paths.data / "manuscripts" / world_id
         story_worlds = self.paths.data / "profiles" / world_id
         manuscripts.mkdir(parents=True, exist_ok=True)

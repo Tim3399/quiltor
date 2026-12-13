@@ -14,6 +14,7 @@ import json
 import sqlite3
 from pathlib import Path
 
+from quiltor.application.errors import InvalidWorldId
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.persistence.sqlite.purge_mark import (
@@ -55,7 +56,7 @@ def purge_world(
 
     wait = _PURGE_WAIT_SECONDS if wait is None else wait
     if not world_catalog.WORLD_ID_RE.fullmatch(world_id):
-        raise ValueError("Invalid world identifier.")
+        raise InvalidWorldId("Invalid world identifier.")
     if not world_catalog.world_db_path(world_id, paths=paths).exists():
         return False
     expected = deleted_at or None

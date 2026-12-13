@@ -143,8 +143,6 @@ def _from_exception(error: Exception) -> HttpError:
             params=error.params,
             retryable=error.retryable,
         )
-    if isinstance(error, (UnicodeDecodeError, TypeError, ValueError)):
-        return for_status(400, code="request.invalid")
     if isinstance(error, sqlite3.Error):
         primary_code = getattr(error, "sqlite_errorcode", 0) & 0xFF
         if primary_code == sqlite3.SQLITE_READONLY:

@@ -62,7 +62,12 @@ from collections.abc import Callable
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from quiltor.application import ApplicationError, PdfRendererError, WorldDamaged
+from quiltor.application import (
+    ApplicationError,
+    PdfRendererError,
+    RequestInvalid,
+    WorldDamaged,
+)
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
@@ -114,7 +119,7 @@ RequestBodyRejectionReason = Literal[
 ]
 
 
-class RequestBodyRejected(ValueError):
+class RequestBodyRejected(RequestInvalid):
     """A JSON request the server can refuse without logging its contents."""
 
     def __init__(self, reason: RequestBodyRejectionReason) -> None:
@@ -464,7 +469,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.application.observability.logger.event(
                 "error", "storage.failed", **response.log_fields
             )
+        if (
+            response.status == 500
+            and not isinstance(error, ApplicationError)
+            and not getattr(error, _LOGGED_ATTR, False)
+        ):
+            # A defect a route caught and passed on is logged like one that reached the
+            # dispatcher; without the line it would be a silent 500 (T-538, F-538-1).
+            self._log_unhandled(error)
         self.send_json(response.payload(), response.status)
+
+    def _log_unhandled(self, error: Exception) -> None:
+        request = log_schema.current_request.get()
+        self.application.observability.logger.event(
+            "error",
+            "http.unhandled",
+            method=request.method if request is not None else None,
+            route=request.route if request is not None else None,
+            status=self._response_status or None,
+            error_type=type(error).__name__,
+            message=_exception_text(error) or None,
+            traceback=_safe_traceback(error),
+        )
+        setattr(error, _LOGGED_ATTR, True)
 
     def send_pdf(self, body: bytes) -> None:
         self.send_response(200)
@@ -960,7 +987,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # Shared across processes: a lookup in one never waits for one in another (T-536).
             with self.application.world_lifecycle.looking_up(world_id):
                 world = self.application.resolve_world(session, world_id)
-        except ValueError as exc:
+        except RequestInvalid as exc:
+            # An id of the wrong form. Any other ValueError while opening is a defect and
+            # goes to the dispatcher, which logs it (T-538).
             reason = "invalid"
             self.send_exception(exc)
         except PermissionError as exc:
@@ -1078,6 +1107,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     )
                 if (
                     isinstance(exc, ApplicationError)
+                    # A body the parser refused keeps its line with the reason (T-538).
+                    and not isinstance(exc, RequestBodyRejected)
                     and not self._response_status
                     and http_errors.from_exception(exc).status < 500
                 ):
@@ -1102,6 +1133,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # write the same failure a second time without it.
                     setattr(exc, _LOGGED_ATTR, True)
                     raise
+                setattr(exc, _LOGGED_ATTR, True)
                 self.send_exception(exc)
             else:
                 self.application.observability.metrics.increment(

@@ -15,6 +15,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.modules.assistant.engines import CLIENT_ERROR_CODES
 from quiltor.modules.assistant.ports import (
@@ -117,7 +118,7 @@ def relay_resume(handler, request: Request, app) -> None:
         return
     try:
         payload = handler._read_json_body()
-    except (ValueError, RecursionError):
+    except (RequestInvalid, RecursionError):
         payload = None
     job_id = payload.get("job") if isinstance(payload, dict) else None
     runner = payload.get("runner") if isinstance(payload, dict) else None
@@ -195,14 +196,14 @@ def relay_answer(handler, request: Request, app) -> None:
     if not _client_ai_or_refuse(handler, app):
         return
     declared = (handler.headers.get("Content-Length") or "").strip()
-    if not declared.isdigit() or int(declared) > MAX_ANSWER_BYTES:
+    if not declared.isdecimal() or int(declared) > MAX_ANSWER_BYTES:
         # Refused unread: a larger body is more than any answer of ours, and reading it
         # would be the work a sender wants to cause (D-38 accepts the reset, plan F7).
         handler.close_connection = True
         return handler.send_api_error(413, error_code="relay.answer_too_large", retryable=False)
     try:
         payload = handler._read_json_body()
-    except (ValueError, RecursionError):
+    except (RequestInvalid, RecursionError):
         return _invalid(handler)
     parsed = _answer_from(payload)
     if parsed is None:
