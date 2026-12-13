@@ -233,12 +233,14 @@ def damaged_sources(handler, request: Request, app) -> None:
         else ""
     )
     try:
+        # Only this machine's part under the lock; the server is asked after it (T-525).
         with app.lock:
-            result = app.damaged_worlds.sources(
-                world_id,
-                request.session.sub,
-                endpoint,
-                _damaged_authorization(app, request, endpoint) if app.syncable else None,
+            result, remote = app.damaged_worlds.local_sources(
+                world_id, request.session.sub, endpoint if app.syncable else ""
+            )
+        if remote is not None:
+            result["remote"] = app.damaged_worlds.remote_section(
+                remote, endpoint, _damaged_authorization(app, request, endpoint)
             )
     except (OSError, ValueError) as exc:
         return handler.send_exception(exc)
@@ -277,16 +279,35 @@ def restore_damaged(handler, request: Request, app) -> None:
         except (PermissionError, RuntimeError) as error:
             raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
 
+    ref = str(payload.get("ref", ""))
+    request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
     try:
+        # Locks in this order only: _sync_lock(world) -> world_lifecycle.holding(world) ->
+        # app.lock, never an earlier one under a later one. holding and app.lock are never
+        # held over the network (T-525): a slow backup server would stop every save.
+        stock = None
+        if source == "server":
+            # 1. Check, locally (receipt, owner, damaged); nothing is changed.
+            with app.world_lifecycle.holding(world_id), app.lock:
+                begun = app.damaged_worlds.begin_server(
+                    world_id, request.session.sub, ref, request_key, endpoint
+                )
+            if isinstance(begun, dict):
+                app.forget_world_damage(world_id)
+                return handler.send_json(begun)
+            # 2. The version and its files, fetched and checked against the manifest, no lock.
+            stock = app.damaged_worlds.gather(begun, authorization)
+        # 3. Everything checked again, then set aside and restored, without the network.
         with app.world_lifecycle.holding(world_id), app.lock:
             result = app.damaged_worlds.restore(
                 world_id,
                 request.session.sub,
                 source,
-                str(payload.get("ref", "")),
-                parse_request_key(handler.headers.get("Idempotency-Key")),
+                ref,
+                request_key,
                 endpoint=endpoint,
-                authorization=authorization if source == "server" else None,
+                authorization=None,
+                stock=stock,
             )
         app.forget_world_damage(world_id)
         handler.send_json(result)

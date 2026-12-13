@@ -106,7 +106,54 @@ def _reversed_orders(tree: ast.AST) -> list[str]:
     ]
 
 
+# What asks the backup server or the login service (T-525). Under neither lock, in the backup
+# routes: a slow server would stop every save. The runtime check of the same is
+# test_backup_damaged_network.py.
+NETWORK = {
+    "remote_section",
+    "gather",
+    "prepare_remote",
+    "backup_authorization",
+    "snapshots",
+    "fetch_blob",
+    "restore_remote",
+}
+# Named exceptions, rebuilt the same way in T-526: keeping a version with `push` (C) and
+# /api/backup/restore (D) still talk to the server under app.lock.
+NETWORK_UNDER_LOCK_UNTIL_T526 = {"snapshot", "restore_from_endpoint"}
+
+
+def _network_under_a_lock(tree: ast.AST) -> list[str]:
+    found: list[str] = []
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef):
+            continue
+        if function.name in NETWORK_UNDER_LOCK_UNTIL_T526:
+            continue
+        for takes in (_takes_application_lock, _takes_world_lock):
+            found.extend(
+                f"{function.name}:{node.lineno} {_name(node.func)}"
+                for node in _under(function, takes)
+                if isinstance(node, ast.Call) and _name(node.func) in NETWORK
+            )
+    return found
+
+
 class LockOrderTests(unittest.TestCase):
+    def test_no_backup_route_asks_the_server_under_a_lock(self):
+        source = ROUTES / "backup.py"
+        self.assertEqual(_network_under_a_lock(ast.parse(source.read_text(encoding="utf-8"))), [])
+
+    def test_the_network_guard_sees_a_call_under_either_lock(self):
+        for code, found in (
+            ("def f():\n    with app.lock:\n        app.gather(p)\n", True),
+            ("def f():\n    with holding(w), app.lock:\n        remote_section(c)\n", True),
+            ("def f():\n    with app.lock:\n        x = 1\n    gather(p)\n", False),
+            ("def snapshot():\n    with app.lock:\n        gather(p)\n", False),
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(bool(_network_under_a_lock(ast.parse(code))), found)
+
     def test_no_world_lock_is_taken_while_the_application_lock_is_held(self):
         found = [
             f"{source.name}:{place}"

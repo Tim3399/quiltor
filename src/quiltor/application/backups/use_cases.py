@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,35 @@ from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds.ports import WorldRepository
+
+
+@dataclass(frozen=True)
+class RemoteStock:
+    """A server version ready to restore without the network (T-525): its manifest entry and
+    the files the local history did not hold, each checked against the manifest."""
+
+    entry: dict[str, Any]
+    blobs: dict[str, bytes]
+
+
+def _pick(available: list[dict[str, Any]], snapshot_id: str) -> dict[str, Any]:
+    if not available:
+        raise BackupSnapshotNotFound(params={"operation": "restore"})
+    entry = (
+        next(
+            (
+                snapshot
+                for snapshot in reversed(available)
+                if snapshot["id"] == snapshot_id or snapshot["id"].startswith(snapshot_id)
+            ),
+            None,
+        )
+        if snapshot_id
+        else available[-1]
+    )
+    if entry is None:
+        raise BackupSnapshotNotFound(params={"operation": "restore"})
+    return entry
 
 
 class BackupUseCases:
@@ -144,13 +174,17 @@ class BackupUseCases:
         owner_sub: str,
         snapshot_id: str,
         endpoint: str,
-        authorization: BackupAuthorization,
+        authorization: BackupAuthorization | None,
         request_key: str | None = None,
+        *,
+        stock: RemoteStock | None = None,
     ) -> dict[str, Any]:
+        """`stock` (from `prepare_remote`) restores without the network; without it the list
+        and the files are fetched here, and `authorization` is needed."""
         with self._observer.observe("backup", "restore_remote"):
             try:
                 return self._restore_remote(
-                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key
+                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key, stock
                 )
             except RestoreAlreadyDone as done:
                 return self._remote_answer(world_id, owner_sub, done.receipt)
@@ -168,8 +202,9 @@ class BackupUseCases:
         owner_sub: str,
         snapshot_id: str,
         endpoint: str,
-        authorization: BackupAuthorization,
+        authorization: BackupAuthorization | None,
         request_key: str | None,
+        stock: RemoteStock | None = None,
     ) -> dict[str, Any]:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
@@ -190,30 +225,29 @@ class BackupUseCases:
         )
         if self._documents.exists(location.database):
             keep_before_restore(self._history, self._local, context, location)
-        available = self._remote.snapshots(context, authorization)
-        if not available:
-            raise BackupSnapshotNotFound(params={"operation": "restore"})
-        entry = (
-            next(
-                (
-                    snapshot
-                    for snapshot in reversed(available)
-                    if snapshot["id"] == snapshot_id or snapshot["id"].startswith(snapshot_id)
-                ),
-                None,
-            )
-            if snapshot_id
-            else available[-1]
-        )
-        if entry is None:
-            raise BackupSnapshotNotFound(params={"operation": "restore"})
+        if stock is not None:
+            entry = stock.entry
+            blobs = stock.blobs
+
+            def fetch(digest: str) -> bytes:
+                return blobs[digest]  # a file gone from the history since fails before the swap
+
+        else:
+            if authorization is None:
+                raise BackupSnapshotNotFound(params={"operation": "restore"})
+            entry = _pick(self._remote.snapshots(context, authorization), snapshot_id)
+            remote_authorization = authorization
+
+            def fetch(digest: str) -> bytes:
+                return self._remote.fetch_blob(context, digest, remote_authorization)
+
         answer = {**restore_answer(entry), "created": entry.get("created", "")}
         request = RestoreRequest(request_key, what, answer) if request_key else None
         adopt_mirrors(self._local, location)
         self._history.restore(
             context,
             entry,
-            fetch=lambda digest: self._remote.fetch_blob(context, digest, authorization),
+            fetch=fetch,
             prepare=lambda staged: self._worlds.prepare_restore(
                 staged,
                 owner_sub,
@@ -230,6 +264,21 @@ class BackupUseCases:
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)
         return {**answer, "title": entry.get("title", "")}
+
+    def prepare_remote(
+        self, context: WorldBackupContext, snapshot_id: str, authorization: BackupAuthorization
+    ) -> RemoteStock:
+        """Everything a restore from the server needs, fetched and checked, holding no lock and
+        writing nothing (T-525). `context` comes from the caller's lock: making it here could
+        bring back the folders of a world removed meanwhile."""
+        with self._observer.observe("backup", "prepare_remote"):
+            entry = _pick(self._remote.snapshots(context, authorization), snapshot_id)
+            blobs = self._history.gather(
+                context,
+                entry,
+                lambda digest: self._remote.fetch_blob(context, digest, authorization),
+            )
+            return RemoteStock(entry, blobs)
 
     def version_restored(
         self, location: DocumentLocation, revision_id: str, request_key: str | None

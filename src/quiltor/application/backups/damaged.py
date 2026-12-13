@@ -10,6 +10,7 @@ and checks (T-436). Nothing of the damaged file is deleted on the way.
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -69,9 +70,24 @@ class RestoreWays(Protocol):
         owner_sub: str,
         snapshot_id: str,
         endpoint: str,
-        authorization: BackupAuthorization,
+        authorization: BackupAuthorization | None,
         request_key: str | None = None,
+        *,
+        stock: Any = None,
     ) -> dict[str, Any]: ...
+    def prepare_remote(
+        self, context: Any, snapshot_id: str, authorization: BackupAuthorization
+    ) -> Any: ...
+
+
+@dataclass(frozen=True)
+class ServerRestore:
+    """What the locked first step of a restore from the server found (T-525): the context
+    to fetch with, made under the lock so the network step needs no paths of its own."""
+
+    world_id: str
+    ref: str
+    context: Any
 
 
 class DamagedWorldRecovery:
@@ -106,6 +122,20 @@ class DamagedWorldRecovery:
         """What the world can be restored from. `authorization` is None where the backup
         server is out of reach for the deployment (D-61): then there is no server section."""
 
+        result, context = self.local_sources(
+            world_id, owner_sub, endpoint if authorization is not None else ""
+        )
+        if authorization is not None and context is not None:
+            result["remote"] = self.remote_section(context, endpoint, authorization)
+        return result
+
+    def local_sources(
+        self, world_id: str, owner_sub: str, endpoint: str
+    ) -> tuple[dict[str, Any], Any | None]:
+        """The part of `sources` read from this machine, under the caller's lock (T-525), and
+        the context for the server's list when there is an endpoint; that list is read with
+        `remote_section` after the lock is let go."""
+
         self._worlds.require_damaged_owner(world_id, owner_sub)
         location = self._worlds.paths_for(world_id).documents
         details = self._worlds.damaged_details(world_id)
@@ -124,19 +154,17 @@ class DamagedWorldRecovery:
             "versions": versions,
             "local": self._local.list_local(location.backups),
         }
-        if authorization is not None and endpoint:
-            result["remote"] = self._remote_section(world_id, endpoint, location, authorization)
-        return result
+        remote_context = self._ways.context(world_id, endpoint, location) if endpoint else None
+        return result, remote_context
 
-    def _remote_section(
+    def remote_section(
         self,
-        world_id: str,
+        context: Any,
         endpoint: str,
-        location: Any,
         authorization: Callable[[], BackupAuthorization],
     ) -> dict[str, Any]:
+        """The server's versions; network only, so no lock may be held around it (T-525)."""
         try:
-            context = self._ways.context(world_id, endpoint, location)
             snapshots = self._remote.snapshots(context, authorization())
         except Exception:  # noqa: BLE001 - signed out or unreachable: the dialog says so
             return {"endpoint": endpoint, "available": False, "snapshots": []}
@@ -153,6 +181,28 @@ class DamagedWorldRecovery:
             ],
         }
 
+    def begin_server(
+        self,
+        world_id: str,
+        owner_sub: str,
+        ref: str,
+        request_key: str | None,
+        endpoint: str,
+    ) -> dict[str, Any] | ServerRestore:
+        """Step 1 of a restore from the server, under the caller's locks (T-525): the answer of
+        this very request if it is done, else the checks of `_restore` and the context to fetch
+        with. Nothing is changed."""
+
+        location = self._worlds.paths_for(world_id).documents
+        answer = self._done_or_checked(world_id, owner_sub, "server", ref, request_key, location)
+        if answer is not None:
+            return answer
+        return ServerRestore(world_id, ref, self._ways.context(world_id, endpoint, location))
+
+    def gather(self, plan: ServerRestore, authorization: Callable[[], BackupAuthorization]) -> Any:
+        """Step 2: the version and its files, fetched and checked, holding no lock (T-525)."""
+        return self._ways.prepare_remote(plan.context, plan.ref, authorization())
+
     def restore(
         self,
         world_id: str,
@@ -163,11 +213,15 @@ class DamagedWorldRecovery:
         *,
         endpoint: str = "",
         authorization: Callable[[], BackupAuthorization] | None = None,
+        stock: Any = None,
     ) -> dict[str, Any]:
+        """`stock` (from `gather`) makes step 3 of a restore from the server: every check is
+        made again, then the world is set aside and restored from the stock, without the
+        network. Without it the server is asked here, as before T-525."""
         if source not in _WHAT:
             raise BackupRequestInvalid(params={"field": "source"})
         answer = self._restore(
-            world_id, owner_sub, source, ref, request_key, endpoint, authorization
+            world_id, owner_sub, source, ref, request_key, endpoint, authorization, stock
         )
         # A permanent removal that had begun and stopped is off the table (T-522).
         self._worlds.forget_removal(world_id)
@@ -182,25 +236,15 @@ class DamagedWorldRecovery:
         request_key: str | None,
         endpoint: str,
         authorization: Callable[[], BackupAuthorization] | None,
+        stock: Any = None,
     ) -> dict[str, Any]:
         with self._observer.observe("backup", "restore_damaged"):
             location = self._worlds.paths_for(world_id).documents
-            # The same request again: its restore is done, the receipt is in the world.
-            receipt = self._repeats.receipt(
-                location.database, request_key, restore_what(_WHAT[source], ref)
-            )
-            if receipt is not None:
-                return dict(receipt.answer)
-            try:
-                state = self._worlds.require_damaged_owner(world_id, owner_sub)
-            except FileNotFoundError:
-                # A world of this account that opens is restored the usual way; any other
-                # (another account's, damaged or not) stays "no such world".
-                if self._worlds.damage_state(world_id) is None and location.database.is_file():
-                    self._worlds.require_owner(world_id, owner_sub)
-                    raise WorldNotDamaged() from None
-                raise
-            self._check_source(world_id, source, ref, location, endpoint, authorization)
+            answer = self._done_or_checked(world_id, owner_sub, source, ref, request_key, location)
+            if answer is not None:
+                return answer
+            if stock is None:
+                self._check_source(world_id, source, ref, location, endpoint, authorization)
             # Checked again right before, under the caller's lock (N2): another process may
             # have restored the world since.
             state = self._worlds.require_damaged_owner(world_id, owner_sub)
@@ -219,11 +263,44 @@ class DamagedWorldRecovery:
                 return self._ways.restore_version(
                     context, location, world_id, owner_sub, ref, request_key
                 )
+            if stock is not None:
+                # The stock holds the version and every file it lacked here, all checked.
+                return self._ways.restore_remote(
+                    world_id, owner_sub, ref, endpoint, None, request_key, stock=stock
+                )
             if authorization is None:  # the route refuses the server without it
                 raise BackupRequestInvalid(params={"field": "source"})
             return self._ways.restore_remote(
                 world_id, owner_sub, ref, endpoint, authorization(), request_key
             )
+
+    def _done_or_checked(
+        self,
+        world_id: str,
+        owner_sub: str,
+        source: str,
+        ref: str,
+        request_key: str | None,
+        location: Any,
+    ) -> dict[str, Any] | None:
+        """The receipt's answer if this very request is done; else None once the world is
+        this account's and still damaged (raises otherwise)."""
+        # The same request again: its restore is done, the receipt is in the world.
+        receipt = self._repeats.receipt(
+            location.database, request_key, restore_what(_WHAT[source], ref)
+        )
+        if receipt is not None:
+            return dict(receipt.answer)
+        try:
+            self._worlds.require_damaged_owner(world_id, owner_sub)
+        except FileNotFoundError:
+            # A world of this account that opens is restored the usual way; any other
+            # (another account's, damaged or not) stays "no such world".
+            if self._worlds.damage_state(world_id) is None and location.database.is_file():
+                self._worlds.require_owner(world_id, owner_sub)
+                raise WorldNotDamaged() from None
+            raise
+        return None
 
     def _check_source(
         self,
@@ -257,4 +334,4 @@ class DamagedWorldRecovery:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
 
 
-__all__ = ["DamagedWorldRecovery", "DamagedWorldStore", "WorldNotDamaged"]
+__all__ = ["DamagedWorldRecovery", "DamagedWorldStore", "ServerRestore", "WorldNotDamaged"]
