@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { type Browser, firefox, type Page } from "@playwright/test";
 import type { Manuscript } from "../../packages/client/src/modules/manuscript";
 import { seedManuscriptWorld } from "./support/seed";
+import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";
 
 /**
@@ -114,11 +115,168 @@ async function where(page: Page, selector: string) {
 
 const MANUSCRIPT = ".prose-editor .cm-content";
 const NOTE = '.cm-content[aria-label="Kapitelnotiz"]';
+const FOCUS_NOTE = ".note-focus-mode__control .cm-content";
 
 async function clickLine(page: Page, selector: string, index: number) {
   await page.locator(selector).first().locator(".cm-line").nth(index).click();
   // The click has to settle (CodeMirror reads the selection a task later) before the key.
   await page.waitForTimeout(800);
+}
+
+const numbered = (index: number) => `P${String(index + 1).padStart(3, "0")}`;
+const TALK = [
+  "„Kommst du?“, fragte Mara.",
+  "„Gleich.“",
+  "„Das hast du gestern gesagt.“",
+  "Iven schwieg.",
+];
+/** Short lines have hardly any characters but full height: the texts a page is easily misjudged in. */
+const PAGED_TEXTS = {
+  "long paragraphs around a run of short lines": LONG,
+  "narration between dialogue": Array.from(
+    { length: PARAGRAPHS },
+    (_, index) => `${numbered(index)} ${index % 6 === 0 ? SENTENCE.repeat(3) : TALK[index % 4]}`,
+  ).join("\n\n"),
+  "dialogue only": Array.from(
+    { length: PARAGRAPHS },
+    (_, index) => `${numbered(index)} ${TALK[index % 4]}`,
+  ).join("\n\n"),
+};
+
+/**
+ * One key press in the manuscript or a note, measured in the page: how far the caret went in the
+ * text, where it stands now, which text was shown before and after, and every place the
+ * window painted that old line at on the way.
+ */
+async function pressPage(page: Page, key: string, editor: string) {
+  await page.evaluate((selector) => {
+    const content = document.querySelector(selector) as HTMLElement & {
+      cmTile?: { view: unknown };
+      cmView?: { view: unknown };
+    };
+    // biome-ignore lint/suspicious/noExplicitAny: CodeMirror's view, reached through its DOM node
+    const view = (content.cmTile?.view ?? content.cmView?.view) as any;
+    // The manuscript scrolls in an ancestor, a note in a box of its own.
+    const own = view.scrollDOM as HTMLElement;
+    const scroller =
+      own.scrollHeight > own.clientHeight && getComputedStyle(own).overflowY === "auto"
+        ? own
+        : (content.closest(".editor-scroll") as HTMLElement);
+    // The first and the last row shown, as places in the text: the page may measure rows anew, and
+    // then pixels of before and after do not compare. The search bar hides what is behind it.
+    const shownText = () => {
+      const box = scroller.getBoundingClientRect();
+      const bar = scroller === own ? null : document.querySelector(".text-search-navigation");
+      const x = content.getBoundingClientRect().left + 1;
+      const at = (y: number) => view.posAtCoords({ x, y }, false) as number;
+      return {
+        first: at(Math.max(box.top, bar?.getBoundingClientRect().bottom ?? box.top) + 2),
+        last: at(box.top + scroller.clientHeight - 2),
+      };
+    };
+    const { head, assoc } = view.state.selection.main;
+    const caret = view.coordsAtPos(head, assoc || 1);
+    const top = view.lineBlockAt(head).top;
+    // Where the caret's old line stands in the window, not the scroll position: that one also moves
+    // when rows above are measured and the picture stays.
+    const picture = () => view.documentTop + view.lineBlockAt(head).top;
+    const painted = [picture()];
+    Object.assign(window, {
+      pressed: {
+        view,
+        scroller,
+        head,
+        painted,
+        shownText,
+        textBefore: shownText(),
+        inLine: caret ? caret.top - view.documentTop - top : 0,
+      },
+    });
+    const frame = () => {
+      painted.push(picture());
+      if (painted.length < 400) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }, editor);
+  await page.keyboard.press(key);
+  return page.evaluate(async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: what the evaluate above left on the window
+    const pressed = (window as any).pressed;
+    const { view, scroller, head: from, inLine, painted, shownText, textBefore } = pressed;
+    const frame = () => new Promise((done) => requestAnimationFrame(done));
+    for (let index = 0; index < 5; index++) await frame();
+    const { anchor, head, assoc, goalColumn } = view.state.selection.main;
+    const caret = view.coordsAtPos(head, assoc || 1);
+    const box = scroller.getBoundingClientRect();
+    const bar =
+      scroller === view.scrollDOM
+        ? undefined
+        : document.querySelector(".text-search-navigation")?.getBoundingClientRect();
+    const startRow = view.coordsAtPos(from, 1);
+    const length = view.state.doc.length as number;
+    const seen = [...painted] as number[];
+    return {
+      from,
+      anchor: anchor as number,
+      head: head as number,
+      line: view.state.doc.lineAt(head).number as number,
+      goal: goalColumn as number | undefined,
+      // Heights above may have been measured by the press: both ends in today's heights.
+      moved: Math.round(
+        (caret?.top ?? Number.NaN) - view.documentTop - (view.lineBlockAt(from).top + inLine),
+      ),
+      shown: scroller.clientHeight as number,
+      lineHeight: view.defaultLineHeight as number,
+      visible:
+        !!caret && caret.top >= (bar?.bottom ?? box.top) - 1 && caret.bottom <= box.bottom + 1,
+      textBefore: textBefore as { first: number; last: number },
+      textAfter: shownText() as { first: number; last: number },
+      // The caret's old row, for a press that had to come back to it from a scrolled picture.
+      startVisible:
+        !!startRow && startRow.bottom > (bar?.bottom ?? box.top) && startRow.top < box.bottom,
+      atEdge: head === 0 || head === length,
+      painted: seen.map(Math.round),
+    };
+  });
+}
+
+/**
+ * What every page has to keep: forward, by at most what is shown, visible, joining up with the text
+ * shown before, without a scroll back. `settled` is false for a caret that was scrolled out of the
+ * picture: the page starts at the caret, so there it is the caret's old row that stays in view.
+ */
+async function expectPage(page: Page, key: string, settled = true, editor = MANUSCRIPT) {
+  const down = key.endsWith("PageDown");
+  const step = await pressPage(page, key, editor);
+  const told = `${key} ${JSON.stringify(step)}`;
+  const moved = down ? step.moved : -step.moved;
+  expect(moved, `at most one screen: ${told}`).toBeLessThanOrEqual(step.shown);
+  if (!step.atEdge) {
+    expect(moved, `at least one line: ${told}`).toBeGreaterThanOrEqual(step.lineHeight * 0.8);
+    // A page is nearly a screen, not a fraction of one.
+    expect(moved, `most of a screen: ${told}`).toBeGreaterThanOrEqual(step.shown * 0.6);
+  }
+  expect(step.visible, `the caret is visible: ${told}`).toBe(true);
+  expect(step.goal, `a goal column: ${told}`).toBeDefined();
+  if (!settled) expect(step.startVisible, `the row it started from is shown: ${told}`).toBe(true);
+  if (settled) {
+    // No text between the two pictures that was never shown (F-517-1).
+    if (down) {
+      expect(step.textAfter.first, `joins the text shown before: ${told}`).toBeLessThanOrEqual(
+        step.textBefore.last,
+      );
+    } else {
+      expect(step.textAfter.last, `joins the text shown before: ${told}`).toBeGreaterThanOrEqual(
+        step.textBefore.first,
+      );
+    }
+    const turns = step.painted.filter((top, index) => {
+      const change = index ? top - (step.painted[index - 1] as number) : 0;
+      return down ? change > 2 : change < -2;
+    });
+    expect(turns, `the picture never moves the other way: ${told}`).toEqual([]);
+  }
+  return step;
 }
 
 for (const engine of ENGINES) {
@@ -383,6 +541,223 @@ for (const engine of ENGINES) {
       });
     });
   }
+
+  for (const [name, body] of Object.entries(PAGED_TEXTS)) {
+    test(`${engine}: every page moves by at most a screen, through ${name}`, async ({
+      page,
+      baseURL,
+    }) => {
+      test.setTimeout(240_000);
+      const world = await seedManuscriptWorld(
+        page,
+        `Navigation ${crypto.randomUUID()}`,
+        { chapters: [{ id: "long", title: "Das lange Kapitel", note: "", body }] },
+        { open: false, timeout: 30_000 },
+      );
+      await inEngine(engine, page, baseURL, async (target) => {
+        await open(target, world.id);
+        for (const shift of ["", "Shift+"]) {
+          await target.locator(".editor-scroll").evaluate((scroller) => {
+            scroller.scrollTop = 0;
+          });
+          await target.waitForTimeout(300);
+          // In the upper part of the screen: the caret's line is out of the drawn text a page on.
+          await clickLine(target, MANUSCRIPT, 0);
+          let step = await expectPage(target, `${shift}PageDown`);
+          const { goal, anchor } = step;
+          let presses = 1;
+          while (!step.atEdge && presses++ < 80) {
+            step = await expectPage(target, `${shift}PageDown`);
+            expect(step.goal, "the column stays").toBeCloseTo(goal as number, 0);
+            if (shift) expect(step.anchor, "the anchor stays").toBe(anchor);
+          }
+          expect(step.atEdge, "the last page ends at the end of the text").toBe(true);
+          presses = 0;
+          do {
+            step = await expectPage(target, `${shift}PageUp`);
+            expect(step.goal, "the column stays").toBeCloseTo(goal as number, 0);
+            if (shift) expect(step.anchor, "the anchor stays").toBe(anchor);
+          } while (!step.atEdge && presses++ < 80);
+          expect(step.head, "the first page ends at the start of the text").toBe(0);
+        }
+      });
+    });
+  }
+
+  test(`${engine}: a page into text not drawn yet, from a caret scrolled away, and after the print preview`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const world = await seedManuscriptWorld(
+      page,
+      `Navigation ${crypto.randomUUID()}`,
+      {
+        chapters: [
+          {
+            id: "long",
+            title: "Das lange Kapitel",
+            note: "",
+            body: PAGED_TEXTS["narration between dialogue"],
+          },
+        ],
+      },
+      { open: false, timeout: 30_000 },
+    );
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      // Nothing above the end has been drawn yet.
+      await target.keyboard.press("ControlOrMeta+End");
+      await target.waitForTimeout(500);
+      for (let index = 0; index < 5; index++) await expectPage(target, "PageUp");
+
+      // Scrolled far away with the wheel, both ways: the page starts at the caret, not at the
+      // picture, so the picture may have to come back first.
+      for (const [wheel, key] of [
+        [-9000, "PageDown"],
+        [9000, "PageUp"],
+        [-9000, "PageUp"],
+        [9000, "PageDown"],
+      ] as const) {
+        await target.locator(".editor-scroll").hover();
+        await target.mouse.wheel(0, wheel);
+        await target.waitForTimeout(600);
+        await expectPage(target, key, false);
+      }
+
+      // The print preview covers the editor: its page keys are its own, the caret stays.
+      const before = await where(target, MANUSCRIPT);
+      await openToolbarOverflow(target, "Manuskript", "Druckansicht");
+      await expect(target.locator(".print-document")).toHaveAttribute("data-book-ready", "true", {
+        timeout: 60_000,
+      });
+      await target.keyboard.press("PageDown");
+      await target.keyboard.press("PageUp");
+      await openToolbarOverflow(target, "Manuskript", "Druckansicht");
+      await expect(target.locator(MANUSCRIPT).first()).toBeVisible();
+      await target.waitForTimeout(600);
+      expect((await where(target, MANUSCRIPT)).head, "the preview left the caret").toBe(
+        before.head,
+      );
+      await expect(target.locator(MANUSCRIPT).first()).toBeFocused();
+      await expectPage(target, "PageDown", false);
+      await expectPage(target, "PageDown");
+    });
+  });
+
+  // From the end upwards every row is met for the first time, so its height is only a guess until
+  // it is drawn: that is where a page used to leave text out (F-517-1).
+  for (const [name, body] of Object.entries(PAGED_TEXTS)) {
+    for (const [place, editor, presses] of [
+      ["manuscript", MANUSCRIPT, 80],
+      ["note box", NOTE, 30],
+      ["note in focus mode", FOCUS_NOTE, 30],
+    ] as const) {
+      test(`${engine}: ${place}: from the end every Page Up joins the picture before, through ${name}`, async ({
+        page,
+        baseURL,
+      }) => {
+        test.setTimeout(240_000);
+        const world = await seedManuscriptWorld(
+          page,
+          `Navigation ${crypto.randomUUID()}`,
+          { chapters: [{ id: "long", title: "Das lange Kapitel", note: body, body }] },
+          { open: false, timeout: 30_000 },
+        );
+        await inEngine(engine, page, baseURL, async (target) => {
+          // Without a selection, with one that grows, and with one that shrinks as the caret
+          // comes back towards its anchor.
+          for (const [end, shift] of [
+            ["ControlOrMeta+End", ""],
+            ["ControlOrMeta+End", "Shift+"],
+            ["Shift+ControlOrMeta+End", "Shift+"],
+          ]) {
+            // A fresh page has measured nothing but its top.
+            await open(target, world.id);
+            if (editor === FOCUS_NOTE) {
+              await target.getByRole("button", { name: "Notiz im Fokus öffnen" }).first().click();
+              await expect(target.locator(editor).first()).toBeVisible();
+            }
+            await clickLine(target, editor, 0);
+            await target.keyboard.press(end as string);
+            await target.waitForTimeout(500);
+            for (let press = 0; press < presses; press++) {
+              if ((await expectPage(target, `${shift}PageUp`, true, editor)).atEdge) break;
+            }
+            for (let press = 0; press < 5; press++) {
+              if ((await expectPage(target, `${shift}PageDown`, true, editor)).atEdge) break;
+            }
+          }
+        });
+      });
+    }
+  }
+
+  test(`${engine}: with the search bar open every page joins the picture before`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      // The bar takes most where the window is small (F-517-2).
+      await target.setViewportSize({ width: 640, height: 800 });
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 2);
+      await target.keyboard.press("ControlOrMeta+KeyF");
+      await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
+      await target.keyboard.press("Enter");
+      await expect(target.locator(".text-search-navigation")).toBeVisible();
+      await clickLine(target, MANUSCRIPT, 2);
+      for (let index = 0; index < 15; index++) await expectPage(target, "PageDown");
+      for (let index = 0; index < 12; index++) await expectPage(target, "PageUp");
+    });
+  });
+
+  test(`${engine}: pages within one paragraph taller than the screen, and back over a selection`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const body = [numbered(0), SENTENCE.repeat(120), ...Array(40).fill(TALK[1])].join("\n\n");
+    const world = await seedManuscriptWorld(
+      page,
+      `Navigation ${crypto.randomUUID()}`,
+      { chapters: [{ id: "long", title: "Das lange Kapitel", note: "", body }] },
+      { open: false, timeout: 30_000 },
+    );
+    await inEngine(engine, page, baseURL, async (target) => {
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 0);
+      for (let index = 0; index < 5; index++) await expectPage(target, "PageDown");
+      // The selection grows and shrinks again: the caret is followed, not the anchor.
+      for (let index = 0; index < 3; index++) await expectPage(target, "Shift+PageDown");
+      for (let index = 0; index < 5; index++) await expectPage(target, "Shift+PageUp");
+      for (let index = 0; index < 2; index++) await expectPage(target, "PageUp");
+    });
+  });
+
+  test(`${engine}: on a narrow screen every page moves by at most a screen`, async ({
+    page,
+    baseURL,
+  }) => {
+    test.setTimeout(240_000);
+    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
+      open: false,
+      timeout: 30_000,
+    });
+    await inEngine(engine, page, baseURL, async (target) => {
+      await target.setViewportSize({ width: 390, height: 844 });
+      await open(target, world.id);
+      await clickLine(target, MANUSCRIPT, 0);
+      for (let index = 0; index < 25; index++) await expectPage(target, "PageDown");
+      for (let index = 0; index < 25; index++) await expectPage(target, "PageUp");
+    });
+  });
 
   test(`${engine}: the shortcuts of the app and the editor keep their keys`, async ({
     page,
