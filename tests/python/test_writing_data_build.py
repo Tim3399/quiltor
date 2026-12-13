@@ -20,7 +20,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any, cast
 
-import _isolation  # noqa: F401
+import _isolation  # noqa: F401  # pyright: ignore[reportUnusedImport]
 
 from quiltor.infrastructure.persistence.writing_assistance import (
     SCHEMA,
