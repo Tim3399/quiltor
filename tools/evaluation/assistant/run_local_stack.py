@@ -25,6 +25,13 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
+def installed_runtime() -> Path:
+    """The installer's own folder, or the flat layout of an older install."""
+    name = "llama-server.exe" if os.name == "nt" else "llama-server"
+    current = ROOT / "runtime" / "llamacpp" / name
+    return current if current.is_file() else ROOT / "runtime" / name
+
+
 def wait_for(url: str, process: subprocess.Popen[str], timeout: int, label: str) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -66,7 +73,7 @@ def main() -> None:
     parser.add_argument(
         "--runtime",
         type=Path,
-        default=ROOT / "runtime" / ("llama-server.exe" if os.name == "nt" else "llama-server"),
+        default=installed_runtime(),
     )
     parser.add_argument(
         "--report-dir",

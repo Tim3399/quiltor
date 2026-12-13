@@ -3,6 +3,7 @@ from __future__ import annotations
 import subprocess
 from pathlib import Path
 
+from quiltor.infrastructure.inference import runtime_payload
 from quiltor.infrastructure.inference.model_store import model_store
 from quiltor.infrastructure.inference.runtimes import (
     bundled_runtime_dir,
@@ -16,8 +17,10 @@ def binary_name() -> str:
     return system.executable_name("llama-server")
 
 
-def resolve_binary(base: Path) -> Path:
-    """Where llama-server lives: inside the app bundle if this build ships one
+def installed_binary(base: Path) -> Path | None:
+    """The llama-server to run, or None when none is installed completely.
+
+    Where llama-server lives: inside the app bundle if this build ships one
     (Mac App Store, see src/quiltor/infrastructure/platform/runtime_target.py), otherwise the <base>/runtime
     directory that src/quiltor/infrastructure/inference/installer.py downloads into.
 
@@ -27,7 +30,12 @@ def resolve_binary(base: Path) -> Path:
     bundled = bundled_runtime_dir()
     if bundled is not None and (bundled / binary_name()).exists():
         return bundled / binary_name()
-    return base / "runtime" / binary_name()
+    return runtime_payload.installed_binary(base / "runtime", binary_name())
+
+
+def resolve_binary(base: Path) -> Path:
+    """installed_binary(), or the path under <base>/runtime where nothing runnable is yet."""
+    return installed_binary(base) or base / "runtime" / binary_name()
 
 
 def start(
@@ -46,11 +54,11 @@ def start(
     src/quiltor/infrastructure/inference/installer.py), not an error. Otherwise returns the spawned
     process and the path of the log its output is captured to.
     """
-    binary = Path(binary_override) if binary_override else resolve_binary(base)
+    binary = Path(binary_override) if binary_override else installed_binary(base)
     folder = model_store(base).gguf
     models = sorted(folder.glob("*.gguf")) if folder.exists() else []
     model = Path(model_override) if model_override else (models[0] if models else None)
-    if not binary.exists() or not model or not model.exists():
+    if binary is None or not binary.exists() or not model or not model.exists():
         return None
     port = resolve_port(url)
     argv = [

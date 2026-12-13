@@ -32,6 +32,9 @@ never imports mlx/mlx-lm/llguidance directly.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
+import hashlib
 import json
 import os
 import re
@@ -48,6 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor import resources
+from quiltor.infrastructure.inference import runtime_payload
 from quiltor.infrastructure.inference.archive import extract_archive, locate_expected_files
 from quiltor.infrastructure.inference.install_manifest import (
     LLAMA_CPP_RELEASE,
@@ -68,6 +72,8 @@ from quiltor.infrastructure.inference.model_store import ModelsDirError, model_s
 from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llamacpp
 from quiltor.infrastructure.inference.transfer import download, read_json, read_json_page
 from quiltor.infrastructure.platform import capabilities, system
+from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
+from quiltor.infrastructure.platform.restore_staging import process_start
 from quiltor.infrastructure.platform.runtime_target import is_store_distribution
 from quiltor.infrastructure.platform.system import force_utf8_streams, is_apple_silicon
 
@@ -80,6 +86,9 @@ DEFAULT_MLX_MODEL_REPO = "mlx-community/Qwen3-4B-4bit"
 # bundle must still import this module (T-235).
 MLX_REQUIREMENTS_ASSET = "inference/mlx/requirements.lock"
 MLX_BRIDGE_ASSET = "inference/mlx/bridge.py"
+# Waits before another try at a file something else holds for a moment, such as a virus scanner.
+FILE_RETRY_WAITS = (0.2, 0.5, 1.0, 2.0)
+WORKSPACE_NAME = re.compile(r"\.llamacpp-([0-9]+)-([0-9a-f]{12})-[0-9a-f]{8}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +143,7 @@ def is_configured(home: Path | None = None) -> bool:
         paths = installer_paths(home)
     except ModelsDirError:
         return False
-    if llamacpp.resolve_binary(paths.home).exists() and list(paths.models.glob("*.gguf")):
+    if llamacpp.installed_binary(paths.home) is not None and list(paths.models.glob("*.gguf")):
         return True
     return bool(_venv_python(paths.mlx_venv).exists())
 
@@ -286,7 +295,7 @@ def _runtime_payload_files(directory: Path, binary_name: str) -> list[Path]:
     os_name = system.os_name()
     patterns = {
         "windows": re.compile(
-            r"(?:llama-server\.exe|(?:ggml|llama|mtmd)[A-Za-z0-9_.-]*\.dll)",
+            r"(?:llama-server\.exe|(?:ggml|llama|mtmd|libomp)[A-Za-z0-9_.-]*\.dll)",
             re.IGNORECASE,
         ),
         "macos": re.compile(
@@ -309,6 +318,89 @@ def _runtime_payload_files(directory: Path, binary_name: str) -> list[Path]:
     return sorted(payload, key=lambda item: item.name.casefold())
 
 
+def _with_retries(action: Callable[[], object]) -> None:
+    for wait in FILE_RETRY_WAITS:
+        try:
+            action()
+            return
+        except OSError:
+            time.sleep(wait)
+    action()
+
+
+def _runtime_failure(what: str, exc: OSError | None = None) -> SystemExit:
+    # The settings show this sentence as it is, so it names the file and the reason but no path.
+    reason = f" ({exc.strerror or type(exc).__name__})" if exc is not None else ""
+    return SystemExit(f"The assistant runtime was not installed: {what}{reason}. Please try again.")
+
+
+def _process_token(pid: int) -> str | None:
+    started = process_start(pid)
+    if started is None or started == PROCESS_START_UNREADABLE:
+        return started
+    return hashlib.sha256(started.encode()).hexdigest()[:12]
+
+
+def _create_workspace(runtime: Path) -> Path:
+    """A folder beside the target, its name saying which process works in it."""
+    token = _process_token(os.getpid())
+    if token is None or token == PROCESS_START_UNREADABLE:
+        token = "0" * 12
+    workspace = runtime / f".llamacpp-{os.getpid()}-{token}-{os.urandom(4).hex()}"
+    workspace.mkdir()
+    return workspace
+
+
+def _sweep_workspaces(runtime: Path) -> None:
+    """Remove what a killed installation left; one that still runs keeps its folder."""
+    for item in list(runtime.iterdir()):
+        owner = WORKSPACE_NAME.fullmatch(item.name)
+        if owner is None or item.is_symlink():
+            continue
+        running = _process_token(int(owner[1]))
+        unknown = running == PROCESS_START_UNREADABLE or owner[2] == "0" * 12
+        if running is None or (running != owner[2] and not unknown):
+            shutil.rmtree(item, ignore_errors=True)
+
+
+def _stage_runtime(payload: list[Path], stage: Path, binary_name: str) -> None:
+    """Copy the whole payload into ``stage``; every file of it is required."""
+    stage.mkdir()
+    sizes: dict[str, int] = {}
+    for item in payload:
+        try:
+            sizes[item.name] = item.stat().st_size
+            _with_retries(functools.partial(shutil.copy2, item, stage / item.name))
+        except OSError as exc:
+            raise _runtime_failure(f"{item.name} could not be copied", exc) from None
+    if system.os_name() != "windows":
+        binary = stage / binary_name
+        binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
+    system.strip_quarantine(stage)
+    runtime_payload.write_note(stage, sizes)
+    missing = runtime_payload.missing_files(stage, binary_name)
+    missing = missing or runtime_payload.missing_libraries(stage, binary_name)
+    if missing:
+        raise _runtime_failure(f"{', '.join(missing)} is missing")
+
+
+def _publish_runtime(stage: Path, target: Path, aside: Path, binary_name: str) -> None:
+    """Put the finished folder in place in one rename; on failure the old one is back."""
+    moved = False
+    try:
+        if target.exists():
+            if not runtime_payload.missing_files(target, binary_name):
+                return  # another installation finished first
+            _with_retries(lambda: target.rename(aside))
+            moved = True
+        _with_retries(lambda: stage.rename(target))
+    except OSError as exc:
+        if moved:
+            with contextlib.suppress(OSError):
+                _with_retries(lambda: aside.rename(target))
+        raise _runtime_failure("its folder could not be put in place", exc) from None
+
+
 def install_runtime(
     on_progress: Callable[[str, int], None] | None = None,
     *,
@@ -327,9 +419,10 @@ def install_runtime(
         return
 
     selected.runtime.mkdir(parents=True, exist_ok=True)
-    target = selected.runtime / binary_name
-    if target.exists():
-        print(f"runtime already present at {target}, skipping")
+    _sweep_workspaces(selected.runtime)
+    present = runtime_payload.installed_binary(selected.runtime, binary_name)
+    if present is not None:
+        print(f"runtime already present at {present}, skipping")
         if on_progress:
             on_progress("Runtime", 100)
         return
@@ -366,22 +459,26 @@ def install_runtime(
         # the wrong (non-executable) file depending on directory order.
         expected = locate_expected_files(extract_dir, artifact.expected_files)
         found = expected[binary_name]
-        # Copy every file next to the binary, not just the binary itself —
+        # Copy every library next to the binary, not just the binary itself —
         # llama-server is a thin launcher that depends on sibling shared
-        # libraries (ggml*/llama* .dll/.so files) to run at all. Copying
-        # only the executable produces a file that looks installed but
-        # can't start. Skip files that fail to copy (e.g. an antivirus
-        # transiently locking a freshly extracted .exe) rather than aborting
-        # the whole install over an unrelated debug/bench tool.
-        for item in _runtime_payload_files(found.parent, binary_name):
-            try:
-                shutil.copy2(item, selected.runtime / item.name)
-            except OSError as exc:
-                print(f"  ! skipped {item.name}: {exc}")
-        if system.os_name() != "windows":
-            target.chmod(target.stat().st_mode | stat.S_IEXEC)
-        system.strip_quarantine(selected.runtime)
-    print(f"Installed {target}")
+        # libraries (ggml*/llama* .dll/.so files) to run at all. The copy is
+        # finished beside the target and renamed into place, so a half-copied
+        # folder is never mistaken for an installed one, and an older install
+        # (whose files a running server may hold) is not touched.
+        payload = _runtime_payload_files(found.parent, binary_name)
+        target = selected.runtime / runtime_payload.FOLDER
+        try:
+            workspace = _create_workspace(selected.runtime)
+        except OSError as exc:
+            raise _runtime_failure("its folder could not be created", exc) from None
+        try:
+            _stage_runtime(payload, workspace / "new", binary_name)
+            _publish_runtime(workspace / "new", target, workspace / "old", binary_name)
+        except OSError as exc:
+            raise _runtime_failure("its files could not be prepared", exc) from None
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+    print(f"Installed {target / binary_name}")
 
 
 def install_model(

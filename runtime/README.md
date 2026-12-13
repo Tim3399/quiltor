@@ -11,6 +11,9 @@ MLX step was skipped.
 
 ## llama.cpp (`llama-server`, `llama-server.exe`)
 
+The installer puts it into `llamacpp/` in one step, with a list of its files; an install
+by an older version, directly in this folder, keeps working.
+
 Quiltor starts it on loopback port 11435 and terminates the child process
 when the application server stops. No model endpoint is exposed beyond the
 local machine. If the assistant reports itself unavailable, check
