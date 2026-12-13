@@ -419,6 +419,9 @@ def purge_damaged(world_id: str, owner_sub: str | None, paths: config.SQLitePath
     path = world_catalog.world_db_path(world_id, paths=paths)
     folder = evidence_folder(world_id, paths)
     _write_note(world_id, paths)
+    if path.exists():
+        # Back at its place before anything went, from another process (F-522-3).
+        raise world_held()
     remove_restore_leftovers(world_id, paths=paths, retry=world_catalog._retry_while_held)
     world_catalog._purge_restore_orphans(world_id, paths=paths)
     world_catalog._remove_world_folders(world_id, paths=paths, backups=False)
