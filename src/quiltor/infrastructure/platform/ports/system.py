@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal, Protocol, runtime_checkable
 
 from quiltor.infrastructure.platform.ports.directories import AppDirectories
+from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
 
 # Who stands behind a refused open: another program holding the file, the rights to it (or it is
 # not there), or nobody any more.
@@ -36,6 +37,10 @@ class SystemAdapter(Protocol):
     def in_os_app_package(self) -> bool: ...
 
     def os_name(self) -> str: ...
+
+    def process_locks(self) -> ProcessLocks:
+        """The one lock table of this process for locks across processes (T-536)."""
+        ...
 
     def machine_arch(self) -> str: ...
 

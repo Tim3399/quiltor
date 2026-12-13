@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 from typing import cast
 
+from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, WindowsRanges
 from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UNREADABLE
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
@@ -202,3 +203,8 @@ def os_name() -> str:
 
 def machine_arch() -> str:
     return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+
+
+@functools.cache
+def process_locks() -> ByteRangeLocks:
+    return ByteRangeLocks(WindowsRanges())
