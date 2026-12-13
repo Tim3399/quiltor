@@ -38,7 +38,7 @@ def write_note(folder: Path, sizes: dict[str, int]) -> None:
 def installed_binary(runtime: Path, binary_name: str) -> Path | None:
     """The downloaded server to run: the published folder first, then an older flat install."""
     for folder in (runtime / FOLDER, runtime):
-        if not _absent(folder / binary_name) and not missing_files(folder, binary_name):
+        if not absent(folder / binary_name) and not missing_files(folder, binary_name):
             return folder / binary_name
     return None
 
@@ -48,12 +48,12 @@ def missing_files(folder: Path, binary_name: str) -> list[str]:
     sizes = _read_note(folder)
     if sizes is None or binary_name not in sizes:
         return missing_libraries(folder, binary_name)
-    return [name for name, size in sizes.items() if _absent(folder / name, size)]
+    return [name for name, size in sizes.items() if absent(folder / name, size)]
 
 
 def missing_libraries(folder: Path, binary_name: str) -> list[str]:
     """Shipped libraries the server loads, directly or through another one, that are nowhere."""
-    if _absent(folder / binary_name):
+    if absent(folder / binary_name):
         return [binary_name]
     if os.path.islink(folder / binary_name):
         return []  # a link to the user's own build, whose libraries lie beside its target
@@ -65,9 +65,9 @@ def missing_libraries(folder: Path, binary_name: str) -> list[str]:
         if name.casefold() in seen:
             continue
         seen.add(name.casefold())
-        if not _absent(folder / name):
+        if not absent(folder / name):
             pending.extend(item for item in _imports(folder / name) if _SHIPPED.fullmatch(item))
-        elif all(_absent(place / name) for place in _system_folders()):
+        elif all(absent(place / name) for place in _system_folders()):
             missing.append(name)
     # The CPU backends are opened while the server runs, so no import names them. One of the
     # variants is enough; without ggml-base (older builds) the CPU code is part of ggml itself.
@@ -85,7 +85,7 @@ def _has_cpu_backend(folder: Path, seen: set[str]) -> bool:
         return True
 
 
-def _absent(path: Path, size: int | None = None) -> bool:
+def absent(path: Path, size: int | None = None) -> bool:
     try:
         actual = path.stat().st_size
     except (FileNotFoundError, NotADirectoryError):
@@ -224,6 +224,7 @@ def _only_beside(search: list[str]) -> bool:
 __all__ = [
     "FOLDER",
     "NOTE",
+    "absent",
     "installed_binary",
     "missing_files",
     "missing_libraries",

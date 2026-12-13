@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor import resources
-from quiltor.infrastructure.inference import runtime_payload
+from quiltor.infrastructure.inference import mlx_payload, runtime_payload
 from quiltor.infrastructure.inference.archive import extract_archive, locate_expected_files
 from quiltor.infrastructure.inference.install_manifest import (
     LLAMA_CPP_RELEASE,
@@ -145,7 +145,9 @@ def is_configured(home: Path | None = None) -> bool:
         return False
     if llamacpp.installed_binary(paths.home) is not None and list(paths.models.glob("*.gguf")):
         return True
-    return bool(_venv_python(paths.mlx_venv).exists())
+    if not _venv_python(paths.mlx_venv).exists() or mlx_payload.missing_packages(paths.mlx_venv):
+        return False
+    return bool(os.environ.get("QUILTOR_AI_MODEL") or mlx_payload.finished_models(paths.mlx_models))
 
 
 def ensure_installed(home: Path | None = None) -> None:
@@ -530,7 +532,9 @@ def install_mlx_runtime(
             "MLX is only supported on Apple Silicon Macs. Use --runtime llamacpp instead."
         )
     venv_python = _venv_python(selected.mlx_venv)
-    if venv_python.exists():
+    # An interrupted pip run leaves the interpreter without its packages; both steps below
+    # then run again over the folder and add what is missing.
+    if venv_python.exists() and not mlx_payload.missing_packages(selected.mlx_venv):
         print(f"MLX runtime already present at {venv_python}, skipping")
         if on_progress:
             on_progress("Runtime", 100)
@@ -574,7 +578,11 @@ def install_mlx_model(
     # mutable branch name to a concrete commit before any file URL is built.
     repository_leaf = safe_relative_path(repo.split("/")[-1]).name
     target_dir = selected.mlx_models / repository_leaf
-    if target_dir.exists() and any(target_dir.iterdir()):
+    if (
+        target_dir.exists()
+        and any(target_dir.iterdir())
+        and not mlx_payload.model_unfinished(target_dir)
+    ):
         print(f"MLX model already present at {target_dir}, skipping")
         if on_progress:
             on_progress("Model", 100)
@@ -583,6 +591,8 @@ def install_mlx_model(
     artifacts = _model_artifacts(repo)
     files = sorted(artifacts)
     target_dir.mkdir(parents=True, exist_ok=True)
+    unfinished = target_dir / mlx_payload.UNFINISHED
+    unfinished.touch()
     for index, filename in enumerate(files):
         relative = safe_relative_path(filename)
         dest = target_dir.joinpath(*relative.parts)
@@ -600,6 +610,7 @@ def install_mlx_model(
             if on_progress
             else None,
         )
+    unfinished.unlink(missing_ok=True)
     print(f"Installed MLX model at {target_dir}")
 
 
