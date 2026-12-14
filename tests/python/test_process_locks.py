@@ -297,7 +297,7 @@ class ProcessLockTests(unittest.TestCase):
         reported: list[str] = []
         self.locks.report_unavailable_to(reported.append)
         refused = OSError(errno.EROFS, "read-only file system")
-        with patch.object(adapter.os, "open", side_effect=refused):
+        with patch.object(self.locks._ranges, "open", side_effect=refused):
             for _ in range(2):
                 with self.locks.hold(self.file, X, timeout=0) as state:
                     self.assertEqual(state, "unavailable")
@@ -319,7 +319,7 @@ class ProcessLockTests(unittest.TestCase):
             self.assertEqual(state, "held", "a failed try leaves no turn taken")
 
     def test_any_other_failure_is_not_taken_for_a_missing_lock(self) -> None:
-        with patch.object(adapter.os, "open", side_effect=OSError(errno.ENOSPC, "full")):
+        with patch.object(self.locks._ranges, "open", side_effect=OSError(errno.ENOSPC, "full")):
             with self.assertRaises(OSError) as raised:
                 with self.locks.hold(self.file, X, timeout=0):
                     pass

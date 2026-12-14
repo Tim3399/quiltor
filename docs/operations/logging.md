@@ -64,6 +64,7 @@ grep '"event": "http.error"' quiltor-server.log
 | `document.save_conflict`       | a save refused because the document changed in the meantime        |
 | `world.resolve_failed`         | refused world: `invalid`, `forbidden`, `not_found` or `storage`    |
 | `world.command_held`           | a delete, restore or removal of a world another program holds      |
+| `process_lock.unavailable`     | locks across processes do not work on the data folder, once        |
 | `world.damaged`                | the file of a world was found broken; `reason` names the step      |
 | `backup.check_failed`          | a world's backups cannot be checked for damage, once per start     |
 | `backup.rotation_failed`       | an old backup could not be removed, kept for the next rotation     |

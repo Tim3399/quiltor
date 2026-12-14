@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import builtins
+import contextlib
 import logging
 import sqlite3
 import time
@@ -39,6 +40,7 @@ from quiltor.infrastructure.persistence.sqlite.world_state import (
     holds_no_world,
     world_held,
 )
+from quiltor.infrastructure.persistence.world_locks import WorldFileLocks
 
 _log = logging.getLogger(__name__)
 
@@ -105,10 +107,16 @@ def _summary(record: Mapping[str, Any]) -> WorldSummary:
 
 class SQLiteWorldRepository:
     def __init__(
-        self, paths: config.SQLitePaths, structured_logger: StructuredLogger | None = None
+        self,
+        paths: config.SQLitePaths,
+        structured_logger: StructuredLogger | None = None,
+        world_locks: WorldFileLocks | None = None,
     ) -> None:
         self.paths = paths
         self._structured_logger = structured_logger
+        # The worlds' locks across processes (T-536); None in a host that is alone by design.
+        self._world_locks = world_locks
+        self._moving = world_locks.moving if world_locks is not None else None
         # Owner and list entry of every world as last read. Used only to show a world whose file
         # is held right now; never to decide what may be done with it (T-522).
         self._last_read: dict[str, tuple[str, dict[str, str]]] = {}
@@ -196,7 +204,10 @@ class SQLiteWorldRepository:
         """The state of every world the list could not read, waiting a moment for held ones."""
 
         def look(ids: Iterable[str]) -> dict[str, damaged_worlds.WorldState | None]:
-            return {world_id: damaged_worlds.damage_state(world_id, self.paths) for world_id in ids}
+            return {
+                world_id: damaged_worlds.damage_state(world_id, self.paths, self._moving)
+                for world_id in ids
+            }
 
         states = look(unreadable)
         self._waited_for.intersection_update(unreadable)
@@ -251,7 +262,8 @@ class SQLiteWorldRepository:
         if not self.is_valid_id(world_id):
             return False
         path = world_catalog.world_db_path(world_id, paths=self.paths)
-        if not path.exists() and damaged_worlds.damage_state(world_id, self.paths) == "held":
+        held = damaged_worlds.damage_state(world_id, self.paths, self._moving) == "held"
+        if not path.exists() and held:
             raise world_held()
         return path.exists()
 
@@ -265,7 +277,7 @@ class SQLiteWorldRepository:
         return damaged_worlds.require_damaged_owner(world_id, owner_sub, self.paths)
 
     def damage_state(self, world_id: str) -> str | None:
-        return damaged_worlds.damage_state(world_id, self.paths)
+        return damaged_worlds.damage_state(world_id, self.paths, self._moving)
 
     def damaged_details(self, world_id: str) -> dict[str, str]:
         entry = damaged_worlds.damaged_entry(world_id, self.paths)
@@ -350,8 +362,16 @@ class SQLiteWorldRepository:
         return world_catalog.set_backup_url(world_id, backup_url, paths=self.paths)
 
     def open(self, world_id: str, owner_sub: str | None = None) -> OpenedWorld:
+        # Opening migrates, so creates a database that is missing: never while another process
+        # removes the world (T-536). A world held so is busy, like one another program holds.
+        reading = (
+            self._world_locks.reading(world_id)
+            if self._world_locks is not None and self.is_valid_id(world_id)
+            else contextlib.nullcontext()
+        )
         try:
-            return self._open(world_id, owner_sub)
+            with reading:
+                return self._open(world_id, owner_sub)
         except sqlite3.Error as error:
             if is_damage(error):
                 if self._structured_logger is not None:

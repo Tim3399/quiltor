@@ -491,9 +491,9 @@ class HeldWorldTests(_World, unittest.TestCase):
         real, looks = damaged_worlds.damage_state, []
         listed_meta = world_catalog.listed_meta
 
-        def state(world_id: str, paths: Any) -> Any:
+        def state(world_id: str, paths: Any, *rest: Any) -> Any:
             looks.append(world_id)
-            return "held" if len(looks) < 3 else real(world_id, paths)
+            return "held" if len(looks) < 3 else real(world_id, paths, *rest)
 
         def meta(path: Path, keys: Any) -> Any:
             if path == self.database and len(looks) < 3:

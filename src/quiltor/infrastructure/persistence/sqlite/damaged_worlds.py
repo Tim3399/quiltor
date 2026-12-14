@@ -76,13 +76,27 @@ def _has_copy(world_id: str, paths: config.SQLitePaths) -> bool:
     return history.is_file() or any(backups.glob("backup-*.sqlite3"))
 
 
-def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
+#: Whether files of a world may be moved now, without waiting (T-536); see `WorldFileLocks`.
+Moving = Callable[[str], contextlib.AbstractContextManager[bool]]
+
+
+def damage_state(
+    world_id: str, paths: config.SQLitePaths, moving: Moving | None = None
+) -> WorldState | None:
     """ "damaged" for a file that is broken, "set_aside" for one that was put aside, "held" for
     one that cannot be read now; None for a sound world and for none at all.
 
     A sound file that was put aside goes back to its place on the way (under the caller's
-    application lock, see `set_aside`)."""
+    application lock, see `set_aside`). With `moving`, only while no other holder, here or in
+    another process, is at work on the world; else it is "held" and nothing moves (T-536)."""
 
+    if moving is not None and _has_set_aside(world_id, paths):
+        with moving(world_id) as allowed:
+            return _damage_state(world_id, paths) if allowed else "held"
+    return _damage_state(world_id, paths)
+
+
+def _damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
     path = world_catalog.world_db_path(world_id, paths=paths)
     try:
         state = file_state(path)

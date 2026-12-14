@@ -68,6 +68,7 @@ from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.system import force_utf8_streams, who_refuses
 from quiltor.modules.identity import service as identity
 from quiltor.modules.identity.service import SESSION_COOKIE
@@ -956,7 +957,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # Under the lock every removal of this world's files takes: opening migrates and so
             # creates a database that is missing, and a preview discarded in between came back
             # as a real, listed world (T-501). Never under app.lock (WebApplication.lock): the lock order.
-            with self.application.world_lifecycle.holding(world_id):
+            # Shared across processes: a lookup in one never waits for one in another (T-536).
+            with self.application.world_lifecycle.looking_up(world_id):
                 world = self.application.resolve_world(session, world_id)
         except ValueError as exc:
             reason = "invalid"
@@ -1082,6 +1084,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # An expected refusal (a conflict, a missing or foreign resource):
                     # http.error carries its code, and it is no server failure. A 5xx
                     # application error wraps a failure and keeps its traceback.
+                    self.send_exception(exc)
+                    return
+                if isinstance(exc, ProcessLockTimeout) and not self._response_status:
+                    # Another Quiltor process is at work on this world (T-536): a state to
+                    # wait out, answered 503 like a file another program holds, no failure.
+                    self.log_rejection(
+                        "world.command_held",
+                        operation="across_processes",
+                        world_id=self._world_id or None,
+                    )
                     self.send_exception(exc)
                     return
                 logger.event("error", "http.unhandled", **fields)

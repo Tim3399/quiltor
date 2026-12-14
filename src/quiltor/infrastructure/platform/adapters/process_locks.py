@@ -64,6 +64,10 @@ class Unavailable(Exception):
 class ByteRanges(Protocol):
     """What the system offers: one byte of an open file, without waiting."""
 
+    def open(self, path: str) -> int:
+        """A descriptor of the lock file, made when missing; OSError when that fails."""
+        ...
+
     def try_lock(self, descriptor: int, key: int, *, shared: bool) -> bool:
         """True when the byte is this process's now, False when somebody else holds it.
 
@@ -160,9 +164,7 @@ class ByteRangeLocks:
             if descriptor is not None:
                 return descriptor
             try:
-                descriptor = os.open(
-                    path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600
-                )
+                descriptor = self._ranges.open(path)
             except OSError as error:
                 if error.errno in _UNAVAILABLE:
                     raise Unavailable(errno_name(error.errno)) from error
@@ -261,6 +263,9 @@ class ByteRangeLocks:
 class PosixRanges:
     """`lockf` on one byte: per process, and never the whole file (`flock` would be)."""
 
+    def open(self, path: str) -> int:
+        return os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+
     def try_lock(self, descriptor: int, key: int, *, shared: bool) -> bool:
         if sys.platform == "win32":
             raise NotImplementedError("POSIX locks on Windows")
@@ -292,6 +297,35 @@ class WindowsRanges:
     _IMMEDIATELY = 0x1  # LOCKFILE_FAIL_IMMEDIATELY
     _HELD = frozenset({32, 33})  # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
     _NOT_SUPPORTED: ClassVar[dict[int, str]] = {1: "ENOSYS", 50: "EOPNOTSUPP", 19: "EROFS"}
+
+    def open(self, path: str) -> int:
+        """Shared for deleting too: the descriptor lives as long as the process, and a folder
+        that holds the lock file (a test's, an emptied data folder) can still go."""
+        if sys.platform != "win32":
+            raise NotImplementedError("Windows locks off Windows")
+        import ctypes
+        import msvcrt
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        create = kernel.CreateFileW
+        create.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        create.restype = wintypes.HANDLE
+        generic_read_write = 0x80000000 | 0x40000000
+        share_all = 0x1 | 0x2 | 0x4  # read, write, delete
+        open_always, normal = 4, 0x80
+        handle = create(path, generic_read_write, share_all, None, open_always, normal, None)
+        if handle in (None, wintypes.HANDLE(-1).value):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return msvcrt.open_osfhandle(handle, os.O_RDWR)
 
     def _call(self, descriptor: int, key: int, flags: int | None) -> int:
         """0 when done, else the system's error code; `flags` None gives the byte back."""
