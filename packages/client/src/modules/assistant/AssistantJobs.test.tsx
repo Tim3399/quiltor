@@ -258,7 +258,7 @@ describe("assistant job lifecycle", () => {
     setup("world-batch");
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Prüfe alle Kapitel.");
-    fireEvent.click(await screen.findByText("In Kapitel-Gruppen ausführen"));
+    fireEvent.click(await screen.findByRole("button", { name: "Alle Kapitel in Teilen lesen" }));
 
     await waitFor(() => expect(api.progress).toHaveBeenCalled());
     const progress = await screen.findByRole("progressbar", {
