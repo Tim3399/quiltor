@@ -71,6 +71,7 @@ export function createApplicationGatewayStub(
       damagedSources: () => notStubbed("worlds.damagedSources"),
       restoreDamaged: () => notStubbed("worlds.restoreDamaged"),
       purgeDamaged: () => notStubbed("worlds.purgeDamaged"),
+      lookUp: () => notStubbed("worlds.lookUp"),
       ...overrides.worlds,
     },
     identity: {

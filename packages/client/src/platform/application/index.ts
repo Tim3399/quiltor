@@ -112,7 +112,7 @@ export type {
   VersionedDocument,
   VersionedDocumentGateway,
 } from "./versionedDocument";
-export type { WorldsGateway } from "./worlds";
+export type { WorldLookUp, WorldsGateway } from "./worlds";
 export type {
   GrammarStatus,
   WritingAssistanceGateway,

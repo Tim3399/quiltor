@@ -119,6 +119,25 @@ export const shared = {
   draftListTitle: "Entwürfe in diesem Browser",
   draftListBody:
     "Lade einen Entwurf herunter oder lösche ihn, um Platz zu schaffen. Beim nächsten Öffnen seiner Welt wird dir ein Entwurf wieder angeboten.",
+  draftsWithoutWorldTitle: "Hier liegt noch ungespeicherter Text",
+  draftsWithoutWorldOne:
+    "Ein Entwurf gehört zu einer Welt, die gerade nicht da ist. Lade ihn herunter, um ihn zu behalten. Am {date} wird er aus diesem Browser gelöscht.",
+  draftsWithoutWorldMany:
+    "{n} Entwürfe gehören zu Welten, die gerade nicht da sind. Lade sie herunter, um sie zu behalten. Der älteste wird am {date} aus diesem Browser gelöscht.",
+  draftExpiring:
+    "Ein Entwurf zu „{world}“ wird am {date} aus diesem Browser gelöscht. Öffne die Welt, dann bietet Quiltor ihn dir an.",
+  draftExpired:
+    "Ein Entwurf zu „{world}“ ist älter als 30 Tage. Öffne die Welt, dann bietet Quiltor ihn dir ein letztes Mal an.",
+  draftExpiringTrashed:
+    "Ein Entwurf zu „{world}“ wird am {date} aus diesem Browser gelöscht. Die Welt liegt im Papierkorb. Stell sie wieder her und öffne sie, dann bietet Quiltor ihn dir an.",
+  draftsExpiring:
+    "{n} Entwürfe liegen noch in diesem Browser. Der älteste wird am {date} gelöscht. Öffne die Welt dazu, dann bietet Quiltor dir den Entwurf an.",
+  draftsExpiringTrashed: "Liegt sie im Papierkorb, stell sie vorher wieder her.",
+  draftsExpiringGone: "Ist sie nicht mehr da, lade den Entwurf herunter.",
+  draftsWithoutWorldListOne:
+    "Die Welt zu diesem Entwurf ist gerade nicht da. Lade ihn herunter, um ihn zu behalten. Am {date} wird er aus diesem Browser gelöscht.",
+  draftsWithoutWorldListMany:
+    "Die Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest. Der älteste Entwurf wird am {date} aus diesem Browser gelöscht.",
   draftListItem: "{family} in „{world}“, {time}",
   draftListItemUnknownWorld: "{family} in einer unbekannten Welt, {time}",
   draftListDownload: "Entwurf herunterladen",

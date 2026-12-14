@@ -8,11 +8,13 @@ import {
   forgetAccountOnDevice,
   keepPageDraft,
   listDrafts,
+  markSeen,
   pageDraftKey,
   removeAllDrafts,
-  removeExpiredDrafts,
   removeFoundDraft,
+  removeSeenDraftsOfGoneWorlds,
   removeWorldDrafts,
+  wasSeen,
   withSaveMark,
 } from "./draftStore";
 import { keptDraft, seedV1Draft } from "./draftTestSupport";
@@ -53,7 +55,7 @@ function withRoomFor(room: number) {
   const setItem = localStorage.setItem.bind(localStorage);
   return vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
     const others = storedKeys().filter(
-      (other) => other.startsWith("quiltor.draft.") && other !== key,
+      (other) => other.startsWith("quiltor.draft.") && !other.includes(":shown:") && other !== key,
     );
     if (others.length >= room) throw new DOMException("", "QuotaExceededError");
     setItem(key, value);
@@ -291,14 +293,47 @@ describe("a draft past its lifetime", () => {
     expect(DRAFT_LIFETIME_MS).toBe(30 * DAY);
   });
 
-  it("goes, but not another account's, a younger one or that of an open page", () => {
+  const keyOf = (page: string, holder: DraftHolder = ADA) =>
+    listDrafts(holder).find((found) => found.page === page)?.key ?? "";
+  const gone = new Set(["world-a"]);
+
+  it("of a gone world goes once the notice showed it in an earlier visit (T-528)", () => {
     keep({ page: "old" }, "alt", { now: old });
-    keep({ page: "young" }, "jung", { now: old + 1 });
-    keep({ page: "open" }, "Text im Tab", { now: old });
-    keep({ holder: BEN }, "ben", { now: old });
-    removeExpiredDrafts(ADA, (page) => page === "open", NOW);
-    expect(pages()).toEqual(["open", "young"]);
-    expect(values(BEN)).toEqual(["ben"]);
+    markSeen(ADA, [keyOf("old")], "visit-1");
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-1", nobody, NOW);
+    expect(pages()).toEqual(["old"]);
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-2", nobody, NOW);
+    expect(pages()).toEqual([]);
+  });
+
+  it.each<[string, Partial<DraftSlot>, number, ReadonlySet<string>, (page: string) => boolean]>([
+    ["never shown", { page: "never" }, old, gone, nobody],
+    ["still young", { page: "young" }, old + 2, gone, nobody],
+    ["of a world that is not gone", { page: "here" }, old, new Set(["world-b"]), nobody],
+    ["of a page still open", { page: "open" }, old, gone, (page) => page === "open"],
+    ["of another account", { page: "ben", holder: BEN }, old, gone, nobody],
+  ])("stays when it is %s", (_name, over, savedAt, goneWorlds, isAlive) => {
+    keep(over, "Text", { now: savedAt });
+    const holder = over.holder ?? ADA;
+    if (over.page !== "never") markSeen(holder, [keyOf(over.page ?? "", holder)], "visit-1");
+    removeSeenDraftsOfGoneWorlds(ADA, goneWorlds, "visit-2", isAlive, NOW + 1);
+    expect(values(holder)).toEqual(["Text"]);
+  });
+
+  it("is marked only once, with the visit that showed it first, and never when it is gone", () => {
+    keep({ page: "old" }, "alt", { now: old });
+    markSeen(ADA, [keyOf("old"), "quiltor.draft.v2:user:ada:nowhere:manuscript:x"], "visit-1");
+    markSeen(ADA, [keyOf("old")], "visit-2");
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-2", nobody, NOW);
+    expect(pages()).toEqual([]);
+    expect(wasSeen(ADA, "quiltor.draft.v2:user:ada:nowhere:manuscript:x")).toBe(false);
+  });
+
+  it("leaves no mark behind when the account signs out", () => {
+    keep({ page: "old" }, "alt", { now: old });
+    markSeen(ADA, [keyOf("old")], "visit-1");
+    forgetAccountOnDevice("ada");
+    expect(storedKeys().filter((key) => key.includes(":shown:"))).toEqual([]);
   });
 });
 
@@ -339,12 +374,32 @@ describe("no room", () => {
     expect(values()).toEqual(["früher"]);
   });
 
-  it("is made by what has expired first, then nothing else is touched", () => {
+  const seen = (...pagesSeen: string[]) =>
+    markSeen(
+      ADA,
+      listDrafts(ADA)
+        .filter((found) => pagesSeen.includes(found.page))
+        .map((found) => found.key),
+      "visit-1",
+    );
+
+  it("is made by what has expired and was shown, the oldest first, then nothing else (T-528)", () => {
+    keep({ page: "oldest" }, "ältest", { now: old - 1 });
     keep({ page: "old" }, "alt", { now: old });
     keep({ page: "same" }, "neu");
-    withRoomFor(2);
+    seen("oldest", "old");
+    withRoomFor(3);
     expect(keep({}, "neu")).toBe(true);
-    expect(pages()).toEqual(["page-1", "same"]);
+    expect(pages()).toEqual(["old", "page-1", "same"]);
+  });
+
+  it("is not made by an expired draft never shown: then there is no room (T-528)", () => {
+    keep({ page: "unread" }, "ungelesen", { now: old });
+    keep({ page: "old" }, "alt", { now: old });
+    seen("old");
+    withRoomFor(1);
+    expect(keep({}, "neu")).toBe(false);
+    expect(pages()).toEqual(["unread"]);
   });
 
   it("is made by a draft that holds nothing but the server's version", () => {
@@ -406,6 +461,8 @@ describe("no room", () => {
   it("is never made by an expired draft of another account or of an open page", () => {
     keep({ holder: BEN }, "ben", { now: old });
     keep({ page: "open" }, "Text im Tab", { now: old });
+    seen("open");
+    markSeen(BEN, [listDrafts(BEN)[0].key], "visit-1");
     withRoomFor(2);
     expect(keep({}, "neu", { isAlive: (page) => page === "open" })).toBe(false);
     expect(values(BEN)).toEqual(["ben"]);

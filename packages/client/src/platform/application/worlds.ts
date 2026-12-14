@@ -46,4 +46,12 @@ export interface WorldsGateway {
   ): Promise<{ ok: boolean }>;
   /** A damaged world has no trash: it is removed for good at once. */
   purgeDamaged(id: string): Promise<{ ok: boolean; already?: boolean }>;
+  /**
+   * Asks the server about one world without opening it for the page (T-528): "there", "gone"
+   * when the server says it does not have it (`request.not_found`, also for a world in the
+   * trash), "unclear" for every other answer or none. Changes nothing, removes nothing.
+   */
+  lookUp(id: string): Promise<WorldLookUp>;
 }
+
+export type WorldLookUp = "there" | "gone" | "unclear";

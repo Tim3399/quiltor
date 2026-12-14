@@ -407,3 +407,40 @@ describe("worlds HTTP port", () => {
     }
   });
 });
+
+describe("asking about one world (T-528)", () => {
+  const answer = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  const lookUp = async (reply: () => Response | Promise<Response>) => {
+    const fetch = vi.fn(async () => reply());
+    vi.stubGlobal("fetch", fetch);
+    const result = await createWorldsHttpGateway(createHttpApplicationState()).lookUp(WORLD_ID);
+    return { result, url: String((fetch.mock.calls[0] as unknown[])[0]) };
+  };
+  const error = (code: string) => ({ ok: false, error: { code, message: "x", retryable: false } });
+
+  it("reads through the server's lookup of that world, and nothing else", async () => {
+    const { result, url } = await lookUp(() =>
+      answer(200, { ok: true, revisions: { manuscript: 1, figures: 1, storyboards: 1 } }),
+    );
+    expect(result).toBe("there");
+    expect(url).toBe(`/api/revisions?world=${WORLD_ID}`);
+  });
+
+  it("calls a world gone only when the server says it does not have it", async () => {
+    expect((await lookUp(() => answer(404, error("request.not_found")))).result).toBe("gone");
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["a missing route", () => answer(404, error("route_not_found"))],
+    ["a proxy's 404 without a code", () => new Response("Not Found", { status: 404 })],
+    ["another account's world", () => answer(403, error("world.forbidden"))],
+    ["a world another program holds", () => answer(503, error("storage.locked"))],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("leaves it unclear after %s", async (_name, reply) => {
+    expect((await lookUp(reply)).result).toBe("unclear");
+  });
+});

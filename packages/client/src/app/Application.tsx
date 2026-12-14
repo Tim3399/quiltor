@@ -64,6 +64,7 @@ import { useTheme } from "./shell/useTheme";
 import { useApplicationShortcuts } from "./shortcuts/useApplicationShortcuts";
 import { DraftListDialog } from "./workspace/DraftListDialog";
 import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
+import { DraftsNotice } from "./workspace/DraftsNotice";
 import {
   type DocumentFamily,
   draftChanges,
@@ -831,7 +832,8 @@ export function App() {
       attempt.abandoned = true;
       draftGateway(found.family).leaveLine();
     }
-    drafts.postpone(found);
+    // An expired draft goes with this answer, unless its taking over is still unanswered.
+    drafts.postpone(found, !attempt);
     setDraftOfferStatus({ busy: false, overdue: false, error: "" });
   };
   // The hint goes once the comparison it announces has come.
@@ -1192,6 +1194,11 @@ export function App() {
         onProjectImported={session.projectImported}
         syncAvailable={capabilities?.deviceSync === true}
         damagedWorld={session.damagedWorld}
+        notice={
+          shell.holder && session.worlds ? (
+            <DraftsNotice holder={shell.holder} page={drafts.page} worlds={session.worlds} />
+          ) : undefined
+        }
       >
         {session.world && manuscript && figures && storyboards && (
           <Suspense
@@ -1369,6 +1376,7 @@ export function App() {
                 onAdopt={() => void adoptDraft(draftOffer)}
                 onDiscard={() => discardDraft(draftOffer)}
                 onClose={() => postponeDraft(draftOffer)}
+                onSeen={() => drafts.offered(draftOffer.found)}
               />
             )}
             {draftListOpen && shell.holder && (

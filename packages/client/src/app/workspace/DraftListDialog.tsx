@@ -19,6 +19,8 @@ export function DraftListDialog({
   page,
   worlds,
   freed,
+  only,
+  body,
   onDeleted,
   onClose,
 }: {
@@ -28,11 +30,15 @@ export function DraftListDialog({
   worlds: readonly { id: string; title: string }[];
   /** There was room in the end: what did not fit is kept by now. */
   freed: boolean;
+  /** Only drafts of these worlds. */
+  only?: ReadonlySet<string>;
+  body?: string;
   onDeleted: () => void;
   onClose: () => void;
 }) {
   const { t, locale } = useI18n();
-  const [found, setFound] = useState(() => listDrafts(holder));
+  const list = () => listDrafts(holder).filter((draft) => only?.has(draft.worldId) ?? true);
+  const [found, setFound] = useState(list);
   // Null until the browser has answered: then every page counts as open.
   const [open, setOpen] = useState<ReadonlySet<string> | null>(null);
   const [toDelete, setToDelete] = useState<FoundDraft | null>(null);
@@ -73,7 +79,7 @@ export function DraftListDialog({
         size="wide"
       >
         <div ref={listRef} className="draft-list" tabIndex={-1}>
-          <p>{t("draftListBody")}</p>
+          <p>{body ?? t("draftListBody")}</p>
           {freed && (
             <Alert tone="success" role="status">
               {t("draftSpaceFreed")}
@@ -121,7 +127,7 @@ export function DraftListDialog({
           onConfirm={() => {
             removeFoundDraft(toDelete);
             onDeleted();
-            setFound(listDrafts(holder));
+            setFound(list());
             setDeleted((count) => count + 1);
           }}
         />

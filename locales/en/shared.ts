@@ -117,6 +117,25 @@ export const shared = {
   draftListTitle: "Drafts in this browser",
   draftListBody:
     "Download a draft or delete it to make room. A draft is offered again the next time you open its world.",
+  draftsWithoutWorldTitle: "There is still unsaved text here",
+  draftsWithoutWorldOne:
+    "One draft belongs to a world that isn't there right now. Download it to keep it. It will be deleted from this browser on {date}.",
+  draftsWithoutWorldMany:
+    "{n} drafts belong to worlds that aren't there right now. Download them to keep them. The oldest will be deleted from this browser on {date}.",
+  draftExpiring:
+    "A draft for “{world}” will be deleted from this browser on {date}. Open the world and Quiltor will offer it to you.",
+  draftExpired:
+    "A draft for “{world}” is older than 30 days. Open the world and Quiltor will offer it to you one last time.",
+  draftExpiringTrashed:
+    "A draft for “{world}” will be deleted from this browser on {date}. The world is in the trash. Restore it and open it, and Quiltor will offer you the draft.",
+  draftsExpiring:
+    "{n} drafts are still in this browser. The oldest will be deleted on {date}. Open its world and Quiltor will offer you the draft.",
+  draftsExpiringTrashed: "If it is in the trash, restore it first.",
+  draftsExpiringGone: "If it is no longer there, download the draft.",
+  draftsWithoutWorldListOne:
+    "The world of this draft isn't there right now. Download it to keep it. It will be deleted from this browser on {date}.",
+  draftsWithoutWorldListMany:
+    "The worlds of these drafts aren't there right now. Download what you want to keep. The oldest draft will be deleted from this browser on {date}.",
   draftListItem: "{family} in “{world}”, {time}",
   draftListItemUnknownWorld: "{family} in an unknown world, {time}",
   draftListDownload: "Download draft",
