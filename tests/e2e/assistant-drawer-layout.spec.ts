@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // T-275: the drawer laid its parts out on fixed grid rows. Anything the status added above the
@@ -210,5 +211,77 @@ test("the send button ends on the message field's edge and the note stays whole"
     expect(geometry.resize).toBe("none");
     expect(geometry.noteCut).toBe(false);
     expect(geometry.noteBottom).toBeLessThanOrEqual(geometry.drawerBottom + 0.5);
+  }
+});
+
+// T-540: the chapter picker under the composer showed a horizontal scroll bar although every
+// title fit. The list was as wide as the popover's border box cap, 2px more than the popover's
+// content box inside its border, so the popover scrolled sideways. A long title wraps instead.
+test("The chapter picker never scrolls sideways and shows a long title in full", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The test sets both widths itself.");
+  await page.addInitScript(() => localStorage.setItem("quiltor-interface-language", "de"));
+  await capabilities(page);
+  const world = await seedExampleWorld(page, { include: ["base", "edge"], open: false });
+  const title = world.text("ch.x-long-title.title");
+  for (const viewport of [
+    { name: "wide", width: 1280, height: 800 },
+    { name: "narrow", width: 360, height: 780 },
+  ]) {
+    await test.step(viewport.name, async () => {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await page.goto(`/?world=${world.id}`);
+      // Wide it is a side panel, narrow a sheet: either way the composer is the same.
+      await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+      await expect(
+        page
+          .getByRole("complementary", { name: "Lokaler Assistent" })
+          .or(page.getByRole("dialog", { name: "Lokaler Assistent" })),
+      ).toBeVisible();
+      await page.getByRole("button", { name: "Kontext: gesamte Welt", exact: true }).click();
+      const picker = page.getByRole("dialog", { name: "Kapitel einzeln auswählen", exact: true });
+      await expect(picker).toBeVisible();
+      const long = picker.getByRole("checkbox", { name: title, exact: false });
+      await long.scrollIntoViewIfNeeded();
+      await picker.screenshot({ path: testInfo.outputPath(`chapter-picker-${viewport.name}.png`) });
+      const metrics = await picker.evaluate((popover) => {
+        const list = popover.querySelector(".assistant-chapter-picker-list")!;
+        const sideways = (element: Element) => ({
+          scrollWidth: element.scrollWidth,
+          clientWidth: element.clientWidth,
+        });
+        const labels = [...popover.querySelectorAll(".ui-checkbox__label")];
+        const right = list.getBoundingClientRect().right;
+        return {
+          popover: sideways(popover),
+          list: sideways(list),
+          labelsPastList: labels
+            .filter((label) => label.getBoundingClientRect().right > right + 0.5)
+            .map((label) => label.textContent),
+          labelsCut: labels
+            .filter((label) => label.scrollWidth > label.clientWidth + 1)
+            .map((label) => label.textContent),
+        };
+      });
+      expect(metrics.popover.scrollWidth, JSON.stringify(metrics)).toBeLessThanOrEqual(
+        metrics.popover.clientWidth,
+      );
+      expect(metrics.list.scrollWidth, JSON.stringify(metrics)).toBeLessThanOrEqual(
+        metrics.list.clientWidth,
+      );
+      expect(metrics.labelsPastList, "labels reaching past the list").toEqual([]);
+      expect(metrics.labelsCut, "labels cut off").toEqual([]);
+      // The whole title is there to read, wrapped over several lines.
+      const label = picker.locator(".ui-checkbox__label", { hasText: title });
+      await expect(label).toHaveText(new RegExp(`${title}$`));
+      const lines = await label.evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        // In font sizes: one line is about 1.2 to 1.5 of them, two lines at least twice that.
+        return box.height / Number.parseFloat(getComputedStyle(element).fontSize);
+      });
+      expect(lines, "the long title wraps").toBeGreaterThan(2.2);
+      await page.keyboard.press("Escape");
+    });
   }
 });

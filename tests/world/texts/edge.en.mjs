@@ -80,6 +80,8 @@ export const texts = {
   "el.x-masslose-karte.label": "Map",
   "el.x-masslose-karte.sub": "A map from an older document.",
   "ch.x-empty.title": "Empty Chapter",
+  "ch.x-long-title.title":
+    "How the harbourmistress found the tide-archive holdings register again in the fog of the second spring tide and told no one",
   "ch.x-orphan.title": "Discarded Draft",
   "ch.x-orphan.body": "A draft from a folder that no longer exists.",
   "ch.x-chronicle.title": "The Harbour Chronicle",
