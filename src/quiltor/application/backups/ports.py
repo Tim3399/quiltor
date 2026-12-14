@@ -92,6 +92,13 @@ class SnapshotHistory(Protocol):
         *,
         kind: SnapshotKind = "manual",
     ) -> dict[str, Any]: ...
+    def gather(
+        self,
+        context: WorldBackupContext,
+        /,
+        entry: dict[str, Any],
+        fetch: Callable[[str], bytes],
+    ) -> dict[str, bytes]: ...
     def restore(
         self,
         context: WorldBackupContext,

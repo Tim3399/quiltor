@@ -18,6 +18,7 @@ from quiltor.application.backups.ports import (
     RemoteBackupGateway,
     SnapshotHistory,
 )
+from quiltor.application.backups.remote_stock import RemoteStock, RemoteVersions
 from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
 from quiltor.application.backups.types import (
     BackupAuthorization,
@@ -50,6 +51,7 @@ class BackupUseCases:
         self._login = login
         self._observer = observer
         self._repeats = RestoreRepeats(local_backups, documents)
+        self._versions = RemoteVersions(remote, history)
 
     def list_local(self, backups: Path) -> list[dict[str, Any]]:
         return self._local.list_local(backups)
@@ -144,13 +146,17 @@ class BackupUseCases:
         owner_sub: str,
         snapshot_id: str,
         endpoint: str,
-        authorization: BackupAuthorization,
+        authorization: BackupAuthorization | None,
         request_key: str | None = None,
+        *,
+        stock: RemoteStock | None = None,
     ) -> dict[str, Any]:
+        """`stock` (from `prepare_remote`) restores without the network; without it the list
+        and the files are fetched here, and `authorization` is needed."""
         with self._observer.observe("backup", "restore_remote"):
             try:
                 return self._restore_remote(
-                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key
+                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key, stock
                 )
             except RestoreAlreadyDone as done:
                 return self._remote_answer(world_id, owner_sub, done.receipt)
@@ -168,8 +174,9 @@ class BackupUseCases:
         owner_sub: str,
         snapshot_id: str,
         endpoint: str,
-        authorization: BackupAuthorization,
+        authorization: BackupAuthorization | None,
         request_key: str | None,
+        stock: RemoteStock | None = None,
     ) -> dict[str, Any]:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
@@ -190,30 +197,15 @@ class BackupUseCases:
         )
         if self._documents.exists(location.database):
             keep_before_restore(self._history, self._local, context, location)
-        available = self._remote.snapshots(context, authorization)
-        if not available:
-            raise BackupSnapshotNotFound(params={"operation": "restore"})
-        entry = (
-            next(
-                (
-                    snapshot
-                    for snapshot in reversed(available)
-                    if snapshot["id"] == snapshot_id or snapshot["id"].startswith(snapshot_id)
-                ),
-                None,
-            )
-            if snapshot_id
-            else available[-1]
-        )
-        if entry is None:
-            raise BackupSnapshotNotFound(params={"operation": "restore"})
+        entry, fetch = self._versions.source(context, snapshot_id, authorization, stock)
+
         answer = {**restore_answer(entry), "created": entry.get("created", "")}
         request = RestoreRequest(request_key, what, answer) if request_key else None
         adopt_mirrors(self._local, location)
         self._history.restore(
             context,
             entry,
-            fetch=lambda digest: self._remote.fetch_blob(context, digest, authorization),
+            fetch=fetch,
             prepare=lambda staged: self._worlds.prepare_restore(
                 staged,
                 owner_sub,
@@ -230,6 +222,13 @@ class BackupUseCases:
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)
         return {**answer, "title": entry.get("title", "")}
+
+    def prepare_remote(
+        self, context: WorldBackupContext, snapshot_id: str, authorization: BackupAuthorization
+    ) -> RemoteStock:
+        """See RemoteVersions.prepare (T-525)."""
+        with self._observer.observe("backup", "prepare_remote"):
+            return self._versions.prepare(context, snapshot_id, authorization)
 
     def version_restored(
         self, location: DocumentLocation, revision_id: str, request_key: str | None

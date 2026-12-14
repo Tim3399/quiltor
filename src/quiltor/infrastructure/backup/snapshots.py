@@ -1059,6 +1059,45 @@ class SnapshotStore:
             ]
         return "\n".join([header, *body]) if body else ""
 
+    def gather(
+        self,
+        ctx: BackupContext,
+        entry: dict[str, Any],
+        fetch: Callable[[str], bytes],
+    ) -> dict[str, bytes]:
+        """Fetch and verify now what `restore` would have to fetch, and write nothing (T-525).
+
+        A file the local history holds with the right checksum is not fetched again. Every
+        other one is fetched once and checked against the manifest. Any failure raises before
+        anything is written, so a restore handed the result (`fetch=result.__getitem__`) needs
+        no network: it reads and checks local and fetched files alike once more.
+        """
+
+        validated = validate_manifest(entry, expected_world=ctx.root.name)
+        fetched: dict[str, bytes] = {}
+        total = 0
+        for record in sorted(validated.files, key=lambda item: item.logical_path):
+            payload = fetched.get(record.digest)
+            if payload is None:
+                try:
+                    payload = verify_blob(record, self._read_blob(ctx, record.digest))
+                except BackupContractError:
+                    try:
+                        raw = fetch(record.digest)
+                    except Exception as exc:
+                        raise BackupContractError(
+                            "backup_content_unavailable",
+                            "Backup content could not be retrieved.",
+                        ) from exc
+                    payload = verify_blob(record, raw)
+                    fetched[record.digest] = payload
+            total += len(payload)
+            if total > MAX_TOTAL_BYTES:
+                raise BackupContractError(
+                    "backup_content_integrity", "Backup content failed integrity verification."
+                )
+        return fetched
+
     def restore(
         self,
         ctx: BackupContext,
