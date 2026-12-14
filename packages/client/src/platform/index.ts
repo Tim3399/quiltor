@@ -33,6 +33,7 @@ export type {
   StoredRevisions,
   SyncTarget,
   VersionedDocument,
+  WorldLookUp,
   WritingAssistanceLookupResult,
   WritingAssistanceStatus,
   WritingInstalledSource,
