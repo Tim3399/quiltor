@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button } from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorldInfo } from "../../modules/story-world";
@@ -130,13 +130,20 @@ export function DraftsNotice({
       current = false;
     };
   }, [holderKey, page, worlds, round]);
-  // A page put into the back-forward cache lets its lock go; shown again, it looks again
-  // (F-528-6).
+  // A page put into the back-forward cache lets its lock go in the event itself; shown again,
+  // it asks for the lock anew, even when both events came in one task, and looks again if it
+  // was in the cache (F-528-6, F-528-8).
   const [away, setAway] = useState(false);
+  const [back, setBack] = useState(0);
+  const releaseRef = useRef<() => void>(() => undefined);
   useEffect(() => {
-    const hide = () => setAway(true);
+    const hide = () => {
+      releaseRef.current();
+      setAway(true);
+    };
     const show = (event: PageTransitionEvent) => {
       setAway(false);
+      setBack((value) => value + 1);
       if (event.persisted) setRound((value) => value + 1);
     };
     window.addEventListener("pagehide", hide);
@@ -167,6 +174,7 @@ export function DraftsNotice({
       );
     };
     const release = holdPage(page, mark);
+    releaseRef.current = release;
     // Without the lock API nothing is deleted, so the mark may come at once; a lock of this page
     // held already (its own drafts) counts as well.
     if (!canTellOpenPages()) mark();
@@ -176,7 +184,7 @@ export function DraftsNotice({
       release();
       stopMarking();
     };
-  }, [keys, holderKey, page, away]);
+  }, [keys, holderKey, page, away, back]);
   const ids = useMemo(() => new Set(shown.map(({ found }) => found.worldId)), [shown]);
   if (shown.length === 0) return null;
 

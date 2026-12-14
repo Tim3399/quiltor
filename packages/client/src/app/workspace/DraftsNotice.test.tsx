@@ -400,6 +400,36 @@ describe("a draft the notice has shown", () => {
     expect(wasSeen(ADA, key)).toBe(true);
   });
 
+  it("lets its lock go in the pagehide event itself (F-528-8)", async () => {
+    const held = browserLocks();
+    draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show([], "tab-1");
+    await notice();
+    await settle();
+    expect(held.has("quiltor-draft:tab-1")).toBe(true);
+    // No render in between: only what the handler did itself has happened.
+    window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    expect(held.has("quiltor-draft:tab-1")).toBe(false);
+    await settle();
+  });
+
+  it("asks for its lock anew when pagehide and pageshow come in one task (F-528-8)", async () => {
+    const held = browserLocks();
+    draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show([], "tab-1");
+    await notice();
+    await settle();
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: false }));
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: false }));
+    });
+    await settle();
+    expect(held.has("quiltor-draft:tab-1")).toBe(true);
+  });
+
   it("stays in a browser that cannot say which pages are open (F-528-5)", async () => {
     const key = draft("fehlt", expired());
     answers = { fehlt: "gone" };
