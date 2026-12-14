@@ -37,13 +37,17 @@ from quiltor.application.backups import BackupGatewayError, CopyCheck
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
+from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
 from quiltor.infrastructure.platform import system
-from quiltor.infrastructure.platform.adapters.credentials import WindowsDpapiCredentialVault
+from quiltor.infrastructure.platform.adapters.credentials import (
+    RestrictedFileCredentialVault,
+    WindowsDpapiCredentialVault,
+)
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
@@ -533,6 +537,56 @@ class _PrivacyServer(_LiveServer):
         with patch.object(vault, "_protect", side_effect=lambda payload: payload):
             vault.write("service", CANARIES["file_path"], CANARIES["api_key"])
 
+    def scenario_login_held(self):
+        # Another process holds the backup logins (T-529): a sign-out is busy, a login is kept
+        # but not stored yet. The server, a world-named folder and the tokens are canaries.
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        notify = self.application.observability.logger
+
+        class Held:
+            @contextlib.contextmanager
+            def hold(self, *args, **kwargs):
+                raise ProcessLockTimeout()
+                yield
+
+            def report_unavailable_to(self, report):
+                pass
+
+        runtime = BackupLoginRuntime(
+            vault=RestrictedFileCredentialVault(folder / CANARIES["file_path"].replace("/", "_")),
+            data_directory=folder,
+            change_marker=folder / "changed",
+            login_lock=folder / "backup-login.lock",
+            process_locks=Held(),
+            report=lambda event: notify.event("warning", event),
+        )
+        self.addCleanup(runtime.forget_cache)
+        base = f"https://{CANARIES['file_path'].replace('/', '-')}.example"
+        with contextlib.suppress(BackupGatewayError):
+            runtime.sign_out(base)
+        gateway = MagicMock()
+        gateway.exchange_code.return_value = {
+            "access_token": CANARIES["api_key"],
+            "refresh_token": CANARIES["api_key"],
+            "id_token": CANARIES["api_key"],
+            "expires_in": 300,
+        }
+        gateway.verify_id_token.return_value = {"sub": "canary-sub", "email": CANARIES["email"]}
+        pending = {
+            "base_url": base,
+            "redirect_uri": "http://127.0.0.1/callback",
+            "issuer": f"https://{CANARIES['exception']}.example",
+            "scope": "quiltor.backup",
+            "verifier": "v",
+            "nonce": "n",
+        }
+        with (
+            patch.object(runtime, "consume_pending", return_value=pending),
+            patch.object(runtime, "_gateway", return_value=gateway),
+            patch.object(runtime, "_probe", return_value=("", "", None)),
+        ):
+            runtime.complete("code", "state", "http://127.0.0.1/callback")
+
     def scenario_backup_remote(self):
         # The gateway's own line when a call to the endpoint fails, with the author's text,
         # a world-named path and the token in the exception (T-123). It runs on the
@@ -718,6 +772,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
         "scenario_login_store",
+        "scenario_login_held",
         "scenario_pdf",
         "scenario_damaged_copy",
         "scenario_backup_rotation",
@@ -841,6 +896,22 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.scenario_login_store()
         lines = [line for line in self.parsed() if line["event"] == "backup.login_store_set_aside"]
         self.assertTrue(lines)
+        for line in lines:
+            self.assertEqual(line["level"], "warning")
+            self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})
+        self.assert_clean()
+
+    def test_a_held_backup_login_logs_the_events_and_nothing_about_it(self):
+        self.scenario_login_held()
+        lines = [
+            line
+            for line in self.parsed()
+            if line["event"] in {"backup.login_busy", "backup.login_not_stored_yet"}
+        ]
+        self.assertEqual(
+            {line["event"] for line in lines},
+            {"backup.login_busy", "backup.login_not_stored_yet"},
+        )
         for line in lines:
             self.assertEqual(line["level"], "warning")
             self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})

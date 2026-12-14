@@ -12,6 +12,7 @@ settings and sign-ins all lie below that one folder, in the layout most users ha
 from __future__ import annotations
 
 import atexit
+import contextlib
 import os
 import shutil
 import site
@@ -73,7 +74,17 @@ def isolated(environment: dict[str, str], root: Path) -> dict[str, str]:
 
 def _remove(root: Path, owner: int) -> None:
     if os.getpid() == owner:  # not in a forked child
+        _close_process_locks()
         shutil.rmtree(root, ignore_errors=True)
+
+
+def _close_process_locks() -> None:
+    """The lock adapter keeps its lock files open until the process ends (F-536-1). On
+    Windows an open file keeps its folder, so the run's folder stayed in %TEMP%."""
+    system = sys.modules.get("quiltor.infrastructure.platform.system")
+    if system is not None:
+        with contextlib.suppress(Exception):
+            system.process_locks().close_for_tests()
 
 
 def _isolate() -> None:

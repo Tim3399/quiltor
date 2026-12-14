@@ -6,16 +6,19 @@ import base64
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable
 from contextlib import suppress
 from ctypes import wintypes
 from pathlib import Path
+from secrets import token_hex
 
 from quiltor.infrastructure.platform import directories, system
 from quiltor.infrastructure.platform.ports import (
@@ -49,6 +52,53 @@ class InMemoryCredentialVault:
         self._secrets.pop(_key(service, account), None)
 
 
+#: How old the unfinished file of another process has to be before it counts as stopped. A
+#: write takes milliseconds; this only has to outlast a very slow disk (T-529).
+LEFTOVER_AGE = 600.0
+#: How long a read or a write of the vault file waits while another process has it open: about
+#: 1.55 s in all, the steps of the other waits for a held file (T-535).
+HELD_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4, 0.8)
+#: Windows refuses with these while another process has the file open: access denied (a
+#: replace onto a file being read), sharing and lock violation.
+_HELD_WINERRORS = (5, 32, 33)
+
+
+def _while_another_holds[T](action: Callable[[], T]) -> T:
+    """`action`, again for a moment while another process has the vault file open (F-529-4).
+
+    Windows lets no file be replaced while another process reads it, and no file be read while
+    it is being replaced. Every Quiltor process reads before it writes, so two of them meet
+    here. After the last step the refusal is raised as it is: a read that failed is never "no
+    login", and a write that failed is never taken for stored.
+    """
+    for delay in (*HELD_RETRY_DELAYS, None):
+        try:
+            return action()
+        except PermissionError as error:
+            if not _held(error) or delay is None:
+                raise
+            time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
+def _held(error: PermissionError) -> bool:
+    """Refused because another process has the file open, not for want of rights.
+
+    A replace reports it with its WinError. A read does not: open() gives errno 13 without
+    one, as for a file this user may not read, so the system is asked who refuses (F-529-4).
+    While another Quiltor replaces the file, the system finds nobody by the time it is asked
+    (F-529-10): anything but "rights" is tried again, as the server does at its start.
+    """
+    if getattr(error, "winerror", None) in _HELD_WINERRORS:
+        return True
+    return isinstance(error.filename, str) and system.who_refuses(error.filename) != "rights"
+
+
+#: Marks the unfinished files of this process, drawn once (T-529).
+WRITER = "w" + token_hex(8)
+_MARK = re.compile(r"w[0-9a-f]{16}")
+
+
 class RestrictedFileCredentialVault:
     """0600 file fallback for headless systems without a keychain service.
 
@@ -73,7 +123,7 @@ class RestrictedFileCredentialVault:
         # readable in a moment, and taken for "empty", the next write dropped every other entry
         # (T-523).
         try:
-            stored = self.path.read_bytes()
+            stored = _while_another_holds(self.path.read_bytes)
         except FileNotFoundError:
             # A start that ended while a broken file was being replaced: the old one is aside
             # already, the new one is complete but not in its place yet.
@@ -97,8 +147,27 @@ class RestrictedFileCredentialVault:
         return self.path.with_name(f"{self.path.name}.new")
 
     def _unfinished(self) -> list[Path]:
-        """What a write that was stopped left beside the vault. `_load` never reads these."""
-        return list(self.path.parent.glob(f".{self.path.name}.*.tmp"))
+        """What a stopped write left beside the vault. `_load` never reads these.
+
+        Not the file another process is writing right now (T-529): taking it away made that
+        process's write fail and lose a renewed login. Its name carries a mark drawn once by
+        the process that writes it, not the process id: two containers on one config folder
+        both run as process 1. A file of another writer counts as stopped only once it is
+        LEFTOVER_AGE old; a name without a mark is from a version before this one.
+        """
+        own = f".{self.path.name}.{WRITER}."
+        others = f".{self.path.name}."
+        now = time.time()
+        found = []
+        for path in self.path.parent.glob(f".{self.path.name}.*.tmp"):
+            writer = path.name[len(others) :].split(".", 1)[0]
+            if path.name.startswith(own) or not _MARK.fullmatch(writer):
+                found.append(path)
+                continue
+            with suppress(OSError):
+                if now - path.stat().st_mtime > LEFTOVER_AGE:
+                    found.append(path)
+        return found
 
     def _written(self, secrets: dict[str, str]) -> Path:
         """A complete new file beside the vault, under a name nobody reads."""
@@ -112,7 +181,7 @@ class RestrictedFileCredentialVault:
                 leftover.unlink(missing_ok=True)
         # mkstemp creates it with 0600, so no byte is ever readable for others.
         handle, name = tempfile.mkstemp(
-            prefix=f".{self.path.name}.", suffix=".tmp", dir=self.path.parent
+            prefix=f".{self.path.name}.{WRITER}.", suffix=".tmp", dir=self.path.parent
         )
         written = Path(name)
         try:
@@ -131,11 +200,17 @@ class RestrictedFileCredentialVault:
             # First: without the vault itself, a replacement would be taken for it.
             for leftover in (self._replacement, *self._unfinished()):
                 leftover.unlink(missing_ok=True)
-            self.path.unlink(missing_ok=True)
+            _while_another_holds(lambda: self.path.unlink(missing_ok=True))
             return
         written = self._written(secrets)
         try:
-            written.replace(self.path)
+            try:
+                _while_another_holds(lambda: written.replace(self.path))
+            except FileNotFoundError:
+                # Taken away by another process that took it for a stopped write, after a
+                # clock jump or by a version before this one: written once more (T-529).
+                written = self._written(secrets)
+                _while_another_holds(lambda: written.replace(self.path))
         except OSError:
             with suppress(OSError):
                 written.unlink()
@@ -406,6 +481,9 @@ def default_credential_vault(on_set_aside: Callable[[], None] | None = None) -> 
 
 
 __all__ = [
+    "HELD_RETRY_DELAYS",
+    "LEFTOVER_AGE",
+    "WRITER",
     "InMemoryCredentialVault",
     "LinuxSecretServiceCredentialVault",
     "MacOsKeychainCredentialVault",

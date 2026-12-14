@@ -6,7 +6,10 @@ import ast
 import base64
 import json
 import os
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -15,8 +18,11 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.infrastructure.platform import directories
+from quiltor.infrastructure.platform import directories, system
+from quiltor.infrastructure.platform.adapters import credentials
 from quiltor.infrastructure.platform.adapters.credentials import (
+    LEFTOVER_AGE,
+    WRITER,
     InMemoryCredentialVault,
     LinuxSecretServiceCredentialVault,
     RestrictedFileCredentialVault,
@@ -41,6 +47,7 @@ from quiltor.infrastructure.platform.runtime_target import (
     parse_profile,
     target_for_profile,
 )
+from tests.python.narrowing import present
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -66,6 +73,40 @@ def profile_document(**overrides):
     }
     document.update(overrides)
     return document
+
+
+#: Another Quiltor process that stores again and again for two seconds, as a renewal does.
+REWRITER = r"""
+import sys, time
+from pathlib import Path
+from unittest.mock import MagicMock
+from quiltor.infrastructure.platform.adapters import credentials
+
+vault = getattr(credentials, sys.argv[1])(Path(sys.argv[2]), MagicMock())
+if isinstance(vault, credentials.WindowsDpapiCredentialVault):
+    vault._protect = vault._unprotect = lambda payload: payload
+print("writing", flush=True)
+end, count = time.monotonic() + 2.0, 0
+while time.monotonic() < end:
+    count += 1
+    vault.write("service", "account", str(count))
+"""
+
+#: Opens the file without any sharing for half a second: no read, no replace meanwhile.
+UNSHARED_HOLDER = r"""
+import ctypes, sys, time
+from ctypes import wintypes
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.CreateFileW.restype = wintypes.HANDLE
+kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+    ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+handle = kernel.CreateFileW(sys.argv[1], 0x80000000, 0, None, 3, 0x80, None)
+assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+print("open", flush=True)
+time.sleep(0.5)
+kernel.CloseHandle(handle)
+"""
 
 
 class BuildProfileTests(unittest.TestCase):
@@ -494,6 +535,179 @@ class DpapiFileTests(unittest.TestCase):
         vault.path.with_name(".vault.stopped.tmp").write_bytes(b"secret")
         vault.delete("service", "account")
         self.assertEqual(self._files(vault), {})
+
+    def test_the_file_another_process_is_writing_stays(self):
+        """T-529: taking it away made the other process's write fail and lose a renewal."""
+        # Another writer, maybe with the same process id in another container (F-529-1).
+        other = "w" + "0" * 16 if WRITER != "w" + "0" * 16 else "w" + "1" * 16
+        for step in ("write", "delete"):
+            with self.subTest(step):
+                vault = self._vault()
+                vault.write("service", "account", "old")
+                writing = vault.path.with_name(f".vault.{other}.abc.tmp")
+                stopped = vault.path.with_name(f".vault.{other}.def.tmp")
+                own = vault.path.with_name(f".vault.{WRITER}.ghi.tmp")
+                for leftover in (writing, stopped, own):
+                    leftover.write_bytes(b"secret")
+                long_ago = time.time() - LEFTOVER_AGE - 1
+                os.utime(stopped, (long_ago, long_ago))
+                if step == "write":
+                    vault.write("service", "account", "new")
+                else:
+                    vault.delete("service", "account")
+                self.assertTrue(writing.exists(), "the file another process is writing")
+                self.assertFalse(stopped.exists(), "what a stopped process left long ago")
+                self.assertFalse(own.exists(), "what this process left")
+
+    def test_a_file_taken_away_by_another_cleanup_is_written_again(self):
+        """Another process took it for a stopped write: after a clock jump, or an older
+        version that knows no writer marks (T-529)."""
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        real = Path.replace
+        taken = []
+
+        def taken_away_once(path, target):
+            if path.suffix == ".tmp" and not taken:
+                taken.append(path)
+                path.unlink()
+            return real(path, target)
+
+        with patch.object(Path, "replace", taken_away_once):
+            vault.write("service", "account", "new")
+        self.assertEqual(len(taken), 1)
+        self.assertEqual(vault.read("service", "account"), "new")
+        self.assertEqual(set(self._files(vault)), {"vault"})
+
+    @staticmethod
+    def _held(name: str = "replace", path: object = None) -> PermissionError:
+        """What Windows raises while another process has the file open (F-529-4).
+
+        A replace carries WinError 5. A read carries only errno 13 and the file's name, as a
+        file without rights does; there the system is asked who refuses.
+        """
+        if name == "read_bytes":
+            return PermissionError(13, "Permission denied", str(path))
+        error = PermissionError(13, "Access is denied", None, 5)
+        if getattr(error, "winerror", None) != 5:
+            setattr(error, "winerror", 5)  # noqa: B010  # not set on POSIX
+        return error
+
+    def test_a_vault_file_another_process_has_open_is_read_and_written_a_moment_later(self):
+        for name in ("read_bytes", "replace"):
+            with self.subTest(name):
+                vault = self._vault()
+                vault.write("service", "account", "old")
+                real, refused = getattr(Path, name), []
+
+                def held_twice(path, *args, real=real, refused=refused, name=name):
+                    the_vault = path.name == "vault" or path.suffix == ".tmp"
+                    if the_vault and len(refused) < 2:
+                        refused.append(path)
+                        raise self._held(name, path)
+                    return real(path, *args)
+
+                with (
+                    patch.object(Path, name, held_twice),
+                    patch.object(credentials.system, "who_refuses", return_value="holder"),
+                ):
+                    vault.write("service", "account", "new")
+                self.assertEqual(len(refused), 2)
+                self.assertEqual(vault.read("service", "account"), "new")
+
+    def test_a_vault_file_this_user_may_not_read_is_an_error_at_once(self):
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        refused = self._held("read_bytes", vault.path)
+        with (
+            patch.object(Path, "read_bytes", side_effect=refused) as read,
+            patch.object(credentials.system, "who_refuses", return_value="rights"),
+            self.assertRaises(PermissionError),
+        ):
+            vault.read("service", "account")
+        self.assertEqual(read.call_count, 1, "no rights is no reason to wait")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
+    def test_a_vault_file_another_quiltor_keeps_writing_is_always_read(self):
+        """F-529-10: while another process replaces the file, a read is refused, and by the
+        time the system is asked, nobody holds it any more."""
+        vault = self._vault()
+        vault.write("service", "account", "0")
+        writer = subprocess.Popen(
+            [sys.executable, "-c", REWRITER, type(vault).__name__, str(vault.path)],
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(credentials.__file__).parents[4])},
+        )
+        self.addCleanup(present(writer.stdout).close)
+        self.addCleanup(writer.wait, 30)
+        self.assertEqual(present(writer.stdout).readline().strip(), "writing")
+        reads = 0
+        while writer.poll() is None:
+            self.assertIsNotNone(vault.read("service", "account"))
+            reads += 1
+            # A moment between reads, as between two requests: reading without a pause would
+            # leave the writer no moment to replace the file, which no person causes.
+            time.sleep(0.002)
+        self.assertEqual(writer.returncode, 0)
+        self.assertGreater(reads, 50, "read while the other one wrote")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
+    def test_a_vault_file_another_process_holds_unshared_is_read_after_it(self):
+        """A real foreign handle without sharing, as an editor or a scanner keeps it."""
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        holder = subprocess.Popen(
+            [sys.executable, "-c", UNSHARED_HOLDER, str(vault.path)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(present(holder.stdout).close)
+        self.addCleanup(holder.wait, 10)
+        self.assertEqual(present(holder.stdout).readline().strip(), "open")
+        self.assertEqual(vault.read("service", "account"), "old")
+        vault.write("service", "account", "new")
+        self.assertEqual(vault.read("service", "account"), "new")
+
+    def test_a_vault_file_held_too_long_is_an_error_not_empty_and_not_stored(self):
+        for name in ("read_bytes", "replace"):
+            with self.subTest(name):
+                vault = self._vault()
+                vault.write("service", "account", "old")
+                before = self._files(vault)
+                with (
+                    patch.object(credentials, "HELD_RETRY_DELAYS", (0.01,)),
+                    patch.object(Path, name, side_effect=self._held(name, vault.path)),
+                    patch.object(credentials.system, "who_refuses", return_value="holder"),
+                    self.assertRaises(PermissionError),
+                ):
+                    vault.write("service", "account", "new")
+                self.assertEqual(self._files(vault), before)
+                self.assertEqual(vault.read("service", "account"), "old")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
+    def test_a_vault_file_another_process_reads_is_written_after_it(self):
+        """A real second process holds the file open for reading, as Windows sees it."""
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        holder = subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import sys, time\n"
+                "with open(sys.argv[1], 'rb') as held:\n"
+                "    print('open', flush=True)\n"
+                "    time.sleep(0.5)\n",
+                str(vault.path),
+            ],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(present(holder.stdout).close)
+        self.addCleanup(holder.wait, 10)
+        self.assertEqual(present(holder.stdout).readline().strip(), "open")
+        vault.write("service", "account", "new")
+        self.assertEqual(vault.read("service", "account"), "new")
 
     def test_every_file_is_created_for_its_owner_only(self):
         """Seen at the call, so it is checked on Windows as well."""
