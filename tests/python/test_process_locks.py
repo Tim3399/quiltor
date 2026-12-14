@@ -325,14 +325,16 @@ class ProcessLockTests(unittest.TestCase):
                     pass
         self.assertEqual(raised.exception.errno, errno.ENOSPC)
 
-    @unittest.skipUnless(sys.platform == "win32", "a file held open without sharing is Windows")
+    @unittest.skipUnless(
+        system.os_name() == "windows", "a file held open without sharing is Windows"
+    )
     def test_a_lock_file_another_program_keeps_open_is_busy_not_missing(self) -> None:
         # F-536-9: a real handle without sharing (a virus scanner, a backup tool).
-        assert sys.platform == "win32"
         import ctypes
         from ctypes import wintypes
 
-        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        library: Any = vars(ctypes)["WinDLL"]  # absent from the types of the other platforms
+        kernel = library("kernel32", use_last_error=True)
         kernel.CreateFileW.restype = wintypes.HANDLE
         kernel.CreateFileW.argtypes = (
             wintypes.LPCWSTR,
