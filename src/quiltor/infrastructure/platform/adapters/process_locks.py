@@ -51,6 +51,9 @@ _UNAVAILABLE = frozenset(
     )
     if code is not None
 )
+#: Windows: another program has the lock file open without sharing it (sharing violation,
+#: lock violation). Busy for now, not a system without locks.
+_HELD_OPEN = frozenset({32, 33})
 
 
 class Unavailable(Exception):
@@ -119,13 +122,13 @@ class ByteRangeLocks:
         mine: set[tuple[str, int]] = self._mine.__dict__.setdefault("held", set())
         if (path, key) in mine:
             raise RuntimeError("A thread holds a process lock key once at a time.")
+        deadline = time.monotonic() + max(timeout, 0.0)
         try:
-            descriptor = self._descriptor(path)
+            descriptor = self._descriptor(path, deadline)
         except Unavailable as unavailable:
             self._unavailable_here(path, unavailable.errno_name)
             yield "unavailable"
             return
-        deadline = time.monotonic() + max(timeout, 0.0)
         turns = self._enter(path, key)
         try:
             try:
@@ -157,20 +160,33 @@ class ByteRangeLocks:
 
     # ------------------------------------------------------------------ the descriptor
 
-    def _descriptor(self, path: str) -> int:
-        """The one descriptor of this lock file in this process, opened on first use."""
-        with self._table:
-            descriptor = self._descriptors.get(path)
-            if descriptor is not None:
-                return descriptor
-            try:
-                descriptor = self._ranges.open(path)
-            except OSError as error:
-                if error.errno in _UNAVAILABLE:
-                    raise Unavailable(errno_name(error.errno)) from error
-                raise
-            self._descriptors[path] = descriptor
-            return descriptor
+    def _descriptor(self, path: str, deadline: float) -> int:
+        """The one descriptor of this lock file in this process, opened on first use.
+
+        A file another program has open without sharing it (Windows: a sharing or lock
+        violation) is busy, not a system without locks: it is waited for like a held byte
+        (F-536-9). Waiting happens outside the table, so other files stay reachable."""
+        tries = 0
+        while True:
+            with self._table:
+                descriptor = self._descriptors.get(path)
+                if descriptor is not None:
+                    return descriptor
+                try:
+                    descriptor = self._ranges.open(path)
+                except OSError as error:
+                    if getattr(error, "winerror", None) not in _HELD_OPEN:
+                        if error.errno in _UNAVAILABLE:
+                            raise Unavailable(errno_name(error.errno)) from error
+                        raise
+                else:
+                    self._descriptors[path] = descriptor
+                    return descriptor
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise ProcessLockTimeout()
+            time.sleep(min(RETRY_DELAYS[min(tries, len(RETRY_DELAYS) - 1)], left))
+            tries += 1
 
     def close_for_tests(self) -> None:
         """What the end of the process does: only for a test's own table, never in Quiltor."""

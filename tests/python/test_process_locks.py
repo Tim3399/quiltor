@@ -325,6 +325,51 @@ class ProcessLockTests(unittest.TestCase):
                     pass
         self.assertEqual(raised.exception.errno, errno.ENOSPC)
 
+    @unittest.skipUnless(sys.platform == "win32", "a file held open without sharing is Windows")
+    def test_a_lock_file_another_program_keeps_open_is_busy_not_missing(self) -> None:
+        # F-536-9: a real handle without sharing (a virus scanner, a backup tool).
+        import ctypes
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.restype = wintypes.HANDLE
+        kernel.CreateFileW.argtypes = (
+            wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            wintypes.DWORD,
+            wintypes.HANDLE,
+        )
+        handle = kernel.CreateFileW(str(self.file), 0x80000000, 0, None, 4, 0x80, None)
+        self.assertNotEqual(handle, wintypes.HANDLE(-1).value)
+        closed = threading.Event()
+
+        def close() -> None:
+            if not closed.is_set():
+                closed.set()
+                kernel.CloseHandle(handle)
+
+        self.addCleanup(close)
+        reported: list[str] = []
+        self.locks.report_unavailable_to(reported.append)
+        started = time.monotonic()
+        with self.assertRaises(ProcessLockTimeout):
+            with self.locks.hold(self.file, X, timeout=0.3):
+                pass
+        self.assertGreaterEqual(time.monotonic() - started, 0.3, "it waited")
+        threading.Timer(0.3, close).start()
+        with self.locks.hold(self.file, X, timeout=5) as state:
+            self.assertEqual(state, "held")
+        self.assertEqual(reported, [], "a busy file is not a system without locks")
+
+    def test_a_refused_lock_file_is_still_a_system_without_locks(self) -> None:
+        refused = OSError(errno.EACCES, "denied")
+        with patch.object(self.locks._ranges, "open", side_effect=refused):
+            with self.locks.hold(self.file, X, timeout=5) as state:
+                self.assertEqual(state, "unavailable")
+
 
 if __name__ == "__main__":
     unittest.main()
