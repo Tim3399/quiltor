@@ -135,6 +135,16 @@ export const shared = {
   draftsExpiringGone: "If it is no longer there, download the draft.",
   draftsWithoutWorldListOne:
     "The world of this draft isn't there right now. Download it to keep it. It will be deleted from this browser on {date}.",
+  draftsWithoutWorldOneNoDate:
+    "One draft belongs to a world that isn't there right now. Download it to keep it.",
+  draftsWithoutWorldManyNoDate:
+    "{n} drafts belong to worlds that aren't there right now. Download them to keep them.",
+  draftsWithoutWorldListOneNoDate:
+    "The world of this draft isn't there right now. Download it to keep it.",
+  draftsSomeWithoutWorldListNoDate:
+    "Some worlds of these drafts aren't there right now. Download what you want to keep.",
+  draftsWithoutWorldListManyNoDate:
+    "The worlds of these drafts aren't there right now. Download what you want to keep.",
   draftsSomeWithoutWorldList:
     "Some worlds of these drafts aren't there right now. Download what you want to keep. The oldest draft will be deleted from this browser on {date}.",
   draftsWithoutWorldListMany:

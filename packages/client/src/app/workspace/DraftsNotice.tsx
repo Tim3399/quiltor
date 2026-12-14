@@ -188,7 +188,14 @@ export function DraftsNotice({
   const ids = useMemo(() => new Set(shown.map(({ found }) => found.worldId)), [shown]);
   if (shown.length === 0) return null;
 
-  const oldest = Math.min(...shown.map(({ found }) => found.draft.savedAt));
+  // Without the lock API a draft of a gone world is never deleted from here: no day is named
+  // for it, and the day of the others comes from drafts whose world is there (D-T-528-9).
+  const dated = canTellOpenPages();
+  const noDate = dated ? ("" as const) : ("NoDate" as const);
+  const counted = dated ? shown : shown.filter(({ place }) => place !== "gone");
+  const oldest = Math.min(
+    ...(counted.length > 0 ? counted : shown).map(({ found }) => found.draft.savedAt),
+  );
   const ends = oldest + DRAFT_LIFETIME_MS;
   // The day the oldest draft reaches its end, also when that has passed (T-528).
   const date = new Date(ends).toLocaleDateString(locale, {
@@ -199,8 +206,8 @@ export function DraftsNotice({
   const text =
     count("gone") === shown.length
       ? shown.length === 1
-        ? t("draftsWithoutWorldOne", { date })
-        : t("draftsWithoutWorldMany", { n: shown.length, date })
+        ? t(`draftsWithoutWorldOne${noDate}`, { date })
+        : t(`draftsWithoutWorldMany${noDate}`, { n: shown.length, date })
       : shown.length === 1
         ? t(
             first.place === "trash"
@@ -240,11 +247,12 @@ export function DraftsNotice({
           // again (T-528).
           body={
             count("gone") === shown.length
-              ? t(shown.length === 1 ? "draftsWithoutWorldListOne" : "draftsWithoutWorldListMany", {
-                  date,
-                })
+              ? t(
+                  `${shown.length === 1 ? "draftsWithoutWorldListOne" : "draftsWithoutWorldListMany"}${noDate}`,
+                  { date },
+                )
               : count("gone") > 0
-                ? t("draftsSomeWithoutWorldList", { date })
+                ? t(`draftsSomeWithoutWorldList${noDate}`, { date })
                 : undefined
           }
           onDeleted={() => setRound((count) => count + 1)}
