@@ -18,6 +18,7 @@ import type { SnapshotInfo, VersionDiffProjection } from "../history";
 import { type FigureNode, type FigureState, kindLabel } from "../story-world";
 import { ChapterHistoryPanel } from "./ChapterHistoryPanel";
 import { ChapterTurnAffordance, type ChapterTurnTarget } from "./ChapterTurnAffordance";
+import { holdScrollUntilStable } from "./holdScrollUntilStable";
 import {
   advanceChapterOverscroll,
   CHAPTER_OVERSCROLL_REGRIP_GRACE_MS,
@@ -32,15 +33,14 @@ import {
   chapterTouchNavigation,
   idleChapterTouch,
 } from "./chapterTouchTurn";
-import { holdScrollUntilStable } from "./holdScrollUntilStable";
 import {
   type EditorTextSelection,
   type EditorViewSelection,
   ManuscriptEditor,
-  type ManuscriptEditorHandle,
   NO_ISSUES,
   NO_MENTIONS,
   NO_SEARCH_MATCHES,
+  type ManuscriptEditorHandle,
 } from "./ManuscriptEditor";
 import type { Chapter, EntityMention, TextMark, WritingIssue } from "./model";
 import { SearchNavigation } from "./SearchNavigation";

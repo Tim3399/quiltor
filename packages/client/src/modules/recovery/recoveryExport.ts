@@ -1,7 +1,7 @@
-import type { VersionedDocument } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { FigureState } from "../story-world";
 import type { StoryboardState } from "../storyboard";
+import type { VersionedDocument } from "../../platform";
 
 export interface RecoveryDocuments {
   manuscript: Manuscript;

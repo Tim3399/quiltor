@@ -1,4 +1,5 @@
 import type { MessageKey } from "../../i18n";
+import type { AssistantProposalSkipReason } from "./proposals";
 import type {
   AssistantClaimStatus,
   AssistantHistoryMessage,
@@ -6,7 +7,6 @@ import type {
   AssistantProposal,
   AssistantReply,
 } from "./model";
-import type { AssistantProposalSkipReason } from "./proposals";
 
 export type AssistantEntry = {
   id: string;

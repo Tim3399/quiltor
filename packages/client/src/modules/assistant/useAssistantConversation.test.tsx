@@ -1,8 +1,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { quiltorClient } from "../../platform";
-import type { FigureState } from "../story-world";
 import type { AssistantProposal } from "./model";
+import type { FigureState } from "../story-world";
 import { applyAssistantProposalsWithResult, scopeAssistantProposals } from "./proposals";
 import { useAssistantConversation } from "./useAssistantConversation";
 

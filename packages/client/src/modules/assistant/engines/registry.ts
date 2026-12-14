@@ -1,7 +1,7 @@
 import type { ComponentType } from "react";
 import { TEST_PROFILE_SLOT } from "./cloud/testProfile";
-import type { AssistantEngineWire, ClientEngineExecutor, ClientEngineKind } from "./types";
 import { WEBLLM_SLOT } from "./webllm/webllmSlot";
+import type { AssistantEngineWire, ClientEngineExecutor, ClientEngineKind } from "./types";
 
 /**
  * One browser engine as the assistant drawer offers it: the executor that answers relay

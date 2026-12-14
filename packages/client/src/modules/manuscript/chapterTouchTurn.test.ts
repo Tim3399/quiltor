@@ -4,8 +4,8 @@ import {
   advanceChapterTouch,
   beginChapterTouch,
   CHAPTER_TOUCH_THRESHOLD_PX,
-  type ChapterTouchState,
   chapterTouchNavigation,
+  type ChapterTouchState,
 } from "./chapterTouchTurn";
 
 type HasTarget = (direction: ChapterOverscrollDirection) => boolean;

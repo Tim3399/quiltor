@@ -21,9 +21,9 @@ export { StoryNodeFavouritesScene } from "./StoryNodeFavouritesScene";
 export { canonicalTimelineOrder, insertTimelineMoment } from "./timeline/order";
 export { momentBoundaryTimeLabel, momentTimeLabel } from "./timeline/timelinePresentation";
 export { normalizeTimeSystem } from "./timeline/timeSystem";
-export type { DamagedWorldActions } from "./worlds/DamagedWorldEntry";
 export { ExamplePreviewNotice } from "./worlds/ExamplePreviewNotice";
 export { WorldDamagedNotice } from "./worlds/WorldDamagedNotice";
+export type { DamagedWorldActions } from "./worlds/DamagedWorldEntry";
 export { WorldGate } from "./worlds/WorldGate";
 
 export const loadFigureWorkspace = () =>

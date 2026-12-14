@@ -5,8 +5,8 @@ import {
   defaultUiLocale,
   isUiLocale,
   localeManifest,
-  type MessageKey,
   messageCatalog,
+  type MessageKey,
   type UiLocale,
 } from "./catalogs";
 

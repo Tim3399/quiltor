@@ -1,5 +1,5 @@
+import { useId, useRef, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
-import { type HTMLAttributes, type ReactNode, type RefObject, useId, useRef } from "react";
 import { useOverlayFocus } from "../../internal/useOverlayFocus";
 import { IconButton } from "../../primitives/IconButton";
 import "./Dialog.css";

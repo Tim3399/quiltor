@@ -1,5 +1,5 @@
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
-import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "../../components/Dialog";
 import { Button } from "../../primitives/Button";
 import "./ConfirmDialog.css";
