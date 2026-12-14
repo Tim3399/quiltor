@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import unittest
@@ -415,10 +416,12 @@ class RenderTokenTests(HostedHarness):
         )
         for _ in range(3):
             self.issue(alice, world)
-        status, _, _, _ = self.request(
+        status, _, body, _ = self.request(
             "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: alice}
         )
-        self.assertEqual(status, 500, "a full store answers 500 until tokens expire")
+        # Busy, not broken: a code of its own the author may retry once tokens expire (D-667).
+        self.assertEqual(status, 503)
+        self.assertEqual(json.loads(body)["error"], {"code": "pdf.render_busy", "retryable": True})
 
 
 class MasterTokenTests(HostedHarness):

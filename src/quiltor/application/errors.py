@@ -118,6 +118,12 @@ class PdfExportUnavailable(ApplicationNotSupported):
     code = "pdf.unavailable"
 
 
+class PdfRenderBusy(ApplicationUnavailable):
+    """Every one-shot token of the PDF render is taken: retry once some expire (D-667)."""
+
+    code = "pdf.render_busy"
+
+
 #: The only things a failed PDF render may say about itself. Chosen by the renderer from
 #: stderr, never copied from it: stderr can carry the render URL with its one-shot token.
 PDF_FAILURE_CATEGORIES = (

@@ -27,6 +27,7 @@ export const common = {
     "The project is currently locked for writes. Your draft is preserved. Try again or rescue the draft.",
   errorStorageSchemaNewer:
     "This data comes from a newer version of Quiltor. Update Quiltor and try again. Your current state is unchanged.",
+  errorPdfRenderBusy: "Too many book PDFs are being made right now. Try again in a minute.",
   errorBackupPreviewFailed: "The backup could not be opened for preview. It may be damaged.",
   errorBackupContentIntegrity:
     "This version is damaged and cannot be restored. Your current state is unchanged.",
