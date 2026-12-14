@@ -25,6 +25,7 @@ export function DraftOfferDialog({
   family,
   draft,
   unreadable,
+  expired = false,
   items,
   busy,
   overdue = false,
@@ -37,6 +38,8 @@ export function DraftOfferDialog({
   family: DocumentFamily;
   draft: PageDraft;
   unreadable: boolean;
+  /** Past its lifetime: closing deletes it, which the offer says (T-528). */
+  expired?: boolean;
   items: readonly string[];
   busy: boolean;
   /** Taken over a while ago and not answered: it may be closed now, the outcome is unclear. */
@@ -90,6 +93,7 @@ export function DraftOfferDialog({
       <p id={descriptionId}>
         {unreadable ? t("draftOfferUnreadable") : t("draftOfferBody", { time, items: affected })}
       </p>
+      {expired && <p>{t("draftOfferExpired")}</p>}
       {busy && overdue && (
         <Alert tone="warning" role="status">
           {t("draftAdoptUnclear")}

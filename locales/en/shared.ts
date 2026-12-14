@@ -107,6 +107,7 @@ export const shared = {
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:
     "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",
+  draftOfferExpired: "This draft has expired. Closing it deletes it.",
   draftOfferUnreadable:
     "This draft comes from another version of Quiltor and can't be restored. You can download the text.",
   draftNoSpace:

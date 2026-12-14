@@ -36,6 +36,8 @@ export interface DraftOffer {
   found: FoundDraft;
   /** Written by another version, in a shape this one cannot send. */
   unreadable: boolean;
+  /** Past its lifetime: closing the offer deletes it (T-528). */
+  expired: boolean;
 }
 
 export interface ServerVersions {
@@ -444,7 +446,11 @@ export function useDrafts({
           continue;
         }
         noteLook({ draftLook: `offered:${found.page}` });
-        setOffer({ found, unreadable: !isDocumentV1(found.family, found.draft.value) });
+        setOffer({
+          found,
+          unreadable: !isDocumentV1(found.family, found.draft.value),
+          expired: isExpired(found),
+        });
         return;
       }
       noteLook({ draftLook: `none ${seen.join(" ")} waiting=${[...waitFor].join(",")}` });

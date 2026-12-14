@@ -109,6 +109,7 @@ export const shared = {
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:
     "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",
+  draftOfferExpired: "Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht.",
   draftOfferUnreadable:
     "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
   draftNoSpace:

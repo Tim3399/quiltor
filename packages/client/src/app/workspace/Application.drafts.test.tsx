@@ -789,6 +789,9 @@ describe("an expired draft (T-528)", () => {
     renderApp();
     await offer();
     expect(wasSeen(ADA, listDrafts(ADA)[0].key)).toBe(true);
+    expect(
+      screen.getByText("Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht."),
+    ).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
     await waitFor(noOffer);
     expect(drafts()).toEqual([]);

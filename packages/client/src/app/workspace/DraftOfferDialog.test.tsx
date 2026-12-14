@@ -1,4 +1,4 @@
-import { act, render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { DraftOfferDialog } from "./DraftOfferDialog";
@@ -12,7 +12,7 @@ afterEach(() => {
   visibility = "visible";
 });
 
-function offer(onSeen: () => void) {
+function offer(onSeen: () => void, expired = false) {
   Object.defineProperty(document, "visibilityState", {
     configurable: true,
     get: () => visibility,
@@ -23,6 +23,7 @@ function offer(onSeen: () => void) {
         family="manuscript"
         draft={{ family: "manuscript", savedAt: Date.now(), value: { chapters: [] } }}
         unreadable={false}
+        expired={expired}
         items={[]}
         busy={false}
         error=""
@@ -36,6 +37,18 @@ function offer(onSeen: () => void) {
 }
 
 describe("the offer of a draft", () => {
+  const SENTENCE = "Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht.";
+
+  it("says that closing deletes an expired draft (T-528)", () => {
+    offer(() => {}, true);
+    expect(screen.getByText(SENTENCE)).toBeVisible();
+  });
+
+  it("says nothing of deleting for a draft that has not expired", () => {
+    offer(() => {});
+    expect(screen.queryByText(SENTENCE)).toBeNull();
+  });
+
   it("is seen at once on a page in front", () => {
     const seen = vi.fn();
     offer(seen);

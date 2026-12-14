@@ -1360,6 +1360,7 @@ export function App() {
                 family={draftOffer.found.family}
                 draft={draftOffer.found.draft}
                 unreadable={draftOffer.unreadable}
+                expired={draftOffer.expired}
                 items={
                   draftOffer.unreadable
                     ? []
