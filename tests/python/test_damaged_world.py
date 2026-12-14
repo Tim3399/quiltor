@@ -586,6 +586,25 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         self.assertEqual((status, answer["error"]["code"]), (400, "backup.restore_failed"), answer)
         self.assertEqual(self.database.read_bytes(), before)
 
+    def test_a_defect_while_fetching_a_file_is_logged_as_one(self) -> None:
+        # F-537-5: the local history lacks the files, so the restore fetches them. A defect of
+        # ours while fetching is no fault of the server: 500, with its line in the log.
+        self.assertEqual(self._upload()[0], 200)
+        for path in Path(self.data.name).rglob("*"):
+            if path.is_file() and "blobs" in path.parts:
+                path.unlink()
+        before = self.database.read_bytes()
+        with patch(
+            "quiltor.infrastructure.backup.remote.fetch_blob", side_effect=KeyError("defect")
+        ):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/backup/restore",
+                {"worldId": self.world, "endpoint": self.endpoint},
+            )
+        self.assertEqual((status, answer["error"]["code"]), (500, "application.internal_error"))
+        self.assertEqual(self.database.read_bytes(), before)
+
     def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
         self.assertEqual(self._upload()[0], 200)
         _damage_text(self.database)
