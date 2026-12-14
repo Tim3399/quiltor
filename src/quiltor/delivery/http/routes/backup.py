@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from quiltor.application import ApplicationError, encode_document_v1
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import (
     BackupAuthorizationUnavailable,
     BackupEndpointNotConfigured,
@@ -24,6 +25,7 @@ from quiltor.application.backups import (
     BackupRestoreFailed,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
 from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
@@ -342,11 +344,18 @@ def restore_damaged(handler, request: Request, app) -> None:
     except OSError as exc:
         _observe_failure(app, "backup.damaged_restore_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
+    except BackupServerRefusedSignIn:
+        # As on the other backup routes: the author signs in again (F-537-7).
+        handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
+        )
+    except BackupContractError as exc:
+        # A version that fails its check: the server's fault if it sent it wrong, else this
+        # machine's. Anything else is a defect and goes to the server's own handler (F-537-7).
         _observe_failure(app, "backup.damaged_restore_failed", exc)
         handler.send_exception(
             BackupGatewayError(params={"operation": "restore_remote"})
-            if source == "server"
+            if source == "server" and exc.code in SERVER_CONTENT_CODES
             else BackupRestoreFailed()
         )
 

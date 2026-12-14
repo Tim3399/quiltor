@@ -7,6 +7,7 @@ them not one good backup was left -- silently, when the save itself worked.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import json
 import os
 import shutil
@@ -24,7 +25,8 @@ import _isolation  # noqa: F401
 
 from quiltor.application import decode_document_v1
 from quiltor.application.backup_manifest import BackupContractError
-from quiltor.application.backups import CopyCheck
+from quiltor.application.backups import BackupServerRefusedSignIn, CopyCheck
+from quiltor.application.backups.remote_stock import RemoteVersions
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.errors import WorldDamaged
 from quiltor.delivery.http import errors as http_errors
@@ -604,6 +606,72 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
             )
         self.assertEqual((status, answer["error"]["code"]), (500, "application.internal_error"))
         self.assertEqual(self.database.read_bytes(), before)
+
+    def _restore_damaged(self) -> tuple[int, Any]:
+        status, answer, _ = self.server.json(
+            "POST",
+            "/api/backups/damaged/restore",
+            {"worldId": self.world, "source": "server", "ref": ""},
+        )
+        return status, answer
+
+    def test_a_damaged_world_from_the_server_answers_each_failure_by_its_cause(self) -> None:
+        # F-537-7: a refused sign-in asks for a new one, a defect is a defect, and a file gone
+        # from the history since it was fetched is a race the author may repeat.
+        self.assertEqual(self._upload()[0], 200)
+        # A file that no longer opens: the world is damaged and offers the server's version.
+        with connection(self.database) as opened:
+            opened.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        for suffix in ("-wal", "-shm"):
+            Path(f"{self.database}{suffix}").unlink(missing_ok=True)
+        self.database.write_bytes(b"\0" * 100 + self.database.read_bytes()[100:])
+        self.server.json("GET", "/api/worlds")
+        for path in Path(self.data.name).rglob("*"):
+            if path.is_file() and "blobs" in path.parts:
+                path.unlink()
+        gather = RemoteVersions.prepare
+
+        def emptied(versions, *args, **kwargs):
+            return dataclasses.replace(gather(versions, *args, **kwargs), blobs={})
+
+        refused = BackupServerRefusedSignIn("Backup endpoint rejected the request (401).")
+        for name, patcher, expected in (
+            (
+                "refused",
+                patch("quiltor.infrastructure.backup.remote.snapshots", side_effect=refused),
+                (403, "backup.authorization_unavailable"),
+            ),
+            (
+                "defect",
+                patch(
+                    "quiltor.infrastructure.backup.remote.snapshots",
+                    side_effect=RecursionError("defect"),
+                ),
+                (500, "application.internal_error"),
+            ),
+            (
+                "file gone",
+                patch.object(RemoteVersions, "prepare", emptied),
+                (503, "application.unavailable"),
+            ),
+        ):
+            before = self._worlds_on_disk()
+            with self.subTest(name), patcher:
+                status, answer = self._restore_damaged()
+                self.assertEqual((status, answer["error"]["code"]), expected, answer)
+                if status == 503:
+                    self.assertTrue(answer["error"]["retryable"])
+                if name != "file gone":
+                    self.assertEqual(self._worlds_on_disk(), before, "the server was not reached")
+                else:
+                    # The damaged file is already set aside; the world stays damaged, offering
+                    # the same restore again.
+                    _, listed, _ = self.server.json("GET", "/api/worlds")
+                    entry = next(w for w in listed["worlds"] if w["id"] == self.world)
+                    self.assertTrue(entry.get("damaged"), entry)
+
+    def _worlds_on_disk(self) -> dict[str, bytes]:
+        return {p.name: p.read_bytes() for p in self.paths.worlds.rglob("*") if p.is_file()}
 
     def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
         self.assertEqual(self._upload()[0], 200)

@@ -15,6 +15,7 @@ from quiltor.application.backups.errors import (
 )
 from quiltor.application.backups.ports import RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+from quiltor.application.errors import ApplicationUnavailable
 
 #: What a check of the manifest and its files says when the backup server sent them wrong.
 SERVER_CONTENT_CODES = frozenset(
@@ -50,6 +51,14 @@ class RemoteStock:
 
     entry: dict[str, Any]
     blobs: dict[str, bytes]
+
+    def read(self, digest: str) -> bytes:
+        """A file of the version. One gone from the history since it was fetched fails before
+        the swap, as a race on this machine the author may simply repeat (F-537-7)."""
+        try:
+            return self.blobs[digest]
+        except KeyError:
+            raise ApplicationUnavailable(params={"operation": "restore_remote"}) from None
 
 
 def pick_snapshot(available: list[dict[str, Any]], snapshot_id: str) -> dict[str, Any]:
@@ -103,9 +112,7 @@ class RemoteVersions:
         """The version to restore and how to read its files: from `stock` without the
         network, else from the server."""
         if stock is not None:
-            blobs = stock.blobs
-            # A file gone from the history since fails before the swap.
-            return stock.entry, lambda digest: blobs[digest]
+            return stock.entry, stock.read
         if authorization is None:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
         entry = pick_snapshot(self._remote.snapshots(context, authorization), snapshot_id)
