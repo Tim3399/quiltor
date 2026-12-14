@@ -109,6 +109,14 @@ class WorldHeldByAnotherProcessTests(_World, unittest.TestCase):
         self.assertEqual(self._restore("local", backup)[0], 200)
         self.assertEqual(self._text(), TEXT)
 
+    def test_a_removal_waits_for_a_process_that_only_reads_the_world(self) -> None:
+        self._other_process(shared=True)
+        self.assertEqual(
+            self._post("/api/worlds/delete", {"id": self.world}), (503, "storage.locked")
+        )
+        self.assertFalse(self._in_trash())
+        self.assertEqual(self._text(), TEXT)
+
     # what stays as it was ----------------------------------------------------------------
     def test_two_processes_open_and_save_the_same_world_at_once(self) -> None:
         self._other_process(shared=True)

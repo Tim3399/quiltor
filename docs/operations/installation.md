@@ -217,6 +217,11 @@ and exports, holds text unencrypted like any browser profile, and stays when Qui
 Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the web view does not
 support shares, and what the window keeps would be copied along.
 
+The same goes for the data folder itself. Two Quiltor processes on one data folder keep each
+other from removing or restoring a world the other one uses through byte locks in
+`<data>/lifecycle.lock`. Many network shares do not honour such locks, or not between machines;
+where the system refuses them, Quiltor goes on without and logs `process_lock.unavailable` once.
+
 The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
 window runs on another port and does not see what is kept for 8843, and nothing it keeps itself is
 found by a later start, so it puts down no draft at all. What is kept for 8843 is not lost: it is
