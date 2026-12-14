@@ -623,6 +623,9 @@ class CloudConnectionTests(_LiveSyncServer):
         # shape or cut off are the server's fault, never 500 or 400.
         backups = type(self.application.application.backups)
         for mode in _WrongCloud.MODES:
+            # A body cut off mid-way is the connection's failure (D-T-518-3); the rest is the
+            # server's answer, and the gateway names that.
+            expected = "sync.unavailable" if mode == "cut_off" else "backup.gateway_failed"
             seen = self._failures()
             cloud = _WrongCloud(mode)
             self.addCleanup(cloud.close)
@@ -634,15 +637,11 @@ class CloudConnectionTests(_LiveSyncServer):
             ):
                 code, answer = self._restore(world_id)
                 self.assertEqual(code, 502, answer)
-                self.assertIn(
-                    answer["error"]["code"], {"backup.gateway_failed", "sync.unavailable"}
-                )
+                self.assertEqual(answer["error"]["code"], expected)
                 self.assertTrue(answer["error"]["retryable"])
                 code, answer = self.json_request("GET", "/api/backup/remote")
                 self.assertEqual(code, 502, answer)
-                self.assertIn(
-                    answer["error"]["code"], {"backup.gateway_failed", "sync.unavailable"}
-                )
+                self.assertEqual(answer["error"]["code"], expected)
                 self.assertEqual(seen, [], "nothing went unhandled")
 
     def test_a_backup_server_without_a_version_is_not_found(self) -> None:

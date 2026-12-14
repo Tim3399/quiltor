@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -549,6 +550,26 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         status, answer = self._upload()
         self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
         self.assertEqual(self._stored(), before)
+
+    def test_a_broken_version_at_the_backup_server_is_a_gateway_failure(self) -> None:
+        # The blobs come from the backup server; what fails their check there is its fault,
+        # not an invalid request (T-537). Nothing of the world changes.
+        self.assertEqual(self._upload()[0], 200)
+        digest = re.compile(r"[0-9a-f]{64}")
+        broken = 0
+        for path in [*self.root.rglob("*"), *Path(self.data.name).rglob("*")]:
+            if path.is_file() and digest.match(path.name):
+                path.write_bytes(b"kaputt")
+                broken += 1
+        self.assertGreater(broken, 0)
+        before = self.database.read_bytes()
+        status, answer, _ = self.server.json(
+            "POST",
+            "/api/backup/restore",
+            {"worldId": self.world, "endpoint": self.endpoint},
+        )
+        self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"), answer)
+        self.assertEqual(self.database.read_bytes(), before)
 
     def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
         self.assertEqual(self._upload()[0], 200)
