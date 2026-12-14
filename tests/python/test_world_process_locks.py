@@ -117,6 +117,27 @@ class WorldHeldByAnotherProcessTests(_World, unittest.TestCase):
         self.assertFalse(self._in_trash())
         self.assertEqual(self._text(), TEXT)
 
+    def test_opening_a_world_waits_for_another_process_like_any_other_request(self) -> None:
+        # F-536-10: the open route and the MCP server waited 0 s, every other way 1.55 s.
+        self._other_process()
+        status, code, took = self._timed("/api/worlds/open", {"id": self.world})
+        self.assertEqual((status, code), (503, "storage.locked"))
+        self.assertGreater(took, 1.0, "the open route waits like the others")
+        worlds = build_mcp_application_services(build_observability(), self.paths).worlds
+        started = time.monotonic()
+        with self.assertRaises(OSError):
+            worlds.open(self.world)
+        self.assertGreater(time.monotonic() - started, 1.0, "the MCP server waits as well")
+
+    def test_asking_for_the_backup_login_of_a_world_another_process_reads_does_not_wait(
+        self,
+    ) -> None:
+        self._other_process(shared=True)
+        started = time.monotonic()
+        status, _, _ = self.server.json("GET", f"/api/backup/login?world={self.world}")
+        self.assertEqual(status, 200)
+        self.assertLess(time.monotonic() - started, 1.0, "a lookup holds the world shared")
+
     # what stays as it was ----------------------------------------------------------------
     def test_two_processes_open_and_save_the_same_world_at_once(self) -> None:
         self._other_process(shared=True)

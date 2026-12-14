@@ -111,8 +111,13 @@ class SQLiteWorldRepository:
         paths: config.SQLitePaths,
         structured_logger: StructuredLogger | None = None,
         world_locks: WorldFileLocks | None = None,
+        *,
+        open_wait: float = 0,
     ) -> None:
         self.paths = paths
+        # How long an opening waits for another process: 0 where a caller may hold app.lock
+        # (the web app, which waits before it takes app.lock instead); the MCP server waits.
+        self._open_wait = open_wait
         self._structured_logger = structured_logger
         # The worlds' locks across processes (T-536); None in a host that is alone by design.
         self._world_locks = world_locks
@@ -365,7 +370,7 @@ class SQLiteWorldRepository:
         # Opening migrates, so creates a database that is missing: never while another process
         # removes the world (T-536). A world held so is busy, like one another program holds.
         reading = (
-            self._world_locks.reading(world_id)
+            self._world_locks.reading(world_id, wait=self._open_wait)
             if self._world_locks is not None and self.is_valid_id(world_id)
             else contextlib.nullcontext()
         )
