@@ -86,10 +86,12 @@ def _held(error: PermissionError) -> bool:
 
     A replace reports it with its WinError. A read does not: open() gives errno 13 without
     one, as for a file this user may not read, so the system is asked who refuses (F-529-4).
+    While another Quiltor replaces the file, the system finds nobody by the time it is asked
+    (F-529-10): anything but "rights" is tried again, as the server does at its start.
     """
     if getattr(error, "winerror", None) in _HELD_WINERRORS:
         return True
-    return isinstance(error.filename, str) and system.who_refuses(error.filename) == "holder"
+    return isinstance(error.filename, str) and system.who_refuses(error.filename) != "rights"
 
 
 #: Marks the unfinished files of this process, drawn once (T-529).

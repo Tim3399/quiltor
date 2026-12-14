@@ -75,6 +75,23 @@ def profile_document(**overrides):
     return document
 
 
+#: Another Quiltor process that stores again and again for two seconds, as a renewal does.
+REWRITER = r"""
+import sys, time
+from pathlib import Path
+from unittest.mock import MagicMock
+from quiltor.infrastructure.platform.adapters import credentials
+
+vault = getattr(credentials, sys.argv[1])(Path(sys.argv[2]), MagicMock())
+if isinstance(vault, credentials.WindowsDpapiCredentialVault):
+    vault._protect = vault._unprotect = lambda payload: payload
+print("writing", flush=True)
+end, count = time.monotonic() + 2.0, 0
+while time.monotonic() < end:
+    count += 1
+    vault.write("service", "account", str(count))
+"""
+
 #: Opens the file without any sharing for half a second: no read, no replace meanwhile.
 UNSHARED_HOLDER = r"""
 import ctypes, sys, time
@@ -609,6 +626,31 @@ class DpapiFileTests(unittest.TestCase):
         ):
             vault.read("service", "account")
         self.assertEqual(read.call_count, 1, "no rights is no reason to wait")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
+    def test_a_vault_file_another_quiltor_keeps_writing_is_always_read(self):
+        """F-529-10: while another process replaces the file, a read is refused, and by the
+        time the system is asked, nobody holds it any more."""
+        vault = self._vault()
+        vault.write("service", "account", "0")
+        writer = subprocess.Popen(
+            [sys.executable, "-c", REWRITER, type(vault).__name__, str(vault.path)],
+            stdout=subprocess.PIPE,
+            text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(credentials.__file__).parents[4])},
+        )
+        self.addCleanup(present(writer.stdout).close)
+        self.addCleanup(writer.wait, 30)
+        self.assertEqual(present(writer.stdout).readline().strip(), "writing")
+        reads = 0
+        while writer.poll() is None:
+            self.assertIsNotNone(vault.read("service", "account"))
+            reads += 1
+            # A moment between reads, as between two requests: reading without a pause would
+            # leave the writer no moment to replace the file, which no person causes.
+            time.sleep(0.002)
+        self.assertEqual(writer.returncode, 0)
+        self.assertGreater(reads, 50, "read while the other one wrote")
 
     @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
     def test_a_vault_file_another_process_holds_unshared_is_read_after_it(self):
