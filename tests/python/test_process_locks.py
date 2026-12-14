@@ -328,6 +328,7 @@ class ProcessLockTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "a file held open without sharing is Windows")
     def test_a_lock_file_another_program_keeps_open_is_busy_not_missing(self) -> None:
         # F-536-9: a real handle without sharing (a virus scanner, a backup tool).
+        assert sys.platform == "win32"
         import ctypes
         from ctypes import wintypes
 
