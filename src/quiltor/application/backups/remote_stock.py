@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,7 +14,7 @@ from quiltor.application.backups.types import BackupAuthorization, WorldBackupCo
 
 
 @contextlib.contextmanager
-def server_content() -> Iterator[None]:
+def server_content() -> Generator[None]:
     """The manifest and every file it names came from the backup server: what fails their
     check is the server's fault, not the author's request (T-537)."""
     try:

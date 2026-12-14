@@ -9,7 +9,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import subprocess
@@ -555,11 +554,10 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         # The blobs come from the backup server; what fails their check there is its fault,
         # not an invalid request (T-537). Nothing of the world changes.
         self.assertEqual(self._upload()[0], 200)
-        digest = re.compile(r"[0-9a-f]{64}")
         broken = 0
+        # The files of the version, at the server and in the local history, not its manifest.
         for path in [*self.root.rglob("*"), *Path(self.data.name).rglob("*")]:
-            # The files themselves, not the manifests named after a version's digest.
-            if path.is_file() and digest.fullmatch(path.name):
+            if path.is_file() and "blobs" in path.parts:
                 path.write_bytes(b"kaputt")
                 broken += 1
         self.assertGreater(broken, 0)
