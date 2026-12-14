@@ -1,12 +1,12 @@
 import type { MessageKey } from "../../i18n";
+import type { AssistantEngineWire } from "../../modules/assistant";
+import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 import type {
-  AssistantEngineWire,
   AssistantHistoryMessage,
   AssistantJobState,
   AssistantMode,
   AssistantReply,
 } from "../../modules/assistant";
-import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 
 export type AssistantBatchRequest = {
   runBatches: boolean;
