@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from quiltor.application import ApplicationError, encode_document_v1
-from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups import BackupServerFailed
 from quiltor.application.synchronization import (
     SyncGatewayFailure,
     SyncRequestInvalid,
@@ -121,7 +121,7 @@ def sync_status(handler, request: Request, app) -> None:
         handler.send_json(result)
     except SyncGatewayFailure as exc:
         _send_failure(handler, exc)
-    except BackupGatewayError:
+    except BackupServerFailed:
         # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
         # the network (F-537-4). A refused sign-in stays a RuntimeError below.
         _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
@@ -148,7 +148,7 @@ def sync_preview(handler, request: Request, app) -> None:
         handler.send_json(result)
     except SyncGatewayFailure as exc:
         _send_failure(handler, exc)
-    except BackupGatewayError:
+    except BackupServerFailed:
         # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
         # the network (F-537-4). A refused sign-in stays a RuntimeError below.
         _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
@@ -210,7 +210,7 @@ def synchronize(handler, request: Request, app) -> None:
         handler.send_json(response)
     except SyncGatewayFailure as exc:
         _send_failure(handler, exc)
-    except BackupGatewayError:
+    except BackupServerFailed:
         # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
         # the network (F-537-4). A refused sign-in stays a RuntimeError below.
         _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))

@@ -28,6 +28,11 @@ class BackupGatewayError(ApplicationGatewayError):
     code = "backup.gateway_failed"
 
 
+class BackupServerFailed(BackupGatewayError):
+    """A gateway failure the backup server's own answer caused, as the gateway saw it. A sync
+    route answers it with sync.unavailable; other gateway failures keep their code (F-537-4)."""
+
+
 class BackupServerAnswer(RuntimeError):
     """The backup server answered, but not with something usable: a refusal without its own
     code, an answer too large, or one of the wrong shape. Its fault, not a defect here: the

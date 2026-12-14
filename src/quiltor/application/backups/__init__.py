@@ -7,6 +7,7 @@ from quiltor.application.backups.errors import (
     BackupRequestInvalid,
     BackupRestoreFailed,
     BackupServerAnswer,
+    BackupServerFailed,
     BackupServerRefusedSignIn,
     BackupSnapshotNotFound,
 )
@@ -29,6 +30,7 @@ __all__ = [
     "BackupRequestInvalid",
     "BackupRestoreFailed",
     "BackupServerAnswer",
+    "BackupServerFailed",
     "BackupServerRefusedSignIn",
     "BackupSnapshotNotFound",
     "BackupUseCases",

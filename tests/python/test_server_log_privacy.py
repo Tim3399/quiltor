@@ -33,7 +33,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backups import BackupGatewayError, CopyCheck
+from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, CopyCheck
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
@@ -607,7 +607,7 @@ class _PrivacyServer(_LiveServer):
             capabilities,
             structured_logger=self.application.observability.logger,
         )
-        failure = RuntimeError(f"{text} {path} {CANARIES['api_key']}")
+        failure = BackupServerAnswer(f"{text} {path} {CANARIES['api_key']}")
         with patch.object(backup_adapters.remote, "worlds", side_effect=failure):
             # What the server does wrong leaves the gateway as a gateway failure (T-537).
             with self.assertRaises(BackupGatewayError):
@@ -882,7 +882,7 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.assertTrue(lines)
         for line in lines:
             self.assertEqual(line["operation"], "worlds")
-            self.assertEqual(line["error_type"], "RuntimeError")
+            self.assertEqual(line["error_type"], "BackupServerAnswer")
             self.assertLessEqual(
                 set(line) - {"event", "level", "timestamp"},
                 {"request_id", "operation", "error_type"},

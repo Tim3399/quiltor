@@ -10,8 +10,8 @@ from typing import Any, TypeVar
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.backups.errors import (
-    BackupGatewayError,
     BackupServerAnswer,
+    BackupServerFailed,
     BackupServerRefusedSignIn,
     BackupSignOutFailed,
 )
@@ -77,7 +77,7 @@ class HttpRemoteBackupGateway:
                 # The server refused, answered in a shape we do not accept, or broke off: its
                 # fault, not a defect here, and the author may try again later (T-537). A defect
                 # of ours (TypeError, RecursionError, ...) passes on untouched (F-537-5).
-                raise BackupGatewayError(params={"operation": operation}) from exc
+                raise BackupServerFailed(params={"operation": operation}) from exc
             raise
         else:
             if self._metrics is not None:

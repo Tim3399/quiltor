@@ -747,6 +747,16 @@ class _WrongCloud:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                if self.path.endswith("/sync"):
+                    # The sync head is fine and names a version, so a sync preview goes on to
+                    # ask for the versions, where the server answers wrongly.
+                    head = json.dumps({"generation": 1, "snapshotId": "a" * 64}).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(head)))
+                    self.end_headers()
+                    self.wfile.write(head)
+                    return
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(length or len(body)))
