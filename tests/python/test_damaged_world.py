@@ -23,6 +23,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application import decode_document_v1
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import CopyCheck
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.errors import WorldDamaged
@@ -568,6 +569,21 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
             {"worldId": self.world, "endpoint": self.endpoint},
         )
         self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"), answer)
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_a_restore_that_fails_on_this_machine_is_no_gateway_failure(self) -> None:
+        # F-537-3: the server's version is fine; installing it here fails (a link in the path,
+        # a target that is no world). Retrying the server does not help: a failed restore.
+        self.assertEqual(self._upload()[0], 200)
+        before = self.database.read_bytes()
+        local = BackupContractError("backup_restore_failed", "Backup restore failed.")
+        with patch("quiltor.infrastructure.backup.snapshots.install_world", side_effect=local):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/backup/restore",
+                {"worldId": self.world, "endpoint": self.endpoint},
+            )
+        self.assertEqual((status, answer["error"]["code"]), (400, "backup.restore_failed"), answer)
         self.assertEqual(self.database.read_bytes(), before)
 
     def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:

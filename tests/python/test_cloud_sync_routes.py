@@ -620,11 +620,17 @@ class CloudConnectionTests(_LiveSyncServer):
 
     def test_a_backup_server_that_answers_wrongly_is_a_gateway_failure(self) -> None:
         # F-537-1: a refusal without a code of its own, an answer that is no JSON, of the wrong
-        # shape or cut off are the server's fault, never 500 or 400.
+        # shape, too large or cut off are the server's fault, never 500 or 400. A refused
+        # sign-in asks for a new one (F-537-4); a sync route keeps its own codes.
         backups = type(self.application.application.backups)
         for mode in _WrongCloud.MODES:
-            # Each is the server's answer, a body cut short included: the gateway names it.
-            expected = "backup.gateway_failed"
+            refused = mode == "http401_plain"
+            backup = (
+                (403, "backup.authorization_unavailable")
+                if refused
+                else (502, "backup.gateway_failed")
+            )
+            sync = (403, "sync.authorization_unavailable") if refused else (502, "sync.unavailable")
             seen = self._failures()
             cloud = _WrongCloud(mode)
             self.addCleanup(cloud.close)
@@ -632,16 +638,46 @@ class CloudConnectionTests(_LiveSyncServer):
             with (
                 self.subTest(mode),
                 patch.object(remote, "TIMEOUT_METADATA", 2),
+                patch.object(remote, "MAX_LIST_BYTES", 64),
                 patch.object(backups, "default_endpoint", return_value=cloud.url),
             ):
-                code, answer = self._restore(world_id)
-                self.assertEqual(code, 502, answer)
-                self.assertEqual(answer["error"]["code"], expected)
-                self.assertTrue(answer["error"]["retryable"])
-                code, answer = self.json_request("GET", "/api/backup/remote")
-                self.assertEqual(code, 502, answer)
-                self.assertEqual(answer["error"]["code"], expected)
+                for method, path, body, expected in (
+                    ("POST", "/api/backup/restore", {"worldId": world_id}, backup),
+                    ("GET", "/api/backup/remote", None, backup),
+                    ("GET", f"/api/sync/preview?world={world_id}", None, sync),
+                ):
+                    code, answer = self.json_request(method, path, body=body)
+                    self.assertEqual((code, answer["error"]["code"]), expected, (path, answer))
+                    self.assertEqual(answer["error"]["retryable"], not refused, path)
                 self.assertEqual(seen, [], "nothing went unhandled")
+
+    def test_a_defect_while_asking_the_backup_server_is_logged_as_one(self) -> None:
+        # F-537-5: only the server's answers are its fault. A defect of ours while asking it
+        # arrives as a defect, once, with its traceback.
+        backups = type(self.application.application.backups)
+        cloud = _WrongCloud("empty_list")
+        self.addCleanup(cloud.close)
+        world_id = self.create_world(backup_url=cloud.url)
+        for name, error in (
+            ("worlds", KeyError("defect")),
+            ("snapshots", NotImplementedError("defect")),
+        ):
+            seen = self._failures()
+            with (
+                self.subTest(name),
+                patch.object(backups, "default_endpoint", return_value=cloud.url),
+                patch.object(remote, name, side_effect=error),
+            ):
+                path, body = (
+                    ("/api/backup/remote", None)
+                    if name == "worlds"
+                    else ("/api/backup/restore", {"worldId": world_id})
+                )
+                code, answer = self.json_request("POST" if body else "GET", path, body=body)
+                self.assertEqual(
+                    (code, answer["error"]["code"]), (500, "application.internal_error"), answer
+                )
+                self.assertEqual(seen, ["http.unhandled"])
 
     def test_a_backup_server_without_a_version_is_not_found(self) -> None:
         backups = type(self.application.application.backups)
@@ -702,6 +738,8 @@ class _WrongCloud:
         "wrong_shape": (200, b'{"snapshots": "x"}', None),
         "bad_manifest": (200, b'{"snapshots": [{"id": 1}]}', None),
         "cut_off": (200, b"{", 1000),
+        # Longer than the 64 bytes the test allows a list (MAX_LIST_BYTES).
+        "too_large": (200, b'{"snapshots": []}' + b" " * 80, None),
     }
 
     def __init__(self, mode: str) -> None:

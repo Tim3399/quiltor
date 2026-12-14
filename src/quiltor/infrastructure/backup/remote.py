@@ -52,7 +52,11 @@ from quiltor.application.backup_manifest import (
     validate_manifest,
     verify_blob,
 )
-from quiltor.application.backups import BackupAuthorization
+from quiltor.application.backups import (
+    BackupAuthorization,
+    BackupServerAnswer,
+    BackupServerRefusedSignIn,
+)
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 
 TIMEOUT_METADATA = 15
@@ -187,7 +191,7 @@ def _request(
         with opener.open(request, timeout=timeout) as response:
             body = response.read(maximum + 1)
             if len(body) > maximum:
-                raise RuntimeError("Backup endpoint response is too large.")
+                raise BackupServerAnswer("Backup endpoint response is too large.")
             return body
     except urllib.error.HTTPError as exc:
         try:
@@ -208,7 +212,8 @@ def _request(
                         status=exc.code,
                         head=head if isinstance(head, dict) else None,
                     ) from exc
-        raise RuntimeError(f"Backup endpoint rejected the request ({exc.code}).") from exc
+        refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
+        raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
     except (OSError, http.client.HTTPException) as exc:
         # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
         # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
@@ -439,7 +444,7 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, 
         or frozenset(parsed) != {"worlds"}
         or type(parsed["worlds"]) is not list
     ):
-        raise RuntimeError("Backup endpoint returned an invalid response.")
+        raise BackupServerAnswer("Backup endpoint returned an invalid response.")
     return list(parsed["worlds"])
 
 
