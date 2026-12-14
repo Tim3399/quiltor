@@ -227,13 +227,17 @@ export function DraftsNotice({
           worlds={worlds}
           freed={false}
           only={ids}
-          // The list's own words where a world is still there: "not there" would be wrong.
+          // The list's own words where no world is missing: "not there" would be wrong. Where
+          // some are missing, space is not the matter and their drafts will not be offered
+          // again (T-528).
           body={
             count("gone") === shown.length
               ? t(shown.length === 1 ? "draftsWithoutWorldListOne" : "draftsWithoutWorldListMany", {
                   date,
                 })
-              : undefined
+              : count("gone") > 0
+                ? t("draftsSomeWithoutWorldList", { date })
+                : undefined
           }
           onDeleted={() => setRound((count) => count + 1)}
           onClose={() => setOpen(false)}

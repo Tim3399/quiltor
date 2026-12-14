@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import type { WorldInfo } from "../../modules/story-world";
@@ -183,6 +183,40 @@ describe("the notice on the start page", () => {
     expect(text).toContain("3 Entwürfe liegen noch in diesem Browser.");
     expect(text).toContain("Liegt sie im Papierkorb, stell sie vorher wieder her.");
     expect(text).toContain("Ist sie nicht mehr da, lade den Entwurf herunter.");
+  });
+
+  it("says in the list that some worlds are not there, when one of several is gone (T-528)", async () => {
+    draft("da", soon());
+    draft("korb", soon());
+    const oldest = expired();
+    draft("fehlt", oldest);
+    answers = { fehlt: "gone" };
+    trash = () =>
+      Promise.resolve({ ok: true, worlds: [{ ...world("korb"), deletedAt: "2026-12-01" }] });
+    show([world("da")]);
+    await notice();
+    fireEvent.click(screen.getByRole("button", { name: "Entwürfe ansehen" }));
+    const end = new Date(oldest + DRAFT_LIFETIME_MS).toLocaleDateString("de", {
+      dateStyle: "long",
+    });
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      `Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest. Der älteste Entwurf wird am ${end} aus diesem Browser gelöscht.`,
+    );
+    expect(dialog).not.toHaveTextContent("um Platz zu schaffen");
+  });
+
+  it("keeps the list's words about space when every world is still there", async () => {
+    draft("da", soon());
+    draft("korb", soon());
+    trash = () =>
+      Promise.resolve({ ok: true, worlds: [{ ...world("korb"), deletedAt: "2026-12-01" }] });
+    show([world("da")]);
+    await notice();
+    fireEvent.click(screen.getByRole("button", { name: "Entwürfe ansehen" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("um Platz zu schaffen");
+    expect(dialog).not.toHaveTextContent("Einige Welten");
   });
 
   it.each([
