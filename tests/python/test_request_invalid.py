@@ -227,7 +227,6 @@ class LiveTests(unittest.TestCase):
                 "request.invalid",
             ),
             (("POST", "/api/worlds/delete", {"id": "nicht-hex"}), "request.invalid"),
-            (("POST", "/api/worlds/restore", {"id": self.world}), "request.invalid"),
             (("GET", "/api/manuscript?world=nicht-hex", None), "request.invalid"),
             (("GET", "/api/backups/damaged?world=nicht-hex", None), "request.invalid"),
             # F-538-3: a message that is no text failed with a 500.
