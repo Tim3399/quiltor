@@ -232,6 +232,24 @@ describe("the notice on the start page", () => {
     expect(dialog).not.toHaveTextContent("gelöscht");
   });
 
+  it("names no day for several drafts whose worlds are all gone, without the lock API (F-528-9)", async () => {
+    draft("fehlt", expired());
+    draft("weg", young());
+    answers = { fehlt: "gone", weg: "gone" };
+    show();
+    const text = await notice();
+    expect(text).toHaveTextContent(
+      "2 Entwürfe gehören zu Welten, die gerade nicht da sind. Lade sie herunter, um sie zu behalten.",
+    );
+    expect(text).not.toHaveTextContent("gelöscht");
+    fireEvent.click(screen.getByRole("button", { name: "Entwürfe ansehen" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Die Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
+    );
+    expect(dialog).not.toHaveTextContent("gelöscht");
+  });
+
   it("names the day for a gone world's draft with the lock API (D-T-528-9)", async () => {
     browserLocks();
     draft("fehlt", expired());
