@@ -400,7 +400,8 @@ def _endpoint_for(request: Request, app) -> str:
     if world_id:
         # Asking opens the world, and a world removed meanwhile came back empty (F-502-1).
         # Outside the `try`, so a lock refused to this thread is not mistaken for a bad id.
-        with app.world_lifecycle.looking_up(world_id):
+        # Shared: it only looks the world up (F-536-10).
+        with app.world_lifecycle.holding(world_id, shared=True):
             try:
                 # BackupContext already falls back to the account-wide endpoint when
                 # the world names none (SnapshotStore.context), so this is resolved.
