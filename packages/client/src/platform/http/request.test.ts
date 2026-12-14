@@ -277,7 +277,7 @@ describe("HTTP application errors", () => {
     ["project_transfer.publication_failed", "Das neue Projekt konnte nicht veröffentlicht"],
     ["world.quota", "Lösche eine Welt und leere den Papierkorb"],
     ["server.busy", "Der Server ist gerade ausgelastet. Versuche es gleich erneut."],
-    ["pdf.render_busy", "Gerade entstehen zu viele Buchfassungen."],
+    ["pdf.render_busy", "Gerade entstehen zu viele Buch-PDFs."],
   ])("gives %s a concrete recovery message", async (code, messageStart) => {
     vi.stubGlobal(
       "fetch",

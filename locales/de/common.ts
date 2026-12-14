@@ -30,7 +30,7 @@ export const common = {
   errorStorageSchemaNewer:
     "Diese Daten stammen aus einer neueren Quiltor-Version. Aktualisiere Quiltor und versuche es erneut. Dein aktueller Stand bleibt unverändert.",
   errorPdfRenderBusy:
-    "Gerade entstehen zu viele Buchfassungen. Versuche es in einer Minute erneut.",
+    "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
   errorBackupPreviewFailed:
     "Die Sicherung konnte nicht für die Vorschau geöffnet werden. Sie wurde möglicherweise beschädigt.",
   errorBackupContentIntegrity:
