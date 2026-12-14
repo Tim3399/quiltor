@@ -194,12 +194,12 @@
   border-radius: var(--radius-sm);
   background: var(--canvas);
 }
+/* One above the other at full width: side by side, both labels were cut in a narrow
+   panel (T-534). */
 .assistant-broadscope-actions {
   display: flex;
+  flex-direction: column;
   gap: var(--space-7);
-}
-.assistant-broadscope-action {
-  flex: 1;
 }
 .assistant-trace {
   margin-top: var(--space-9);

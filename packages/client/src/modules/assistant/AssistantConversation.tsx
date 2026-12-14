@@ -253,6 +253,7 @@ function AssistantExchange({
                 <Button
                   className="assistant-broadscope-action"
                   size="compact"
+                  labelOverflow="wrap"
                   onClick={onOpenChapterPicker}
                 >
                   {t("pickChaptersIndividually")}
@@ -260,10 +261,11 @@ function AssistantExchange({
                 <Button
                   className="assistant-broadscope-action"
                   size="compact"
+                  labelOverflow="wrap"
                   disabled={sending}
                   onClick={() => onRunBatch(entry.id)}
                 >
-                  {t("runInChapterGroups")}
+                  {t("readAllChaptersInParts")}
                 </Button>
               </div>
             </div>

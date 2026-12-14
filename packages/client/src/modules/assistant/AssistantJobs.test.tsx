@@ -180,7 +180,12 @@ describe("assistant job lifecycle", () => {
     setup("world-batch");
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Prüfe alle Kapitel.");
-    fireEvent.click(await screen.findByText("In Kapitel-Gruppen ausführen"));
+    const readInParts = await screen.findByRole("button", { name: "Alle Kapitel in Teilen lesen" });
+    // T-534: both actions wrap instead of cutting their labels in a narrow panel.
+    for (const name of ["Kapitel einzeln auswählen", "Alle Kapitel in Teilen lesen"]) {
+      expect(screen.getByRole("button", { name })).toHaveAttribute("data-label-overflow", "wrap");
+    }
+    fireEvent.click(readInParts);
 
     const progress = await screen.findByRole("progressbar", {
       name: "Kapitel-Gruppen werden verarbeitet … (1/2)",
