@@ -33,6 +33,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, CopyCheck
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
@@ -471,7 +472,11 @@ class _PrivacyServer(_LiveServer):
         damaged = type(self.application.application.damaged_worlds)
         damaged_stubs = {
             "sources": MagicMock(side_effect=BackupGatewayError(params={"operation": "list"})),
-            "restore": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            # A version that fails its check, carrying the author's text (F-537-7: a defect
+            # would go to the server's own handler instead).
+            "restore": MagicMock(
+                side_effect=BackupContractError("backup_restore_failed", f"{text} {path}")
+            ),
         }
         with patch.multiple(damaged, **damaged_stubs):
             self.request("GET", f"/api/backups/damaged?world={world}")
