@@ -416,9 +416,20 @@ class RenderTokenTests(HostedHarness):
         )
         for _ in range(3):
             self.issue(alice, world)
-        status, _, body, _ = self.request(
-            "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: alice}
-        )
+        logger = self.application.observability.logger
+        events: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            events.append(name)
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            status, _, body, _ = self.request(
+                "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: alice}
+            )
+        # Busy is no defect: no unhandled line with a traceback (F-538-6).
+        self.assertNotIn("http.unhandled", events)
         # Busy, not broken: a code of its own the author may retry once tokens expire (D-667).
         self.assertEqual(status, 503)
         error = json.loads(body)["error"]

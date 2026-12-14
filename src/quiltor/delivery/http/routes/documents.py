@@ -18,6 +18,7 @@ from quiltor.application import (
     encode_document_v1,
 )
 from quiltor.application.documents import DocumentKind, DocumentWriter
+from quiltor.application.errors import PdfRenderBusy
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 
@@ -243,7 +244,11 @@ def book_pdf(handler, request: Request, app) -> None:
     # Keycloak, and not by borrowing a loopback session it has no cookie for
     # -- so it gets a short-lived token that redeems into a real session cookie
     # on its first request (see redeem_render_token).
-    token = app.issue_render_token(request.session.sub)
+    try:
+        token = app.issue_render_token(request.session.sub)
+    except PdfRenderBusy as busy:
+        # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
+        return handler.send_exception(busy)
     target = f"http://127.0.0.1:{port}/?world={world.id}&renderToken={token}&bookRender=1"
     try:
         body = app.render_pdf(target)
