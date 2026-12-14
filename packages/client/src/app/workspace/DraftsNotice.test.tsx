@@ -116,6 +116,7 @@ describe("the notice on the start page", () => {
   });
 
   it("names the real day an already expired draft reached its end, not today", async () => {
+    browserLocks();
     const savedAt = expired();
     draft("fehlt", savedAt);
     answers = { fehlt: "gone" };
@@ -193,6 +194,7 @@ describe("the notice on the start page", () => {
   });
 
   it("says in the list that some worlds are not there, when one of several is gone (T-528)", async () => {
+    browserLocks();
     draft("da", soon());
     draft("korb", soon());
     const oldest = expired();
@@ -211,6 +213,80 @@ describe("the notice on the start page", () => {
       `Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest. Der älteste Entwurf wird am ${end} aus diesem Browser gelöscht.`,
     );
     expect(dialog).not.toHaveTextContent("um Platz zu schaffen");
+  });
+
+  it("names no day for a gone world's draft without the lock API (D-T-528-9)", async () => {
+    draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show();
+    const text = await notice();
+    expect(text).toHaveTextContent(
+      "Ein Entwurf gehört zu einer Welt, die gerade nicht da ist. Lade ihn herunter, um ihn zu behalten.",
+    );
+    expect(text).not.toHaveTextContent("gelöscht");
+    fireEvent.click(screen.getByRole("button", { name: "Entwürfe ansehen" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Die Welt zu diesem Entwurf ist gerade nicht da. Lade ihn herunter, um ihn zu behalten.",
+    );
+    expect(dialog).not.toHaveTextContent("gelöscht");
+  });
+
+  it("names no day for several drafts whose worlds are all gone, without the lock API (F-528-9)", async () => {
+    draft("fehlt", expired());
+    draft("weg", young());
+    answers = { fehlt: "gone", weg: "gone" };
+    show();
+    const text = await notice();
+    expect(text).toHaveTextContent(
+      "2 Entwürfe gehören zu Welten, die gerade nicht da sind. Lade sie herunter, um sie zu behalten.",
+    );
+    expect(text).not.toHaveTextContent("gelöscht");
+    fireEvent.click(screen.getByRole("button", { name: "Entwürfe ansehen" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Die Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
+    );
+    expect(dialog).not.toHaveTextContent("gelöscht");
+  });
+
+  it("names the day for a gone world's draft with the lock API (D-T-528-9)", async () => {
+    browserLocks();
+    draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show();
+    expect(await notice()).toHaveTextContent("wird er aus diesem Browser gelöscht.");
+  });
+
+  it("takes the day from drafts whose world is there, in a mixed list without the lock API (D-T-528-9)", async () => {
+    const listed = soon();
+    draft("da", listed);
+    draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show([world("da")]);
+    const end = new Date(listed + DRAFT_LIFETIME_MS).toLocaleDateString("de", {
+      dateStyle: "long",
+    });
+    expect(await notice()).toHaveTextContent(`Der älteste wird am ${end} gelöscht.`);
+    fireEvent.click(screen.getByRole("button", { name: "Entwürfe ansehen" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent(
+      "Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
+    );
+    expect(dialog).not.toHaveTextContent("Der älteste Entwurf wird");
+  });
+
+  it("takes the day from all drafts in a mixed list with the lock API (D-T-528-9)", async () => {
+    browserLocks();
+    draft("da", soon());
+    const oldest = expired();
+    draft("fehlt", oldest);
+    answers = { fehlt: "gone" };
+    show([world("da")]);
+    const end = new Date(oldest + DRAFT_LIFETIME_MS).toLocaleDateString("de", {
+      dateStyle: "long",
+    });
+    expect(await notice()).toHaveTextContent(`Der älteste wird am ${end} gelöscht.`);
   });
 
   it("keeps the list's words about space when every world is still there", async () => {

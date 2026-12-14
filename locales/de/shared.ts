@@ -137,6 +137,16 @@ export const shared = {
   draftsExpiringGone: "Ist sie nicht mehr da, lade den Entwurf herunter.",
   draftsWithoutWorldListOne:
     "Die Welt zu diesem Entwurf ist gerade nicht da. Lade ihn herunter, um ihn zu behalten. Am {date} wird er aus diesem Browser gelöscht.",
+  draftsWithoutWorldOneNoDate:
+    "Ein Entwurf gehört zu einer Welt, die gerade nicht da ist. Lade ihn herunter, um ihn zu behalten.",
+  draftsWithoutWorldManyNoDate:
+    "{n} Entwürfe gehören zu Welten, die gerade nicht da sind. Lade sie herunter, um sie zu behalten.",
+  draftsWithoutWorldListOneNoDate:
+    "Die Welt zu diesem Entwurf ist gerade nicht da. Lade ihn herunter, um ihn zu behalten.",
+  draftsSomeWithoutWorldListNoDate:
+    "Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
+  draftsWithoutWorldListManyNoDate:
+    "Die Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
   draftsSomeWithoutWorldList:
     "Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest. Der älteste Entwurf wird am {date} aus diesem Browser gelöscht.",
   draftsWithoutWorldListMany:
