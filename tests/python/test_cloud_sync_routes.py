@@ -660,7 +660,7 @@ class CloudConnectionTests(_LiveSyncServer):
         world_id = self.create_world(backup_url=cloud.url)
         for name, error in (
             ("worlds", KeyError("defect")),
-            ("snapshots", AttributeError("defect")),
+            ("snapshots", RecursionError("defect")),
         ):
             seen = self._failures()
             with (
