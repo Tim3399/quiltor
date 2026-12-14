@@ -8,9 +8,10 @@ import {
   keepPageDraft,
   listDrafts,
   type SaveMark,
+  wasSeen,
 } from "./draftStore";
 import { draftKeys, fakeLocks } from "./draftTestSupport";
-import { type ServerVersions, useDrafts } from "./useDrafts";
+import { type DraftOffer, type ServerVersions, useDrafts } from "./useDrafts";
 
 // T-427: when a draft is kept, which version it names, and whose draft is offered.
 
@@ -441,7 +442,7 @@ describe("the offer", () => {
     earlier("neu", text("zwei"), { savedAt: Date.now() - 1000 });
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("neu"));
-    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
     await waitFor(() => expect(offered(hook)).toBe("alt"));
     act(() => hook.drafts().discard(hook.drafts().offer?.found as FoundDraft));
     await later();
@@ -453,7 +454,7 @@ describe("the offer", () => {
     earlier("alt", text("eins"));
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("alt"));
-    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
     await later();
     expect(hook.drafts().offer).toBeNull();
     act(() => hook.drafts().offerAgain());
@@ -653,16 +654,59 @@ describe("the offer", () => {
     await waitFor(() => expect(offered(hook)).toBe("alt"));
   });
 
-  it("drops what is older than thirty days instead, and no one else's", async () => {
-    earlier("alt", text("eins"), { savedAt: Date.now() - DRAFT_LIFETIME_MS - 1000 });
+  const expired = () => Date.now() - DRAFT_LIFETIME_MS - 1000;
+
+  it("offers what is older than thirty days one last time: closing it answers it (T-528)", async () => {
+    earlier("alt", text("eins"), { savedAt: expired() });
     const foreign = `quiltor.draft.v2:user:ben:world-a:manuscript:alt`;
     localStorage.setItem(
       foreign,
       JSON.stringify({ family: "manuscript", savedAt: 1, value: text("x") }),
     );
     const hook = use();
-    await waitFor(() => expect(draftKeys()).toEqual([foreign]));
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
+    await later();
+    expect(draftKeys()).toEqual([foreign]);
     expect(hook.drafts().offer).toBeNull();
+  });
+
+  it("keeps a draft that expired only after it was offered: the offer did not say so (F-528-2)", async () => {
+    earlier("alt", text("eins"), { savedAt: Date.now() - DRAFT_LIFETIME_MS + 300 });
+    const hook = use();
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+    expect(hook.drafts().offer?.expired).toBe(false);
+    await act(() => new Promise<void>((done) => setTimeout(done, 400)));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
+    await later();
+    expect(listDrafts(ADA).map((found) => found.page)).toEqual(["alt"]);
+  });
+
+  it("keeps an expired draft closed while its taking over is not answered", async () => {
+    earlier("alt", text("eins"), { savedAt: expired() });
+    const hook = use();
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer, false));
+    await later();
+    expect(listDrafts(ADA).map((found) => found.page)).toEqual(["alt"]);
+  });
+
+  it("offers an expired draft again when the page goes before it is answered", async () => {
+    earlier("alt", text("eins"), { savedAt: expired() });
+    const first = use();
+    await waitFor(() => expect(offered(first)).toBe("alt"));
+    first.unmount();
+    const second = use();
+    await waitFor(() => expect(offered(second)).toBe("alt"));
+  });
+
+  it("counts an offer as made only when it was on the screen (T-528)", async () => {
+    const found = earlier("alt", text("eins"), { savedAt: expired() });
+    const hook = use();
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+    expect(wasSeen(ADA, found.key)).toBe(false);
+    act(() => hook.drafts().offered(found));
+    expect(wasSeen(ADA, found.key)).toBe(true);
   });
 
   it("says when the draft is in a shape this version cannot send", async () => {

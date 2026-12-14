@@ -1,8 +1,10 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Alert, Button, Dialog } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
+import { useLatest } from "../../shared/hooks/useLatest";
 import { downloadDraft } from "./draftDownload";
 import type { DocumentFamily, PageDraft } from "./draftStore";
+import { whenVisible } from "./whenVisible";
 
 /** How many affected names the offer spells out before it says "and n more". */
 const NAMED_ITEMS = 5;
@@ -23,6 +25,7 @@ export function DraftOfferDialog({
   family,
   draft,
   unreadable,
+  expired = false,
   items,
   busy,
   overdue = false,
@@ -30,10 +33,13 @@ export function DraftOfferDialog({
   onAdopt,
   onDiscard,
   onClose,
+  onSeen,
 }: {
   family: DocumentFamily;
   draft: PageDraft;
   unreadable: boolean;
+  /** Past its lifetime: closing deletes it, which the offer says (T-528). */
+  expired?: boolean;
   items: readonly string[];
   busy: boolean;
   /** Taken over a while ago and not answered: it may be closed now, the outcome is unclear. */
@@ -42,7 +48,11 @@ export function DraftOfferDialog({
   onAdopt: () => void;
   onDiscard: () => void;
   onClose: () => void;
+  /** The offer is on the screen, not only rendered in a background tab (T-528). */
+  onSeen?: () => void;
 }) {
+  const seenRef = useLatest(onSeen);
+  useEffect(() => whenVisible(() => seenRef.current?.()), []);
   const { t, locale } = useI18n();
   const descriptionId = useId();
   const [downloadFailed, setDownloadFailed] = useState(false);
@@ -83,6 +93,7 @@ export function DraftOfferDialog({
       <p id={descriptionId}>
         {unreadable ? t("draftOfferUnreadable") : t("draftOfferBody", { time, items: affected })}
       </p>
+      {expired && <p>{t("draftOfferExpired")}</p>}
       {busy && overdue && (
         <Alert tone="warning" role="status">
           {t("draftAdoptUnclear")}

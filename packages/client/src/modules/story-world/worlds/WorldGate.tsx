@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { BrandMark } from "../../../config/BrandMark";
 import { PRODUCT_NAME } from "../../../config/branding";
 import {
@@ -53,6 +53,7 @@ export function WorldGate({
   error,
   syncAvailable = false,
   damagedWorld,
+  notice,
 }: {
   compact?: boolean;
   worlds: WorldInfo[];
@@ -76,6 +77,7 @@ export function WorldGate({
   syncAvailable?: boolean;
   /** The way back to a world whose file cannot be read (T-439-2). */
   damagedWorld?: DamagedWorldActions;
+  notice?: ReactNode;
 }) {
   const [title, setTitle] = useState(""),
     [backupUrl, setBackupUrl] = useState(""),
@@ -185,6 +187,7 @@ export function WorldGate({
             {error}
           </Alert>
         )}
+        {notice}
         {damagedRestored && (
           <Alert className="world-trash-undo" tone="success" role="status">
             {t("damagedWorldRestored")}

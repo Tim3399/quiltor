@@ -76,7 +76,10 @@ export function fakeLocks(...open: string[]) {
 export function draftKeys(): string[] {
   return quiltorClient.platform.preferences
     .keys()
-    .filter((key) => key.startsWith("quiltor.draft.") && !key.includes(":index:"));
+    .filter(
+      (key) =>
+        key.startsWith("quiltor.draft.") && !key.includes(":index:") && !key.includes(":shown:"),
+    );
 }
 
 /** The newest draft of this account, world and family, whichever page kept it. */

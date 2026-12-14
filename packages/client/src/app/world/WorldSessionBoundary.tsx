@@ -62,6 +62,7 @@ export function WorldSessionBoundary({
   onProjectImported,
   syncAvailable = false,
   damagedWorld,
+  notice,
   children,
 }: {
   worlds: WorldInfo[] | null;
@@ -90,6 +91,7 @@ export function WorldSessionBoundary({
   syncAvailable?: boolean;
   /** The way back to a world whose file cannot be read (T-439-2). */
   damagedWorld?: DamagedWorldActions;
+  notice?: ReactNode;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -124,6 +126,7 @@ export function WorldSessionBoundary({
         onProjectImported={onProjectImported}
         syncAvailable={syncAvailable}
         damagedWorld={damagedWorld}
+        notice={notice}
       />
     );
   if (loadError) {

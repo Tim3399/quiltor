@@ -1,4 +1,4 @@
-import type { WorldsGateway } from "../application";
+import { ApplicationGatewayError, type WorldsGateway } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import {
   decodeDamagedWorldSourcesV1,
@@ -65,6 +65,17 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
         undefined,
         { "Idempotency-Key": requestKey },
       ),
+    lookUp: async (id: string) => {
+      try {
+        // A light read that goes through the server's lookup of the world, and only that.
+        await requestJson<unknown>(`/api/revisions?world=${encodeURIComponent(id)}`);
+        return "there";
+      } catch (error) {
+        return error instanceof ApplicationGatewayError && error.code === "request.not_found"
+          ? "gone"
+          : "unclear";
+      }
+    },
     purgeDamaged: (id: string) =>
       postJson<{ ok: boolean; already?: boolean }>("/api/worlds/purge-damaged", { id }),
     purge: (id: string, deletedAt?: string) =>
