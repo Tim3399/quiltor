@@ -494,11 +494,13 @@ export function useDrafts({
   /**
    * Closing the offer decides nothing; it returns at the next visit. An expired draft was offered
    * one last time: closing answers it, and it goes (T-528) -- unless its taking over is still
-   * under way (`answered` false), which may yet fail and must not cost the text.
+   * under way (`answered` false), which may yet fail and must not cost the text. Expired is what
+   * the offer said when it came, not what the clock says now: the offer told the author so
+   * (F-528-2).
    */
   const postpone = useCallback(
-    (found: FoundDraft, answered = true) => {
-      if (answered && isExpired(found)) {
+    ({ found, expired }: DraftOffer, answered = true) => {
+      if (answered && expired) {
         removeFoundDraft(found);
         decided();
         return;
@@ -510,7 +512,7 @@ export function useDrafts({
   );
   /** The offer is on the screen: from now on the draft counts as offered (T-528). */
   const offered = useCallback(
-    (found: FoundDraft) => markSeen(found.holder, [found.key], page),
+    (found: FoundDraft) => markSeen(found.holder, [found.key], page, "offer"),
     [page],
   );
   /** A newer state was loaded into the page: that is such a visit (T-447). */

@@ -330,10 +330,12 @@ export function isExpired(found: FoundDraft, now = Date.now()): boolean {
 
 /**
  * One small list per holder: the drafts an offer or the notice on the start page has shown,
- * each with the page (the visit) that showed it first. A draft itself is not written again for
- * it, which could cost megabytes (F-427-6). Only what was really on the screen counts, never a
- * page in a background tab.
+ * each with who showed it and the page (the visit) that did, as `notice:<page>` or
+ * `offer:<page>`. A draft itself is not written again for it, which could cost megabytes
+ * (F-427-6). Only what was really on the screen counts, never a page in a background tab.
  */
+export type ShownBy = "notice" | "offer";
+
 function marksKey(holder: DraftHolder): string {
   const whose = holder.kind === "local" ? "local" : `user:${part(holder.sub)}`;
   return `${PREFIX_V2}:shown:${whose}`;
@@ -363,13 +365,35 @@ function writeMarks(holder: DraftHolder, marks: Record<string, string>): void {
   }
 }
 
-/** These drafts are on the screen now, in the visit `page`; marks of drafts gone are dropped. */
-export function markSeen(holder: DraftHolder, keys: readonly string[], page: string): void {
+/** Who showed a draft, and in which page; a mark of another shape counts as an offer's. */
+function shownBy(mark: string): { by: ShownBy; page: string } {
+  const [by, ...rest] = mark.split(":");
+  return by === "notice" && rest.length > 0
+    ? { by, page: rest.join(":") }
+    : { by: "offer", page: by === "offer" ? rest.join(":") : mark };
+}
+
+/**
+ * These drafts are on the screen now, in the visit `page`, shown `by` the offer or the notice;
+ * marks of drafts gone are dropped. The first mark stays, except that the notice's replaces an
+ * offer's: only the notice may let a draft of a gone world go (F-528-1).
+ */
+export function markSeen(
+  holder: DraftHolder,
+  keys: readonly string[],
+  page: string,
+  by: ShownBy,
+): void {
   const stored = new Set(storedKeys());
   const marks = Object.fromEntries(
     Object.entries(readMarks(holder)).filter(([key]) => stored.has(key)),
   );
-  for (const key of keys) if (stored.has(key)) marks[key] ??= page;
+  for (const key of keys) {
+    if (!stored.has(key)) continue;
+    const earlier = marks[key];
+    if (earlier === undefined || (by === "notice" && shownBy(earlier).by === "offer"))
+      marks[key] = `${by}:${page}`;
+  }
   writeMarks(holder, marks);
 }
 
@@ -388,7 +412,9 @@ function forgetMarks(holder: DraftHolder, except: readonly string[]): void {
 
 /**
  * Removes this holder's expired drafts of worlds the server has just said are gone -- only those
- * the notice showed in an earlier visit than `page`, and never one of a page still open.
+ * the notice showed in another visit than `page` whose page is closed by now (F-528-1: an
+ * offer's mark, or a tab still open beside this one, is no such visit), and never one of a
+ * page still open.
  */
 export function removeSeenDraftsOfGoneWorlds(
   holder: DraftHolder,
@@ -399,13 +425,15 @@ export function removeSeenDraftsOfGoneWorlds(
 ): void {
   const marks = readMarks(holder);
   for (const found of listDrafts(holder)) {
-    const seenIn = marks[found.key];
+    const mark = marks[found.key];
+    const seen = mark === undefined ? undefined : shownBy(mark);
     if (
       gone.has(found.worldId) &&
       isExpired(found, now) &&
       !isAlive(found.page) &&
-      seenIn !== undefined &&
-      seenIn !== page
+      seen?.by === "notice" &&
+      seen.page !== page &&
+      !isAlive(seen.page)
     )
       removeFoundDraft(found);
   }

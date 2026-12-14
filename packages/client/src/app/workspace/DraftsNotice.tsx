@@ -12,7 +12,7 @@ import {
   markSeen,
   removeSeenDraftsOfGoneWorlds,
 } from "./draftStore";
-import { openPages } from "./openPages";
+import { holdPage, openPages } from "./openPages";
 import { whenVisible } from "./whenVisible";
 
 /** How long before a draft goes the start page names it, for a world that is still there. */
@@ -124,9 +124,14 @@ export function DraftsNotice({
         holder,
         shown.map(({ found }) => found.key),
         page,
+        "notice",
       ),
     );
   }, [keys, holderKey, page]);
+  // While it names drafts, this page counts as open: another tab must not take them for drafts
+  // a closed visit has shown (F-528-1).
+  const naming = shown.length > 0;
+  useEffect(() => (naming ? holdPage(page) : undefined), [naming, page]);
   const ids = useMemo(() => new Set(shown.map(({ found }) => found.worldId)), [shown]);
   if (shown.length === 0) return null;
 

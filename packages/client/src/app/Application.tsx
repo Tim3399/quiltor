@@ -824,7 +824,8 @@ export function App() {
     drafts.discard(found);
     setDraftOfferStatus({ busy: false, overdue: false, error: "" });
   };
-  const postponeDraft = ({ found }: DraftOffer) => {
+  const postponeDraft = (closed: DraftOffer) => {
+    const { found } = closed;
     // Closed while the takeover is not answered: given up. What the page saves from now on goes
     // on a line of its own, and the draft stays for the next visit.
     const attempt = adoptionRef.current;
@@ -833,7 +834,7 @@ export function App() {
       draftGateway(found.family).leaveLine();
     }
     // An expired draft goes with this answer, unless its taking over is still unanswered.
-    drafts.postpone(found, !attempt);
+    drafts.postpone(closed, !attempt);
     setDraftOfferStatus({ busy: false, overdue: false, error: "" });
   };
   // The hint goes once the comparison it announces has come.

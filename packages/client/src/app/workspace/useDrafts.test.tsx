@@ -11,7 +11,7 @@ import {
   wasSeen,
 } from "./draftStore";
 import { draftKeys, fakeLocks } from "./draftTestSupport";
-import { type ServerVersions, useDrafts } from "./useDrafts";
+import { type DraftOffer, type ServerVersions, useDrafts } from "./useDrafts";
 
 // T-427: when a draft is kept, which version it names, and whose draft is offered.
 
@@ -442,7 +442,7 @@ describe("the offer", () => {
     earlier("neu", text("zwei"), { savedAt: Date.now() - 1000 });
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("neu"));
-    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
     await waitFor(() => expect(offered(hook)).toBe("alt"));
     act(() => hook.drafts().discard(hook.drafts().offer?.found as FoundDraft));
     await later();
@@ -454,7 +454,7 @@ describe("the offer", () => {
     earlier("alt", text("eins"));
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("alt"));
-    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
     await later();
     expect(hook.drafts().offer).toBeNull();
     act(() => hook.drafts().offerAgain());
@@ -665,17 +665,28 @@ describe("the offer", () => {
     );
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("alt"));
-    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
     await later();
     expect(draftKeys()).toEqual([foreign]);
     expect(hook.drafts().offer).toBeNull();
+  });
+
+  it("keeps a draft that expired only after it was offered: the offer did not say so (F-528-2)", async () => {
+    earlier("alt", text("eins"), { savedAt: Date.now() - DRAFT_LIFETIME_MS + 300 });
+    const hook = use();
+    await waitFor(() => expect(offered(hook)).toBe("alt"));
+    expect(hook.drafts().offer?.expired).toBe(false);
+    await act(() => new Promise<void>((done) => setTimeout(done, 400)));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer));
+    await later();
+    expect(listDrafts(ADA).map((found) => found.page)).toEqual(["alt"]);
   });
 
   it("keeps an expired draft closed while its taking over is not answered", async () => {
     earlier("alt", text("eins"), { savedAt: expired() });
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("alt"));
-    act(() => hook.drafts().postpone(hook.drafts().offer?.found as FoundDraft, false));
+    act(() => hook.drafts().postpone(hook.drafts().offer as DraftOffer, false));
     await later();
     expect(listDrafts(ADA).map((found) => found.page)).toEqual(["alt"]);
   });

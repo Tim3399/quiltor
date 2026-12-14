@@ -200,7 +200,7 @@ describe("a draft the notice has shown", () => {
   it("of a gone world goes in the next visit, not in the same one (D-650)", async () => {
     const key = draft("fehlt", expired());
     answers = { fehlt: "gone" };
-    markSeen(ADA, [key], "this-visit");
+    markSeen(ADA, [key], "this-visit", "notice");
     const same = show([], "this-visit");
     await notice();
     expect(listDrafts(ADA)).toHaveLength(1);
@@ -210,9 +210,28 @@ describe("a draft the notice has shown", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("holds its page open while it names drafts, for the other tabs (F-528-1)", async () => {
+    const held: string[] = [];
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (name: string, options: unknown, callback?: () => unknown) => {
+          if (typeof options === "function") held.push(name);
+          return Promise.resolve(typeof options === "function" ? undefined : callback?.());
+        },
+        query: () => Promise.resolve({ held: [] }),
+      },
+    });
+    draft("fehlt", young());
+    answers = { fehlt: "gone" };
+    show([], "this-visit");
+    await notice();
+    expect(held).toContain("quiltor-draft:this-visit");
+  });
+
   it("of a world that is not gone stays, expired and shown", async () => {
     const key = draft("da", expired());
-    markSeen(ADA, [key], "earlier");
+    markSeen(ADA, [key], "earlier", "notice");
     show([world("da")], "next-visit");
     await notice();
     expect(listDrafts(ADA)).toHaveLength(1);

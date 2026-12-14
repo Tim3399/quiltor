@@ -299,7 +299,7 @@ describe("a draft past its lifetime", () => {
 
   it("of a gone world goes once the notice showed it in an earlier visit (T-528)", () => {
     keep({ page: "old" }, "alt", { now: old });
-    markSeen(ADA, [keyOf("old")], "visit-1");
+    markSeen(ADA, [keyOf("old")], "visit-1", "notice");
     removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-1", nobody, NOW);
     expect(pages()).toEqual(["old"]);
     removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-2", nobody, NOW);
@@ -315,23 +315,58 @@ describe("a draft past its lifetime", () => {
   ])("stays when it is %s", (_name, over, savedAt, goneWorlds, isAlive) => {
     keep(over, "Text", { now: savedAt });
     const holder = over.holder ?? ADA;
-    if (over.page !== "never") markSeen(holder, [keyOf(over.page ?? "", holder)], "visit-1");
+    if (over.page !== "never")
+      markSeen(holder, [keyOf(over.page ?? "", holder)], "visit-1", "notice");
     removeSeenDraftsOfGoneWorlds(ADA, goneWorlds, "visit-2", isAlive, NOW + 1);
     expect(values(holder)).toEqual(["Text"]);
   });
 
   it("is marked only once, with the visit that showed it first, and never when it is gone", () => {
     keep({ page: "old" }, "alt", { now: old });
-    markSeen(ADA, [keyOf("old"), "quiltor.draft.v2:user:ada:nowhere:manuscript:x"], "visit-1");
-    markSeen(ADA, [keyOf("old")], "visit-2");
+    markSeen(
+      ADA,
+      [keyOf("old"), "quiltor.draft.v2:user:ada:nowhere:manuscript:x"],
+      "visit-1",
+      "notice",
+    );
+    markSeen(ADA, [keyOf("old")], "visit-2", "notice");
     removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-2", nobody, NOW);
     expect(pages()).toEqual([]);
     expect(wasSeen(ADA, "quiltor.draft.v2:user:ada:nowhere:manuscript:x")).toBe(false);
   });
 
+  // The Critic's probe of F-528-1, as a fixed test.
+  it("stays when only an offer showed it, never the start page (F-528-1)", () => {
+    keep({ page: "old" }, "ungelesener Text", { now: old });
+    markSeen(ADA, [keyOf("old")], "visit-in-the-world", "offer");
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "first-start-page-visit", nobody, NOW);
+    expect(values()).toEqual(["ungelesener Text"]);
+  });
+
+  it("stays while the tab whose notice showed it is still open (F-528-1)", () => {
+    keep({ page: "old" }, "gerade erst genannt", { now: old });
+    markSeen(ADA, [keyOf("old")], "tab-1", "notice");
+    const open = (page: string) => page === "tab-1" || page === "tab-2";
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "tab-2", open, NOW);
+    expect(values()).toEqual(["gerade erst genannt"]);
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "tab-2", (page) => page === "tab-2", NOW);
+    expect(values()).toEqual([]);
+  });
+
+  it("is shown by the notice once the notice names it after an offer did", () => {
+    keep({ page: "old" }, "alt", { now: old });
+    markSeen(ADA, [keyOf("old")], "visit-1", "offer");
+    markSeen(ADA, [keyOf("old")], "visit-2", "notice");
+    markSeen(ADA, [keyOf("old")], "visit-3", "offer");
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-2", nobody, NOW);
+    expect(pages()).toEqual(["old"]);
+    removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-4", nobody, NOW);
+    expect(pages()).toEqual([]);
+  });
+
   it("leaves no mark behind when the account signs out", () => {
     keep({ page: "old" }, "alt", { now: old });
-    markSeen(ADA, [keyOf("old")], "visit-1");
+    markSeen(ADA, [keyOf("old")], "visit-1", "notice");
     forgetAccountOnDevice("ada");
     expect(storedKeys().filter((key) => key.includes(":shown:"))).toEqual([]);
   });
@@ -381,6 +416,7 @@ describe("no room", () => {
         .filter((found) => pagesSeen.includes(found.page))
         .map((found) => found.key),
       "visit-1",
+      "offer",
     );
 
   it("is made by what has expired and was shown, the oldest first, then nothing else (T-528)", () => {
@@ -462,7 +498,7 @@ describe("no room", () => {
     keep({ holder: BEN }, "ben", { now: old });
     keep({ page: "open" }, "Text im Tab", { now: old });
     seen("open");
-    markSeen(BEN, [listDrafts(BEN)[0].key], "visit-1");
+    markSeen(BEN, [listDrafts(BEN)[0].key], "visit-1", "notice");
     withRoomFor(2);
     expect(keep({}, "neu", { isAlive: (page) => page === "open" })).toBe(false);
     expect(values(BEN)).toEqual(["ben"]);
