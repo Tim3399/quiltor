@@ -188,6 +188,7 @@ def build_application_services(
         allow_insecure_loopback=(
             os.environ.get("QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK", "") == "1"
         ),
+        report=lambda event: observability.logger.event("warning", event),
     )
     history = SnapshotStore(
         lambda: worlds.data_directory / "history",

@@ -17,20 +17,22 @@ import tempfile
 import threading
 import time
 import urllib.parse
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any, cast
 
 from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway, TokenEndpointRejected
-from quiltor.infrastructure.platform import directories
+from quiltor.infrastructure.platform import directories, system
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.ports import (
     CredentialVault,
     CredentialVaultBroken,
     CredentialVaultError,
+    ProcessLocks,
+    ProcessLockTimeout,
 )
 from quiltor.modules.identity.auth import IdentityConfiguration
 
@@ -48,6 +50,11 @@ RENEWAL_PAUSE = 60.0
 # How long a refused renewal waits for another process to store the one it has just made,
 # before it signs out (T-529).
 SIGN_OUT_GRACE = 1.0
+#: Beside the vault, in the config folder. Held by one process at a time around reading,
+#: renewing and storing the logins (T-529). Only the lock adapter opens it.
+LOGIN_LOCK = "backup-login.lock"
+#: A renewal may take two requests of 10 s each; who waits holds no app.lock.
+LOGIN_LOCK_WAIT = 30.0
 PROBE_TTL = 5.0
 PROBE_PATIENCE = 3.0
 MAX_PENDING = 256
@@ -86,6 +93,9 @@ class BackupLoginRuntime:
         allow_insecure_loopback: bool = False,
         gateway_factory: Callable[[str], StdlibIdentityGateway] | None = None,
         change_marker: Path | Callable[[], Path] | None = None,
+        process_locks: ProcessLocks | None = None,
+        login_lock: Path | Callable[[], Path] | None = None,
+        report: Callable[[str], None] | None = None,
     ) -> None:
         if not client_id or len(client_id) > 255:
             raise ValueError("Invalid backup OAuth client id.")
@@ -98,6 +108,12 @@ class BackupLoginRuntime:
         self._change_marker = change_marker or (
             lambda: directories.current().config / CHANGE_MARKER
         )
+        self._process_locks = process_locks or system.process_locks()
+        self._login_lock = login_lock or (lambda: directories.current().config / LOGIN_LOCK)
+        #: told the name of an event, never a path, a server or a token
+        self._report = report or (lambda _event: None)
+        #: how deep this thread is inside the lock across processes
+        self._across = threading.local()
         #: how the change marker looked when `_cache` was read
         self._cache_marker: tuple[int, int, int] | None = None
         self._lock = threading.RLock()
@@ -310,8 +326,21 @@ class BackupLoginRuntime:
             "email": str(claims.get("email", ""))[:320],
             "name": str(claims.get("name", ""))[:320],
         }
-        self._store(pending["base_url"], record)
-        return self.status(pending["base_url"])
+        base = pending["base_url"]
+        # The code cannot be exchanged twice: a held lock never throws this login away.
+        for attempt in range(2):
+            try:
+                with self._across_processes():
+                    self._store(base, record)
+                break
+            except ProcessLockTimeout:
+                if attempt == 0:
+                    continue
+                # Good for this process, stored by the next write under the lock (T-529).
+                with self._lock:
+                    self._unstored[base] = record
+                self._report("backup.login_not_stored_yet")
+        return self.status(base)
 
     def _refresh(self, record: dict[str, Any]) -> dict[str, Any] | None:
         """The renewed record; None when the login is over: refused, or nothing to renew with."""
@@ -360,6 +389,8 @@ class BackupLoginRuntime:
         stays, only the issuer ends it (T-523).
         """
         base = remote.canonical_endpoint(base_url)
+        # A login this process could not store yet is stored when the lock is free right now.
+        self._keep_unstored(timeout=0)
         with self._lock:
             endpoint_lock = self._endpoint_locks.setdefault(base, threading.Lock())
         with endpoint_lock:
@@ -368,63 +399,74 @@ class BackupLoginRuntime:
                 return ""
             if self._usable(record):
                 return str(record.get("access_token", ""))
-            # Another process may have renewed it already, and spent the refresh token this one
-            # remembers (T-529). Its renewed login is taken instead of being renewed again.
-            record = self._read(base, fresh=True)
-            if record is None:
-                return ""
-            if self._usable(record):
-                return str(record.get("access_token", ""))
-            failed_at = None if retry_now else self._renewal_failed.get(base)
-            if failed_at is not None and 0 <= self._clock() - failed_at < RENEWAL_PAUSE:
-                raise self._not_renewed()
-            refreshed, failure = None, None
             try:
-                refreshed = self._refresh(record)
-            except BackupGatewayError as error:
-                failure = error
-            # One step with the check: a login that arrived meanwhile must not be removed by it.
-            with self._lock:
-                # From the vault, not from what this process remembers: another process may
-                # have renewed meanwhile, and the issuer refused this one for that (T-529).
-                current = self._read(base, fresh=True)
-                if current is None:
-                    return ""
-                if current != record:
-                    # Signed in again or renewed elsewhere meanwhile: what became of this
-                    # attempt no longer matters. A login that is not usable yet is renewed by
-                    # the next request, with what the vault holds now.
-                    if self._usable(current):
-                        return str(current.get("access_token", ""))
-                    raise self._not_renewed()
-                if failure is not None:
-                    self._renewal_failed[base] = self._clock()
-                    raise failure
-                if refreshed is not None:
-                    try:
-                        self._store(base, refreshed)
-                    except Exception:
-                        # The issuer may have spent the old refresh token. Forgetting the new
-                        # one because it could not be stored would end the login.
-                        self._unstored[base] = refreshed
-                        raise
-                    return str(refreshed["access_token"])
-            # Refused while the vault still holds the refused login. Almost always another
-            # process has just renewed it and is about to store that: it gets a moment, without
-            # holding anyone else up, before this login counts as ended (T-529).
-            time.sleep(SIGN_OUT_GRACE)
-            with self._lock:
-                current = self._read(base, fresh=True)
-                if current is None:
-                    return ""
-                if current != record:
-                    if self._usable(current):
-                        return str(current.get("access_token", ""))
-                    raise self._not_renewed()
-                # With a broken vault the record stays, and the issuer refuses it each time.
-                with suppress(CredentialVaultBroken):
-                    self._sign_out(base, only=record)
+                with self._across_processes():
+                    return self._renew(base, retry_now=retry_now)
+            except ProcessLockTimeout as held:
+                # Busy, try again later. Never signed out for it: the other process may be
+                # renewing this very login (T-529).
+                self._report("backup.login_busy")
+                raise self._not_renewed() from held
+
+    def _renew(self, base: str, *, retry_now: bool) -> str:
+        """Renew the login of `base`, holding the lock across processes."""
+        # Another process may have renewed it already, and spent the refresh token this one
+        # remembers (T-529). Its renewed login is taken instead of being renewed again.
+        record = self._read(base, fresh=True)
+        if record is None:
+            return ""
+        if self._usable(record):
+            return str(record.get("access_token", ""))
+        failed_at = None if retry_now else self._renewal_failed.get(base)
+        if failed_at is not None and 0 <= self._clock() - failed_at < RENEWAL_PAUSE:
+            raise self._not_renewed()
+        refreshed, failure = None, None
+        try:
+            refreshed = self._refresh(record)
+        except BackupGatewayError as error:
+            failure = error
+        # One step with the check: a login that arrived meanwhile must not be removed by it.
+        with self._lock:
+            # From the vault, not from what this process remembers: another process may
+            # have renewed meanwhile, and the issuer refused this one for that (T-529).
+            current = self._read(base, fresh=True)
+            if current is None:
                 return ""
+            if current != record:
+                # Signed in again or renewed elsewhere meanwhile: what became of this
+                # attempt no longer matters. A login that is not usable yet is renewed by
+                # the next request, with what the vault holds now.
+                if self._usable(current):
+                    return str(current.get("access_token", ""))
+                raise self._not_renewed()
+            if failure is not None:
+                self._renewal_failed[base] = self._clock()
+                raise failure
+            if refreshed is not None:
+                try:
+                    self._store(base, refreshed)
+                except Exception:
+                    # The issuer may have spent the old refresh token. Forgetting the new
+                    # one because it could not be stored would end the login.
+                    self._unstored[base] = refreshed
+                    raise
+                return str(refreshed["access_token"])
+        # Refused while the vault still holds the refused login. Almost always another
+        # process has just renewed it and is about to store that: it gets a moment, without
+        # holding anyone else up, before this login counts as ended (T-529).
+        time.sleep(SIGN_OUT_GRACE)
+        with self._lock:
+            current = self._read(base, fresh=True)
+            if current is None:
+                return ""
+            if current != record:
+                if self._usable(current):
+                    return str(current.get("access_token", ""))
+                raise self._not_renewed()
+            # With a broken vault the record stays, and the issuer refuses it each time.
+            with suppress(CredentialVaultBroken):
+                self._sign_out(base, only=record)
+            return ""
 
     def status(self, base_url: str) -> dict[str, Any]:
         base = remote.canonical_endpoint(base_url)
@@ -446,7 +488,56 @@ class BackupLoginRuntime:
         }
 
     def sign_out(self, base_url: str) -> None:
-        self._sign_out(remote.canonical_endpoint(base_url))
+        try:
+            with self._across_processes():
+                self._sign_out(remote.canonical_endpoint(base_url))
+        except ProcessLockTimeout as held:
+            self._report("backup.login_busy")
+            raise self._not_renewed() from held
+
+    @contextmanager
+    def _across_processes(self, timeout: float | None = None) -> Iterator[None]:
+        """The lock of the backup logins across processes; raises ProcessLockTimeout.
+
+        Taken before `self._lock`, never under it. Inside it, a thread takes it again for free:
+        the adapter's lock is not reentrant. Where locks do not work, it goes on without, and
+        the fresh reads protect as before (T-529).
+        """
+        depth = getattr(self._across, "depth", 0)
+        if depth:
+            self._across.depth = depth + 1
+            try:
+                yield
+            finally:
+                self._across.depth = depth
+            return
+        lock_file = self._login_lock() if callable(self._login_lock) else self._login_lock
+        with suppress(OSError):
+            lock_file.parent.mkdir(parents=True, exist_ok=True)
+        wait = LOGIN_LOCK_WAIT if timeout is None else timeout
+        with self._process_locks.hold(lock_file, 0, timeout=wait):
+            self._across.depth = 1
+            try:
+                yield
+            finally:
+                self._across.depth = 0
+
+    def _keep_unstored(self, *, timeout: float | None) -> None:
+        """Store what this process could not store before, when the lock comes in time."""
+        with self._lock:
+            if not self._unstored:
+                return
+        with (
+            suppress(ProcessLockTimeout, OSError, CredentialVaultError),
+            self._across_processes(timeout),
+            self._lock,
+        ):
+            if self._unstored:
+                # Only over a vault that reads as a whole: one refused or broken for a while
+                # still holds the other logins (F-523-1). Raises and leaves it then.
+                self._stored()
+                # The vault as it is now, with what this process holds where that is newer.
+                self._save(self._fresh())
 
     def _sign_out(self, base: str, *, only: dict[str, Any] | None = None) -> None:
         """`only`: remove the login only while the vault holds exactly this record.
@@ -590,6 +681,18 @@ class BackupLoginRuntime:
         """The old file goes only once the vault was read back and holds all of it."""
         merged = self._with(data, legacy)
         if merged != data:
+            try:
+                with self._across_processes(timeout=0):
+                    return self._take_over_held(data, legacy, merged)
+            except ProcessLockTimeout:
+                # Another process holds the logins: it, or a later read, takes the old file over.
+                return merged
+        return self._take_over_held(data, legacy, merged)
+
+    def _take_over_held(
+        self, data: dict[str, Any], legacy: dict[str, Any], merged: dict[str, Any]
+    ) -> dict[str, Any]:
+        if merged != data:
             self._write(merged)
             if self._stored() != merged:
                 raise CredentialVaultError("The credential vault did not keep the logins.")
@@ -649,6 +752,8 @@ class BackupLoginRuntime:
             self._gateways.clear()
 
     def close(self) -> None:
+        # A last try with the full wait: otherwise a login made here would end with the process.
+        self._keep_unstored(timeout=None)
         self.forget_cache()
         with self._lock:
             self._pending.clear()
@@ -658,6 +763,8 @@ class BackupLoginRuntime:
 __all__ = [
     "DEFAULT_CLIENT_ID",
     "DEFAULT_SCOPE",
+    "LOGIN_LOCK",
+    "LOGIN_LOCK_WAIT",
     "PENDING_TTL",
     "VAULT_ACCOUNT",
     "VAULT_SERVICE",

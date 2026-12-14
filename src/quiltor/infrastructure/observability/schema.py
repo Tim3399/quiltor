@@ -164,6 +164,12 @@ EVENTS: dict[str, frozenset[str]] = {
     # The file of the backup logins could not be understood and was put aside for a new login
     # (D-639). Nothing about the file or the servers in it.
     "backup.login_store_set_aside": frozenset({"request_id"}),
+    # Another Quiltor process held the backup logins for longer than a renewal or a sign-out
+    # waits; the person is told to try again, nobody is signed out (T-529). Nothing else.
+    "backup.login_busy": frozenset({"request_id"}),
+    # A login succeeded but could not be stored yet for that reason; this process keeps it and
+    # stores it with its next renewal or when it ends (T-529). Never the server or the token.
+    "backup.login_not_stored_yet": frozenset({"request_id"}),
     "storage.failed": frozenset(
         {"request_id", "code", "sqlite_code", "sqlite_name", "errno", "errno_name"}
     ),

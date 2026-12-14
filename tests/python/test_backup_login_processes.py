@@ -16,14 +16,21 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backups import BackupGatewayError
+from quiltor.infrastructure.backup import login
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.platform.adapters.credentials import RestrictedFileCredentialVault
+from quiltor.infrastructure.platform.ports.process_locks import LockState, ReportUnavailable
 from tests.python.fake_issuer import FakeIssuer
+from tests.python.narrowing import present
 from tests.python.test_backup_login import REDIRECT, FakeBackupEndpoint
 
 SOURCES = Path(__file__).resolve().parents[2] / "src"
@@ -42,6 +49,7 @@ runtime = BackupLoginRuntime(
     data_directory=data,
     allow_insecure_loopback=True,
     change_marker=Path(sys.argv[2]),
+    login_lock=data / "backup-login.lock",
 )
 if sys.argv[3] == "frozen":
     runtime._changed = lambda: None
@@ -101,6 +109,19 @@ def _marker(data: Path, written: bool | str) -> Path:
         return data / "changed"
     (data / "not-a-folder").write_text("")
     return data / "not-a-folder" / "changed"
+
+
+class NoLocks:
+    """Locks as on a folder where they do not work: never held, never waited for."""
+
+    @contextmanager
+    def hold(
+        self, lock_file: Path, key: int, *, timeout: float, shared: bool = False
+    ) -> Iterator[LockState]:
+        yield "unavailable"
+
+    def report_unavailable_to(self, report: ReportUnavailable) -> None:
+        pass
 
 
 class TwoProcessesTests(unittest.TestCase):
@@ -176,6 +197,33 @@ class TwoProcessesTests(unittest.TestCase):
         self.assertFalse(second(op="status", base=self.bases[0]))
         self.assertEqual(second(op="token", base=self.bases[0]), "signed out")
 
+    def test_two_processes_renewing_at_the_same_moment_both_stay_signed_in(self) -> None:
+        """The lock lets one renew; the other takes what it stored (T-529, test 5)."""
+        first, second = self._process(), self._process()
+        for round_ in range(5):
+            with self.subTest(round=round_):
+                self.issuer.access_ttl = 0
+                self._login(first, self.bases[0])
+                self.issuer.access_ttl = 300
+                answers: dict[str, str] = {}
+                start = threading.Barrier(2)
+
+                def renew(name: str, process: Process, start=start, answers=answers) -> None:
+                    start.wait()
+                    answers[name] = process(op="token", base=self.bases[0])
+
+                workers = [
+                    threading.Thread(target=renew, args=(name, process))
+                    for name, process in (("first", first), ("second", second))
+                ]
+                for worker in workers:
+                    worker.start()
+                for worker in workers:
+                    worker.join(60)
+
+                self.assertEqual(answers, {"first": "token", "second": "token"})
+                self.assertEqual(self._signed_in_for_a_new_process()[0], True)
+
     def test_two_processes_signing_in_at_two_servers_keep_both(self) -> None:
         first, second = self._process(), self._process()
         # Both have read the store before either signs in.
@@ -215,6 +263,10 @@ class RenewedElsewhereTests(unittest.TestCase):
                 data_directory=data,
                 allow_insecure_loopback=True,
                 change_marker=marker,
+                # Two runtimes in one thread stand for two processes. They take turns on the
+                # lock only across processes, so here it is as where locks do not work: the
+                # fresh reads have to hold on their own (T-529).
+                process_locks=NoLocks(),
             )
             self.addCleanup(made.close)
             return made
@@ -339,6 +391,119 @@ class RenewedElsewhereTests(unittest.TestCase):
         self.first._write = write  # type: ignore[method-assign]
 
         self.assertFalse(self.first.status(self.base)["signedIn"])
+
+
+HOLDER = r"""
+import sys
+from pathlib import Path
+from quiltor.infrastructure.platform import system
+
+with system.process_locks().hold(Path(sys.argv[1]), 0, timeout=10) as state:
+    print(state, flush=True)
+    sys.stdin.readline()
+"""
+
+
+class HeldLockTests(unittest.TestCase):
+    """Another process holds the logins' lock: a real one, the system's lock (T-529)."""
+
+    def setUp(self) -> None:
+        # The lock adapter keeps every lock file open for the life of the process (F-536-1):
+        # on Windows the folder cannot go before the test process ends.
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.data = Path(temp.name)
+        self.lock_file = self.data / "backup-login.lock"
+        self.issuer = FakeIssuer().start()
+        self.addCleanup(self.issuer.stop)
+        endpoint = FakeBackupEndpoint(self.issuer.url)
+        self.addCleanup(endpoint.stop)
+        self.base = endpoint.url
+        self.events: list[str] = []
+        self.enterContext(patch.object(login, "LOGIN_LOCK_WAIT", 0.3))
+        self.runtime = self._runtime()
+
+    def _runtime(self) -> BackupLoginRuntime:
+        made = BackupLoginRuntime(
+            vault=RestrictedFileCredentialVault(self.data / "vault.json"),
+            data_directory=self.data,
+            allow_insecure_loopback=True,
+            change_marker=self.data / "changed",
+            login_lock=self.lock_file,
+            report=self.events.append,
+        )
+        self.addCleanup(made.close)
+        return made
+
+    def _held(self) -> subprocess.Popen[str]:
+        holder = subprocess.Popen(
+            [sys.executable, "-c", HOLDER, str(self.lock_file)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(self._release, holder)
+        self.assertEqual(present(holder.stdout).readline().strip(), "held")
+        return holder
+
+    @staticmethod
+    def _release(holder: subprocess.Popen[str]) -> None:
+        if holder.poll() is None:
+            present(holder.stdin).write("\n")
+            present(holder.stdin).flush()
+            holder.wait(10)
+        for stream in (holder.stdin, holder.stdout):
+            if stream is not None:
+                stream.close()
+
+    def _sign_in(self, runtime: BackupLoginRuntime) -> dict[str, Any]:
+        code, state = self.issuer.authorize(runtime.begin(self.base, REDIRECT))
+        return runtime.complete(code, state, REDIRECT)
+
+    def test_a_renewal_while_another_process_holds_the_logins_is_busy_not_signed_out(self) -> None:
+        self.issuer.access_ttl = 0
+        self._sign_in(self.runtime)
+        self.issuer.access_ttl = 300
+        grants = self.issuer.token_grants
+        self._held()
+
+        with self.assertRaises(BackupGatewayError) as busy:
+            self.runtime.access_token(self.base)
+
+        self.assertTrue(busy.exception.retryable)
+        self.assertEqual(self.issuer.token_grants, grants, "the issuer is not asked meanwhile")
+        self.assertEqual(self.events, ["backup.login_busy"])
+        self.assertTrue(self._runtime().status(self.base)["signedIn"])
+
+    def test_a_sign_out_while_another_process_holds_the_logins_is_busy(self) -> None:
+        self._sign_in(self.runtime)
+        self._held()
+
+        with self.assertRaises(BackupGatewayError):
+            self.runtime.sign_out(self.base)
+
+        self.assertTrue(self._runtime().status(self.base)["signedIn"])
+
+    def test_a_login_made_while_the_logins_are_held_is_stored_with_the_next_request(self) -> None:
+        holder = self._held()
+
+        done = self._sign_in(self.runtime)
+
+        self.assertTrue(done["signedIn"], "the login counts at once, in this process")
+        self.assertEqual(self.events, ["backup.login_not_stored_yet"])
+        self._release(holder)
+        self.assertFalse(self._runtime().status(self.base)["signedIn"], "not stored yet")
+        self.assertTrue(self.runtime.access_token(self.base))
+        self.assertTrue(self._runtime().status(self.base)["signedIn"])
+
+    def test_a_login_not_stored_yet_is_stored_when_the_process_ends(self) -> None:
+        holder = self._held()
+        self._sign_in(self.runtime)
+        self._release(holder)
+
+        self.runtime.close()
+
+        self.assertTrue(self._runtime().status(self.base)["signedIn"])
 
 
 class TwoProcessesWithoutMarkerTests(TwoProcessesTests):

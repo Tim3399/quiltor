@@ -20,6 +20,7 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -470,17 +471,37 @@ class RefreshTests(BackupLoginTestCase):
                 self._expired_login()
                 original = backup_login._refresh
 
-                def signed_in_again(record, answer=answer, original=original):
+                workers: list[threading.Thread] = []
+                exchanged = threading.Event()
+                across = backup_login._across_processes
+
+                def noting(*args, across=across, workers=workers, exchanged=exchanged, **kwargs):
+                    if threading.current_thread() in workers:
+                        exchanged.set()
+                    return across(*args, **kwargs)
+
+                def signed_in_again(
+                    record, answer=answer, original=original, workers=workers, exchanged=exchanged
+                ):
+                    # The login exchanges its code, then waits for the renewal: both hold the
+                    # logins' lock (T-529).
                     worker = threading.Thread(target=self._login)
+                    workers.append(worker)
                     worker.start()
-                    worker.join(timeout=10)
+                    self.assertTrue(exchanged.wait(10))
                     self.issuer.token_answer = answer
                     return original(record)
 
-                with patch.object(backup_login, "_refresh", side_effect=signed_in_again):
-                    token = backup_login.access_token(self.base)
+                with (
+                    patch.object(backup_login, "_refresh", side_effect=signed_in_again),
+                    patch.object(backup_login, "_across_processes", side_effect=noting),
+                    suppress(BackupGatewayError),
+                ):
+                    backup_login.access_token(self.base)
+                for worker in workers:
+                    worker.join(timeout=60)
                 self.issuer.token_answer = None
-                self.assertEqual(self._stored()["endpoints"][self.base]["access_token"], token)
+                token = self._stored()["endpoints"][self.base]["access_token"]
                 self.assertTrue(self.issuer.tokens[token]["active"])
 
     def test_concurrent_access_refreshes_exactly_once(self):
