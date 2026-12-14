@@ -2,13 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextlib
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from quiltor.application.backups.errors import BackupSnapshotNotFound
+from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backups.errors import BackupGatewayError, BackupSnapshotNotFound
 from quiltor.application.backups.ports import RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+
+
+@contextlib.contextmanager
+def server_content() -> Iterator[None]:
+    """The manifest and every file it names came from the backup server: what fails their
+    check is the server's fault, not the author's request (T-537)."""
+    try:
+        yield
+    except BackupContractError as exc:
+        raise BackupGatewayError(params={"operation": "restore_remote"}) from exc
 
 
 @dataclass(frozen=True)

@@ -558,7 +558,8 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         digest = re.compile(r"[0-9a-f]{64}")
         broken = 0
         for path in [*self.root.rglob("*"), *Path(self.data.name).rglob("*")]:
-            if path.is_file() and digest.match(path.name):
+            # The files themselves, not the manifests named after a version's digest.
+            if path.is_file() and digest.fullmatch(path.name):
                 path.write_bytes(b"kaputt")
                 broken += 1
         self.assertGreater(broken, 0)

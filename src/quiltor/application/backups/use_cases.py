@@ -7,10 +7,8 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
 from quiltor.application.backups.errors import (
-    BackupGatewayError,
     BackupSnapshotNotFound,
     RestoreAlreadyDone,
 )
@@ -20,7 +18,7 @@ from quiltor.application.backups.ports import (
     RemoteBackupGateway,
     SnapshotHistory,
 )
-from quiltor.application.backups.remote_stock import RemoteStock, RemoteVersions
+from quiltor.application.backups.remote_stock import RemoteStock, RemoteVersions, server_content
 from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
 from quiltor.application.backups.types import (
     BackupAuthorization,
@@ -204,7 +202,7 @@ class BackupUseCases:
         answer = {**restore_answer(entry), "created": entry.get("created", "")}
         request = RestoreRequest(request_key, what, answer) if request_key else None
         adopt_mirrors(self._local, location)
-        try:
+        with server_content():
             self._history.restore(
                 context,
                 entry,
@@ -221,10 +219,6 @@ class BackupUseCases:
                     database, owner_sub, previous_revisions, request
                 ),
             )
-        except BackupContractError as exc:
-            # The manifest and every blob it names came from the backup server: what fails
-            # their check is the server's fault, not the author's request (T-537).
-            raise BackupGatewayError(params={"operation": "restore_remote"}) from exc
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)

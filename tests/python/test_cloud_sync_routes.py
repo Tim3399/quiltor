@@ -623,9 +623,8 @@ class CloudConnectionTests(_LiveSyncServer):
         # shape or cut off are the server's fault, never 500 or 400.
         backups = type(self.application.application.backups)
         for mode in _WrongCloud.MODES:
-            # A body cut off mid-way is the connection's failure (D-T-518-3); the rest is the
-            # server's answer, and the gateway names that.
-            expected = "sync.unavailable" if mode == "cut_off" else "backup.gateway_failed"
+            # Each is the server's answer, a body cut short included: the gateway names it.
+            expected = "backup.gateway_failed"
             seen = self._failures()
             cloud = _WrongCloud(mode)
             self.addCleanup(cloud.close)
