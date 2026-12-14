@@ -19,6 +19,24 @@ import { whenVisible } from "./whenVisible";
 /** How long before a draft goes the start page names it, for a world that is still there. */
 const WARN_BEFORE_MS = 7 * 24 * 60 * 60 * 1000;
 
+/** The words for drafts of gone worlds, with a deletion day and without one (D-T-528-9). */
+const GONE_WORDS = {
+  dated: {
+    one: "draftsWithoutWorldOne",
+    many: "draftsWithoutWorldMany",
+    listOne: "draftsWithoutWorldListOne",
+    listMany: "draftsWithoutWorldListMany",
+    listSome: "draftsSomeWithoutWorldList",
+  },
+  undated: {
+    one: "draftsWithoutWorldOneNoDate",
+    many: "draftsWithoutWorldManyNoDate",
+    listOne: "draftsWithoutWorldListOneNoDate",
+    listMany: "draftsWithoutWorldListManyNoDate",
+    listSome: "draftsSomeWithoutWorldListNoDate",
+  },
+} as const;
+
 /** Where a draft's world is, as far as the server has said. */
 type Place = "listed" | "trash" | "gone";
 
@@ -191,7 +209,7 @@ export function DraftsNotice({
   // Without the lock API a draft of a gone world is never deleted from here: no day is named
   // for it, and the day of the others comes from drafts whose world is there (D-T-528-9).
   const dated = canTellOpenPages();
-  const noDate = dated ? ("" as const) : ("NoDate" as const);
+  const words = GONE_WORDS[dated ? "dated" : "undated"];
   const counted = dated ? shown : shown.filter(({ place }) => place !== "gone");
   const oldest = Math.min(
     ...(counted.length > 0 ? counted : shown).map(({ found }) => found.draft.savedAt),
@@ -206,8 +224,8 @@ export function DraftsNotice({
   const text =
     count("gone") === shown.length
       ? shown.length === 1
-        ? t(`draftsWithoutWorldOne${noDate}`, { date })
-        : t(`draftsWithoutWorldMany${noDate}`, { n: shown.length, date })
+        ? t(words.one, { date })
+        : t(words.many, { n: shown.length, date })
       : shown.length === 1
         ? t(
             first.place === "trash"
@@ -247,12 +265,9 @@ export function DraftsNotice({
           // again (T-528).
           body={
             count("gone") === shown.length
-              ? t(
-                  `${shown.length === 1 ? "draftsWithoutWorldListOne" : "draftsWithoutWorldListMany"}${noDate}`,
-                  { date },
-                )
+              ? t(shown.length === 1 ? words.listOne : words.listMany, { date })
               : count("gone") > 0
-                ? t(`draftsSomeWithoutWorldList${noDate}`, { date })
+                ? t(words.listSome, { date })
                 : undefined
           }
           onDeleted={() => setRound((count) => count + 1)}
