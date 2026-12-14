@@ -255,6 +255,8 @@ def book_pdf(handler, request: Request, app) -> None:
         # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
         return handler.send_exception(busy)
     target = f"http://127.0.0.1:{port}/?world={world.id}&renderToken={token}&bookRender=1"
+    failed: PdfRendererError | None = None
+    body = b""
     try:
         body = app.render_pdf(target)
     except PdfRendererError as error:
@@ -268,8 +270,7 @@ def book_pdf(handler, request: Request, app) -> None:
                 exit_code=error.exit_code,
             )
         app.release_render_token(token)
-        # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
-        return handler.send_exception(error)
+        failed = error
     except BaseException:
         # A failed render keeps no token for its 90 s (N2); the renderer may not have used it.
         app.release_render_token(token)
@@ -277,4 +278,8 @@ def book_pdf(handler, request: Request, app) -> None:
     finally:
         # On a failure's answer too: the print window was open either way.
         app.keep_signed_in(handler)
+    if failed is not None:
+        # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
+        # Sent after keep_signed_in, so the answer carries the window's cookie (T-458).
+        return handler.send_exception(failed)
     handler.send_pdf(body)

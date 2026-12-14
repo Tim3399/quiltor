@@ -131,6 +131,8 @@ class NoUrlOrTokenTests(unittest.TestCase):
         logger = StdlibStructuredLogger(name="quiltor.test.pdf", stream=stream)
         return SimpleNamespace(
             issue_render_token=lambda sub: TOKEN,
+            release_render_token=lambda token: None,
+            render_available=True,
             keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
             observability=SimpleNamespace(logger=logger),
@@ -149,6 +151,10 @@ class NoUrlOrTokenTests(unittest.TestCase):
             def send_pdf(self, data):
                 raise AssertionError("a failed render sends no PDF")
 
+            def send_exception(self, error):
+                # A failed render is answered, not raised (T-538): keep what was sent.
+                self.sent = error
+
         return Handler
 
     def test_category_log_event_and_response_carry_neither_url_nor_token(self):
@@ -158,9 +164,10 @@ class NoUrlOrTokenTests(unittest.TestCase):
                 stream = io.StringIO()
                 app = self._app(stream)
                 request = Request("/api/book.pdf", session=SimpleNamespace(sub="author"))
-                with self.assertRaises(PdfRendererError) as caught:
-                    book_pdf(self._handler_class(stream)(), request, app)
-                error = caught.exception
+                handler = self._handler_class(stream)()
+                book_pdf(handler, request, app)
+                error = handler.sent
+                self.assertIsInstance(error, PdfRendererError)
                 response = http_errors.from_exception(error).payload()
                 traceback = web_server._safe_traceback(error)
                 everything = "\n".join(
