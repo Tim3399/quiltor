@@ -660,7 +660,7 @@ class CloudConnectionTests(_LiveSyncServer):
         world_id = self.create_world(backup_url=cloud.url)
         for name, error in (
             ("worlds", KeyError("defect")),
-            ("snapshots", NotImplementedError("defect")),
+            ("snapshots", AttributeError("defect")),
         ):
             seen = self._failures()
             with (
@@ -747,10 +747,20 @@ class _WrongCloud:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:
-                if self.path.endswith("/sync"):
-                    # The sync head is fine and names a version, so a sync preview goes on to
-                    # ask for the versions, where the server answers wrongly.
-                    head = json.dumps({"generation": 1, "snapshotId": "a" * 64}).encode()
+                fine = {
+                    "/v1/account": {
+                        "accountId": "a",
+                        "access": "read-write",
+                        "usedBytes": 0,
+                        "limitBytes": None,
+                        "deleteAfter": None,
+                    },
+                    "sync": {"generation": 1, "snapshotId": "a" * 64},
+                }.get("sync" if self.path.endswith("/sync") else self.path)
+                if fine is not None:
+                    # Account and sync head are fine and name a version, so a sync preview goes
+                    # on to ask for the versions, where the server answers wrongly.
+                    head = json.dumps(fine).encode()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.send_header("Content-Length", str(len(head)))
