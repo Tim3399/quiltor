@@ -54,8 +54,8 @@ def broad_scope_message(chapter_count: int) -> str:
         f"Das betrifft alle {chapter_count} Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
         f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen "
         f"Teil für Teil lesen, lokal geschätzt "
-        f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten. Wähle einzelne Kapitel "
-        f"aus, oder lass mich alle Kapitel in Teilen lesen."
+        f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten. "
+        f"Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen."
     )
 
 
