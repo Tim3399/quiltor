@@ -40,52 +40,45 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/");
 });
 
-// One test with steps: the Windows slots of the product suite are full (13 x 100).
-test("names drafts that will not stay and lets an expired one go only after it was shown", async ({
+test("names a draft of a gone world and lets it go only in the visit after (D-650)", async ({
   page,
 }) => {
-  await test.step("a gone world's draft is named, and goes in the visit after (D-650)", async () => {
-    await putDraft(page, GONE, "Der gläserne Atlas", LIFETIME + DAY);
-    await page.reload();
-    await expect(page.getByText(TITLE)).toBeVisible();
-    await expect(
-      page.getByText("Ein Entwurf gehört zu einer Welt, die gerade nicht da ist."),
-    ).toBeVisible();
-    expect(await drafts(page)).toHaveLength(1);
-    await page.getByRole("button", { name: "Entwürfe ansehen" }).click();
-    const list = page.getByRole("dialog", { name: "Entwürfe in diesem Browser" });
-    await expect(list).toContainText("Der gläserne Atlas");
-    await page.keyboard.press("Escape");
-    await page.reload();
-    await expect.poll(() => drafts(page)).toHaveLength(0);
-    await expect(page.getByText(TITLE)).toHaveCount(0);
-  });
+  await putDraft(page, GONE, "Der gläserne Atlas", LIFETIME + DAY);
+  await page.reload();
+  await expect(page.getByText(TITLE)).toBeVisible();
+  await expect(
+    page.getByText("Ein Entwurf gehört zu einer Welt, die gerade nicht da ist."),
+  ).toBeVisible();
+  expect(await drafts(page)).toHaveLength(1);
+  await page.getByRole("button", { name: "Entwürfe ansehen" }).click();
+  const list = page.getByRole("dialog", { name: "Entwürfe in diesem Browser" });
+  await expect(list).toContainText("Der gläserne Atlas");
+  await page.keyboard.press("Escape");
+  await page.reload();
+  await expect.poll(() => drafts(page)).toHaveLength(0);
+  await expect(page.getByText(TITLE)).toHaveCount(0);
+});
 
-  await test.step("a young draft of a gone world stays, visit after visit", async () => {
-    await putDraft(page, GONE, "Der gläserne Atlas", DAY);
-    await page.reload();
-    await expect(page.getByText(TITLE)).toBeVisible();
-    await page.reload();
-    await expect(page.getByText(TITLE)).toBeVisible();
-    expect(await drafts(page)).toHaveLength(1);
-    await page.evaluate(() => localStorage.clear());
-  });
+test("keeps a young draft of a gone world, visit after visit", async ({ page }) => {
+  await putDraft(page, GONE, "Der gläserne Atlas", DAY);
+  await page.reload();
+  await expect(page.getByText(TITLE)).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(TITLE)).toBeVisible();
+  expect(await drafts(page)).toHaveLength(1);
+});
 
-  await test.step("an expired draft is offered once when its world opens; closing lets it go", async () => {
-    await page.evaluate(() => localStorage.setItem("quiltor-interface-language", "de"));
-    const world = await createTestWorld(page, "Nebelhafen");
-    await putDraft(page, world.id, "Nebelhafen", LIFETIME + DAY);
-    await page.reload();
-    await expect(
-      page.getByText("Ein Entwurf zu „Nebelhafen“ ist älter als 30 Tage."),
-    ).toBeVisible();
-    await page.goto(`/?world=${world.id}`);
-    const offer = page.getByRole("heading", {
-      name: "Ungespeicherter Entwurf gefunden: Manuskript",
-    });
-    await expect(offer).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(offer).toHaveCount(0);
-    await expect.poll(() => drafts(page)).toHaveLength(0);
-  });
+test("offers an expired draft once when its world opens: closing it lets it go", async ({
+  page,
+}) => {
+  const world = await createTestWorld(page, "Nebelhafen");
+  await putDraft(page, world.id, "Nebelhafen", LIFETIME + DAY);
+  await page.reload();
+  await expect(page.getByText("Ein Entwurf zu „Nebelhafen“ ist älter als 30 Tage.")).toBeVisible();
+  await page.goto(`/?world=${world.id}`);
+  const offer = page.getByRole("heading", { name: "Ungespeicherter Entwurf gefunden: Manuskript" });
+  await expect(offer).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(offer).toHaveCount(0);
+  await expect.poll(() => drafts(page)).toHaveLength(0);
 });
