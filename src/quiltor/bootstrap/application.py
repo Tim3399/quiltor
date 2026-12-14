@@ -68,7 +68,7 @@ from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscrip
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
-from quiltor.infrastructure.persistence.world_locks import WorldFileLocks
+from quiltor.infrastructure.persistence.world_locks import WAIT_SECONDS, WorldFileLocks
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.feature_availability import (
@@ -170,7 +170,10 @@ def build_mcp_application_services(
     # The MCP server opens and lists the worlds the app writes, from a process of its own: its
     # opening and the list's tidying take the same locks as the app's (T-536).
     worlds = SQLiteWorldRepository(
-        paths, observability.logger, build_world_locks(paths, observability)
+        paths,
+        observability.logger,
+        build_world_locks(paths, observability),
+        open_wait=WAIT_SECONDS,
     )
     documents = SQLiteDocumentRepository()
     local_backups = SQLiteBackupRepository(observability.logger)

@@ -8,6 +8,7 @@ below are the same lines either way (trivially satisfied when there is one user)
 
 from __future__ import annotations
 
+import contextlib
 import errno
 
 from quiltor.application.worlds.example import ExampleWorldFailed
@@ -177,7 +178,14 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
             # A sync target is device sync, which a hosted server refuses (D-61).
             return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
         owner = request.session.sub
-        with app.lock:
+        # Opening waits for another process before app.lock, like any request on a world: under
+        # app.lock it could not wait at all (F-536-10).
+        looking = (
+            contextlib.nullcontext()
+            if creating
+            else app.world_lifecycle.looking_up(str(payload.get("id", "")))
+        )
+        with looking, app.lock:
             if creating:
                 title = str(payload.get("title", ""))
                 backup_url = str(payload.get("backupUrl", ""))

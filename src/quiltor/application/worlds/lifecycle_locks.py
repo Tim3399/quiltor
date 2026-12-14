@@ -50,7 +50,7 @@ class WorldLifecycleLocks:
         return self.holding(world_id)
 
     @contextmanager
-    def holding(self, world_id: str) -> Generator[None]:
+    def holding(self, world_id: str, *, shared: bool = False) -> Generator[None]:
         """Hold this world's lock; re-entrant for the same world, refused for another one.
 
         The id may be anything a client sent. Its entry goes with its last user, so ids of
@@ -58,7 +58,7 @@ class WorldLifecycleLocks:
         hold it exclusively inside: that would wait on itself across processes.
         """
 
-        shared: bool = getattr(self._held, "next_shared", False)
+        shared = shared or getattr(self._held, "next_shared", False)
         self._held.next_shared = False
         held: str | None = getattr(self._held, "world_id", None)
         if held is not None and held != world_id:

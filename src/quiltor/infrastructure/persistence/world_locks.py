@@ -90,14 +90,16 @@ class WorldFileLocks:
             yield allowed
 
     @contextmanager
-    def reading(self, world_id: str) -> Iterator[None]:
-        """Open a world (which may write it: a migration); busy (EBUSY) while it is changed."""
+    def reading(self, world_id: str, *, wait: float = 0) -> Iterator[None]:
+        """Open a world (which may write it: a migration); busy (EBUSY) while it is changed.
+
+        `wait` 0 for a caller under app.lock, which must never wait for another process."""
 
         if self._held_here(world_id) is not None:
             yield
             return
         with ExitStack() as stack:
-            if not self._try(stack, world_id, shared=True):
+            if not self._try(stack, world_id, shared=True, wait=wait):
                 raise world_held()
             yield
 
@@ -112,9 +114,9 @@ class WorldFileLocks:
             return False
         return True
 
-    def _try(self, stack: ExitStack, world_id: str, *, shared: bool) -> bool:
+    def _try(self, stack: ExitStack, world_id: str, *, shared: bool, wait: float = 0) -> bool:
         try:
-            stack.enter_context(self.hold(world_id, shared=shared, wait=0))
+            stack.enter_context(self.hold(world_id, shared=shared, wait=wait))
         except ProcessLockTimeout:
             return False
         return True
