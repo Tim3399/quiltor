@@ -423,6 +423,21 @@ with system.process_locks().hold(Path(sys.argv[1]), 0, timeout=10) as state:
 """
 
 
+#: Tries the logins' lock once, from another process: "free" or "busy".
+PROBE = r"""
+import sys
+from pathlib import Path
+from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.ports import ProcessLockTimeout
+
+try:
+    with system.process_locks().hold(Path(sys.argv[1]), 0, timeout=0):
+        print("free", flush=True)
+except ProcessLockTimeout:
+    print("busy", flush=True)
+"""
+
+
 class HeldLockTests(unittest.TestCase):
     """Another process holds the logins' lock: a real one, the system's lock (T-529)."""
 
@@ -484,6 +499,49 @@ class HeldLockTests(unittest.TestCase):
     def _sign_in(self, runtime: BackupLoginRuntime) -> dict[str, Any]:
         code, state = self.issuer.authorize(runtime.begin(self.base, REDIRECT))
         return runtime.complete(code, state, REDIRECT)
+
+    def _probe(self) -> str:
+        """How the lock looks to another process right now."""
+        done = subprocess.run(
+            [sys.executable, "-c", PROBE, str(self.lock_file)],
+            capture_output=True,
+            text=True,
+            timeout=ANSWER_WAIT,
+            check=True,
+        )
+        return done.stdout.strip()
+
+    def test_a_renewal_holds_the_logins_while_it_asks_the_issuer(self) -> None:
+        """F-529-7: not taken and given back before the renewal, held through it."""
+        self.issuer.access_ttl = 0
+        self._sign_in(self.runtime)
+        self.issuer.access_ttl = 300
+        seen: list[str] = []
+        refresh = self.runtime._refresh
+
+        def asking(record: dict[str, Any]) -> dict[str, Any] | None:
+            seen.append(self._probe())
+            return refresh(record)
+
+        self.runtime._refresh = asking  # type: ignore[method-assign]
+        self.assertTrue(self.runtime.access_token(self.base))
+        self.assertEqual(seen, ["busy"])
+        self.assertEqual(self._probe(), "free", "given back afterwards")
+
+    def test_a_sign_out_holds_the_logins_while_it_removes_the_login(self) -> None:
+        """F-529-7: the removal itself runs under the lock."""
+        self._sign_in(self.runtime)
+        seen: list[str] = []
+        remove = self.runtime._sign_out
+
+        def removing(base: str, *, only: dict[str, Any] | None = None) -> None:
+            seen.append(self._probe())
+            remove(base, only=only)
+
+        self.runtime._sign_out = removing  # type: ignore[method-assign]
+        self.runtime.sign_out(self.base)
+        self.assertEqual(seen, ["busy"])
+        self.assertFalse(self._runtime().status(self.base)["signedIn"])
 
     def test_a_renewal_while_another_process_holds_the_logins_is_busy_not_signed_out(self) -> None:
         self.issuer.access_ttl = 0

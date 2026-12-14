@@ -75,6 +75,23 @@ def profile_document(**overrides):
     return document
 
 
+#: Opens the file without any sharing for half a second: no read, no replace meanwhile.
+UNSHARED_HOLDER = r"""
+import ctypes, sys, time
+from ctypes import wintypes
+kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+kernel.CreateFileW.restype = wintypes.HANDLE
+kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+    ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+handle = kernel.CreateFileW(sys.argv[1], 0x80000000, 0, None, 3, 0x80, None)
+assert handle != wintypes.HANDLE(-1).value, ctypes.get_last_error()
+print("open", flush=True)
+time.sleep(0.5)
+kernel.CloseHandle(handle)
+"""
+
+
 class BuildProfileTests(unittest.TestCase):
     def test_an_explicit_profile_is_the_distribution_source_of_truth(self):
         document = profile_document(
@@ -546,8 +563,14 @@ class DpapiFileTests(unittest.TestCase):
         self.assertEqual(set(self._files(vault)), {"vault"})
 
     @staticmethod
-    def _held() -> PermissionError:
-        """What Windows raises while another process has the file open (F-529-4)."""
+    def _held(name: str = "replace", path: object = None) -> PermissionError:
+        """What Windows raises while another process has the file open (F-529-4).
+
+        A replace carries WinError 5. A read carries only errno 13 and the file's name, as a
+        file without rights does; there the system is asked who refuses.
+        """
+        if name == "read_bytes":
+            return PermissionError(13, "Permission denied", str(path))
         error = PermissionError(13, "Access is denied", None, 5)
         if getattr(error, "winerror", None) != 5:
             setattr(error, "winerror", 5)  # noqa: B010  # not set on POSIX
@@ -560,17 +583,49 @@ class DpapiFileTests(unittest.TestCase):
                 vault.write("service", "account", "old")
                 real, refused = getattr(Path, name), []
 
-                def held_twice(path, *args, real=real, refused=refused):
+                def held_twice(path, *args, real=real, refused=refused, name=name):
                     the_vault = path.name == "vault" or path.suffix == ".tmp"
                     if the_vault and len(refused) < 2:
                         refused.append(path)
-                        raise self._held()
+                        raise self._held(name, path)
                     return real(path, *args)
 
-                with patch.object(Path, name, held_twice):
+                with (
+                    patch.object(Path, name, held_twice),
+                    patch.object(credentials.system, "who_refuses", return_value="holder"),
+                ):
                     vault.write("service", "account", "new")
                 self.assertEqual(len(refused), 2)
                 self.assertEqual(vault.read("service", "account"), "new")
+
+    def test_a_vault_file_this_user_may_not_read_is_an_error_at_once(self):
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        refused = self._held("read_bytes", vault.path)
+        with (
+            patch.object(Path, "read_bytes", side_effect=refused) as read,
+            patch.object(credentials.system, "who_refuses", return_value="rights"),
+            self.assertRaises(PermissionError),
+        ):
+            vault.read("service", "account")
+        self.assertEqual(read.call_count, 1, "no rights is no reason to wait")
+
+    @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses a held file")
+    def test_a_vault_file_another_process_holds_unshared_is_read_after_it(self):
+        """A real foreign handle without sharing, as an editor or a scanner keeps it."""
+        vault = self._vault()
+        vault.write("service", "account", "old")
+        holder = subprocess.Popen(
+            [sys.executable, "-c", UNSHARED_HOLDER, str(vault.path)],
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(present(holder.stdout).close)
+        self.addCleanup(holder.wait, 10)
+        self.assertEqual(present(holder.stdout).readline().strip(), "open")
+        self.assertEqual(vault.read("service", "account"), "old")
+        vault.write("service", "account", "new")
+        self.assertEqual(vault.read("service", "account"), "new")
 
     def test_a_vault_file_held_too_long_is_an_error_not_empty_and_not_stored(self):
         for name in ("read_bytes", "replace"):
@@ -580,7 +635,8 @@ class DpapiFileTests(unittest.TestCase):
                 before = self._files(vault)
                 with (
                     patch.object(credentials, "HELD_RETRY_DELAYS", (0.01,)),
-                    patch.object(Path, name, side_effect=self._held()),
+                    patch.object(Path, name, side_effect=self._held(name, vault.path)),
+                    patch.object(credentials.system, "who_refuses", return_value="holder"),
                     self.assertRaises(PermissionError),
                 ):
                     vault.write("service", "account", "new")

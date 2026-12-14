@@ -75,11 +75,21 @@ def _while_another_holds[T](action: Callable[[], T]) -> T:
         try:
             return action()
         except PermissionError as error:
-            held = getattr(error, "winerror", None) in _HELD_WINERRORS
-            if not held or delay is None:
+            if not _held(error) or delay is None:
                 raise
             time.sleep(delay)
     raise AssertionError("unreachable")
+
+
+def _held(error: PermissionError) -> bool:
+    """Refused because another process has the file open, not for want of rights.
+
+    A replace reports it with its WinError. A read does not: open() gives errno 13 without
+    one, as for a file this user may not read, so the system is asked who refuses (F-529-4).
+    """
+    if getattr(error, "winerror", None) in _HELD_WINERRORS:
+        return True
+    return isinstance(error.filename, str) and system.who_refuses(error.filename) == "holder"
 
 
 #: Marks the unfinished files of this process, drawn once (T-529).

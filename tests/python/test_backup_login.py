@@ -20,7 +20,6 @@ import unittest
 import urllib.error
 import urllib.parse
 import urllib.request
-from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -495,9 +494,13 @@ class RefreshTests(BackupLoginTestCase):
                 with (
                     patch.object(backup_login, "_refresh", side_effect=signed_in_again),
                     patch.object(backup_login, "_across_processes", side_effect=noting),
-                    suppress(BackupGatewayError),
                 ):
-                    backup_login.access_token(self.base)
+                    if name == "refused":
+                        # Refused while the vault still holds the refused login: signed out.
+                        self.assertEqual(backup_login.access_token(self.base), "")
+                    else:
+                        with self.assertRaises(BackupGatewayError):
+                            backup_login.access_token(self.base)
                 for worker in workers:
                     worker.join(timeout=60)
                 self.issuer.token_answer = None
@@ -523,26 +526,45 @@ class RefreshTests(BackupLoginTestCase):
         self.assertEqual(self.issuer.token_grants, grants + 1)
 
     def test_sign_out_during_refresh_cannot_resurrect_the_record(self):
+        """The sign-out waits for the renewal's lock, then removes what it stored (T-529)."""
         self.issuer.access_ttl = 0
         self._login()
         self.issuer.access_ttl = 300
         started = threading.Event()
         resume = threading.Event()
         original_refresh = backup_login._refresh
+        failures: list[BaseException] = []
 
         def delayed(record):
             started.set()
-            self.assertTrue(resume.wait(5))
+            if not resume.wait(10):
+                raise AssertionError("the renewal was never let go on")
             return original_refresh(record)
 
+        def recorded(call, *args):
+            def run():
+                try:
+                    call(*args)
+                except BaseException as error:  # a failure here fails the test below
+                    failures.append(error)
+
+            return threading.Thread(target=run)
+
         with patch.object(backup_login, "_refresh", side_effect=delayed):
-            worker = threading.Thread(target=backup_login.access_token, args=(self.base,))
-            worker.start()
-            self.assertTrue(started.wait(5))
-            backup_login.sign_out(self.base)
+            renewal = recorded(backup_login.access_token, self.base)
+            renewal.start()
+            self.assertTrue(started.wait(10))
+            sign_out = recorded(backup_login.sign_out, self.base)
+            sign_out.start()
+            sign_out.join(timeout=0.5)
+            self.assertTrue(sign_out.is_alive(), "the sign-out waits for the renewal's lock")
             resume.set()
-            worker.join(timeout=10)
+            renewal.join(timeout=30)
+            sign_out.join(timeout=30)
+        self.assertFalse(renewal.is_alive() or sign_out.is_alive())
+        self.assertEqual(failures, [])
         self.assertFalse(backup_login.status(self.base)["signedIn"])
+        self.assertIsNone(self.vault.read(backup_login.VAULT_SERVICE, backup_login.VAULT_ACCOUNT))
 
 
 class StorageTests(BackupLoginTestCase):
