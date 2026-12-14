@@ -79,6 +79,8 @@ export const texts = {
   "el.x-masslose-karte.label": "Karte",
   "el.x-masslose-karte.sub": "Eine Karte aus einem älteren Dokument.",
   "ch.x-empty.title": "Leeres Kapitel",
+  "ch.x-long-title.title":
+    "Wie die Hafenmeisterin im Nebel der zweiten Springflut das Gezeitenarchivbestandsverzeichnis wiederfand und niemandem davon erzählte",
   "ch.x-orphan.title": "Verworfener Entwurf",
   "ch.x-orphan.body": "Ein Entwurf aus einem Ordner, den es nicht mehr gibt.",
   "ch.x-chronicle.title": "Die Chronik des Hafens",

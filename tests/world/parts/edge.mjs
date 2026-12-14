@@ -249,8 +249,31 @@ export function describeEdge(api, world) {
   );
 
   describeLongChapters(api, world);
+  describeLongTitle(api, world);
 
   return world;
+}
+
+/** A chapter whose title is far longer than any list is wide (T-540), appended to act two. */
+function describeLongTitle(api, world) {
+  const { t } = api;
+  const manuscript = world.manuscript;
+  const actTwo = manuscript.structure.items.filter(
+    (item) => item.kind === "chapter" && item.parentFolderId === "act-two",
+  );
+  manuscript.chapters.push({
+    id: "x-long-title",
+    title: t("ch.x-long-title.title"),
+    body: "",
+    note: "",
+  });
+  manuscript.structure.items.push({
+    id: "item-x-long-title",
+    kind: "chapter",
+    chapterId: "x-long-title",
+    parentFolderId: "act-two",
+    position: actTwo.length,
+  });
 }
 
 /**
@@ -521,6 +544,8 @@ export const PURPOSE = {
   "x-masslose-karte":
     "opened-out map with a picture but no frame size; the server fills it in (T-79)",
   "x-empty-chapter": "chapter without text and without a note",
+  "x-long-title":
+    "chapter without text whose title is long and holds one long compound word; lists wrap it, never scroll sideways (T-540)",
   "x-trash-orphan": "chapter in the bin whose folder no longer exists",
   "x-chronicle":
     "chapter with three texts; seedExampleWorldWithHistory saves them as versions, the first creates it (T-86)",

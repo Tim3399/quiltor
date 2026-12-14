@@ -24,8 +24,12 @@
 .assistant-chapter-picker-trigger[aria-expanded="true"] .assistant-chapter-picker-chevron {
   transform: rotate(180deg);
 }
+/* The popover caps its border box at the same width and draws a 1px border inside it: a list
+   as wide as that cap was 2px wider than the popover's content and scrolled it sideways
+   (T-540). The list takes the popover's width and stays inside its content box. */
 .assistant-chapter-picker-list {
-  width: min(var(--popover-max), calc(100vw - var(--space-24)));
+  width: var(--popover-max);
+  max-width: 100%;
   max-height: min(360px, calc(100dvh - var(--space-88)));
   padding: var(--space-7);
 }
