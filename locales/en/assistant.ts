@@ -24,6 +24,8 @@ export const assistant = {
   assistantInstalledByOperator: "Set up by the operator",
   installingAssistant: "Setting up … {percent}%",
   installingAssistantStep: "{phase} … {percent}%",
+  installingAssistantPending: "Setting up …",
+  installingAssistantStepPending: "{phase} …",
   installPhaseRuntime: "Downloading the runtime",
   installPhaseModel: "Downloading the language model",
   installPhaseVerifying: "Verifying",
@@ -114,7 +116,7 @@ export const assistant = {
   proposalMoment: "Moment",
   proposalDirected: "Directed relationship",
   agentTraceSteps: "Trace ({n} steps)",
-  processingChapterGroups: "Processing chapter groups …",
+  processingChapterGroups: "Reading chapters …",
   assistantSearchingWorld: "Searching your world …",
   contextNChaptersForced: "Context: chapter selection ({n})",
   contextEntireWorld: "Context: entire world",
@@ -184,11 +186,12 @@ export const assistant = {
   duplicateElementIssue: "duplicate element",
   duplicateMomentIssue: "duplicate moment",
   batchSummary:
-    "Processed {chapters} chapters in {groups} groups, preparing {proposals} proposals. Each proposal can be reviewed and applied individually.",
+    "Chapters processed: {chapters}. Prepared {proposals} proposals. Each proposal can be reviewed and applied individually.",
   batchSummaryOne:
-    "Processed {chapters} chapters in {groups} groups, preparing 1 proposal. Each proposal can be reviewed and applied individually.",
-  chapterGroupLabel: "Chapter {index}/{total}: {titles}",
-  chapterGroupPartLabel: "Chapter {index}/{total}: {titles}, part {part} of {parts}",
+    "Chapters processed: {chapters}. Prepared 1 proposal. Each proposal can be reviewed and applied individually.",
+  chapterGroupLabel: "Reading: {titles}",
+  chapterGroupPartLabel: "Reading: {titles}. Part {part} of about {parts}",
+  chapterPartsDone: "{done} of about {total} parts done",
   batchSummaryPartial:
     "{proposals} proposals prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
   batchSummaryPartialOne:

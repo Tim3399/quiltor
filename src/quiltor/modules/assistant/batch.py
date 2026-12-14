@@ -4,7 +4,7 @@ rough time estimate shown before a user opts into batch mode."""
 
 from __future__ import annotations
 
-import functools
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -85,7 +85,7 @@ def batch_summary_reply(
     frontend needs -- see locales/{de,en}/assistant.ts's batchSummary key."""
     return {
         "message": (
-            f"{chapter_count} Kapitel in {group_count} Gruppen verarbeitet, {proposal_count} Vorschläge vorbereitet. "
+            f"{chapter_count} Kapitel verarbeitet, {proposal_count} Vorschläge vorbereitet. "
             "Jeder Vorschlag kann einzeln geprüft und übernommen werden."
         ),
         "messageKey": "batchSummary",
@@ -243,25 +243,69 @@ def _merge_accumulated(
     }
 
 
-def _report_part(
-    progress: AssistantProgressStore,
-    owner_sub: str,
-    world_id: str,
-    progress_id: str | None,
-    done: int,
-    params: dict[str, Any],
-    part: int,
-    parts: int,
-) -> None:
-    if progress_id:
-        progress.update(
-            owner_sub,
-            world_id,
-            progress_id,
-            done,
-            "chapterGroupPartLabel",
-            {**params, "part": part, "parts": parts},
-        )
+class _PartCount:
+    """Reports the running part of a batch job, counted over all its groups (T-530).
+
+    ``done`` holds the finished parts only. A part is reported when it begins and never when it
+    ends, so the count is not full while the job still works. ``total`` is an estimate.
+
+    How many parts a later group takes is known only once it runs. A group is estimated from
+    its size (``sizes``, its manuscript tokens) at the tokens one part was seen to carry, so the
+    total barely moves when the group starts (T-530, N1). The tokens per part are a lower bound
+    (size / parts), so the guess leans to more parts, not fewer.
+
+    A group of one part says only that the part held at least that much: a short first chapter
+    would make every later one look like hundreds of parts (F-530-2). So a group teaches when it
+    took more than one part, or when its one part carried more than assumed (F-530-3). Until
+    then a later group counts at ``per_part`` tokens a part, the group budget, and the very first
+    group counts as one until its first part.
+    """
+
+    def __init__(
+        self,
+        report: Callable[[int, int, str], None],
+        groups: int,
+        sizes: list[int] | None = None,
+        per_part: float = BATCH_GROUP_TOKEN_BUDGET,
+    ) -> None:
+        self._report = report
+        self._assumed = per_part
+        self._opened = False
+        self._sizes = list(sizes) if sizes is not None else [0] * groups
+        self._finished = 0
+        self._titles = ""
+        self._part = 0
+        self._size = 0
+        self._per_part = 0.0
+
+    def open_group(self, titles: str) -> None:
+        self._finished += self._part
+        self._size = self._sizes.pop(0) if self._sizes else 0
+        self._titles = titles
+        # Its own size gives the guess, as it did while the group waited (N1, F-530-5). Only the
+        # very first group opens as one: its first model call reports one part, not a guess
+        # (F-530-4).
+        first, self._opened = not self._opened, True
+        self._emit(1, 1 if first else self._guess(self._size))
+
+    def part(self, part: int, parts: int) -> None:
+        # One part teaches only once it carried more than assumed (F-530-3).
+        if self._size and (parts > 1 or self._size > self._assumed):
+            self._per_part = max(self._per_part, self._size / parts)
+        self._emit(part, parts)
+
+    def _later(self) -> int:
+        return sum(self._guess(size) for size in self._sizes)
+
+    def _guess(self, size: int) -> int:
+        per_part = self._per_part or self._assumed
+        return max(1, math.ceil(size / per_part)) if per_part else 1
+
+    def _emit(self, part: int, parts: int) -> None:
+        self._part = part
+        done = self._finished + part - 1
+        total = self._finished + max(part, parts) + self._later()
+        self._report(done, total, self._titles)
 
 
 def run_batches(
@@ -315,6 +359,25 @@ def run_batches(
     sources: list[dict[str, Any]] = []
     envelopes: list[dict[str, Any]] = []
     clarification_candidates: list[dict[str, Any]] = []
+
+    def report(done: int, total: int, titles: str) -> None:
+        if progress_id:
+            progress.update(
+                owner_sub,
+                world_id,
+                progress_id,
+                done,
+                "chapterGroupPartLabel" if total > 1 else "chapterGroupLabel",
+                {"titles": titles, "part": done + 1, "parts": total},
+                total,
+            )
+
+    bodies = {chapter["id"]: str(chapter.get("body") or "") for chapter in chapters}
+    count = _PartCount(
+        report,
+        len(groups),
+        [sum(count_tokens(bodies.get(cid, "")) for cid in group) for group in groups],
+    )
     if progress_id:
         progress.start(owner_sub, world_id, progress_id, len(groups))
     try:
@@ -325,26 +388,13 @@ def run_batches(
             if run is not None and run.stopped:
                 run.skip(manuscript, group)
                 continue
-            label_params = {
-                "index": index,
-                "total": len(groups),
-                "titles": ", ".join(titles[cid] for cid in group),
-            }
-            label = f"Kapitel {index}/{len(groups)}: " + label_params["titles"]
+            group_titles = ", ".join(titles[cid] for cid in group)
+            label = f"Kapitel {index}/{len(groups)}: {group_titles}"
+            count.open_group(group_titles)
             merged_figures = _merge_accumulated(figures, accumulated)
 
-            # A chapter taken in parts (T-330) shows which part of the group is running.
-            extra: dict[str, Any] = {
-                "on_part": functools.partial(
-                    _report_part,
-                    progress,
-                    owner_sub,
-                    world_id,
-                    progress_id,
-                    index - 1,
-                    label_params,
-                )
-            }
+            # A chapter taken in parts (T-330) shows which part is running.
+            extra: dict[str, Any] = {"on_part": count.part}
             if should_stop is not None:
                 extra["should_stop"] = should_stop
             if run is not None:
@@ -364,15 +414,6 @@ def run_batches(
             )
             if run is not None and not result:
                 # Not one part of this group was answered: it leaves nothing but what is missing.
-                if progress_id:
-                    progress.update(
-                        owner_sub,
-                        world_id,
-                        progress_id,
-                        index,
-                        "chapterGroupLabel",
-                        label_params,
-                    )
                 continue
             result = without_open_candidates(result, open_choice_ids(earlier))
             if result.get("clarification"):
@@ -396,15 +437,6 @@ def run_batches(
                         *(result.get("agentTrace") or []),
                     ]
                 )
-                if progress_id:
-                    progress.update(
-                        owner_sub,
-                        world_id,
-                        progress_id,
-                        index,
-                        "chapterGroupLabel",
-                        label_params,
-                    )
                 continue
             proposals = result.get("proposals") or []
             result_sources = [
@@ -455,15 +487,6 @@ def run_batches(
                     ),
                 }
             )
-            if progress_id:
-                progress.update(
-                    owner_sub,
-                    world_id,
-                    progress_id,
-                    index,
-                    "chapterGroupLabel",
-                    label_params,
-                )
     finally:
         if progress_id:
             progress.finish(owner_sub, world_id, progress_id)

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { MessageKey } from "../../i18n";
-import { installPhaseLabel, installStepLabel } from "./installPhase";
+import { installPercent, installPhaseLabel, installStepLabel } from "./installPhase";
 
 const GERMAN: Partial<Record<MessageKey, string>> = {
   installingAssistant: "Wird eingerichtet … {percent}%",
   installingAssistantStep: "{phase} … {percent}%",
+  installingAssistantPending: "Wird eingerichtet …",
+  installingAssistantStepPending: "{phase} …",
   installPhaseRuntime: "Laufzeit wird geladen",
   installPhaseModel: "Sprachmodell wird geladen",
   installPhaseVerifying: "Wird geprüft",
@@ -33,8 +35,21 @@ describe("what the assistant says it is doing", () => {
     expect(installPhaseLabel("   ", t)).toBe("");
   });
 
-  it("falls back to the plain percentage before the first step arrives", () => {
-    expect(installStepLabel({ phase: "", percent: 0 }, t)).toBe("Wird eingerichtet … 0%");
+  it("names no percentage before the first real one arrives (T-533)", () => {
+    expect(installStepLabel({ phase: "", percent: 0 }, t)).toBe("Wird eingerichtet …");
+    expect(installStepLabel({ phase: "", percent: 12 }, t)).toBe("Wird eingerichtet … 12%");
+  });
+
+  it("names the step without a number while it reports none (T-533)", () => {
+    // Resolving a release, pip and the smoke test report 0; the checksum stays at 100.
+    expect(installStepLabel({ phase: "Runtime", percent: 0 }, t)).toBe("Laufzeit wird geladen …");
+    expect(installStepLabel({ phase: "Model", percent: 100 }, t)).toBe(
+      "Sprachmodell wird geladen …",
+    );
+    expect(installPercent({ percent: 0 })).toBeUndefined();
+    expect(installPercent({ percent: 100 })).toBeUndefined();
+    expect(installPercent({ percent: 0.4 })).toBeUndefined();
+    expect(installPercent({ percent: 41 })).toBe(41);
   });
 
   it("puts the step in front of the percentage once there is one", () => {

@@ -465,6 +465,11 @@ class RelayDeadlines:
     job_seconds: float
 
 
+#: How long the progress of a job stays readable after its last report. One part reports once,
+#: when it begins, and may then take up to two hours (RELAY_DEADLINE_LIMITS): its entry must not
+#: expire under it, or the bar stands still for the rest of the job (T-530).
+ASSISTANT_PROGRESS_SECONDS = 3 * 60 * 60
+
 #: name, default, lower and upper bound, unit factor to seconds.
 RELAY_DEADLINE_LIMITS = {
     "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (300, 30, 3600, 1.0),
@@ -564,7 +569,9 @@ def build_assistant_services(
     lifecycle: WorldLifecycleLocks | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
-    progress = SQLiteAssistantProgressStore(data / "assistant-progress.sqlite3")
+    progress = SQLiteAssistantProgressStore(
+        data / "assistant-progress.sqlite3", ttl_seconds=ASSISTANT_PROGRESS_SECONDS
+    )
     read_tools = StoryWorldReadTools()
     debug_enabled = bool(os.environ.get("QUILTOR_AI_DEBUG"))
     runtime = AssistantRuntime(

@@ -238,6 +238,7 @@ class AssistantProgressStore(Protocol):
         done: int,
         label_key: str,
         label_params: dict[str, Any],
+        total: int | None = None,
     ) -> None: ...
 
     def finish(self, owner_sub: str, world_id: str, progress_id: str) -> None: ...

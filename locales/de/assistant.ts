@@ -25,6 +25,8 @@ export const assistant = {
   assistantInstalledByOperator: "Wird vom Betreiber eingerichtet",
   installingAssistant: "Wird eingerichtet … {percent}%",
   installingAssistantStep: "{phase} … {percent}%",
+  installingAssistantPending: "Wird eingerichtet …",
+  installingAssistantStepPending: "{phase} …",
   installPhaseRuntime: "Laufzeit wird geladen",
   installPhaseModel: "Sprachmodell wird geladen",
   installPhaseVerifying: "Wird geprüft",
@@ -117,7 +119,7 @@ export const assistant = {
   proposalMoment: "Zeitpunkt",
   proposalDirected: "Gerichtete Beziehung",
   agentTraceSteps: "Ablauf ({n} Schritte)",
-  processingChapterGroups: "Kapitel-Gruppen werden verarbeitet …",
+  processingChapterGroups: "Kapitel werden gelesen …",
   assistantSearchingWorld: "Ich durchsuche deine Welt …",
   contextNChaptersForced: "Kontext: Kapitelauswahl ({n})",
   contextEntireWorld: "Kontext: gesamte Welt",
@@ -189,11 +191,12 @@ export const assistant = {
   duplicateElementIssue: "doppeltes Element",
   duplicateMomentIssue: "doppelter Zeitpunkt",
   batchSummary:
-    "{chapters} Kapitel in {groups} Gruppen verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+    "{chapters} Kapitel verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
   batchSummaryOne:
-    "{chapters} Kapitel in {groups} Gruppen verarbeitet, 1 Vorschlag vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
-  chapterGroupLabel: "Kapitel {index}/{total}: {titles}",
-  chapterGroupPartLabel: "Kapitel {index}/{total}: {titles}, Teil {part} von {parts}",
+    "{chapters} Kapitel verarbeitet, 1 Vorschlag vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  chapterGroupLabel: "Liest: {titles}",
+  chapterGroupPartLabel: "Liest: {titles}. Teil {part} von etwa {parts}",
+  chapterPartsDone: "{done} von etwa {total} Teilen fertig",
   // Partial result of a world update (T-416): a failed part is missing, the rest holds.
   batchSummaryPartial:
     "{proposals} Vorschläge vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",

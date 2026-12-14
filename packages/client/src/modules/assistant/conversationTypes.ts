@@ -38,6 +38,8 @@ export type AssistantEntry = {
 export type AssistantBatchProgress = {
   total: number;
   done: number;
+  /** How full the bar is drawn, held so it never goes back (T-530); the numbers follow the report. */
+  share?: number;
   labelKey?: MessageKey;
   labelParams?: Record<string, string | number>;
 };
