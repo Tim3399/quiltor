@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.errors import PdfRendererError
+from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
     ROLE_FRESH_SECONDS,
@@ -480,6 +480,25 @@ class RenderTokenTests(HostedHarness):
         self.assertNotIn("http.unhandled", events)
         self.application.render_pdf = lambda target: self.targets.append(target) or b"%PDF-1.4"
         self.assertEqual(self._book(alice, world), (200, ""))
+
+    def test_a_forbidden_helper_process_is_no_defect(self) -> None:
+        # F-538-11: the renderer may raise "unavailable" itself (node_chromium, PermissionError).
+        alice = self.login("alice")
+        world = self.create_world(alice)
+        self.application.render_pdf = MagicMock(
+            side_effect=PdfExportUnavailable("The PDF helper process may not be started.")
+        )
+        logger = self.application.observability.logger
+        events: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            events.append(name)
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            self.assertEqual(self._book(alice, world), (501, "pdf.unavailable"))
+        self.assertNotIn("http.unhandled", events)
 
 
 class MasterTokenTests(HostedHarness):

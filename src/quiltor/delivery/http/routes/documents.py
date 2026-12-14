@@ -255,7 +255,7 @@ def book_pdf(handler, request: Request, app) -> None:
         # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
         return handler.send_exception(busy)
     target = f"http://127.0.0.1:{port}/?world={world.id}&renderToken={token}&bookRender=1"
-    failed: PdfRendererError | None = None
+    failed: PdfRendererError | PdfExportUnavailable | None = None
     body = b""
     try:
         body = app.render_pdf(target)
@@ -271,6 +271,11 @@ def book_pdf(handler, request: Request, app) -> None:
             )
         app.release_render_token(token)
         failed = error
+    except PdfExportUnavailable as error:
+        # The system forbids the helper process (F-538-11): expected, answered 501 without
+        # an unhandled line.
+        app.release_render_token(token)
+        failed = error
     except BaseException:
         # A failed render keeps no token for its 90 s (N2); the renderer may not have used it.
         app.release_render_token(token)
@@ -280,6 +285,7 @@ def book_pdf(handler, request: Request, app) -> None:
         app.keep_signed_in(handler)
     if failed is not None:
         # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
+        # The same for a forbidden helper process, answered 501 pdf.unavailable.
         # Sent after keep_signed_in, so the answer carries the window's cookie (T-458).
         return handler.send_exception(failed)
     handler.send_pdf(body)
