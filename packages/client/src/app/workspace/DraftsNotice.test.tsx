@@ -280,6 +280,33 @@ describe("a draft the notice has shown", () => {
     expect(listDrafts(ADA)).toHaveLength(1);
   });
 
+  it("marks what it names only once the browser holds its page's lock (F-528-4)", async () => {
+    let grant: () => void = () => undefined;
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        request: (_name: string, options: unknown, callback?: () => unknown) => {
+          const run = (typeof options === "function" ? options : callback) as () => unknown;
+          return new Promise<void>((granted) => {
+            grant = granted;
+          }).then(run);
+        },
+        query: () => Promise.resolve({ held: [] }),
+      },
+    });
+    const key = draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show([], "tab-1");
+    await notice();
+    await settle();
+    expect(wasSeen(ADA, key)).toBe(false);
+    await act(async () => {
+      grant();
+      await new Promise<void>((done) => setTimeout(done, 0));
+    });
+    expect(wasSeen(ADA, key)).toBe(true);
+  });
+
   it("stays in a browser that cannot say which pages are open (F-528-5)", async () => {
     const key = draft("fehlt", expired());
     answers = { fehlt: "gone" };
