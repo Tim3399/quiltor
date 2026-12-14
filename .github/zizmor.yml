@@ -39,4 +39,5 @@ rules:
       # it down by 23, and the skip rule (D-525) by 13 more.
       # Re-justified for D-590: unchanged; the thirteenth Windows slot moved it down by 6.
       # Re-justified for D-T-527-4: unchanged; the MLX pip step moved it down by 9.
-      - test.yml:1088
+      # Re-justified for T-539 (D-661): unchanged; the fourteenth Windows slot moved it down by 6.
+      - test.yml:1094
