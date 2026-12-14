@@ -74,6 +74,23 @@ for line in sys.stdin:
 """
 
 
+#: How long a test waits for a helper process to answer: a hang ends as a failure.
+ANSWER_WAIT = 90.0
+
+
+def _line(process: subprocess.Popen[str], wait: float) -> str:
+    """The next line `process` writes, or the process killed and a failure after `wait`."""
+    got: list[str] = []
+    reader = threading.Thread(target=lambda: got.append(present(process.stdout).readline()))
+    reader.daemon = True
+    reader.start()
+    reader.join(wait)
+    if not got:
+        process.kill()
+        raise AssertionError("A helper process did not answer in time.")
+    return got[0]
+
+
 class Process:
     def __init__(self, data: Path, marker: Path, frozen: str = "") -> None:
         self._process = subprocess.Popen(
@@ -88,7 +105,7 @@ class Process:
         assert self._process.stdin and self._process.stdout
         self._process.stdin.write(json.dumps(command) + "\n")
         self._process.stdin.flush()
-        return json.loads(self._process.stdout.readline())
+        return json.loads(_line(self._process, ANSWER_WAIT))
 
     def close(self) -> None:
         assert self._process.stdin
@@ -206,7 +223,7 @@ class TwoProcessesTests(unittest.TestCase):
                 self._login(first, self.bases[0])
                 self.issuer.access_ttl = 300
                 answers: dict[str, str] = {}
-                start = threading.Barrier(2)
+                start = threading.Barrier(2, timeout=ANSWER_WAIT)
 
                 def renew(name: str, process: Process, start=start, answers=answers) -> None:
                     start.wait()
@@ -219,7 +236,7 @@ class TwoProcessesTests(unittest.TestCase):
                 for worker in workers:
                     worker.start()
                 for worker in workers:
-                    worker.join(60)
+                    worker.join(2 * ANSWER_WAIT)
 
                 self.assertEqual(answers, {"first": "token", "second": "token"})
                 self.assertEqual(self._signed_in_for_a_new_process()[0], True)
@@ -443,7 +460,7 @@ class HeldLockTests(unittest.TestCase):
             text=True,
         )
         self.addCleanup(self._release, holder)
-        self.assertEqual(present(holder.stdout).readline().strip(), "held")
+        self.assertEqual(_line(holder, ANSWER_WAIT).strip(), "held")
         return holder
 
     @staticmethod
@@ -451,7 +468,10 @@ class HeldLockTests(unittest.TestCase):
         if holder.poll() is None:
             present(holder.stdin).write("\n")
             present(holder.stdin).flush()
-            holder.wait(10)
+            try:
+                holder.wait(10)
+            except subprocess.TimeoutExpired:
+                holder.kill()
         for stream in (holder.stdin, holder.stdout):
             if stream is not None:
                 stream.close()
