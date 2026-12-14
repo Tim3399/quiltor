@@ -71,8 +71,11 @@ function show(worlds: WorldInfo[] = [], page = "this-visit") {
   );
 }
 
-/** Locks as a browser keeps them: granted in a later task, held until the callback settles. */
-function browserLocks() {
+/**
+ * Locks as a browser keeps them: granted in a later task, held until the callback settles. With
+ * `state.holdAnswers` the answers about the open pages wait in `state.pending`.
+ */
+function browserLocks(state = { holdAnswers: false, pending: [] as (() => void)[] }) {
   const held = new Set<string>();
   Object.defineProperty(navigator, "locks", {
     configurable: true,
@@ -88,7 +91,11 @@ function browserLocks() {
           }
         });
       },
-      query: () => Promise.resolve({ held: [...held].map((name) => ({ name })) }),
+      query: () => {
+        const snapshot = { held: [...held].map((name) => ({ name })) };
+        if (!state.holdAnswers) return Promise.resolve(snapshot);
+        return new Promise((resolve) => state.pending.push(() => resolve(snapshot)));
+      },
     },
   });
   return held;
@@ -338,6 +345,58 @@ describe("a draft the notice has shown", () => {
       grant();
       await new Promise<void>((done) => setTimeout(done, 0));
     });
+    expect(wasSeen(ADA, key)).toBe(true);
+  });
+
+  // The Critic's probe ORDER of F-528-7, as a fixed test.
+  it("stays when a tab marks it while another tab's question about the open pages is under way (F-528-7)", async () => {
+    const state = { holdAnswers: false, pending: [] as (() => void)[] };
+    const held = browserLocks(state);
+    const key = draft("fehlt", expired(), "page-old");
+    const waiting: ((answer: WorldLookUp) => void)[] = [];
+    let immediate = false;
+    vi.mocked(quiltorClient.application.worlds.lookUp).mockImplementation(() =>
+      immediate
+        ? Promise.resolve<WorldLookUp>("gone")
+        : new Promise<WorldLookUp>((resolve) => waiting.push(resolve)),
+    );
+    show([], "tab-2");
+    await settle();
+    expect(waiting.length).toBeGreaterThan(0);
+    state.holdAnswers = true;
+    await act(async () => {
+      for (const answer of waiting) answer("gone");
+      await new Promise<void>((done) => setTimeout(done, 40));
+    });
+    expect(state.pending).toHaveLength(1);
+    state.holdAnswers = false;
+    immediate = true;
+    show([], "tab-1");
+    await settle();
+    await settle();
+    expect(wasSeen(ADA, key)).toBe(true);
+    expect(held.has("quiltor-draft:tab-1")).toBe(true);
+    await act(async () => {
+      for (const answer of state.pending) answer();
+      await new Promise<void>((done) => setTimeout(done, 40));
+    });
+    expect(listDrafts(ADA)).toHaveLength(1);
+  });
+
+  it("marks what it names at once when its page's lock is held already, by the page's own drafts (F-528-7)", async () => {
+    Object.defineProperty(navigator, "locks", {
+      configurable: true,
+      value: {
+        // Held by the page's own drafts: the notice's request for the same lock waits.
+        request: () => new Promise(() => undefined),
+        query: () => Promise.resolve({ held: [{ name: "quiltor-draft:tab-1" }] }),
+      },
+    });
+    const key = draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show([], "tab-1");
+    await notice();
+    await settle();
     expect(wasSeen(ADA, key)).toBe(true);
   });
 
