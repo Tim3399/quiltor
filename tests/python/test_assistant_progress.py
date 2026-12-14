@@ -145,6 +145,24 @@ class PartCountTests(unittest.TestCase):
         count.part(1, 6)  # the first real estimate: 5000 tokens a part
         self.assertEqual(seen[-1], (1, 1 + 6 + 6 + 6, "K1"))
 
+    def test_a_long_chapter_in_one_part_teaches_what_a_part_carries(self) -> None:
+        # F-530-3: ten chapters of 5,000 tokens, each read in one part. Without learning from
+        # them, each later one counted as two parts: 0/20 at the start instead of /10.
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(lambda *report: seen.append(report), 10, [5000] * 10, per_part=3500)
+        for index in range(10):
+            count.open_group(f"K{index + 1}")
+            count.part(1, 1)
+        self.assertEqual({total for _, total, _ in seen[1:]}, {10}, seen)
+        self.assertEqual([done for done, _, _ in seen[1::2]], list(range(10)))
+
+    def test_the_first_group_reports_one_part_before_its_first_call(self) -> None:
+        # F-530-4: one report per model call; nothing is guessed for the open group yet.
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(lambda *report: seen.append(report), 1, [9000], per_part=3500)
+        count.open_group("K1")
+        self.assertEqual(seen, [(0, 1, "K1")])
+
     def test_the_size_estimate_leans_to_more_parts(self) -> None:
         seen: list[tuple[int, int, str]] = []
         count = _PartCount(lambda *report: seen.append(report), 2, [300, 450])

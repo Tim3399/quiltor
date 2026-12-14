@@ -250,10 +250,11 @@ class _PartCount:
     total barely moves when the group starts (T-530, N1). The tokens per part are a lower bound
     (size / parts), so the guess leans to more parts, not fewer.
 
-    Only a group of more than one part says how much a part carries: a group that fits into one
-    says only that the part held at least that much, and a short first chapter would make every
-    later one look like hundreds of parts (F-530-2). Until then a part counts as
-    ``per_part`` tokens, the group budget.
+    A group of one part says only that the part held at least that much: a short first chapter
+    would make every later one look like hundreds of parts (F-530-2). So a group teaches when it
+    took more than one part, or when its one part carried more than assumed (F-530-3). Until
+    then a later group counts at ``per_part`` tokens a part, the group budget, and the open group
+    counts as one.
     """
 
     def __init__(
@@ -276,11 +277,13 @@ class _PartCount:
         self._finished += self._part
         self._size = self._sizes.pop(0) if self._sizes else 0
         self._titles = titles
-        # Its own size gives the guess too, until its first part says better.
-        self._emit(1, self._guess(self._size))
+        # Its own size gives the guess once a part was seen to carry something; before that the
+        # group counts as one, so the first model call reports one part, not a guess (F-530-4).
+        self._emit(1, self._guess(self._size) if self._per_part else 1)
 
     def part(self, part: int, parts: int) -> None:
-        if self._size and parts > 1:
+        # One part teaches only once it carried more than assumed (F-530-3).
+        if self._size and (parts > 1 or self._size > self._assumed):
             self._per_part = max(self._per_part, self._size / parts)
         self._emit(part, parts)
 
