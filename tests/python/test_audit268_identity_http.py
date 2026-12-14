@@ -295,9 +295,18 @@ class LoginErrorPageTests(HostedHarness):
         self.assertEqual(cookies, [])
 
     def test_a_malformed_discovery_is_an_error_answer_not_a_traceback(self) -> None:
+        # The provider answers, but with another issuer: its fault, a 502 page (T-538).
+        answer = {"issuer": "https://secret-detail.example"}
+        with patch.object(self.provider, "request", return_value=answer):
+            status, _, body, _ = self.request("GET", "/login")
+        self.assertEqual(status, 502)
+        self.assertNotIn(b"secret-detail", body)
+        self.assertNotIn(b"Traceback", body)
+
+    def test_a_defect_while_starting_a_login_is_a_server_error(self) -> None:
         with patch.object(self.gateway, "discover", side_effect=ValueError("secret detail")):
             status, _, body, _ = self.request("GET", "/login")
-        self.assertGreaterEqual(status, 400)
+        self.assertEqual(status, 500)
         self.assertNotIn(b"secret detail", body)
         self.assertNotIn(b"Traceback", body)
 

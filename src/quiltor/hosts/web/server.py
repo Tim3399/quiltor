@@ -71,7 +71,7 @@ from quiltor.application import (
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
-from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.system import force_utf8_streams, who_refuses
@@ -801,8 +801,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return primary
         return "de"
 
-    def send_login_unavailable(self, language: str) -> None:
-        """A readable 503 page: the browser is on /login with nothing else to show."""
+    def send_login_unavailable(self, language: str, *, status: int = 503) -> None:
+        """A readable page: the browser is on /login with nothing else to show."""
         title, message, retry = LOGIN_UNAVAILABLE_PAGES[language]
         body = (
             f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
@@ -813,11 +813,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f'<h1 style="font-size:1.25rem">{title}</h1><p>{message}</p>'
             f'<p><a href="/login?ui_locales={language}">{retry}</a></p></body></html>'
         ).encode()
-        self.send_response(503)
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Retry-After", "5")
+        if status == 503:
+            self.send_header("Retry-After", "5")
         self.end_headers()
         self.wfile.write(body)
 
@@ -856,12 +857,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ui_locales=ui_locale if ui_locale in LOGIN_UI_LOCALES else None,
                 client=self.login_client_address(),
             )
-        except ProviderUnavailable as exc:
+        except (ProviderUnavailable, ProviderAnswerInvalid) as exc:
             self.application.observability.logger.event(
                 "warning", "identity.login_unavailable", error_type=type(exc).__name__
             )
             return self.send_login_unavailable(
-                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language()
+                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language(),
+                # A provider that answers nonsense is its fault, and waiting does not help (T-538).
+                status=502 if isinstance(exc, ProviderAnswerInvalid) else 503,
             )
         self._pending_cookies.append(self.cookie_header(LOGIN_STATE_COOKIE, state, max_age=600))
         return self.send_redirect(authorize_url)

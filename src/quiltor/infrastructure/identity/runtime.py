@@ -83,6 +83,14 @@ class ProviderUnavailable(ValueError):
     """
 
 
+class ProviderAnswerInvalid(ValueError):
+    """The provider answered, but its discovery document is not one Quiltor can use.
+
+    Its fault, not the author's request and not Quiltor's: the login route answers 502
+    (T-538). Not transient either, so it is no ProviderUnavailable.
+    """
+
+
 class LoginCapacityReached(ProviderUnavailable):
     """This client address already holds as many open logins as it may.
 
@@ -316,7 +324,12 @@ class StdlibIdentityGateway:
             return dict(cached[1])
         # Only a success is stored below: a failure raises out of here, so the next
         # login asks the provider again instead of replaying the outage.
-        document = self._validate_discovery(self._fetch_discovery(selected, retry), selected)
+        try:
+            document = self._validate_discovery(self._fetch_discovery(selected, retry), selected)
+        except ProviderUnavailable:
+            raise
+        except ValueError as exc:
+            raise ProviderAnswerInvalid("OIDC discovery document is invalid.") from exc
         with self._lock:
             if selected not in self._discovery and len(self._discovery) >= MAX_DISCOVERY_ISSUERS:
                 oldest = min(self._discovery, key=lambda item: self._discovery[item][0])
