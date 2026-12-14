@@ -397,6 +397,11 @@ export function markSeen(
   writeMarks(holder, marks);
 }
 
+/** The marks as they are now, to be passed to `removeSeenDraftsOfGoneWorlds` (F-528-4). */
+export function readSeen(holder: DraftHolder): Readonly<Record<string, string>> {
+  return readMarks(holder);
+}
+
 /** Whether this draft has been on the screen, in any visit. */
 export function wasSeen(holder: DraftHolder, key: string): boolean {
   return readMarks(holder)[key] !== undefined;
@@ -422,8 +427,8 @@ export function removeSeenDraftsOfGoneWorlds(
   page: string,
   isAlive: (page: string) => boolean,
   now = Date.now(),
+  marks: Readonly<Record<string, string>> = readMarks(holder),
 ): void {
-  const marks = readMarks(holder);
   for (const found of listDrafts(holder)) {
     const mark = marks[found.key];
     const seen = mark === undefined ? undefined : shownBy(mark);

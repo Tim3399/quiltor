@@ -21,14 +21,25 @@ function locks(): LockManager | undefined {
   return globalThis.navigator?.locks;
 }
 
-/** Says that this page is open, until the returned function is called or the page is gone. */
-export function holdPage(page: string): () => void {
+/** Whether this browser can say which pages are open; without it no page counts as open. */
+export function canTellOpenPages(): boolean {
+  return locks() !== undefined;
+}
+
+/**
+ * Says that this page is open, until the returned function is called or the page is gone.
+ * `onHeld` runs once the browser holds the lock for it, and never without the lock API.
+ */
+export function holdPage(page: string, onHeld?: () => void): () => void {
   let release: () => void = () => undefined;
   const gone = new Promise<void>((resolve) => {
     release = resolve;
   });
   locks()
-    ?.request(`${LOCK}${page}`, () => gone)
+    ?.request(`${LOCK}${page}`, () => {
+      onHeld?.();
+      return gone;
+    })
     .catch(() => undefined);
   return release;
 }

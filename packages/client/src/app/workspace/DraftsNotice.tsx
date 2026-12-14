@@ -10,9 +10,10 @@ import {
   type FoundDraft,
   listDrafts,
   markSeen,
+  readSeen,
   removeSeenDraftsOfGoneWorlds,
 } from "./draftStore";
-import { holdPage, openPages } from "./openPages";
+import { canTellOpenPages, holdPage, openPages } from "./openPages";
 import { whenVisible } from "./whenVisible";
 
 /** How long before a draft goes the start page names it, for a world that is still there. */
@@ -32,7 +33,10 @@ interface Shown {
  * Only its answer "not found" means gone; any other answer, or none, says nothing, and so does a
  * trash that could not be read. Drafts of pages still open are not looked at.
  *
- * Expired drafts of a gone world that this notice showed in an earlier visit go now (D-650).
+ * Expired drafts of a gone world that this notice showed in an earlier visit go now (D-650):
+ * after the server has answered, the marks are read first and the open pages asked again, so a
+ * tab whose notice marked a draft meanwhile is seen open (F-528-4). A browser that cannot say
+ * which pages are open deletes nothing (F-528-5).
  */
 async function look(
   holder: DraftHolder,
@@ -64,7 +68,18 @@ async function look(
     }
   }
   const gone = new Set([...places].filter(([, place]) => place === "gone").map(([id]) => id));
-  if (gone.size > 0) removeSeenDraftsOfGoneWorlds(holder, gone, page, isAlive);
+  if (gone.size > 0 && canTellOpenPages()) {
+    const marks = readSeen(holder);
+    const openNow = await openPages();
+    removeSeenDraftsOfGoneWorlds(
+      holder,
+      gone,
+      page,
+      (other) => other === page || openNow.has(other),
+      Date.now(),
+      marks,
+    );
+  }
   const now = Date.now();
   const shown: Shown[] = [];
   for (const found of closed()) {
@@ -115,23 +130,53 @@ export function DraftsNotice({
       current = false;
     };
   }, [holderKey, page, worlds, round]);
+  // A page put into the back-forward cache lets its lock go; shown again, it looks again
+  // (F-528-6).
+  const [away, setAway] = useState(false);
+  useEffect(() => {
+    const hide = () => setAway(true);
+    const show = (event: PageTransitionEvent) => {
+      setAway(false);
+      if (event.persisted) setRound((value) => value + 1);
+    };
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", show);
+    return () => {
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", show);
+    };
+  }, []);
   const keys = shown.map(({ found }) => found.key).join("\n");
+  // While it names drafts, this page counts as open: another tab must not take them for drafts
+  // a closed visit has shown (F-528-1). The lock comes first, the mark after it (F-528-4).
   // biome-ignore lint/correctness/useExhaustiveDependencies: `keys` stands for `shown`.
   useEffect(() => {
-    if (shown.length === 0) return;
-    return whenVisible(() =>
-      markSeen(
-        holder,
-        shown.map(({ found }) => found.key),
-        page,
-        "notice",
-      ),
-    );
-  }, [keys, holderKey, page]);
-  // While it names drafts, this page counts as open: another tab must not take them for drafts
-  // a closed visit has shown (F-528-1).
-  const naming = shown.length > 0;
-  useEffect(() => (naming ? holdPage(page) : undefined), [naming, page]);
+    if (shown.length === 0 || away) return;
+    let stopMarking: () => void = () => undefined;
+    let held = false;
+    const mark = () => {
+      if (held) return;
+      held = true;
+      stopMarking = whenVisible(() =>
+        markSeen(
+          holder,
+          shown.map(({ found }) => found.key),
+          page,
+          "notice",
+        ),
+      );
+    };
+    const release = holdPage(page, mark);
+    // Without the lock API nothing is deleted, so the mark may come at once; a lock of this page
+    // held already (its own drafts) counts as well.
+    if (!canTellOpenPages()) mark();
+    else void openPages().then((open) => open.has(page) && mark());
+    return () => {
+      held = true;
+      release();
+      stopMarking();
+    };
+  }, [keys, holderKey, page, away]);
   const ids = useMemo(() => new Set(shown.map(({ found }) => found.worldId)), [shown]);
   if (shown.length === 0) return null;
 

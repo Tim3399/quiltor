@@ -71,6 +71,29 @@ function show(worlds: WorldInfo[] = [], page = "this-visit") {
   );
 }
 
+/** Locks as a browser keeps them: granted in a later task, held until the callback settles. */
+function browserLocks() {
+  const held = new Set<string>();
+  Object.defineProperty(navigator, "locks", {
+    configurable: true,
+    value: {
+      request: (name: string, options: unknown, callback?: () => unknown) => {
+        const run = (typeof options === "function" ? options : callback) as () => unknown;
+        return new Promise<void>((done) => setTimeout(done, 0)).then(async () => {
+          held.add(name);
+          try {
+            return await run();
+          } finally {
+            held.delete(name);
+          }
+        });
+      },
+      query: () => Promise.resolve({ held: [...held].map((name) => ({ name })) }),
+    },
+  });
+  return held;
+}
+
 const notice = () => screen.findByRole("status");
 const settle = () => act(() => new Promise<void>((done) => setTimeout(done, 30)));
 
@@ -198,6 +221,7 @@ describe("a draft the notice has shown", () => {
   });
 
   it("of a gone world goes in the next visit, not in the same one (D-650)", async () => {
+    browserLocks();
     const key = draft("fehlt", expired());
     answers = { fehlt: "gone" };
     markSeen(ADA, [key], "this-visit", "notice");
@@ -227,6 +251,68 @@ describe("a draft the notice has shown", () => {
     show([], "this-visit");
     await notice();
     expect(held).toContain("quiltor-draft:this-visit");
+  });
+
+  // The Critic's probe of F-528-4, as a fixed test.
+  it("stays when two tabs load the start page together and one is answered later (F-528-4)", async () => {
+    const held = browserLocks();
+    const key = draft("fehlt", expired(), "page-old");
+    const waiting: ((answer: WorldLookUp) => void)[] = [];
+    let immediate = false;
+    vi.mocked(quiltorClient.application.worlds.lookUp).mockImplementation(() =>
+      immediate
+        ? Promise.resolve<WorldLookUp>("gone")
+        : new Promise<WorldLookUp>((resolve) => waiting.push(resolve)),
+    );
+    show([], "tab-2");
+    await settle();
+    expect(waiting.length).toBeGreaterThan(0);
+    immediate = true;
+    show([], "tab-1");
+    await notice();
+    await settle();
+    expect(wasSeen(ADA, key)).toBe(true);
+    expect(held.has("quiltor-draft:tab-1")).toBe(true);
+    await act(async () => {
+      for (const answer of waiting) answer("gone");
+      await new Promise<void>((done) => setTimeout(done, 40));
+    });
+    expect(listDrafts(ADA)).toHaveLength(1);
+  });
+
+  it("stays in a browser that cannot say which pages are open (F-528-5)", async () => {
+    const key = draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    markSeen(ADA, [key], "earlier", "notice");
+    show([], "next-visit");
+    await notice();
+    await settle();
+    expect(listDrafts(ADA)).toHaveLength(1);
+  });
+
+  it("lets its page go when the page is hidden for the back-forward cache, and looks again when it is back (F-528-6)", async () => {
+    const held = browserLocks();
+    const key = draft("fehlt", expired());
+    answers = { fehlt: "gone" };
+    show([], "tab-1");
+    await notice();
+    await settle();
+    expect(held.has("quiltor-draft:tab-1")).toBe(true);
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true }));
+    });
+    await settle();
+    expect(held.has("quiltor-draft:tab-1")).toBe(false);
+    const asked = vi.mocked(quiltorClient.application.worlds.lookUp).mock.calls.length;
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true }));
+    });
+    await settle();
+    expect(vi.mocked(quiltorClient.application.worlds.lookUp).mock.calls.length).toBeGreaterThan(
+      asked,
+    );
+    expect(held.has("quiltor-draft:tab-1")).toBe(true);
+    expect(wasSeen(ADA, key)).toBe(true);
   });
 
   it("of a world that is not gone stays, expired and shown", async () => {
