@@ -27,6 +27,8 @@ import _isolation  # noqa: F401
 from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import login
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
+from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.adapters import process_locks as lock_adapter
 from quiltor.infrastructure.platform.adapters.credentials import RestrictedFileCredentialVault
 from quiltor.infrastructure.platform.ports.process_locks import LockState, ReportUnavailable
 from tests.python.fake_issuer import FakeIssuer
@@ -425,10 +427,12 @@ class HeldLockTests(unittest.TestCase):
     """Another process holds the logins' lock: a real one, the system's lock (T-529)."""
 
     def setUp(self) -> None:
-        # The lock adapter keeps every lock file open for the life of the process (F-536-1):
-        # on Windows the folder cannot go before the test process ends.
-        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        # A table of its own, as a fresh process has. The adapter keeps every lock file open
+        # for the life of the process (F-536-1): closed before the folder goes (Windows).
+        self.locks = lock_adapter.ByteRangeLocks(system.process_locks()._ranges)
+        self.addCleanup(self.locks.close_for_tests)
         self.data = Path(temp.name)
         self.lock_file = self.data / "backup-login.lock"
         self.issuer = FakeIssuer().start()
@@ -447,6 +451,7 @@ class HeldLockTests(unittest.TestCase):
             allow_insecure_loopback=True,
             change_marker=self.data / "changed",
             login_lock=self.lock_file,
+            process_locks=self.locks,
             report=self.events.append,
         )
         self.addCleanup(made.close)
