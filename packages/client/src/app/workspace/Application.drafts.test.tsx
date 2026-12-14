@@ -13,6 +13,7 @@ import {
   keepPageDraft,
   listDrafts,
   type SaveMark,
+  wasSeen,
 } from "./draftStore";
 import { draftKeys } from "./draftTestSupport";
 import type { useHistoryState } from "./useHistoryState";
@@ -787,6 +788,7 @@ describe("an expired draft (T-528)", () => {
     earlier({ savedAt: old() });
     renderApp();
     await offer();
+    expect(wasSeen(ADA, listDrafts(ADA)[0].key)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
     await waitFor(noOffer);
     expect(drafts()).toEqual([]);
