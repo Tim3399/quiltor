@@ -464,8 +464,20 @@ class RenderTokenTests(HostedHarness):
             clock=self.clock, capacity=3
         )
         self.application.render_pdf = MagicMock(side_effect=PdfRendererError("timeout"))
-        for _ in range(5):
-            self.assertEqual(self._book(alice, world)[0], 502)
+        logger = self.application.observability.logger
+        events: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            events.append(name)
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            for _ in range(5):
+                self.assertEqual(self._book(alice, world)[0], 502)
+        # One line per failed render, and it is no defect: no unhandled line.
+        self.assertEqual(events.count("pdf.render_failed"), 5)
+        self.assertNotIn("http.unhandled", events)
         self.application.render_pdf = lambda target: self.targets.append(target) or b"%PDF-1.4"
         self.assertEqual(self._book(alice, world), (200, ""))
 

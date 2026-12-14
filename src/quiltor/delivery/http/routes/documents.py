@@ -268,7 +268,8 @@ def book_pdf(handler, request: Request, app) -> None:
                 exit_code=error.exit_code,
             )
         app.release_render_token(token)
-        raise
+        # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
+        return handler.send_exception(error)
     except BaseException:
         # A failed render keeps no token for its 90 s (N2); the renderer may not have used it.
         app.release_render_token(token)
