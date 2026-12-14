@@ -913,6 +913,44 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertLess(took, sum(installing.HELD_RETRY_DELAYS) / 2)
         self.assertEqual(self._all_files(), before)
 
+    def test_a_log_gone_between_the_look_and_the_renaming_does_not_stop_a_restore(self) -> None:
+        """F-535-2: another program took the log away; the rest is set aside as usual."""
+        backup = self._strays_beside_a_world_put_aside()
+        journal = Path(f"{self.database}-journal").read_bytes()
+        real = installing.os.rename
+
+        def rename(source: Any, target: Any) -> None:
+            if str(source).endswith("-wal") and ".orphan-" in str(target):
+                Path(source).unlink()
+            real(source, target)
+
+        with patch.object(installing.os, "rename", rename):
+            status, _, _ = self._restore("local", backup)
+        self.assertEqual(status, 200)
+        kept = {
+            path.name.split(".orphan-")[0]: path.read_bytes()
+            for path in self.paths.worlds.glob("*.orphan-*")
+        }
+        self.assertEqual(kept, {f"{self.database.name}-journal": journal})
+        self.assertEqual(self._text(), TEXT)
+
+    def test_a_log_still_there_after_a_missing_file_answer_stops_the_restore(self) -> None:
+        """F-535-3: a name too long for Windows answers FileNotFoundError, the log stays."""
+        backup = self._strays_beside_a_world_put_aside()
+        before = self._all_files()
+        real = installing.os.rename
+
+        def rename(source: Any, target: Any) -> None:
+            if str(source).endswith("-journal") and ".orphan-" in str(target):
+                raise FileNotFoundError(2, "The filename or extension is too long", str(target))
+            real(source, target)
+
+        with patch.object(installing.os, "rename", rename):
+            status, answer, _ = self._restore("local", backup)
+        self.assertEqual(status, 400)
+        self.assertEqual(answer["error"]["code"], "backup.restore_failed")
+        self.assertEqual(self._all_files(), before)
+
     def test_a_restore_waits_for_a_held_log_then_answers_busy_with_nothing_changed(self) -> None:
         backup = self._strays_beside_a_world_put_aside()
         before = self._all_files()
