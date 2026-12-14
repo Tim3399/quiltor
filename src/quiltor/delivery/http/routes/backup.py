@@ -229,11 +229,18 @@ def restore_local(handler, request: Request, app) -> None:
         app.forget_world_damage(world.id)
         handler.send_json(result)
     except ApplicationError as exc:
+        # A backup that cannot be restored (BackupFileUnusable) answers 400 as before.
         _observe_failure(app, "backup.local_restore_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
+    except FileNotFoundError as exc:
+        # A backup that is not there (any more): the author's choice, 400 as before.
         _observe_failure(app, "backup.local_restore_failed", exc)
         handler.send_exception(BackupRestoreFailed())
+    except OSError as exc:
+        # The disk: full, read-only or a file another program holds, with its own code. A
+        # defect goes to the server's own handler, with its line (N1).
+        _observe_failure(app, "backup.local_restore_failed", exc)
+        handler.send_exception(exc)
 
 
 # --------------------------------------------------- A world that cannot be opened

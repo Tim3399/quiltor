@@ -195,7 +195,17 @@ class LiveTests(unittest.TestCase):
         # F-538-1, one case per kind of route: one that lets it rise, one that catches every
         # exception and passes it on, and the world lookup every world route goes through.
         worlds = type(self.application.application.worlds)
+        backups = type(self.application.application.backups)
         cases = (
+            # N1: a local restore no longer turns every exception into "restore failed".
+            (
+                patch.object(backups, "restore_local", side_effect=KeyError("defect")),
+                (
+                    "POST",
+                    "/api/backups/restore",
+                    {"worldId": self.world, "name": "backup-1.sqlite3"},
+                ),
+            ),
             (
                 patch.object(worlds, "delete", side_effect=ValueError("defect")),
                 ("POST", "/api/worlds/delete", {"id": self.world}),
@@ -230,6 +240,19 @@ class LiveTests(unittest.TestCase):
             # Only a world in the trash may be removed for good ("Only trashed worlds...").
             (("POST", "/api/worlds/purge", {"id": self.world}), "request.invalid"),
             (("GET", "/api/manuscript?world=nicht-hex", None), "request.invalid"),
+            # N1: a backup that is no backup, or not there, is still the author's choice.
+            (
+                ("POST", "/api/backups/restore", {"worldId": self.world, "name": "../x"}),
+                "backup.restore_failed",
+            ),
+            (
+                (
+                    "POST",
+                    "/api/backups/restore",
+                    {"worldId": self.world, "name": "backup-fehlt.sqlite3"},
+                ),
+                "backup.restore_failed",
+            ),
             (("GET", "/api/backups/damaged?world=nicht-hex", None), "request.invalid"),
             # F-538-3: a message that is no text failed with a 500.
             (("POST", "/api/backup", {"worldId": self.world, "message": 5}), "request.invalid"),

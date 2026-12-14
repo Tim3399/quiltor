@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.backups.errors import BackupFileUnusable, RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
@@ -253,13 +253,13 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
     """Inspect or restore an isolated, validated copy without modifying its source."""
 
     if Path(name).name != name or not name.startswith("backup-") or not name.endswith(".sqlite3"):
-        raise ValueError("Invalid backup name.")
+        raise BackupFileUnusable("Invalid backup name.")
     source_path = source_dir / name
     if source_path.resolve().parent != source_dir.resolve():
-        raise ValueError("Backup path escapes its project directory.")
+        raise BackupFileUnusable("Backup path escapes its project directory.")
     with source_path.open("rb") as handle:
         if handle.read(16) != b"SQLite format 3\x00":
-            raise ValueError("Backup is not a valid SQLite database.")
+            raise BackupFileUnusable("Backup is not a valid SQLite database.")
 
     # Stage the selected snapshot before the safety backup rotates old files.
     # Keeping the source open through rotation would also prevent deletion on Windows.
@@ -274,11 +274,18 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
             closing(sqlite3.connect(source_uri, uri=True)) as source,
             closing(sqlite3.connect(staged)) as destination,
         ):
-            if source.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
-                raise ValueError("Backup database failed its integrity check.")
+            try:
+                checked = source.execute("PRAGMA quick_check").fetchall()
+            except sqlite3.DatabaseError as exc:
+                # A backup broken past its header: the file's fault, not the disk's (N1).
+                if is_damage(exc):
+                    raise BackupFileUnusable("Backup database failed its integrity check.") from exc
+                raise
+            if checked != [("ok",)]:
+                raise BackupFileUnusable("Backup database failed its integrity check.")
             version = source.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
             if version is None or int(version[0]) < 0:
-                raise ValueError("Backup database schema version is not supported.")
+                raise BackupFileUnusable("Backup database schema version is not supported.")
             if int(version[0]) > SCHEMA_VERSION:
                 raise SchemaNewerThanSupported(int(version[0]), SCHEMA_VERSION)
             # Legacy snapshots may contain only one document family, but metadata
@@ -289,12 +296,17 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
                 ).fetchone()
                 is None
             ):
-                raise ValueError("Backup database contains no world document tables.")
+                raise BackupFileUnusable("Backup database contains no world document tables.")
             source.backup(destination)
 
         # Migration failures affect only the staged copy, never the active world.
         initialize(staged)
-        yield StagedBackup(staged, validate_backup_documents(staged))
+        try:
+            documents = validate_backup_documents(staged)
+        except ValueError as exc:
+            # Its documents do not pass the checks of this Quiltor (N1).
+            raise BackupFileUnusable("Backup documents are invalid.") from exc
+        yield StagedBackup(staged, documents)
 
 
 def _refuse_changed_target(
