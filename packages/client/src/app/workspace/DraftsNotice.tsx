@@ -132,8 +132,8 @@ export function DraftsNotice({
 
   const oldest = Math.min(...shown.map(({ found }) => found.draft.savedAt));
   const ends = oldest + DRAFT_LIFETIME_MS;
-  // An expired draft goes at the next visit at the earliest: it is never named with a past day.
-  const date = new Date(Math.max(ends, lookedAt)).toLocaleDateString(locale, {
+  // The day the oldest draft reaches its end, also when that has passed (T-528).
+  const date = new Date(ends).toLocaleDateString(locale, {
     dateStyle: "long",
   });
   const count = (place: Place) => shown.filter((item) => item.place === place).length;

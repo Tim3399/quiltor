@@ -85,6 +85,19 @@ describe("the notice on the start page", () => {
     expect(quiltorClient.application.worlds.lookUp).toHaveBeenCalledWith("fehlt");
   });
 
+  it("names the real day an already expired draft reached its end, not today", async () => {
+    const savedAt = expired();
+    draft("fehlt", savedAt);
+    answers = { fehlt: "gone" };
+    show();
+    const end = new Date(savedAt + DRAFT_LIFETIME_MS).toLocaleDateString("de", {
+      dateStyle: "long",
+    });
+    const today = new Date().toLocaleDateString("de", { dateStyle: "long" });
+    expect(await notice()).toHaveTextContent(`Am ${end} wird er aus diesem Browser gelöscht.`);
+    expect(end).not.toBe(today);
+  });
+
   it.each<[string, WorldLookUp]>([
     ["is still there unlisted", "there"],
     ["cannot be told", "unclear"],
