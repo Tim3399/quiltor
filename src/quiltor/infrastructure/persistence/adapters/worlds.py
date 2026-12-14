@@ -146,7 +146,7 @@ class SQLiteWorldRepository:
 
     def list(self, owner_sub: str | None = None) -> list[WorldSummary]:
         records, unreadable, held = self._read_list(owner_sub, deleted=False)
-        damaged = damaged_worlds.list_damaged(owner_sub, unreadable, self.paths)
+        damaged = damaged_worlds.list_damaged(owner_sub, unreadable, self.paths, self._moving)
         return [_summary(record) for record in (*records, *damaged, *held)]
 
     def _read_list(
@@ -274,7 +274,7 @@ class SQLiteWorldRepository:
 
     # The way back to a damaged world (T-439-2): by its id, never by opening it.
     def require_damaged_owner(self, world_id: str, owner_sub: str) -> str:
-        return damaged_worlds.require_damaged_owner(world_id, owner_sub, self.paths)
+        return damaged_worlds.require_damaged_owner(world_id, owner_sub, self.paths, self._moving)
 
     def damage_state(self, world_id: str) -> str | None:
         return damaged_worlds.damage_state(world_id, self.paths, self._moving)
