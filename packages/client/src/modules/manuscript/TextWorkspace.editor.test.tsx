@@ -2,6 +2,7 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TextWorkspace } from "./TextWorkspace";
 import {
   figures,
   historyApi,
@@ -10,7 +11,6 @@ import {
   requireValue,
   TestProviders,
 } from "./TextWorkspace.testSupport";
-import { TextWorkspace } from "./TextWorkspace";
 
 function codeMirrorView(container: HTMLElement) {
   const root = requireValue(

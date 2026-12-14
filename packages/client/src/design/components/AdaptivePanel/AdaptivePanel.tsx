@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { type ReactNode, useRef } from "react";
 import { useOverlayFocus } from "../../internal/useOverlayFocus";
 import { IconButton } from "../../primitives/IconButton";
 import { SidePanel, SidePanelBody, SidePanelHeader, type SidePanelProps } from "../SidePanel";

@@ -71,7 +71,7 @@ async function look(
     const world = listed.get(found.worldId);
     // Damaged or held: the start page says that already; a draft waits until it is readable.
     if (world && !world.damaged && !world.held) places.set(found.worldId, "listed");
-    const place = world && (world.damaged || world.held) ? undefined : places.get(found.worldId);
+    const place = places.get(found.worldId);
     if (!place) continue;
     const soon = found.draft.savedAt + DRAFT_LIFETIME_MS - WARN_BEFORE_MS <= now;
     if (place === "gone" || soon) shown.push({ found, place });

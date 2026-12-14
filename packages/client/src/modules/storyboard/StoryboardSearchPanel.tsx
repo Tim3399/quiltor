@@ -21,13 +21,13 @@ import { useCollapsedGroups } from "../../shared/hooks/useCollapsedGroups";
 import type { CardKind } from "../graph";
 import { kindLabel } from "../story-world";
 import { searchWorldReferences, type WorldReferenceCandidate } from "../world-references";
-import { groupLibraryCandidates } from "./storyboardLibraryModel";
 import {
   referenceDragValue,
   STORYBOARD_NODE_DRAG_MIME,
   STORYBOARD_REFERENCE_DRAG_MIME,
   storyboardNodeDragValue,
 } from "./storyboardCanvasModel";
+import { groupLibraryCandidates } from "./storyboardLibraryModel";
 
 const KIND_ICON: Partial<Record<CardKind, typeof Users>> = {
   chapter: BookOpen,

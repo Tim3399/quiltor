@@ -1,22 +1,22 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Translate } from "../../i18n";
+import { quiltorClient } from "../../platform";
 import {
   candidateBlock,
   chosenElements,
   resolvedToExisting,
   withChosenElements,
 } from "./candidateChoice";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Translate } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
-import { useRelayLoop } from "./useRelayLoop";
-import { useResumeClientJob } from "./useResumeClientJob";
-import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
+import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
 import type { AssistantClaimStatus, AssistantProposal, AssistantReply } from "./model";
 import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./proposals";
 import { useBatchProgress } from "./useBatchProgress";
-import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
+import { useRelayLoop } from "./useRelayLoop";
+import { useResumeClientJob } from "./useResumeClientJob";
 
 function isLeftBeforeJob(entry: AssistantEntry): boolean {
   return Boolean(entry.requestId) && !entry.jobId && !entry.reply && !entry.error;

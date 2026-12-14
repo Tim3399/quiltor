@@ -1,9 +1,9 @@
 import type { ClientEngineSlot } from "../registry";
 import { createModelStore } from "./modelStore";
+import { createWebllmPanel } from "./WebllmPanel";
 import { createWebllmExecutor } from "./webllmExecutor";
 import { createWebllmRuntime } from "./webllmRuntime";
 import type { WebllmPackage, WebllmRuntime } from "./webllmTypes";
-import { createWebllmPanel } from "./WebllmPanel";
 
 // The package is loaded on first use: it is large, and most users never pick this engine.
 let runtime: Promise<WebllmRuntime> | null = null;

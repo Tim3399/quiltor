@@ -7,7 +7,13 @@ import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import { type DraftHolder, keepPageDraft, listDrafts, type SaveMark } from "./draftStore";
+import {
+  DRAFT_LIFETIME_MS,
+  type DraftHolder,
+  keepPageDraft,
+  listDrafts,
+  type SaveMark,
+} from "./draftStore";
 import { draftKeys } from "./draftTestSupport";
 import type { useHistoryState } from "./useHistoryState";
 
@@ -155,7 +161,7 @@ const pause = () => act(() => new Promise<void>((done) => setTimeout(done, 1200)
 const soon = () => act(() => new Promise<void>((done) => setTimeout(done, 50)));
 
 /** Puts down a draft as a page did that is closed by now. */
-function earlier(over: { saves?: SaveMark[] } = {}) {
+function earlier(over: { saves?: SaveMark[]; savedAt?: number } = {}) {
   keepPageDraft(
     { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
     { value: DRAFT, baseRevision: 3, savedAt: Date.now() - 60_000, ...over },
@@ -774,6 +780,30 @@ describe("a draft that does not fit (F-427-1)", () => {
   });
 });
 
+describe("an expired draft (T-528)", () => {
+  const old = () => Date.now() - DRAFT_LIFETIME_MS - 60_000;
+
+  it("is offered once more and goes when the offer is closed", async () => {
+    earlier({ savedAt: old() });
+    renderApp();
+    await offer();
+    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
+    await waitFor(noOffer);
+    expect(drafts()).toEqual([]);
+  });
+
+  it("stays when taking it over fails: a failure is no answer", async () => {
+    earlier({ savedAt: old() });
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockRejectedValue(
+      new NetworkFailure("Text", new TypeError("Failed to fetch")),
+    );
+    renderApp();
+    await adopt();
+    await soon();
+    expect(drafts()).toHaveLength(1);
+  });
+});
+
 describe("a takeover that is not answered (T-427-3)", () => {
   const UNCLEAR = "Quiltor antwortet nicht. Ob dein Entwurf übernommen wurde, ist unklar.";
   const LATE = "Quiltor hat deinen Entwurf inzwischen gespeichert.";
@@ -839,6 +869,14 @@ describe("a takeover that is not answered (T-427-3)", () => {
     await type("Anfang");
     await wait(1_000);
     await waitFor(() => expect(notice()?.textContent ?? "").not.toContain(LATE));
+  });
+
+  it("keeps an expired draft closed before its taking over is answered (T-528)", async () => {
+    earlier({ savedAt: Date.now() - DRAFT_LIFETIME_MS - 60_000 });
+    await takeOverAndWait(30_000);
+    fireEvent.click(close());
+    await waitFor(noOffer);
+    expect(drafts().map(({ value }) => body(value))).toEqual(["Entwurf"]);
   });
 
   it("says no more that it was saved once other documents are loaded (F-427-15)", async () => {

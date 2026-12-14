@@ -4,8 +4,8 @@ import { createPortal } from "react-dom";
 import { Alert, Button, ConfirmDialog, Dialog, Disclosure, TextField } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import {
-  applicationErrorMessage,
   ApplicationGatewayError,
+  applicationErrorMessage,
   type BackupLoginStatus,
   type CloudSyncAction,
   type CloudSyncPreview,
