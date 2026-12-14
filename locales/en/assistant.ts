@@ -60,7 +60,7 @@ export const assistant = {
   assistantJobErrorUnknown:
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",
-  runInChapterGroups: "Run in chapter groups",
+  readAllChaptersInParts: "Read all chapters in parts",
   nProposals: "{n} proposals",
   applyAll: "Apply all",
   packageOnlyTogetherHelp:
@@ -151,7 +151,7 @@ export const assistant = {
   duplicateElementExists:
     "“{name}” already exists, so I haven't proposed a duplicate element. You can extend its existing profile or relationships instead.",
   broadScopeMessage:
-    "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can work through it in chapter groups instead, locally an estimated {minMinutes}-{maxMinutes} minutes. Pick individual chapters, or let me work through it in groups.",
+    "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can read the chapters part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick individual chapters, or let me read all chapters in parts.",
   proseRefusal:
     "I don't write or complete novel prose. But I can analyse the planned scene against your world, find contradictions, sort out the characters and relationships involved, or prepare its consequences as notes.",
   proposalPreparedGeneric: "I've prepared the requested change as a reviewable proposal.",

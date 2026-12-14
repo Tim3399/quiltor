@@ -41,6 +41,10 @@ def _format_minutes(seconds: float) -> str:
     return str(max(1, round(seconds / 60)))
 
 
+# An en dash between word joiners: a range of minutes does not break at the dash (T-534).
+_RANGE = "\u2060\u2013\u2060"
+
+
 def broad_scope_message(chapter_count: int) -> str:
     low, high = (
         estimate_batch_seconds(chapter_count, 0.7),
@@ -48,10 +52,10 @@ def broad_scope_message(chapter_count: int) -> str:
     )
     return (
         f"Das betrifft alle {chapter_count} Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
-        f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann stattdessen kapitelweise "
-        f"in Gruppen durchgehen, lokal geschätzt "
-        f"{_format_minutes(low)}-{_format_minutes(high)} Minuten. Wähle einzelne Kapitel aus, "
-        f"oder lass mich in Gruppen durchgehen."
+        f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen "
+        f"Teil für Teil lesen, lokal geschätzt "
+        f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten. "
+        f"Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen."
     )
 
 

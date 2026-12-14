@@ -63,7 +63,7 @@ export const assistant = {
   assistantJobErrorUnknown:
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
-  runInChapterGroups: "In Kapitel-Gruppen ausführen",
+  readAllChaptersInParts: "Alle Kapitel in Teilen lesen",
   nProposals: "{n} Vorschläge",
   applyAll: "Alle übernehmen",
   packageOnlyTogetherHelp:
@@ -155,7 +155,7 @@ export const assistant = {
   duplicateElementExists:
     "„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen. Du kannst stattdessen den vorhandenen Steckbrief oder seine Beziehungen ergänzen.",
   broadScopeMessage:
-    "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann stattdessen kapitelweise in Gruppen durchgehen, lokal geschätzt {minMinutes}-{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich in Gruppen durchgehen.",
+    "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen Teil für Teil lesen, lokal geschätzt {minMinutes}\u2060\u2013\u2060{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen.",
   proseRefusal:
     "Ich schreibe oder vervollständige keine Romanprosa. Ich kann die geplante Szene aber anhand deiner Welt analysieren, Widersprüche finden, beteiligte Figuren und Beziehungen ordnen oder ihre Konsequenzen als Notizen vorbereiten.",
   proposalPreparedGeneric: "Ich habe die gewünschte Änderung als prüfbaren Vorschlag vorbereitet.",
