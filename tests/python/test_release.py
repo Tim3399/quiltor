@@ -3535,7 +3535,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 16 jobs",
+                "cross-platform-browser expands to 17 jobs",
             ),
             (
                 "a matrix the contract cannot count",
