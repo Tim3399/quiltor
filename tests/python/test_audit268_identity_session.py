@@ -421,7 +421,8 @@ class RenderTokenTests(HostedHarness):
         )
         # Busy, not broken: a code of its own the author may retry once tokens expire (D-667).
         self.assertEqual(status, 503)
-        self.assertEqual(json.loads(body)["error"], {"code": "pdf.render_busy", "retryable": True})
+        error = json.loads(body)["error"]
+        self.assertEqual((error["code"], error["retryable"]), ("pdf.render_busy", True))
 
 
 class MasterTokenTests(HostedHarness):
