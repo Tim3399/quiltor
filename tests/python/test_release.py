@@ -3496,7 +3496,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 17},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 18},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
