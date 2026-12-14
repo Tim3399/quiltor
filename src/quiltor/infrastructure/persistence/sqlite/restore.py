@@ -252,7 +252,12 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
 def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
     """Inspect or restore an isolated, validated copy without modifying its source."""
 
-    if Path(name).name != name or not name.startswith("backup-") or not name.endswith(".sqlite3"):
+    if (
+        len(name) > 200  # longer than any name Quiltor writes; a file system refuses it (N1)
+        or Path(name).name != name
+        or not name.startswith("backup-")
+        or not name.endswith(".sqlite3")
+    ):
         raise BackupFileUnusable("Invalid backup name.")
     source_path = source_dir / name
     if source_path.resolve().parent != source_dir.resolve():

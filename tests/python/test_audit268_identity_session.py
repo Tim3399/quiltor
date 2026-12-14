@@ -451,8 +451,10 @@ class RenderTokenTests(HostedHarness):
         store = InMemoryRenderTokenStore(clock=self.clock, capacity=3)
         self.application.identity._render_tokens = store
         self.application.render_pdf = unavailable.render
-        for _ in range(5):
-            self.assertEqual(self._book(alice, world), (501, "pdf.unavailable"))
+        with patch.object(store, "issue", wraps=store.issue) as issue:
+            for _ in range(5):
+                self.assertEqual(self._book(alice, world), (501, "pdf.unavailable"))
+        self.assertEqual(issue.call_count, 0, "no token is issued without a renderer")
         self.assertEqual(store._tokens, {})
 
     def test_a_failed_render_gives_its_token_back(self) -> None:
