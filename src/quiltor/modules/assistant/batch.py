@@ -253,8 +253,8 @@ class _PartCount:
     A group of one part says only that the part held at least that much: a short first chapter
     would make every later one look like hundreds of parts (F-530-2). So a group teaches when it
     took more than one part, or when its one part carried more than assumed (F-530-3). Until
-    then a later group counts at ``per_part`` tokens a part, the group budget, and the open group
-    counts as one.
+    then a later group counts at ``per_part`` tokens a part, the group budget, and the very first
+    group counts as one until its first part.
     """
 
     def __init__(
@@ -266,6 +266,7 @@ class _PartCount:
     ) -> None:
         self._report = report
         self._assumed = per_part
+        self._opened = False
         self._sizes = list(sizes) if sizes is not None else [0] * groups
         self._finished = 0
         self._titles = ""
@@ -277,9 +278,11 @@ class _PartCount:
         self._finished += self._part
         self._size = self._sizes.pop(0) if self._sizes else 0
         self._titles = titles
-        # Its own size gives the guess once a part was seen to carry something; before that the
-        # group counts as one, so the first model call reports one part, not a guess (F-530-4).
-        self._emit(1, self._guess(self._size) if self._per_part else 1)
+        # Its own size gives the guess, as it did while the group waited (N1, F-530-5). Only the
+        # very first group opens as one: its first model call reports one part, not a guess
+        # (F-530-4).
+        first, self._opened = not self._opened, True
+        self._emit(1, 1 if first else self._guess(self._size))
 
     def part(self, part: int, parts: int) -> None:
         # One part teaches only once it carried more than assumed (F-530-3).

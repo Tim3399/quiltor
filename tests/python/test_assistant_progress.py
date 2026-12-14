@@ -163,6 +163,21 @@ class PartCountTests(unittest.TestCase):
         count.open_group("K1")
         self.assertEqual(seen, [(0, 1, "K1")])
 
+    def test_a_later_group_opened_before_anything_was_learnt_keeps_its_estimate(self) -> None:
+        # F-530-5: 300, 30,000, 30,000 tokens, a part carries 2,500. Opening the second group
+        # fell from 19 to 11 until its first part reported.
+        seen: list[tuple[int, int, str]] = []
+        count = _PartCount(
+            lambda *report: seen.append(report), 3, [300, 30000, 30000], per_part=3500
+        )
+        count.open_group("Prolog")
+        count.part(1, 1)
+        count.open_group("K1")
+        count.part(1, 12)
+        totals = [total for _, total, _ in seen]
+        self.assertEqual(totals, [19, 19, 19, 25])
+        self.assertEqual(totals, sorted(totals), "the total never falls")
+
     def test_the_size_estimate_leans_to_more_parts(self) -> None:
         seen: list[tuple[int, int, str]] = []
         count = _PartCount(lambda *report: seen.append(report), 2, [300, 450])
