@@ -109,6 +109,9 @@ class DocumentRouteServices:
     observability: ObservabilityServices | None = None
     # The render may have cost the window its cookie (T-458).
     keep_signed_in: Callable[[Any], None] = lambda _handler: None
+    # No token without a renderer, and none kept after a failed render (N2, D-667).
+    render_available: bool = True
+    release_render_token: Callable[[str], object] = lambda _token: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -618,6 +621,9 @@ class WebApplication:
                 self.application.worlds.finish_promotion,
                 self.observability,
                 self.identity.keep_signed_in,
+                render_available=self.render_pdf is not unavailable.render,
+                # Redeeming takes the token out of the store: what a release needs.
+                release_render_token=self.redeem_render_token,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(

@@ -18,7 +18,7 @@ from quiltor.application import (
     encode_document_v1,
 )
 from quiltor.application.documents import DocumentKind, DocumentWriter
-from quiltor.application.errors import PdfRenderBusy
+from quiltor.application.errors import PdfExportUnavailable, PdfRenderBusy
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 
@@ -244,6 +244,11 @@ def book_pdf(handler, request: Request, app) -> None:
     # Keycloak, and not by borrowing a loopback session it has no cookie for
     # -- so it gets a short-lived token that redeems into a real session cookie
     # on its first request (see redeem_render_token).
+    if not app.render_available:
+        # Asked before a token is issued: a host without a renderer fills no store (N2).
+        return handler.send_exception(
+            PdfExportUnavailable("PDF export is unavailable on this server.")
+        )
     try:
         token = app.issue_render_token(request.session.sub)
     except PdfRenderBusy as busy:
@@ -262,6 +267,11 @@ def book_pdf(handler, request: Request, app) -> None:
                 category=error.category,
                 exit_code=error.exit_code,
             )
+        app.release_render_token(token)
+        raise
+    except BaseException:
+        # A failed render keeps no token for its 90 s (N2); the renderer may not have used it.
+        app.release_render_token(token)
         raise
     finally:
         # On a failure's answer too: the print window was open either way.
