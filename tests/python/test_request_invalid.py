@@ -227,12 +227,31 @@ class LiveTests(unittest.TestCase):
                 "request.invalid",
             ),
             (("POST", "/api/worlds/delete", {"id": "nicht-hex"}), "request.invalid"),
+            # Only a world in the trash may be removed for good ("Only trashed worlds...").
+            (("POST", "/api/worlds/purge", {"id": self.world}), "request.invalid"),
             (("GET", "/api/manuscript?world=nicht-hex", None), "request.invalid"),
             (("GET", "/api/backups/damaged?world=nicht-hex", None), "request.invalid"),
             # F-538-3: a message that is no text failed with a 500.
             (("POST", "/api/backup", {"worldId": self.world, "message": 5}), "request.invalid"),
             (
                 ("POST", "/api/writing-assistance/check", {"text": "a", "customWords": "x"}),
+                "request.invalid",
+            ),
+            # F-538-8: what the grammar check itself refuses is the request, not the server.
+            (
+                ("POST", "/api/writing-assistance/check", {"language": "de-DE", "text": ""}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/check", {"language": "xx", "text": "Satz."}),
+                "request.invalid",
+            ),
+            (
+                (
+                    "POST",
+                    "/api/writing-assistance/check",
+                    {"language": "de-DE", "text": "a" * 200_001},
+                ),
                 "request.invalid",
             ),
             (

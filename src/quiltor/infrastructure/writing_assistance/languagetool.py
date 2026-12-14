@@ -17,6 +17,7 @@ import zipfile
 from pathlib import Path
 from typing import cast
 
+from quiltor.application.errors import RequestInvalid
 from quiltor.infrastructure.platform import process_supervisor, system
 from quiltor.modules.writing_assistance.errors import (
     ChecksumMismatch,
@@ -242,7 +243,8 @@ class LanguageToolManager:
 
     def check(self, language: str, text: str, custom_words: list[str]) -> dict:
         if language != "de-DE" or not text or len(text) > 200_000:
-            raise ValueError("invalid grammar check")
+            # The author's request, not the grammar server: 400, not "unavailable" (F-538-8).
+            raise RequestInvalid("invalid grammar check")
         external_url = os.environ.get("QUILTOR_LANGUAGETOOL_URL", "").strip()
         if external_url:
             if os.environ.get("QUILTOR_LANGUAGETOOL_EXTERNAL_OPT_IN") != "1":
