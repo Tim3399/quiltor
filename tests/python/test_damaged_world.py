@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
+import http.client
 import json
 import os
 import shutil
@@ -23,15 +25,17 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application import decode_document_v1
+from quiltor.application import InvalidDocumentWireV1, decode_document_v1
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupServerRefusedSignIn, CopyCheck
 from quiltor.application.backups.remote_stock import RemoteVersions
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.errors import WorldDamaged
+from quiltor.application.synchronization import SyncGatewayFailure
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import world_quota
 from quiltor.domain.manuscript import story_time_anchor_issue
+from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     health,
@@ -672,6 +676,84 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
 
     def _worlds_on_disk(self) -> dict[str, bytes]:
         return {p.name: p.read_bytes() for p in self.paths.worlds.rglob("*") if p.is_file()}
+
+    def _unhandled(self) -> list[str]:
+        logger = self.server.application.observability.logger
+        seen: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            if name == "http.unhandled":
+                seen.append(name)
+            original(level, name, **fields)
+
+        patcher = patch.object(logger, "event", event)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def test_a_file_the_server_does_not_deliver_during_a_sync_is_its_fault(self) -> None:
+        # F-538-4: preview and the pull fetch the files the local history lacks. A fetch that
+        # breaks off or brings wrong bytes is the server's failure, retryable, not a defect.
+        status, answer, _ = self.server.json(
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
+        )
+        self.assertEqual(status, 200, answer)
+        for path in Path(self.data.name).rglob("*"):
+            if path.is_file() and "blobs" in path.parts:
+                path.unlink()
+        effects = {
+            "connection reset": {"side_effect": ConnectionResetError(errno.ECONNRESET, "reset")},
+            "gateway failure": {"side_effect": SyncGatewayFailure("sync.unavailable", status=502)},
+            "broken off": {"side_effect": http.client.IncompleteRead(b"x", 10)},
+            "wrong bytes": {"return_value": b"wrong"},
+        }
+        for label, effect in effects.items():
+            seen = self._unhandled()
+            with self.subTest(label), patch.object(remote, "fetch_blob", **effect):
+                status, answer, _ = self.server.json("GET", f"/api/sync/preview?world={self.world}")
+                self.assertEqual((status, answer["error"]["code"]), (502, "sync.unavailable"))
+                self.assertTrue(answer["error"]["retryable"])
+                self.assertEqual(seen, [])
+        # The pull itself: the text here differs, the author takes the server's version.
+        self._write(TEXT + " Nebel")
+        status, state, _ = self.server.json("GET", f"/api/sync?world={self.world}")
+        for path in Path(self.data.name).rglob("*"):
+            if path.is_file() and "blobs" in path.parts:
+                path.unlink()
+        before = self.database.read_bytes()
+        seen = self._unhandled()
+        with patch.object(remote, "fetch_blob", side_effect=ConnectionResetError("reset")):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/sync",
+                {
+                    "worldId": self.world,
+                    "action": "use-remote",
+                    "expectedGeneration": state["remote"]["generation"],
+                    "expectedLocalFingerprint": state.get("localFingerprint", ""),
+                },
+            )
+        self.assertEqual((status, answer["error"]["code"]), (502, "sync.unavailable"), answer)
+        self.assertEqual(seen, [])
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_a_server_version_whose_documents_do_not_read_is_an_invalid_answer(self) -> None:
+        # F-538-4: documents of the server's version that this Quiltor cannot read are the
+        # server's answer, not a defect here.
+        status, answer, _ = self.server.json(
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
+        )
+        self.assertEqual(status, 200, answer)
+        unreadable = InvalidDocumentWireV1("invalid", field="/chapters")
+        seen = self._unhandled()
+        with patch(
+            "quiltor.application.synchronization.use_cases.encode_document_v1",
+            side_effect=unreadable,
+        ):
+            status, answer, _ = self.server.json("GET", f"/api/sync/preview?world={self.world}")
+        self.assertEqual((status, answer["error"]["code"]), (502, "sync.invalid_response"))
+        self.assertEqual(seen, [])
 
     def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
         self.assertEqual(self._upload()[0], 200)
