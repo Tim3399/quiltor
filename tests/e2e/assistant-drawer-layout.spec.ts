@@ -232,7 +232,13 @@ test("The chapter picker never scrolls sideways and shows a long title in full",
     await test.step(viewport.name, async () => {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto(`/?world=${world.id}`);
-      await openAssistant(page);
+      // Wide it is a side panel, narrow a sheet: either way the composer is the same.
+      await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+      await expect(
+        page
+          .getByRole("complementary", { name: "Lokaler Assistent" })
+          .or(page.getByRole("dialog", { name: "Lokaler Assistent" })),
+      ).toBeVisible();
       await page.getByRole("button", { name: "Kontext: gesamte Welt", exact: true }).click();
       const picker = page.getByRole("dialog", { name: "Kapitel einzeln auswählen", exact: true });
       await expect(picker).toBeVisible();
