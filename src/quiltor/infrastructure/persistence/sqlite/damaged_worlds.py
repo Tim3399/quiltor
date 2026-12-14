@@ -76,13 +76,27 @@ def _has_copy(world_id: str, paths: config.SQLitePaths) -> bool:
     return history.is_file() or any(backups.glob("backup-*.sqlite3"))
 
 
-def damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
+#: Whether files of a world may be moved now, without waiting (T-536); see `WorldFileLocks`.
+Moving = Callable[[str], contextlib.AbstractContextManager[bool]]
+
+
+def damage_state(
+    world_id: str, paths: config.SQLitePaths, moving: Moving | None = None
+) -> WorldState | None:
     """ "damaged" for a file that is broken, "set_aside" for one that was put aside, "held" for
     one that cannot be read now; None for a sound world and for none at all.
 
     A sound file that was put aside goes back to its place on the way (under the caller's
-    application lock, see `set_aside`)."""
+    application lock, see `set_aside`). With `moving`, only while no other holder, here or in
+    another process, is at work on the world; else it is "held" and nothing moves (T-536)."""
 
+    if moving is not None and _has_set_aside(world_id, paths):
+        with moving(world_id) as allowed:
+            return _damage_state(world_id, paths) if allowed else "held"
+    return _damage_state(world_id, paths)
+
+
+def _damage_state(world_id: str, paths: config.SQLitePaths) -> WorldState | None:
     path = world_catalog.world_db_path(world_id, paths=paths)
     try:
         state = file_state(path)
@@ -266,7 +280,10 @@ def owner_of(world_id: str, found: list[dict[str, str]]) -> str:
 
 
 def require_damaged_owner(
-    world_id: str, owner_sub: str | None, paths: config.SQLitePaths
+    world_id: str,
+    owner_sub: str | None,
+    paths: config.SQLitePaths,
+    moving: Moving | None = None,
 ) -> DamageState:
     """The state of a damaged world of this account; anything else is "no such world" (404),
     another account's world included, so that the answer says nothing about it. A world that
@@ -274,7 +291,7 @@ def require_damaged_owner(
 
     if not world_catalog.WORLD_ID_RE.fullmatch(world_id or ""):
         raise ValueError("Invalid world id.")
-    state = damage_state(world_id, paths)
+    state = damage_state(world_id, paths, moving)
     if state is None:
         raise FileNotFoundError("This world does not exist.")
     owner = owner_of(world_id, copies_meta(world_id, paths))
@@ -328,13 +345,16 @@ def _has_set_aside(world_id: str, paths: config.SQLitePaths) -> bool:
 
 
 def list_damaged(
-    owner_sub: str | None, unreadable: list[str], paths: config.SQLitePaths
+    owner_sub: str | None,
+    unreadable: list[str],
+    paths: config.SQLitePaths,
+    moving: Moving | None = None,
 ) -> list[dict[str, object]]:
     """The damaged worlds of an account, of the ids the caller found unreadable or set aside."""
 
     result = []
     for world_id in sorted(unreadable):
-        if damage_state(world_id, paths) not in ("damaged", "set_aside"):
+        if damage_state(world_id, paths, moving) not in ("damaged", "set_aside"):
             continue
         entry = damaged_entry(world_id, paths)
         owner = entry.pop("_owner")

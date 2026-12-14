@@ -42,7 +42,9 @@ from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import WindowsDpapiCredentialVault
+from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
 
@@ -483,6 +485,20 @@ class _PrivacyServer(_LiveServer):
         ):
             pass
 
+    def scenario_process_locks(self) -> None:
+        """Another process holds a world (T-536), and a folder where locks do not work."""
+        held = MagicMock(side_effect=ProcessLockTimeout())
+        with patch.object(self.application.world_lifecycle, "_across", held):
+            self.assertEqual(
+                self.request("POST", "/api/worlds/delete", {"id": self.world_id})[0], 503
+            )
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        refused = OSError(errno.EROFS, CANARIES["exception"], CANARIES["file_path"])
+        with patch.object(system.process_locks()._ranges, "open", side_effect=refused):
+            with system.process_locks().hold(Path(folder.name) / "x.lock", 0, timeout=0) as state:
+                self.assertEqual(state, "unavailable")
+
     def scenario_staging_sweep(self) -> None:
         """The sweep of a start fails with a path and the author's text in the error (T-435)."""
         app = self.application
@@ -707,6 +723,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_rotation",
         "scenario_start_lock",
         "scenario_staging_sweep",
+        "scenario_process_locks",
     )
 
 
@@ -745,6 +762,14 @@ class ServerLogPrivacyTests(_PrivacyServer):
     def test_an_old_backup_that_stays_is_logged_without_its_name(self):
         self.scenario_backup_rotation()
         self.assertIn("backup.rotation_failed", self.events())
+        self.assert_clean()
+
+    def test_a_world_held_by_another_process_is_logged_without_a_traceback(self):
+        self.scenario_process_locks()
+        events = self.events()
+        self.assertIn("world.command_held", events)
+        self.assertIn("process_lock.unavailable", events)
+        self.assertNotIn("http.unhandled", events)
         self.assert_clean()
 
     def test_a_storage_failure_logs_codes_but_no_path_or_text(self):

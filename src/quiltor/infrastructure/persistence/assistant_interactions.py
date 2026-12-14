@@ -36,7 +36,7 @@ class LockedAssistantInteractionLogger:
         world_id: str,
         engine: str = "server",
     ) -> str:
-        with self._lifecycle.holding(world_id), self._lock:
+        with self._lifecycle.looking_up(world_id), self._lock:
             return self._assistant.record(
                 owner_sub, world_id, question, response, error=error, engine=engine
             )
@@ -56,15 +56,15 @@ class ApplicationAssistantWorldAccess:
         self._lifecycle = lifecycle if lifecycle is not None else WorldLifecycleLocks()
 
     def exists(self, owner_sub: str, world_id: str) -> bool:
-        with self._lifecycle.holding(world_id):
+        with self._lifecycle.looking_up(world_id):
             return self._assistant.world_exists(owner_sub, world_id)
 
     def revision(self, owner_sub: str, world_id: str) -> int:
-        with self._lifecycle.holding(world_id):
+        with self._lifecycle.looking_up(world_id):
             return self._assistant.world_revision(owner_sub, world_id)
 
     def revisions(self, owner_sub: str, world_id: str) -> dict[str, int]:
-        with self._lifecycle.holding(world_id):
+        with self._lifecycle.looking_up(world_id):
             return self._assistant.world_revisions(owner_sub, world_id)
 
 

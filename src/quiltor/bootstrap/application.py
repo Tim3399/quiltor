@@ -68,6 +68,8 @@ from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscrip
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
+from quiltor.infrastructure.persistence.world_locks import WorldFileLocks
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.feature_availability import (
     DistributionCapabilitySource,
@@ -135,6 +137,8 @@ class ApplicationServices:
     assistant: AssistantAuditUseCases
     story_world: StoryWorldUseCases
     synchronization: SynchronizationUseCases
+    # The worlds' locks across processes on this data folder (T-536).
+    world_locks: WorldFileLocks
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,12 +150,27 @@ class McpApplicationServices:
     story_world: StoryWorldUseCases
 
 
+def build_world_locks(paths: SQLitePaths, observability: ObservabilityServices) -> WorldFileLocks:
+    """The worlds' locks across processes; one warning per lock file where locks do not work."""
+
+    locks = system.process_locks()
+    locks.report_unavailable_to(
+        lambda errno_name: observability.logger.event(
+            "warning", "process_lock.unavailable", errno_name=errno_name
+        )
+    )
+    return WorldFileLocks(paths.data, locks)
+
+
 def build_mcp_application_services(
     observability: ObservabilityServices,
     persistence_paths: SQLitePaths | None = None,
 ) -> McpApplicationServices:
+    paths = persistence_paths or SQLitePaths.from_environment()
+    # The MCP server opens and lists the worlds the app writes, from a process of its own: its
+    # opening and the list's tidying take the same locks as the app's (T-536).
     worlds = SQLiteWorldRepository(
-        persistence_paths or SQLitePaths.from_environment(), observability.logger
+        paths, observability.logger, build_world_locks(paths, observability)
     )
     documents = SQLiteDocumentRepository()
     local_backups = SQLiteBackupRepository(observability.logger)
@@ -169,7 +188,8 @@ def build_application_services(
     persistence_paths: SQLitePaths | None = None,
 ) -> ApplicationServices:
     selected_paths = persistence_paths or SQLitePaths.from_environment()
-    worlds = SQLiteWorldRepository(selected_paths, observability.logger)
+    world_locks = build_world_locks(selected_paths, observability)
+    worlds = SQLiteWorldRepository(selected_paths, observability.logger, world_locks)
     documents = SQLiteDocumentRepository()
     local_backups = SQLiteBackupRepository(observability.logger)
     observer = UseCaseObserver(observability.logger, observability.metrics)
@@ -218,6 +238,7 @@ def build_application_services(
         observer,
     )
     return ApplicationServices(
+        world_locks=world_locks,
         worlds=world_use_cases,
         documents=document_use_cases,
         place_maps=place_map_use_cases,

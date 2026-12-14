@@ -5,6 +5,10 @@ app beside a server, a container that restarts while the old one still lives. Wh
 keeps the second from failing the first one's running jobs and both from tripping over each
 other while they start.
 
+Once started, the two still share every world: removing, restoring or setting one aside holds
+it across processes in `lifecycle.lock` (T-536, `persistence.world_locks`), so neither changes a
+world the other is removing.
+
 A process holds a file of its own in `.quiltor-processes` locked for as long as it lives; the
 system frees the lock when it ends, however it ends. Files are made, locked and judged only
 under the start lock, so there is no moment between making one and locking it: an unlocked file

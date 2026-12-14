@@ -771,7 +771,8 @@ def build_web_application(
     public_url = _validated_public_url(selected_identity)
     lock = threading.Lock()
     # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
-    world_lifecycle = WorldLifecycleLocks()
+    # Across processes too, on the same data folder (T-536).
+    world_lifecycle = WorldLifecycleLocks(across=application.world_locks.hold)
     runtime_home = (
         app_directories.data.parent
         if app_directories is not None

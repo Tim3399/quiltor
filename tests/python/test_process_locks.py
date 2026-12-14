@@ -150,6 +150,45 @@ class ProcessLockTests(unittest.TestCase):
         self.assertEqual(len(waited), 1)
         self.assertLess(waited[0], 2)
 
+    def test_the_callers_own_failure_survives_a_failed_release(self) -> None:
+        """N5: a conflict inside stays a conflict, not the release's OSError (409, not 500)."""
+
+        def fail(descriptor: int, key: int) -> None:
+            raise OSError(errno.EIO, "unlock failed")
+
+        with patch.object(self.locks._ranges, "unlock", fail):
+            with self.assertRaises(LookupError) as raised:
+                with self.locks.hold(self.file, X, timeout=0):
+                    raise LookupError("the caller's own")
+        self.assertEqual(str(raised.exception), "the caller's own")
+        self.assertIn("giving the process lock back failed", "".join(raised.exception.__notes__))
+
+    def test_a_byte_a_release_left_held_is_given_back_before_it_is_asked_for(self) -> None:
+        """N4: Windows would refuse the handle its own byte; the next holder frees it first."""
+        calls: list[str] = []
+        real_lock, real_unlock = self.locks._ranges.try_lock, self.locks._ranges.unlock
+
+        def try_lock(descriptor: int, key: int, *, shared: bool) -> bool:
+            calls.append("lock")
+            return real_lock(descriptor, key, shared=shared)
+
+        def unlock(descriptor: int, key: int) -> None:
+            calls.append("unlock")
+            if calls.count("unlock") == 1:
+                raise OSError(errno.EIO, "unlock failed")
+            real_unlock(descriptor, key)
+
+        with (
+            patch.object(self.locks._ranges, "try_lock", try_lock),
+            patch.object(self.locks._ranges, "unlock", unlock),
+        ):
+            with self.assertRaises(OSError):
+                with self.locks.hold(self.file, X, timeout=0):
+                    pass
+            with self.locks.hold(self.file, X, timeout=0) as state:
+                self.assertEqual(state, "held")
+        self.assertEqual(calls, ["lock", "unlock", "unlock", "lock", "unlock"])
+
     def test_no_timeout_means_one_try(self) -> None:
         helper = self._helper(X)
         self.assertEqual(helper.answer, "held")
@@ -258,7 +297,7 @@ class ProcessLockTests(unittest.TestCase):
         reported: list[str] = []
         self.locks.report_unavailable_to(reported.append)
         refused = OSError(errno.EROFS, "read-only file system")
-        with patch.object(adapter.os, "open", side_effect=refused):
+        with patch.object(self.locks._ranges, "open", side_effect=refused):
             for _ in range(2):
                 with self.locks.hold(self.file, X, timeout=0) as state:
                     self.assertEqual(state, "unavailable")
@@ -280,7 +319,7 @@ class ProcessLockTests(unittest.TestCase):
             self.assertEqual(state, "held", "a failed try leaves no turn taken")
 
     def test_any_other_failure_is_not_taken_for_a_missing_lock(self) -> None:
-        with patch.object(adapter.os, "open", side_effect=OSError(errno.ENOSPC, "full")):
+        with patch.object(self.locks._ranges, "open", side_effect=OSError(errno.ENOSPC, "full")):
             with self.assertRaises(OSError) as raised:
                 with self.locks.hold(self.file, X, timeout=0):
                     pass

@@ -213,6 +213,10 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, when another start on the same data folder holds the start lock too
     # long: which of the two places waited (build or run); the start goes on (T-437).
     "startup.lock_timeout": frozenset({"operation"}),
+    # bootstrap/application.py, once per lock file and process, when locks across processes do
+    # not work on the data folder (a network share, a read-only disk): Quiltor goes on without
+    # them. The errno's name only, never the path (T-536).
+    "process_lock.unavailable": frozenset({"errno_name"}),
     # modules/assistant/jobs.py, when a job was released while this process computed it
     # (an orderly end, or a start that took it for an ended neighbour's): its result is not
     # written (T-453).
