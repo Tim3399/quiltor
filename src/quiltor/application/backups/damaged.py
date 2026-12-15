@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import BackupRequestInvalid, BackupSnapshotNotFound
 from quiltor.application.backups.ports import BackupRepository, RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.repeats import RestoreRepeats, restore_what
@@ -147,18 +148,27 @@ class DamagedWorldRecovery:
         location = self._worlds.paths_for(world_id).documents
         details = self._worlds.damaged_details(world_id)
         context = self._ways.context(world_id, "", location, title=details.get("title", ""))
+        try:
+            # Logged once, by its type, through the observer.
+            with self._observer.observe("backup", "damaged_history"):
+                entries = self._history.entries(context)
+        except BackupContractError:
+            # A history whose index cannot be read is one unusable source, like an unreachable
+            # server below: it must not take the backups the world can still come back from.
+            entries = None
         versions = [
             {
                 "id": entry["id"],
                 "created": entry.get("created", ""),
                 "message": entry.get("message", ""),
             }
-            for entry in reversed(self._history.entries(context))
+            for entry in reversed(entries or [])
         ]
         result: dict[str, Any] = {
             "ok": True,
             "title": details.get("title", ""),
             "versions": versions,
+            "versionsAvailable": entries is not None,
             "local": self._local.list_local(location.backups),
         }
         remote_context = self._ways.context(world_id, endpoint, location) if endpoint else None

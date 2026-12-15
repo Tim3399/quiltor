@@ -594,6 +594,19 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.assertIn(backup, [entry["name"] for entry in answer["local"]])
         self.assertEqual(self.database.read_bytes(), damaged)
 
+    def test_a_history_with_a_broken_index_leaves_the_backups_listed(self) -> None:
+        # Two sources, one unusable: a torn line inside index.jsonl answered 500 since T-538
+        # and took the backups with it.
+        self._keep_version()
+        backup = self._keep_backup()
+        self._damage("meta")
+        index = self.paths.data / "history" / self.world / "index.jsonl"
+        index.write_bytes(b"{kaputt\n" + index.read_bytes())
+        status, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        self.assertEqual(status, 200, answer)
+        self.assertEqual((answer["versions"], answer["versionsAvailable"]), ([], False))
+        self.assertIn(backup, [entry["name"] for entry in answer["local"]])
+
 
 class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
     def setUp(self) -> None:
