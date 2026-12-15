@@ -248,9 +248,46 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
     ]
 
 
+# What the disk says about itself, not about the chosen file: full, read-only, busy (F-538-10).
+_STORAGE_CODES = frozenset(
+    {sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+)
+
+
+def _is_storage(error: sqlite3.DatabaseError) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in _STORAGE_CODES
+
+
 @contextmanager
 def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
     """Inspect or restore an isolated, validated copy without modifying its source."""
+
+    # Stage the selected snapshot before the safety backup rotates old files.
+    # Keeping the source open through rotation would also prevent deletion on Windows.
+    with restore_staging("quiltor-local-restore-") as directory:
+        staged = Path(directory) / "world.sqlite3"
+        try:
+            documents = _check_chosen_file(name, source_dir, staged)
+        except (BackupFileUnusable, SchemaNewerThanSupported):
+            raise
+        except PermissionError:
+            # The system refuses the file: a matter of the disk, with its own code.
+            raise
+        except sqlite3.DatabaseError as exc:
+            if _is_storage(exc):
+                raise
+            # Any other refusal while checking the chosen file is the file's fault: a
+            # SQLite database that is no Quiltor backup (F-538-10).
+            raise BackupFileUnusable("Backup is no usable Quiltor backup.") from exc
+        except (ValueError, TypeError, OSError) as exc:
+            # A version that is no number, a name the file system refuses, a folder of
+            # that name, a file that is gone (F-538-10).
+            raise BackupFileUnusable("Backup is no usable Quiltor backup.") from exc
+        yield StagedBackup(staged, documents)
+
+
+def _check_chosen_file(name: str, source_dir: Path, staged: Path) -> dict[str, dict[str, Any]]:
+    """The check of the chosen file, from its name to its documents, on a staged copy."""
 
     if (
         len(name) > 200  # longer than any name Quiltor writes; a file system refuses it (N1)
@@ -262,56 +299,43 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
     source_path = source_dir / name
     if source_path.resolve().parent != source_dir.resolve():
         raise BackupFileUnusable("Backup path escapes its project directory.")
+    if source_path.is_dir():
+        # Windows refuses to open a folder as PermissionError, which would read as the disk's.
+        raise BackupFileUnusable("Backup is a folder.")
     with source_path.open("rb") as handle:
         if handle.read(16) != b"SQLite format 3\x00":
             raise BackupFileUnusable("Backup is not a valid SQLite database.")
 
-    # Stage the selected snapshot before the safety backup rotates old files.
-    # Keeping the source open through rotation would also prevent deletion on Windows.
     # Read-only mode must never recreate a source that disappears before it is opened.
-    with restore_staging("quiltor-local-restore-") as directory:
-        staged = Path(directory) / "world.sqlite3"
-        # Safety snapshots are complete standalone databases. Immutable mode also
-        # prevents SQLite from creating WAL/SHM sidecars beside a read-only source.
-        # A network path needs file:////host/...; as_uri() puts the host where SQLite refuses it.
-        source_uri = immutable_uri(source_path)
-        with (
-            closing(sqlite3.connect(source_uri, uri=True)) as source,
-            closing(sqlite3.connect(staged)) as destination,
+    # Safety snapshots are complete standalone databases. Immutable mode also
+    # prevents SQLite from creating WAL/SHM sidecars beside a read-only source.
+    # A network path needs file:////host/...; as_uri() puts the host where SQLite refuses it.
+    source_uri = immutable_uri(source_path)
+    with (
+        closing(sqlite3.connect(source_uri, uri=True)) as source,
+        closing(sqlite3.connect(staged)) as destination,
+    ):
+        if source.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+            raise BackupFileUnusable("Backup database failed its integrity check.")
+        version = source.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
+        if version is None or int(version[0]) < 0:
+            raise BackupFileUnusable("Backup database schema version is not supported.")
+        if int(version[0]) > SCHEMA_VERSION:
+            raise SchemaNewerThanSupported(int(version[0]), SCHEMA_VERSION)
+        # Legacy snapshots may contain only one document family, but metadata
+        # alone must not be turned into a newly initialized, empty world.
+        if (
+            source.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
+            ).fetchone()
+            is None
         ):
-            try:
-                checked = source.execute("PRAGMA quick_check").fetchall()
-            except sqlite3.DatabaseError as exc:
-                # A backup broken past its header: the file's fault, not the disk's (N1).
-                if is_damage(exc):
-                    raise BackupFileUnusable("Backup database failed its integrity check.") from exc
-                raise
-            if checked != [("ok",)]:
-                raise BackupFileUnusable("Backup database failed its integrity check.")
-            version = source.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
-            if version is None or int(version[0]) < 0:
-                raise BackupFileUnusable("Backup database schema version is not supported.")
-            if int(version[0]) > SCHEMA_VERSION:
-                raise SchemaNewerThanSupported(int(version[0]), SCHEMA_VERSION)
-            # Legacy snapshots may contain only one document family, but metadata
-            # alone must not be turned into a newly initialized, empty world.
-            if (
-                source.execute(
-                    "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
-                ).fetchone()
-                is None
-            ):
-                raise BackupFileUnusable("Backup database contains no world document tables.")
-            source.backup(destination)
+            raise BackupFileUnusable("Backup database contains no world document tables.")
+        source.backup(destination)
 
-        # Migration failures affect only the staged copy, never the active world.
-        initialize(staged)
-        try:
-            documents = validate_backup_documents(staged)
-        except ValueError as exc:
-            # Its documents do not pass the checks of this Quiltor (N1).
-            raise BackupFileUnusable("Backup documents are invalid.") from exc
-        yield StagedBackup(staged, documents)
+    # Migration failures affect only the staged copy, never the active world.
+    initialize(staged)
+    return validate_backup_documents(staged)
 
 
 def _refuse_changed_target(

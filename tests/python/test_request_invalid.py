@@ -5,6 +5,8 @@ from __future__ import annotations
 import ast
 import json
 import os
+import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -17,6 +19,8 @@ from quiltor.application import InvalidWorldId, RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import BodyNotAnObject
 from quiltor.hosts.web.server import RequestBodyRejected
+from quiltor.infrastructure.persistence.sqlite import restore
+from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION
 from tests.python.test_example_world_preview import _Server
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -227,6 +231,92 @@ class LiveTests(unittest.TestCase):
                 status, code = self._code(*request)
                 self.assertEqual((status, code), (500, "application.internal_error"))
                 self.assertEqual(len(seen), 1, seen)
+
+    def _odd_backups(self) -> tuple[Path, Path]:
+        """F-538-10: files in the backup folder that are no Quiltor backup, as the critic built them."""
+        paths = self.application.application.worlds.paths_for(self.world).documents
+        restore.backup_if_due(force=True, db_path=paths.database, backups_dir=paths.backups)
+        real = sorted(paths.backups.glob("backup-*.sqlite3"))[0]
+
+        def make(name: str, statements: list[str]) -> None:
+            db = sqlite3.connect(paths.backups / name)
+            with db:
+                for statement in statements:
+                    db.execute(statement)
+            db.close()
+
+        meta = "CREATE TABLE meta (key TEXT PRIMARY KEY, value)"
+        make("backup-nometa.sqlite3", ["CREATE TABLE t (x)"])
+        for name, version in (
+            ("backup-versiontext.sqlite3", "'abc'"),
+            ("backup-versionnull.sqlite3", "NULL"),
+            ("backup-oddtables.sqlite3", f"'{SCHEMA_VERSION}'"),
+            ("backup-oldodd.sqlite3", "'1'"),
+        ):
+            make(
+                name,
+                [
+                    meta,
+                    f"INSERT INTO meta VALUES ('schema_version', {version})",
+                    "CREATE TABLE chapters (x)",
+                ],
+            )
+        make(
+            "backup-metaonly.sqlite3",
+            [meta, f"INSERT INTO meta VALUES ('schema_version', '{SCHEMA_VERSION}')"],
+        )
+        (paths.backups / "backup-headeronly.sqlite3").write_bytes(b"SQLite format 3\x00")
+        (paths.backups / "backup-headergarbage.sqlite3").write_bytes(
+            b"SQLite format 3\x00" + b"\x07" * 5000
+        )
+        whole = real.read_bytes()
+        (paths.backups / "backup-cut.sqlite3").write_bytes(whole[: len(whole) // 2])
+        (paths.backups / "backup-empty.sqlite3").write_bytes(b"")
+        (paths.backups / "backup-text.sqlite3").write_bytes(b"not a database at all, just text")
+        (paths.backups / "backup-folder.sqlite3").mkdir()
+        return paths.backups, real
+
+    def _restore_answers_unusable(self, name: str) -> None:
+        seen = self._unhandled()
+        status, code = self._code(
+            "POST", "/api/backups/restore", {"worldId": self.world, "name": name}
+        )
+        self.assertEqual((status, code), (400, "backup.restore_failed"))
+        self.assertEqual(seen, [])
+
+    def test_a_backup_that_is_no_quiltor_backup_is_unusable_not_a_defect(self) -> None:
+        _, real = self._odd_backups()
+        for name in (
+            # F-538-10: these gave 500 with an unhandled line.
+            "backup-nometa.sqlite3",
+            "backup-versiontext.sqlite3",
+            "backup-versionnull.sqlite3",
+            "backup-oddtables.sqlite3",
+            "backup-oldodd.sqlite3",
+            "backup-folder.sqlite3",
+            "backup-\x00.sqlite3",
+            # The controls from the review, 400 before and after.
+            "backup-headeronly.sqlite3",
+            "backup-headergarbage.sqlite3",
+            "backup-cut.sqlite3",
+            "backup-empty.sqlite3",
+            "backup-text.sqlite3",
+            "backup-metaonly.sqlite3",
+            "backup-fehlt.sqlite3",
+            "backup-" + "a" * 186 + ".sqlite3",
+        ):
+            with self.subTest(name=name):
+                self._restore_answers_unusable(name)
+        status, _ = self._code(
+            "POST", "/api/backups/restore", {"worldId": self.world, "name": real.name}
+        )
+        self.assertEqual(status, 200)
+
+    @unittest.skipUnless(sys.platform == "win32", "names only Windows refuses")
+    def test_a_name_windows_refuses_is_unusable_not_a_defect(self) -> None:
+        for mark in '*?"|<':
+            with self.subTest(mark=mark):
+                self._restore_answers_unusable(f"backup-{mark}.sqlite3")
 
     def test_each_input_error_is_400_with_its_code(self) -> None:
         long_title = "x" * 101
