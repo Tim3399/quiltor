@@ -37,6 +37,15 @@ def state(body: str) -> dict:
 FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
 
 
+def win32_error(winerror: int, message: str, path: str | None) -> OSError:
+    """A Win32 failure as CPython builds it; on POSIX the constructor drops `winerror`, so set it."""
+
+    error = OSError(None, message, path, winerror)
+    if getattr(error, "winerror", None) is None:
+        cast(Any, error).winerror = winerror
+    return error
+
+
 class StorageFailureTests(unittest.TestCase):
     def test_real_storage_failures_keep_the_saved_revision_and_allow_retry(self):
         for failure in ("read_only", "full", "locked"):
@@ -170,11 +179,11 @@ class StorageFailureTests(unittest.TestCase):
         # Whatever errno CPython derives (EACCES, ENOENT, EINVAL): the Win32 code decides.
         for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
             with self.subTest(winerror=winerror):
-                self._unavailable(OSError(None, "private", "/private/world", winerror))
+                self._unavailable(win32_error(winerror, "private", "/private/world"))
 
     def test_a_socket_code_is_no_disk(self):
         # F-547-7: WSAEMFILE arrives as EMFILE, WSAESTALE as errno.ESTALE on Windows.
-        for error in (OSError(None, "x", None, 10024), OSError(10070, "x")):
+        for error in (win32_error(10024, "x", None), OSError(10070, "x")):
             with self.subTest(errno=error.errno):
                 answer = from_exception(error)
                 self.assertEqual((answer.status, answer.code), (500, "application.internal_error"))
@@ -195,7 +204,7 @@ class StorageFailureTests(unittest.TestCase):
             (10013, (500, "application.internal_error")),
         ):
             with self.subTest(winerror=winerror):
-                answer = from_exception(OSError(None, "private", "/private/world", winerror))
+                answer = from_exception(win32_error(winerror, "private", "/private/world"))
                 self.assertEqual((answer.status, answer.code), expected)
 
     def test_the_answer_matches_the_contract_fixture(self):
