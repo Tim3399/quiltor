@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import io
+import tempfile
 import threading
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from typing import Any
+from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
 
@@ -176,6 +181,106 @@ class ProjectTransferRouteTests(unittest.TestCase):
         self.assertEqual(handler.status, 200)
         self.assertEqual(handler.response_headers["Content-Type"], "application/zip")
         self.assertEqual(handler.wfile.getvalue(), b"PK archive")
+
+
+class ExportRefusalLoggingTests(unittest.TestCase):
+    """Exporting a world of another account is a refusal, not a defect (T-545)."""
+
+    WORLD = "0123456789abcdef0123456789abcdef"
+
+    def setUp(self) -> None:
+        from tests.python.test_example_world_preview import _Server
+
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.server = _Server(Path(self.temp.name))
+        self.addCleanup(self.server.close)
+
+    @contextmanager
+    def _events(self) -> Iterator[list[tuple[str, dict[str, Any]]]]:
+        logger = self.server.application.observability.logger
+        seen: list[tuple[str, dict[str, Any]]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            seen.append((name, fields))
+            original(level, name, **fields)
+
+        with patch.object(type(logger), "event", staticmethod(event)):
+            yield seen
+
+    def _export(self) -> tuple[int, Any]:
+        status, answer, _ = self.server.json(
+            "GET", f"/api/project-transfer/export?world={self.WORLD}"
+        )
+        return status, answer
+
+    def test_exporting_a_world_of_another_account_is_logged_as_an_error_only(self) -> None:
+        from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
+
+        with (
+            patch.object(
+                adapter_module.world_catalog, "get_world_owner", return_value="someone-else"
+            ),
+            self._events() as seen,
+        ):
+            status, answer = self._export()
+        self.assertEqual((status, answer["error"]["code"]), (403, "request.forbidden"))
+        names = [name for name, _ in seen]
+        self.assertNotIn("http.unhandled", names)
+        errors = [fields for name, fields in seen if name == "http.error"]
+        self.assertEqual(len(errors), 1, names)
+        self.assertEqual((errors[0]["status"], errors[0]["code"]), (403, "request.forbidden"))
+
+    def test_the_same_refusal_on_another_route_is_logged_as_an_error_only(self) -> None:
+        """The dispatcher, not each route, takes Quiltor's own refusal for one (T-545)."""
+        from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
+
+        with (
+            patch.object(
+                adapter_module.SQLiteWorldRepository,
+                "list_trash",
+                side_effect=PermissionError("This world belongs to a different account."),
+            ),
+            self._events() as seen,
+        ):
+            status, answer, _ = self.server.json("GET", "/api/worlds/trash")
+        self.assertEqual((status, answer["error"]["code"]), (403, "request.forbidden"))
+        names = [name for name, _ in seen]
+        self.assertNotIn("http.unhandled", names)
+        errors = [fields for name, fields in seen if name == "http.error"]
+        self.assertEqual(len(errors), 1, names)
+        self.assertEqual((errors[0]["status"], errors[0]["code"]), (403, "request.forbidden"))
+
+    def test_a_defect_in_the_export_still_arrives_as_unhandled(self) -> None:
+        from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
+
+        with (
+            patch.object(
+                adapter_module.world_catalog,
+                "get_world_owner",
+                side_effect=RuntimeError("broken export"),
+            ),
+            self._events() as seen,
+        ):
+            status, _answer = self._export()
+        self.assertEqual(status, 500)
+        self.assertIn("http.unhandled", [name for name, _ in seen])
+
+    def test_a_refusal_of_the_operating_system_stays_a_failure(self) -> None:
+        from quiltor.infrastructure.persistence.adapters import worlds as adapter_module
+
+        with (
+            patch.object(
+                adapter_module.world_catalog,
+                "get_world_owner",
+                side_effect=PermissionError(13, "held by another program"),
+            ),
+            self._events() as seen,
+        ):
+            status, answer = self._export()
+        self.assertEqual((status, answer["error"]["code"]), (503, "storage.read_only"))
+        self.assertIn("http.unhandled", [name for name, _ in seen])
 
 
 if __name__ == "__main__":

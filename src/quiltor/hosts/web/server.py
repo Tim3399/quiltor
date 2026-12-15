@@ -1120,6 +1120,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # application error wraps a failure and keeps its traceback.
                     self.send_exception(exc)
                     return
+                if http_errors.is_own_refusal(exc) and not self._response_status:
+                    # Quiltor's own "you may not" (a world of another account, T-545): an
+                    # expected refusal like the one above, answered 403 and logged as
+                    # http.error. A refusal of the operating system carries an errno and
+                    # stays a failure.
+                    self.send_exception(exc)
+                    return
                 if isinstance(exc, ProcessLockTimeout) and not self._response_status:
                     # Another Quiltor process is at work on this world (T-536): a state to
                     # wait out, answered 503 like a file another program holds, no failure.
