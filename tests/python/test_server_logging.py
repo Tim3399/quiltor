@@ -52,6 +52,30 @@ CANARY = "CANARY-7f3a"
 FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
 
 
+# The errno CPython derives on Windows from each Win32 code the tests use (PC/errmap.h).
+WIN32_ERRNO = {
+    **dict.fromkeys((3, 53, 67), errno.ENOENT),
+    **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
+    **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
+    10024: errno.EMFILE,
+}
+
+
+def win32_error(winerror: int, message: str, path: str | None) -> OSError:
+    """A Win32 failure as a failed call builds it, on every platform.
+
+    On Windows this is CPython's own constructor. Elsewhere it ignores `winerror`, so the
+    error is built from the errno Windows would derive (which also picks the subclass) and
+    `winerror` is set by hand; the product reads both.
+    """
+
+    if os.name == "nt":
+        return OSError(None, message, path, winerror)
+    error = OSError(WIN32_ERRNO[winerror], message, path)
+    cast(Any, error).winerror = winerror
+    return error
+
+
 class _Capture(logging.Handler):
     def __init__(self) -> None:
         super().__init__(logging.DEBUG)
@@ -447,7 +471,7 @@ class WorldResolutionTests(_LiveServer):
                 with patch.object(
                     type(self.application),
                     "resolve_world",
-                    side_effect=OSError(None, "gone", None, winerror),
+                    side_effect=win32_error(winerror, "gone", None),
                 ):
                     answered, _, raw = self.request("GET", f"/api/manuscript?world={self.world_id}")
                 self.assertEqual(answered, 503)
@@ -706,7 +730,7 @@ class StorageFailureTests(_LiveServer):
         for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
             with self.subTest(winerror=winerror):
                 # CPython's own constructor for a Win32 failure, as a failed call builds it.
-                line = self.unreachable(OSError(None, CANARY, f"/private/{CANARY}", winerror))
+                line = self.unreachable(win32_error(winerror, CANARY, f"/private/{CANARY}"))
                 self.assertIn("errno", line)
 
     def test_the_other_storage_states_are_no_defect_either(self):
@@ -737,7 +761,7 @@ class StorageFailureTests(_LiveServer):
 
     def test_a_socket_code_stays_a_defect(self):
         # F-547-7: a Winsock code says nothing about a disk.
-        for error in (OSError(None, CANARY, None, 10024), OSError(10070, CANARY)):
+        for error in (win32_error(10024, CANARY, None), OSError(10070, CANARY)):
             with self.subTest(errno=error.errno):
                 status, body = self.fail_with(error)
                 self.assertEqual(

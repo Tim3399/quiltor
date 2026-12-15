@@ -37,6 +37,30 @@ def state(body: str) -> dict:
 FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
 
 
+# The errno CPython derives on Windows from each Win32 code the tests use (PC/errmap.h).
+WIN32_ERRNO = {
+    **dict.fromkeys((3, 53, 67), errno.ENOENT),
+    **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
+    **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
+    10024: errno.EMFILE,
+}
+
+
+def win32_error(winerror: int, message: str, path: str | None) -> OSError:
+    """A Win32 failure as a failed call builds it, on every platform.
+
+    On Windows this is CPython's own constructor. Elsewhere it ignores `winerror`, so the
+    error is built from the errno Windows would derive (which also picks the subclass) and
+    `winerror` is set by hand; the product reads both.
+    """
+
+    if os.name == "nt":
+        return OSError(None, message, path, winerror)
+    error = OSError(WIN32_ERRNO[winerror], message, path)
+    cast(Any, error).winerror = winerror
+    return error
+
+
 class StorageFailureTests(unittest.TestCase):
     def test_real_storage_failures_keep_the_saved_revision_and_allow_retry(self):
         for failure in ("read_only", "full", "locked"):
@@ -170,11 +194,11 @@ class StorageFailureTests(unittest.TestCase):
         # Whatever errno CPython derives (EACCES, ENOENT, EINVAL): the Win32 code decides.
         for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
             with self.subTest(winerror=winerror):
-                self._unavailable(OSError(None, "private", "/private/world", winerror))
+                self._unavailable(win32_error(winerror, "private", "/private/world"))
 
     def test_a_socket_code_is_no_disk(self):
         # F-547-7: WSAEMFILE arrives as EMFILE, WSAESTALE as errno.ESTALE on Windows.
-        for error in (OSError(None, "x", None, 10024), OSError(10070, "x")):
+        for error in (win32_error(10024, "x", None), OSError(10070, "x")):
             with self.subTest(errno=error.errno):
                 answer = from_exception(error)
                 self.assertEqual((answer.status, answer.code), (500, "application.internal_error"))
@@ -195,7 +219,7 @@ class StorageFailureTests(unittest.TestCase):
             (10013, (500, "application.internal_error")),
         ):
             with self.subTest(winerror=winerror):
-                answer = from_exception(OSError(None, "private", "/private/world", winerror))
+                answer = from_exception(win32_error(winerror, "private", "/private/world"))
                 self.assertEqual((answer.status, answer.code), expected)
 
     def test_the_answer_matches_the_contract_fixture(self):
@@ -203,6 +227,15 @@ class StorageFailureTests(unittest.TestCase):
             (CONTRACTS / "storage-unavailable.v1.json").read_text(encoding="utf-8")
         )
         self.assertEqual(from_exception(OSError(errno.EIO, "x")).payload()["error"], fixture)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows derives an errno from a Win32 code")
+    def test_the_win32_table_matches_what_windows_derives(self):
+        # The POSIX build of win32_error stands for this constructor only while the table holds.
+        for winerror, number in WIN32_ERRNO.items():
+            with self.subTest(winerror=winerror):
+                real = OSError(None, "x", None, winerror)
+                built = OSError(number, "x", None)
+                self.assertEqual((real.errno, type(real)), (number, type(built)))
 
     @unittest.skipUnless(os.name == "nt", "a Win32 code needs a real Windows call")
     def test_a_share_windows_cannot_reach_is_unavailable(self):
