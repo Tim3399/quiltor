@@ -562,7 +562,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise RequestBodyRejected("utf8") from error
         try:
             return json.loads(decoded)
-        except json.JSONDecodeError as error:
+        except ValueError as error:
+            # Not only JSONDecodeError: an integer of more than 4300 digits is a plain
+            # ValueError from json.loads, and since T-538 a plain one answers 500.
             raise RequestBodyRejected("json") from error
 
     def reject_foreign_request(self) -> bool:

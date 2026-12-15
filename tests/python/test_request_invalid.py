@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import errno
+import http.client
 import json
 import os
 import sqlite3
@@ -21,7 +22,7 @@ from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import BodyNotAnObject
 from quiltor.hosts.web import server as web
 from quiltor.hosts.web.server import RequestBodyRejected
-from quiltor.infrastructure.persistence.sqlite import restore
+from quiltor.infrastructure.persistence.sqlite import restore, world_catalog
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION
 from tests.python.test_example_world_preview import _Server
 
@@ -194,6 +195,16 @@ class LiveTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         return seen
+
+    def _raw_post(self, path: str, body: bytes) -> tuple[int, bytes]:
+        # json.dumps cannot write what this sends: it refuses the same long integers.
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=30)
+        try:
+            connection.request("POST", path, body, {"Content-Type": "application/json"})
+            response = connection.getresponse()
+            return response.status, response.read()
+        finally:
+            connection.close()
 
     def _code(self, method: str, path: str, body: object = None) -> tuple[int, str | None]:
         status, answer, _ = self.server.json(method, path, body)
@@ -460,6 +471,33 @@ class LiveTests(unittest.TestCase):
             "POST", "/api/worlds/discard-preview", {"id": "1" * 400}
         )
         self.assertEqual((status, answer), (200, {"ok": True, "discarded": False}))
+
+    def test_a_number_too_long_for_python_is_an_invalid_body(self) -> None:
+        # json.loads raises a plain ValueError past 4300 digits, not a JSONDecodeError.
+        seen = self._unhandled()
+        body = '{"id": ' + "1" * 5000 + "}"
+        for path in (
+            "/api/worlds/discard-preview",
+            "/api/worlds/open-example",
+            "/api/worlds/delete",
+            f"/api/manuscript-export/preview?world={self.world}",
+        ):
+            with self.subTest(path):
+                status, answer = self._raw_post(path, body.encode("utf-8"))
+                self.assertEqual(status, 400, answer)
+        self.assertEqual(seen, [])
+
+    def test_a_preview_that_cannot_be_read_stays_and_is_not_a_defect(self) -> None:
+        # T-522: a world that cannot say whether it is a preview stays; since T-538 the plain
+        # ValueError for it answered 500.
+        seen = self._unhandled()
+        unreadable = sqlite3.DatabaseError("file is not a database")
+        with patch.object(world_catalog, "_preview_created_at", side_effect=unreadable):
+            status, answer, _ = self.server.json(
+                "POST", "/api/worlds/discard-preview", {"id": self.world}
+            )
+        self.assertEqual((status, answer), (200, {"ok": True, "discarded": False}))
+        self.assertEqual(seen, [])
 
 
 if __name__ == "__main__":

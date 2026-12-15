@@ -14,7 +14,7 @@ from typing import Any
 from quiltor.application.backups.errors import BackupRestoreFailed, RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.documents import DocumentLocation
-from quiltor.application.errors import InvalidWorldId, WorldDamaged
+from quiltor.application.errors import InvalidWorldId, RequestInvalid, WorldDamaged
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 from quiltor.domain.manuscript import chapters_in_tree_order
@@ -352,7 +352,7 @@ class SQLiteWorldRepository:
             world_catalog.discard_preview_world(world_id, owner_sub=owner_sub, paths=self.paths)
         except sqlite3.Error as error:
             # It cannot say that it is a preview, so it stays; opening a new one goes on (T-522).
-            raise ValueError("This preview cannot be read.") from error
+            raise RequestInvalid("This preview cannot be read.") from error
 
     def expired_previews(self) -> list[str]:
         return world_catalog.expired_previews(paths=self.paths)
