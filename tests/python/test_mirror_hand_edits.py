@@ -471,16 +471,29 @@ class RemoteCase(MirrorCase):
 
     def setUp(self) -> None:
         super().setUp()
-        from quiltor.application.backups import BackupAuthorization
+        from dataclasses import replace
+
+        from quiltor.application.backups import BackupAuthorization, BackupUseCases
         from quiltor.infrastructure.backup.snapshots import SnapshotStore
         from tests.python.test_cloud_sync_application import _Remote
 
         self.remote = _Remote()
         self.authorization = BackupAuthorization(self.remote.default_endpoint(), "token")
         self.history = SnapshotStore(self.data / "history", self.remote)
-        backups = self.services.backups
-        backups._history = self.history
-        backups._remote = self.remote
+        # Built anew with the fakes rather than patched: the use cases hand the history and the
+        # gateway on to parts of their own (RemoteVersions, T-525), and a patched field left those
+        # on the real gateway, which asked the fake's endpoint over HTTP (T-546).
+        built = self.services.backups
+        backups = BackupUseCases(
+            built._worlds,
+            built._documents,
+            built._local,
+            self.history,
+            self.remote,
+            built._login,
+            built._observer,
+        )
+        self.services = replace(self.services, backups=backups)
         self.context = backups.context(self.world, self.remote.default_endpoint(), self.location)
         self.save(chapter("a", "Anfang", "Eins."))
 
