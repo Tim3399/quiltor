@@ -6,7 +6,6 @@ import ast
 import json
 import os
 import sqlite3
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -312,7 +311,7 @@ class LiveTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
 
-    @unittest.skipUnless(sys.platform == "win32", "names only Windows refuses")
+    @unittest.skipUnless(os.name == "nt", "names only Windows refuses")
     def test_a_name_windows_refuses_is_unusable_not_a_defect(self) -> None:
         for mark in '*?"|<':
             with self.subTest(mark=mark):
