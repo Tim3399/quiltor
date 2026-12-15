@@ -150,7 +150,8 @@ def from_exception(error: Exception, *, held: bool = False) -> HttpError:
     """`held`: the host found another program holding the file the system refused."""
 
     response = for_status(503, code="storage.locked") if held else _from_exception(error)
-    if response.status in {500, 503} and not _is_network_failure(error):
+    socket = isinstance(error, OSError) and _is_socket_code(error)
+    if response.status in {500, 503} and not socket:
         fields = _storage_log_fields(error)
         if fields:
             return replace(response, log_fields={"code": response.code, **fields})
