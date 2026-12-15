@@ -336,6 +336,12 @@ class LiveTests(unittest.TestCase):
                 sqlite_error(sqlite3.SQLITE_IOERR_READ),
                 (500, "application.internal_error"),
             ),
+            # A short read is a file cut off: the file's fault, not the disk's.
+            (
+                "SQLITE_IOERR_SHORT_READ",
+                sqlite_error(sqlite3.SQLITE_IOERR_SHORT_READ),
+                (400, "backup.restore_failed"),
+            ),
         ):
             with self.subTest(label), patch.object(restore, "immutable_uri", side_effect=fault):
                 answer = self._code(

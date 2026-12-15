@@ -37,18 +37,19 @@ from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 # context there is -- no process-wide "currently open world" exists any more.
 
 
-def _observe_failure(app, event: str, exc: Exception) -> None:
+def _observe_failure(app, event: str, exc: Exception, *, cause: bool = False) -> None:
     """Record only bounded diagnostics; never return provider text or paths."""
 
-    # The cause by its number, never its text: errno or SQLite code (F-538-13).
-    cause = exc.__cause__ if exc.__cause__ is not None else exc
     fields: dict[str, object] = {"error_type": type(exc).__name__}
-    number = getattr(cause, "errno", None)
-    if isinstance(number, int):
-        fields["errno"] = number
-    code = getattr(cause, "sqlite_errorcode", None)
-    if isinstance(code, int):
-        fields["sqlite_code"] = code
+    if cause:
+        # The cause by its number, never its text: errno or SQLite code (F-538-13).
+        origin = exc.__cause__ if exc.__cause__ is not None else exc
+        number = getattr(origin, "errno", None)
+        if isinstance(number, int):
+            fields["errno"] = number
+        code = getattr(origin, "sqlite_errorcode", None)
+        if isinstance(code, int):
+            fields["sqlite_code"] = code
     app.observability.logger.event("warning", event, **fields)
 
 
@@ -239,16 +240,16 @@ def restore_local(handler, request: Request, app) -> None:
         handler.send_json(result)
     except ApplicationError as exc:
         # A backup that cannot be restored (BackupFileUnusable) answers 400 as before.
-        _observe_failure(app, "backup.local_restore_failed", exc)
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
         handler.send_exception(exc)
     except FileNotFoundError as exc:
         # A backup that is not there (any more): the author's choice, 400 as before.
-        _observe_failure(app, "backup.local_restore_failed", exc)
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
         handler.send_exception(BackupRestoreFailed())
     except OSError as exc:
         # The disk: full, read-only or a file another program holds, with its own code. A
         # defect goes to the server's own handler, with its line (N1).
-        _observe_failure(app, "backup.local_restore_failed", exc)
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
         handler.send_exception(exc)
 
 
