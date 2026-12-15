@@ -216,8 +216,8 @@ function removeKey(key: string): void {
 
 /**
  * A draft that goes takes its mark and its index entry along; an empty list or index goes as a
- * whole. After a taking over nothing of the draft is left, also when a sign-out without a
- * connection had kept it (D-CI-49612601438-2).
+ * whole. After a taking over nothing of the draft is left, also when signing out again after
+ * the session had ended (`leaveEndedSession`) kept it with unsaved text (D-CI-49612601438-2).
  */
 function dropMark(key: string): void {
   const slot = parseKey(key);

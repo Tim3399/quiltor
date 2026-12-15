@@ -230,10 +230,11 @@ describe("a v1 draft", () => {
     expect(localStorage.length).toBe(0);
   });
 
-  it("leaves no index entry behind when a draft kept at sign-out goes later (F-49612601438-2)", () => {
+  it("leaves no index entry behind when a draft kept at signing out of an ended session goes later (F-49612601438-2)", () => {
     keep({ page: "kept" }, "ungespeichert");
     const [found] = listDrafts(ADA);
-    // Signing out without a connection keeps this draft, and the index names it.
+    // Signing out again after the session had ended keeps unsaved text (leaveEndedSession),
+    // and the index names it.
     removeAllDrafts("ada", [found.key]);
     expect(localStorage.getItem("quiltor.draft.v1:index:ada")).not.toBeNull();
     removeFoundDraft(found);

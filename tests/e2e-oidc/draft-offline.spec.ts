@@ -113,11 +113,7 @@ ${diagnosis}`);
   console.log(`[T-484] draft offer ${ms} ms after load: ${test.info().titlePath.join(" > ")}`);
 }
 const draftKeys = (page: Page) =>
-  page.evaluate(() =>
-    Object.keys(localStorage).filter(
-      (key) => key.startsWith("quiltor.draft.") && !key.includes(":index:"),
-    ),
-  );
+  page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("quiltor.draft.")));
 const draftTexts = (page: Page) =>
   page.evaluate(() =>
     Object.keys(localStorage)
