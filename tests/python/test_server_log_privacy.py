@@ -33,7 +33,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backups import BackupGatewayError, CopyCheck
+from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, CopyCheck
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
@@ -433,9 +433,17 @@ class _PrivacyServer(_LiveServer):
         stubs = {
             "default_endpoint": MagicMock(return_value="https://backup.example"),
             "preview_local": MagicMock(side_effect=OSError(errno.EACCES, text, path)),
-            "list_remote_worlds": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            "list_remote_worlds": MagicMock(
+                side_effect=BackupGatewayError(
+                    f"{text} {path}", params={"operation": "list_remote_worlds"}
+                )
+            ),
             "commit": MagicMock(side_effect=BackupGatewayError(params={"operation": "upload"})),
-            "restore_remote": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            "restore_remote": MagicMock(
+                side_effect=BackupGatewayError(
+                    f"{text} {path}", params={"operation": "restore_remote"}
+                )
+            ),
             "restore_local": MagicMock(side_effect=OSError(errno.ENOENT, text, path)),
             "end_login": MagicMock(side_effect=BackupSignOutFailed(f"{text} {path}")),
             "begin_login": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
@@ -599,9 +607,10 @@ class _PrivacyServer(_LiveServer):
             capabilities,
             structured_logger=self.application.observability.logger,
         )
-        failure = RuntimeError(f"{text} {path} {CANARIES['api_key']}")
+        failure = BackupServerAnswer(f"{text} {path} {CANARIES['api_key']}")
         with patch.object(backup_adapters.remote, "worlds", side_effect=failure):
-            with self.assertRaises(RuntimeError):
+            # What the server does wrong leaves the gateway as a gateway failure (T-537).
+            with self.assertRaises(BackupGatewayError):
                 gateway.worlds(f"https://{path}.example", MagicMock())
 
     def scenario_assistant_claim(self):
@@ -873,7 +882,7 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.assertTrue(lines)
         for line in lines:
             self.assertEqual(line["operation"], "worlds")
-            self.assertEqual(line["error_type"], "RuntimeError")
+            self.assertEqual(line["error_type"], "BackupServerAnswer")
             self.assertLessEqual(
                 set(line) - {"event", "level", "timestamp"},
                 {"request_id", "operation", "error_type"},

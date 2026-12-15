@@ -28,6 +28,22 @@ class BackupGatewayError(ApplicationGatewayError):
     code = "backup.gateway_failed"
 
 
+class BackupServerFailed(BackupGatewayError):
+    """A gateway failure the backup server's own answer caused, as the gateway saw it. A sync
+    route answers it with sync.unavailable; other gateway failures keep their code (F-537-4)."""
+
+
+class BackupServerAnswer(RuntimeError):
+    """The backup server answered, but not with something usable: a refusal without its own
+    code, an answer too large, or one of the wrong shape. Its fault, not a defect here: the
+    gateway turns it into a BackupGatewayError (T-537)."""
+
+
+class BackupServerRefusedSignIn(BackupServerAnswer):
+    """The backup server answered 401 or 403 without a code of its own: the sign-in it holds
+    is not accepted. Not a gateway failure: the routes ask the author to sign in again."""
+
+
 class BackupSignOutFailed(ApplicationUnavailable):
     """The stored login could not be removed, so it still counts."""
 

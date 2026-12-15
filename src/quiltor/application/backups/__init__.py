@@ -6,6 +6,9 @@ from quiltor.application.backups.errors import (
     BackupGatewayError,
     BackupRequestInvalid,
     BackupRestoreFailed,
+    BackupServerAnswer,
+    BackupServerFailed,
+    BackupServerRefusedSignIn,
     BackupSnapshotNotFound,
 )
 from quiltor.application.backups.ports import (
@@ -26,6 +29,9 @@ __all__ = [
     "BackupRepository",
     "BackupRequestInvalid",
     "BackupRestoreFailed",
+    "BackupServerAnswer",
+    "BackupServerFailed",
+    "BackupServerRefusedSignIn",
     "BackupSnapshotNotFound",
     "BackupUseCases",
     "CopyCheck",

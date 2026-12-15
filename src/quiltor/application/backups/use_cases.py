@@ -18,7 +18,7 @@ from quiltor.application.backups.ports import (
     RemoteBackupGateway,
     SnapshotHistory,
 )
-from quiltor.application.backups.remote_stock import RemoteStock, RemoteVersions
+from quiltor.application.backups.remote_stock import RemoteStock, RemoteVersions, server_content
 from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
 from quiltor.application.backups.types import (
     BackupAuthorization,
@@ -202,22 +202,23 @@ class BackupUseCases:
         answer = {**restore_answer(entry), "created": entry.get("created", "")}
         request = RestoreRequest(request_key, what, answer) if request_key else None
         adopt_mirrors(self._local, location)
-        self._history.restore(
-            context,
-            entry,
-            fetch=fetch,
-            prepare=lambda staged: self._worlds.prepare_restore(
-                staged,
-                owner_sub,
-                previous_revisions,
-                uuid.uuid4().hex,
-                location.database,
-                request,
-            ),
-            guard=lambda database: self._worlds.check_restore_target(
-                database, owner_sub, previous_revisions, request
-            ),
-        )
+        with server_content():
+            self._history.restore(
+                context,
+                entry,
+                fetch=fetch,
+                prepare=lambda staged: self._worlds.prepare_restore(
+                    staged,
+                    owner_sub,
+                    previous_revisions,
+                    uuid.uuid4().hex,
+                    location.database,
+                    request,
+                ),
+                guard=lambda database: self._worlds.check_restore_target(
+                    database, owner_sub, previous_revisions, request
+                ),
+            )
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)

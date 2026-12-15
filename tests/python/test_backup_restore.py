@@ -230,7 +230,7 @@ class RestoreTest(unittest.TestCase):
             store_b.restore(
                 ctx_b,
                 entry,
-                fetch=lambda digest: (_ for _ in ()).throw(RuntimeError("network died")),
+                fetch=lambda digest: (_ for _ in ()).throw(OSError("network died")),
             )
         self.assertEqual(
             (ctx_b.manuscripts / "01 - Kapitel.md").read_text(encoding="utf-8"), "unangetastet\n"

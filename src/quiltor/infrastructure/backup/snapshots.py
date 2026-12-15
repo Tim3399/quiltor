@@ -65,7 +65,7 @@ from quiltor.application.backups import (
 from quiltor.application.backups import WorldBackupContext as BackupContext
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.backups.types import CopyCheck
-from quiltor.application.errors import WorldDamaged
+from quiltor.application.errors import ApplicationError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
@@ -1084,7 +1084,7 @@ class SnapshotStore:
                 except BackupContractError:
                     try:
                         raw = fetch(record.digest)
-                    except Exception as exc:
+                    except (ApplicationError, OSError) as exc:
                         raise BackupContractError(
                             "backup_content_unavailable",
                             "Backup content could not be retrieved.",
@@ -1132,7 +1132,7 @@ class SnapshotStore:
                     )
                 try:
                     payload = fetch(record.digest)
-                except Exception as exc:
+                except (ApplicationError, OSError) as exc:
                     raise BackupContractError(
                         "backup_content_unavailable", "Backup content could not be retrieved."
                     ) from exc

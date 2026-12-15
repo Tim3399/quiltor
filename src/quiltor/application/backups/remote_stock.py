@@ -2,13 +2,45 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import contextlib
+from collections.abc import Callable, Generator
 from dataclasses import dataclass
 from typing import Any
 
-from quiltor.application.backups.errors import BackupSnapshotNotFound
+from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backups.errors import (
+    BackupGatewayError,
+    BackupRestoreFailed,
+    BackupSnapshotNotFound,
+)
 from quiltor.application.backups.ports import RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+
+#: What a check of the manifest and its files says when the backup server sent them wrong.
+SERVER_CONTENT_CODES = frozenset(
+    {
+        "invalid_backup_manifest",
+        "unsupported_backup_format",
+        "backup_content_integrity",
+        "backup_content_unavailable",
+        "backup_id_mismatch",
+        "backup_world_mismatch",
+        "backup_path_collision",
+    }
+)
+
+
+@contextlib.contextmanager
+def server_content() -> Generator[None]:
+    """A manifest or file from the backup server that fails its check is the server's fault
+    (T-537); what fails on this machine, a link in the path or a target that is no world,
+    is not, and stays a failed restore (F-537-3)."""
+    try:
+        yield
+    except BackupContractError as exc:
+        if exc.code in SERVER_CONTENT_CODES:
+            raise BackupGatewayError(params={"operation": "restore_remote"}) from exc
+        raise BackupRestoreFailed() from exc
 
 
 @dataclass(frozen=True)

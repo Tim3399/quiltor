@@ -23,6 +23,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application import decode_document_v1
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import CopyCheck
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.errors import WorldDamaged
@@ -549,6 +550,60 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         status, answer = self._upload()
         self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
         self.assertEqual(self._stored(), before)
+
+    def test_a_broken_version_at_the_backup_server_is_a_gateway_failure(self) -> None:
+        # The blobs come from the backup server; what fails their check there is its fault,
+        # not an invalid request (T-537). Nothing of the world changes.
+        self.assertEqual(self._upload()[0], 200)
+        broken = 0
+        # The files of the version, at the server and in the local history, not its manifest.
+        for path in [*self.root.rglob("*"), *Path(self.data.name).rglob("*")]:
+            if path.is_file() and "blobs" in path.parts:
+                path.write_bytes(b"kaputt")
+                broken += 1
+        self.assertGreater(broken, 0)
+        before = self.database.read_bytes()
+        status, answer, _ = self.server.json(
+            "POST",
+            "/api/backup/restore",
+            {"worldId": self.world, "endpoint": self.endpoint},
+        )
+        self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"), answer)
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_a_restore_that_fails_on_this_machine_is_no_gateway_failure(self) -> None:
+        # F-537-3: the server's version is fine; installing it here fails (a link in the path,
+        # a target that is no world). Retrying the server does not help: a failed restore.
+        self.assertEqual(self._upload()[0], 200)
+        before = self.database.read_bytes()
+        local = BackupContractError("backup_restore_failed", "Backup restore failed.")
+        with patch("quiltor.infrastructure.backup.snapshots.install_world", side_effect=local):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/backup/restore",
+                {"worldId": self.world, "endpoint": self.endpoint},
+            )
+        self.assertEqual((status, answer["error"]["code"]), (400, "backup.restore_failed"), answer)
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_a_defect_while_fetching_a_file_is_logged_as_one(self) -> None:
+        # F-537-5: the local history lacks the files, so the restore fetches them. A defect of
+        # ours while fetching is no fault of the server: 500, with its line in the log.
+        self.assertEqual(self._upload()[0], 200)
+        for path in Path(self.data.name).rglob("*"):
+            if path.is_file() and "blobs" in path.parts:
+                path.unlink()
+        before = self.database.read_bytes()
+        with patch(
+            "quiltor.infrastructure.backup.remote.fetch_blob", side_effect=KeyError("defect")
+        ):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/backup/restore",
+                {"worldId": self.world, "endpoint": self.endpoint},
+            )
+        self.assertEqual((status, answer["error"]["code"]), (500, "application.internal_error"))
+        self.assertEqual(self.database.read_bytes(), before)
 
     def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
         self.assertEqual(self._upload()[0], 200)
