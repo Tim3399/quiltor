@@ -16,6 +16,7 @@ from contextlib import contextmanager
 from datetime import datetime
 
 from quiltor.application import ApplicationError, encode_document_v1
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import (
     BackupAuthorizationUnavailable,
     BackupEndpointNotConfigured,
@@ -24,6 +25,8 @@ from quiltor.application.backups import (
     BackupRestoreFailed,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
+from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
@@ -34,10 +37,20 @@ from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 # context there is -- no process-wide "currently open world" exists any more.
 
 
-def _observe_failure(app, event: str, exc: Exception) -> None:
+def _observe_failure(app, event: str, exc: Exception, *, cause: bool = False) -> None:
     """Record only bounded diagnostics; never return provider text or paths."""
 
-    app.observability.logger.event("warning", event, error_type=type(exc).__name__)
+    fields: dict[str, object] = {"error_type": type(exc).__name__}
+    if cause:
+        # The cause by its number, never its text: errno or SQLite code (F-538-13).
+        origin = exc.__cause__ if exc.__cause__ is not None else exc
+        number = getattr(origin, "errno", None)
+        if isinstance(number, int):
+            fields["errno"] = number
+        code = getattr(origin, "sqlite_errorcode", None)
+        if isinstance(code, int):
+            fields["sqlite_code"] = code
+    app.observability.logger.event("warning", event, **fields)
 
 
 @get("/api/backup", world=True)
@@ -128,7 +141,11 @@ def snapshot(handler, request: Request, app) -> None:
     if getattr(world, "preview", False):
         # A preview of the example world keeps no history until it is the author's (T-214-5a).
         return handler.send_api_error(409, error_code="world.preview", retryable=False)
-    message = (payload.get("message") or "").strip()
+    message = payload.get("message") or ""
+    if not isinstance(message, str):
+        # A number or a list failed with a 500 (F-538-3).
+        return handler.send_exception(RequestInvalid(params={"field": "message"}))
+    message = message.strip()
     push = bool(payload.get("push"))
     if push and not app.syncable:
         # Keeping a version stays open; uploading it to an endpoint is device sync,
@@ -222,11 +239,18 @@ def restore_local(handler, request: Request, app) -> None:
         app.forget_world_damage(world.id)
         handler.send_json(result)
     except ApplicationError as exc:
-        _observe_failure(app, "backup.local_restore_failed", exc)
+        # A backup that cannot be restored (BackupFileUnusable) answers 400 as before.
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
         handler.send_exception(exc)
-    except Exception as exc:
-        _observe_failure(app, "backup.local_restore_failed", exc)
+    except FileNotFoundError as exc:
+        # A backup that is not there (any more): the author's choice, 400 as before.
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
         handler.send_exception(BackupRestoreFailed())
+    except OSError as exc:
+        # The disk: full, read-only or a file another program holds, with its own code. A
+        # defect goes to the server's own handler, with its line (N1).
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
+        handler.send_exception(exc)
 
 
 # --------------------------------------------------- A world that cannot be opened
@@ -259,7 +283,7 @@ def damaged_sources(handler, request: Request, app) -> None:
             _damaged_authorization(app, request, endpoint) if app.syncable else None,
             locked=lambda: app.lock,
         )
-    except (OSError, ValueError) as exc:
+    except (OSError, RequestInvalid) as exc:
         return handler.send_exception(exc)
     except ApplicationError as exc:
         _observe_failure(app, "backup.damaged_sources_failed", exc)
@@ -337,11 +361,18 @@ def restore_damaged(handler, request: Request, app) -> None:
     except OSError as exc:
         _observe_failure(app, "backup.damaged_restore_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
+    except BackupServerRefusedSignIn:
+        # As on the other backup routes: the author signs in again (F-537-7).
+        handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
+        )
+    except BackupContractError as exc:
+        # A version that fails its check: the server's fault if it sent it wrong, else this
+        # machine's. Anything else is a defect and goes to the server's own handler (F-537-7).
         _observe_failure(app, "backup.damaged_restore_failed", exc)
         handler.send_exception(
             BackupGatewayError(params={"operation": "restore_remote"})
-            if source == "server"
+            if source == "server" and exc.code in SERVER_CONTENT_CODES
             else BackupRestoreFailed()
         )
 

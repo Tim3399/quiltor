@@ -50,3 +50,19 @@ describe("TextWorkspace book PDF that does not finish (T-370)", () => {
     );
   });
 });
+
+describe("TextWorkspace book PDF while the server is busy (D-667)", () => {
+  it("says too many book PDFs are being made and to try again in a minute", async () => {
+    vi.spyOn(quiltorClient.application.documents, "bookPdf").mockRejectedValue(
+      new ApplicationGatewayError("busy", "pdf.render_busy", { retryable: true }),
+    );
+
+    await exportBookPdf();
+
+    expect(
+      await screen.findByText(
+        "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
+      ),
+    ).toBeVisible();
+  });
+});

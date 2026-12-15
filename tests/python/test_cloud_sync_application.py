@@ -15,7 +15,6 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.errors import WorldDamaged
@@ -568,7 +567,8 @@ class CloudSyncApplicationTest(unittest.TestCase):
         before = context_b.database.read_bytes()
         self.remote.blobs[next(iter(self.remote.blobs))] = b"corrupt"
 
-        with self.assertRaises(BackupContractError):
+        # The server sent it wrong: its failure, retryable (F-538-4).
+        with self.assertRaises(SyncGatewayFailure) as raised:
             service_b.synchronize(
                 context_b,
                 "owner",
@@ -578,6 +578,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
                 expected_local_fingerprint=status["localFingerprint"],
             )
 
+        self.assertEqual(raised.exception.code, "sync.unavailable")
         self.assertEqual(context_b.database.read_bytes(), before)
 
     def test_conflict_resolution_rejects_a_stale_displayed_generation(self):

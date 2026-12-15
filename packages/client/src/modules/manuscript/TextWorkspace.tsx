@@ -120,7 +120,7 @@ export function TextWorkspace({
   const [localInspectorOpen, setLocalInspectorOpen] = useState(() => window.innerWidth >= 1100);
   const [pdfState, setPdfState] = useState<"idle" | "loading" | "error">("idle");
   const [pdfFailure, setPdfFailure] = useState<
-    "bookPdfError" | "bookPdfSandboxError" | "bookPdfTimeoutError"
+    "bookPdfError" | "bookPdfSandboxError" | "bookPdfTimeoutError" | "bookPdfBusyError"
   >("bookPdfError");
   const [exportError, setExportError] = useState("");
   const [exportPreset, setExportPreset] = useState<ManuscriptExportPreset | null>(null);
@@ -346,11 +346,14 @@ export function TextWorkspace({
       setPdfFailure(
         code === "pdf.sandbox_unavailable"
           ? "bookPdfSandboxError"
-          : code === BOOK_PDF_TIMEOUT_CODE ||
-              (code === "pdf.render_failed" &&
-                (error as { params?: { category?: unknown } }).params?.category === "timeout")
-            ? "bookPdfTimeoutError"
-            : "bookPdfError",
+          : // Every one-shot render token is taken: a minute later some have expired (D-667).
+            code === "pdf.render_busy"
+            ? "bookPdfBusyError"
+            : code === BOOK_PDF_TIMEOUT_CODE ||
+                (code === "pdf.render_failed" &&
+                  (error as { params?: { category?: unknown } }).params?.category === "timeout")
+              ? "bookPdfTimeoutError"
+              : "bookPdfError",
       );
       setPdfState("error");
     }

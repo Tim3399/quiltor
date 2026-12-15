@@ -33,6 +33,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, CopyCheck
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
@@ -471,7 +472,11 @@ class _PrivacyServer(_LiveServer):
         damaged = type(self.application.application.damaged_worlds)
         damaged_stubs = {
             "sources": MagicMock(side_effect=BackupGatewayError(params={"operation": "list"})),
-            "restore": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            # A version that fails its check, carrying the author's text (F-537-7: a defect
+            # would go to the server's own handler instead).
+            "restore": MagicMock(
+                side_effect=BackupContractError("backup_restore_failed", f"{text} {path}")
+            ),
         }
         with patch.multiple(damaged, **damaged_stubs):
             self.request("GET", f"/api/backups/damaged?world={world}")
@@ -857,10 +862,15 @@ class ServerLogPrivacyTests(_PrivacyServer):
         lines = [line for line in self.parsed() if line["event"] in BACKUP_FAILURES]
         self.assertEqual({line["event"] for line in lines}, set(BACKUP_FAILURES))
         for line in lines:
+            allowed = {"request_id", "error_type"}
+            if line["event"] == "backup.local_restore_failed":
+                # Its cause by number only (F-538-13): an int, never text.
+                allowed |= {"errno", "sqlite_code"}
+                for number in ("errno", "sqlite_code"):
+                    if number in line:
+                        self.assertIs(type(line[number]), int, line)
             self.assertLessEqual(
-                set(line) - {"event", "level", "timestamp"},
-                {"request_id", "error_type"},
-                line["event"],
+                set(line) - {"event", "level", "timestamp"}, allowed, line["event"]
             )
         self.assert_clean()
 

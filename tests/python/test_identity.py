@@ -18,6 +18,7 @@ from unittest import mock
 
 import _isolation  # noqa: F401
 
+from quiltor.application.errors import PdfRenderBusy
 from quiltor.bootstrap import build_identity
 from quiltor.infrastructure.identity import InMemoryRenderTokenStore, SQLiteOwnerIdentityStore
 from quiltor.infrastructure.identity.runtime import (
@@ -220,9 +221,18 @@ class SharedBaseTests(IdentityTestCase):
         store = InMemoryRenderTokenStore(capacity=2, token_factory=lambda _size: next(serial))
         store.issue("alice")
         store.issue("bob")
-        with self.assertRaises(RuntimeError):
+        with self.assertRaises(PdfRenderBusy):
             store.issue("carol")
         self.assertIsNone(InMemoryRenderTokenStore().redeem("token-one"))
+
+    def test_the_render_token_store_keeps_its_size_and_lifetime(self):
+        # D-667 changes what a full store answers, not when it is full.
+        store = InMemoryRenderTokenStore()
+        self.assertEqual(store.ttl_seconds, 90)
+        for index in range(512):
+            store.issue(f"author-{index}")
+        with self.assertRaises(PdfRenderBusy):
+            store.issue("one-more")
 
 
 class OidcRefusesTheMasterTokenTests(IdentityTestCase):

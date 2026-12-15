@@ -62,11 +62,16 @@ from collections.abc import Callable
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from quiltor.application import ApplicationError, PdfRendererError, WorldDamaged
+from quiltor.application import (
+    ApplicationError,
+    PdfRendererError,
+    RequestInvalid,
+    WorldDamaged,
+)
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
-from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.system import force_utf8_streams, who_refuses
@@ -114,7 +119,7 @@ RequestBodyRejectionReason = Literal[
 ]
 
 
-class RequestBodyRejected(ValueError):
+class RequestBodyRejected(RequestInvalid):
     """A JSON request the server can refuse without logging its contents."""
 
     def __init__(self, reason: RequestBodyRejectionReason) -> None:
@@ -464,7 +469,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.application.observability.logger.event(
                 "error", "storage.failed", **response.log_fields
             )
+        if (
+            response.status == 500
+            and not isinstance(error, ApplicationError)
+            and not getattr(error, _LOGGED_ATTR, False)
+        ):
+            # A defect a route caught and passed on is logged like one that reached the
+            # dispatcher; without the line it would be a silent 500 (T-538, F-538-1).
+            self._log_unhandled(error)
         self.send_json(response.payload(), response.status)
+
+    def _log_unhandled(self, error: Exception) -> None:
+        request = log_schema.current_request.get()
+        self.application.observability.logger.event(
+            "error",
+            "http.unhandled",
+            method=request.method if request is not None else None,
+            route=request.route if request is not None else None,
+            status=self._response_status or None,
+            error_type=type(error).__name__,
+            message=_exception_text(error) or None,
+            traceback=_safe_traceback(error),
+        )
+        setattr(error, _LOGGED_ATTR, True)
 
     def send_pdf(self, body: bytes) -> None:
         self.send_response(200)
@@ -774,8 +801,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return primary
         return "de"
 
-    def send_login_unavailable(self, language: str) -> None:
-        """A readable 503 page: the browser is on /login with nothing else to show."""
+    def send_login_unavailable(self, language: str, *, status: int = 503) -> None:
+        """A readable page: the browser is on /login with nothing else to show."""
         title, message, retry = LOGIN_UNAVAILABLE_PAGES[language]
         body = (
             f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
@@ -786,11 +813,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f'<h1 style="font-size:1.25rem">{title}</h1><p>{message}</p>'
             f'<p><a href="/login?ui_locales={language}">{retry}</a></p></body></html>'
         ).encode()
-        self.send_response(503)
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Retry-After", "5")
+        if status == 503:
+            self.send_header("Retry-After", "5")
         self.end_headers()
         self.wfile.write(body)
 
@@ -829,12 +857,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ui_locales=ui_locale if ui_locale in LOGIN_UI_LOCALES else None,
                 client=self.login_client_address(),
             )
-        except ProviderUnavailable as exc:
+        except (ProviderUnavailable, ProviderAnswerInvalid) as exc:
             self.application.observability.logger.event(
                 "warning", "identity.login_unavailable", error_type=type(exc).__name__
             )
             return self.send_login_unavailable(
-                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language()
+                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language(),
+                # A provider that answers nonsense is its fault, and waiting does not help (T-538).
+                status=502 if isinstance(exc, ProviderAnswerInvalid) else 503,
             )
         self._pending_cookies.append(self.cookie_header(LOGIN_STATE_COOKIE, state, max_age=600))
         return self.send_redirect(authorize_url)
@@ -960,7 +990,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # Shared across processes: a lookup in one never waits for one in another (T-536).
             with self.application.world_lifecycle.looking_up(world_id):
                 world = self.application.resolve_world(session, world_id)
-        except ValueError as exc:
+        except RequestInvalid as exc:
+            # An id of the wrong form. Any other ValueError while opening is a defect and
+            # goes to the dispatcher, which logs it (T-538).
             reason = "invalid"
             self.send_exception(exc)
         except PermissionError as exc:
@@ -1078,12 +1110,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     )
                 if (
                     isinstance(exc, ApplicationError)
+                    # A body the parser refused keeps its line with the reason (T-538).
+                    and not isinstance(exc, RequestBodyRejected)
                     and not self._response_status
                     and http_errors.from_exception(exc).status < 500
                 ):
                     # An expected refusal (a conflict, a missing or foreign resource):
                     # http.error carries its code, and it is no server failure. A 5xx
                     # application error wraps a failure and keeps its traceback.
+                    self.send_exception(exc)
+                    return
+                if http_errors.is_own_refusal(exc) and not self._response_status:
+                    # Quiltor's own "you may not" (a world of another account, T-545): an
+                    # expected refusal like the one above, answered 403 and logged as
+                    # http.error. A refusal of the operating system carries an errno and
+                    # stays a failure.
                     self.send_exception(exc)
                     return
                 if isinstance(exc, ProcessLockTimeout) and not self._response_status:
@@ -1102,6 +1143,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # write the same failure a second time without it.
                     setattr(exc, _LOGGED_ATTR, True)
                     raise
+                setattr(exc, _LOGGED_ATTR, True)
                 self.send_exception(exc)
             else:
                 self.application.observability.metrics.increment(

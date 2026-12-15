@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backups import BackupFileUnusable
 from quiltor.application.document_wire_v1 import decode_document_v1, encode_document_v1
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.domain.story_world.knowledge import build_knowledge, retrieve
@@ -270,8 +271,10 @@ class MigrationSafetyTest(unittest.TestCase):
         damaged.write_bytes(b"SQLite format 3\x00damaged")
         before = self.database.read_bytes()
 
-        with self.assertRaises(sqlite3.Error):
+        # Refused as an unusable backup since F-538-10, for what SQLite found broken.
+        with self.assertRaises(BackupFileUnusable) as caught:
             restore.restore_backup(damaged.name, db_path=self.database, backups_dir=self.backups)
+        self.assertIsInstance(caught.exception.__cause__, sqlite3.Error)
 
         self.assertEqual(self.database.read_bytes(), before)
         self.assertEqual(manuscript.load(self.database)["chapters"][0]["body"], "Aktueller Text")

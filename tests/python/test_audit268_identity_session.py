@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import unittest
@@ -13,11 +14,13 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
     ROLE_FRESH_SECONDS,
     ROLE_REFRESH_PAUSE_SECONDS,
 )
+from quiltor.infrastructure.pdf import unavailable
 from tests.python.logged_requests import logged_requests
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 
@@ -415,10 +418,87 @@ class RenderTokenTests(HostedHarness):
         )
         for _ in range(3):
             self.issue(alice, world)
-        status, _, _, _ = self.request(
-            "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: alice}
+        logger = self.application.observability.logger
+        events: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            events.append(name)
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            status, _, body, _ = self.request(
+                "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: alice}
+            )
+        # Busy is no defect: no unhandled line with a traceback (F-538-6).
+        self.assertNotIn("http.unhandled", events)
+        # Busy, not broken: a code of its own the author may retry once tokens expire (D-667).
+        self.assertEqual(status, 503)
+        error = json.loads(body)["error"]
+        self.assertEqual((error["code"], error["retryable"]), ("pdf.render_busy", True))
+
+    def _book(self, session: str, world: str) -> tuple[int, str]:
+        status, _, body, _ = self.request(
+            "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: session}
         )
-        self.assertEqual(status, 500, "a full store answers 500 until tokens expire")
+        return status, (json.loads(body)["error"]["code"] if status != 200 else "")
+
+    def test_without_a_renderer_no_token_is_taken(self) -> None:
+        # N2: a host without a renderer answers 501 every time and fills no store, so it
+        # never turns into "busy" (D-667 keeps size and lifetime).
+        alice = self.login("alice")
+        world = self.create_world(alice)
+        store = InMemoryRenderTokenStore(clock=self.clock, capacity=3)
+        self.application.identity._render_tokens = store
+        self.application.render_pdf = unavailable.render
+        with patch.object(store, "issue", wraps=store.issue) as issue:
+            for _ in range(5):
+                self.assertEqual(self._book(alice, world), (501, "pdf.unavailable"))
+        self.assertEqual(issue.call_count, 0, "no token is issued without a renderer")
+        self.assertEqual(store._tokens, {})
+
+    def test_a_failed_render_gives_its_token_back(self) -> None:
+        alice = self.login("alice")
+        world = self.create_world(alice)
+        self.application.identity._render_tokens = InMemoryRenderTokenStore(
+            clock=self.clock, capacity=3
+        )
+        self.application.render_pdf = MagicMock(side_effect=PdfRendererError("timeout"))
+        logger = self.application.observability.logger
+        events: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            events.append(name)
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            for _ in range(5):
+                self.assertEqual(self._book(alice, world)[0], 502)
+        # One line per failed render, and it is no defect: no unhandled line.
+        self.assertEqual(events.count("pdf.render_failed"), 5)
+        self.assertNotIn("http.unhandled", events)
+        self.application.render_pdf = lambda target: self.targets.append(target) or b"%PDF-1.4"
+        self.assertEqual(self._book(alice, world), (200, ""))
+
+    def test_a_forbidden_helper_process_is_no_defect(self) -> None:
+        # F-538-11: the renderer may raise "unavailable" itself (node_chromium, PermissionError).
+        alice = self.login("alice")
+        world = self.create_world(alice)
+        self.application.render_pdf = MagicMock(
+            side_effect=PdfExportUnavailable("The PDF helper process may not be started.")
+        )
+        logger = self.application.observability.logger
+        events: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: object) -> None:
+            events.append(name)
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            self.assertEqual(self._book(alice, world), (501, "pdf.unavailable"))
+        self.assertNotIn("http.unhandled", events)
 
 
 class MasterTokenTests(HostedHarness):

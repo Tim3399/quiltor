@@ -264,6 +264,7 @@ export const manuscript = {
   manuscriptVersionLabel: "Manuskriptfassung",
   deleteChapterDescription: "„{title}“ wird in den Papierkorb verschoben.",
   bookPdfError: "Das Buch-PDF konnte nicht erzeugt werden.",
+  bookPdfBusyError: "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
   bookPdfTimeoutError:
     "Das Buch-PDF wurde nicht rechtzeitig fertig. Versuche es gleich noch einmal. Bleibt es dabei, sieh im Server-Protokoll unter „pdf.render_failed“ nach.",
   bookPdfSandboxError:

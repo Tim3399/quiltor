@@ -258,6 +258,7 @@ export const manuscript = {
   manuscriptVersionLabel: "Manuscript version",
   deleteChapterDescription: "“{title}” will be moved to trash.",
   bookPdfError: "The book PDF could not be generated.",
+  bookPdfBusyError: "Too many book PDFs are being made right now. Try again in a minute.",
   bookPdfTimeoutError:
     "The book PDF did not finish in time. Try again in a moment. If it keeps happening, look for “pdf.render_failed” in the server log.",
   bookPdfSandboxError:

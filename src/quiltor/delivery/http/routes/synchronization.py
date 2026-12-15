@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from quiltor.application import ApplicationError, encode_document_v1
 from quiltor.application.backups import BackupServerFailed
+from quiltor.application.errors import RequestInvalid
 from quiltor.application.synchronization import (
     SyncGatewayFailure,
     SyncRequestInvalid,
@@ -89,7 +90,7 @@ def set_sync_target(handler, request: Request, app) -> None:
     try:
         with app.lock:
             stored = app.worlds.set_backup_url(request.world.id, value)
-    except ValueError:
+    except RequestInvalid:
         return handler.send_exception(SyncTargetInvalid(params={"field": "backupUrl"}))
     handler.send_json(_target(app, stored))
 

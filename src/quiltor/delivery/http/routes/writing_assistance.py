@@ -8,7 +8,7 @@ import threading
 import time
 from collections import defaultdict, deque
 
-from quiltor.application.errors import ApplicationError
+from quiltor.application.errors import ApplicationError, RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.routes import Request, get, save
@@ -150,8 +150,6 @@ def lookup(handler, request: Request, app) -> None:
             error_code="writing_assistance.not_installed",
             retryable=False,
         )
-    except ValueError as exc:
-        handler.send_exception(exc)
     except Exception as exc:
         handler.send_exception(exc)
 
@@ -195,7 +193,7 @@ def _check(handler, app, slot: GrammarSlot | None = None) -> None:
         payload = json_object(handler._read_json_body())
         words = payload.get("customWords", [])
         if not isinstance(words, list):
-            raise ValueError("invalid project dictionary")
+            raise RequestInvalid("invalid project dictionary")
         result = app.writing_assistance.check(
             str(payload.get("language", "")), str(payload.get("text", "")), words[:5000]
         )
@@ -219,9 +217,10 @@ def _check(handler, app, slot: GrammarSlot | None = None) -> None:
             error_code="writing_assistance.not_installed",
             retryable=False,
         )
-    except (ApplicationError, ValueError) as exc:
+    except ApplicationError as exc:
         # ApplicationError carries its own code (Java missing, server would not
-        # start); the catch-all below would flatten it to grammar_unavailable.
+        # start, an invalid request); the catch-all below would flatten it to
+        # grammar_unavailable. So does a grammar server that answers nonsense (T-538).
         handler.send_exception(exc)
     except Exception:
         # 503 rather than 500: the usual cause is the grammar server not being

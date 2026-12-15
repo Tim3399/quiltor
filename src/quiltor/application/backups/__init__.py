@@ -3,6 +3,7 @@
 from quiltor.application.backups.errors import (
     BackupAuthorizationUnavailable,
     BackupEndpointNotConfigured,
+    BackupFileUnusable,
     BackupGatewayError,
     BackupRequestInvalid,
     BackupRestoreFailed,
@@ -24,6 +25,7 @@ __all__ = [
     "BackupAuthorization",
     "BackupAuthorizationUnavailable",
     "BackupEndpointNotConfigured",
+    "BackupFileUnusable",
     "BackupGatewayError",
     "BackupLoginGateway",
     "BackupRepository",

@@ -23,8 +23,10 @@ from quiltor.application.errors import (
     ApplicationNotSupported,
     ApplicationUnavailable,
     InvalidApplicationInput,
+    InvalidWorldId,
     PdfExportUnavailable,
     PdfRendererError,
+    RequestInvalid,
     WorldDamaged,
 )
 from quiltor.application.worlds import OpenedWorld
@@ -44,9 +46,11 @@ __all__ = [
     "InvalidChapterStoryTime",
     "InvalidDocumentState",
     "InvalidDocumentWireV1",
+    "InvalidWorldId",
     "OpenedWorld",
     "PdfExportUnavailable",
     "PdfRendererError",
+    "RequestInvalid",
     "RevisionConflict",
     "VersionedDocument",
     "WorldDamaged",

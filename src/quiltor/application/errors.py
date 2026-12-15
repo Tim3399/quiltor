@@ -48,6 +48,19 @@ class InvalidApplicationInput(ApplicationError):
     code = "request.invalid"
 
 
+class RequestInvalid(InvalidApplicationInput, ValueError):
+    """What the request asks for is not valid: 400 `request.invalid` (T-538).
+
+    The one way to that answer. A plain ValueError or TypeError is a defect and answers 500
+    with its traceback in the log. Still a ValueError, so a caller that caught the plain one
+    before keeps working.
+    """
+
+
+class InvalidWorldId(RequestInvalid):
+    """A world id that is not of the form Quiltor gives its worlds."""
+
+
 class SchemaNewerThanSupported(ApplicationError, ValueError):
     """Stored data was written by a newer version than this one can read.
 
@@ -103,6 +116,12 @@ class ApplicationNotSupported(ApplicationError):
 
 class PdfExportUnavailable(ApplicationNotSupported):
     code = "pdf.unavailable"
+
+
+class PdfRenderBusy(ApplicationUnavailable):
+    """Every one-shot token of the PDF render is taken: retry once some expire (D-667)."""
+
+    code = "pdf.render_busy"
 
 
 #: The only things a failed PDF render may say about itself. Chosen by the renderer from

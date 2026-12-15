@@ -190,7 +190,6 @@ EVENTS: dict[str, frozenset[str]] = {
             "backup.snapshot_failed",
             "backup.remote_restore_failed",
             "backup.local_restore_request_invalid",
-            "backup.local_restore_failed",
             "backup.login_start_failed",
             "backup.logout_failed",
             "backup.login_callback_rejected",
@@ -201,6 +200,8 @@ EVENTS: dict[str, frozenset[str]] = {
         ),
         frozenset({"request_id", "error_type"}),
     ),
+    # The local restore adds its cause by number: errno or SQLite code, never text (F-538-13).
+    "backup.local_restore_failed": frozenset({"request_id", "error_type", "errno", "sqlite_code"}),
     # infrastructure/backup/adapters.py, when a call to the backup endpoint fails: which
     # call and the exception's type. The endpoint, the credentials and the exception's
     # text stay out (T-123).

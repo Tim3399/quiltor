@@ -352,6 +352,8 @@ class BookDocumentContractTests(unittest.TestCase):
 
         app = SimpleNamespace(
             issue_render_token=lambda sub: f"token-for-{sub}",
+            release_render_token=lambda token: None,
+            render_available=True,
             keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
         )

@@ -58,6 +58,11 @@ class BackupRestoreFailed(InvalidApplicationInput):
     code = "backup.restore_failed"
 
 
+class BackupFileUnusable(BackupRestoreFailed, ValueError):
+    """The chosen local backup cannot be restored: a name that is none, a file that is no
+    database, fails its check, or holds no world. The author's choice, not a defect (N1)."""
+
+
 class RestoreTargetChanged(ApplicationConflict):
     """The world changed, or appeared, between being kept as a version and being restored."""
 
