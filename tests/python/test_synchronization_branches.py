@@ -548,8 +548,11 @@ class PullTests(unittest.TestCase):
     def test_an_invalid_remote_document_is_refused_before_any_change(self) -> None:
         harness = self.remote_pending()
         harness.remote_documents["figures"] = {"nodes": "not a list", "edges": []}
-        with self.assertRaises(ValueError):
+        # An invalid answer of the server since F-538-4, for what the document check refused.
+        with self.assertRaises(SyncGatewayFailure) as caught:
             harness.sync()
+        self.assertEqual(caught.exception.code, "sync.invalid_response")
+        self.assertIsInstance(caught.exception.__cause__, ValueError)
         harness.history.commit.assert_not_called()
 
     def test_no_safety_snapshot_is_a_gateway_failure(self) -> None:

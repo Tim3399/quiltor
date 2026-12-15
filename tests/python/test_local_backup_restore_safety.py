@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backups import BackupFileUnusable
 from quiltor.delivery.http import errors as http_errors
 from quiltor.infrastructure.persistence.sqlite import manuscript, restore, revisions, schema
 
@@ -226,8 +227,10 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
 
     def test_a_missing_restore_source_is_not_created(self):
         before = self.database.read_bytes()
-        with self.assertRaises(FileNotFoundError):
+        # Refused as an unusable backup since F-538-10; still nothing is created.
+        with self.assertRaises(BackupFileUnusable) as caught:
             self._restore("backup-missing.sqlite3")
+        self.assertIsInstance(caught.exception.__cause__, FileNotFoundError)
         self.assertEqual(self.database.read_bytes(), before)
         self.assertEqual(list(self.backups.iterdir()), [])
 

@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ import _isolation  # noqa: F401
 from quiltor.application import InvalidWorldId, RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import BodyNotAnObject
+from quiltor.hosts.web import server as web
 from quiltor.hosts.web.server import RequestBodyRejected
 from quiltor.infrastructure.persistence.sqlite import restore
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION
@@ -316,6 +318,28 @@ class LiveTests(unittest.TestCase):
         for mark in '*?"|<':
             with self.subTest(mark=mark):
                 self._restore_answers_unusable(f"backup-{mark}.sqlite3")
+
+    def test_a_refusal_after_the_answer_sends_no_second_one(self) -> None:
+        # F-545-1: Quiltor's own refusal raised once the answer is out is no second answer.
+        send = web.Handler.send_json
+        sent: list[int] = []
+
+        def late(handler: Any, payload: Any, status: int = 200, **kw: Any) -> None:
+            sent.append(status)
+            send(handler, payload, status, **kw)
+            if len(sent) == 1:
+                raise PermissionError("own")
+
+        seen = self._unhandled()
+        with patch.object(web.Handler, "send_json", late):
+            self.server.json("GET", "/api/worlds/trash")
+            # The client has its answer before the handler ends: wait for the line.
+            deadline = time.monotonic() + 5
+            while not seen and time.monotonic() < deadline:
+                time.sleep(0.01)
+            time.sleep(0.1)
+        self.assertEqual(sent, [200])
+        self.assertEqual(len(seen), 1, seen)
 
     def test_each_input_error_is_400_with_its_code(self) -> None:
         long_title = "x" * 101
