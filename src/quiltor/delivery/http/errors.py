@@ -20,6 +20,7 @@ from quiltor.application import (
     RevisionConflict,
     WorldDamaged,
 )
+from quiltor.application.errors import is_drive_gone
 
 _STATUS_CODES = {
     400: "request.invalid",
@@ -103,6 +104,31 @@ def is_own_refusal(error: Exception) -> bool:
     return isinstance(error, PermissionError) and error.errno is None
 
 
+# A disk that failed a read or write, a network file whose handle went stale, and a process
+# out of file handles: states of the machine a retry can outlast, no defect (D-674).
+_UNAVAILABLE_ERRNOS = frozenset({errno.EIO, errno.ESTALE, errno.EMFILE, errno.ENFILE})
+
+
+def is_storage_state(error: Exception, response: HttpError) -> bool:
+    """A 503 storage answer whose cause is no defect, so no `http.unhandled` line (T-547).
+
+    A refusal of the system (T-545) and a file SQLite could not open, which may be a wrong
+    path, keep their line.
+    """
+
+    if response.status != 503 or not response.code.startswith("storage."):
+        return False
+    if is_drive_gone(error):
+        # Windows hands some of these on as a PermissionError (21 maps to EACCES).
+        return True
+    if isinstance(error, PermissionError):
+        return False
+    return not (
+        isinstance(error, sqlite3.Error)
+        and getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_CANTOPEN
+    )
+
+
 def _is_network_failure(error: Exception) -> bool:
     # The Winsock codes. 10013 (a firewall) has the errno and the type of a refused file.
     winerror = getattr(error, "winerror", None)
@@ -151,7 +177,20 @@ def _from_exception(error: Exception) -> HttpError:
             return for_status(503, code="storage.full")
         if primary_code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
             return for_status(503, code="storage.locked")
+        # The disk could not be read or written, or a file not opened: a drive that is gone
+        # for now (D-674). A short read is a file cut off, its own fault: no storage code.
+        full_code = getattr(error, "sqlite_errorcode", 0)
+        if (
+            primary_code in {sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN}
+            and full_code != sqlite3.SQLITE_IOERR_SHORT_READ
+        ):
+            return for_status(503, code="storage.unavailable")
+    if is_drive_gone(error):
+        # Before the errno: Windows hands a lost drive on as EINVAL, ENOENT or EACCES (T-547).
+        return for_status(503, code="storage.unavailable")
     if isinstance(error, OSError):
+        if error.errno in _UNAVAILABLE_ERRNOS:
+            return for_status(503, code="storage.unavailable")
         if error.errno == errno.ENOSPC:
             return for_status(503, code="storage.full")
         if error.errno == errno.EROFS:
@@ -238,6 +277,7 @@ __all__ = [
     "for_status",
     "from_exception",
     "is_own_refusal",
+    "is_storage_state",
     "normalize_payload",
     "normalize_response",
 ]

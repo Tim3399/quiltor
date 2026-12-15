@@ -405,11 +405,13 @@ class _PrivacyServer(_LiveServer):
                 self.assertIn(self.request("GET", path)[0], {500, 503})
 
     def scenario_sqlite_text(self):
-        full = sqlite3.OperationalError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
-        full.sqlite_errorcode = sqlite3.SQLITE_FULL
-        full.sqlite_errorname = "SQLITE_FULL"
-        with self._failing_route("/api/test-sqlite-text", full):
-            self.assertIn(self.request("GET", "/api/test-sqlite-text")[0], {500, 503})
+        # A failure that stays a defect, so it writes http.unhandled: a full disk no longer
+        # does (T-547, D-674).
+        broken = sqlite3.DatabaseError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
+        broken.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        broken.sqlite_errorname = "SQLITE_CORRUPT"
+        with self._failing_route("/api/test-sqlite-text", broken):
+            self.assertEqual(self.request("GET", "/api/test-sqlite-text")[0], 500)
 
     def scenario_operator_only(self):
         # A hosted server refuses an install and a device sync; each line names the
@@ -857,9 +859,9 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.assert_clean()
         unhandled = [line for line in self.parsed() if line["event"] == "http.unhandled"]
         # Once on stderr, once in the file.
-        self.assertEqual([line["message"] for line in unhandled], ["SQLITE_FULL"] * 2)
+        self.assertEqual([line["message"] for line in unhandled], ["SQLITE_CORRUPT"] * 2)
         for line in unhandled:
-            self.assertTrue(line["traceback"].endswith("OperationalError: SQLITE_FULL"))
+            self.assertTrue(line["traceback"].endswith("DatabaseError: SQLITE_CORRUPT"))
 
     def test_backup_failures_log_the_error_type_and_nothing_else(self):
         self.scenario_backup()

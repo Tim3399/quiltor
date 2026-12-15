@@ -19,6 +19,7 @@ subject is wiring between parties, and a mocked transport would let a client
 that never sends a header pass.
 """
 
+import errno
 import http.client
 import json
 import os
@@ -317,6 +318,40 @@ class LocalLoginRouteTests(BackupRouteTestCase):
                 self.assertEqual(self.issuer.token_grants, grants + 1)
         self.assertEqual([p for p, _ in self.endpoint.seen[seen:] if p.startswith("/v1/")], [])
         self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
+
+    def test_a_login_file_the_system_refuses_is_the_disk_not_a_sign_in(self):
+        """T-547: signing in again cannot help a refused file; only Quiltor's own no is a 403."""
+        world_id = self.create_world()
+        self.sign_in()
+        damaged = patch.object(
+            DamagedWorldRecovery,
+            "restore",
+            lambda *_args, authorization, **_kwargs: authorization(),
+        )
+        routes = (
+            ("GET", "/api/backup/remote", None),
+            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
+            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
+            ("POST", "/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
+        )
+        for refusal, expected in (
+            (
+                PermissionError(errno.EACCES, "private", "/private/credentials.json"),
+                (503, "storage.read_only", True),
+            ),
+            (PermissionError("not authorized"), (403, "backup.authorization_unavailable", False)),
+        ):
+            for method, path, body in routes:
+                with (
+                    self.subTest(path, refusal=repr(refusal)),
+                    damaged,
+                    patch.object(type(self.app), "backup_authorization", side_effect=refusal),
+                ):
+                    status, _, raw = self.request(method, path, body=body)
+                    error = json.loads(raw)["error"]
+                    self.assertEqual((status, error["code"]), expected[:2], raw)
+                    self.assertIs(error["retryable"], expected[2])
+                    self.assertNotIn(b"private", raw)
 
     def test_a_sign_out_that_fails_says_so_and_stays_signed_in(self):
         """D-647: success only when the login is gone, and no 500 when it is not."""

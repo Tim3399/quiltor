@@ -152,7 +152,32 @@ class PdfRendererError(ApplicationGatewayError):
         self.exit_code = exit_code
 
 
+# Win32 codes that say the drive or share behind a path is gone for now, not that the path is
+# wrong (T-547, D-674): a USB drive pulled, a network share dropped or restarting. CPython
+# hands them on as OSError with `winerror`; its errno is a guess (EINVAL, ENOENT, EACCES).
+DRIVE_GONE_WINERRORS = frozenset(
+    {
+        21,  # ERROR_NOT_READY
+        53,  # ERROR_BAD_NETPATH
+        55,  # ERROR_DEV_NOT_EXIST
+        59,  # ERROR_UNEXP_NET_ERR
+        64,  # ERROR_NETNAME_DELETED
+        67,  # ERROR_BAD_NET_NAME: also a NAS that is restarting
+        121,  # ERROR_SEM_TIMEOUT
+        1117,  # ERROR_IO_DEVICE, the EIO of Windows
+        1167,  # ERROR_DEVICE_NOT_CONNECTED
+    }
+)
+
+
+def is_drive_gone(error: BaseException) -> bool:
+    """Whether Windows said the drive or share is unreachable (T-547)."""
+
+    return isinstance(error, OSError) and getattr(error, "winerror", None) in DRIVE_GONE_WINERRORS
+
+
 __all__ = [
+    "DRIVE_GONE_WINERRORS",
     "PDF_FAILURE_CATEGORIES",
     "ApplicationConflict",
     "ApplicationError",
@@ -166,4 +191,5 @@ __all__ = [
     "PdfRendererError",
     "SchemaNewerThanSupported",
     "WorldDamaged",
+    "is_drive_gone",
 ]

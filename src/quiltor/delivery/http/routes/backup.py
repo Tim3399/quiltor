@@ -26,7 +26,8 @@ from quiltor.application.backups import (
     BackupServerRefusedSignIn,
 )
 from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
-from quiltor.application.errors import RequestInvalid
+from quiltor.application.errors import RequestInvalid, is_drive_gone
+from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
@@ -92,7 +93,23 @@ def preview_local_backup(handler, request: Request, app) -> None:
         handler.send_json({"ok": True, "documents": preview})
     except (OSError, ValueError, sqlite3.Error) as exc:
         _observe_failure(app, "backup.preview_failed", exc)
+        if http_errors.from_exception(exc).code.startswith("storage."):
+            # The disk, not the chosen backup: answered 503 with its own code (T-547).
+            return handler.send_exception(exc)
         handler.send_api_error(400, error_code="backup.preview_failed", retryable=False)
+
+
+def _refused_by_system(error: Exception) -> bool:
+    """The system refused the file of the backup logins, rather than Quiltor (T-547)."""
+
+    return isinstance(error, PermissionError) and not http_errors.is_own_refusal(error)
+
+
+def _send_unauthorized(handler, error: Exception, operation: str) -> None:
+    if _refused_by_system(error):
+        # Like the sync routes: a refused file is the disk's state, a 503 of its own.
+        return handler.send_exception(error)
+    handler.send_exception(BackupAuthorizationUnavailable(params={"operation": operation}))
 
 
 @get("/api/backup/remote", device_sync=True)
@@ -104,10 +121,8 @@ def remote_worlds(handler, request: Request, app) -> None:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
         authorization = app.backup_authorization(endpoint, request.session)
-    except (PermissionError, RuntimeError):
-        return handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "list_remote_worlds"})
-        )
+    except (PermissionError, RuntimeError) as exc:
+        return _send_unauthorized(handler, exc, "list_remote_worlds")
     try:
         handler.send_json(
             {
@@ -159,10 +174,8 @@ def snapshot(handler, request: Request, app) -> None:
             if push
             else None
         )
-    except (PermissionError, RuntimeError):
-        return handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "upload"})
-        )
+    except (PermissionError, RuntimeError) as exc:
+        return _send_unauthorized(handler, exc, "upload")
     try:
         with app.lock:
             # The blobs of a version are the bulk of what an account stores (F-268-18).
@@ -193,10 +206,8 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
         authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
-    except (PermissionError, RuntimeError):
-        return handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
-        )
+    except (PermissionError, RuntimeError) as exc:
+        return _send_unauthorized(handler, exc, "restore_remote")
     try:
         with app.lock:
             result = app.backups.restore_remote(
@@ -243,9 +254,10 @@ def restore_local(handler, request: Request, app) -> None:
         _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
         handler.send_exception(exc)
     except FileNotFoundError as exc:
-        # A backup that is not there (any more): the author's choice, 400 as before.
+        # A backup that is not there (any more): the author's choice, 400 as before. A drive
+        # that is gone says so too, by its Win32 code: the disk, 503 (F-538-15).
         _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
-        handler.send_exception(BackupRestoreFailed())
+        handler.send_exception(exc if is_drive_gone(exc) else BackupRestoreFailed())
     except OSError as exc:
         # The disk: full, read-only or a file another program holds, with its own code. A
         # defect goes to the server's own handler, with its line (N1).
@@ -335,6 +347,8 @@ def restore_damaged(handler, request: Request, app) -> None:
         try:
             return app.backup_authorization(endpoint, request.session, retry_now=True)
         except (PermissionError, RuntimeError) as error:
+            if _refused_by_system(error):
+                raise  # the disk, answered 503 below; signing in again cannot help (T-547)
             raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
 
     ref = str(payload.get("ref", ""))

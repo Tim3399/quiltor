@@ -1139,6 +1139,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     )
                     self.send_exception(exc)
                     return
+                if not self._response_status and http_errors.is_storage_state(
+                    exc, http_errors.from_exception(exc)
+                ):
+                    # A full, read-only, held or unreachable disk: a state of the machine,
+                    # answered 503 and logged as storage.failed, no defect (T-547, D-674).
+                    self.send_exception(exc)
+                    return
                 logger.event("error", "http.unhandled", **fields)
                 if self._response_status:
                     # Logged here, with the request's id; Server.handle_error must not

@@ -656,6 +656,79 @@ class StorageFailureTests(_LiveServer):
         self.assertEqual(status, 500)
         self.assertEqual(self.lines("storage.failed"), [])
 
+    def unreachable(self, error: Exception) -> dict:
+        """The disk is gone for now: 503, retryable, its cause logged, no defect (T-547)."""
+
+        status, body = self.fail_with(error)
+        line = self.only("storage.failed")
+        self.assertEqual(status, 503)
+        self.assertEqual(body["error"]["code"], "storage.unavailable")
+        self.assertIs(body["error"]["retryable"], True)
+        self.assertEqual(line["code"], "storage.unavailable")
+        self.assertEqual(self.lines("http.unhandled"), [])
+        self.assertNotIn(CANARY, repr(self.capture.lines))
+        return line
+
+    def test_a_disk_that_cannot_be_reached_is_no_defect(self):
+        for number in (errno.EIO, errno.ESTALE, errno.EMFILE, errno.ENFILE):
+            with self.subTest(errno.errorcode[number]):
+                line = self.unreachable(OSError(number, CANARY, f"/private/{CANARY}"))
+                self.assertEqual(line["errno"], number)
+        for raw_code, name in (
+            (sqlite3.SQLITE_IOERR, "SQLITE_IOERR"),
+            (sqlite3.SQLITE_IOERR_READ, "SQLITE_IOERR_READ"),
+            (sqlite3.SQLITE_IOERR_WRITE, "SQLITE_IOERR_WRITE"),
+        ):
+            with self.subTest(name):
+                line = self.unreachable(self.sqlite_error(raw_code, name))
+                self.assertEqual(line["sqlite_code"], raw_code)
+
+    def test_a_drive_windows_reports_gone_is_no_defect(self):
+        for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
+            with self.subTest(winerror=winerror):
+                # CPython's own constructor for a Win32 failure, as a failed call builds it.
+                line = self.unreachable(OSError(None, CANARY, f"/private/{CANARY}", winerror))
+                self.assertIn("errno", line)
+
+    def test_the_other_storage_states_are_no_defect_either(self):
+        # D-674: a full, read-only or held disk reaching the dispatcher is no defect.
+        for error in (
+            OSError(errno.ENOSPC, CANARY),
+            OSError(errno.EROFS, CANARY),
+            OSError(errno.EBUSY, CANARY),
+            self.sqlite_error(sqlite3.SQLITE_FULL, "SQLITE_FULL"),
+            self.sqlite_error(sqlite3.SQLITE_BUSY, "SQLITE_BUSY"),
+        ):
+            with self.subTest(repr(error)):
+                status, _ = self.fail_with(error)
+                self.assertEqual(status, 503)
+                self.assertEqual(self.lines("http.unhandled"), [])
+                self.only("storage.failed")
+
+    def test_a_refusal_and_a_file_sqlite_cannot_open_keep_their_defect_line(self):
+        # T-545: what the system refuses stays a failure. CANTOPEN may be a wrong path.
+        for error, code in (
+            (PermissionError(errno.EACCES, CANARY, f"/private/{CANARY}"), "storage.read_only"),
+            (self.sqlite_error(sqlite3.SQLITE_CANTOPEN, "SQLITE_CANTOPEN"), "storage.unavailable"),
+        ):
+            with self.subTest(code):
+                status, body = self.fail_with(error)
+                self.assertEqual((status, body["error"]["code"]), (503, code))
+                self.assertEqual(len(self.lines("http.unhandled")), 1)
+
+    def test_a_short_read_and_a_defect_stay_a_500_with_one_unhandled_line(self):
+        for error in (
+            self.sqlite_error(sqlite3.SQLITE_IOERR_SHORT_READ, "SQLITE_IOERR_SHORT_READ"),
+            RuntimeError(CANARY),
+            MemoryError(),
+        ):
+            with self.subTest(type(error).__name__):
+                status, body = self.fail_with(error)
+                self.assertEqual(
+                    (status, body["error"]["code"]), (500, "application.internal_error")
+                )
+                self.assertEqual(len(self.lines("http.unhandled")), 1)
+
     def test_the_log_fields_never_reach_the_response_payload(self):
         error = http_errors.from_exception(self.sqlite_error(sqlite3.SQLITE_FULL, "SQLITE_FULL"))
         self.assertEqual(error.log_fields["sqlite_code"], sqlite3.SQLITE_FULL)
