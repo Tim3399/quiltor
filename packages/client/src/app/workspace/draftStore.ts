@@ -215,12 +215,22 @@ function removeKey(key: string): void {
 }
 
 /**
- * A draft that goes takes its mark along; an empty list goes as a whole. After a taking over
- * nothing of the draft is left (D-CI-49612601438-2).
+ * A draft that goes takes its mark and its index entry along; an empty list or index goes as a
+ * whole. After a taking over nothing of the draft is left, also when a sign-out without a
+ * connection had kept it (D-CI-49612601438-2).
  */
 function dropMark(key: string): void {
   const slot = parseKey(key);
   if (!slot) return;
+  if (slot.holder.kind === "user") {
+    const { sub } = slot.holder;
+    const index = readIndex(sub);
+    if (index.includes(key))
+      writeIndex(
+        sub,
+        index.filter((stored) => stored !== key),
+      );
+  }
   const marks = readMarks(slot.holder);
   if (marks[key] === undefined) return;
   delete marks[key];

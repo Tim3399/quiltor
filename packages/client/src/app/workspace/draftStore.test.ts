@@ -224,8 +224,20 @@ describe("a v1 draft", () => {
     seedV1Draft(owner, "manuscript", "alt", 2);
     const [found] = listDrafts(ADA);
     expect(found).toMatchObject({ worldId: "world-a", family: "manuscript", page: "" });
+    // Shown by an offer: its mark goes with it too (F-49612601438-1).
+    markSeen(ADA, [found.key], "visit-1", "offer");
     removeFoundDraft(found);
     expect(localStorage.length).toBe(0);
+  });
+
+  it("leaves no index entry behind when a draft kept at sign-out goes later (F-49612601438-2)", () => {
+    keep({ page: "kept" }, "ungespeichert");
+    const [found] = listDrafts(ADA);
+    // Signing out without a connection keeps this draft, and the index names it.
+    removeAllDrafts("ada", [found.key]);
+    expect(localStorage.getItem("quiltor.draft.v1:index:ada")).not.toBeNull();
+    removeFoundDraft(found);
+    expect(storedKeys()).toEqual([]);
   });
 });
 
