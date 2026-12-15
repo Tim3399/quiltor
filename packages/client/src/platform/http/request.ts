@@ -116,6 +116,7 @@ function localizedStructuredErrorMessage(
   if (code === "storage.full") return messages.errorStorageFull;
   if (code === "pdf.render_busy") return messages.errorPdfRenderBusy;
   if (code === "storage.locked") return messages.errorStorageLocked;
+  if (code === "storage.unavailable") return messages.errorStorageUnavailable;
   if (code === "storage.schema_newer") return messages.errorStorageSchemaNewer;
   if (code === "backup.preview_failed") return messages.errorBackupPreviewFailed;
   if (code === "backup_content_integrity") return messages.errorBackupContentIntegrity;
