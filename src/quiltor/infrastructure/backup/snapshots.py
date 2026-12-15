@@ -1156,7 +1156,15 @@ class SnapshotStore:
         _install_world(ctx, payloads[DATABASE_NAME], prepare, guard)
 
         # Record it locally only after the world was written successfully.
-        if not any(existing["id"] == validated.identifier for existing in self.entries(ctx)):
+        try:
+            known = self.entries(ctx)
+        except BackupContractError:
+            # This machine's index cannot be read: the world is back all the same, and an
+            # error now would blame the server for a restore that worked (F-49612601438-6).
+            known = None
+        if known is not None and not any(
+            existing["id"] == validated.identifier for existing in known
+        ):
             self._append_entry(ctx, validated.document)
         return {
             "ok": True,

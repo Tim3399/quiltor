@@ -8,6 +8,7 @@ existing restores once its file is renamed aside, which is what this way back do
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import sqlite3
 import tempfile
@@ -35,6 +36,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from tests.python.test_audit268_backupserver_support import BackupServerCase
 from tests.python.test_example_world_preview import _Server
+from tests.python.test_history_restore import CONTRACT, schema_errors
 
 TEXT = "Nebel lag ueber dem Hafen. " * 400
 
@@ -72,6 +74,11 @@ def _empty(database: Path) -> None:
 
 
 DAMAGES = {"header": _break_header, "meta": _break_meta, "empty": _empty}
+
+
+SOURCES_SCHEMA = json.loads(
+    (CONTRACT / "application-api/damaged-world-sources/v1.schema.json").read_text(encoding="utf-8")
+)
 
 
 class _World:
@@ -590,6 +597,7 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         status, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
         self.assertEqual(status, 200, answer)
         self.assertEqual(answer["title"], "Kaputte Welt")
+        self.assertEqual(schema_errors(answer, SOURCES_SCHEMA), [])
         self.assertEqual([v["id"] for v in answer["versions"]], [version])
         self.assertIn(backup, [entry["name"] for entry in answer["local"]])
         self.assertEqual(self.database.read_bytes(), damaged)
@@ -613,13 +621,26 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         with patch.object(logger, "event", event):
             status, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
         self.assertEqual(status, 200, answer)
-        self.assertEqual((answer["versions"], answer["versionsAvailable"]), ([], False))
+        self.assertEqual((answer["versions"], answer["historyAvailable"]), ([], False))
+        self.assertEqual(schema_errors(answer, SOURCES_SCHEMA), [])
         self.assertIn(backup, [entry["name"] for entry in answer["local"]])
         skipped = [(level, fields) for level, name, fields in events if name.endswith("_skipped")]
         self.assertEqual(
             skipped, [("warning", {"world_id": self.world, "reason": "index_invalid"})]
         )
         self.assertNotIn("http.unhandled", [name for _, name, _ in events])
+
+    def test_a_broken_history_as_the_only_source_still_fails(self) -> None:
+        # F-49612601438-5: an empty list would show "no state to restore" while one is there.
+        self._keep_version()
+        for backup in self.backups.glob("backup-*.sqlite3"):
+            backup.unlink()
+        self._damage("meta")
+        index = self.paths.data / "history" / self.world / "index.jsonl"
+        index.write_bytes(b"{kaputt\n" + index.read_bytes())
+        status, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        self.assertEqual(status, 500, answer)
+        self.assertFalse(answer["ok"])
 
 
 class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
@@ -655,6 +676,7 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
         status, sources, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
         self.assertEqual(status, 200, sources)
         self.assertIn("remote", sources)
+        self.assertEqual(schema_errors(sources, SOURCES_SCHEMA), [])
         web = self.server.application
         with patch.object(type(web), "syncable", new_callable=PropertyMock, return_value=False):
             status, sources, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
@@ -696,6 +718,17 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
             "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
         )
         self.assertEqual(status, 200, answer)
+
+    def test_a_server_restore_with_a_broken_history_index_answers_200(self) -> None:
+        # F-49612601438-6: the world came back, the answer was 502 and a retry 409.
+        self._damage("meta")
+        index = self.paths.data / "history" / self.world / "index.jsonl"
+        index.write_bytes(b"{kaputt\n" + index.read_bytes())
+        status, sources, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        self.assertEqual(status, 200, sources)
+        status, answer, _ = self._restore("server", "")
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(self._text(), TEXT)
 
     def test_an_unreachable_backup_server_leaves_the_world_where_it_is(self) -> None:
         damaged = self._damage("meta")

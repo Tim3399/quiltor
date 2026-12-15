@@ -92,6 +92,7 @@ const STATES = {
   ok: true,
   title: "Kaputte Welt",
   versions: [{ id: "v-1", created: "2026-11-30T18:00:00", message: "Vor dem Umzug" }],
+  historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-12-01T09:00:00", size: 40960 }],
 };
 
@@ -147,7 +148,9 @@ test("a damaged world without any stored state says so", async ({ page }) => {
   const world = await seedManuscriptWorld(page, "Kaputte Welt", BOOK, { open: false });
   await listAsDamaged(page, world.id, { healed: false, gone: false });
   await page.route("**/api/backups/damaged?*", (route) =>
-    route.fulfill({ json: { ok: true, title: "Kaputte Welt", versions: [], local: [] } }),
+    route.fulfill({
+      json: { ok: true, title: "Kaputte Welt", versions: [], historyAvailable: true, local: [] },
+    }),
   );
   await page.goto("/");
   await page.getByRole("button", { name: "Kaputte Welt – Beschädigt – Wiederherstellen…" }).click();

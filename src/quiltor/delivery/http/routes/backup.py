@@ -288,7 +288,7 @@ def damaged_sources(handler, request: Request, app) -> None:
     except ApplicationError as exc:
         _observe_failure(app, "backup.damaged_sources_failed", exc)
         return handler.send_exception(exc)
-    if result.get("versionsAvailable") is False:
+    if result.get("historyAvailable") is False:
         # Skipped, not failed: the rest of the list stays usable, so no error answer.
         app.observability.logger.event(
             "warning",

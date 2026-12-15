@@ -224,6 +224,8 @@ export interface WorldInfo {
 export interface DamagedWorldSources {
   title: string;
   versions: Array<{ id: string; created: string; message: string }>;
+  /** False: the history could not be read, so `versions` is empty without meaning "none". */
+  historyAvailable: boolean;
   local: Array<{ name: string; created: string; size: number }>;
   /** Absent where the deployment has no backup server (D-61). */
   remote?: {
