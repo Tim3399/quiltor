@@ -129,6 +129,17 @@ def is_storage_state(error: Exception, response: HttpError) -> bool:
     )
 
 
+def _is_socket_code(error: OSError) -> bool:
+    """A Winsock code, which says nothing about a disk (F-547-7).
+
+    CPython turns WSAEMFILE (10024) into EMFILE through `winerror`, and on Windows
+    errno.ESTALE itself is WSAESTALE (10070).
+    """
+
+    number = error.errno
+    return _is_network_failure(error) or (isinstance(number, int) and 10000 <= number < 12000)
+
+
 def _is_network_failure(error: Exception) -> bool:
     # The Winsock codes. 10013 (a firewall) has the errno and the type of a refused file.
     winerror = getattr(error, "winerror", None)
@@ -189,7 +200,7 @@ def _from_exception(error: Exception) -> HttpError:
         # Before the errno: Windows hands a lost drive on as EINVAL, ENOENT or EACCES (T-547).
         return for_status(503, code="storage.unavailable")
     if isinstance(error, OSError):
-        if error.errno in _UNAVAILABLE_ERRNOS:
+        if error.errno in _UNAVAILABLE_ERRNOS and not _is_socket_code(error):
             return for_status(503, code="storage.unavailable")
         if error.errno == errno.ENOSPC:
             return for_status(503, code="storage.full")

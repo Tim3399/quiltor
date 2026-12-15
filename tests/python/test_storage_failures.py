@@ -33,6 +33,10 @@ def state(body: str) -> dict:
     return {"chapters": [{"id": "chapter", "title": "Anfang", "body": body, "note": ""}]}
 
 
+# On Windows errno.ESTALE is WSAESTALE (10070), a socket code: no file reports it (F-547-7).
+FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
+
+
 class StorageFailureTests(unittest.TestCase):
     def test_real_storage_failures_keep_the_saved_revision_and_allow_retry(self):
         for failure in ("read_only", "full", "locked"):
@@ -149,7 +153,7 @@ class StorageFailureTests(unittest.TestCase):
 
     def test_a_disk_that_cannot_be_reached_is_unavailable(self):
         # D-674: a state of the disk a retry can outlast, never "internal error".
-        for number in (errno.EIO, errno.ESTALE, errno.EMFILE, errno.ENFILE):
+        for number in (errno.EIO, *FILE_ESTALE, errno.EMFILE, errno.ENFILE):
             with self.subTest(errno=errno.errorcode[number]):
                 self._unavailable(OSError(number, "private", "/private/world"))
         for code in (
@@ -167,6 +171,14 @@ class StorageFailureTests(unittest.TestCase):
         for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
             with self.subTest(winerror=winerror):
                 self._unavailable(OSError(None, "private", "/private/world", winerror))
+
+    def test_a_socket_code_is_no_disk(self):
+        # F-547-7: WSAEMFILE arrives as EMFILE, WSAESTALE as errno.ESTALE on Windows.
+        for error in (OSError(None, "x", None, 10024), OSError(10070, "x")):
+            with self.subTest(errno=error.errno):
+                answer = from_exception(error)
+                self.assertEqual((answer.status, answer.code), (500, "application.internal_error"))
+                self.assertEqual(answer.log_fields, {})
 
     def test_a_short_read_and_running_out_of_memory_stay_defects(self):
         for error in (self._sqlite(sqlite3.SQLITE_IOERR_SHORT_READ), MemoryError()):

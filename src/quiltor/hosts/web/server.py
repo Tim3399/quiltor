@@ -68,6 +68,7 @@ from quiltor.application import (
     RequestInvalid,
     WorldDamaged,
 )
+from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
@@ -1001,12 +1002,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             reason = "forbidden" if http_errors.is_own_refusal(exc) else "storage"
             self.send_exception(exc)
         except FileNotFoundError as exc:
-            reason = "not_found"
+            # A share that is gone reads as a missing file, but names itself by its Win32
+            # code: the disk's state, not a world that is gone (F-547-6).
+            reason = "storage" if is_drive_gone(exc) else "not_found"
             self.send_exception(exc)
         except OSError as exc:
-            if exc.errno != errno.EBUSY:
+            if exc.errno != errno.EBUSY and not is_drive_gone(exc):
                 raise
-            reason = "storage"  # there, but another program holds its file (T-522)
+            # There, but another program holds its file (T-522), or its drive is gone (T-547).
+            reason = "storage"
             self.send_exception(exc)
         else:
             self._acts_on_world = True
