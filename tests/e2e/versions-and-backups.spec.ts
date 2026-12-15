@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { syncAvailability } from "./support/device-sync";
 import { createTestWorld, expect, test } from "./support/world-fixture";
@@ -19,6 +19,18 @@ async function openWorld(page: Page, title: string, body = "Der Morgen lag still
   await page.goto(`/?world=${world.id}`);
   await expect(page.getByLabel("Kapiteltext")).toHaveText(body);
   return world;
+}
+
+// Holding on runs behind the dialog's own reads, which share the server's one lock: on a slow
+// runner the comparison alone took 4.9 s, so the save is awaited, not a fixed 5 s window
+// (D-CI-49641840292-1).
+async function holdVersion(page: Page, dialog: Locator) {
+  const held = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/backup",
+  );
+  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
+  expect((await held).ok()).toBeTruthy();
 }
 
 async function openFromMenu(page: Page) {
@@ -65,7 +77,7 @@ test("A held version restores the exact earlier text and keeps the state it repl
   );
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await dialog.getByLabel("Was hat sich geändert?").fill("Hafen am Morgen");
-  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
+  await holdVersion(page, dialog);
   await expect(dialog).toContainText("Version festgehalten.");
   const states = dialog.getByRole("navigation", { name: "Stände" });
   const held = states.getByRole("button", { name: /· Hafen am Morgen/ });
@@ -73,7 +85,7 @@ test("A held version restores the exact earlier text and keeps the state it repl
   // Holding on again without a change records nothing, says so and keeps the note.
   const stateCount = await states.getByRole("button").count();
   await dialog.getByLabel("Was hat sich geändert?").fill("Nochmal");
-  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
+  await holdVersion(page, dialog);
   await expect(dialog).toContainText("Seit der letzten Version hat sich nichts geändert.");
   await expect(dialog.getByLabel("Was hat sich geändert?")).toHaveValue("Nochmal");
   await expect(states.getByRole("button")).toHaveCount(stateCount);
