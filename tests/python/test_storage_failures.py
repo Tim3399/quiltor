@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 import errno
+import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -18,10 +20,21 @@ from quiltor.delivery.http.errors import for_status, from_exception
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema
 
 SOURCES = Path(__file__).resolve().parents[2] / "src" / "quiltor"
+CONTRACTS = (
+    Path(__file__).resolve().parents[2]
+    / "contracts"
+    / "fixtures"
+    / "application-api"
+    / "structured-error"
+)
 
 
 def state(body: str) -> dict:
     return {"chapters": [{"id": "chapter", "title": "Anfang", "body": body, "note": ""}]}
+
+
+# On Windows errno.ESTALE is WSAESTALE (10070), a socket code: no file reports it (F-547-7).
+FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
 
 
 class StorageFailureTests(unittest.TestCase):
@@ -126,6 +139,83 @@ class StorageFailureTests(unittest.TestCase):
     def test_a_missing_file_and_a_timeout_keep_their_answers(self):
         self.assertEqual(from_exception(FileNotFoundError(errno.ENOENT, "x")).status, 404)
         self.assertEqual(from_exception(TimeoutError(errno.ETIMEDOUT, "x")).status, 504)
+
+    def _unavailable(self, error: Exception) -> None:
+        answer = from_exception(error)
+        self.assertEqual((answer.status, answer.code), (503, "storage.unavailable"))
+        self.assertTrue(answer.retryable)
+        self.assertNotIn("private", str(answer.payload()))
+
+    def _sqlite(self, code: int) -> sqlite3.Error:
+        error = sqlite3.OperationalError("private")
+        cast(Any, error).sqlite_errorcode = code
+        return error
+
+    def test_a_disk_that_cannot_be_reached_is_unavailable(self):
+        # D-674: a state of the disk a retry can outlast, never "internal error".
+        for number in (errno.EIO, *FILE_ESTALE, errno.EMFILE, errno.ENFILE):
+            with self.subTest(errno=errno.errorcode[number]):
+                self._unavailable(OSError(number, "private", "/private/world"))
+        for code in (
+            sqlite3.SQLITE_IOERR,
+            sqlite3.SQLITE_IOERR_READ,
+            sqlite3.SQLITE_IOERR_WRITE,
+            sqlite3.SQLITE_IOERR_FSYNC,
+            sqlite3.SQLITE_CANTOPEN,
+        ):
+            with self.subTest(sqlite=code):
+                self._unavailable(self._sqlite(code))
+
+    def test_a_drive_windows_reports_gone_is_unavailable(self):
+        # Whatever errno CPython derives (EACCES, ENOENT, EINVAL): the Win32 code decides.
+        for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
+            with self.subTest(winerror=winerror):
+                self._unavailable(OSError(None, "private", "/private/world", winerror))
+
+    def test_a_socket_code_is_no_disk(self):
+        # F-547-7: WSAEMFILE arrives as EMFILE, WSAESTALE as errno.ESTALE on Windows.
+        for error in (OSError(None, "x", None, 10024), OSError(10070, "x")):
+            with self.subTest(errno=error.errno):
+                answer = from_exception(error)
+                self.assertEqual((answer.status, answer.code), (500, "application.internal_error"))
+                self.assertEqual(answer.log_fields, {})
+
+    def test_a_short_read_and_running_out_of_memory_stay_defects(self):
+        for error in (self._sqlite(sqlite3.SQLITE_IOERR_SHORT_READ), MemoryError()):
+            with self.subTest(type(error).__name__):
+                answer = from_exception(error)
+                self.assertEqual((answer.status, answer.code), (500, "application.internal_error"))
+
+    def test_other_win32_codes_keep_their_answers(self):
+        # A refusal, a held file, a missing path and a firewall are no lost drive.
+        for winerror, expected in (
+            (5, (503, "storage.read_only")),
+            (32, (503, "storage.locked")),
+            (3, (404, "request.not_found")),
+            (10013, (500, "application.internal_error")),
+        ):
+            with self.subTest(winerror=winerror):
+                answer = from_exception(OSError(None, "private", "/private/world", winerror))
+                self.assertEqual((answer.status, answer.code), expected)
+
+    def test_the_answer_matches_the_contract_fixture(self):
+        fixture = json.loads(
+            (CONTRACTS / "storage-unavailable.v1.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(from_exception(OSError(errno.EIO, "x")).payload()["error"], fixture)
+
+    @unittest.skipUnless(os.name == "nt", "a Win32 code needs a real Windows call")
+    def test_a_share_windows_cannot_reach_is_unavailable(self):
+        # Measured, not built: a stat of a share that is not there. open() names no code.
+        for path, winerror in (
+            (r"\\quiltor-t547.invalid\share\world.sqlite3", 53),
+            (r"\\localhost\quiltor-t547-no-share\world.sqlite3", 67),
+        ):
+            with self.subTest(winerror=winerror):
+                with self.assertRaises(OSError) as raised:
+                    os.stat(path)
+                self.assertEqual(getattr(raised.exception, "winerror", None), winerror)
+                self._unavailable(raised.exception)
 
     def test_every_refusal_of_our_own_carries_a_text_only(self):
         # The errno is all that tells the two apart: one of ours with an errno would be a 503.

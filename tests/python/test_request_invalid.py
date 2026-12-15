@@ -342,12 +342,11 @@ class LiveTests(unittest.TestCase):
             ("ENOSPC", OSError(errno.ENOSPC, "x"), (503, "storage.full")),
             ("EACCES", PermissionError(errno.EACCES, "x"), (503, "storage.read_only")),
             ("SQLITE_FULL", sqlite_error(sqlite3.SQLITE_FULL), (503, "storage.full")),
-            # An I/O error has no storage code of its own: a server failure, logged with its
-            # SQLite code as storage.failed (critic, r3).
+            # An I/O error is the disk's state, retried like a full one (D-674, T-547).
             (
                 "SQLITE_IOERR",
                 sqlite_error(sqlite3.SQLITE_IOERR_READ),
-                (500, "application.internal_error"),
+                (503, "storage.unavailable"),
             ),
             # A short read is a file cut off: the file's fault, not the disk's.
             (
@@ -361,6 +360,45 @@ class LiveTests(unittest.TestCase):
                     "POST", "/api/backups/restore", {"worldId": self.world, "name": real.name}
                 )
                 self.assertEqual(answer, expected)
+
+    def test_a_disk_failure_at_a_preview_is_the_disk_not_the_backup(self) -> None:
+        # T-547: the preview said "may be damaged" for every disk failure, 400 for good.
+        paths = self.application.application.worlds.paths_for(self.world).documents
+        restore.backup_if_due(force=True, db_path=paths.database, backups_dir=paths.backups)
+        real = sorted(paths.backups.glob("backup-*.sqlite3"))[0]
+        io_error = sqlite3.OperationalError("disk")
+        io_error.sqlite_errorcode = sqlite3.SQLITE_IOERR_READ  # type: ignore[attr-defined]
+        for label, fault, expected in (
+            ("SQLITE_IOERR", io_error, (503, "storage.unavailable")),
+            ("ENOSPC", OSError(errno.ENOSPC, "x"), (503, "storage.full")),
+            ("ValueError", ValueError("x"), (400, "backup.preview_failed")),
+        ):
+            with self.subTest(label), patch.object(restore, "immutable_uri", side_effect=fault):
+                answer = self._code(
+                    "GET", f"/api/backups/preview?world={self.world}&name={real.name}"
+                )
+                self.assertEqual(answer, expected)
+
+    @unittest.skipUnless(os.name == "nt", "a Win32 code needs a real Windows call")
+    def test_a_restore_from_a_share_that_is_gone_is_the_disk(self) -> None:
+        # F-538-15: open() names no Win32 code, so a lost share looked like a missing file.
+        # Measured on a real share that is not there; the folder of the world is untouched.
+        gone = Path(r"\\quiltor-t547.invalid\share")
+        original = restore.staged_backup
+
+        def from_the_share(name, _source_dir):
+            return original(name, gone)
+
+        name = "backup-2026-01-01_00-00-00.sqlite3"
+        with patch.object(restore, "staged_backup", from_the_share):
+            for method, path, body in (
+                ("POST", "/api/backups/restore", {"worldId": self.world, "name": name}),
+                ("GET", f"/api/backups/preview?world={self.world}&name={name}", None),
+            ):
+                with self.subTest(path.split("?")[0]):
+                    self.assertEqual(self._code(method, path, body), (503, "storage.unavailable"))
+        # A share that is there with a file that is not: the author's choice, 400 as before.
+        self._restore_answers_unusable(name)
 
     def test_an_unusable_backup_logs_its_cause_by_number(self) -> None:
         logger = self.application.observability.logger

@@ -263,6 +263,7 @@ describe("HTTP application errors", () => {
     ["storage.read_only", "Speicher ist schreibgeschützt."],
     ["storage.full", "Nicht genug Speicherplatz."],
     ["storage.locked", "Das Projekt ist gerade für Schreibzugriffe gesperrt."],
+    ["storage.unavailable", "Quiltor kann gerade nicht auf seine Dateien zugreifen."],
     ["storage.schema_newer", "Diese Daten stammen aus einer neueren Quiltor-Version."],
     ["backup.preview_failed", "Die Sicherung konnte nicht für die Vorschau geöffnet werden."],
     ["sync.forbidden_hosted", "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten."],
@@ -348,6 +349,7 @@ describe("HTTP application errors", () => {
     for (const [status, code, category, message] of [
       [503, "storage.read_only", "unavailable", undefined],
       [503, "storage.locked", "unavailable", undefined],
+      [503, "storage.unavailable", "unavailable", undefined],
       [502, "sync.unavailable", "unavailable", generic],
       [504, "application.gateway_timeout", "unavailable", generic],
       [403, "request.forbidden", "forbidden", undefined],

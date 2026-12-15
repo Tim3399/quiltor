@@ -25,6 +25,7 @@ export const common = {
     "There is not enough storage space. Rescue the draft, free up space, and try again.",
   errorStorageLocked:
     "The project is currently locked for writes. Your draft is preserved. Try again or rescue the draft.",
+  errorStorageUnavailable: "Quiltor can't access its files right now. Try again in a moment.",
   errorStorageSchemaNewer:
     "This data comes from a newer version of Quiltor. Update Quiltor and try again. Your current state is unchanged.",
   errorPdfRenderBusy: "Too many book PDFs are being made right now. Try again in a minute.",

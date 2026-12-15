@@ -155,7 +155,7 @@ class RefusedFileTests(unittest.TestCase):
         read_only = sqlite_error(sqlite3.SQLITE_READONLY)
         closed = sqlite_error(sqlite3.SQLITE_CANTOPEN)
         locked, protected = (503, "storage.locked"), (503, "storage.read_only")
-        unknown = (500, "application.internal_error")
+        unavailable = (503, "storage.unavailable")
         for error, who, expected in (
             (unclear, "holder", locked),
             (unclear, "nobody", locked),
@@ -164,9 +164,10 @@ class RefusedFileTests(unittest.TestCase):
             (read_only, "nobody", locked),
             (read_only, "rights", protected),
             (closed, "holder", locked),
-            # The world opens: what did not may be another file, such as a new backup.
-            (closed, "nobody", unknown),
-            (closed, "rights", unknown),
+            # What did not open may be another file or a drive that is gone: the disk's state
+            # (D-674, T-547). The server keeps its http.unhandled line for a wrong path.
+            (closed, "nobody", unavailable),
+            (closed, "rights", unavailable),
         ):
             with (
                 self.subTest(repr(error), who=who),

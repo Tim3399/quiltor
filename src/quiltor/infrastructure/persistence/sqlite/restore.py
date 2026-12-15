@@ -15,7 +15,7 @@ from typing import Any
 
 from quiltor.application.backups.errors import BackupFileUnusable, RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
-from quiltor.application.errors import SchemaNewerThanSupported
+from quiltor.application.errors import SchemaNewerThanSupported, is_drive_gone
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.installing import set_orphans_aside
 from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
@@ -272,6 +272,21 @@ def _is_storage(error: sqlite3.DatabaseError) -> bool:
     return (code & 0xFF) in _STORAGE_CODES
 
 
+def _raise_if_drive_gone(folder: Path) -> None:
+    """Raise what Windows says about the folder when its drive or share is gone (F-538-15).
+
+    open() names no Win32 code, so a lost drive looks like a missing file; a stat of the
+    folder does. Asked only after a failure, never on the way to a good restore.
+    """
+
+    try:
+        os.stat(folder)
+    except OSError as error:
+        if is_drive_gone(error):
+            raise
+        # Anything else about the folder: the chosen file's fault, as before.
+
+
 def _is_file_fault(error: OSError) -> bool:
     return (
         isinstance(error, (FileNotFoundError, IsADirectoryError, NotADirectoryError))
@@ -296,6 +311,7 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
                 # Full, read-only, refused, busy, gone stale: the disk, with its storage code
                 # (F-538-13). A PermissionError is one of these.
                 raise
+            _raise_if_drive_gone(source_dir)
             # A file that is gone, a folder of that name, a name the system refuses.
             raise BackupFileUnusable("Backup is no usable Quiltor backup.") from exc
         except sqlite3.DatabaseError as exc:
