@@ -5,6 +5,7 @@ import {
   type DraftHolder,
   type DraftSlot,
   draftKey,
+  type FoundDraft,
   forgetAccountOnDevice,
   keepPageDraft,
   listDrafts,
@@ -362,6 +363,18 @@ describe("a draft past its lifetime", () => {
     expect(pages()).toEqual(["old"]);
     removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-4", nobody, NOW);
     expect(pages()).toEqual([]);
+  });
+
+  it("takes its mark along when it goes, and leaves the other draft's (D-CI-49612601438-2)", () => {
+    keep({ page: "one" }, "eins");
+    keep({ page: "two" }, "zwei");
+    markSeen(ADA, [keyOf("one"), keyOf("two")], "visit-1", "offer");
+    const byPage = (page: string) => listDrafts(ADA).find((found) => found.page === page);
+    removeFoundDraft(byPage("one") as FoundDraft);
+    expect(wasSeen(ADA, keyOf("one"))).toBe(false);
+    expect(wasSeen(ADA, keyOf("two"))).toBe(true);
+    removeFoundDraft(byPage("two") as FoundDraft);
+    expect(storedKeys().filter((key) => key.includes(":shown:"))).toEqual([]);
   });
 
   it("leaves no mark behind when the account signs out", () => {
