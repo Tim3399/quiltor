@@ -104,6 +104,13 @@ const drafts = (page: Page) =>
       .filter((key) => key.startsWith("quiltor.draft.v2:local:"))
       .map((key) => JSON.parse(localStorage.getItem(key) ?? "{}").value.chapters[0].body as string),
   );
+/** Every key a draft leaves in this browser, its marks included; the index is the store's own. */
+const draftKeys = (page: Page) =>
+  page.evaluate(() =>
+    Object.keys(localStorage).filter(
+      (key) => key.startsWith("quiltor.draft.") && !key.includes(":index:"),
+    ),
+  );
 
 /** Opens the world in a fresh tab of the same browser and takes the offered draft over. */
 async function adoptInNewTab(context: BrowserContext, worldId: string, text: string) {
@@ -141,6 +148,8 @@ test("Typed offline, reloaded: offered, taken over, saved, nothing left", async 
   await adopt(page, "Eins offline");
   expect(await stored(page, world.id)).toBe("Eins offline");
   await expect.poll(() => drafts(page)).toEqual([]);
+  // Nothing of the draft is left, not even the mark of the offer that showed it.
+  expect(await draftKeys(page)).toEqual([]);
   await page.reload();
   await expect(editor(page)).toHaveText("Eins offline");
   await expect(offer(page)).toHaveCount(0);
