@@ -52,12 +52,27 @@ CANARY = "CANARY-7f3a"
 FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
 
 
-def win32_error(winerror: int, message: str, path: str | None) -> OSError:
-    """A Win32 failure as CPython builds it; on POSIX the constructor drops `winerror`, so set it."""
+# The errno CPython derives on Windows from each Win32 code the tests use (PC/errmap.h).
+WIN32_ERRNO = {
+    **dict.fromkeys((3, 53, 67), errno.ENOENT),
+    **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
+    **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
+    10024: errno.EMFILE,
+}
 
-    error = OSError(None, message, path, winerror)
-    if getattr(error, "winerror", None) is None:
-        cast(Any, error).winerror = winerror
+
+def win32_error(winerror: int, message: str, path: str | None) -> OSError:
+    """A Win32 failure as a failed call builds it, on every platform.
+
+    On Windows this is CPython's own constructor. Elsewhere it ignores `winerror`, so the
+    error is built from the errno Windows would derive (which also picks the subclass) and
+    `winerror` is set by hand; the product reads both.
+    """
+
+    if os.name == "nt":
+        return OSError(None, message, path, winerror)
+    error = OSError(WIN32_ERRNO[winerror], message, path)
+    cast(Any, error).winerror = winerror
     return error
 
 
@@ -456,7 +471,7 @@ class WorldResolutionTests(_LiveServer):
                 with patch.object(
                     type(self.application),
                     "resolve_world",
-                    side_effect=OSError(None, "gone", None, winerror),
+                    side_effect=win32_error(winerror, "gone", None),
                 ):
                     answered, _, raw = self.request("GET", f"/api/manuscript?world={self.world_id}")
                 self.assertEqual(answered, 503)
