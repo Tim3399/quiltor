@@ -188,7 +188,9 @@ class LiveTests(unittest.TestCase):
                 seen.append(fields)
             original(level, name, **fields)
 
-        patcher = patch.object(type(logger), "event", staticmethod(event))
+        # On this logger, not its class: a class patch that outlives the test (two of them
+        # stopped out of order) sent every later logger of the run into this test's stream.
+        patcher = patch.object(logger, "event", event)
         patcher.start()
         self.addCleanup(patcher.stop)
         return seen
@@ -359,7 +361,7 @@ class LiveTests(unittest.TestCase):
                 fields.append(kw)
             original(level, name, **kw)
 
-        with patch.object(type(logger), "event", staticmethod(event)):
+        with patch.object(logger, "event", event):
             self._restore_answers_unusable("backup-fehlt.sqlite3")
         self.assertEqual(fields[-1].get("errno"), errno.ENOENT)
 
