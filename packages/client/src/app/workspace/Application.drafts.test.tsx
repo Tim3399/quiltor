@@ -137,6 +137,8 @@ function documents(body: string): LoadedWorldDocuments {
 }
 
 const ADA: DraftHolder = { kind: "user", sub: "ada" };
+/** The list of the drafts an offer or the notice has shown, for ADA. */
+const SHOWN = "quiltor.draft.v2:shown:user:ada";
 const DRAFT = { chapters: [{ id: "chapter-1", title: "Eins", body: "Entwurf", note: "" }] };
 const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
 const ended = () =>
@@ -398,7 +400,8 @@ describe("taking a draft over", () => {
     await type("Anfang");
     await waitFor(() => expect(save).toHaveBeenCalled(), { timeout: 3000 });
     await pause();
-    expect(draftKeys()).toEqual([key]);
+    // The offer was on the screen: its mark stays as long as the draft does.
+    expect(draftKeys().sort()).toEqual([key, SHOWN].sort());
     expect(drafts()).toEqual([
       { family: "manuscript", savedAt, baseRevision: 3, value: DRAFT, saves: [MARK] },
     ]);
@@ -409,7 +412,7 @@ describe("taking a draft over", () => {
     await adopt();
     expect(await screen.findByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
     expect(saveExpected).toHaveBeenLastCalledWith(DRAFT, 3, [MARK], expect.any(Function));
-    expect(draftKeys()).toEqual([key]);
+    expect(draftKeys().sort()).toEqual([key, SHOWN].sort());
   });
 
   it.each([
@@ -439,7 +442,8 @@ describe("taking a draft over", () => {
     await adopt();
     await screen.findByRole("heading", { name: "Konflikt vergleichen" });
     act(() => void window.dispatchEvent(new Event("pagehide")));
-    expect(draftKeys()).toHaveLength(1);
+    // One draft, and the mark of the offer that showed it.
+    expect(draftKeys().sort()).toEqual([listDrafts(ADA)[0].key, SHOWN].sort());
     expect(drafts()[0].baseRevision).toBe(3);
   });
 

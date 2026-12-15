@@ -211,6 +211,30 @@ function removeKey(key: string): void {
   } catch {
     // See removeDraft.
   }
+  dropMark(key);
+}
+
+/**
+ * A draft that goes takes its mark and its index entry along; an empty list or index goes as a
+ * whole. After a taking over nothing of the draft is left, also when signing out again after
+ * the session had ended (`leaveEndedSession`) kept it with unsaved text (D-CI-49612601438-2).
+ */
+function dropMark(key: string): void {
+  const slot = parseKey(key);
+  if (!slot) return;
+  if (slot.holder.kind === "user") {
+    const { sub } = slot.holder;
+    const index = readIndex(sub);
+    if (index.includes(key))
+      writeIndex(
+        sub,
+        index.filter((stored) => stored !== key),
+      );
+  }
+  const marks = readMarks(slot.holder);
+  if (marks[key] === undefined) return;
+  delete marks[key];
+  writeMarks(slot.holder, marks);
 }
 
 /** Removes the draft kept under this key, if there is one. */
@@ -317,8 +341,10 @@ export function storeIsOpen(): boolean {
 
 /** Removes exactly one draft, as `listDrafts` found it. */
 export function removeFoundDraft({ holder, worldId, family, page, key }: FoundDraft): void {
-  if (page === "" && holder.kind === "user") removeDraft({ sub: holder.sub, worldId }, family);
-  else removeKey(key);
+  if (page === "" && holder.kind === "user") {
+    removeDraft({ sub: holder.sub, worldId }, family);
+    dropMark(key);
+  } else removeKey(key);
 }
 
 /** Past its lifetime: offered once more when its world opens, then it goes (T-528). */

@@ -5,6 +5,7 @@ import {
   type DraftHolder,
   type DraftSlot,
   draftKey,
+  type FoundDraft,
   forgetAccountOnDevice,
   keepPageDraft,
   listDrafts,
@@ -223,8 +224,21 @@ describe("a v1 draft", () => {
     seedV1Draft(owner, "manuscript", "alt", 2);
     const [found] = listDrafts(ADA);
     expect(found).toMatchObject({ worldId: "world-a", family: "manuscript", page: "" });
+    // Shown by an offer: its mark goes with it too (F-49612601438-1).
+    markSeen(ADA, [found.key], "visit-1", "offer");
     removeFoundDraft(found);
     expect(localStorage.length).toBe(0);
+  });
+
+  it("leaves no index entry behind when a draft kept at signing out of an ended session goes later (F-49612601438-2)", () => {
+    keep({ page: "kept" }, "ungespeichert");
+    const [found] = listDrafts(ADA);
+    // Signing out again after the session had ended keeps unsaved text (leaveEndedSession),
+    // and the index names it.
+    removeAllDrafts("ada", [found.key]);
+    expect(localStorage.getItem("quiltor.draft.v1:index:ada")).not.toBeNull();
+    removeFoundDraft(found);
+    expect(storedKeys()).toEqual([]);
   });
 });
 
@@ -362,6 +376,18 @@ describe("a draft past its lifetime", () => {
     expect(pages()).toEqual(["old"]);
     removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-4", nobody, NOW);
     expect(pages()).toEqual([]);
+  });
+
+  it("takes its mark along when it goes, and leaves the other draft's (D-CI-49612601438-2)", () => {
+    keep({ page: "one" }, "eins");
+    keep({ page: "two" }, "zwei");
+    markSeen(ADA, [keyOf("one"), keyOf("two")], "visit-1", "offer");
+    const byPage = (page: string) => listDrafts(ADA).find((found) => found.page === page);
+    removeFoundDraft(byPage("one") as FoundDraft);
+    expect(wasSeen(ADA, keyOf("one"))).toBe(false);
+    expect(wasSeen(ADA, keyOf("two"))).toBe(true);
+    removeFoundDraft(byPage("two") as FoundDraft);
+    expect(storedKeys().filter((key) => key.includes(":shown:"))).toEqual([]);
   });
 
   it("leaves no mark behind when the account signs out", () => {
