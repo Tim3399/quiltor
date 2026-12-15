@@ -55,25 +55,26 @@ grep '"event": "http.error"' quiltor-server.log
 
 ## Events, roughly
 
-| Event                          | When                                                               |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `http.access`                  | once per request                                                   |
-| `http.error`                   | every API answer with status 400 or above, with its error `code`   |
-| `http.unhandled`               | an exception no route handled, with `error_type` and a `traceback` |
-| `document.save_rejected`       | a save refused for its content or revision                         |
-| `document.save_conflict`       | a save refused because the document changed in the meantime        |
-| `world.resolve_failed`         | refused world: `invalid`, `forbidden`, `not_found` or `storage`    |
-| `world.command_held`           | a delete, restore or removal of a world another program holds      |
-| `process_lock.unavailable`     | locks across processes do not work on the data folder, once        |
-| `world.damaged`                | the file of a world was found broken; `reason` names the step      |
-| `backup.check_failed`          | a world's backups cannot be checked for damage, once per start     |
-| `backup.rotation_failed`       | an old backup could not be removed, kept for the next rotation     |
-| `storage.failed`               | the database or the disk failed, with the raw error code           |
-| `logging.configured`           | once at start                                                      |
-| `install.forbidden_hosted`     | an install request refused because the server is hosted (OIDC)     |
-| `sync.forbidden_hosted`        | a device-sync request refused because the server is hosted (OIDC)  |
-| `identity.login_without_roles` | a login whose ID token grants no role (`roles_claim_present`)      |
-| `backup.*_failed`              | a backup, restore or backup sign-in step failed, with `error_type` |
+| Event                            | When                                                               |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `http.access`                    | once per request                                                   |
+| `http.error`                     | every API answer with status 400 or above, with its error `code`   |
+| `http.unhandled`                 | an exception no route handled, with `error_type` and a `traceback` |
+| `document.save_rejected`         | a save refused for its content or revision                         |
+| `document.save_conflict`         | a save refused because the document changed in the meantime        |
+| `world.resolve_failed`           | refused world: `invalid`, `forbidden`, `not_found` or `storage`    |
+| `world.command_held`             | a delete, restore or removal of a world another program holds      |
+| `process_lock.unavailable`       | locks across processes do not work on the data folder, once        |
+| `world.damaged`                  | the file of a world was found broken; `reason` names the step      |
+| `backup.check_failed`            | a world's backups cannot be checked for damage, once per start     |
+| `backup.damaged_history_skipped` | a damaged world's history left out of its recovery list (`reason`) |
+| `backup.rotation_failed`         | an old backup could not be removed, kept for the next rotation     |
+| `storage.failed`                 | the database or the disk failed, with the raw error code           |
+| `logging.configured`             | once at start                                                      |
+| `install.forbidden_hosted`       | an install request refused because the server is hosted (OIDC)     |
+| `sync.forbidden_hosted`          | a device-sync request refused because the server is hosted (OIDC)  |
+| `identity.login_without_roles`   | a login whose ID token grants no role (`roles_claim_present`)      |
+| `backup.*_failed`                | a backup, restore or backup sign-in step failed, with `error_type` |
 
 The backup failures are `backup.preview_failed`, `backup.remote_worlds_failed`, `backup.snapshot_failed`, `backup.remote_restore_failed`, `backup.local_restore_request_invalid`, `backup.local_restore_failed`, `backup.login_start_failed`, `backup.logout_failed`, `backup.login_callback_rejected` and `backup.login_callback_failed`; each carries the exception's type, never its text. `backup.remote_request_failed` is written when a call to the backup endpoint fails and carries the call's `operation` (`push`, `worlds`, `snapshots`, `fetch_blob`, `account`, `sync_head`) and `error_type`, never the endpoint or the exception's text. `backup.label_failed` is written when a version was kept but its kind could not be recorded; it carries `error_type` only, the version itself is there and shows its stored name. `backup.login_store_set_aside` is a warning: the file of the backup logins (`credentials.dpapi` on Windows, `credentials.json` where no key store is used) held nothing readable any more and was renamed to a name of its own, the old one followed by `.broken-` and a random part, when a new or a renewed login had to be stored. Signing out never renames or changes it, and fails as long as it is there. The servers it held need a new sign-in. Quiltor never deletes these files and never reads them again, so a person may delete them. One from `credentials.json` can still hold logins in plain text. Further events from other parts of the server (identity, assistant) keep their own fields.
 

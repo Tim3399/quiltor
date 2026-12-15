@@ -602,10 +602,24 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self._damage("meta")
         index = self.paths.data / "history" / self.world / "index.jsonl"
         index.write_bytes(b"{kaputt\n" + index.read_bytes())
-        status, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        logger = self.server.application.observability.logger
+        events: list[tuple[str, str, dict[str, Any]]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields: Any) -> None:
+            events.append((level, name, fields))
+            original(level, name, **fields)
+
+        with patch.object(logger, "event", event):
+            status, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
         self.assertEqual(status, 200, answer)
         self.assertEqual((answer["versions"], answer["versionsAvailable"]), ([], False))
         self.assertIn(backup, [entry["name"] for entry in answer["local"]])
+        skipped = [(level, fields) for level, name, fields in events if name.endswith("_skipped")]
+        self.assertEqual(
+            skipped, [("warning", {"world_id": self.world, "reason": "index_invalid"})]
+        )
+        self.assertNotIn("http.unhandled", [name for _, name, _ in events])
 
 
 class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):

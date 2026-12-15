@@ -149,12 +149,11 @@ class DamagedWorldRecovery:
         details = self._worlds.damaged_details(world_id)
         context = self._ways.context(world_id, "", location, title=details.get("title", ""))
         try:
-            # Logged once, by its type, through the observer.
-            with self._observer.observe("backup", "damaged_history"):
-                entries = self._history.entries(context)
+            entries = self._history.entries(context)
         except BackupContractError:
             # A history whose index cannot be read is one unusable source, like an unreachable
             # server below: it must not take the backups the world can still come back from.
+            # The route logs it once, as backup.damaged_history_skipped.
             entries = None
         versions = [
             {
