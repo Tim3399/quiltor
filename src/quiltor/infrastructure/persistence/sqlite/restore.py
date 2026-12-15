@@ -248,14 +248,35 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
     ]
 
 
-# What the disk says about itself, not about the chosen file: full, read-only, busy (F-538-10).
+# What the disk says about itself, not about the chosen file (F-538-10, F-538-13): these rise
+# with their storage code. A short read is a file cut off, the file's fault.
 _STORAGE_CODES = frozenset(
-    {sqlite3.SQLITE_FULL, sqlite3.SQLITE_READONLY, sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+    {
+        sqlite3.SQLITE_FULL,
+        sqlite3.SQLITE_READONLY,
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+        sqlite3.SQLITE_IOERR,
+        sqlite3.SQLITE_CANTOPEN,
+        sqlite3.SQLITE_NOMEM,
+    }
 )
+# The operating system's word that the chosen name or file is wrong, not the disk (F-538-13).
+_FILE_ERRNOS = frozenset({errno.EINVAL, errno.ENAMETOOLONG})
 
 
 def _is_storage(error: sqlite3.DatabaseError) -> bool:
-    return (getattr(error, "sqlite_errorcode", 0) & 0xFF) in _STORAGE_CODES
+    code = getattr(error, "sqlite_errorcode", 0)
+    if code == sqlite3.SQLITE_IOERR_SHORT_READ:
+        return False
+    return (code & 0xFF) in _STORAGE_CODES
+
+
+def _is_file_fault(error: OSError) -> bool:
+    return (
+        isinstance(error, (FileNotFoundError, IsADirectoryError, NotADirectoryError))
+        or error.errno in _FILE_ERRNOS
+    )
 
 
 @contextmanager
@@ -270,18 +291,21 @@ def staged_backup(name: str, source_dir: Path) -> Iterator[StagedBackup]:
             documents = _check_chosen_file(name, source_dir, staged)
         except (BackupFileUnusable, SchemaNewerThanSupported):
             raise
-        except PermissionError:
-            # The system refuses the file: a matter of the disk, with its own code.
-            raise
+        except OSError as exc:
+            if not _is_file_fault(exc):
+                # Full, read-only, refused, busy, gone stale: the disk, with its storage code
+                # (F-538-13). A PermissionError is one of these.
+                raise
+            # A file that is gone, a folder of that name, a name the system refuses.
+            raise BackupFileUnusable("Backup is no usable Quiltor backup.") from exc
         except sqlite3.DatabaseError as exc:
             if _is_storage(exc):
                 raise
             # Any other refusal while checking the chosen file is the file's fault: a
             # SQLite database that is no Quiltor backup (F-538-10).
             raise BackupFileUnusable("Backup is no usable Quiltor backup.") from exc
-        except (ValueError, TypeError, OSError) as exc:
-            # A version that is no number, a name the file system refuses, a folder of
-            # that name, a file that is gone (F-538-10).
+        except (ValueError, TypeError) as exc:
+            # A version that is no number, a NUL in the name (F-538-10).
             raise BackupFileUnusable("Backup is no usable Quiltor backup.") from exc
         yield StagedBackup(staged, documents)
 

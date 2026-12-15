@@ -40,7 +40,16 @@ from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 def _observe_failure(app, event: str, exc: Exception) -> None:
     """Record only bounded diagnostics; never return provider text or paths."""
 
-    app.observability.logger.event("warning", event, error_type=type(exc).__name__)
+    # The cause by its number, never its text: errno or SQLite code (F-538-13).
+    cause = exc.__cause__ if exc.__cause__ is not None else exc
+    fields: dict[str, object] = {"error_type": type(exc).__name__}
+    number = getattr(cause, "errno", None)
+    if isinstance(number, int):
+        fields["errno"] = number
+    code = getattr(cause, "sqlite_errorcode", None)
+    if isinstance(code, int):
+        fields["sqlite_code"] = code
+    app.observability.logger.event("warning", event, **fields)
 
 
 @get("/api/backup", world=True)

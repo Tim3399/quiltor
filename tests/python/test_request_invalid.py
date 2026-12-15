@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import errno
 import json
 import os
 import sqlite3
@@ -312,6 +313,49 @@ class LiveTests(unittest.TestCase):
             "POST", "/api/backups/restore", {"worldId": self.world, "name": real.name}
         )
         self.assertEqual(status, 200)
+
+    def test_a_disk_failure_at_a_restore_keeps_its_storage_code(self) -> None:
+        # F-538-13: the disk is not the backup's fault; it rises with its storage code.
+        paths = self.application.application.worlds.paths_for(self.world).documents
+        restore.backup_if_due(force=True, db_path=paths.database, backups_dir=paths.backups)
+        real = sorted(paths.backups.glob("backup-*.sqlite3"))[0]
+
+        def sqlite_error(code: int) -> sqlite3.Error:
+            error = sqlite3.OperationalError("disk")
+            error.sqlite_errorcode = code  # type: ignore[attr-defined]
+            return error
+
+        for label, fault, expected in (
+            ("ENOSPC", OSError(errno.ENOSPC, "x"), (503, "storage.full")),
+            ("EACCES", PermissionError(errno.EACCES, "x"), (503, "storage.read_only")),
+            ("SQLITE_FULL", sqlite_error(sqlite3.SQLITE_FULL), (503, "storage.full")),
+            # An I/O error has no storage code of its own: a server failure, logged with its
+            # SQLite code as storage.failed (critic, r3).
+            (
+                "SQLITE_IOERR",
+                sqlite_error(sqlite3.SQLITE_IOERR_READ),
+                (500, "application.internal_error"),
+            ),
+        ):
+            with self.subTest(label), patch.object(restore, "immutable_uri", side_effect=fault):
+                answer = self._code(
+                    "POST", "/api/backups/restore", {"worldId": self.world, "name": real.name}
+                )
+                self.assertEqual(answer, expected)
+
+    def test_an_unusable_backup_logs_its_cause_by_number(self) -> None:
+        logger = self.application.observability.logger
+        fields: list[dict[str, Any]] = []
+        original = logger.event
+
+        def event(level: str, name: str, **kw: Any) -> None:
+            if name == "backup.local_restore_failed":
+                fields.append(kw)
+            original(level, name, **kw)
+
+        with patch.object(type(logger), "event", staticmethod(event)):
+            self._restore_answers_unusable("backup-fehlt.sqlite3")
+        self.assertEqual(fields[-1].get("errno"), errno.ENOENT)
 
     @unittest.skipUnless(os.name == "nt", "names only Windows refuses")
     def test_a_name_windows_refuses_is_unusable_not_a_defect(self) -> None:
