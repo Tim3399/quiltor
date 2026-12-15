@@ -125,6 +125,27 @@ describe("A damaged world in the world list (T-439-2)", () => {
     ).toBeVisible();
   });
 
+  it("does not say there is nothing when the history could not be read", async () => {
+    const way = actions({
+      sources: vi.fn().mockResolvedValue({
+        ...sources,
+        versions: [],
+        historyAvailable: false,
+        local: [],
+        remote: { endpoint: "https://b.test", available: false, snapshots: [] },
+      }),
+    });
+    renderGate([damaged], way);
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+
+    expect(
+      await screen.findByText("Melde dich beim Backup-Server an, um seine Stände zu sehen."),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Für diese Welt gibt es keinen Stand zum Wiederherstellen."),
+    ).toBeNull();
+  });
+
   it("removes it for good after a held confirmation that names what goes", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {

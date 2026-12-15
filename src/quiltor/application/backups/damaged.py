@@ -135,10 +135,12 @@ class DamagedWorldRecovery:
             )
         if authorization is not None and context is not None:
             result["remote"] = self.remote_section(context, endpoint, authorization)
-        others = result["local"] or result.get("remote", {}).get("snapshots")
-        if unreadable is not None and not others:
+        remote: dict[str, Any] | None = result.get("remote")
+        others = bool(result["local"]) or bool(remote and remote["snapshots"])
+        if unreadable is not None and not others and (remote is None or remote["available"]):
             # Nothing else to offer: an empty list would say there is no state at all,
-            # while there is one that cannot be read. It fails as it did before.
+            # while there is one that cannot be read. It fails as it did before. A server
+            # that could not be asked still offers a way: the list says to sign in.
             raise unreadable
         return result
 

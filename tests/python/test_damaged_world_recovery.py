@@ -730,6 +730,21 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
         self.assertEqual(status, 200, answer)
         self.assertEqual(self._text(), TEXT)
 
+    def test_a_broken_history_beside_an_unreachable_server_lists_the_server(self) -> None:
+        # F-49612601438-8: no backups, a broken index and a server that cannot be asked gave
+        # 500; the list with the server's sign-in hint is the way out.
+        for backup in self.backups.glob("backup-*.sqlite3"):
+            backup.unlink()
+        self._damage("meta")
+        index = self.paths.data / "history" / self.world / "index.jsonl"
+        index.write_bytes(b"{kaputt\n" + index.read_bytes())
+        self._stop_server()
+        status, sources, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        self.assertEqual(status, 200, sources)
+        self.assertEqual((sources["historyAvailable"], sources["local"]), (False, []))
+        self.assertFalse(sources["remote"]["available"])
+        self.assertEqual(schema_errors(sources, SOURCES_SCHEMA), [])
+
     def test_an_unreachable_backup_server_leaves_the_world_where_it_is(self) -> None:
         damaged = self._damage("meta")
         self._stop_server()

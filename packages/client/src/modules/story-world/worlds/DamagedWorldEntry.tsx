@@ -204,7 +204,9 @@ function DamagedWorldRestoreDialog({
           : []),
       ]
     : [];
-  const nothing = groups.every((group) => group.choices.length === 0);
+  // An unreadable history is no proof that there is no state (F-49612601438-8).
+  const nothing =
+    sources?.historyAvailable !== false && groups.every((group) => group.choices.length === 0);
   return (
     <Dialog
       title={t("damagedWorldRestoreTitle").replace("{title}", title)}
