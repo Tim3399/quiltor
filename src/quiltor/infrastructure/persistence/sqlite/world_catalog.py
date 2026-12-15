@@ -406,7 +406,7 @@ def discard_preview_world(
 ) -> None:
     """Remove a preview of the example world and everything it left on disk.
 
-    Only a preview: a world that has become real raises ValueError and stays, whoever asks.
+    Only a preview: a world that has become real raises RequestInvalid and stays, whoever asks.
     Unlike purge_world it needs no trash, because a preview never passes through it.
     """
 
@@ -417,7 +417,7 @@ def discard_preview_world(
         raise FileNotFoundError("This world does not exist.")
     require_owner(world_id, owner_sub, paths=paths)
     if not _preview_created_at(path):
-        raise ValueError("Only a preview of the example world can be discarded.")
+        raise RequestInvalid("Only a preview of the example world can be discarded.")
     _remove_world_files(world_id, path, paths=paths)
 
 

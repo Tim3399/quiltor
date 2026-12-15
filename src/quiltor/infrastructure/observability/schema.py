@@ -152,6 +152,9 @@ EVENTS: dict[str, frozenset[str]] = {
     # A command on a world whose file another program holds; answered 503 (T-522).
     "world.command_held": frozenset({"request_id", "world_id", "operation"}),
     "world.damaged": frozenset({"request_id", "world_id", "reason", "error_type", "sqlite_code"}),
+    # A damaged world's history could not be listed and was left out of its recovery list;
+    # its backups stay listed (D-CI-49612601438-1).
+    "backup.damaged_history_skipped": frozenset({"request_id", "world_id", "reason"}),
     # The copies of a world cannot be checked, so damage would go unseen. Once per start.
     "backup.check_failed": frozenset(
         {"request_id", "world_id", "reason", "error_type", "sqlite_code"}

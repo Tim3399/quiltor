@@ -20,6 +20,7 @@ const damaged: WorldInfo = {
 const sources: DamagedWorldSources = {
   title: "Kaputte Welt",
   versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug" }],
+  historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-08-21T10:00:00", size: 4096 }],
 };
 
@@ -96,7 +97,9 @@ describe("A damaged world in the world list (T-439-2)", () => {
 
   it("says when there is nothing to restore from, and that the file is kept", async () => {
     const way = actions({
-      sources: vi.fn().mockResolvedValue({ title: "", versions: [], local: [] }),
+      sources: vi
+        .fn()
+        .mockResolvedValue({ title: "", versions: [], historyAvailable: true, local: [] }),
     });
     renderGate([{ ...damaged, title: "", restorable: false }], way);
 
@@ -120,6 +123,27 @@ describe("A damaged world in the world list (T-439-2)", () => {
     expect(
       await screen.findByText("Melde dich beim Backup-Server an, um seine Stände zu sehen."),
     ).toBeVisible();
+  });
+
+  it("does not say there is nothing when the history could not be read", async () => {
+    const way = actions({
+      sources: vi.fn().mockResolvedValue({
+        ...sources,
+        versions: [],
+        historyAvailable: false,
+        local: [],
+        remote: { endpoint: "https://b.test", available: false, snapshots: [] },
+      }),
+    });
+    renderGate([damaged], way);
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+
+    expect(
+      await screen.findByText("Melde dich beim Backup-Server an, um seine Stände zu sehen."),
+    ).toBeVisible();
+    expect(
+      screen.queryByText("Für diese Welt gibt es keinen Stand zum Wiederherstellen."),
+    ).toBeNull();
   });
 
   it("removes it for good after a held confirmation that names what goes", async () => {

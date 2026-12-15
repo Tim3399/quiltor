@@ -288,6 +288,14 @@ def damaged_sources(handler, request: Request, app) -> None:
     except ApplicationError as exc:
         _observe_failure(app, "backup.damaged_sources_failed", exc)
         return handler.send_exception(exc)
+    if result.get("historyAvailable") is False:
+        # Skipped, not failed: the rest of the list stays usable, so no error answer.
+        app.observability.logger.event(
+            "warning",
+            "backup.damaged_history_skipped",
+            world_id=world_id,
+            reason="index_invalid",
+        )
     handler.send_json(result)
 
 

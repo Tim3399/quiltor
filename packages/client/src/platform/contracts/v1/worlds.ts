@@ -88,9 +88,13 @@ export function decodeDamagedWorldSourcesV1(value: unknown): DamagedWorldSources
   if (!Array.isArray(value.versions) || !Array.isArray(value.local)) {
     throw new TypeError("Invalid damaged world sources");
   }
+  if (typeof value.historyAvailable !== "boolean") {
+    throw new TypeError("Invalid damaged world sources");
+  }
   const result: DamagedWorldSources = {
     title: value.title,
     versions: value.versions.map((entry) => strings(entry, ["id", "created", "message"] as const)),
+    historyAvailable: value.historyAvailable,
     local: value.local.map((entry) => {
       const named = strings(entry, ["name", "created"] as const);
       const size = isRecord(entry) && typeof entry.size === "number" ? entry.size : 0;

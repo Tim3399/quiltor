@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import BackupRequestInvalid, BackupSnapshotNotFound
 from quiltor.application.backups.ports import BackupRepository, RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.repeats import RestoreRepeats, restore_what
@@ -129,40 +130,58 @@ class DamagedWorldRecovery:
         before the server is asked (T-525)."""
 
         with locked():
-            result, context = self.local_sources(
+            result, context, unreadable = self.local_sources(
                 world_id, owner_sub, endpoint if authorization is not None else ""
             )
         if authorization is not None and context is not None:
             result["remote"] = self.remote_section(context, endpoint, authorization)
+        remote: dict[str, Any] | None = result.get("remote")
+        others = bool(result["local"]) or bool(remote and remote["snapshots"])
+        if unreadable is not None and not others and (remote is None or remote["available"]):
+            # Nothing else to offer: an empty list would say there is no state at all,
+            # while there is one that cannot be read. It fails as it did before. A server
+            # that could not be asked still offers a way: the list says to sign in.
+            raise unreadable
         return result
 
     def local_sources(
         self, world_id: str, owner_sub: str, endpoint: str
-    ) -> tuple[dict[str, Any], Any | None]:
+    ) -> tuple[dict[str, Any], Any | None, BackupContractError | None]:
         """The part of `sources` read from this machine, under the caller's lock (T-525), and
         the context for the server's list when there is an endpoint; that list is read with
-        `remote_section` after the lock is let go."""
+        `remote_section` after the lock is let go. Last, the error of a history that could
+        not be read, which `sources` raises when no other source is left."""
 
         self._worlds.require_damaged_owner(world_id, owner_sub)
         location = self._worlds.paths_for(world_id).documents
         details = self._worlds.damaged_details(world_id)
         context = self._ways.context(world_id, "", location, title=details.get("title", ""))
+        unreadable: BackupContractError | None = None
+        try:
+            entries = self._history.entries(context)
+        except BackupContractError as error:
+            unreadable = error
+            # A history whose index cannot be read is one unusable source, like an unreachable
+            # server below: it must not take the backups the world can still come back from.
+            # The route logs it once, as backup.damaged_history_skipped.
+            entries = None
         versions = [
             {
                 "id": entry["id"],
                 "created": entry.get("created", ""),
                 "message": entry.get("message", ""),
             }
-            for entry in reversed(self._history.entries(context))
+            for entry in reversed(entries or [])
         ]
         result: dict[str, Any] = {
             "ok": True,
             "title": details.get("title", ""),
             "versions": versions,
+            "historyAvailable": entries is not None,
             "local": self._local.list_local(location.backups),
         }
         remote_context = self._ways.context(world_id, endpoint, location) if endpoint else None
-        return result, remote_context
+        return result, remote_context, unreadable
 
     def remote_section(
         self,

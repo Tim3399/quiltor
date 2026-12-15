@@ -488,6 +488,10 @@ class _PrivacyServer(_LiveServer):
                 "/api/backups/damaged/restore",
                 {"worldId": world, "source": "local", "ref": path},
             )
+        # A listing whose history was left out (D-CI-49612601438-1), with a title in it.
+        skipped = {"ok": True, "title": text, "versions": [], "historyAvailable": False}
+        with patch.object(damaged, "sources", MagicMock(return_value={**skipped, "local": []})):
+            self.request("GET", f"/api/backups/damaged?world={world}")
 
     def scenario_start_lock(self) -> None:
         """Another start on the data folder holds the start lock too long (T-437)."""
