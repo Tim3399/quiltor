@@ -1409,7 +1409,16 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     await vi.advanceTimersByTimeAsync(1);
     await expect(saving).resolves.toMatchObject({ ok: true, revision: 8 });
     expect(puts()).toHaveLength(1);
-    expect(application.manuscript.revision()).toBe(8);
+    // The answer is still lost for the server: the page stays where its save went on from, and
+    // the next save goes on on the same line (F-R2-5-1).
+    expect(application.manuscript.revision()).toBe(7);
+    fetchMock.mockResolvedValueOnce(response({ ok: true, zeit: "12:01:00", revision: 9 }));
+    await expect(application.manuscript.save(manuscript)).resolves.toMatchObject({ revision: 9 });
+    const [one, two] = puts().map(([, init]) => init?.headers as Record<string, string>);
+    const [writer, seq] = one["Quiltor-Save"].split(":");
+    expect(two["Quiltor-Save"]).toBe(`${writer}:${Number(seq) + 1}`);
+    expect(two["If-Match"]).toBe('"7"');
+    expect(application.manuscript.revision()).toBe(9);
   });
 
   it("says not saved when the server still holds the version the save went on from", async () => {

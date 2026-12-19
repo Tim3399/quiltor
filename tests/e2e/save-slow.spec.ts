@@ -76,19 +76,12 @@ test("A save that reached the server but whose answer hangs: the question finds 
   expect(puts()).toBe(1);
 });
 
-// F-R2-5-1, reproduced only: the question recognises the text, not the save. Two unanswered
-// saves of the same text, the first stored between the two questions, the second after its own:
-// the page takes the first for the second, and the next save meets the second as a conflict.
-// Whether it is fixed now or with a server change (the GET naming the last save) is open with
-// the Orchestrator; `test.fail` keeps it in view and turns red once it is fixed.
-test("Two unanswered saves of the same text: the next save is no conflict (F-R2-5-1)", async ({
+// F-R2-5-1: the question recognises the text, not the save. Two unanswered saves of the same
+// text, the first stored between the two questions, the second after its own: the server's
+// receipt keeps the version the first expected, so the page must stay on it after "Gespeichert".
+test("Two unanswered saves of the same text: the next saves are no conflict (F-R2-5-1)", async ({
   page,
 }) => {
-  // QUILTOR_SHOW_F_R2_5_1=1 runs it without the annotation, to see where it fails.
-  test.fail(
-    process.env.QUILTOR_SHOW_F_R2_5_1 !== "1",
-    "F-R2-5-1: the question takes an earlier save of the same text for its own",
-  );
   await page.clock.install();
   const world = await openEditor(page);
   const held: Array<Route> = [];
@@ -106,11 +99,57 @@ test("Two unanswered saves of the same text: the next save is no conflict (F-R2-
   await expect.poll(() => held.length).toBe(2);
   await page.clock.fastForward(61_000);
   await expect(status(page)).toContainText("Gespeichert");
+  await expect(notice(page)).toHaveCount(0);
   // The second one reaches the server after its question.
   await held[1].fetch();
-  await type(page, " D");
-  await page.clock.fastForward(2_000);
+  for (const [typed, text] of [
+    [" D", "Eins C D"],
+    [" E", "Eins C D E"],
+    [" F", "Eins C D E F"],
+  ]) {
+    await type(page, typed);
+    await page.clock.fastForward(2_000);
+    await expect.poll(() => stored(page, world.id)).toBe(text);
+    await expect(status(page)).toContainText("Gespeichert");
+  }
   await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toHaveCount(0);
+  // Nothing is left over as a draft: a reload offers none and shows what is stored.
+  await page.reload();
+  await expect(editor(page)).toHaveText("Eins C D E F");
+  await expect(page.getByRole("button", { name: "Entwurf retten", exact: true })).toHaveCount(0);
+});
+
+// The side of F-R2-5-1's fix: the same text stored by another writer (another tab) counts as
+// saved, but the page does not go on from that writer's version without asking. The next save
+// meets it as a conflict, shown, not swallowed.
+test("The same text stored by another writer: Gespeichert, and the next save is a shown conflict", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const world = await openEditor(page);
+  let held: Route | undefined;
+  await page.route(/\/api\/manuscript\?/, async (route) => {
+    if (route.request().method() !== "PUT" || held) return route.fallback();
+    held = route;
+  });
+  await type(page, " G");
+  await expect.poll(() => held !== undefined).toBe(true);
+  // Another tab stores the very same text, without this page's save mark.
+  const sent = held?.request().headers() ?? {};
+  const headers = {
+    Accept: sent.accept,
+    "If-Match": sent["if-match"],
+    "Content-Type": "application/json",
+  };
+  const other = await page.request.put(`/api/manuscript?world=${world.id}`, {
+    headers,
+    data: held?.request().postData() ?? "",
+  });
+  expect(other.ok(), await other.text()).toBeTruthy();
+  await page.clock.fastForward(61_000);
   await expect(status(page)).toContainText("Gespeichert");
-  await expect.poll(() => stored(page, world.id)).toBe("Eins C D");
+  await type(page, " H");
+  await page.clock.fastForward(2_000);
+  await expect(status(page)).toContainText("Die gespeicherte Fassung hat sich geändert");
+  expect(await stored(page, world.id)).toBe("Eins G");
 });

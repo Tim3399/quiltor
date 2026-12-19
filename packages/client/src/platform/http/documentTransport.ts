@@ -310,7 +310,10 @@ export function createDocumentTransport<TModel extends object>(
     }
     if (!stillHere() || stored.revision <= expected || !saveTimeout.same(stored.document, data))
       throw saveTimedOut();
-    standOn(stored.revision, on);
+    // Saved, but the answer is still lost for the server: the page stays on the version it
+    // expected and on the same line, as after any lost answer. The server's receipt keeps that
+    // version as its base however many saves of the line arrive late (D-430, F-R2-5-1); standing
+    // on the version found would make the next save a conflict once a later one of them lands.
     const world = await worldAsItIs(saveTimeout.clarifyMs);
     return {
       ok: true as const,
