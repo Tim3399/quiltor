@@ -3,7 +3,11 @@ import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { common } from "../../../../../locales/de/common";
 import { I18nProvider } from "../../i18n";
+import type { Manuscript } from "../../modules/manuscript";
+import type { FigureState } from "../../modules/story-world";
+import type { StoryboardState } from "../../modules/storyboard";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { linkedDocuments } from "../world/linkedDocuments";
 import { draftChanges, removeAllDrafts, removeDraft } from "./draftStore";
 import { keptDraft, seedV1Draft } from "./draftTestSupport";
 import { keepsDraft, useAutosave } from "./useAutosave";
@@ -175,6 +179,32 @@ describe("what a draft changes", () => {
       "Der Hafen",
       "Ohne Titel",
       "Gestrichen",
+    ]);
+  });
+});
+
+describe("what a draft changes, against the same world loaded again (D-F-R2-3)", () => {
+  it("names only the chapter with new text, not every chapter with a mention", async () => {
+    const { buildExampleWorld } = await import("../../../../../tests/world/index.mjs");
+    const world = buildExampleWorld("de", { include: ["base"] });
+    // Each load gives the mentions it finds in the text ids of their own.
+    const load = () =>
+      linkedDocuments(
+        world.manuscript as unknown as Manuscript,
+        world.figures as unknown as FigureState,
+        world.storyboards as unknown as StoryboardState,
+      ).manuscript;
+    const earlier = load();
+    const draft = {
+      ...earlier,
+      chapters: earlier.chapters.map((chapter, index) =>
+        index === 0 ? { ...chapter, body: `${chapter.body} Ein neuer Satz.` } : chapter,
+      ),
+    };
+    const loaded = load();
+    expect(loaded.chapters.filter((chapter) => chapter.mentions?.length).length).toBeGreaterThan(1);
+    expect(draftChanges("manuscript", draft, loaded, "Ohne Titel")).toEqual([
+      earlier.chapters[0].title,
     ]);
   });
 });
