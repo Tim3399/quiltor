@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { DamagedWorldSources, WorldInfo } from "../model";
 import type { DamagedWorldActions } from "./DamagedWorldEntry";
@@ -160,5 +160,39 @@ describe("A damaged world in the world list (T-439-2)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("An automatic version of a damaged world in another zone than the server (F-R2-2-1)", () => {
+  // The server in UTC stored "Writing backup … 11:04"; the author in Berlin wrote at 12:04.
+  const zone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "Europe/Berlin";
+  });
+  afterAll(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+
+  it("is named from its moment, never from the stored server wall clock", async () => {
+    const automatic: DamagedWorldSources = {
+      ...sources,
+      versions: [
+        {
+          id: "v-auto",
+          created: "2026-11-10T11:04:00+00:00",
+          message: "Writing backup 2026-11-10 11:04",
+        },
+      ],
+      local: [],
+    };
+    renderGate([damaged], actions({ sources: vi.fn().mockResolvedValue(automatic) }));
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+
+    const versions = await screen.findByRole("region", { name: "Versionen" });
+    await waitFor(() => expect(versions).toHaveTextContent("Automatische Sicherung"));
+    expect(versions).not.toHaveTextContent("Writing backup");
+    expect(versions).not.toHaveTextContent("11:04");
+    expect(versions).toHaveTextContent("12:04");
   });
 });

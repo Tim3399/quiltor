@@ -99,7 +99,8 @@ describe("snapshotName in another zone than the server (F-R2-2)", () => {
     process.env.TZ = "Europe/Berlin";
   });
   afterAll(() => {
-    process.env.TZ = zone;
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
   });
 
   it("shows the author's time for a date the server hands out with its offset", () => {

@@ -32,7 +32,13 @@ def wire_time(value: str | datetime) -> str:
     else:
         moment = value
     if moment.tzinfo is None:
-        moment = _in_server_zone(moment)
+        try:
+            moment = _in_server_zone(moment)
+        except (OverflowError, OSError, ValueError):
+            # A moment at the edge of the calendar has no local time here (OverflowError or
+            # ValueError; Windows answers OSError): it is passed on as it came, never a
+            # failed answer (F-R2-2-3).
+            return value if isinstance(value, str) else value.isoformat(timespec="seconds")
     return moment.isoformat(timespec="seconds")
 
 
