@@ -4,11 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } fr
 import { I18nProvider } from "../../i18n";
 import { writeAssistantHistory } from "../../modules/assistant";
 import type { Manuscript } from "../../modules/manuscript";
-import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import {
+  ApplicationGatewayError,
+  NetworkFailure,
+  quiltorClient,
+  SAVE_TIMEOUT_CODE,
+} from "../../platform";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
 import type { useHistoryState } from "./useHistoryState";
+import { SAVE_SLOW_HINT_MS } from "./useSlowSave";
 
 // T-425: the connection drops while the author works.
 
@@ -602,5 +608,127 @@ describe("an expired example preview", () => {
     await screen.findByRole("button", { name: "Anfang" });
     fireEvent.click(screen.getByRole("button", { name: "Beispielwelt öffnen" }));
     await waitFor(() => expect(shell.openExample).toHaveBeenCalledWith("de"));
+  });
+});
+
+describe("a manuscript save whose answer is slow (D-F-R2-5)", () => {
+  const SLOW = "Quiltor antwortet gerade langsam. Dein Text liegt als Entwurf in diesem Browser.";
+  const SLOW_NOT_KEPT =
+    "Quiltor antwortet gerade langsam. Lass dieses Fenster offen, bis gespeichert ist.";
+  const status = () => document.querySelector<HTMLElement>(".app-save-status");
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const timedOut = () =>
+    new ApplicationGatewayError("No answer in time.", SAVE_TIMEOUT_CODE, {
+      category: "unavailable",
+      retryable: true,
+    });
+
+  /** Types, and waits until the save is out. Returns the ways to answer it. */
+  async function saveThatHangs() {
+    let answer: (value: typeof saved) => void = () => undefined;
+    let fail: (reason: unknown) => void = () => undefined;
+    save.mockReturnValueOnce(
+      new Promise((resolve, reject) => {
+        answer = resolve;
+        fail = reject;
+      }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    while (save.mock.calls.length === 0) await advance(100);
+    return { answer: (value = saved) => answer(value), fail: (reason: unknown) => fail(reason) };
+  }
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  it("tells after 15 s that it is slow, keeps waiting, and stops telling once it is saved", async () => {
+    const { answer } = await saveThatHangs();
+    await advance(SAVE_SLOW_HINT_MS - 200);
+    expect(notice()).toBeNull();
+    expect(status()).toHaveTextContent("Speichert …");
+    await advance(200);
+    expect(inNotice(SLOW)).toBeVisible();
+    expect(status()).toHaveTextContent("Speichert …");
+    expect(save).toHaveBeenCalledTimes(1);
+
+    await advance(30_000 - SAVE_SLOW_HINT_MS);
+    await act(async () => answer());
+    await waitFor(() => expect(status()).toHaveTextContent(/^Gespeichert/));
+    expect(notice()).toBeNull();
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("says not saved after a save given up unconfirmed, and sends nothing again on its own", async () => {
+    const { fail } = await saveThatHangs();
+    await advance(60_000);
+    await act(async () => fail(timedOut()));
+    await screen.findByRole("button", { name: "Erneut versuchen" });
+    expect(status()).toHaveTextContent("Nicht gespeichert");
+    expect(status()).toHaveTextContent(SLOW);
+    expect(inNotice(SLOW)).toBeVisible();
+
+    await advance(10 * 60_000);
+    expect(save).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(status()).toHaveTextContent(/^Gespeichert/));
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(notice()).toBeNull();
+  });
+
+  it("announces the hint once, politely, while the save is out (F-R2-5-3)", async () => {
+    const { fail } = await saveThatHangs();
+    await advance(SAVE_SLOW_HINT_MS);
+    const live = () => notice()?.querySelector("[aria-live]");
+    expect(live()).toHaveAttribute("aria-live", "polite");
+    expect(live()).toHaveTextContent(SLOW);
+    // Given up, the save status says the same sentence; the row stops announcing it.
+    await act(async () => fail(timedOut()));
+    await screen.findByRole("button", { name: "Erneut versuchen" });
+    expect(live()).toHaveAttribute("aria-live", "off");
+  });
+
+  it("times each request: saves one after the other, each answered in time, are not slow (F-R2-5-4)", async () => {
+    const answers: Array<() => void> = [];
+    save.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(() => resolve(saved));
+        }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    while (save.mock.calls.length === 0) await advance(100);
+    await advance(5_000);
+    type("Anfang+");
+    await advance(5_000);
+    await act(async () => answers[0]());
+    while (save.mock.calls.length < 2) await advance(100);
+    // 19 s since the first request went out, 9 s since the second: nothing is slow.
+    await advance(9_000);
+    expect(notice()).toBeNull();
+    expect(status()).toHaveTextContent("Speichert …");
+    await advance(SAVE_SLOW_HINT_MS - 9_000);
+    expect(inNotice(SLOW)).toBeVisible();
+    await act(async () => answers[1]());
+    await waitFor(() => expect(status()).toHaveTextContent(/^Gespeichert/));
+    expect(notice()).toBeNull();
+  });
+
+  it("promises no draft where the draft is not kept", async () => {
+    // The device keeps nothing at all; a draft that does not fit has a message of its own.
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Blocked.", "SecurityError");
+    });
+    const { fail } = await saveThatHangs();
+    await advance(SAVE_SLOW_HINT_MS);
+    expect(inNotice(SLOW_NOT_KEPT)).toBeVisible();
+    expect(notice()).not.toHaveTextContent("Entwurf");
+    await act(async () => fail(timedOut()));
+    await screen.findByRole("button", { name: "Erneut versuchen" });
+    expect(status()).toHaveTextContent(SLOW_NOT_KEPT);
   });
 });

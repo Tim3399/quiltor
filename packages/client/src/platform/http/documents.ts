@@ -15,6 +15,7 @@ import type {
   StoryWorldGateway,
 } from "../application";
 import { ApplicationGatewayError, BOOK_PDF_TIMEOUT_CODE } from "../application";
+import { isSameDocumentV1 } from "../contracts/v1/documentCheck";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
@@ -216,12 +217,25 @@ function decodeManuscriptExportPreview(
   };
 }
 
+/**
+ * How long a manuscript save may go without an answer before the client gives it up and asks the
+ * server whether its text arrived, and how long that question may take (D-F-R2-5). The author is
+ * told after SAVE_SLOW_HINT_MS already (app/Application.tsx); nothing is sent again on its own.
+ */
+export const MANUSCRIPT_SAVE_TIMEOUT_MS = 60_000;
+export const SAVE_CLARIFY_TIMEOUT_MS = 15_000;
+
 export function createManuscriptHttpGateway(state: HttpApplicationState): ManuscriptGateway {
   return createDocumentTransport<Manuscript>(state, {
     url: "/api/manuscript",
     kind: "manuscript",
     decode: decodeManuscriptV1,
     encode: encodeManuscriptV1,
+    saveTimeout: {
+      afterMs: MANUSCRIPT_SAVE_TIMEOUT_MS,
+      clarifyMs: SAVE_CLARIFY_TIMEOUT_MS,
+      same: (stored, sent) => isSameDocumentV1("manuscript", stored, sent),
+    },
   });
 }
 

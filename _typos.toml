@@ -176,6 +176,7 @@ extend-ignore-re = [
   "Bleibt offen",
   "Handlungszeit offen",
   "Welt bleibt offen, weil",
+  "Fenster offen, bis gespeichert",
   "noch offen\\?",
   "\\$\\{offen \\?",
   "name: \"Offen\"",

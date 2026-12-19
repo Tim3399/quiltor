@@ -76,6 +76,7 @@ import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/useDrafts";
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useSaveRetry } from "./workspace/useSaveRetry";
+import { isSaveTimeout, useSlowSave } from "./workspace/useSlowSave";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import { linkedDocuments } from "./world/linkedDocuments";
@@ -436,9 +437,18 @@ export function App() {
     },
     [beginSave, bound, noteVanishedPreview, rememberMirrorWarning, sendSave],
   );
+  // The manuscript save that is out now: the hint after SAVE_SLOW_HINT_MS times this one request,
+  // not the phase, which stays "saving" over saves one after the other (F-R2-5-4).
+  const [manuscriptRequest, setManuscriptRequest] = useState<number | null>(null);
+  const manuscriptRequests = useRef(0);
   const saveManuscript = useCallback(
-    (value: Manuscript) =>
-      saveDocument("manuscript", () => quiltorClient.application.manuscript.save(value)),
+    (value: Manuscript) => {
+      const request = ++manuscriptRequests.current;
+      setManuscriptRequest(request);
+      return saveDocument("manuscript", () =>
+        quiltorClient.application.manuscript.save(value),
+      ).finally(() => setManuscriptRequest((out) => (out === request ? null : out)));
+    },
     [saveDocument],
   );
   const saveFigures = useCallback(
@@ -487,6 +497,8 @@ export function App() {
   };
   const saves = [manuscriptSave, figureSave, storyboardSave];
   const connectionLost = useConnectionLost(saves);
+  // Only the manuscript save has a limit and a hint (D-F-R2-5).
+  const slowSave = useSlowSave(manuscriptRequest, manuscriptSave.phase, manuscriptSave.failure);
   // Leaving the world or signing out that did not happen, until it is dismissed, tried again,
   // or no longer true because everything got saved.
   const [blockedAction, setBlockedAction] = useState<BlockedAction | null>(null);
@@ -1218,7 +1230,9 @@ export function App() {
               error={
                 activeSave.failure instanceof NetworkFailure
                   ? t(draftKept ? "saveUnreachable" : "saveUnreachableNotKept")
-                  : activeSave.error
+                  : isSaveTimeout(activeSave.failure)
+                    ? t(draftKept ? "saveSlow" : "saveSlowNotKept")
+                    : activeSave.error
               }
               errorId={activeSave.errorId}
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
@@ -1246,6 +1260,7 @@ export function App() {
                 session.world.preview ||
                 blockedAction ||
                 connectionLost ||
+                slowSave ||
                 noSpaceFamily ||
                 roomMade ||
                 adoptedLate ||
@@ -1266,6 +1281,7 @@ export function App() {
                     <ShellNotice
                       blocked={blockedAction}
                       connectionLost={connectionLost}
+                      slowSave={slowSave}
                       draftKept={draftKept}
                       noSpace={
                         noSpaceFamily

@@ -10,10 +10,14 @@ import type {
   ManuscriptDocxPreview,
   ManuscriptEpubPreview,
 } from "../application";
-import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure } from "../application";
+import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure, SAVE_TIMEOUT_CODE } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
-import { BOOK_PDF_TIMEOUT_MS } from "./documents";
+import {
+  BOOK_PDF_TIMEOUT_MS,
+  MANUSCRIPT_SAVE_TIMEOUT_MS,
+  SAVE_CLARIFY_TIMEOUT_MS,
+} from "./documents";
 
 const WORLD_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const docxPreview: ManuscriptDocxPreview = {
@@ -1358,5 +1362,165 @@ describe("document HTTP v1 boundary", () => {
     expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual(
       expect.objectContaining({ "If-Match": '"11"' }),
     );
+  });
+});
+
+describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
+  /** A PUT that only ends when it is aborted; every GET answers with `read()`. */
+  function serverThatHangs(read: () => Promise<Response> | Response) {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return Promise.resolve(read());
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    return { fetchMock, puts };
+  }
+
+  async function loadedAtSeven(read: (url: string) => Promise<Response> | Response) {
+    const server = serverThatHangs(() => response(manuscriptAtRevision(7), { ETag: '"7"' }));
+    const manuscript = await application.manuscript.load();
+    server.fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return Promise.resolve(read(url));
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      });
+    });
+    return { ...server, manuscript };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("waits until the limit, then asks and takes a stored version that is the text it sent", async () => {
+    const { manuscript, puts, fetchMock } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS - 1);
+    expect(puts()[0][1]?.signal?.aborted).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8 });
+    expect(puts()).toHaveLength(1);
+    // The answer is still lost for the server: the page stays where its save went on from, and
+    // the next save goes on on the same line (F-R2-5-1).
+    expect(application.manuscript.revision()).toBe(7);
+    fetchMock.mockResolvedValueOnce(response({ ok: true, zeit: "12:01:00", revision: 9 }));
+    await expect(application.manuscript.save(manuscript)).resolves.toMatchObject({ revision: 9 });
+    const [one, two] = puts().map(([, init]) => init?.headers as Record<string, string>);
+    const [writer, seq] = one["Quiltor-Save"].split(":");
+    expect(two["Quiltor-Save"]).toBe(`${writer}:${Number(seq) + 1}`);
+    expect(two["If-Match"]).toBe('"7"');
+    expect(application.manuscript.revision()).toBe(9);
+  });
+
+  it("says not saved when the server still holds the version the save went on from", async () => {
+    const { manuscript, puts } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(7), { ETag: '"7"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await outcome;
+    expect(puts()).toHaveLength(1);
+    expect(application.manuscript.revision()).toBe(7);
+  });
+
+  it("does not take a newer version with other text as its own", async () => {
+    const other = manuscriptAtRevision(8);
+    const payload = other.payload as { chapters: Array<{ body: string }> };
+    payload.chapters[0].body = `${payload.chapters[0].body} Aus einem anderen Tab.`;
+    const { manuscript } = await loadedAtSeven(() => response(other, { ETag: '"8"' }));
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await outcome;
+    expect(application.manuscript.revision()).toBe(7);
+  });
+
+  it("says not saved when the question hangs as well", async () => {
+    const { manuscript, fetchMock } = await loadedAtSeven(() => new Promise<Response>(() => {}));
+    // The question ends only when it is aborted.
+    fetchMock.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS + SAVE_CLARIFY_TIMEOUT_MS - 1);
+    const question = fetchMock.mock.calls.at(-1)?.[1];
+    expect(question?.method).toBeUndefined();
+    expect(question?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+  });
+
+  it("goes on on the same line when tried again, so a late arrival is no conflict (D-430)", async () => {
+    const { manuscript, puts, fetchMock } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(7), { ETag: '"7"' }),
+    );
+    const first = application.manuscript.save(manuscript).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    expect(await first).toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    // The server took the aborted save after all; the author tries again.
+    fetchMock.mockResolvedValueOnce(response({ ok: true, zeit: "12:01:00", revision: 9 }));
+    await expect(application.manuscript.save(manuscript)).resolves.toMatchObject({ revision: 9 });
+    const [one, two] = puts().map(([, init]) => init?.headers as Record<string, string>);
+    const [writer, seq] = one["Quiltor-Save"].split(":");
+    expect(two["Quiltor-Save"]).toBe(`${writer}:${Number(seq) + 1}`);
+    expect(two["If-Match"]).toBe('"7"');
+  });
+
+  it("hands on the world, as a save's own answer does, so a preview made real is known (F-R2-5-2)", async () => {
+    const world = {
+      id: WORLD_ID,
+      title: "Meine Welt",
+      backupUrl: "",
+      updated: "2026-12-19T12:00:00",
+    };
+    const { manuscript, puts } = await loadedAtSeven((url: string) =>
+      url.startsWith("/api/worlds")
+        ? response({ ok: true, worlds: [world] })
+        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8, world });
+    expect(puts()).toHaveLength(1);
+  });
+
+  it("still says saved when the world cannot be read after the question", async () => {
+    const { manuscript } = await loadedAtSeven((url: string) =>
+      url.startsWith("/api/worlds")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const result = await saving;
+    expect(result).toMatchObject({ ok: true, revision: 8 });
+    expect(result).not.toHaveProperty("world");
+  });
+
+  it("puts no limit on the other documents", async () => {
+    const { fetchMock } = serverThatHangs(() =>
+      response({ ...JSON.parse(JSON.stringify(storyboardsFixture)), revision: 3 }),
+    );
+    const storyboards = await application.storyboards.load();
+    void application.storyboards.save(storyboards).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS * 2);
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(put?.[1]?.signal).toBeUndefined();
   });
 });
