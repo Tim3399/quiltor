@@ -19,7 +19,6 @@
   min-height: 0;
 }
 .app-bar {
-  container: app-bar / inline-size;
   z-index: var(--z-app-bar);
   min-width: 0;
   max-width: 100%;
@@ -34,7 +33,7 @@
   backdrop-filter: blur(var(--blur-toolbar));
 }
 /* Above 1050 px the tabs keep their width (F-R2-1): the world name narrows first, inside the
-   brand, which keeps its resting width. */
+   brand, which keeps its resting width -- except during a failed save (see there). */
 .app-bar__leading {
   min-width: 0;
   display: flex;
@@ -140,21 +139,36 @@
 .app-save-recovery {
   flex: 0 0 auto;
 }
-/* A failed save brings its own buttons into the bar. Where the bar is too narrow for them,
-   the action labels and the brand's small line make room before the tabs or the error have
-   to (A6a); the actions keep their icons and accessible names. A wide bar keeps everything.
-   A container query, not a media query: this is the bar's own width, not a shared edge. */
+/* A failed save brings its own buttons into the bar. At every width the action labels make room
+   for them (D-691); the actions keep their icons and accessible names. The brand gives up its
+   small line and its resting width, so the world name narrows instead of running under the
+   tabs (F-R2-1-5). */
 .app-bar--save-error .global-action__content {
   display: none;
 }
 .app-bar--save-error .global-action {
   gap: 0;
 }
+.app-bar--save-error .brand {
+  min-width: 0;
+  overflow: hidden;
+}
+.app-bar--save-error .brand small {
+  display: none;
+}
 /* A failed save says so in full wherever the tabs keep their width: the status is not held to
    the narrow measure of a plain "saved" line. From 1050 px down it is again (see there). */
 .app-bar--save-error .app-save-status {
   max-width: none;
   flex-shrink: 0;
+}
+
+/* An ended session brings a third button, sign-in; with recovery beside it the bar runs out
+   below 1180 px. Recovery then keeps its icon and its accessible name (F-R2-1-5). */
+@media (max-width: 1179px) {
+  .app-bar--sign-in .app-save-recovery__label {
+    display: none;
+  }
 }
 
 @media (max-width: 1099px) {

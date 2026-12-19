@@ -33,6 +33,27 @@ describe("SaveStatus", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  it("keeps a failure's explanation once for screen readers, open or closed (F-R2-1-4)", () => {
+    const error = "Verbindung unterbrochen";
+    render(<SaveStatus phase="error" label="Nicht gespeichert" error={error} />);
+    const trigger = screen.getByRole("button", { name: "Nicht gespeichert" });
+    // Closed: the sentence stands once in the document, and the label is described by it.
+    expect(screen.getAllByText(error)).toHaveLength(1);
+    expect(trigger).toHaveAccessibleDescription(error);
+    expect(screen.getByRole("alert")).toHaveTextContent(error);
+    // Open: the toggletip describes the label, and the detail steps out of the tree meanwhile.
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger).toHaveAccessibleDescription(error);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(error);
+    const shown = screen
+      .getAllByText(error)
+      .filter((node) => node.closest("[aria-hidden=true]") === null);
+    expect(shown).toHaveLength(1);
+    expect(document.querySelector(".ui-tooltip")).toHaveTextContent(error);
+    expect(document.querySelector(".ui-tooltip")).not.toHaveAttribute("hidden");
+  });
+
   it("offers to sign in again before retry, and only in the error phase", () => {
     const signIn = vi.fn();
     const { rerender } = render(

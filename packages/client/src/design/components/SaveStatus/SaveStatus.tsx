@@ -49,6 +49,20 @@ export function SaveStatus({
           : Check;
   const idLine = phase === "error" && errorId ? (errorIdLabel ?? errorId) : "";
   const detailId = useId();
+  // The explanation stands once for screen readers: in this detail while the toggletip is
+  // closed, in the toggletip while it is open (F-R2-1-4).
+  const detail = (shownElsewhere: boolean) =>
+    (error || idLine) && (
+      <span
+        id={detailId}
+        className="save-status-component__detail"
+        aria-hidden={shownElsewhere || undefined}
+      >
+        {error}
+        {error && idLine && <br />}
+        {idLine}
+      </span>
+    );
   const idAt = idLine ? idLine.indexOf(errorId ?? "") : -1;
   return (
     <div
@@ -66,19 +80,20 @@ export function SaveStatus({
         // for pointer, keyboard focus and touch alike; a tap on it saves nothing (A6a).
         <Tooltip content={error} toggletip>
           {(trigger) => (
-            <Button
-              {...trigger}
-              // The detail below is the explanation's one copy in the document; the open
-              // toggletip only shows it.
-              aria-describedby={detailId}
-              className="save-status-component__state save-status-component__toggletip"
-              appearance="ghost"
-              tone="danger"
-              size="compact"
-              icon={<Icon />}
-            >
-              {label}
-            </Button>
+            <>
+              <Button
+                {...trigger}
+                aria-describedby={trigger["aria-expanded"] ? trigger["aria-describedby"] : detailId}
+                className="save-status-component__state save-status-component__toggletip"
+                appearance="ghost"
+                tone="danger"
+                size="compact"
+                icon={<Icon />}
+              >
+                {label}
+              </Button>
+              {detail(Boolean(trigger["aria-expanded"]))}
+            </>
           )}
         </Tooltip>
       ) : (
@@ -87,13 +102,7 @@ export function SaveStatus({
           <span>{label}</span>
         </span>
       )}
-      {(error || idLine) && (
-        <span id={detailId} className="save-status-component__detail">
-          {error}
-          {error && idLine && <br />}
-          {idLine}
-        </span>
-      )}
+      {!(phase === "error" && error) && detail(false)}
       {idLine && (
         <span className="save-status-component__error-id" title={idLine} aria-hidden="true">
           {idAt < 0 ? (

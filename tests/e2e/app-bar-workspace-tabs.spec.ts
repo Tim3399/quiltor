@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
 import { DICTIONARIES } from "../world/index.mjs";
 import { fulfillRevisionConflict } from "./support/application-api";
 import { mockExampleWorld } from "./support/example-world";
@@ -9,7 +9,9 @@ import { expect, test } from "./support/transient-network";
  * breakpoint that hides the action labels and the width where everything fits, a long world
  * name and the "saved a minute ago" status once squeezed the five tabs down to "T…", "Fi…".
  * The name, the status and the action labels must give way first -- and only where the room
- * is really missing. A failed save (A6a) stays whole and explains itself on demand.
+ * is really missing. A failed save (A6a) stays whole and explains itself on demand; at every
+ * width it hides the action labels and the brand's small line, and the brand's world name
+ * narrows rather than running under the tabs (D-691, F-R2-1-5).
  */
 
 const WORKSPACES = ["Text", "Figuren", "Timeline", "Orte", "Storyboard"] as const;
@@ -17,11 +19,35 @@ const CONFLICT =
   "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.";
 const LONG_NAME = DICTIONARIES.de["x.world.long-title"];
 const SHORT_NAME = DICTIONARIES.de["x.world.short-title"];
+const ERROR_ID = "k3f9q2m8x1c7v4za";
+
+/** How the save fails: a refused revision, an ended session, or a server error with an id. */
+type Failure = "conflict" | "session" | "error-id";
+
+function fulfillFailure(route: Route, failure: Failure) {
+  if (failure === "conflict") return fulfillRevisionConflict(route, 1, 2);
+  if (failure === "session") {
+    return route.fulfill({
+      status: 401,
+      json: { ok: false, error: { code: "auth.unauthenticated", retryable: false } },
+      headers: { "Content-Type": "application/json" },
+    });
+  }
+  return route.fulfill({
+    status: 503,
+    json: { ok: false, error: { code: "storage.unavailable", retryable: true } },
+    headers: { "Content-Type": "application/json", "X-Request-Id": ERROR_ID },
+  });
+}
 
 async function openWorld(
   page: Page,
   width: number,
-  { title = LONG_NAME, conflict = false }: { title?: string; conflict?: boolean } = {},
+  {
+    title = LONG_NAME,
+    conflict = false,
+    failure = conflict ? "conflict" : undefined,
+  }: { title?: string; conflict?: boolean; failure?: Failure } = {},
 ) {
   await page.clock.install({ time: new Date("2026-01-01T10:00:00") });
   await page.setViewportSize({ width, height: 800 });
@@ -33,10 +59,10 @@ async function openWorld(
     include: ["base", "edge"],
     world: { id: "example-world", title, backupUrl: "", updated: "2026-01-12T09:30:00Z" },
   });
-  if (conflict) {
-    // A second tab has saved the chapter meanwhile (T-421): this tab's save is refused.
+  if (failure) {
+    // The conflict: a second tab has saved the chapter meanwhile (T-421).
     await page.route("**/api/manuscript*", (route) =>
-      route.request().method() === "GET" ? route.fallback() : fulfillRevisionConflict(route, 1, 2),
+      route.request().method() === "GET" ? route.fallback() : fulfillFailure(route, failure),
     );
   }
   await page.goto("/?world=example-world");
@@ -46,7 +72,7 @@ async function openWorld(
   await page.keyboard.type(" ");
   const status = page.locator(".app-save-status");
   await page.clock.runFor(5_000);
-  if (conflict) {
+  if (failure) {
     await expect(status).toHaveAttribute("data-phase", "error", { timeout: 15_000 });
     return;
   }
@@ -93,6 +119,18 @@ async function expectTabsWholeAndContained(page: Page, width: number) {
   expect(contained, `nothing runs out of the app bar at ${width} px`).toBe(true);
 }
 
+/** The brand ends before the first tab begins: nothing of it runs under "Text". */
+async function expectBrandClearOfTabs(page: Page, width: number) {
+  const bar = page.locator(".app-bar");
+  const brand = await bar.locator(".brand").boundingBox();
+  const first = await bar.getByRole("button", { name: "Text", exact: true }).boundingBox();
+  expect(brand && first, "the brand and the first tab are laid out").toBeTruthy();
+  expect(
+    brand!.x + brand!.width,
+    `the brand ends before the tab "Text" at ${width} px`,
+  ).toBeLessThanOrEqual(first!.x + 0.5);
+}
+
 async function expectActionLabels(page: Page) {
   const labels = page.locator(".app-bar .global-action__content");
   for (const text of ["Assistent", "Suche"]) {
@@ -115,6 +153,54 @@ for (const width of [1100, 1140, 1180, 1240]) {
     expect(label, `the error label is whole at ${width} px`).toBe(true);
   });
 }
+
+for (const width of [1100, 1140, 1180]) {
+  test(`App bar at ${width} px: a save conflict keeps the brand clear of the tabs`, async ({
+    page,
+  }) => {
+    await openWorld(page, width, { conflict: true });
+    await expectBrandClearOfTabs(page, width);
+    await expect(page.locator(".app-bar .brand small")).toBeHidden();
+  });
+}
+
+for (const width of [1100, 1140, 1180]) {
+  test(`App bar at ${width} px: without an error the brand keeps its small line`, async ({
+    page,
+  }) => {
+    await openWorld(page, width);
+    await expectBrandClearOfTabs(page, width);
+    await expect(page.locator(".app-bar .brand small")).toBeVisible();
+  });
+}
+
+for (const width of [1100, 1140, 1180]) {
+  test(`App bar at ${width} px: an ended session's third button leaves the bar whole`, async ({
+    page,
+  }) => {
+    await openWorld(page, width, { failure: "session" });
+    // Recovery keeps its icon and its name where its label makes room.
+    await expect(
+      page.locator(".app-bar").getByRole("button", { name: "Entwurf retten" }),
+    ).toBeVisible();
+    await expect(
+      page.locator(".app-bar").getByRole("button", { name: "In neuem Tab anmelden" }),
+    ).toBeVisible();
+    await expectTabsWholeAndContained(page, 1100);
+    await expectBrandClearOfTabs(page, 1100);
+    const label = await whole(page, ".app-save-status .save-status-component__state");
+    expect(label, `the error label is whole at ${width} px`).toBe(true);
+  });
+}
+
+test("App bar at 1100 px: a failure with an error id leaves the bar whole", async ({ page }) => {
+  await openWorld(page, 1100, { failure: "error-id" });
+  await expect(page.locator(".app-save-status")).toHaveAttribute("data-error-id", "");
+  await expectTabsWholeAndContained(page, 1100);
+  await expectBrandClearOfTabs(page, 1100);
+  const label = await whole(page, ".app-save-status .save-status-component__state");
+  expect(label, "the error label is whole at 1100 px").toBe(true);
+});
 
 for (const width of [1100, 1280, 1440]) {
   for (const [name, title] of [

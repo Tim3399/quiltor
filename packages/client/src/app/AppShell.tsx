@@ -164,7 +164,11 @@ export function AppShell({
   const saveLabel = savedAgo ? t("savedAgo", { ago: savedAgo }) : t(SAVE_STATUS_LABEL_KEYS[phase]);
   return (
     <div className="app-frame" data-workspace={workspace} data-notice={notice ? "" : undefined}>
-      <header className={`app-bar${phase === "error" ? " app-bar--save-error" : ""}`}>
+      <header
+        className={`app-bar${phase === "error" ? " app-bar--save-error" : ""}${
+          phase === "error" && signInRequired && onSignIn ? " app-bar--sign-in" : ""
+        }`}
+      >
         <div className="app-bar__leading">
           {navigationAvailable && (
             <IconButton

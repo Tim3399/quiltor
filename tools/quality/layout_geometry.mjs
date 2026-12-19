@@ -30,6 +30,7 @@ export const BREAKPOINT_EXCEPTIONS = Object.freeze({
   520: "Storyboard: width and height of the same threshold, so flat windows break alike",
   299: "TimelineStrip: name and date stack once the strip is narrower than a phone at 200% zoom (195px); 359 would stack them at 320px too and push the chosen moment's details out of the strip (320x640, tested)",
   760: "NoteEditor: follows the measure of the text, not the window ladder",
+  1179: "AppShell: an ended session adds sign-in beside retry and recovery; below 1180 px the bar holds them only with recovery as an icon (F-R2-1-5, measured at 1100/1140/1180)",
 });
 
 /** Raw geometry below this is an icon, a hairline or an optical nudge -- not a decision. */

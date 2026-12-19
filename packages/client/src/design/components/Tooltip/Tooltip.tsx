@@ -42,8 +42,8 @@ export interface TooltipProps {
   /**
    * The trigger is a button whose only job is the hint (a toggletip): a click, Enter, Space or a
    * tap opens it, the trigger says whether it is open, and Escape closes it with the focus kept.
-   * Its text is in the document only while open, so the caller keeps the explanation's one
-   * permanent copy and points the trigger's `aria-describedby` at it.
+   * Its text is in the document only while open: while closed, the caller keeps the explanation's
+   * one copy and points the trigger's `aria-describedby` at it.
    */
   toggletip?: boolean;
 }
