@@ -1,6 +1,7 @@
 import { AlertCircle, Check, LoaderCircle } from "lucide-react";
 import type { HTMLAttributes } from "react";
 import { Button } from "../../primitives/Button";
+import { Tooltip } from "../Tooltip";
 import "./SaveStatus.css";
 
 export type SaveStatusPhase = "idle" | "dirty" | "saving" | "saved" | "error";
@@ -59,15 +60,29 @@ export function SaveStatus({
       aria-live={phase === "error" ? "assertive" : "polite"}
       aria-busy={phase === "saving" || undefined}
     >
-      {/* The explanation of a failure is otherwise only read out; a pointer reaches it here,
-          even when the bar has cut the label short (A6a). */}
-      <span
-        className="save-status-component__state"
-        title={phase === "error" && error ? `${label}\n${error}` : undefined}
-      >
-        <Icon aria-hidden="true" />
-        <span>{label}</span>
-      </span>
+      {phase === "error" && error ? (
+        // The explanation of a failure is otherwise only read out. The label is its one trigger,
+        // for pointer, keyboard focus and touch alike; a tap on it saves nothing (A6a).
+        <Tooltip content={error} toggletip>
+          {(trigger) => (
+            <Button
+              {...trigger}
+              className="save-status-component__state save-status-component__toggletip"
+              appearance="ghost"
+              tone="danger"
+              size="compact"
+              icon={<Icon />}
+            >
+              {label}
+            </Button>
+          )}
+        </Tooltip>
+      ) : (
+        <span className="save-status-component__state">
+          <Icon aria-hidden="true" />
+          <span>{label}</span>
+        </span>
+      )}
       {(error || idLine) && (
         <span className="save-status-component__detail">
           {error}

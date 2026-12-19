@@ -19,6 +19,7 @@
   min-height: 0;
 }
 .app-bar {
+  container: app-bar / inline-size;
   z-index: var(--z-app-bar);
   min-width: 0;
   max-width: 100%;
@@ -32,17 +33,16 @@
   background: var(--material-toolbar);
   backdrop-filter: blur(var(--blur-toolbar));
 }
+/* Above 1050 px the tabs keep their width (F-R2-1): the world name narrows first, inside the
+   brand, which keeps its resting width. */
 .app-bar__leading {
   min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-4);
 }
-/* The workspace tabs are the last to give way (F-R2-1): the world name and the save status
-   narrow first, so the brand may shrink below its resting width. */
 .brand {
-  min-width: 0;
-  overflow: hidden;
+  min-width: 132px;
   display: flex;
   align-items: baseline;
   gap: var(--space-7);
@@ -140,13 +140,21 @@
 .app-save-recovery {
   flex: 0 0 auto;
 }
-/* A failed save brings its own buttons into the bar; the action labels make room for them
-   before the tabs have to (A6a). The actions keep their icons and accessible names. */
+/* A failed save brings its own buttons into the bar. Where the bar is too narrow for them,
+   the action labels and the brand's small line make room before the tabs or the error have
+   to (A6a); the actions keep their icons and accessible names. A wide bar keeps everything.
+   A container query, not a media query: this is the bar's own width, not a shared edge. */
 .app-bar--save-error .global-action__content {
   display: none;
 }
 .app-bar--save-error .global-action {
   gap: 0;
+}
+/* A failed save says so in full wherever the tabs keep their width: the status is not held to
+   the narrow measure of a plain "saved" line. From 1050 px down it is again (see there). */
+.app-bar--save-error .app-save-status {
+  max-width: none;
+  flex-shrink: 0;
 }
 
 @media (max-width: 1099px) {
@@ -169,12 +177,13 @@
   .app-bar__workspace-button {
     padding: 0 var(--space-10);
   }
-  /* From here down the tabs shrink again and the brand keeps its resting width. */
+  .app-bar--save-error .app-save-status {
+    max-width: 210px;
+    flex-shrink: 1;
+  }
+  /* From here down the tabs shrink again. */
   .app-bar__leading {
     min-width: auto;
-  }
-  .brand {
-    min-width: 132px;
   }
   .workspace-switch {
     flex-shrink: 1;

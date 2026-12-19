@@ -1950,6 +1950,9 @@
       "d": "⟦word.ebbpfad.d⟧",
       "w": "⟦word.ebbpfad.w⟧"
     },
+    "world.quietBar": {
+      "title": "⟦x.world.short-title⟧"
+    },
     "world.storyboards.boards[main-storyboard]": {
       "id": "main-storyboard",
       "title": "⟦board.main.title⟧"
@@ -4352,6 +4355,11 @@
       "de": "Rundgang grosse Welt",
       "en": "Walk-through large world",
       "translatedFrom": "0edcba0e76ee6819"
+    },
+    "x.world.short-title": {
+      "de": "Ilm",
+      "en": "Ilm",
+      "translatedFrom": "6613a71bfb752fa9"
     }
   }
 }

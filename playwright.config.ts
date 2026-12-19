@@ -28,6 +28,8 @@ const singleViewportSpecs = [
   "**/assistant-client-relay.spec.ts",
   // Sets each window width it measures itself (T-326); the three projects would repeat it.
   "**/timeline-strip-layout.spec.ts",
+  // Sets each window width it measures itself (F-R2-1); the three projects would repeat it.
+  "**/app-bar-workspace-tabs.spec.ts",
   // The answer of a world command is lost between server and page (T-431): what is sent, kept
   // and asked again is the same at every viewport.
   "**/world-create-lost-response.spec.ts",
