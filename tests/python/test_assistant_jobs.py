@@ -11,12 +11,12 @@ from pathlib import Path
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.modules.assistant.extraction_run import reason_of
 from quiltor.modules.assistant.jobs import (
+    SERVER_JOB_SECONDS,
     AssistantJobRunner,
     IdempotencyConflict,
 )
-from quiltor.modules.assistant.extraction_run import reason_of
-from quiltor.modules.assistant.jobs import SERVER_JOB_SECONDS
 from quiltor.modules.assistant.ports import (
     InferenceDeadlineError,
     InferenceValidationError,
