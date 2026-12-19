@@ -47,13 +47,13 @@ from quiltor.infrastructure.identity.runtime import (
 )
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.auth import IdentityConfiguration
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 ISSUER = "https://kc.audit.test/realms/quiltor"
 CLIENT_ID = "quiltor-audit"
 PUBLIC_URL = "https://quiltor.audit.test"
 SESSION_COOKIE = "quiltor_session"
 STATE_COOKIE = "quiltor_login_state"
-REQUEST_TIMEOUT = 20
 
 
 class FakeClock:
