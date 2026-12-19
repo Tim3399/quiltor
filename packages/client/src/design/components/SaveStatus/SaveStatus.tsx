@@ -1,5 +1,5 @@
 import { AlertCircle, Check, LoaderCircle } from "lucide-react";
-import type { HTMLAttributes } from "react";
+import { useId, type HTMLAttributes } from "react";
 import { Button } from "../../primitives/Button";
 import { Tooltip } from "../Tooltip";
 import "./SaveStatus.css";
@@ -48,6 +48,7 @@ export function SaveStatus({
           ? AlertCircle
           : Check;
   const idLine = phase === "error" && errorId ? (errorIdLabel ?? errorId) : "";
+  const detailId = useId();
   const idAt = idLine ? idLine.indexOf(errorId ?? "") : -1;
   return (
     <div
@@ -67,6 +68,9 @@ export function SaveStatus({
           {(trigger) => (
             <Button
               {...trigger}
+              // The detail below is the explanation's one copy in the document; the open
+              // toggletip only shows it.
+              aria-describedby={detailId}
               className="save-status-component__state save-status-component__toggletip"
               appearance="ghost"
               tone="danger"
@@ -84,7 +88,7 @@ export function SaveStatus({
         </span>
       )}
       {(error || idLine) && (
-        <span className="save-status-component__detail">
+        <span id={detailId} className="save-status-component__detail">
           {error}
           {error && idLine && <br />}
           {idLine}
