@@ -613,6 +613,8 @@ describe("an expired example preview", () => {
 
 describe("a manuscript save whose answer is slow (D-F-R2-5)", () => {
   const SLOW = "Quiltor antwortet gerade langsam. Dein Text liegt als Entwurf in diesem Browser.";
+  const SLOW_NOT_KEPT =
+    "Quiltor antwortet gerade langsam. Lass dieses Fenster offen, bis gespeichert ist.";
   const status = () => document.querySelector<HTMLElement>(".app-save-status");
   const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
   const timedOut = () =>
@@ -677,13 +679,16 @@ describe("a manuscript save whose answer is slow (D-F-R2-5)", () => {
   });
 
   it("promises no draft where the draft is not kept", async () => {
-    refuseDraft();
+    // The device keeps nothing at all; a draft that does not fit has a message of its own.
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("Blocked.", "SecurityError");
+    });
     const { fail } = await saveThatHangs();
     await advance(SAVE_SLOW_HINT_MS);
-    expect(notice()).toHaveTextContent("saveSlowNoDraft");
+    expect(inNotice(SLOW_NOT_KEPT)).toBeVisible();
     expect(notice()).not.toHaveTextContent("Entwurf");
     await act(async () => fail(timedOut()));
     await screen.findByRole("button", { name: "Erneut versuchen" });
-    expect(status()).toHaveTextContent("saveSlowNoDraft");
+    expect(status()).toHaveTextContent(SLOW_NOT_KEPT);
   });
 });

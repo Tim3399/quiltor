@@ -91,7 +91,7 @@ export const shared = {
   saveUnreachable:
     "No connection to Quiltor. Your latest changes are kept as a draft in this browser.",
   saveSlow: "Quiltor is responding slowly. Your text is kept as a draft in this browser.",
-  saveSlowNoDraft: "[Placeholder saveSlowNoDraft: text to follow]",
+  saveSlowNotKept: "Quiltor is responding slowly. Keep this window open until your text is saved.",
   saveUnreachableNotKept:
     "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
   exitWorldSaveFailed:

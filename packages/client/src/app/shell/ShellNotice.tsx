@@ -107,7 +107,7 @@ export function ShellNotice({
     return (
       // The save status says "Speichert …" or "Nicht gespeichert"; this says why and where the text is.
       <Alert key="slow" tone="warning" role="status" aria-live="off">
-        {t(draftKept ? "saveSlow" : "saveSlowNoDraft")}
+        {t(draftKept ? "saveSlow" : "saveSlowNotKept")}
       </Alert>
     );
   }

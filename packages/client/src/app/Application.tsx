@@ -1222,7 +1222,7 @@ export function App() {
                 activeSave.failure instanceof NetworkFailure
                   ? t(draftKept ? "saveUnreachable" : "saveUnreachableNotKept")
                   : isSaveTimeout(activeSave.failure)
-                    ? t(draftKept ? "saveSlow" : "saveSlowNoDraft")
+                    ? t(draftKept ? "saveSlow" : "saveSlowNotKept")
                     : activeSave.error
               }
               errorId={activeSave.errorId}
