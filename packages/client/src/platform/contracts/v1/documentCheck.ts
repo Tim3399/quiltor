@@ -29,7 +29,16 @@ export function isDocumentV1(family: keyof typeof CODECS, value: unknown): boole
   return sentAndRead(family, value) !== undefined;
 }
 
-function sortedKeys(_key: string, value: unknown): unknown {
+/**
+ * A JSON replacer for comparing what documents say: keys in one order, and mentions without their
+ * ids. Every load gives the mentions found in the text ids of their own, so the same text loaded
+ * twice would otherwise differ in every chapter that names a figure (D-F-R2-3).
+ */
+export function comparableJson(key: string, value: unknown): unknown {
+  if (key === "mentions" && Array.isArray(value))
+    return value.map((mention) =>
+      mention && typeof mention === "object" ? { ...mention, id: undefined } : mention,
+    );
   if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
@@ -45,5 +54,5 @@ export function isSameDocumentV1(
 ): boolean {
   const [a, b] = [sentAndRead(family, one), sentAndRead(family, other)];
   if (a === undefined || b === undefined) return false;
-  return JSON.stringify(a, sortedKeys) === JSON.stringify(b, sortedKeys);
+  return JSON.stringify(a, comparableJson) === JSON.stringify(b, comparableJson);
 }

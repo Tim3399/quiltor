@@ -212,7 +212,7 @@ export const shared = {
   recoveryConflictTitle: "Konflikt vergleichen",
   recoveryConflictDescription:
     "Vergleiche deinen Entwurf mit der gespeicherten Fassung. Quiltor führt die Änderungen nicht automatisch zusammen.",
-  recoveryCompare: "Gespeicherte Fassung laden",
+  recoveryCompare: "Gespeicherte Fassung vergleichen",
   recoveryRefreshComparison: "Vergleich aktualisieren",
   recoveryComparing: "Lädt Vergleich …",
   recoveryComparisonFailed: "Die gespeicherte Fassung konnte nicht geladen werden.",

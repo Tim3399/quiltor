@@ -1,5 +1,5 @@
 import { removeAllAssistantHistory } from "../../modules/assistant";
-import { isSameDocumentV1, quiltorClient } from "../../platform";
+import { comparableJson, isSameDocumentV1, quiltorClient } from "../../platform";
 
 export type DocumentFamily = "manuscript" | "figures" | "storyboards";
 
@@ -609,7 +609,8 @@ export function draftChanges(
     for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
       const a = mine.get(id);
       const b = theirs.get(id);
-      if (a && b && JSON.stringify(a) === JSON.stringify(b)) continue;
+      if (a && b && JSON.stringify(a, comparableJson) === JSON.stringify(b, comparableJson))
+        continue;
       const name = String((a ?? b)?.[label] ?? "").trim();
       names.push(name || untitled);
     }

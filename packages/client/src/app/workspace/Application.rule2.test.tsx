@@ -196,7 +196,7 @@ async function editThenLoadAgain() {
 }
 
 async function authorizeDecision() {
-  fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
   fireEvent.click(
     await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
   );
@@ -402,7 +402,9 @@ describe("a load over unsaved figure or storyboard changes (rule 2, T-73)", () =
     await authorizeDecision();
     fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung übernehmen" }));
     // The figures still wait for their own decision, in a fresh dialog.
-    expect(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" })).toBeVisible();
+    expect(
+      await screen.findByRole("button", { name: "Gespeicherte Fassung vergleichen" }),
+    ).toBeVisible();
     expect(screen.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
     expect(screen.getByRole("status", { name: "figure count" })).toHaveTextContent("1");
     await authorizeDecision();

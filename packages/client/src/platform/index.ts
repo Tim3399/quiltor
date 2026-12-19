@@ -48,7 +48,7 @@ export {
 export type { OutcomeAttempt, OutcomeTracking } from "./application/outcome";
 export { isOutcomeUnknown, RestoreKeys } from "./application/requestKeys";
 export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
-export { isDocumentV1, isSameDocumentV1 } from "./contracts/v1/documentCheck";
+export { comparableJson, isDocumentV1, isSameDocumentV1 } from "./contracts/v1/documentCheck";
 export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";

@@ -413,7 +413,7 @@ test("Typed while a takeover is out, whichever way: compared, neither text is lo
   answer();
   await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
   expect(await stored(page, world.id)).toBe("Eins entwurf");
-  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  await page.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }).click();
   const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
   await expect(compared).toContainText("Eins neu");
   await expect(compared).toContainText("Eins entwurf");
@@ -487,7 +487,7 @@ test("Own save out while a takeover is answered, then lost: compared after the r
   await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
   await expect(page.getByRole("heading", { name: "Konflikt vergleichen" })).toBeVisible();
   expect(await stored(page, world.id)).toBe("Eins entwurf");
-  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  await page.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }).click();
   const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
   await expect(compared).toContainText("Eins entwurf");
   await expect(compared).toContainText("Eins A neu");
@@ -607,7 +607,7 @@ test("The world is deleted for good on another device: what is typed is kept at 
  * after the author has compared: their own version is kept here.
  */
 async function keepMineAfterComparing(page: Page, text: string) {
-  await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  await page.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }).click();
   const compared = page.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
   await expect(compared).toContainText(text);
   // Deciding is possible only once both versions are safe as a file.
