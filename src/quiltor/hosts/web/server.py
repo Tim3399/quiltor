@@ -347,6 +347,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._pending_cookies = []
         setattr(self, identity.REDIRECT_ATTR, None)
         self._response_status = 0
+        self._client_gone_type = ""
         self._sent_connection_header = False
         self._content_type = ""
         self._error_code = None
@@ -474,7 +475,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def send_exception(self, error: Exception) -> None:
         if _client_gone(error):
             # Nobody is left to answer: no 500, no storage.failed, no http.unhandled for a
-            # closed tab, whichever way the error came (D-F-R2-4, F-R2-4-1).
+            # closed tab, whichever way the error came (D-F-R2-4, F-R2-4-1). The route
+            # returns normally afterwards; the dispatcher still counts a failure (F-R2-4-3).
+            self._client_gone_type = type(error).__name__
             self.close_connection = True
             return
         if isinstance(error, WorldDamaged):
@@ -1082,6 +1085,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._request_body_read = False
         self._acts_on_world = False
         self._world_id = ""
+        self._client_gone_type = ""
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
         # whatever the client sent.
@@ -1181,13 +1185,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 setattr(exc, _LOGGED_ATTR, True)
                 self.send_exception(exc)
             else:
-                self.application.observability.metrics.increment(
-                    "http_requests_total",
-                    method=self.command,
-                    route=route,
-                    outcome=("failure" if self._response_status >= 400 else "success"),
-                    status=str(self._response_status),
-                )
+                if self._client_gone_type:
+                    # A route caught the walked-away browser and handed it to
+                    # send_exception: counted like the same error raised (F-R2-4-3).
+                    self.application.observability.metrics.increment(
+                        "http_requests_total",
+                        method=self.command,
+                        route=route,
+                        outcome="failure",
+                        error_type=self._client_gone_type,
+                    )
+                else:
+                    self.application.observability.metrics.increment(
+                        "http_requests_total",
+                        method=self.command,
+                        route=route,
+                        outcome=("failure" if self._response_status >= 400 else "success"),
+                        status=str(self._response_status),
+                    )
             finally:
                 elapsed = time.monotonic() - started
                 self.application.observability.metrics.observe(

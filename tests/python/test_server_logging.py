@@ -637,6 +637,27 @@ class UnhandledTests(_LiveServer):
                         errors = [line for line in self.capture.lines if line["level"] == "error"]
                         self.assertEqual(errors, [])
 
+    def test_a_browser_that_walked_away_counts_alike_caught_or_not(self):
+        """F-R2-4-3: a route that catches the error itself counts no success."""
+        metrics = self.application.observability.metrics
+        counted: list[dict[str, str]] = []
+
+        def increment(name: str, value: int = 1, **labels: str) -> None:
+            if name == "http_requests_total" and labels.get("route") == "/api/test-writes":
+                counted.append(labels)
+
+        for caught, began in itertools.product((False, True), repeat=2):
+            for raised in self.client_gone_errors():
+                with self.subTest(caught=caught, began=began, error=repr(raised)):
+                    counted.clear()
+                    with patch.object(metrics, "increment", side_effect=increment):
+                        self._write_fails(raised, began=began, caught=caught)
+                    self.assertEqual(len(counted), 1, counted)
+                    self.assertEqual(counted[0]["outcome"], "failure")
+                    self.assertEqual(counted[0]["error_type"], type(raised).__name__)
+                    self.assertNotIn("status", counted[0])
+                    self.assertEqual(self.only("http.access")["status"], 200 if began else 0)
+
     def test_another_write_failure_stays_unhandled(self):
         for caught, began in itertools.product((False, True), repeat=2):
             with self.subTest(caught=caught, began=began):
