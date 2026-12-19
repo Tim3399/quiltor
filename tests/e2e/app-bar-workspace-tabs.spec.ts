@@ -174,20 +174,22 @@ for (const width of [1100, 1140, 1180]) {
   });
 }
 
-for (const width of [1100, 1140, 1180]) {
+for (const width of [1100, 1140, 1180, 1440]) {
   test(`App bar at ${width} px: an ended session's third button leaves the bar whole`, async ({
     page,
   }) => {
     await openWorld(page, width, { failure: "session" });
-    // Recovery keeps its icon and its name where its label makes room.
-    await expect(
-      page.locator(".app-bar").getByRole("button", { name: "Entwurf retten" }),
-    ).toBeVisible();
+    // At every width recovery gives sign-in its label's room (D-691): an icon with its name,
+    // and its title for the pointer.
+    const recovery = page.locator(".app-bar").getByRole("button", { name: "Entwurf retten" });
+    await expect(recovery).toBeVisible();
+    await expect(recovery).toHaveAttribute("title", "Entwurf retten");
+    await expect(recovery.locator(".app-save-recovery__label")).toBeHidden();
     await expect(
       page.locator(".app-bar").getByRole("button", { name: "In neuem Tab anmelden" }),
     ).toBeVisible();
-    await expectTabsWholeAndContained(page, 1100);
-    await expectBrandClearOfTabs(page, 1100);
+    await expectTabsWholeAndContained(page, width);
+    await expectBrandClearOfTabs(page, width);
     const label = await whole(page, ".app-save-status .save-status-component__state");
     expect(label, `the error label is whole at ${width} px`).toBe(true);
   });

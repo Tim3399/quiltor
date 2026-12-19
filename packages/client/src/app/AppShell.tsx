@@ -162,11 +162,13 @@ export function AppShell({
   const now = useMinuteTick(showSavedAgo);
   const savedAgo = showSavedAgo && savedAt ? relativeTime(locale, savedAt, now) : null;
   const saveLabel = savedAgo ? t("savedAgo", { ago: savedAgo }) : t(SAVE_STATUS_LABEL_KEYS[phase]);
+  // An ended session's sign-in button takes recovery's label: recovery is then an icon.
+  const signInShown = phase === "error" && signInRequired && Boolean(onSignIn);
   return (
     <div className="app-frame" data-workspace={workspace} data-notice={notice ? "" : undefined}>
       <header
         className={`app-bar${phase === "error" ? " app-bar--save-error" : ""}${
-          phase === "error" && signInRequired && onSignIn ? " app-bar--sign-in" : ""
+          signInShown ? " app-bar--sign-in" : ""
         }`}
       >
         <div className="app-bar__leading">
@@ -305,6 +307,7 @@ export function AppShell({
               size="compact"
               icon={<ArchiveRestore />}
               aria-label={t("recoveryOpen")}
+              title={signInShown ? t("recoveryOpen") : undefined}
               onClick={onRecover}
             >
               <span className="app-save-recovery__label">{t("recoveryOpen")}</span>

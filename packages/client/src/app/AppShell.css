@@ -163,12 +163,10 @@
   flex-shrink: 0;
 }
 
-/* An ended session brings a third button, sign-in; with recovery beside it the bar runs out
-   below 1180 px. Recovery then keeps its icon and its accessible name (F-R2-1-5). */
-@media (max-width: 1179px) {
-  .app-bar--sign-in .app-save-recovery__label {
-    display: none;
-  }
+/* An ended session brings a third button, sign-in. Like the action labels (D-691), recovery then
+   shows its icon at every width and keeps its accessible name and its title (F-R2-1-5). */
+.app-bar--sign-in .app-save-recovery__label {
+  display: none;
 }
 
 @media (max-width: 1099px) {
