@@ -26,7 +26,7 @@ export const common = {
   errorStorageLocked:
     "The project is currently locked for writes. Your draft is preserved. Try again or rescue the draft.",
   worldPickerStorageLocked:
-    "The world is currently locked by another program. Try again in a moment.",
+    "This world is currently locked by another program. Try again in a moment.",
   errorStorageUnavailable: "Quiltor can't access its files right now. Try again in a moment.",
   errorStorageSchemaNewer:
     "This data comes from a newer version of Quiltor. Update Quiltor and try again. Your current state is unchanged.",
