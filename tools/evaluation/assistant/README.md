@@ -15,18 +15,18 @@ control under `models/` and `runtime/`.
 
 ## `run_local_stack.py`: exit codes and token rate
 
-| Exit | Meaning |
-| ---- | ------- |
-| 0 | Every case of every run passed and the world state stayed unchanged (`allPassed`). |
-| 1 | At least one case is red. The run and comparison reports are still written. |
-| 2 | Tool error: a process did not start or become ready, `run_scenarios.py` broke without a report, or the run was interrupted (Ctrl+C). |
-| 3 | Measurement disturbed, not judged: `--min-tokens-per-second <x>` was given and the median generation rate of the first 3 tasks is below `x`. |
+| Exit | Meaning                                                                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0    | Every case of every run passed and the world state stayed unchanged (`allPassed`).                                                           |
+| 1    | At least one case is red. The run and comparison reports are still written.                                                                  |
+| 2    | Tool error: a process did not start or become ready, `run_scenarios.py` broke without a report, or the run was interrupted (Ctrl+C).         |
+| 3    | Measurement disturbed, not judged: `--min-tokens-per-second <x>` was given and the median generation rate of the first 3 tasks is below `x`. |
 
 On every path, including errors and Ctrl+C, the last line of the log reads the
 generation rate from the llama.cpp `eval time … tokens per second` lines of
 `runtime.log` (prompt processing is not counted):
 
-```
+```text
 Token rate: median 9.02 tokens/s, minimum 7.80 tokens/s (tasks: 41)
 ```
 

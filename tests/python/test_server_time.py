@@ -213,7 +213,9 @@ class WorldTimesInUtcTest(unittest.TestCase):
     def test_a_damaged_world_without_a_file_time_carries_the_offset(self):
         # No file at all: the entry is dated now, as before, but with the offset.
         entry = damaged_worlds.damaged_entry("a" * 32, self.paths)
-        self.assertEqual(self._offset(entry["updated"]), timedelta(0))
+        updated = entry["updated"]
+        assert isinstance(updated, str)
+        self.assertEqual(self._offset(updated), timedelta(0))
 
     def test_an_assistant_interaction_carries_the_offset(self):
         database = Path(self.temp.name) / "world.sqlite3"
