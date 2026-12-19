@@ -236,7 +236,9 @@ test("a world another program holds is listed and only opens", async ({ page }) 
   expect(overflow).toBeLessThanOrEqual(0);
 
   await entry.click();
-  await expect(page.getByRole("alert")).toBeVisible();
+  // The picker has no draft to rescue: its own advice, not the editor's (T-439-2).
+  await expect(page.getByRole("alert")).toContainText("von einem anderen Programm gesperrt");
+  await expect(page.getByRole("alert")).not.toContainText("Entwurf");
   await expect(entry).toBeVisible();
 
   await page.getByRole("button", { name: "Papierkorb", exact: true }).click();

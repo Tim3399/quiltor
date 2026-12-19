@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DamagedWorldActions, WorldInfo } from "../../modules/story-world";
-import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { worldPickerErrorMessage } from "./worldPickerError";
 import { type LoadedWorldDocuments, linkedDocuments } from "./linkedDocuments";
 
 export type { LoadedWorldDocuments } from "./linkedDocuments";
@@ -90,7 +91,7 @@ export function useWorldSession(
         return true;
       } catch (error) {
         if (generation !== loadGeneration.current) return false;
-        setLoadError(applicationErrorMessage(error));
+        setLoadError(worldPickerErrorMessage(error));
         if (rejectOnFailure) throw error;
         return false;
       }
@@ -128,7 +129,7 @@ export function useWorldSession(
           return;
         }
         setWorlds([]);
-        setLoadError(applicationErrorMessage(error));
+        setLoadError(worldPickerErrorMessage(error));
       });
     return () => {
       active = false;
@@ -245,7 +246,7 @@ export function useWorldSession(
       setWorlds(result.worlds);
       setTrash(null);
     } catch (error) {
-      setLoadError(applicationErrorMessage(error));
+      setLoadError(worldPickerErrorMessage(error));
       await refreshAfterFailure(setWorlds, setTrash, { worlds: true });
       throw error;
     }
@@ -258,7 +259,7 @@ export function useWorldSession(
       setTrash(result.worlds);
     } catch (error) {
       setTrash([]);
-      setTrashError(applicationErrorMessage(error));
+      setTrashError(worldPickerErrorMessage(error));
     }
   }, []);
   const restore = useCallback(async (id: string) => {
@@ -273,7 +274,7 @@ export function useWorldSession(
       setTrash(trashed.worlds);
       return { purgeInterrupted: restored.purgeInterrupted === true };
     } catch (error) {
-      setTrashError(applicationErrorMessage(error));
+      setTrashError(worldPickerErrorMessage(error));
       await refreshAfterFailure(setWorlds, setTrash, { worlds: true, trash: true });
       throw error;
     }
@@ -285,7 +286,7 @@ export function useWorldSession(
       const result = await quiltorClient.application.worlds.listTrash();
       setTrash(result.worlds);
     } catch (error) {
-      setTrashError(applicationErrorMessage(error));
+      setTrashError(worldPickerErrorMessage(error));
       await refreshAfterFailure(setWorlds, setTrash, { trash: true });
       throw error;
     }
@@ -357,7 +358,7 @@ export function useWorldSession(
         if (generation === loadGeneration.current) setWorlds(result.worlds);
       })
       .catch((error) => {
-        if (generation === loadGeneration.current) setLoadError(applicationErrorMessage(error));
+        if (generation === loadGeneration.current) setLoadError(worldPickerErrorMessage(error));
       });
   }, []);
   // True only while the gateway still points at the selection these documents were loaded for.

@@ -27,6 +27,8 @@ export const common = {
     "Nicht genug Speicherplatz. Rette den Entwurf, schaffe Platz und versuche es erneut.",
   errorStorageLocked:
     "Das Projekt ist gerade für Schreibzugriffe gesperrt. Dein Entwurf bleibt erhalten. Versuche es erneut oder rette den Entwurf.",
+  worldPickerStorageLocked:
+    "Die Welt ist gerade von einem anderen Programm gesperrt. Versuche es gleich noch einmal.",
   errorStorageUnavailable:
     "Quiltor kann gerade nicht auf seine Dateien zugreifen. Versuche es gleich erneut.",
   errorStorageSchemaNewer:
