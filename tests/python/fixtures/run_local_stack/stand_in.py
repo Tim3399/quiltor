@@ -13,6 +13,7 @@ import sys
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 
 
 class _Ok(BaseHTTPRequestHandler):
@@ -25,8 +26,16 @@ class _Ok(BaseHTTPRequestHandler):
         pass
 
 
+class _Server(HTTPServer):
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind asks socket.getfqdn for a reverse lookup of the address;
+        # on the macOS runners that lookup outlasted run_local_stack's 30-second wait.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = "127.0.0.1", self.server_address[1]
+
+
 def serve(port: int) -> None:
-    HTTPServer(("127.0.0.1", port), _Ok).serve_forever()
+    _Server(("127.0.0.1", port), _Ok).serve_forever()
 
 
 def runtime() -> None:
