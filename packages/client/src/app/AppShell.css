@@ -168,6 +168,16 @@
 .app-bar--sign-in .app-save-recovery__label {
   display: none;
 }
+/* The three buttons and the full error label leave the tabs only a few pixels where the
+   interface font runs wider (macOS at 1100 px). The bar then takes the tighter gap and tab
+   padding it uses from 1050 px down; the tabs keep their labels. Both rules weigh one class, so
+   the narrower breakpoints below still win. */
+.app-bar--sign-in {
+  gap: var(--space-10);
+}
+:where(.app-bar--sign-in) .app-bar__workspace-button {
+  padding: 0 var(--space-10);
+}
 
 @media (max-width: 1099px) {
   .app-bar .global-action__content,

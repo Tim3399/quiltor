@@ -151,6 +151,13 @@
   .save-status-component {
     min-height: var(--control-touch);
   }
+  /* The failed label is a touch target too. Its box grows to the touch height around the
+     15 px label, and the negative margin hands the growth back, so the layout and the look
+     stay as they are: the button has no background or border. */
+  .save-status-component__toggletip.ui-button {
+    min-height: var(--control-touch);
+    margin-block: calc((15px - var(--control-touch)) / 2);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
