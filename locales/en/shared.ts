@@ -90,6 +90,8 @@ export const shared = {
     "Your session has ended. Sign in again in a new tab and keep this window open, or your latest changes may be lost.",
   saveUnreachable:
     "No connection to Quiltor. Your latest changes are kept as a draft in this browser.",
+  saveSlow: "Quiltor is responding slowly. Your text is kept as a draft in this browser.",
+  saveSlowNoDraft: "[Placeholder saveSlowNoDraft: text to follow]",
   saveUnreachableNotKept:
     "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
   exitWorldSaveFailed:

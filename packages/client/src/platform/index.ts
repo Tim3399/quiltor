@@ -44,6 +44,7 @@ export {
   BOOK_PDF_TIMEOUT_CODE,
   MANUSCRIPT_IMPORT_MAX_BYTES,
   NetworkFailure,
+  SAVE_TIMEOUT_CODE,
 } from "./application";
 export type { OutcomeAttempt, OutcomeTracking } from "./application/outcome";
 export { isOutcomeUnknown, RestoreKeys } from "./application/requestKeys";

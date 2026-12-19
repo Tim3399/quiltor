@@ -64,6 +64,7 @@ export {
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
   NetworkFailure,
+  SAVE_TIMEOUT_CODE,
 } from "./errors";
 export type {
   ChapterComparisonResult,

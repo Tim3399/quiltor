@@ -19,6 +19,7 @@ export type BlockedAction =
 export function ShellNotice({
   blocked,
   connectionLost,
+  slowSave = false,
   draftKept,
   noSpace,
   roomMade,
@@ -28,6 +29,8 @@ export function ShellNotice({
 }: {
   blocked: BlockedAction | null;
   connectionLost: boolean;
+  /** A manuscript save has no answer for a while, or was given up unconfirmed (D-F-R2-5). */
+  slowSave?: boolean;
   /** Everything unsaved is kept as a draft in this browser. */
   draftKept: boolean;
   /** It does not fit: what else takes up the space, and what the author can do about it. */
@@ -97,6 +100,14 @@ export function ShellNotice({
     return (
       <Alert key="room-made" tone="success" role="status">
         {t("draftSpaceFreed")}
+      </Alert>
+    );
+  }
+  if (slowSave && !connectionLost) {
+    return (
+      // The save status says "Speichert …" or "Nicht gespeichert"; this says why and where the text is.
+      <Alert key="slow" tone="warning" role="status" aria-live="off">
+        {t(draftKept ? "saveSlow" : "saveSlowNoDraft")}
       </Alert>
     );
   }

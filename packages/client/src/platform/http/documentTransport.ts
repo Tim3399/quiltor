@@ -1,6 +1,6 @@
 import type { WorldInfo } from "../../modules/story-world";
 import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
-import { ApplicationGatewayError } from "../application";
+import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
@@ -30,6 +30,29 @@ function staleDocumentSelection(): ApplicationGatewayError {
       retryable: true,
     },
   );
+}
+
+function saveTimedOut(): ApplicationGatewayError {
+  return new ApplicationGatewayError(
+    "The save got no answer in time, and the server does not hold its text.",
+    SAVE_TIMEOUT_CODE,
+    { category: "unavailable", retryable: true },
+  );
+}
+
+/**
+ * How long a save may go without an answer before it is given up, how long the question whether
+ * it arrived may take, and how to tell that the stored text is the one sent (D-F-R2-5).
+ */
+export interface SaveTimeout<TModel> {
+  afterMs: number;
+  clarifyMs: number;
+  same: (stored: TModel, sent: TModel) => boolean;
+}
+
+/** The time of day as the server reports a save, for a save confirmed by asking. */
+function timeOfDay(): string {
+  return new Date().toTimeString().slice(0, 8);
 }
 
 function responseRevision(response: Response): number | undefined {
@@ -71,15 +94,20 @@ export function createDocumentTransport<TModel extends object>(
     kind,
     decode,
     encode,
+    saveTimeout,
   }: {
     url: string;
     kind: DocumentKind;
     decode: (wire: unknown) => DecodedDocumentV1<TModel>;
     encode: (model: TModel, revision?: number) => object;
+    /** Only where a save may hang without the author being told (D-F-R2-5). */
+    saveTimeout?: SaveTimeout<TModel>;
   },
 ): VersionedDocumentGateway<TModel> {
   const peekSelections = new WeakMap<VersionedDocument<TModel>, HttpWorldSelection>();
-  const read = async (): Promise<{
+  const read = async (
+    signal?: AbortSignal,
+  ): Promise<{
     versioned: VersionedDocument<TModel>;
     selection: HttpWorldSelection;
   }> => {
@@ -87,6 +115,7 @@ export function createDocumentTransport<TModel extends object>(
     const response = await fetchOrFail(withSelectedWorldQuery(selection, url), {
       cache: "no-store",
       headers: { Accept: DOCUMENT_MEDIA_TYPE_V1 },
+      ...(signal ? { signal } : {}),
     });
     const data = await readJson(response);
     if (!response.ok) throw httpResponseError(response, data);
@@ -146,6 +175,7 @@ export function createDocumentTransport<TModel extends object>(
     on: Line,
     continues: readonly SaveMark[],
     onSent?: (mark: SaveMark) => void,
+    signal?: AbortSignal,
   ) => {
     // Everything up to the fetch runs before the first await, so the mark is known as soon as
     // the caller has its promise.
@@ -165,6 +195,7 @@ export function createDocumentTransport<TModel extends object>(
           : {}),
       },
       body,
+      ...(signal ? { signal } : {}),
     });
     const result = await readJson(response);
     if (!response.ok) throw httpResponseError(response, result);
@@ -237,16 +268,50 @@ export function createDocumentTransport<TModel extends object>(
     // Encoding first: what throws was never sent.
     const body = JSON.stringify(encode(data, expected));
     const stillHere = () => on === line && isCurrentWorldSelection(state, selection);
+    const limit = saveTimeout ? new AbortController() : undefined;
+    const timer = limit && setTimeout(() => limit.abort(), saveTimeout?.afterMs);
     try {
-      const result = await put(body, expected, on, []);
+      const result = await put(body, expected, on, [], undefined, limit?.signal);
       // An answer from before another version was loaded says nothing about that one.
       if (stillHere()) standOn(result.revision, on);
       return result;
     } catch (reason) {
+      if (limit?.signal.aborted) return await askWhetherStored(data, expected, on, stillHere);
       // The server has something else: what is sent from now on does not go on from here.
       if (isConflict(reason) && stillHere()) standOn(expected, newLine());
       throw reason;
+    } finally {
+      clearTimeout(timer);
     }
+  };
+
+  /**
+   * The answer to a save did not come in time: the server is asked, once, whether it holds the
+   * text sent -- nothing is sent again (D-F-R2-5). Only a newer version with that very text counts
+   * as saved; anything else, or no answer to the question either, is not saved. The line stays:
+   * a save tried again goes on from the one given up, even if that one arrives later (D-430).
+   */
+  const askWhetherStored = async (
+    data: TModel,
+    expected: number,
+    on: Line,
+    stillHere: () => boolean,
+  ) => {
+    if (!saveTimeout) throw saveTimedOut();
+    const question = new AbortController();
+    const timer = setTimeout(() => question.abort(), saveTimeout.clarifyMs);
+    let stored: VersionedDocument<TModel>;
+    try {
+      stored = (await read(question.signal)).versioned;
+    } catch {
+      throw saveTimedOut();
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!stillHere() || stored.revision <= expected || !saveTimeout.same(stored.document, data))
+      throw saveTimedOut();
+    standOn(stored.revision, on);
+    return { ok: true as const, zeit: timeOfDay(), revision: stored.revision };
   };
 
   const saveExpected = async (
