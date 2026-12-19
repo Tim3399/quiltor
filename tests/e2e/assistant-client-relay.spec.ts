@@ -496,7 +496,9 @@ test("A failed part leaves the rest and a note on what is missing", async ({ pag
   const note = drawer.locator(".assistant-missing");
   const line = "„Der Nebel“, das ganze Kapitel (die KI war nicht erreichbar)";
   const expectPartialResult = async () => {
-    await expect(note).toContainText("Nicht alles wurde gelesen.");
+    // This waits for the end of the job, not for a reaction of the page: four parts, and the
+    // server prepares each ticket in ~1.2 s on a busy Windows runner (D-CI-0a48-3).
+    await expect(note).toContainText("Nicht alles wurde gelesen.", { timeout: 20_000 });
     await expect(note.getByRole("listitem")).toHaveText([line]);
     await expect(note).toContainText("für dieses Kapitel noch einmal.");
     await expect(
