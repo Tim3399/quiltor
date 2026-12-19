@@ -48,6 +48,7 @@ from quiltor.infrastructure.identity import (
 from quiltor.infrastructure.inference.engine import LocalInferenceEngine
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
+from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.observability import (
     InMemoryMetrics,
@@ -597,6 +598,7 @@ def build_assistant_services(
         world_access=ApplicationAssistantWorldAccess(assistant, lifecycle),
         structured_logger=observability.logger,
         metrics=observability.metrics,
+        extraction_job_seconds=JOB_TOTAL_SECONDS,
         client_runtime_factory=client_runtime_factory(
             base=base,
             data=data,
