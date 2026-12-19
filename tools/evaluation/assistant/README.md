@@ -13,8 +13,9 @@ Run the default local suite from the repository root with
 `npm run test:assistant:local`. Model and runtime payloads remain outside source
 control under `models/` and `runtime/`.
 
-`--job-timeout <seconds>` (default 600) limits each assistant job on the clock,
-including the time the status requests take. `run_local_stack.py` passes it on to
+`--job-timeout <seconds>` (default 900) limits each assistant job on the clock,
+including the time the status requests take. The default is longer than the
+product's own limit for a chat job, so its "failed: timeout" stays visible. `run_local_stack.py` passes it on to
 `run_scenarios.py`.
 
 ## `run_local_stack.py`: exit codes and token rate

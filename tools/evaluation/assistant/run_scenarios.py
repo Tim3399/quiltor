@@ -169,7 +169,11 @@ def request(
         raise RuntimeError(f"{path} failed ({exc.code}): {code or detail}") from exc
 
 
-DEFAULT_JOB_TIMEOUT = 600.0
+# The product stops a chat job after 10 minutes, but checks that limit only before an
+# inference call, so a job can run about 12 minutes before it reports "failed: timeout".
+# The tool waits longer than that, so the evaluation sees the product's own timeout
+# instead of giving up first (D-T-399-3f-B).
+DEFAULT_JOB_TIMEOUT = 900.0
 
 
 def assistant_request(
@@ -226,7 +230,7 @@ def main() -> None:
         "--job-timeout",
         type=float,
         default=DEFAULT_JOB_TIMEOUT,
-        help="Seconds on the clock one assistant job may take (default: 600).",
+        help="Seconds on the clock one assistant job may take (default: %(default)g).",
     )
     args = parser.parse_args()
     request(args.base, "/api/worlds/open", {"id": args.world})

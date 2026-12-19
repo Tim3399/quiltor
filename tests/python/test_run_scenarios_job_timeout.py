@@ -72,10 +72,10 @@ class JobTimeoutTest(unittest.TestCase):
         self.assertEqual(result, {"message": "ok"})
         self.assertLess(elapsed, 30)
 
-    def test_default_limit_is_600_seconds(self) -> None:
-        self.assertEqual(run_scenarios.DEFAULT_JOB_TIMEOUT, 600.0)
+    def test_default_limit_is_900_seconds(self) -> None:
+        self.assertEqual(run_scenarios.DEFAULT_JOB_TIMEOUT, 900.0)
         result, error, _ = self.run_job(
-            timeout=run_scenarios.DEFAULT_JOB_TIMEOUT, poll_cost=1.0, done_after=590.0
+            timeout=run_scenarios.DEFAULT_JOB_TIMEOUT, poll_cost=1.0, done_after=890.0
         )
         self.assertIsNone(error)
         self.assertEqual(result, {"message": "ok"})

@@ -167,7 +167,8 @@ def main() -> int:
     parser.add_argument(
         "--job-timeout",
         type=float,
-        default=600.0,
+        # None keeps run_scenarios.py's DEFAULT_JOB_TIMEOUT, so the value lives in one place.
+        default=None,
         help="Seconds on the clock one assistant job may take; passed to run_scenarios.py.",
     )
     # Test hooks: stand-ins for the application, the seed and the scenario runner.
@@ -258,9 +259,9 @@ def main() -> int:
                 f"http://127.0.0.1:{app_port}",
                 "--world",
                 world_id,
-                "--job-timeout",
-                str(args.job_timeout),
             ]
+            if args.job_timeout is not None:
+                command.extend(["--job-timeout", str(args.job_timeout)])
             for case in args.cases or []:
                 command.extend(["--case", case])
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
