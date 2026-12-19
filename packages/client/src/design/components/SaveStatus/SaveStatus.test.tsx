@@ -54,6 +54,30 @@ describe("SaveStatus", () => {
     expect(document.querySelector(".ui-tooltip")).not.toHaveAttribute("hidden");
   });
 
+  it("reads the error id once with the toggletip open, too (F-R2-1-7)", () => {
+    const error = "Verbindung unterbrochen";
+    const idLine = "Fehler-ID: k3f9q2m8x1c7v4za";
+    render(
+      <SaveStatus
+        phase="error"
+        label="Nicht gespeichert"
+        error={error}
+        errorId="k3f9q2m8x1c7v4za"
+        errorIdLabel={idLine}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Nicht gespeichert" });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const description = trigger
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(description.split("k3f9q2m8x1c7v4za")).toHaveLength(2);
+    expect(description.split(error)).toHaveLength(2);
+  });
+
   it("offers to sign in again before retry, and only in the error phase", () => {
     const signIn = vi.fn();
     const { rerender } = render(

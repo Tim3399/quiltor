@@ -78,7 +78,18 @@ export function SaveStatus({
       {phase === "error" && error ? (
         // The explanation of a failure is otherwise only read out. The label is its one trigger,
         // for pointer, keyboard focus and touch alike; a tap on it saves nothing (A6a).
-        <Tooltip content={error} toggletip>
+        // The open toggletip stands in for the detail, so it carries the same: the sentence and,
+        // where there is one, the error id (F-R2-1-7).
+        <Tooltip
+          content={
+            <>
+              {error}
+              {idLine && <br />}
+              {idLine}
+            </>
+          }
+          toggletip
+        >
           {(trigger) => (
             <>
               <Button
