@@ -46,14 +46,18 @@ ClientRuntimeFactory = Callable[[dict[str, Any], dict[str, Any]], Any]
 ServerJobGate = Callable[[str], bool]
 
 
-#: How long a server-engine job may take, counted from its start, in every mode but the
-#: extraction (D-T-399-3f): past it no further inference call starts and the job fails as
-#: `timeout`. The longest legitimate chat job on CPU took 230 s (D-T-399-1).
+#: How long a server-engine job may take, counted from its start, unless it runs in parts
+#: (D-T-399-3f): past it no further inference call starts and the job fails as `timeout`.
+#: The longest legitimate single chat job on CPU took 230 s (D-T-399-1).
 SERVER_JOB_SECONDS = 10 * 60.0
 
-#: The one mode that may take longer: a whole manuscript read part by part. Its limit is
-#: passed in by the composition root (the relay's JOB_TOTAL_SECONDS).
-EXTRACTION_MODE = "world_extraction"
+
+def runs_in_parts(payload: dict[str, Any]) -> bool:
+    """Whether a job reads the manuscript part by part (`runBatches`): such a job may take
+    the long limit passed in by the composition root (the relay's JOB_TOTAL_SECONDS),
+    whatever its mode (D-T-399-3f-B2). The assistant route stores `runBatches` true for
+    every extraction (routes/assistant.py), and it is the only way a job is created."""
+    return bool(payload.get("runBatches"))
 
 
 class _DeadlineInference:
@@ -547,12 +551,12 @@ class AssistantJobRunner:
         self.structured_logger.event("warning", "assistant.result_discarded", job_id=job_id)
 
     @contextmanager
-    def _job_deadline(self, assistant: Any, engine: str, mode: str) -> Iterator[None]:
+    def _job_deadline(self, assistant: Any, engine: str, in_parts: bool) -> Iterator[None]:
         """Hold a server-engine job to its total time (D-T-399-3f); client engines keep the
         relay's own deadline. The server runtime computes one job at a time, so its engine
         is wrapped for this job and given back afterwards."""
         inference = getattr(assistant, "inference", None)
-        seconds = self._extraction_job_seconds if mode == EXTRACTION_MODE else SERVER_JOB_SECONDS
+        seconds = self._extraction_job_seconds if in_parts else SERVER_JOB_SECONDS
         if engine != SERVER or inference is None or seconds is None:
             yield
             return
@@ -578,7 +582,7 @@ class AssistantJobRunner:
             if not self.world_access.exists(owner_sub, world_id):
                 raise FileNotFoundError("The world for this assistant job no longer exists.")
             assistant.reload()
-            with self._job_deadline(assistant, engine, str(payload.get("mode") or "chat")):
+            with self._job_deadline(assistant, engine, runs_in_parts(payload)):
                 result = assistant.complete(
                     question,
                     payload.get("manuscript") or {},

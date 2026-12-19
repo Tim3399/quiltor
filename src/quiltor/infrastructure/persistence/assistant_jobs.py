@@ -47,8 +47,8 @@ JOB_RETENTION_DAYS = 7
 
 #: A client job running longer than this has no process any more: its engine ends it at
 #: JOB_TOTAL_SECONDS in whichever process runs it (T-437). Server jobs end themselves the same
-#: way, at JOB_TOTAL_SECONDS for an extraction and SERVER_JOB_SECONDS for every other mode
-#: (D-T-399-3f), checked before each inference call.
+#: way, at JOB_TOTAL_SECONDS for a job that runs in parts and SERVER_JOB_SECONDS for every
+#: other job (D-T-399-3f), checked before each inference call.
 ABANDONED_CLIENT_JOB_SECONDS = JOB_TOTAL_SECONDS + 600.0
 
 SCHEMA = """
