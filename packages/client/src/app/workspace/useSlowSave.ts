@@ -15,20 +15,25 @@ export function isSaveTimeout(reason: unknown): boolean {
 }
 
 /**
- * Whether the author is to be told that Quiltor answers slowly: a save is out for
- * SAVE_SLOW_HINT_MS without an answer, or it was given up and its arrival not confirmed. An
- * answer, or a new attempt, takes it back.
+ * What the author is to be told about a slow manuscript save: "waiting" while one request is out
+ * for SAVE_SLOW_HINT_MS without an answer, "given-up" once a save was given up and its arrival not
+ * confirmed. The clock is that of the request (F-R2-5-4): saves one after the other, each answered
+ * in time, are not slow together. An answer, or a new request, takes it back.
+ *
+ * @param request the request that is out now, a new value for each; null while none is.
  */
-export function useSlowSave(phase: SavePhase, failure: unknown): boolean {
-  const saving = phase === "saving";
-  const [slow, setSlow] = useState(false);
+export function useSlowSave(
+  request: number | null,
+  phase: SavePhase,
+  failure: unknown,
+): "waiting" | "given-up" | null {
+  const [slowFor, setSlowFor] = useState<number | null>(null);
   useEffect(() => {
-    if (!saving) return;
-    const timer = window.setTimeout(() => setSlow(true), SAVE_SLOW_HINT_MS);
-    return () => {
-      window.clearTimeout(timer);
-      setSlow(false);
-    };
-  }, [saving]);
-  return (saving && slow) || (phase === "error" && isSaveTimeout(failure));
+    if (request === null) return;
+    const timer = window.setTimeout(() => setSlowFor(request), SAVE_SLOW_HINT_MS);
+    return () => window.clearTimeout(timer);
+  }, [request]);
+  if (request !== null && slowFor === request) return "waiting";
+  if (phase === "error" && isSaveTimeout(failure)) return "given-up";
+  return null;
 }

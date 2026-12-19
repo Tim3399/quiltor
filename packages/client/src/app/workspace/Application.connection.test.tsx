@@ -678,6 +678,46 @@ describe("a manuscript save whose answer is slow (D-F-R2-5)", () => {
     expect(notice()).toBeNull();
   });
 
+  it("announces the hint once, politely, while the save is out (F-R2-5-3)", async () => {
+    const { fail } = await saveThatHangs();
+    await advance(SAVE_SLOW_HINT_MS);
+    const live = () => notice()?.querySelector("[aria-live]");
+    expect(live()).toHaveAttribute("aria-live", "polite");
+    expect(live()).toHaveTextContent(SLOW);
+    // Given up, the save status says the same sentence; the row stops announcing it.
+    await act(async () => fail(timedOut()));
+    await screen.findByRole("button", { name: "Erneut versuchen" });
+    expect(live()).toHaveAttribute("aria-live", "off");
+  });
+
+  it("times each request: saves one after the other, each answered in time, are not slow (F-R2-5-4)", async () => {
+    const answers: Array<() => void> = [];
+    save.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          answers.push(() => resolve(saved));
+        }),
+    );
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    type("Anfang");
+    while (save.mock.calls.length === 0) await advance(100);
+    await advance(5_000);
+    type("Anfang+");
+    await advance(5_000);
+    await act(async () => answers[0]());
+    while (save.mock.calls.length < 2) await advance(100);
+    // 19 s since the first request went out, 9 s since the second: nothing is slow.
+    await advance(9_000);
+    expect(notice()).toBeNull();
+    expect(status()).toHaveTextContent("Speichert …");
+    await advance(SAVE_SLOW_HINT_MS - 9_000);
+    expect(inNotice(SLOW)).toBeVisible();
+    await act(async () => answers[1]());
+    await waitFor(() => expect(status()).toHaveTextContent(/^Gespeichert/));
+    expect(notice()).toBeNull();
+  });
+
   it("promises no draft where the draft is not kept", async () => {
     // The device keeps nothing at all; a draft that does not fit has a message of its own.
     vi.spyOn(localStorage, "setItem").mockImplementation(() => {

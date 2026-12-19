@@ -311,7 +311,43 @@ export function createDocumentTransport<TModel extends object>(
     if (!stillHere() || stored.revision <= expected || !saveTimeout.same(stored.document, data))
       throw saveTimedOut();
     standOn(stored.revision, on);
-    return { ok: true as const, zeit: timeOfDay(), revision: stored.revision };
+    const world = await worldAsItIs(saveTimeout.clarifyMs);
+    return {
+      ok: true as const,
+      zeit: timeOfDay(),
+      revision: stored.revision,
+      ...(world ? { world } : {}),
+    };
+  };
+
+  /**
+   * The open world as the server lists it, for a save confirmed by asking: its own answer would
+   * have carried the world, had it made a preview of the example world real (F-R2-5-2). A world
+   * that is still a preview, or no answer, hands nothing on; the save stays saved.
+   */
+  const worldAsItIs = async (limitMs: number): Promise<WorldInfo | undefined> => {
+    const { worldId } = currentWorldSelection(state);
+    const question = new AbortController();
+    const timer = setTimeout(() => question.abort(), limitMs);
+    try {
+      const response = await fetchOrFail("/api/worlds", {
+        cache: "no-store",
+        signal: question.signal,
+      });
+      const data = (await readJson(response)) as { worlds?: unknown } | null;
+      if (!response.ok || !Array.isArray(data?.worlds)) return undefined;
+      const listed = data.worlds.find(
+        (entry) =>
+          entry !== null && typeof entry === "object" && (entry as { id?: unknown }).id === worldId,
+      );
+      if (listed === undefined) return undefined;
+      const world = decodeWorldInfoV1(listed);
+      return world.preview ? undefined : world;
+    } catch {
+      return undefined;
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const saveExpected = async (

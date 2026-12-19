@@ -1381,11 +1381,11 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     return { fetchMock, puts };
   }
 
-  async function loadedAtSeven(read: () => Promise<Response> | Response) {
+  async function loadedAtSeven(read: (url: string) => Promise<Response> | Response) {
     const server = serverThatHangs(() => response(manuscriptAtRevision(7), { ETag: '"7"' }));
     const manuscript = await application.manuscript.load();
-    server.fetchMock.mockImplementation((_url: string, init?: RequestInit) => {
-      if (init?.method !== "PUT") return Promise.resolve(read());
+    server.fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return Promise.resolve(read(url));
       return new Promise<Response>((_resolve, reject) => {
         init.signal?.addEventListener("abort", () =>
           reject(new DOMException("aborted", "AbortError")),
@@ -1471,6 +1471,37 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     const [writer, seq] = one["Quiltor-Save"].split(":");
     expect(two["Quiltor-Save"]).toBe(`${writer}:${Number(seq) + 1}`);
     expect(two["If-Match"]).toBe('"7"');
+  });
+
+  it("hands on the world, as a save's own answer does, so a preview made real is known (F-R2-5-2)", async () => {
+    const world = {
+      id: WORLD_ID,
+      title: "Meine Welt",
+      backupUrl: "",
+      updated: "2026-12-19T12:00:00",
+    };
+    const { manuscript, puts } = await loadedAtSeven((url: string) =>
+      url.startsWith("/api/worlds")
+        ? response({ ok: true, worlds: [world] })
+        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8, world });
+    expect(puts()).toHaveLength(1);
+  });
+
+  it("still says saved when the world cannot be read after the question", async () => {
+    const { manuscript } = await loadedAtSeven((url: string) =>
+      url.startsWith("/api/worlds")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const result = await saving;
+    expect(result).toMatchObject({ ok: true, revision: 8 });
+    expect(result).not.toHaveProperty("world");
   });
 
   it("puts no limit on the other documents", async () => {
