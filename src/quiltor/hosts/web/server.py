@@ -246,6 +246,15 @@ def _note_session(session) -> None:
 _LOGGED_ATTR = "_quiltor_logged_unhandled"
 
 
+def _client_gone(exc: BaseException) -> bool:
+    """The browser closed the connection (a cancelled upload, a closed tab): no defect.
+
+    On Windows, WSAECONNABORTED and WSAECONNRESET (10053, 10054) arrive as the
+    ConnectionAbortedError and ConnectionResetError named here.
+    """
+    return isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError))
+
+
 def _exception_text(exc: BaseException) -> str:
     """What an exception may say about itself in a log line.
 
@@ -338,6 +347,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._pending_cookies = []
         setattr(self, identity.REDIRECT_ATTR, None)
         self._response_status = 0
+        self._client_gone_type = ""
         self._sent_connection_header = False
         self._content_type = ""
         self._error_code = None
@@ -463,6 +473,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._world_id = world_id
 
     def send_exception(self, error: Exception) -> None:
+        if _client_gone(error):
+            # Nobody is left to answer: no 500, no storage.failed, no http.unhandled for a
+            # closed tab, whichever way the error came (D-F-R2-4, F-R2-4-1). The route
+            # returns normally afterwards; the dispatcher still counts a failure (F-R2-4-3).
+            self._client_gone_type = type(error).__name__
+            self.close_connection = True
+            return
         if isinstance(error, WorldDamaged):
             error = WorldDamaged(params=self._damaged_operation())
         response = http_errors.from_exception(error, held=self._is_held(error))
@@ -1068,6 +1085,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._request_body_read = False
         self._acts_on_world = False
         self._world_id = ""
+        self._client_gone_type = ""
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
         # whatever the client sent.
@@ -1101,6 +1119,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     outcome="failure",
                     error_type=type(exc).__name__,
                 )
+                if _client_gone(exc):
+                    # The browser walked away mid-request (D-F-R2-4): nobody is left to
+                    # answer and nothing failed here, so no http.unhandled line.
+                    setattr(exc, _LOGGED_ATTR, True)
+                    if self._response_status:
+                        raise
+                    self.close_connection = True
+                    return
                 fields: dict[str, Any] = {
                     "method": context.method,
                     "route": route,
@@ -1159,13 +1185,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 setattr(exc, _LOGGED_ATTR, True)
                 self.send_exception(exc)
             else:
-                self.application.observability.metrics.increment(
-                    "http_requests_total",
-                    method=self.command,
-                    route=route,
-                    outcome=("failure" if self._response_status >= 400 else "success"),
-                    status=str(self._response_status),
-                )
+                if self._client_gone_type:
+                    # A route caught the walked-away browser and handed it to
+                    # send_exception: counted like the same error raised (F-R2-4-3).
+                    self.application.observability.metrics.increment(
+                        "http_requests_total",
+                        method=self.command,
+                        route=route,
+                        outcome="failure",
+                        error_type=self._client_gone_type,
+                    )
+                else:
+                    self.application.observability.metrics.increment(
+                        "http_requests_total",
+                        method=self.command,
+                        route=route,
+                        outcome=("failure" if self._response_status >= 400 else "success"),
+                        status=str(self._response_status),
+                    )
             finally:
                 elapsed = time.monotonic() - started
                 self.application.observability.metrics.observe(
@@ -1432,7 +1469,7 @@ class Server(socketserver.ThreadingTCPServer):
         """
 
         exc = sys.exc_info()[1]
-        if isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)):
+        if exc is not None and _client_gone(exc):
             return
         if exc is None or getattr(exc, _LOGGED_ATTR, False):
             return

@@ -11,6 +11,7 @@ import contextlib
 import errno
 import http.client
 import io
+import itertools
 import json
 import logging
 import os
@@ -58,6 +59,8 @@ WIN32_ERRNO = {
     **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
     **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
     10024: errno.EMFILE,
+    10053: errno.ECONNABORTED,
+    10054: errno.ECONNRESET,
 }
 
 
@@ -587,6 +590,91 @@ class UnhandledTests(_LiveServer):
         unhandled = self.only("http.unhandled")
         self.assertEqual(unhandled["status"], 200)
         self.assertNotIn(CANARY, repr(self.capture.lines))
+
+    def _write_fails(self, raised: Exception, *, began: bool, caught: bool = False) -> None:
+        """A route whose answer cannot be written: `raised` comes out of the socket.
+
+        `caught`: the route catches it itself and hands it to send_exception, as the
+        routes that guard their own reading and writing do (F-R2-4-1).
+        """
+
+        def writes(handler, request, app):
+            try:
+                if began:
+                    handler.send_response(200)
+                    handler.send_header("Content-Length", "10")
+                    handler.end_headers()
+                raise raised
+            except Exception as exc:
+                if not caught:
+                    raise
+                handler.send_exception(exc)
+
+        logged_before = self.fresh()
+        with patch.dict(api_routes.GET, {"/api/test-writes": api_routes.Registration(writes)}):
+            with contextlib.suppress(http.client.HTTPException, OSError):
+                self.request("GET", "/api/test-writes")
+            self.wait_logged(lambda ids: len(ids) > logged_before)
+
+    def client_gone_errors(self) -> list[Exception]:
+        return [
+            BrokenPipeError(errno.EPIPE, CANARY),
+            ConnectionResetError(errno.ECONNRESET, CANARY),
+            ConnectionAbortedError(errno.ECONNABORTED, CANARY),
+            win32_error(10053, CANARY, None),
+            win32_error(10054, CANARY, None),
+        ]
+
+    def test_a_browser_that_walked_away_is_no_unhandled_failure(self):
+        """D-F-R2-4: a cancelled upload whose answer meets a closed socket."""
+        for caught in (False, True):
+            for began in (False, True):
+                for raised in self.client_gone_errors():
+                    with self.subTest(caught=caught, began=began, error=repr(raised)):
+                        self._write_fails(raised, began=began, caught=caught)
+                        self.assertEqual(self.lines("http.unhandled"), [])
+                        self.assertEqual(self.lines("storage.failed"), [])
+                        errors = [line for line in self.capture.lines if line["level"] == "error"]
+                        self.assertEqual(errors, [])
+
+    def test_a_browser_that_walked_away_counts_alike_caught_or_not(self):
+        """F-R2-4-3: a route that catches the error itself counts no success."""
+        metrics = self.application.observability.metrics
+        counted: list[dict[str, str]] = []
+
+        def increment(name: str, value: int = 1, **labels: str) -> None:
+            if name == "http_requests_total" and labels.get("route") == "/api/test-writes":
+                counted.append(labels)
+
+        for caught, began in itertools.product((False, True), repeat=2):
+            for raised in self.client_gone_errors():
+                with self.subTest(caught=caught, began=began, error=repr(raised)):
+                    counted.clear()
+                    with patch.object(metrics, "increment", side_effect=increment):
+                        self._write_fails(raised, began=began, caught=caught)
+                    self.assertEqual(len(counted), 1, counted)
+                    self.assertEqual(counted[0]["outcome"], "failure")
+                    self.assertEqual(counted[0]["error_type"], type(raised).__name__)
+                    self.assertNotIn("status", counted[0])
+                    self.assertEqual(self.only("http.access")["status"], 200 if began else 0)
+
+    def test_another_write_failure_stays_unhandled(self):
+        for caught, began in itertools.product((False, True), repeat=2):
+            with self.subTest(caught=caught, began=began):
+                self._write_fails(ValueError(CANARY), began=began, caught=caught)  # closed file
+                line = self.only("http.unhandled")
+                self.assertEqual(line["level"], "error")
+                self.assertEqual(line["error_type"], "ValueError")
+
+    def test_handle_error_skips_a_browser_that_walked_away(self):
+        for raised in self.client_gone_errors():
+            with self.subTest(error=repr(raised)):
+                self.fresh()
+                try:
+                    raise raised
+                except OSError:
+                    self.httpd.handle_error(cast(Any, None), ("127.0.0.1", 0))
+                self.assertEqual(self.lines("http.unhandled"), [])
 
     def test_handle_error_writes_a_structured_line_instead_of_a_plain_traceback(self):
         self.fresh()
