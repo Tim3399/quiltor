@@ -164,6 +164,12 @@ def main() -> int:
             f"of the first {RATE_JUDGE_AFTER_TASKS} tasks is below this value."
         ),
     )
+    parser.add_argument(
+        "--job-timeout",
+        type=float,
+        default=600.0,
+        help="Seconds on the clock one assistant job may take; passed to run_scenarios.py.",
+    )
     # Test hooks: stand-ins for the application, the seed and the scenario runner.
     parser.add_argument(
         "--app", type=Path, default=ROOT / "apps" / "web" / "server.py", help=argparse.SUPPRESS
@@ -252,6 +258,8 @@ def main() -> int:
                 f"http://127.0.0.1:{app_port}",
                 "--world",
                 world_id,
+                "--job-timeout",
+                str(args.job_timeout),
             ]
             for case in args.cases or []:
                 command.extend(["--case", case])
