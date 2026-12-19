@@ -276,7 +276,7 @@ export function createDocumentTransport<TModel extends object>(
       if (stillHere()) standOn(result.revision, on);
       return result;
     } catch (reason) {
-      if (limit?.signal.aborted) return await askWhetherStored(data, expected, on, stillHere);
+      if (limit?.signal.aborted) return await askWhetherStored(data, expected, stillHere);
       // The server has something else: what is sent from now on does not go on from here.
       if (isConflict(reason) && stillHere()) standOn(expected, newLine());
       throw reason;
@@ -291,12 +291,7 @@ export function createDocumentTransport<TModel extends object>(
    * as saved; anything else, or no answer to the question either, is not saved. The line stays:
    * a save tried again goes on from the one given up, even if that one arrives later (D-430).
    */
-  const askWhetherStored = async (
-    data: TModel,
-    expected: number,
-    on: Line,
-    stillHere: () => boolean,
-  ) => {
+  const askWhetherStored = async (data: TModel, expected: number, stillHere: () => boolean) => {
     if (!saveTimeout) throw saveTimedOut();
     const question = new AbortController();
     const timer = setTimeout(() => question.abort(), saveTimeout.clarifyMs);
