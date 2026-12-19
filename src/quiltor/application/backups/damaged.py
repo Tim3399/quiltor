@@ -22,6 +22,7 @@ from quiltor.application.backups.repeats import RestoreRepeats, restore_what
 from quiltor.application.backups.types import BackupAuthorization
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.errors import ApplicationConflict
+from quiltor.application.server_time import wire_time
 from quiltor.application.telemetry import UseCaseObserver
 
 Source = Literal["version", "local", "server"]
@@ -168,7 +169,7 @@ class DamagedWorldRecovery:
         versions = [
             {
                 "id": entry["id"],
-                "created": entry.get("created", ""),
+                "created": wire_time(entry.get("created", "")),
                 "message": entry.get("message", ""),
             }
             for entry in reversed(entries or [])
@@ -200,7 +201,7 @@ class DamagedWorldRecovery:
             "snapshots": [
                 {
                     "id": entry["id"],
-                    "created": entry.get("created", ""),
+                    "created": wire_time(entry.get("created", "")),
                     "title": entry.get("title", ""),
                 }
                 for entry in reversed(snapshots)
