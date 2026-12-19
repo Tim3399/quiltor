@@ -1,0 +1,201 @@
+import type { Page } from "@playwright/test";
+import { DICTIONARIES } from "../world/index.mjs";
+import { fulfillRevisionConflict } from "./support/application-api";
+import { mockExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/transient-network";
+
+/*
+ * The workspace tabs are the last thing in the app bar to give way (F-R2-1). Between the
+ * breakpoint that hides the action labels and the width where everything fits, a long world
+ * name and the "saved a minute ago" status once squeezed the five tabs down to "T…", "Fi…".
+ * The name, the status and the action labels must give way first -- and only where the room
+ * is really missing. A failed save (A6a) stays whole and explains itself on demand.
+ */
+
+const WORKSPACES = ["Text", "Figuren", "Timeline", "Orte", "Storyboard"] as const;
+const CONFLICT =
+  "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.";
+const LONG_NAME = DICTIONARIES.de["x.world.long-title"];
+const SHORT_NAME = DICTIONARIES.de["x.world.short-title"];
+
+async function openWorld(
+  page: Page,
+  width: number,
+  { title = LONG_NAME, conflict = false }: { title?: string; conflict?: boolean } = {},
+) {
+  await page.clock.install({ time: new Date("2026-01-01T10:00:00") });
+  await page.setViewportSize({ width, height: 800 });
+  await page.addInitScript(() => {
+    localStorage.setItem("quiltor-theme", "light");
+    localStorage.setItem("quiltor-interface-language", "de");
+  });
+  await mockExampleWorld(page, {
+    include: ["base", "edge"],
+    world: { id: "example-world", title, backupUrl: "", updated: "2026-01-12T09:30:00Z" },
+  });
+  if (conflict) {
+    // A second tab has saved the chapter meanwhile (T-421): this tab's save is refused.
+    await page.route("**/api/manuscript*", (route) =>
+      route.request().method() === "GET" ? route.fallback() : fulfillRevisionConflict(route, 1, 2),
+    );
+  }
+  await page.goto("/?world=example-world");
+  await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
+  // One edit; the autosave waits a moment before it writes.
+  await page.getByLabel("Kapiteltext").click();
+  await page.keyboard.type(" ");
+  const status = page.locator(".app-save-status");
+  await page.clock.runFor(5_000);
+  if (conflict) {
+    await expect(status).toHaveAttribute("data-phase", "error", { timeout: 15_000 });
+    return;
+  }
+  await expect(status).toHaveAttribute("data-phase", "saved", { timeout: 15_000 });
+  // A minute later the status says when.
+  await expect(async () => {
+    await page.clock.runFor(30_000);
+    await expect(status).toHaveText("Gespeichert · vor 1 Min.", { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+}
+
+/** No part of the element is cut short: every box inside it fits its own width. */
+function whole(page: Page, selector: string) {
+  return page
+    .locator(selector)
+    .evaluate((element) =>
+      [element, ...element.querySelectorAll<HTMLElement>("*")].every(
+        (part) => part.scrollWidth <= part.clientWidth,
+      ),
+    );
+}
+
+async function expectTabsWholeAndContained(page: Page, width: number) {
+  const bar = page.locator(".app-bar");
+  for (const name of WORKSPACES) {
+    const tab = bar.getByRole("button", { name, exact: true });
+    await expect(tab).toBeVisible();
+    const fit = await tab.evaluate((button) =>
+      [button, ...button.querySelectorAll<HTMLElement>("*")].every(
+        (part) => part.scrollWidth <= part.clientWidth,
+      ),
+    );
+    expect(fit, `the tab "${name}" shows its whole label at ${width} px`).toBe(true);
+  }
+  const contained = await bar.evaluate((element) => {
+    const box = element.getBoundingClientRect();
+    return [...element.querySelectorAll<HTMLElement>("button, [role=status], [role=alert]")].every(
+      (child) => {
+        const rect = child.getBoundingClientRect();
+        return rect.width === 0 || (rect.left >= box.left - 0.5 && rect.right <= box.right + 0.5);
+      },
+    );
+  });
+  expect(contained, `nothing runs out of the app bar at ${width} px`).toBe(true);
+}
+
+async function expectActionLabels(page: Page) {
+  const labels = page.locator(".app-bar .global-action__content");
+  for (const text of ["Assistent", "Suche"]) {
+    await expect(labels.filter({ hasText: text }), `"${text}" stands in the bar`).toBeVisible();
+  }
+}
+
+for (const width of [1100, 1140, 1180, 1240]) {
+  test(`App bar at ${width} px: a long world name leaves the five tabs whole`, async ({ page }) => {
+    await openWorld(page, width);
+    await expectTabsWholeAndContained(page, width);
+  });
+
+  test(`App bar at ${width} px: a save conflict leaves the tabs and the error whole`, async ({
+    page,
+  }) => {
+    await openWorld(page, width, { conflict: true });
+    await expectTabsWholeAndContained(page, width);
+    const label = await whole(page, ".app-save-status .save-status-component__state");
+    expect(label, `the error label is whole at ${width} px`).toBe(true);
+  });
+}
+
+for (const width of [1100, 1280, 1440]) {
+  for (const [name, title] of [
+    ["short", SHORT_NAME],
+    ["long", LONG_NAME],
+  ] as const) {
+    test(`App bar at ${width} px, ${name} name: a save conflict hides the action labels`, async ({
+      page,
+    }) => {
+      await openWorld(page, width, { title, conflict: true });
+      await expectTabsWholeAndContained(page, width);
+      // The error takes the labels' place at every width (D-691); the actions keep their icons.
+      const labels = page.locator(".app-bar .global-action__content");
+      for (const [text, name] of [
+        ["Assistent", "Lokalen Assistenten öffnen"],
+        ["Suche", "Suche öffnen"],
+      ]) {
+        await expect(labels.filter({ hasText: text }), `"${text}" makes room`).toBeHidden();
+        const action = page.locator(".app-bar").getByRole("button", { name, exact: true });
+        await expect(action).toBeVisible();
+      }
+      const label = await whole(page, ".app-save-status .save-status-component__state");
+      expect(label, `the error label is whole at ${width} px`).toBe(true);
+    });
+  }
+}
+
+for (const width of [1280, 1440]) {
+  test(`App bar at ${width} px: a short world name keeps the brand at its resting width`, async ({
+    page,
+  }) => {
+    await openWorld(page, width, { title: SHORT_NAME });
+    await expectActionLabels(page);
+    const brand = await page.locator(".app-bar .brand").evaluate((el) => el.clientWidth);
+    expect(brand, "the brand keeps its 132 px resting width").toBeGreaterThanOrEqual(132);
+  });
+}
+
+test("A save conflict explains itself from its label, by keyboard, and saves nothing", async ({
+  page,
+}) => {
+  await openWorld(page, 1280, { conflict: true });
+  let saves = 0;
+  page.on("request", (request) => {
+    if (request.url().includes("/api/manuscript") && request.method() !== "GET") saves += 1;
+  });
+  // The label is a button named by its own visible text; it only opens the explanation.
+  const label = page.getByRole("button", { name: "Nicht gespeichert", exact: true });
+  await expect(label).toHaveAttribute("aria-expanded", "false");
+  await page.locator(".app-bar").getByRole("button", { name: "Suche öffnen", exact: true }).focus();
+  await expect(async () => {
+    await page.keyboard.press("Tab");
+    await expect(label).toBeFocused({ timeout: 200 });
+  }).toPass({ timeout: 10_000 });
+  await expect(page.getByRole("tooltip")).toHaveText(CONFLICT);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("tooltip")).toBeHidden();
+  await expect(label).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("tooltip")).toHaveText(CONFLICT);
+  await expect(label).toHaveAttribute("aria-expanded", "true");
+  await page.clock.runFor(5_000);
+  expect(saves, "Enter on the label starts no save").toBe(0);
+  // The retry button carries no second copy of the text.
+  await expect(page.getByRole("tooltip", { includeHidden: true })).toHaveCount(1);
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("A save conflict explains itself when its label is tapped, and saves nothing", async ({
+    page,
+  }) => {
+    await openWorld(page, 1280, { conflict: true });
+    let saves = 0;
+    page.on("request", (request) => {
+      if (request.url().includes("/api/manuscript") && request.method() !== "GET") saves += 1;
+    });
+    await page.getByRole("button", { name: "Nicht gespeichert", exact: true }).tap();
+    await expect(page.getByRole("tooltip")).toHaveText(CONFLICT);
+    await page.clock.runFor(5_000);
+    expect(saves, "a tap on the label starts no save").toBe(0);
+  });
+});

@@ -215,4 +215,6 @@ export const texts = {
   "chk.b-spaet-figur": "Die Prüferin hieß Thea Marsk",
   "chk.b-spaet-ereignis": "Das Gezeitenarchiv ist versiegelt",
   "chk.b-datum-siegel": "Am Zweitflut, dem sechsten Springmond",
+  "x.world.short-title": "Ilm",
+  "x.world.long-title": "Rundgang grosse Welt",
 };

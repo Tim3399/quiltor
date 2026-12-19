@@ -47,7 +47,8 @@ describe("SaveStatus", () => {
       />,
     );
     const buttons = screen.getAllByRole("button").map((button) => button.textContent);
-    expect(buttons).toEqual(["In neuem Tab anmelden", "Erneut versuchen"]);
+    // The label itself is a button too: it opens the explanation (A6a).
+    expect(buttons).toEqual(["Nicht gespeichert", "In neuem Tab anmelden", "Erneut versuchen"]);
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
     expect(signIn).toHaveBeenCalledOnce();
 
