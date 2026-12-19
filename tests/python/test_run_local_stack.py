@@ -15,6 +15,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "evaluation" / "assistant" / "run_local_stack.py"
 STAND_IN = Path(__file__).resolve().parent / "fixtures" / "run_local_stack" / "stand_in.py"

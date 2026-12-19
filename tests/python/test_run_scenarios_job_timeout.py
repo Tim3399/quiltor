@@ -7,6 +7,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 ROOT = Path(__file__).resolve().parents[2]
 TOOL = ROOT / "tools" / "evaluation" / "assistant" / "run_scenarios.py"
 
