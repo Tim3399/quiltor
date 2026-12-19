@@ -472,6 +472,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._world_id = world_id
 
     def send_exception(self, error: Exception) -> None:
+        if _client_gone(error):
+            # Nobody is left to answer: no 500, no storage.failed, no http.unhandled for a
+            # closed tab, whichever way the error came (D-F-R2-4, F-R2-4-1).
+            self.close_connection = True
+            return
         if isinstance(error, WorldDamaged):
             error = WorldDamaged(params=self._damaged_operation())
         response = http_errors.from_exception(error, held=self._is_held(error))
