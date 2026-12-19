@@ -386,7 +386,9 @@ describe("a draft kept from an earlier visit", () => {
 
   const decide = async (choice: string) => {
     vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
-    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Gespeicherte Fassung vergleichen" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
     );

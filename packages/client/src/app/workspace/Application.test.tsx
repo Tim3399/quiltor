@@ -219,7 +219,7 @@ describe("application save barriers", () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "Zur Weltauswahl" }));
       await screen.findByText("Konflikt");
       fireEvent.click(screen.getByRole("button", { name: "Entwurf retten" }));
-      fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung laden" }));
+      fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
       await screen.findByRole("heading", { name: "Gespeicherte Planung" });
       fireEvent.click(
         screen.getByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),

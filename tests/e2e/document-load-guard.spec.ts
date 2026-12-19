@@ -169,7 +169,7 @@ for (const pending of [false, true]) {
       await second.getByRole("button", { name: "Entwurf retten", exact: true }).click();
       const recovery = second.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
       await recovery
-        .getByRole("button", { name: "Gespeicherte Fassung laden", exact: true })
+        .getByRole("button", { name: "Gespeicherte Fassung vergleichen", exact: true })
         .click();
       await expect(recovery).toContainText("Sitzung A.");
       const downloaded = second.waitForEvent("download");

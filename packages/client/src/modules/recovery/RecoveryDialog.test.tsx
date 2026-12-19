@@ -178,7 +178,7 @@ describe("failed-save recovery", () => {
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
     view.rerender(
       <I18nProvider>
         <RecoveryDialog
@@ -218,7 +218,7 @@ describe("failed-save recovery", () => {
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
     await screen.findByText(/Gespeicherter Text/);
     const keep = screen.getByRole("button", {
       name: "Meinen Entwurf als neue Fassung speichern",
@@ -277,7 +277,7 @@ describe("failed-save recovery", () => {
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
     await screen.findByText(/Gespeicherter Text/);
     fireEvent.click(screen.getByRole("button", { name: "Beide Fassungen als JSON herunterladen" }));
     view.rerender(
@@ -325,7 +325,7 @@ describe("failed-save recovery", () => {
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
 
     expect(await screen.findByText("Diese Entscheidung betrifft: Welt und Figuren.")).toBeVisible();
     const disclosures = screen.getAllByText("Planungsdaten vollständig anzeigen");

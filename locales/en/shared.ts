@@ -207,7 +207,7 @@ export const shared = {
   recoveryConflictTitle: "Compare conflict",
   recoveryConflictDescription:
     "Compare your draft with the saved version. Quiltor does not merge the changes automatically.",
-  recoveryCompare: "Load saved version",
+  recoveryCompare: "Compare with saved version",
   recoveryRefreshComparison: "Refresh comparison",
   recoveryComparing: "Loading comparison …",
   recoveryComparisonFailed: "The saved version could not be loaded.",

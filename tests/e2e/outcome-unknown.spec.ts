@@ -270,7 +270,7 @@ test("Typed after the loss: the text stays, the comparison opens, the server kee
   await expect(loadButton(page)).toHaveCount(0);
   await page.unroute("**/api/manuscript?*");
   await compareButton(page).click();
-  await conflict(page).getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  await conflict(page).getByRole("button", { name: "Gespeicherte Fassung vergleichen" }).click();
   await expect(conflict(page)).toContainText("Text jetzt und mehr");
   await expect(conflict(page)).toContainText("Text alt");
   expect((await payload(page, id, "manuscript")).chapters[0].body).toBe("Text alt");
@@ -350,7 +350,7 @@ for (const width of [1440, 390])
       await expect(dialog.getByText(UNSAVED)).toBeVisible(NEXT_LOOK);
       await page.unroute("**/api/manuscript?*");
       await compareButton(page).click();
-      const load = page.getByRole("button", { name: "Gespeicherte Fassung laden" });
+      const load = page.getByRole("button", { name: "Gespeicherte Fassung vergleichen" });
       await expect(load).toBeVisible();
       await expect(dialog).toHaveCount(0);
       await expect
@@ -621,7 +621,7 @@ test("A word composed in the text and not saved is kept for the comparison (F-44
   await expect(loadButton(page)).toBeVisible(NEXT_LOOK);
   await composeWord(page);
   await loadButton(page).or(compareButton(page)).click();
-  await conflict(page).getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+  await conflict(page).getByRole("button", { name: "Gespeicherte Fassung vergleichen" }).click();
   await expect(conflict(page)).toContainText("Text jetzt Wort");
   await expect(conflict(page)).toContainText("Text alt");
   expect((await payload(page, id, "manuscript")).chapters[0].body).toBe("Text alt");

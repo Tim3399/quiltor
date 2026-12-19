@@ -306,7 +306,9 @@ describe("a save the server did not confirm", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Gespeicherte Fassung vergleichen" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
     );
@@ -1044,7 +1046,9 @@ describe("the author's own version, saved from the comparison", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Gespeicherte Fassung vergleichen" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
     );
@@ -1070,7 +1074,9 @@ describe("the author's own version, saved from the comparison", () => {
     fireEvent.click(
       await screen.findByRole("button", { name: "Entwurf retten" }, { timeout: 3000 }),
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Gespeicherte Fassung laden" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Gespeicherte Fassung vergleichen" }),
+    );
     fireEvent.click(
       await screen.findByRole("button", { name: "Beide Fassungen als JSON herunterladen" }),
     );

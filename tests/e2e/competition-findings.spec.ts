@@ -227,7 +227,9 @@ test("Two real sessions preserve both drafts before resolving a stale write", as
     await expect(second.getByLabel("Kapiteltext")).toContainText("Sitzung B.");
     await second.getByRole("button", { name: "Entwurf retten", exact: true }).click();
     const recovery = second.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
-    await recovery.getByRole("button", { name: "Gespeicherte Fassung laden", exact: true }).click();
+    await recovery
+      .getByRole("button", { name: "Gespeicherte Fassung vergleichen", exact: true })
+      .click();
     await expect(recovery).toContainText("Sitzung A.");
     await expect(recovery).toContainText("Sitzung B.");
     const keepLocal = recovery.getByRole("button", {

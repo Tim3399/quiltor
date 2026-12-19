@@ -211,7 +211,7 @@ test.describe("leaving on purpose", () => {
     await signIn(page);
     await page.goto(`/?world=${worldId}`);
     await page.getByRole("button", { name: "Entwurf übernehmen" }).click();
-    await page.getByRole("button", { name: "Gespeicherte Fassung laden" }).click();
+    await page.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }).click();
     await page.getByRole("button", { name: "Beide Fassungen als JSON herunterladen" }).click();
     const keep = page.getByRole("button", { name: "Meinen Entwurf als neue Fassung speichern" });
     await expect(keep).toBeEnabled();
