@@ -1,5 +1,5 @@
 import { removeAllAssistantHistory } from "../../modules/assistant";
-import { isSameDocumentV1, quiltorClient } from "../../platform";
+import { comparableJson, isSameDocumentV1, quiltorClient } from "../../platform";
 
 export type DocumentFamily = "manuscript" | "figures" | "storyboards";
 
@@ -592,23 +592,6 @@ function entries(document: unknown, key: string): Map<string, Named> {
 }
 
 /**
- * An entry as the author sees it: keys in one order, and mentions without their ids. Every load
- * gives the mentions found in the text ids of their own, so a draft of an earlier page would
- * otherwise differ in every chapter that names a figure (D-F-R2-3).
- */
-function comparable(entry: Named): string {
-  return JSON.stringify(entry, (key, value) => {
-    if (key === "mentions" && Array.isArray(value))
-      return value.map((mention) =>
-        mention && typeof mention === "object" ? { ...mention, id: undefined } : mention,
-      );
-    if (value && typeof value === "object" && !Array.isArray(value))
-      return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
-    return value;
-  });
-}
-
-/**
  * What a draft changes against the version loaded now: the names of the chapters (manuscript),
  * elements (figures) or boards and cards (storyboards) that differ, were added or were
  * removed. This is what the offer shows, so the author knows what adopting it touches.
@@ -626,7 +609,8 @@ export function draftChanges(
     for (const id of new Set([...mine.keys(), ...theirs.keys()])) {
       const a = mine.get(id);
       const b = theirs.get(id);
-      if (a && b && comparable(a) === comparable(b)) continue;
+      if (a && b && JSON.stringify(a, comparableJson) === JSON.stringify(b, comparableJson))
+        continue;
       const name = String((a ?? b)?.[label] ?? "").trim();
       names.push(name || untitled);
     }
