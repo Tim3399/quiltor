@@ -69,6 +69,7 @@ from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
 from quiltor.infrastructure.platform.restore_staging import restore_staging
@@ -975,7 +976,7 @@ class SnapshotStore:
             item: dict[str, Any] = {
                 "hash": entry["id"],
                 "shortHash": entry["id"][:8],
-                "date": datetime.fromisoformat(entry["created"]).isoformat(timespec="seconds"),
+                "date": wire_time(entry["created"]),
                 "subject": message,
                 "kind": kind,
             }
@@ -1347,7 +1348,7 @@ class SnapshotStore:
                 {
                     "hash": entry["id"],
                     "shortHash": entry["id"][:8],
-                    "date": datetime.fromisoformat(entry["created"]).isoformat(timespec="seconds"),
+                    "date": wire_time(entry["created"]),
                     "subject": message,
                     "kind": labels.get(entry["id"]) or message_kind(message),
                     "change": change,

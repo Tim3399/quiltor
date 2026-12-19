@@ -199,7 +199,7 @@ class BackupUseCases:
             keep_before_restore(self._history, self._local, context, location)
         entry, fetch = self._versions.source(context, snapshot_id, authorization, stock)
 
-        answer = {**restore_answer(entry), "created": entry.get("created", "")}
+        answer = restore_answer(entry, dated=True)
         request = RestoreRequest(request_key, what, answer) if request_key else None
         adopt_mirrors(self._local, location)
         with server_content():

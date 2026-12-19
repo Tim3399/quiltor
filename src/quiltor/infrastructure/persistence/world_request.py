@@ -28,6 +28,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.server_time import wire_time, wire_timestamp
 from quiltor.application.worlds.errors import ConflictingWorldRequest, WorldRequestClaimed
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -110,7 +111,7 @@ def find_requested_world(
         "id": world_id,
         "title": values.get("world_title", ""),
         "backupUrl": values.get("backup_endpoint", ""),
-        "updated": datetime.fromtimestamp(path.stat().st_mtime).isoformat(),
+        "updated": wire_timestamp(path.stat().st_mtime),
     }
 
 
@@ -224,7 +225,7 @@ def create_requested_world(
             "id": world_id,
             "title": clean,
             "backupUrl": repository,
-            "updated": datetime.now().isoformat(),
+            "updated": wire_time(datetime.now()),
         }
     found = find_requested_world(paths, owner_sub, SCOPE_CREATE, key, fingerprint)
     if found is None:  # it was there a moment ago and is gone again

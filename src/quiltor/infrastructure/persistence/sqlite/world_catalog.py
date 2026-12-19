@@ -14,6 +14,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from quiltor.application.errors import InvalidWorldId, RequestInvalid
+from quiltor.application.server_time import wire_time, wire_timestamp
 from quiltor.application.worlds.types import WorldRestore
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -148,7 +149,7 @@ def list_worlds(
         try:
             # Read-only: listing must not fold a damaged world's log into it (D-587).
             meta = listed_meta(path, (*_LISTED_KEYS, config.PREVIEW_KEY))
-            updated = datetime.fromtimestamp(path.stat().st_mtime).isoformat()
+            updated = wire_timestamp(path.stat().st_mtime)
         except (OSError, sqlite3.Error):
             if unreadable is not None and path.exists():
                 unreadable.append(world_id)
@@ -212,7 +213,7 @@ def create_world(
         "id": world_id,
         "title": clean,
         "backupUrl": repository,
-        "updated": datetime.now().isoformat(),
+        "updated": wire_time(datetime.now()),
         **({"origin": EXAMPLE_ORIGIN, "previewCreatedAt": created_at} if preview else {}),
     }
 

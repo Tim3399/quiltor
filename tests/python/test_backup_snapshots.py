@@ -30,6 +30,7 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.history import HistoryRevisionNotFound
+from quiltor.application.server_time import wire_time
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.snapshots import SNAPSHOT_KINDS, BackupContext
 
@@ -1217,7 +1218,10 @@ class ChapterTimelineTest(SnapshotStoreCase):
 
         dates = [entry["date"] for entry in store.chapter_timeline(ctx, self.CHAPTER)["entries"]]
 
-        self.assertEqual(dates, ["2026-11-07T18:16:00", "2026-11-01T21:40:00"])
+        # Stored naive, handed out with the server's offset (F-R2-2).
+        self.assertEqual(
+            dates, [wire_time("2026-11-07T18:16:00"), wire_time("2026-11-01T21:40:00")]
+        )
 
     # (9)
     def test_a_parent_missing_on_this_machine_is_unknown(self):

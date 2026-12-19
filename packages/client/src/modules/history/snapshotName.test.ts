@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Translate, translateUiMessage } from "../../i18n";
 import type { SnapshotKindWire } from "../../platform";
 import type { SnapshotInfo } from "./model";
@@ -89,5 +89,31 @@ describe("snapshotName", () => {
     expect(counted(2, 1)).toBe("2 Kapitel, 1 Profil bearbeitet, 28.10.2026, 12:20");
     expect(counted(1, 3)).toBe("1 Kapitel, 3 Profile bearbeitet, 28.10.2026, 12:20");
     expect(counted(3, 0)).toBe("3 Kapitel bearbeitet, 28.10.2026, 12:20");
+  });
+});
+
+describe("snapshotName in another zone than the server (F-R2-2)", () => {
+  // The server in UTC keeps 11:04; the author in Berlin wrote at 12:04 (CET, +01:00).
+  const zone = process.env.TZ;
+  beforeAll(() => {
+    process.env.TZ = "Europe/Berlin";
+  });
+  afterAll(() => {
+    process.env.TZ = zone;
+  });
+
+  it("shows the author's time for a date the server hands out with its offset", () => {
+    const shown = snapshotName(
+      snapshot("automatic", { date: "2026-11-10T11:04:00+00:00" }),
+      t,
+      "de",
+    );
+    expect(shown).toBe("Automatische Sicherung, 10.11.2026, 12:04");
+  });
+
+  it("would show the server's wall time for a date without an offset", () => {
+    // What the history answered before F-R2-2: the browser reads it as its own time.
+    const shown = snapshotName(snapshot("automatic", { date: "2026-11-10T11:04:00" }), t, "de");
+    expect(shown).toBe("Automatische Sicherung, 10.11.2026, 11:04");
   });
 });

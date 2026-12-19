@@ -35,6 +35,7 @@ from typing import Literal
 
 from quiltor.application.backup_manifest import DATABASE_NAME, validate_manifest
 from quiltor.application.errors import InvalidWorldId
+from quiltor.application.server_time import wire_time, wire_timestamp
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from quiltor.infrastructure.persistence.sqlite.connection import immutable_uri
 from quiltor.infrastructure.persistence.sqlite.restore import DAMAGED_DIR
@@ -308,9 +309,9 @@ def damaged_entry(world_id: str, paths: config.SQLitePaths) -> dict[str, object]
     path = world_catalog.world_db_path(world_id, paths=paths)
     stamped = path if path.exists() else (set_aside_files(world_id, paths) or [path])[-1]
     try:
-        updated = datetime.fromtimestamp(stamped.stat().st_mtime).isoformat()
+        updated = wire_timestamp(stamped.stat().st_mtime)
     except OSError:
-        updated = datetime.now().isoformat()
+        updated = wire_time(datetime.now())
     return {
         "id": world_id,
         "title": next((meta["world_title"] for meta in found if meta.get("world_title")), ""),

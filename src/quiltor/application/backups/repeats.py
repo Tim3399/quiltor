@@ -13,6 +13,7 @@ from quiltor.application.backups.errors import ConflictingRestoreRequest, Restor
 from quiltor.application.backups.ports import BackupRepository
 from quiltor.application.backups.types import RestoreReceipt
 from quiltor.application.documents.ports import DocumentRepository
+from quiltor.application.server_time import wire_time
 
 _KEPT = 64
 _KEPT_SECONDS = 3600.0
@@ -78,10 +79,12 @@ class RestoreRepeats:
         return found
 
 
-def restore_answer(entry: dict[str, Any]) -> dict[str, Any]:
-    """What a restore answers, known before it begins: the receipt is written with the world."""
+def restore_answer(entry: dict[str, Any], *, dated: bool = False) -> dict[str, Any]:
+    """What a restore answers, known before it begins: the receipt is written with the world.
+    Dated, it names the version's moment with the server's offset (F-R2-2)."""
 
-    return {"ok": True, "restored": entry["id"], "files": len(entry.get("files", {}))}
+    answer = {"ok": True, "restored": entry["id"], "files": len(entry.get("files", {}))}
+    return {**answer, "created": wire_time(entry.get("created", ""))} if dated else answer
 
 
 __all__ = ["FirstSights", "RestoreRepeats", "restore_answer", "restore_what"]

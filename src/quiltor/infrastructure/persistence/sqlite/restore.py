@@ -16,6 +16,7 @@ from typing import Any
 from quiltor.application.backups.errors import BackupFileUnusable, RestoreTargetChanged
 from quiltor.application.backups.types import CopyCheck, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported, is_drive_gone
+from quiltor.application.server_time import wire_timestamp
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.installing import set_orphans_aside
 from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
@@ -241,7 +242,7 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
     return [
         {
             "name": path.name,
-            "created": datetime.fromtimestamp(path.stat().st_mtime).isoformat(),
+            "created": wire_timestamp(path.stat().st_mtime),
             "size": path.stat().st_size,
         }
         for path in sorted(source_dir.glob("backup-*.sqlite3"), reverse=True)
