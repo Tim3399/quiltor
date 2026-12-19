@@ -402,6 +402,8 @@ function describeLongChapters(api, world) {
   });
 
   world.checkpoints = CHECKPOINTS.map((spec) => ({ ...spec, surface: t(`chk.${spec.id}`) }));
+  // A world name long enough to crowd the app bar (F-R2-1); specs open the world under it.
+  world.crowdedBar = { title: t("x.world.long-title") };
 }
 
 /**

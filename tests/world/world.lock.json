@@ -227,6 +227,9 @@
       "of": "figur",
       "surface": "⟦chk.b-spaet-figur⟧"
     },
+    "world.crowdedBar": {
+      "title": "⟦x.world.long-title⟧"
+    },
     "world.figures.edges[e10]": {
       "directed": true,
       "from": "mara",
@@ -4344,6 +4347,11 @@
       "de": "Der gläserne Atlas",
       "en": "The Glass Atlas",
       "translatedFrom": "233cbf9ac6944b16"
+    },
+    "x.world.long-title": {
+      "de": "Rundgang grosse Welt",
+      "en": "Walk-through large world",
+      "translatedFrom": "0edcba0e76ee6819"
     }
   }
 }

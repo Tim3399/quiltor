@@ -216,4 +216,5 @@ export const texts = {
   "chk.b-spaet-figur": "The examiner was called Thea Marsk",
   "chk.b-spaet-ereignis": "The Tidal Archive is sealed",
   "chk.b-datum-siegel": "On Secondflood, the sixth of Springmoon",
+  "x.world.long-title": "Walk-through large world",
 };
