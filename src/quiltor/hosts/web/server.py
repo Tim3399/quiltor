@@ -246,6 +246,15 @@ def _note_session(session) -> None:
 _LOGGED_ATTR = "_quiltor_logged_unhandled"
 
 
+def _client_gone(exc: BaseException) -> bool:
+    """The browser closed the connection (a cancelled upload, a closed tab): no defect.
+
+    On Windows, WSAECONNABORTED and WSAECONNRESET (10053, 10054) arrive as the
+    ConnectionAbortedError and ConnectionResetError named here.
+    """
+    return isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError))
+
+
 def _exception_text(exc: BaseException) -> str:
     """What an exception may say about itself in a log line.
 
@@ -1101,6 +1110,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     outcome="failure",
                     error_type=type(exc).__name__,
                 )
+                if _client_gone(exc):
+                    # The browser walked away mid-request (D-F-R2-4): nobody is left to
+                    # answer and nothing failed here, so no http.unhandled line.
+                    setattr(exc, _LOGGED_ATTR, True)
+                    if self._response_status:
+                        raise
+                    self.close_connection = True
+                    return
                 fields: dict[str, Any] = {
                     "method": context.method,
                     "route": route,
@@ -1432,7 +1449,7 @@ class Server(socketserver.ThreadingTCPServer):
         """
 
         exc = sys.exc_info()[1]
-        if isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)):
+        if exc is not None and _client_gone(exc):
             return
         if exc is None or getattr(exc, _LOGGED_ATTR, False):
             return
