@@ -41,6 +41,11 @@ def _b64(payload: dict) -> str:
     )
 
 
+def _breaks_a_header(value: str) -> bool:
+    """A CR or LF would end the header line and start one the request chose."""
+    return "\r" in value or "\n" in value
+
+
 class FakeIssuer:
     """Serves discovery, /authorize, /token and /introspect."""
 
@@ -217,6 +222,8 @@ class FakeIssuer:
             def _logout(self, query: dict) -> None:
                 redirect = (query.get("post_logout_redirect_uri") or [""])[0]
                 hint = (query.get("id_token_hint") or [""])[0]
+                if _breaks_a_header(redirect):
+                    return self._json({"error": "invalid_request", "detail": "CR or LF"}, 400)
                 if not hint and query.get("client_id") == ["quiltor-desktop"]:
                     issuer.asked_sign_outs += 1
                     return self._json({"question": "Do you want to sign out?"})
@@ -242,6 +249,8 @@ class FakeIssuer:
                 redirect_uri, state = field("redirect_uri"), field("state")
                 if not redirect_uri or not field("client_id"):
                     return self._json({"error": "invalid_request"}, 400)
+                if _breaks_a_header(redirect_uri):
+                    return self._json({"error": "invalid_request", "detail": "CR or LF"}, 400)
                 if field("code_challenge_method") != "S256" or not field("code_challenge"):
                     # A public client without PKCE is exactly the case this
                     # provider must not let through.
