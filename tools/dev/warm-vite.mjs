@@ -50,7 +50,7 @@ export function lazyModules(root = CLIENT_SOURCES) {
 
 /** The URL Vite serves a file outside its root under. */
 export function viteFsUrl(path) {
-  return "/@fs/" + pathToFileURL(path).pathname.replace(/^\/+/, "");
+  return `/@fs/${pathToFileURL(path).pathname.replace(/^\/+/, "")}`;
 }
 
 /**
