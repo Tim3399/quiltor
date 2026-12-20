@@ -1,3 +1,14 @@
+@AGENTS.md
+
+## Claude Code only
+
+- The shared team rules are in `AGENTS.md` and imported above. Changes to the rules belong there, not here.
+- Every role is its own chat, and the title determines the role (see `AGENTS.md`). A chat without a role title is not an Orchestrator. The subagents live in `.claude/agents/`.
+- `.claude/agents/`, `.claude/output-styles/` and the team entries in `.claude/settings.json` are **generated**. To change a role, change `team/roles/<role>.md` and then run `node team/sync.mjs`.
+
+Project-specific notes for Claude Code are in the following block. `agent-team update` leaves it unchanged.
+
+<!-- agent-team:project -->
 # Working in this repository
 
 ## Language: German for the user, English for the developer
@@ -145,3 +156,4 @@ Only for the acceptance of a version, on the frozen state:
 
 Development happens on Windows with Git Bash. A here-document eats backslashes (`\\b`
 arrives as a control character): write patch scripts to a file and run the file.
+<!-- /agent-team:project -->
