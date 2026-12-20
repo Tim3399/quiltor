@@ -47,6 +47,7 @@ test("placeholders, other paths and binary files pass", () => {
       "a.md": [
         unix("Users", "<name>", "x"),
         unix("home", "*", ".cache"),
+        unix("home", "web_user"),
         unix("api", "users", "someone"),
         "https://claude.com/claude-code",
       ].join("\n"),

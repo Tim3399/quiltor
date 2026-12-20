@@ -11,7 +11,8 @@ export const PATTERNS = [
   // Also the doubled backslashes of a JSON or JavaScript string.
   { kind: "Windows user path", regex: /[a-z]:(?:\\{1,2}|\/)Users(?:\\{1,2}|\/)/i },
   { kind: "macOS user path", regex: /\/Users\/[A-Za-z0-9._-]+/ },
-  { kind: "Linux home path", regex: /\/home\/[A-Za-z0-9._-]+/ },
+  // `web_user` is the home of Emscripten's virtual file system, which the bundles in dist/ name.
+  { kind: "Linux home path", regex: /\/home\/(?!web_user\b)[A-Za-z0-9._-]+/ },
   { kind: "claude.ai link", regex: /claude\.ai\//i },
 ];
 
@@ -57,7 +58,8 @@ export function checkLocalPaths(root, files, allowlist = ALLOWLIST) {
     }
   }
   for (const file of allowed) {
-    if (!used.has(file)) problems.push(`${file}: allowlisted but matches nothing, remove the entry`);
+    if (!used.has(file))
+      problems.push(`${file}: allowlisted but matches nothing, remove the entry`);
   }
   return problems;
 }
