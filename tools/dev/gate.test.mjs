@@ -715,7 +715,7 @@ function populateWorld(t, npmBody = "mkdir -p node_modules && echo ci > node_mod
     });
   const clear = (owner) =>
     spawnSync(sh, ["-c", CLEAR_STALE_LOCK_SCRIPT, "gate", "h1", owner], { encoding: "utf8", env });
-  return { nm, run, clear };
+  return { nm, run, clear, bin };
 }
 
 test("gate: POPULATE_SCRIPT names its owner, waits on a held lock and redoes a half fill", (t) => {
@@ -756,6 +756,21 @@ test("gate: a fill releases only its own lock, not one another run took over (F-
   const own = populateWorld(t, "exit 1");
   own.run("mine00000001");
   assert.ok(!existsSync(`${own.nm}/h1.lock`));
+});
+
+test("gate: a fill whose directory was moved into a held lock that is then removed gives up", (t) => {
+  // The race: mv moves the prepared directory into the held lock, the holder removes that lock
+  // with our directory inside, and the lock is gone. A negative "is our directory inside?" check
+  // would pass and the run would fill without a lock. A stand-in mv stages exactly that.
+  const { nm, run, bin } = populateWorld(t);
+  writeFileSync(join(bin, "mv"), '#!/bin/sh\n/bin/mv "$@"\nrm -rf "$2"\n', { mode: 0o755 });
+  mkdirSync(`${nm}/h1.lock`);
+  writeFileSync(`${nm}/h1.lock/owner`, "holder000001\n");
+  const r = run("mine00000001");
+  assert.equal(r.status, EXIT_LOCK_HELD, r.stderr);
+  assert.ok(!existsSync(`${nm}/h1/.complete`), "no fill without the lock");
+  assert.ok(!existsSync(`${nm}/h1`), "nothing was filled");
+  assert.ok(!existsSync(`${nm}/h1.lock.mine00000001`), "the own temp directory is cleaned up");
 });
 
 test("gate reads every build version from its source file", () => {
