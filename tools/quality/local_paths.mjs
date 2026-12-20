@@ -32,7 +32,10 @@ export const PATTERNS = [
     // and `/run/desktop/mnt/host/c`.
     regex: new RegExp(String.raw`\/[A-Za-z]\/Users\/${NAME}`),
   },
-  { kind: "macOS user path", regex: new RegExp(String.raw`${START}(?:${VOLUME})?\/Users\/${NAME}`) },
+  {
+    kind: "macOS user path",
+    regex: new RegExp(String.raw`${START}(?:${VOLUME})?\/Users\/${NAME}`),
+  },
   // `/var/home` on ostree systems such as Fedora Silverblue, `/export/home` on Solaris and NFS.
   {
     kind: "Linux home path",

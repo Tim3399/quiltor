@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { after, test } from "node:test";
-import { checkLocalPaths, PATTERNS } from "./local_paths.mjs";
+import { checkLocalPaths } from "./local_paths.mjs";
 
 const scratch = [];
 after(() => {
@@ -146,7 +146,11 @@ test("a listed directory, as a submodule is, is skipped", () => {
 
 /** A binary file: a NUL byte and other non-text bytes around `text`. */
 const binary = (text) =>
-  Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0xff]), Buffer.from(text), Buffer.from([0, 0xfe])]);
+  Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0xff]),
+    Buffer.from(text),
+    Buffer.from([0, 0xfe]),
+  ]);
 
 test("a user path in a binary file is reported", () => {
   assert.deepEqual(check({ "icon.png": binary(unix("Users", "someone", "x")) }), [
@@ -213,7 +217,9 @@ const REPORTED = [
     `"line\\${letter}${unix("home", "someone", "x")}"`,
     `"a\\${letter}${unix("Users", "someone", "x")}"`,
   ]),
-  ...["PATH=", '"', "(", "file://", "-v /srv:"].map((before) => `${before}${unix("home", "someone", "x")}`),
+  ...["PATH=", '"', "(", "file://", "-v /srv:"].map(
+    (before) => `${before}${unix("home", "someone", "x")}`,
+  ),
   ["https://claude.ai", "code", "abc"].join("/"),
 ];
 
