@@ -4,7 +4,7 @@
 #
 #   ./distribution/desktop/macos/direct/build.sh
 #
-# Requires: a CPython 3.11.9 venv populated from the hash-locked bootstrap and
+# Requires: a CPython 3.12.10 venv populated from the hash-locked bootstrap and
 # macOS arm64 requirements files (see distribution/README.md). The spec analyzes
 # the checked-out src/ tree directly; an editable project install is unnecessary.
 #

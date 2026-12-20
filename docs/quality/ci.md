@@ -277,7 +277,7 @@ Why this cut:
   documented limit is 20 (5 macOS; the full matrix uses 4 since T-38's third macOS browser slot,
   which adds one job to each peak). The peak stays under it, as it already
   did -- see "Runner queue" for why that does not remove the occasional 20-minute wait.
-  **That no longer holds since the slots grew:** with 6 Linux, 12 Windows and 4 macOS slots plus Core,
+  **That no longer holds since the slots grew:** with 6 Linux, 14 Windows and 4 macOS slots plus Core,
   the full matrix asks for more than 20 jobs at once, so three to five of them wait for a runner.
 
 ### Shards by duration
@@ -497,8 +497,8 @@ Every check that ran for a commit on main still runs for it, in the same or a me
 | Unit tests on macOS, Windows                     | 9 Product jobs, each               | Browser slot 1 per system (main); Smoke (PR)                                     | main: all; PR: smoke |
 | Product suite on macOS                           | Product on macos-15 (whole)        | Browser on macos-15 slots 1–4                                                    | main                 |
 | Design suite on macOS                            | Design on macos-15                 | Browser on macos-15 slots 1–4                                                    | main                 |
-| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–12                                               | main                 |
-| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–12                                               | main                 |
+| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–14                                               | main                 |
+| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–14                                               | main                 |
 | Product and design suites on macOS, Windows      | the same jobs as on main           | Smoke: visual baseline, world gate, chapter navigation, manuscript import/export | PR                   |
 
 On pull requests the product and design suites on macOS and Windows shrink to the smoke specs.
@@ -518,10 +518,12 @@ the `plan` job and `workflow_contract.py` checks it.
 | `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                      |
 | `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                   |
 | `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison  |
-| `browser` | the 4 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)       |
+| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)       |
 | `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                          |
+| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, Linux only   |
+| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                   |
 
-Why these six and not one per directory: a group is a set of jobs or steps that can be left out
+Why these eight and not one per directory: a group is a set of jobs or steps that can be left out
 together. `server`, `workflows` and `docker` are rules, not groups -- they select existing groups:
 
 | Rule                     | Paths (abridged)                                                                        | Groups                          | Why                                                                                   |
@@ -538,7 +540,7 @@ together. `server`, `workflows` and `docker` are rules, not groups -- they selec
 | lint-inputs              | `**/Dockerfile`, `hadolint.yaml`, `**/*.sh`, every osv lock                             | lint                            | what hadolint, shellcheck and osv-scanner read, derived from `lint-tool.mjs`          |
 | contracts-read-by-client | `contracts/**`                                                                          | client                          | the client unit tests import the wire fixtures and schemas                            |
 | architecture-docs        | `docs/architecture/**`, `docs/quality/**`, top-level `*.md`, READMEs                    | checks, python                  | the backend suite reads these documents                                               |
-| docs                     | other `docs/**/*.md`, `LICENSE`, `knowledgebase/**`, `team/**`, `.claude/**`            | checks                          | prose: formatting, markdownlint and typos only                                        |
+| docs                     | other `docs/**/*.md`, `LICENSE`, `team/**`, `.claude/**`                                | checks                          | prose: formatting, markdownlint and typos only                                        |
 
 A path takes the union of every rule it matches. Three narrow rules add `python` where the backend
 suite reads a file of another group: the HTTP client in `packages/client/src/platform/http`
@@ -649,7 +651,7 @@ filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`),
 `browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
 group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
 release now runs the full matrix once, beside its own gate, instead of twice at the same time.
-`workflow_contract.py` holds the verdict, the expansions (4 Linux slots, 2 core runners, 11
+`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 18
 cross-platform browser slots), the triggers, the concurrency, the allowed step conditions and
 that a full-mode run skips nothing.
 

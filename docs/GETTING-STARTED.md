@@ -99,7 +99,7 @@ backup does not lock them. Automatic synchronization between devices is not offe
 | Shortcut                         | Action                       |
 | -------------------------------- | ---------------------------- |
 | `Cmd/Ctrl + S`                   | Save immediately             |
-| `Cmd/Ctrl + Shift + S`           | Open backup dialog           |
+| `Cmd/Ctrl + Shift + S`           | Versions & backups           |
 | `Cmd/Ctrl + F` or `Cmd/Ctrl + K` | Search & commands            |
 | `Cmd/Ctrl + Z`                   | Undo                         |
 | `Cmd/Ctrl + Shift + Z`           | Redo                         |

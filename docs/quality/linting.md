@@ -34,8 +34,13 @@ overrides). Each link is still an npm script of its own, so one can be run alone
 
 **What it checks.** `biome lint` with Biome's `recommended` preset, on every file the `files`
 section of `biome.json` admits: TypeScript, JavaScript and CSS in `packages/`, `apps/`,
-`tests/`, `tools/` and `team/`. Warnings fail the gate as much as errors do
+`tests/` and `tools/`. Warnings fail the gate as much as errors do
 (`--error-on-warnings`); infos are reported and should be fixed too.
+
+**Files that are not checked.** `files.includes` in `biome.json` leaves out `team` and
+`docs/standards`: agent-team ships and generates those files (`team/.agent-team.json`), so a
+finding in them is fixed in agent-team, not here. `.prettierignore` leaves out the same two
+folders; `CLAUDE.md` is formatted like any other file.
 
 **How to run it.**
 
@@ -139,7 +144,7 @@ Rules switched off:
 ## shellcheck
 
 Lints every tracked `*.sh` (today the two macOS release scripts in
-`distribution/desktop/macos/direct/`).
+`distribution/desktop/macos/direct/` and two developer scripts in `tools/dev/`).
 
 - **Version:** 0.11.0, pinned with download URL and SHA-256 in `distribution/toolchains.json`.
 - **Run:** `npm run lint:shellcheck`. Local and CI behaviour as for actionlint.
@@ -349,12 +354,13 @@ code change) and the optional MLX runtime's pins,
   renderer calls `katex.renderToString`, and markdownlint never calls the renderer, so the
   major jump cannot change lint results. Remove the entry once micromark-extension-math accepts a
   fixed katex.
-  Also `minimatch` 11.0.1 (GHSA-g3hv-75wg-m249), pulled in by eslint 10.13.0 and
+  Also `minimatch` 11.0.10 (GHSA-g3hv-75wg-m249, later GHSA-3924-r96c-gp9w), pulled in by eslint 10.13.0 and
   @eslint/config-array, which declare `^10`; and `re2js` 2.8.7 (GHSA-gg6h-894w-4m9c), pulled
   in by markdownlint, which pins 2.8.6. eslint 10.14.0 and markdownlint-cli2 0.24.0 are the
   newest releases and still ask for the vulnerable ranges, so a bump cannot help. Both
   packages are dev-only (dist/ is unaffected); eslint and markdownlint results are compared
   before and after. Remove each entry once its parent accepts the fixed version.
+  `semver@6.3.1` is overridden to 6.3.2 (GHSA-rfgr-cjwv-66j6) in the same way.
 - **npm 10.9.8 and vitest:** npm 10.9.8 cannot resolve vitest 4.1.x (an Arborist
   `#loadPeerSet` error), so `npm install vitest@<version>` fails. The lock entries were set
   by hand; `npm ci`, `npm ls --all` and `npm install` accept the lock unchanged. It is an npm
@@ -554,7 +560,9 @@ It is part of `npm run check` and of the `frontend` CI job. Configuration is in
 
 **Files that are not linted.** `.claude/agents`, `.claude/output-styles` and `team/roles`:
 `team/sync.mjs` generates them from role sources, and `.prettierignore` skips them for the same
-reason. `tests/fixtures/manuscript-import/**` is excluded as well: German manuscripts the
+reason. `docs/standards/**` is shipped by agent-team (`team/.agent-team.json`) and fixed there, not
+here. `CLAUDE.md` is linted; only MD041 is off for it, in the file itself, because it opens with
+the generated `@AGENTS.md` import line instead of a heading. `tests/fixtures/manuscript-import/**` is excluded as well: German manuscripts the
 importer tests feed in as input, whose structure (a second `#` chapter, say) is deliberate.
 Nothing else is excluded; German texts pass because the rules look at structure, not at
 language.
@@ -616,7 +624,8 @@ audit configs to their `testDir`, `testMatch` and global setup files.
 | `playwright*.config.ts`, `vite*.config.ts`                               | A pattern, not a list, so a new config (for example an audit config) is covered without an edit.                                                                                           |
 | `packages/client/src/design/{primitives,components,patterns}/*/index.ts` | The design-system Public API. `check_design_public_api.mjs` requires every runtime export of a component in its `index.ts`, so these exports stay even when no product code uses them yet. |
 
-**Ignored.** `dist/**` is build output. The dependency `playwright` is resolved by the PDF
+**Ignored.** `dist/**` is build output. `team/mod/**` (`ignoreFiles`) is agent-team's team
+panel mod: the Claude app loads it from its `plugin.json`, so no import reaches it. The dependency `playwright` is resolved by the PDF
 sidecar from the runtime image's own lockfile (see the `Dockerfile`), not from this package.
 
 **Exports kept on purpose.** An export knip would report but something needs carries a
@@ -672,9 +681,9 @@ through the English typo it resembles (a German "style" is one keystroke from "s
    built-in `py`, `ts` or `json` only through file-name globs (`test_*.py`, `*.test.tsx`,
    `*.spec.ts`, `*.v[0-9].json`, ...); a path glob such as `tests/**` never matches.
 4. **`[files] extend-exclude`, whole files.** `locales/de/**` (the interface), `dist/**`
-   (build output), the generated agent files (`.claude/agents`, `.claude/output-styles`,
-   `team/roles`, the same list as `.prettierignore`), `team/**` (the agent-team tooling is
-   written in German), German documents (`README.md`, `DESIGN.md`, `docs/ERSTE-SCHRITTE.md`,
+   (build output), the generated agent files (`.claude/agents`, `.claude/output-styles`),
+   `team/**` and `docs/standards/**` (shipped
+   and generated by agent-team, fixed there), German documents (`README.md`, `DESIGN.md`, `docs/ERSTE-SCHRITTE.md`,
    `docs/design/FRONTEND_STYLEGUIDE.md`, `docs/plans/**`, `packages/client/src/design/README.md`),
    the German manuscripts under `tools/documentation` and `tools/evaluation`,
    `tests/fixtures/**`, the German texts of the test world (`tests/world/texts/*.de.mjs`) and

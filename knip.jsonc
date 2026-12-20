@@ -34,6 +34,9 @@
   "project": ["**/*.{ts,tsx,mjs,js}"],
   // Build output, committed for the wheel and the Docker image (CLAUDE.md); not source.
   "ignore": ["dist/**"],
+  // The team panel mod of agent-team: the Claude app loads it from its plugin.json, so no import
+  // reaches it. agent-team ships it, and it is not edited here.
+  "ignoreFiles": ["team/mod/**"],
   "ignoreDependencies": [
     // The PDF sidecar resolves playwright from the runtime image's own lockfile (Dockerfile, pinned to the
     // same version as @playwright/test); it is not a dependency of this package.

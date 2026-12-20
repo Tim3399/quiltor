@@ -290,7 +290,6 @@
         "docs/**/*.md",
         "docs/standards/templates/**",
         "LICENSE",
-        "knowledgebase/**",
         "team/**",
         ".claude/**"
       ],

@@ -290,6 +290,22 @@ test("git wrapper: inside a worktree it names the worktree's repository", (t) =>
   assert.match(run(repo, ["-C", wt, "status"]), /--git-dir=/);
 });
 
+test("git wrapper: a worktree whose .git file names a missing POSIX gitdir is remapped too", (t) => {
+  const { run, repo, wt } = wrapperWorld(t);
+  const posix = join(wt, "..", "posix").replace(/\\/g, "/");
+  mkdirSync(join(posix, "sub"), { recursive: true });
+  writeFileSync(join(posix, ".git"), "gitdir: /Users/x/quiltor/.git/worktrees/w1\n");
+  assert.match(
+    run(join(posix, "sub"), ["ls-files"]),
+    new RegExp(`--git-dir=${repo}/.git/worktrees/w1 --work-tree=.*/posix ls-files`),
+  );
+  // Unknown name: plain git. Existing POSIX gitdir: no remap.
+  writeFileSync(join(posix, ".git"), "gitdir: /Users/x/quiltor/.git/worktrees/nope\n");
+  assert.equal(run(posix, ["status"]), "status");
+  writeFileSync(join(posix, ".git"), `gitdir: ${repo}/.git/worktrees/w1\n`);
+  assert.equal(run(posix, ["status"]), "status");
+});
+
 test("git wrapper: init, clone, -C elsewhere and a caller's own GIT_DIR stay plain git", (t) => {
   const { run, wt, scratch } = wrapperWorld(t);
   for (const args of [

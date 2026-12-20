@@ -21,16 +21,30 @@ async function openWorld(page: Page, title: string, body = "Der Morgen lag still
   return world;
 }
 
-// Holding on runs behind the dialog's own reads, which share the server's one lock: on a slow
-// runner the comparison alone took 4.9 s, so the save is awaited, not a fixed 5 s window
-// (D-CI-49641840292-1).
+// Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
+// notice only follows the read. Those run behind the dialog's own reads, which share the server's
+// one lock: on a slow runner the comparison alone took 4.9 s, so the test waits for the server's
+// answers instead of a fixed 5 s window and then expects the notice straight away
+// (D-CI-49641840292-1, T-243).
 async function holdVersion(page: Page, dialog: Locator) {
-  const held = page.waitForResponse(
+  const snapshot = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === "/api/backup",
   );
+  // The list may still be loading from opening the dialog; only a read sent after the
+  // snapshot answered is the one the notice waits for.
+  let answered = false;
+  void snapshot.then(() => {
+    answered = true;
+  });
+  const listed = page.waitForRequest(
+    (request) =>
+      answered && request.method() === "GET" && new URL(request.url()).pathname === "/api/history",
+  );
   await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
-  expect((await held).ok()).toBeTruthy();
+  expect((await snapshot).ok()).toBeTruthy();
+  const read = await (await listed).response();
+  expect(read?.ok()).toBeTruthy();
 }
 
 async function openFromMenu(page: Page) {
@@ -44,6 +58,8 @@ async function openFromMenu(page: Page) {
   await dialog.evaluate((sheet) =>
     Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
   );
+  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
+  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
   return dialog;
 }
 

@@ -7,8 +7,8 @@ the verified digest to the public version and `latest` tags together. Deployment
 configuration stays outside the image. Reverse-proxy examples live in `proxy/`;
 the independently deployable backup endpoint lives under `services/backup-server/`.
 
-Configuration is environment variables, documented in the repository README ("Docker and web
-demo", "External AI endpoint") and in `.env.example`. A hosted instance signs people in with
+Configuration is environment variables, documented in `docs/operations/installation.md`
+("Docker and web demo"), `docs/assistant.md` (external AI endpoint) and `.env.example`. A hosted instance signs people in with
 Keycloak (realm `quiltor`, client scope `quiltor-roles` for the flat `roles` claim); the AI
 assistant is for accounts with `QUILTOR_PREMIUM_ROLE` (default `premium`), with at most
 `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` open jobs each (default 3). An external OpenAI-compatible
