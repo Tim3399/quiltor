@@ -3877,6 +3877,7 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
             workflow_contract.validate_release_concurrency,
             workflow_contract.validate_dry_run_boundary,
             workflow_contract.validate_publish_selection,
+            workflow_contract.validate_publish_checkout,
             workflow_contract.validate_release_cache_boundary,
             workflow_contract.validate_rerun_rechecks,
             workflow_contract.validate_ci_release_scope,
@@ -4058,6 +4059,39 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 ' \\\n              || { echo "::error::v$VERSION is already published"; exit 1; }\n',
                 "",
                 "run check",
+            ),
+            (
+                "the checkout takes the SHA a step computed",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          persist-credentials: false\n"
+                "          ref: ${{ steps.build.outputs.sha }}\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "the checkout before the run is verified",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - id: build\n",
+                "      - id: verify\n",
+                "must verify the build run before its checkout",
+            ),
+            (
+                "no comparison after the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "a comparison that does not fail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                'is not the verified build $BUILD_SHA"; exit 1; }',
+                'is not the verified build $BUILD_SHA"; }',
+                "must compare HEAD with the verified build",
             ),
             # C-11
             (
@@ -4301,6 +4335,26 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
             with self.subTest(name=name):
                 code, output = complete(**values)
                 self.assertEqual(code, expected, output)
+
+    def test_publish_fails_unless_the_checkout_is_the_verified_build(self):
+        """T-581: the default checkout must be exactly the build revision the job verified."""
+        publish = self.sources[PUBLISH_WORKFLOW]
+        build_sha = "a" * 40
+
+        def compare(head_sha):
+            stubs = f"BUILD_SHA={build_sha}\ngit() {{ echo {head_sha}; }}\n"
+            return run_step_script(
+                publish,
+                "publish",
+                "Require the checkout to be the verified build revision",
+                stubs,
+            )
+
+        code, output = compare(build_sha)
+        self.assertEqual(code, 0, output)
+        code, output = compare("b" * 40)
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"checkout {'b' * 40} is not the verified build {build_sha}", output)
 
     def test_a_second_run_cannot_release_a_published_version_again(self):
         """F-35-15: the draft step refuses a published release and a draft on another revision."""
