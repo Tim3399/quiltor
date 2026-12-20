@@ -209,7 +209,10 @@ test("fails closed on malformed or unsupported CSS instead of returning a partia
     ["style-block statement is not a declaration", ".card { definitely-not-a-declaration; }"],
   ];
   for (const [message, source] of fixtures) {
-    assert.throws(() => analyze(source), new RegExp(message.replace(/[()]/gu, "\\$&")));
+    assert.throws(
+      () => analyze(source),
+      new RegExp(message.replace(/[\\^$.*+?()[\]{}|]/gu, "\\$&")),
+    );
   }
 });
 
