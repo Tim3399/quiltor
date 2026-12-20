@@ -2,16 +2,18 @@
 # git in the gate container (T-496, F-496-1). Installed in the image as /usr/local/bin/git,
 # ahead of /usr/bin/git on PATH.
 #
-# A worktree's .git file names its git directory by a Windows path
-# (gitdir: C:/…/.git/worktrees/<name>), which does not exist in the container. When git works
-# inside such a worktree, this wrapper passes the container paths as arguments. It sets no
+# A worktree's .git file names its git directory by a host path: a Windows path
+# (gitdir: C:/…/.git/worktrees/<name>) or a POSIX path as on macOS
+# (gitdir: /…/.git/worktrees/<name>). Neither exists in the container (a POSIX one only by
+# accident: it is remapped only when it is missing here). When git works inside such a
+# worktree, this wrapper passes the container paths as arguments. It sets no
 # GIT_* variable, so nothing a git command starts inherits the worktree.
 #
 # It decides by the directory git will work in, not by the caller's cwd: every -C is applied
 # first. It adds nothing, and is plain git, when
 #   - the call creates a repository (init, clone),
 #   - the caller names one itself (GIT_DIR, --git-dir, --work-tree),
-#   - that directory is not inside a worktree whose .git file names a Windows path.
+#   - that directory is not inside a worktree whose .git file names a Windows or a missing POSIX path.
 # A test's scratch repository therefore never reaches the worktree's repository (D-582).
 #
 # GATES_REAL_GIT and GATES_REPO exist only so tools/dev/gate.test.mjs can run this script
@@ -60,7 +62,9 @@ while :; do
     if [ -f "$d/.git" ]; then
       g=$(sed -n 's/^gitdir: //p' "$d/.git" | tr -d '\r')
       case "$g" in
-        [A-Za-z]:/*/.git/worktrees/*)
+        [A-Za-z]:/*/.git/worktrees/* | /*/.git/worktrees/*)
+          # A POSIX gitdir that exists here already works: no remap.
+          [ -d "$g" ] && break
           name=${g##*/.git/worktrees/}
           if [ -d "$repo/.git/worktrees/$name" ]; then
             exec "$real" --no-optional-locks \
