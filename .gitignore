@@ -67,3 +67,6 @@ models/mlx/*
 !models/mlx/.gitkeep
 .claude/worktrees/
 .worktrees/
+.claude/settings.local.json
+team/team.config.local.json
+team/sync.local.json
