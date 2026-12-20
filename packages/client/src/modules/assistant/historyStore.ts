@@ -65,6 +65,11 @@ export function readAssistantHistory(sub: string | undefined, worldId: string): 
   }
 }
 
+/** The latest entry whose job is still open: neither answered nor failed. */
+export function openJob(entries: AssistantEntry[]): AssistantEntry | undefined {
+  return [...entries].reverse().find((entry) => entry.jobId && !entry.reply && !entry.error);
+}
+
 export function writeAssistantHistory(
   sub: string | undefined,
   worldId: string,

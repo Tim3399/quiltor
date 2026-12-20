@@ -6,6 +6,8 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import call, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.documents.types import VersionedDocument
 from quiltor.application.story_world import read_tools
 from quiltor.bootstrap.application import build_assistant_services

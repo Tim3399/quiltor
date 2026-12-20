@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from typing import Any
 
 from quiltor.application.observability import Metrics, StructuredLogger
@@ -14,14 +14,19 @@ from quiltor.modules.assistant.ports import (
     AssistantInteractionLogger,
     AssistantJobStore,
     AssistantWorldAccess,
+    ChapterTooLongError,
+    ExtractionIncompleteError,
+    ExtractionPartFailedError,
     IdempotencyConflict,
     IncompleteInferenceResponse,
     InferenceContextTooLargeError,
+    InferenceDeadlineError,
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
     JobStoreFactory,
     TooManyOpenJobs,
+    WorldTooLargeError,
 )
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -39,6 +44,43 @@ ClientRuntimeFactory = Callable[[dict[str, Any], dict[str, Any]], Any]
 #: Decides, by account, whether a queued server-engine job may still be computed (T-268,
 #: S268-100). None means the deployment has no hosted accounts: nothing to ask.
 ServerJobGate = Callable[[str], bool]
+
+
+#: How long a server-engine job may take, counted from its start, unless it runs in parts
+#: (D-T-399-3f): past it no further inference call starts and the job fails as `timeout`.
+#: The longest legitimate single chat job on CPU took 230 s (D-T-399-1).
+SERVER_JOB_SECONDS = 10 * 60.0
+
+
+def runs_in_parts(payload: dict[str, Any]) -> bool:
+    """Whether a job reads the manuscript part by part (`runBatches`): such a job may take
+    the long limit passed in by the composition root (the relay's JOB_TOTAL_SECONDS),
+    whatever its mode (D-T-399-3f-B2). The assistant route stores `runBatches` true for
+    every extraction (routes/assistant.py), and it is the only way a job is created."""
+    return bool(payload.get("runBatches"))
+
+
+class _DeadlineInference:
+    """The server engine for one job: before each call it checks the job's deadline.
+
+    A call already running is never cut off; only the next one is refused, with the same
+    InferenceDeadlineError the relay engine raises (T-330). Everything else is the engine's."""
+
+    def __init__(
+        self, inference: Any, deadline: float, seconds: float, clock: Callable[[], float]
+    ) -> None:
+        self._inference = inference
+        self._deadline = deadline
+        self._seconds = seconds
+        self._clock = clock
+
+    def invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if self._clock() >= self._deadline:
+            raise InferenceDeadlineError(self._seconds)
+        return self._inference.invoke(payload)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inference, name)
 
 
 class PremiumRequiredError(Exception):
@@ -156,6 +198,14 @@ def classify_assistant_error(exc: Exception) -> str:
         return "timeout"
     if isinstance(exc, InferenceUnavailableError):
         return "runtime_unavailable"
+    if isinstance(exc, WorldTooLargeError):
+        return "world_too_large"
+    if isinstance(exc, ChapterTooLongError):
+        return "chapter_too_long"
+    if isinstance(exc, ExtractionIncompleteError):
+        return "extraction_incomplete"
+    if isinstance(exc, ExtractionPartFailedError):
+        return "extraction_part_failed"
     if isinstance(exc, InferenceContextTooLargeError):
         return "context_too_large"
     if isinstance(exc, IncompleteInferenceResponse):
@@ -220,6 +270,8 @@ class AssistantJobRunner:
         client_runtime_factory: ClientRuntimeFactory | None = None,
         client_slots: int = DEFAULT_CLIENT_JOB_SLOTS,
         server_job_gate: ServerJobGate | None = None,
+        extraction_job_seconds: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not 1 <= client_slots <= MAX_CLIENT_JOB_SLOTS:
             raise ValueError(f"client_slots must be from 1 to {MAX_CLIENT_JOB_SLOTS}.")
@@ -231,6 +283,9 @@ class AssistantJobRunner:
         self.metrics = metrics
         self.client_runtime_factory = client_runtime_factory
         self._server_job_gate = server_job_gate
+        # None: the extraction has no limit of its own here (only tests construct it so).
+        self._extraction_job_seconds = extraction_job_seconds
+        self._clock = clock
         self._client_slots = threading.BoundedSemaphore(client_slots)
         self._store: AssistantJobStore | None = None
         self._store_lock = threading.Lock()
@@ -244,6 +299,15 @@ class AssistantJobRunner:
         self._active_lock = threading.Lock()
         self._active_threads: dict[str, threading.Thread] = {}
         self._active_runtimes: dict[str, Any] = {}
+        # Client jobs this process took in and has not started (T-437).
+        self._unstarted: set[str] = set()
+        #: Whether `start` may touch jobs an earlier process left open: not while another
+        #: process runs on the same data folder (T-437).
+        self.recover_on_start = True
+        #: This process's presence file, written with the jobs it claims; empty without one.
+        self.runner = ""
+        #: Releases the jobs of processes that have ended, beside a neighbour (T-453).
+        self.release_ended: Callable[[], None] | None = None
 
     @property
     def store(self) -> AssistantJobStore:
@@ -253,11 +317,19 @@ class AssistantJobRunner:
                     self._store = self._store_factory()
         return self._store
 
+    def prepare_store(self) -> None:
+        """Make the queue's database now, while only one process is starting (T-437)."""
+        _ = self.store
+
     def start(self) -> None:
         with self._start_lock:
             if self._thread is not None and self._thread.is_alive():
                 return
-            self.store.recover_interrupted()
+            self.store.runner = self.runner
+            if self.recover_on_start:
+                self.store.recover_interrupted()
+            if self.release_ended is not None:
+                self.release_ended()
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._run, name="quiltor-assistant-jobs", daemon=True
@@ -274,21 +346,58 @@ class AssistantJobRunner:
         self._stop.set()
         self._wake.set()
         self._client_wake.set()
-        with self._active_lock:
-            runtimes = list(self._active_runtimes.values())
-            threads = list(self._active_threads.values())
-        for runtime in runtimes:
-            self._close_runtime(runtime)
         deadline = time.monotonic() + timeout
-        for thread in (self._thread, self._client_thread, *threads):
+        self._close_active_runtimes()  # a waiting job is released at once, not after the claimers
+        for thread in (self._thread, self._client_thread):
             if thread is not None and thread.is_alive():
                 thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        # Only now is the set of job threads final: the claiming thread may have started one
+        # after the first look, and it must be released and waited for like the others.
+        self._close_active_runtimes()
+        with self._active_lock:
+            threads = list(self._active_threads.values())
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(timeout=max(0.0, deadline - time.monotonic()))
+        self._release_unstarted()
+        self._release_own()
+
+    def _release_own(self) -> None:
+        """Release what this process still runs after the wait (T-453): a neighbour that lives on
+        would otherwise find it `running` with a file that is gone. A thread that still finishes
+        writes nothing: its claim is no longer the job's."""
+        if not self.runner or self._store is None:
+            return
+        with suppress(Exception):
+            self.store.release_runner(self.runner)
+
+    def _release_unstarted(self) -> None:
+        """Fail the client jobs taken in here and never started (T-437).
+
+        Only after the threads: a job one of them computes ends with it, and one that outlives
+        the wait stays `running` until a process starts alone.
+        """
+        with self._active_lock:
+            job_ids, self._unstarted = self._unstarted, set()
+        if not job_ids:
+            return
+        with suppress(Exception):
+            self.store.release_unstarted_client_jobs(job_ids)
+
+    def _close_active_runtimes(self) -> None:
+        with self._active_lock:
+            runtimes = list(self._active_runtimes.values())
+        for runtime in runtimes:
+            self._close_runtime(runtime)
 
     def submit(self, **kwargs: Any) -> tuple[dict[str, Any], bool]:
         self.start()
         result = self.store.submit(**kwargs)
         if result[1]:
             self.metrics.increment("assistant_jobs_submitted")
+            if result[0].get("engine", SERVER) != SERVER:
+                with self._active_lock:
+                    self._unstarted.add(str(result[0]["id"]))
         self._wake.set()
         self._client_wake.set()
         return result
@@ -370,6 +479,7 @@ class AssistantJobRunner:
                 daemon=True,
             )
             with self._active_lock:
+                self._unstarted.discard(job_id)
                 self._active_threads[job_id] = thread
             thread.start()
 
@@ -385,7 +495,10 @@ class AssistantJobRunner:
                 return
             with self._active_lock:
                 self._active_runtimes[job_id] = runtime
-            if self._stop.is_set():
+            # A cancel that came before the runtime was registered found nothing to close
+            # (cancel() sets the flag first, then looks here): see for ourselves, so the
+            # account's one slot is not held until the answer deadline (F-416-16).
+            if self._stop.is_set() or self.store.cancel_requested(job_id):
                 self._close_runtime(runtime)
             self._execute_guarded(job, runtime)
         except Exception as exc:  # noqa: BLE001 - a failed job is recorded, never kills the pool
@@ -394,6 +507,7 @@ class AssistantJobRunner:
             with self._active_lock:
                 self._active_runtimes.pop(job_id, None)
                 self._active_threads.pop(job_id, None)
+                self._unstarted.discard(job_id)  # claimed before submit could note it
             if runtime is not None:
                 self._close_runtime(runtime)
             self._client_slots.release()
@@ -422,6 +536,7 @@ class AssistantJobRunner:
                 error,
                 error_type,
                 assistant_error_status(exc),
+                claimed_at=job.get("startedAt"),
             )
         self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
         self.structured_logger.event(
@@ -430,6 +545,28 @@ class AssistantJobRunner:
             job_id=str(job["id"]),
             error_type=type(exc).__name__,
         )
+
+    def _discarded(self, job_id: str) -> None:
+        """The job was released while this process computed it; its result is not written."""
+        self.structured_logger.event("warning", "assistant.result_discarded", job_id=job_id)
+
+    @contextmanager
+    def _job_deadline(self, assistant: Any, engine: str, in_parts: bool) -> Iterator[None]:
+        """Hold a server-engine job to its total time (D-T-399-3f); client engines keep the
+        relay's own deadline. The server runtime computes one job at a time, so its engine
+        is wrapped for this job and given back afterwards."""
+        inference = getattr(assistant, "inference", None)
+        seconds = self._extraction_job_seconds if in_parts else SERVER_JOB_SECONDS
+        if engine != SERVER or inference is None or seconds is None:
+            yield
+            return
+        assistant.inference = _DeadlineInference(
+            inference, self._clock() + seconds, seconds, self._clock
+        )
+        try:
+            yield
+        finally:
+            assistant.inference = inference
 
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
@@ -445,23 +582,26 @@ class AssistantJobRunner:
             if not self.world_access.exists(owner_sub, world_id):
                 raise FileNotFoundError("The world for this assistant job no longer exists.")
             assistant.reload()
-            result = assistant.complete(
-                question,
-                payload.get("manuscript") or {},
-                payload.get("figures") or {},
-                payload.get("history") or [],
-                payload.get("chapterIds") or [],
-                bool(payload.get("runBatches")),
-                payload.get("progressId") or None,
-                str(payload.get("language") or "de"),
-                mode=str(payload.get("mode") or "chat"),
-                storyboards=payload.get("storyboards") or {},
-                owner_sub=owner_sub,
-                world_id=world_id,
-                world_revision=int(payload.get("worldRevision") or 0),
-            )
+            with self._job_deadline(assistant, engine, runs_in_parts(payload)):
+                result = assistant.complete(
+                    question,
+                    payload.get("manuscript") or {},
+                    payload.get("figures") or {},
+                    payload.get("history") or [],
+                    payload.get("chapterIds") or [],
+                    bool(payload.get("runBatches")),
+                    payload.get("progressId") or None,
+                    str(payload.get("language") or "de"),
+                    mode=str(payload.get("mode") or "chat"),
+                    storyboards=payload.get("storyboards") or {},
+                    owner_sub=owner_sub,
+                    world_id=world_id,
+                    world_revision=int(payload.get("worldRevision") or 0),
+                    # Checked between the parts of an extraction and between batch groups (T-330).
+                    should_stop=lambda: self.store.cancel_requested(job_id),
+                )
             if self.store.cancel_requested(job_id):
-                self.store.finish_success(job_id, {}, "")
+                self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
                 return
             result = _with_engine_step(result, engine)
             if not self.world_access.exists(owner_sub, world_id):
@@ -502,9 +642,22 @@ class AssistantJobRunner:
                 engine=engine,
             )
             response = {"ok": True, "interactionId": interaction_id, **result}
-            terminal = self.store.finish_success(job_id, response, interaction_id)
+            terminal = self.store.finish_success(
+                job_id, response, interaction_id, claimed_at=job.get("startedAt")
+            )
+            if terminal is None:
+                self._discarded(job_id)
             if terminal and terminal["status"] == "completed":
                 self.metrics.increment("assistant_jobs_completed")
+                # A partial extraction is a completed job; what failed in it is counted here.
+                for step in result.get("agentTrace") or []:
+                    if isinstance(step, dict) and step.get("step") == "extraction_failures":
+                        for failure in step.get("failures") or []:
+                            self.metrics.increment(
+                                "assistant_extraction_parts_failed",
+                                error=str(failure.get("error")),
+                                reason=str(failure.get("reason")),
+                            )
                 self.metrics.observe("assistant_job_duration_seconds", time.monotonic() - started)
                 self.structured_logger.event(
                     "info",
@@ -543,7 +696,10 @@ class AssistantJobRunner:
                 error_type,
                 assistant_error_status(exc),
                 interaction_id,
+                claimed_at=job.get("startedAt"),
             )
+            if terminal is None:
+                self._discarded(job_id)
             if terminal and terminal["status"] == "failed":
                 self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
                 self.structured_logger.event(
@@ -557,6 +713,7 @@ class AssistantJobRunner:
 __all__ = [
     "DEFAULT_CLIENT_JOB_SLOTS",
     "MAX_CLIENT_JOB_SLOTS",
+    "SERVER_JOB_SECONDS",
     "AssistantJobRunner",
     "ClientRuntimeFactory",
     "IdempotencyConflict",

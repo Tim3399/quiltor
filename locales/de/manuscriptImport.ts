@@ -71,6 +71,8 @@ export const manuscriptImport = {
     "Die Manuskriptdatei überschreitet die zulässige Größe oder enthält zu viele Daten.",
   errorManuscriptImportUnsupportedContent:
     "Die Manuskriptdatei enthält eine Struktur, die Quiltor nicht sicher übernehmen kann. Vereinfache sie und versuche es erneut.",
+  errorManuscriptImportTrackedMove:
+    "Die Manuskriptdatei enthält verschobene Textstellen, die in Word noch als Änderung vermerkt sind. Öffne die Datei in Word, nimm die Änderungen an oder lehne sie ab, speichere sie und versuche es erneut.",
   errorManuscriptImportInvalidSelection:
     "Die gewählte Kapitelaufteilung oder Ordnerreihenfolge ist ungültig. Kapitel desselben Ordners müssen zusammenbleiben; prüfe Absätze und Ordnerpfade.",
   errorManuscriptImportPreviewMismatch:

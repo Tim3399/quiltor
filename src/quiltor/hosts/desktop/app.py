@@ -14,11 +14,11 @@ integration) live behind ``quiltor.infrastructure.platform`` ports; this host st
 
 from __future__ import annotations
 
+import contextlib
 import os
 import socket
 import sys
 import threading
-import time
 import urllib.parse
 from pathlib import Path
 
@@ -35,8 +35,25 @@ if not getattr(sys, "frozen", False):
 from quiltor import resources
 from quiltor.infrastructure.platform import directories
 from quiltor.infrastructure.platform.constants import APP_NAME
+from quiltor.infrastructure.platform.startup_limits import DESKTOP_READY_SECONDS
 
 DEFAULT_PORT = 8843
+PORT_ATTEMPTS = 3
+# How often the system is asked for any free port. More than the longest run of neighbours
+# in BLOCKED_PORTS (6665-6669), since a system may hand ports out one after another.
+FREE_PORT_PROBES = 10
+
+# The ports the Fetch standard blocks (https://fetch.spec.whatwg.org/#port-blocking). A
+# browser engine does not load them, so the server would run and the window stay empty.
+# fmt: off
+BLOCKED_PORTS = frozenset({
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101,
+    102, 103, 104, 109, 110, 111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389,
+    427, 465, 512, 513, 514, 515, 526, 530, 531, 532, 540, 548, 554, 556, 563, 587, 601, 636,
+    989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061, 6000, 6566,
+    6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+})
+# fmt: on
 
 
 def _redirect_null_streams() -> bool:
@@ -97,27 +114,86 @@ def owner_url(port: int, identity) -> str:
 
 
 def _free_port(preferred: int = DEFAULT_PORT) -> int:
-    for port in (preferred, 0):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    # A rejected port stays bound until the search ends, or the system could name it again.
+    with contextlib.ExitStack() as probes:
+        for port in (preferred, *[0] * FREE_PORT_PROBES):
+            probe = probes.enter_context(socket.socket(socket.AF_INET, socket.SOCK_STREAM))
+            if os.name != "nt":
+                # Asked the way the server binds (allow_reuse_address on POSIX). Without it the
+                # connections of a window closed a moment ago, in TIME_WAIT for up to a minute,
+                # made the usual port look taken: the next start went elsewhere and saw none of
+                # what its window keeps (T-458, measured on macOS). A listening socket still
+                # refuses the bind. On Windows the option would let two servers share the port.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 probe.bind(("127.0.0.1", port))
-                return probe.getsockname()[1]
             except OSError:
                 continue
+            found = probe.getsockname()[1]
+            if found not in BLOCKED_PORTS:
+                return found
     raise RuntimeError("Could not find a free local port to bind the Quiltor server to.")
 
 
-def _wait_until_ready(port: int, timeout: float = 20.0) -> None:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.settimeout(0.25)
-            try:
-                probe.connect(("127.0.0.1", port))
-                return
-            except OSError:
-                time.sleep(0.1)
-    raise RuntimeError(f"Quiltor server did not start within {timeout:.0f}s.")
+class ServerThread:
+    """The server in the background, and how its start went (T-437)."""
+
+    def __init__(self, server, application, port: int) -> None:
+        self.error: BaseException | None = None
+        self._changed = threading.Event()
+        self._listening = False
+        self._server = server
+        self._application = application
+        self._port = port
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            self._server.run(
+                port=self._port,
+                no_open=True,
+                application=self._application,
+                on_listening=self._on_listening,
+            )
+        except BaseException as error:  # noqa: BLE001 - handed to whoever waits
+            self.error = error
+        finally:
+            self._changed.set()
+
+    def _on_listening(self) -> None:
+        self._listening = True
+        self._changed.set()
+
+    def wait_until_ready(self, timeout: float = DESKTOP_READY_SECONDS) -> None:
+        """Until this server listens. A connection alone could be another program's port."""
+        if not self._changed.wait(timeout):
+            raise RuntimeError(f"Quiltor server did not start within {timeout:.0f}s.")
+        if not self._listening:
+            raise RuntimeError("Quiltor server ended before it was ready.") from self.error
+
+
+def _start_server(server, build):
+    """A running server: the application it serves and its port.
+
+    A port can be taken between the probe and the bind. The failed server has closed its
+    application, so the next try builds a new one.
+    """
+    for attempt in range(PORT_ATTEMPTS):
+        application = build()
+        port = _free_port() if attempt == 0 else _free_port(0)
+        thread = ServerThread(server, application, port)
+        thread.start()
+        try:
+            thread.wait_until_ready()
+        except RuntimeError:
+            if isinstance(thread.error, server.PortUnavailable) and attempt < PORT_ATTEMPTS - 1:
+                continue
+            raise
+        return application, port
+    raise AssertionError("unreachable")
 
 
 def main() -> None:
@@ -145,24 +221,24 @@ def main() -> None:
 
     # An installed Chrome/Edge where the edition permits launching one, and
     # WKWebView's own print operation in a sandboxed Mac App Store build.
-    web_application = server.build_web_application(
-        render_pdf=desktop_renderer(), app_directories=app_dirs
+    web_application, port = _start_server(
+        server,
+        lambda: server.build_web_application(
+            render_pdf=desktop_renderer(), app_directories=app_dirs
+        ),
     )
-
-    port = _free_port()
-    server_thread = threading.Thread(
-        target=server.run,
-        kwargs={"port": port, "no_open": True, "application": web_application},
-        daemon=True,
-    )
-    server_thread.start()
-    _wait_until_ready(port)
 
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
     from quiltor.hosts.desktop.bridge import NativeBridge
+    from quiltor.hosts.desktop.window_storage import window_storage
 
     keep_pywebview_downloads_off(webview)
+
+    # Before the page can ask: a window on another port, or one whose folder is thrown away,
+    # must not tell the author that a draft stays on this device (T-458).
+    storage = window_storage(app_dirs, lasting=port == DEFAULT_PORT)
+    web_application.window_store_kept = storage.kept
 
     # The page hands its exports to this instead of downloading them itself.
     native_bridge = NativeBridge(web_application.capabilities)
@@ -194,11 +270,12 @@ def main() -> None:
         else None
     )
 
-    webview.start()  # blocks until the window closes
+    webview.start(**storage.start_arguments())  # blocks until the window closes
 
     if tray is not None:
         tray.stop()
-    web_application.assistant.close()
+    web_application.close()
+    storage.release()
 
 
 if __name__ == "__main__":

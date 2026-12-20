@@ -6,12 +6,14 @@ import hashlib
 import json
 import tempfile
 import threading
+import uuid
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import (
     BackupAuthorization,
     BackupEndpointNotConfigured,
@@ -20,7 +22,12 @@ from quiltor.application.backups import (
     SnapshotHistory,
     WorldBackupContext,
 )
-from quiltor.application.document_wire_v1 import DocumentKind, encode_document_v1
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
+from quiltor.application.document_wire_v1 import (
+    DocumentKind,
+    InvalidDocumentWireV1,
+    encode_document_v1,
+)
 from quiltor.application.documents import DocumentRepository
 from quiltor.application.synchronization.errors import (
     SyncConflict,
@@ -174,7 +181,17 @@ class SynchronizationUseCases:
                     current_fingerprint = self.fingerprint(current)
                     if current_fingerprint != target_fingerprint:
                         return saved
-                    self._worlds.finalize_restore(context.root.name, owner_sub, previous_revisions)
+                    restore_id = pending_pull.get("restoreId")
+                    if not (
+                        isinstance(restore_id, str)
+                        and self._worlds.is_restored(context.root.name, restore_id)
+                    ):
+                        # A pull an older version left half done. One of this version carries
+                        # its revisions and owner in the world itself; raising them again
+                        # would refuse a tab that loaded the world in between (F-436-4).
+                        self._worlds.finalize_restore(
+                            context.root.name, owner_sub, previous_revisions
+                        )
                     completed = self._baseline(head, current_fingerprint, last_synced_at=_now())
                     self._state.save(context.root.name, context.endpoint_url, account_id, completed)
                 return completed
@@ -542,9 +559,11 @@ class SynchronizationUseCases:
             saved_before = (
                 self._state.load(context.root.name, context.endpoint_url, account_id) or {}
             )
+            restore_id = uuid.uuid4().hex
             pending_state = {
                 **saved_before,
                 "pendingPull": {
+                    "restoreId": restore_id,
                     "generation": head["generation"],
                     "snapshotId": snapshot_id,
                     "targetFingerprint": target_fingerprint,
@@ -553,20 +572,57 @@ class SynchronizationUseCases:
                 },
             }
             self._state.save(context.root.name, context.endpoint_url, account_id, pending_state)
+            # The ledger's first run needs the state before the pull (T-438).
+            with suppress(Exception):  # derived files never block a pull
+                self._worlds.adopt_mirrors(context.root.name)
             try:
                 self._history.restore(
                     context,
                     entry,
                     fetch=lambda digest: cached_blobs[digest],
+                    prepare=lambda staged: self._worlds.prepare_restore(
+                        staged, owner_sub, previous_revisions, restore_id, context.database
+                    ),
+                    guard=lambda database: self._worlds.check_restore_target(
+                        database, owner_sub, previous_revisions
+                    ),
                 )
-                self._worlds.finalize_restore(context.root.name, owner_sub, previous_revisions)
+                self._refresh_mirrors(context)
                 restored_context = replace(context, title=str(entry.get("title", context.title)))
                 local = self.fingerprint(restored_context)
                 if local != target_fingerprint:
                     raise ValueError("Restored cloud content did not match staged content.")
             except Exception:
                 try:
-                    self._history.restore(context, safety_entry)
+                    written = self._worlds.is_restored(context.root.name, restore_id)
+                except Exception as unreadable:
+                    raise SyncGatewayFailure("sync.recovery_required", status=503) from unreadable
+                if not written:
+                    # Nothing was written: the world is what it was, or what somebody changed
+                    # it to meanwhile. A way back would overwrite exactly that (T-436).
+                    with suppress(OSError):
+                        self._state.save(
+                            context.root.name, context.endpoint_url, account_id, saved_before
+                        )
+                    raise
+                try:
+                    # The way back raises the revisions as well: what the pull wrote in
+                    # between may have been loaded, and its numbers must not come again.
+                    self._history.restore(
+                        context,
+                        safety_entry,
+                        prepare=lambda staged: self._worlds.prepare_restore(
+                            staged,
+                            owner_sub,
+                            self._documents.revision_checkpoint(context.database),
+                            uuid.uuid4().hex,
+                            context.database,
+                        ),
+                        guard=lambda database: self._worlds.check_restore_target(
+                            database, owner_sub, None
+                        ),
+                    )
+                    self._refresh_mirrors(context)
                 except Exception as rollback_error:
                     restored_context = replace(
                         context, title=str(entry.get("title", context.title))
@@ -626,6 +682,11 @@ class SynchronizationUseCases:
             response["warnings"] = warnings
         return response
 
+    def _refresh_mirrors(self, context: WorldBackupContext) -> None:
+        # Derived files; what fails here is written when the world is opened.
+        with suppress(Exception):
+            self._worlds.refresh_mirrors(context.root.name)
+
     def preview(
         self,
         context: WorldBackupContext,
@@ -681,11 +742,14 @@ class SynchronizationUseCases:
                 endpoint_url=context.endpoint_url,
                 title=str(entry.get("title", "")),
             )
-            self._history.restore(
-                temporary,
-                entry,
-                fetch=fetch,
-            )
+            try:
+                self._history.restore(temporary, entry, fetch=fetch)
+            except BackupContractError as exc:
+                # A file the server sent wrong or not at all is the server's fault, as on a
+                # restore (server_content); a local cause keeps its own error (F-538-4).
+                if exc.code in SERVER_CONTENT_CODES:
+                    raise SyncGatewayFailure("sync.unavailable", status=502) from exc
+                raise
             # Migrate before reading, as a local restore does (sqlite/restore.py). The pull
             # compares this fingerprint with the world after finalize_restore, which
             # migrates too; a snapshot from an older version would otherwise never match
@@ -695,8 +759,12 @@ class SynchronizationUseCases:
             documents: dict[str, dict[str, Any]] = {
                 kind: self._documents.load(kind, temporary.database) for kind in kinds
             }
-            for kind in kinds:
-                encode_document_v1(kind, documents[kind])
+            try:
+                for kind in kinds:
+                    encode_document_v1(kind, documents[kind])
+            except InvalidDocumentWireV1 as exc:
+                # The server's version holds documents this Quiltor cannot read (F-538-4).
+                raise SyncGatewayFailure("sync.invalid_response", status=502) from exc
             target_fingerprint = self.fingerprint(temporary)
             return documents, cached_blobs, target_fingerprint
 

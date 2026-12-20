@@ -2,7 +2,14 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { freePort, pythonCommand, ROOT, terminate, waitFor } from "./python-process";
+import {
+  freePort,
+  isolatedEnvironment,
+  pythonCommand,
+  ROOT,
+  terminate,
+  waitFor,
+} from "./python-process";
 
 /**
  * A real sync setup for the product suite, with nothing on the wire stubbed (T-164, D-87).
@@ -44,7 +51,12 @@ export async function startCloudEndpoint(): Promise<CloudEndpoint> {
   const launch = (name: string, args: string[], environment: Record<string, string>) => {
     const child = spawn(python, [...prefix, ...args], {
       cwd: ROOT,
-      env: { ...process.env, PYTHONUNBUFFERED: "1", ...environment },
+      // In memory: the sign-in must not reach the machine's real credential store.
+      env: {
+        ...isolatedEnvironment(join(scratch, "quiltor")),
+        PYTHONUNBUFFERED: "1",
+        ...environment,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const collect = (chunk: Buffer) => logs.push(`[${name}] ${chunk.toString()}`);
@@ -55,7 +67,8 @@ export async function startCloudEndpoint(): Promise<CloudEndpoint> {
   };
   const stop = async () => {
     await Promise.all(children.map(terminate));
-    rmSync(scratch, { recursive: true, force: true });
+    // As in test-hooks-server.ts: the locks of a dead process are freed a moment late on Windows.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   const output = () => logs.join("").slice(-4000);
 
@@ -80,9 +93,6 @@ export async function startCloudEndpoint(): Promise<CloudEndpoint> {
     await waitFor(`${endpointUrl}/.well-known/oauth-protected-resource`, endpoint, output);
 
     const quiltor = launch("quiltor", ["apps/web/server.py", String(quiltorPort), "--no-open"], {
-      QUILTOR_HOME: join(scratch, "quiltor"),
-      // The sign-in must not reach the machine's real credential store.
-      QUILTOR_CREDENTIAL_BACKEND: "memory",
       QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK: "1",
     });
     const quiltorUrl = `http://127.0.0.1:${quiltorPort}`;

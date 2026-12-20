@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLING = REPO_ROOT / "distribution" / "tooling"
 sys.path.insert(0, str(TOOLING))
@@ -447,7 +449,10 @@ class PreflightContractTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch.dict(
                 release_preflight.os.environ,
-                {"QUILTOR_AI_URL": "http://model.example:11435"},
+                {
+                    "QUILTOR_AI_URL": "http://model.example:11435",
+                    "QUILTOR_MODELS_DIR": "the machine's own models",
+                },
             ),
             patch.object(
                 release_preflight, "mkdtemp", return_value=str(Path(directory) / "browser-data")
@@ -462,6 +467,8 @@ class PreflightContractTests(unittest.TestCase):
         environment = popen.call_args.kwargs["env"]
         self.assertEqual(environment["QUILTOR_AI_URL"], "http://127.0.0.1:1")
         self.assertEqual(environment["QUILTOR_DATA_DIR"], str(Path(directory) / "browser-data"))
+        self.assertEqual(environment["QUILTOR_HOME"], str(Path(directory) / "browser-data"))
+        self.assertNotIn("QUILTOR_MODELS_DIR", environment)
 
     def test_browser_failure_and_cleanup_failure_keep_both_causes(self):
         browser_error = release_preflight.PreflightError("browser gate failed")
@@ -1643,9 +1650,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
 
         mutations = (
             (
-                "final Windows slot repeats the ninth",
-                "slot: 10\n            slots: 10",
-                "slot: 9\n            slots: 10",
+                "final Windows slot repeats the thirteenth",
+                "slot: 14\n            slots: 14",
+                "slot: 13\n            slots: 14",
                 "one entry per slot",
             ),
             (
@@ -1656,8 +1663,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "reused diagnostics name",
-                "diagnostics: windows-2025-10-of-10",
-                "diagnostics: windows-2025-9-of-10",
+                "diagnostics: windows-2025-14-of-14",
+                "diagnostics: windows-2025-13-of-14",
                 "one entry per slot",
             ),
             (
@@ -2989,8 +2996,8 @@ class PathFilterContractTests(unittest.TestCase):
             ),
             (
                 "the crash fallback forgets a group",
+                "for group in checks python rust client browser lint oidc desktop; do",
                 "for group in checks python rust client browser lint oidc; do",
-                "for group in checks python rust client browser lint; do",
                 "path filter step is missing",
             ),
             (
@@ -3489,7 +3496,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 14},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 18},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
@@ -3528,7 +3535,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 13 jobs",
+                "cross-platform-browser expands to 17 jobs",
             ),
             (
                 "a matrix the contract cannot count",
@@ -3780,6 +3787,18 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "a client step on full_matrix",
                 "      - name: Unit tests\n        if: needs.plan.outputs.run_client == 'true'\n",
                 "      - name: Unit tests\n        if: needs.plan.outputs.full_matrix != 'true'\n",
+                1,
+            ),
+            (
+                "a step bound to Linux",
+                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'Linux'\n",
+                1,
+            ),
+            (
+                "a bare matrix value",
+                "        if: runner.os == 'macOS'\n",
+                "        if: matrix.x\n",
                 1,
             ),
             (

@@ -42,6 +42,8 @@ const productExtensions = Object.freeze([".ts", ".tsx"]);
 const compiler = new API({ cwd: process.cwd() });
 let compilerSnapshot;
 const openFiles = new Set();
+// Files the snapshot of the current check run covers; undefined outside a run.
+let runFiles;
 
 function normalizedPath(path) {
   return path.split(sep).join("/");
@@ -52,14 +54,44 @@ function isWithin(root, candidate) {
   return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
 }
 
-function parseCurrentSource(file, source) {
-  const absolute = resolve(file);
-  const nextSnapshot = compiler.updateSnapshot(
-    openFiles.has(absolute) ? { fileChanges: { invalidateAll: true } } : { openFiles: [absolute] },
-  );
+function replaceSnapshot(change) {
+  const nextSnapshot = compiler.updateSnapshot(change);
   compilerSnapshot?.dispose();
   compilerSnapshot = nextSnapshot;
-  openFiles.add(absolute);
+}
+
+/**
+ * Parse every file of one check run from a single snapshot: TypeScript resolves the whole project
+ * again for each snapshot. TypeScript keeps the text of an open file even when everything is
+ * invalidated, so files opened before are closed first; a later run in the same process sees the
+ * files as they are then. A file outside `paths` still gets its own snapshot.
+ */
+function withRunSnapshot(paths, run) {
+  const files = new Set(paths.map((path) => resolve(path)));
+  if (openFiles.size) {
+    replaceSnapshot({ closeFiles: [...openFiles], fileChanges: { invalidateAll: true } });
+    openFiles.clear();
+  }
+  replaceSnapshot({ openFiles: [...files], fileChanges: { invalidateAll: true } });
+  for (const file of files) openFiles.add(file);
+  runFiles = files;
+  try {
+    return run();
+  } finally {
+    runFiles = undefined;
+  }
+}
+
+function parseCurrentSource(file, source) {
+  const absolute = resolve(file);
+  if (!runFiles?.has(absolute)) {
+    replaceSnapshot(
+      openFiles.has(absolute)
+        ? { fileChanges: { invalidateAll: true } }
+        : { openFiles: [absolute] },
+    );
+    openFiles.add(absolute);
+  }
   const project = compilerSnapshot.getDefaultProjectForFile(absolute);
   const sourceFile = project?.program.getSourceFile(absolute);
   if (!project || !sourceFile || sourceFile.text !== source) {
@@ -464,6 +496,17 @@ export function designPublicFolderSetViolations(designRoot, exportedFolders) {
   return violations;
 }
 
+/** The files every public folder must carry, by role. */
+function publicFolderFiles(component) {
+  return {
+    implementation: `${component}.tsx`,
+    stylesheet: `${component}.css`,
+    test: `${component}.test.tsx`,
+    story: `${component}.story.tsx`,
+    barrel: "index.ts",
+  };
+}
+
 /** Require meaningful colocated implementation, stylesheet, test, story and folder barrel files. */
 export function analyzeDesignPublicFolder(directory) {
   const display = normalizedPath(directory);
@@ -477,13 +520,7 @@ export function analyzeDesignPublicFolder(directory) {
   const names = entries.map((entry) => entry.name);
   const component = basename(directory);
   const violations = [];
-  const files = {
-    implementation: `${component}.tsx`,
-    stylesheet: `${component}.css`,
-    test: `${component}.test.tsx`,
-    story: `${component}.story.tsx`,
-    barrel: "index.ts",
-  };
+  const files = publicFolderFiles(component);
   for (const required of Object.values(files)) {
     if (!names.includes(required)) {
       violations.push(`${display}: missing required ${required}`);
@@ -622,12 +659,45 @@ export function designRetiredLegacyViolations(designRoot) {
     );
 }
 
+/** Every TypeScript file the public folders hand to the parser, as far as it exists. */
+function publicFolderSources(designRoot) {
+  return discoverDesignPublicFolders(designRoot).flatMap(({ name, directory }) => {
+    const { stylesheet: _stylesheet, ...sources } = publicFolderFiles(name);
+    return Object.values(sources)
+      .map((file) => resolve(directory, file))
+      .filter((file) => existsSync(file));
+  });
+}
+
 export function checkDesignPublicApi(repositoryRoot) {
   const clientRoot = resolve(repositoryRoot, "packages", "client", "src");
   const designRoot = resolve(clientRoot, "design");
   const indexFile = resolve(designRoot, "index.ts");
-  const violations = [];
   const productFiles = discoverDesignPublicApiProductFiles(clientRoot);
+  const sources = [
+    ...productFiles,
+    ...(existsSync(indexFile) ? [indexFile] : []),
+    ...publicFolderSources(designRoot),
+  ];
+  return withRunSnapshot(sources, () =>
+    checkDesignPublicApiSources({
+      repositoryRoot,
+      clientRoot,
+      designRoot,
+      indexFile,
+      productFiles,
+    }),
+  );
+}
+
+function checkDesignPublicApiSources({
+  repositoryRoot,
+  clientRoot,
+  designRoot,
+  indexFile,
+  productFiles,
+}) {
+  const violations = [];
   for (const file of productFiles) {
     const failures = designProductImportViolations({
       file,

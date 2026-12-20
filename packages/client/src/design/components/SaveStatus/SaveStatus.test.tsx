@@ -33,6 +33,51 @@ describe("SaveStatus", () => {
     expect(retry).toHaveBeenCalledOnce();
   });
 
+  it("keeps a failure's explanation once for screen readers, open or closed (F-R2-1-4)", () => {
+    const error = "Verbindung unterbrochen";
+    render(<SaveStatus phase="error" label="Nicht gespeichert" error={error} />);
+    const trigger = screen.getByRole("button", { name: "Nicht gespeichert" });
+    // Closed: the sentence stands once in the document, and the label is described by it.
+    expect(screen.getAllByText(error)).toHaveLength(1);
+    expect(trigger).toHaveAccessibleDescription(error);
+    expect(screen.getByRole("alert")).toHaveTextContent(error);
+    // Open: the toggletip describes the label, and the detail steps out of the tree meanwhile.
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    expect(trigger).toHaveAccessibleDescription(error);
+    expect(screen.getByRole("tooltip")).toHaveTextContent(error);
+    const shown = screen
+      .getAllByText(error)
+      .filter((node) => node.closest("[aria-hidden=true]") === null);
+    expect(shown).toHaveLength(1);
+    expect(document.querySelector(".ui-tooltip")).toHaveTextContent(error);
+    expect(document.querySelector(".ui-tooltip")).not.toHaveAttribute("hidden");
+  });
+
+  it("reads the error id once with the toggletip open, too (F-R2-1-7)", () => {
+    const error = "Verbindung unterbrochen";
+    const idLine = "Fehler-ID: k3f9q2m8x1c7v4za";
+    render(
+      <SaveStatus
+        phase="error"
+        label="Nicht gespeichert"
+        error={error}
+        errorId="k3f9q2m8x1c7v4za"
+        errorIdLabel={idLine}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Nicht gespeichert" });
+    fireEvent.click(trigger);
+    expect(trigger).toHaveAttribute("aria-expanded", "true");
+    const description = trigger
+      .getAttribute("aria-describedby")!
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ");
+    expect(description.split("k3f9q2m8x1c7v4za")).toHaveLength(2);
+    expect(description.split(error)).toHaveLength(2);
+  });
+
   it("offers to sign in again before retry, and only in the error phase", () => {
     const signIn = vi.fn();
     const { rerender } = render(
@@ -47,7 +92,8 @@ describe("SaveStatus", () => {
       />,
     );
     const buttons = screen.getAllByRole("button").map((button) => button.textContent);
-    expect(buttons).toEqual(["In neuem Tab anmelden", "Erneut versuchen"]);
+    // The label itself is a button too: it opens the explanation (A6a).
+    expect(buttons).toEqual(["Nicht gespeichert", "In neuem Tab anmelden", "Erneut versuchen"]);
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
     expect(signIn).toHaveBeenCalledOnce();
 

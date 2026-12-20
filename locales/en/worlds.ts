@@ -11,6 +11,8 @@ export const worlds = {
   exampleWorldHint: "A finished world to try out. It only becomes yours once you change something.",
   examplePreviewBar: "Example world – as soon as you change something, it becomes your world.",
   examplePreviewExpired: "This preview has expired.",
+  examplePreviewUnsaved:
+    "This preview has expired and can no longer be saved. Rescue your draft, then reload the page.",
   exampleWorldLabel: "Example world",
   lastChanged: "Last changed",
   deleteWorld: "Delete world",
@@ -26,11 +28,14 @@ export const worlds = {
   trashEmpty: "Trash is empty.",
   retryTrash: "Try again",
   deletedAt: "Deleted on",
+  trashPurgeInterrupted: "Deletion was interrupted",
+  worldRestoredAfterPurgeBegan:
+    "The world is back. Permanent deletion had already begun: the text is complete, but older versions and backups may be missing.",
   restoreWorld: "Restore",
   purgeWorld: "Delete permanently",
   purgeWorldTitle: "Delete world permanently",
   purgeWorldDescription:
-    "“{title}” will be permanently deleted. Its local database, all local backups, history, and local mirrors will be lost and cannot be recovered.",
+    "“{title}” will be permanently deleted. Its local database, all local backups, its history, and the world's Markdown folders, including any files of your own in them, will be lost and cannot be recovered.",
   newWorldIntro: "Empty manuscript, empty character board.",
   worldTitle: "World or book title",
   worldExample: "The Last Garden",
@@ -41,7 +46,27 @@ export const worlds = {
   createWorld: "Create world",
   loadingWorlds: "Loading worlds …",
   openingWorkshop: "Opening workshop …",
+  openingSlow: "This is taking longer than usual.",
   unreachable: "Workshop unavailable",
   restartServerHint: "Start the local server with {code} and reload the page.",
   languageChoice: "Language",
+  // A world whose file cannot be read (T-439-2, D-581, D-583).
+  heldWorldLabel: "Currently in use by another program",
+  damagedWorldLabel: "Damaged",
+  damagedWorldRestorable: "This world can't be opened. You can restore it from a saved state.",
+  damagedWorldKept: "This world can't be opened. The damaged file is kept.",
+  damagedWorldRestoreAction: "Restore…",
+  damagedWorldPurgeAction: "Delete permanently…",
+  damagedWorldRestoreTitle: "Restore “{title}”",
+  damagedWorldRestoreIntro:
+    "Choose a saved state. The damaged file is set aside first, not deleted.",
+  damagedWorldVersions: "Versions",
+  damagedWorldLocalBackups: "Local backups",
+  damagedWorldBackupServer: "Backup server",
+  damagedWorldServerSignIn: "Sign in to the backup server to see its saved states.",
+  damagedWorldNothing: "There is no saved state to restore this world from.",
+  damagedWorldLoading: "Looking for saved states …",
+  damagedWorldRestored: "The world has been restored. The damaged file has been kept.",
+  damagedWorldPurgeDescription:
+    "Permanently delete “{title}”? All versions, backups and the damaged file are deleted too. This can't be undone.",
 } as const;

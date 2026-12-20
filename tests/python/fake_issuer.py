@@ -60,10 +60,18 @@ class FakeIssuer:
         #: How long an access token this issuer mints stays valid. A test that
         #: wants to exercise the refresh path sets this to 0.
         self.access_ttl = 300
+        #: (document, status) to answer every token request with, instead of doing it
+        self.token_answer: tuple[dict | list, int] | None = None
         #: Who the browser signs in as. There is no login form -- /authorize
         #: hands out a code straight away, because what is under test is the
         #: client's half of the exchange, not Keycloak's.
         self.account = {"sub": "tester", "email": "tester@example.test", "name": "Test Person"}
+        #: Subjects whose session at the provider was ended, and sign-outs refused for want of
+        #: a hint. Keycloak refuses a redirect URI without id_token_hint or client_id.
+        self.ended: list[str] = []
+        self.refused_sign_outs = 0
+        #: Sign-outs without a hint but naming the client: the provider asks the person first.
+        self.asked_sign_outs = 0
         self._httpd: http.server.HTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -169,7 +177,7 @@ class FakeIssuer:
         issuer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def _json(self, payload: dict, status: int = 200) -> None:
+            def _json(self, payload: dict | list, status: int = 200) -> None:
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
@@ -187,6 +195,17 @@ class FakeIssuer:
                             "token_endpoint": f"{issuer.url}/token",
                             "jwks_uri": f"{issuer.url}/jwks",
                             "introspection_endpoint": f"{issuer.url}/introspect",
+                            "end_session_endpoint": f"{issuer.url}/logout",
+                        }
+                    )
+                if parts.path == "/logout":
+                    return self._logout(urllib.parse.parse_qs(parts.query))
+                if parts.path == "/test/sign-outs":
+                    return self._json(
+                        {
+                            "ended": issuer.ended,
+                            "refused": issuer.refused_sign_outs,
+                            "asked": issuer.asked_sign_outs,
                         }
                     )
                 if parts.path == "/jwks":
@@ -194,6 +213,27 @@ class FakeIssuer:
                 if parts.path == "/authorize":
                     return self._authorize(urllib.parse.parse_qs(parts.query))
                 self.send_error(404)
+
+            def _logout(self, query: dict) -> None:
+                redirect = (query.get("post_logout_redirect_uri") or [""])[0]
+                hint = (query.get("id_token_hint") or [""])[0]
+                if not hint and query.get("client_id") == ["quiltor-desktop"]:
+                    issuer.asked_sign_outs += 1
+                    return self._json({"question": "Do you want to sign out?"})
+                if not hint:
+                    issuer.refused_sign_outs += 1
+                    return self._json({"error": "id_token_hint is required"}, 400)
+                claims = jwt.decode(
+                    hint,
+                    issuer._signing_key.public_key(),
+                    algorithms=["RS256"],
+                    options={"verify_aud": False, "verify_exp": False},
+                )
+                issuer.ended.append(claims["sub"])
+                self.send_response(302)
+                self.send_header("Location", redirect or f"{issuer.url}/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
 
             def _authorize(self, query: dict) -> None:
                 def field(name: str) -> str:
@@ -253,6 +293,8 @@ class FakeIssuer:
                     return (fields.get(name) or [""])[0]
 
                 issuer.token_grants += 1
+                if issuer.token_answer is not None:
+                    return self._json(*issuer.token_answer)
                 grant = field("grant_type")
                 if grant == "authorization_code":
                     pending = issuer.codes.pop(field("code"), None)  # single use

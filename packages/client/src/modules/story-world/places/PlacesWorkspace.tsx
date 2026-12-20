@@ -5,6 +5,7 @@ import { useI18n } from "../../../i18n";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
 import type { Workspace } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
+import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { prunePresence } from "../figures/presence";
 import type { FigureNode, FigureState, MapScale } from "../model";
 import { storyShortcutLabel } from "../shortcutLabels";
@@ -114,6 +115,9 @@ function PlacesWorkspaceInner({
     target: { kind: "map"; id: string } | { kind: "level" };
     ends: MeasureTarget[];
     preview?: { x: number; y: number };
+    /** Started from measuring distances: applying returns there, where the legend shows
+     * the scale just set. Otherwise the mode ended without a word. */
+    fromMeasuring?: boolean;
   } | null>(null);
   const calibrating = calibration !== null;
   // What the canvas draws a line between: the stretch while calibrating, else the distances.
@@ -136,6 +140,15 @@ function PlacesWorkspaceInner({
   const latestStateRef = useLatest(state);
 
   const places = useMemo(() => placesOnLevel(state.nodes, levelId), [state.nodes, levelId]);
+  // The places standing on this level's opened-out maps: the level draws them, so the toolbar
+  // names them beside the level's own count -- "3 Orte · 59 auf Karten" (T-379).
+  const placesOnMapsCount = useMemo(
+    () =>
+      places
+        .filter(isExpandedMap)
+        .reduce((count, map) => count + placesOnLevel(state.nodes, map.id).length, 0),
+    [places, state.nodes],
+  );
   const activeMap = resolveActivePlaceMap(state.nodes, levelId, activeMapState);
   // Clear invalid identities as state changes, so undo cannot resurrect a
   // stale activation when several maps later reappear on this level.
@@ -229,9 +242,9 @@ function PlacesWorkspaceInner({
       setMeasuring(false);
       setMeasureTargets([]);
       setRescaleHint(null);
-      setCalibration({ target, ends: [] });
+      setCalibration({ target, ends: [], fromMeasuring: measuring });
     },
-    [],
+    [measuring],
   );
   const mapImageUrl = useCallback(
     (imageId: string) => quiltorClient.application.placeMaps.sourceUrl(imageId),
@@ -439,36 +452,33 @@ function PlacesWorkspaceInner({
     media.addEventListener("change", updateCompact);
     return () => media.removeEventListener("change", updateCompact);
   }, []);
-  useEffect(() => {
-    if (!measuring) return;
-    const closeMeasurement = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setMeasuring(false);
-      setMeasureTargets([]);
-    };
-    document.addEventListener("keydown", closeMeasurement);
-    return () => document.removeEventListener("keydown", closeMeasurement);
-  }, [measuring]);
-  useEffect(() => {
-    if (!adjustingId) return;
-    const finishCrop = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      setAdjustingId(undefined);
-    };
-    // Modal overlays consume Escape at document level. Window bubbling lets
-    // those handlers finish first, regardless of when the crop was entered.
-    window.addEventListener("keydown", finishCrop);
-    return () => window.removeEventListener("keydown", finishCrop);
-  }, [adjustingId]);
-
-  useEffect(() => {
-    if (!calibrating) return;
-    const cancelCalibration = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setCalibration(null);
-    };
-    document.addEventListener("keydown", cancelCalibration);
-    return () => document.removeEventListener("keydown", cancelCalibration);
-  }, [calibrating]);
+  useWorkspaceKeydown(
+    measuring
+      ? (event) => {
+          if (event.key !== "Escape") return;
+          setMeasuring(false);
+          setMeasureTargets([]);
+        }
+      : null,
+  );
+  // A handler at document level that consumes Escape finishes first through window
+  // bubbling, regardless of when the crop was entered. Modal overlays never reach it.
+  useWorkspaceKeydown(
+    adjustingId
+      ? (event) => {
+          if (event.key !== "Escape" || event.defaultPrevented) return;
+          setAdjustingId(undefined);
+        }
+      : null,
+    { on: "window" },
+  );
+  useWorkspaceKeydown(
+    calibrating
+      ? (event) => {
+          if (event.key === "Escape") setCalibration(null);
+        }
+      : null,
+  );
 
   const stopMeasuring = () => {
     setMeasuring(false);
@@ -576,6 +586,7 @@ function PlacesWorkspaceInner({
     <section className="places-workspace" aria-label={t("placesLabel")}>
       <PlaceToolbar
         placesCount={places.length}
+        placesOnMapsCount={placesOnMapsCount}
         selected={selected}
         measuring={measuring}
         canUndo={canUndo}
@@ -763,6 +774,7 @@ function PlacesWorkspaceInner({
                   onEnd: addCalibrationEnd,
                   onApply: (scale) => {
                     applyCalibration(calibration.target, scale);
+                    if (calibration.fromMeasuring) setMeasuring(true);
                     setCalibration(null);
                   },
                   onCancel: () => setCalibration(null),

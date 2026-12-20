@@ -179,8 +179,8 @@ export const designAuditProfiles = {
     priority: "P2",
     coverage: {
       default: ["Determinate"],
-      variants: ["Complete", "Indeterminate"],
-      loading: ["Determinate", "Indeterminate"],
+      variants: ["Complete", "Active", "Indeterminate"],
+      loading: ["Determinate", "Active", "Indeterminate"],
     },
   },
   SaveStatus: {

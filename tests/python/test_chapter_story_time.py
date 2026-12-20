@@ -12,6 +12,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupRepository
 from quiltor.application.documents import (
     DocumentLocation,
@@ -49,16 +51,20 @@ class _CoordinatedRepository(SQLiteDocumentRepository):
         self._ready = threading.Barrier(2)
         self._first_committed = threading.Event()
 
-    def save(self, kind, state, expected_revision, database, *, promote=True):
+    def save(self, kind, state, expected_revision, database, *, promote=True, writer=None):
         self._ready.wait(timeout=5)
         if kind == self._first:
             try:
-                return super().save(kind, state, expected_revision, database, promote=promote)
+                return super().save(
+                    kind, state, expected_revision, database, promote=promote, writer=writer
+                )
             finally:
                 self._first_committed.set()
         if not self._first_committed.wait(timeout=5):
             raise TimeoutError("The first concurrent document save did not finish.")
-        return super().save(kind, state, expected_revision, database, promote=promote)
+        return super().save(
+            kind, state, expected_revision, database, promote=promote, writer=writer
+        )
 
 
 def _timeline() -> dict:

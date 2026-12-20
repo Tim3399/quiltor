@@ -1,6 +1,6 @@
 .assistant-drawer > footer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 34px;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-7);
   padding: var(--space-10) var(--space-12);
   border-top: 1px solid var(--line);
@@ -24,8 +24,12 @@
 .assistant-chapter-picker-trigger[aria-expanded="true"] .assistant-chapter-picker-chevron {
   transform: rotate(180deg);
 }
+/* The popover caps its border box at the same width and draws a 1px border inside it: a list
+   as wide as that cap was 2px wider than the popover's content and scrolled it sideways
+   (T-540). The list takes the popover's width and stays inside its content box. */
 .assistant-chapter-picker-list {
-  width: min(var(--popover-max), calc(100vw - var(--space-24)));
+  width: var(--popover-max);
+  max-width: 100%;
   max-height: min(360px, calc(100dvh - var(--space-88)));
   padding: var(--space-7);
 }
@@ -38,8 +42,16 @@
   width: 100%;
   margin-top: var(--space-5);
 }
-.assistant-composer-input {
+/* The field's own margin and the generic `.ui-field > textarea` rule (taller, resizable)
+   used to win here: the box grew, its margin pushed the send button below the field's
+   edge, and the note underneath was cut off (T-329). Both are taken back for the composer
+   only; .ui-field itself stays as it is. */
+.assistant-composer-field {
+  margin: 0;
+}
+.assistant-composer-field > .assistant-composer-input {
   width: 100%;
+  min-height: 0;
   height: 58px;
   resize: none;
 }

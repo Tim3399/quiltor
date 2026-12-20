@@ -10,10 +10,12 @@ import type {
   ManuscriptExportPreview,
   ManuscriptExportWarningCode,
   ManuscriptGateway,
+  StoredRevisions,
   StoryboardsGateway,
   StoryWorldGateway,
 } from "../application";
-import { ApplicationGatewayError } from "../application";
+import { ApplicationGatewayError, BOOK_PDF_TIMEOUT_CODE } from "../application";
+import { isSameDocumentV1 } from "../contracts/v1/documentCheck";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
@@ -22,9 +24,12 @@ import type { PlatformGateway } from "../PlatformGateway";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
 import {
+  fetchOrFail,
   type HttpApplicationState,
   httpResponseError,
+  readBlob,
   readJson,
+  requestJson,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -212,12 +217,25 @@ function decodeManuscriptExportPreview(
   };
 }
 
+/**
+ * How long a manuscript save may go without an answer before the client gives it up and asks the
+ * server whether its text arrived, and how long that question may take (D-F-R2-5). The author is
+ * told after SAVE_SLOW_HINT_MS already (app/Application.tsx); nothing is sent again on its own.
+ */
+export const MANUSCRIPT_SAVE_TIMEOUT_MS = 60_000;
+export const SAVE_CLARIFY_TIMEOUT_MS = 15_000;
+
 export function createManuscriptHttpGateway(state: HttpApplicationState): ManuscriptGateway {
   return createDocumentTransport<Manuscript>(state, {
     url: "/api/manuscript",
     kind: "manuscript",
     decode: decodeManuscriptV1,
     encode: encodeManuscriptV1,
+    saveTimeout: {
+      afterMs: MANUSCRIPT_SAVE_TIMEOUT_MS,
+      clarifyMs: SAVE_CLARIFY_TIMEOUT_MS,
+      same: (stored, sent) => isSameDocumentV1("manuscript", stored, sent),
+    },
   });
 }
 
@@ -239,18 +257,45 @@ export function createStoryboardsHttpGateway(state: HttpApplicationState): Story
   });
 }
 
+/**
+ * How long the client waits for the book PDF before it stops loading and says so.
+ * The server gives a render 80 s and then answers 502 itself; this leaves room for
+ * that answer and a slow proxy, and ends the wait even when a proxy never answers
+ * at all (T-370).
+ */
+export const BOOK_PDF_TIMEOUT_MS = 120_000;
+
 export function createDocumentsHttpGateway(
   state: HttpApplicationState,
   platform: PlatformGateway,
 ): DocumentsGateway {
   const renderBookPdf = async (): Promise<Blob> => {
-    const response = await fetch("/api/book.pdf", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(withWorldBody(state, {})),
-    });
-    if (!response.ok) throw httpResponseError(response, await readJson(response));
-    return response.blob();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), BOOK_PDF_TIMEOUT_MS);
+    try {
+      const response = await fetchOrFail("/api/book.pdf", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(withWorldBody(state, {})),
+        signal: controller.signal,
+      });
+      if (!response.ok) throw httpResponseError(response, await readJson(response));
+      return await readBlob(response);
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ApplicationGatewayError(
+          "The book PDF did not finish in time.",
+          BOOK_PDF_TIMEOUT_CODE,
+          {
+            category: "unavailable",
+            retryable: true,
+          },
+        );
+      }
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
   };
 
   const saveBookPdf = (blob: Blob): Promise<void> =>
@@ -262,7 +307,7 @@ export function createDocumentsHttpGateway(
     );
 
   const previewManuscriptExport = async (preset: ManuscriptExportPreset) => {
-    const response = await fetch(withWorldQuery(state, "/api/manuscript-export/preview"), {
+    const response = await fetchOrFail(withWorldQuery(state, "/api/manuscript-export/preview"), {
       method: "POST",
       cache: "no-store",
       headers: { "Content-Type": "application/json" },
@@ -282,22 +327,25 @@ export function createDocumentsHttpGateway(
   ) => {
     const mediaType = preview.preset === "epub" ? EPUB_MEDIA_TYPE : DOCX_MEDIA_TYPE;
     const endpoint = preview.preset === "epub" ? "epub" : "docx";
-    const response = await fetch(withWorldQuery(state, `/api/manuscript-export/${endpoint}`), {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json", Accept: mediaType },
-      body: JSON.stringify({
-        preset: preview.preset,
-        revision: preview.revision,
-        sourceSha256: preview.sourceSha256,
-        acknowledgedWarnings: [...acknowledgedWarnings],
-      }),
-    });
+    const response = await fetchOrFail(
+      withWorldQuery(state, `/api/manuscript-export/${endpoint}`),
+      {
+        method: "POST",
+        cache: "no-store",
+        headers: { "Content-Type": "application/json", Accept: mediaType },
+        body: JSON.stringify({
+          preset: preview.preset,
+          revision: preview.revision,
+          sourceSha256: preview.sourceSha256,
+          acknowledgedWarnings: [...acknowledgedWarnings],
+        }),
+      },
+    );
     if (!response.ok) throw httpResponseError(response, await readJson(response));
     if (response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== mediaType) {
       invalidDocumentResponse();
     }
-    const blob = await response.blob();
+    const blob = await readBlob(response);
     if (!blob.size) invalidDocumentResponse();
     return blob;
   };
@@ -322,7 +370,21 @@ export function createDocumentsHttpGateway(
   const saveManuscriptDocx = (blob: Blob, fileName: ManuscriptDocxPreview["fileName"]) =>
     saveManuscriptExport(blob, fileName);
 
+  const storedRevisions = async (): Promise<StoredRevisions> => {
+    const data = await requestJson<Record<string, unknown> | null>(
+      withWorldQuery(state, "/api/revisions"),
+    );
+    const { manuscript, figures, storyboards } = (data?.revisions ?? {}) as Record<string, unknown>;
+    if (data?.ok !== true) invalidDocumentResponse();
+    return {
+      manuscript: safeCount(manuscript),
+      figures: safeCount(figures),
+      storyboards: safeCount(storyboards),
+    };
+  };
+
   return {
+    storedRevisions,
     renderBookPdf,
     saveBookPdf,
     bookPdf: async () => saveBookPdf(await renderBookPdf()),

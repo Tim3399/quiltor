@@ -239,8 +239,19 @@ def bundled_binaries(profile_id: str | None = None) -> list[tuple[str, str]]:
         return []  # installs its own on first launch, the normal path
 
     runtime = REPO_ROOT / "runtime"
+    # A runtime placed here by hand is taken as it is. Quiltor's own installer fills
+    # runtime/llamacpp instead (T-527); its list of files is not part of the runtime.
+    installed = runtime / "llamacpp"
+    by_hand = any((runtime / name).is_file() for name in ("llama-server", "llama-server.exe"))
+    source = installed if installed.is_dir() and not by_hand else runtime
     binaries = (
-        [item for item in sorted(runtime.glob("*")) if item.is_file()] if runtime.is_dir() else []
+        [
+            item
+            for item in sorted(source.glob("*"))
+            if item.is_file() and item.name != "quiltor-installed.json"
+        ]
+        if source.is_dir()
+        else []
     )
     if not binaries:
         raise SystemExit(

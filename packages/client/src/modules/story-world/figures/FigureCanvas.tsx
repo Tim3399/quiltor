@@ -1,8 +1,9 @@
-import { ConnectionLineType, ConnectionMode } from "@xyflow/react";
+import { ConnectionLineType, ConnectionMode, type Edge, type Node } from "@xyflow/react";
 import { Link2, Plus, UserRound } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useRef } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, EmptyState } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { useLatest } from "../../../shared/hooks/useLatest";
 import { graphRelationshipEdgeTypes, positionGraphRelationshipEdgeLabels } from "../../graph";
 import { ModeBanner } from "../ModeBanner";
 import { StoryGraphCanvas } from "../StoryGraphCanvas";
@@ -35,6 +36,71 @@ export type FigureCanvasProps = {
   children?: ReactNode;
 };
 
+/**
+ * What of a node the label placement reads: where it is, how large, and the guest line that
+ * makes it taller. Selection, zoom tier and the rest of `data` do not move a label.
+ */
+function labelGeometryKey(nodes: readonly FigureFlowNode[]): string {
+  return nodes
+    .map(
+      (node) =>
+        `${node.id}:${node.position.x},${node.position.y},${node.measured?.width ?? node.width ?? ""},${node.measured?.height ?? node.height ?? ""},${node.data.guests.length},${node.dragging ? 1 : 0}`,
+    )
+    .join(";");
+}
+
+/**
+ * Edge labels for the figure board. The full collision pass runs when the geometry settles;
+ * while cards are dragged only the labels of edges at those cards are placed again, around
+ * the others, which keep the places of the last full pass.
+ */
+export function useFigureEdgeLabels(
+  nodes: FigureFlowNode[],
+  edges: Edge[],
+  onSelectEdge: (id: string) => void,
+): Edge[] {
+  const geometry = labelGeometryKey(nodes);
+  const dragging = nodes.some((node) => node.dragging);
+  // The full pass, only while nothing is dragged.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `geometry` stands for the parts of `nodes` the placement reads.
+  const full = useMemo(
+    () =>
+      dragging
+        ? null
+        : positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge }),
+    [geometry, edges, onSelectEdge, dragging],
+  );
+  // The last full pass, kept for the frames of the next drag. Adjusted during render, the
+  // way React describes for state derived from props: one extra render when a pass
+  // settles, none per frame of a drag.
+  const [settled, setSettled] = useState<{
+    edges: Edge[];
+    onSelectEdge: unknown;
+    positioned: Edge[];
+  } | null>(null);
+  if (full && settled?.positioned !== full) {
+    setSettled({ edges, onSelectEdge, positioned: full });
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `geometry` stands for the parts of `nodes` the placement reads.
+  const partial = useMemo(() => {
+    if (!dragging) return null;
+    const movedNodeIds = new Set(nodes.filter((node) => node.dragging).map((node) => node.id));
+    const keep =
+      settled && settled.edges === edges && settled.onSelectEdge === onSelectEdge
+        ? { positioned: settled.positioned, movedNodeIds }
+        : undefined;
+    return positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge, keep });
+  }, [geometry, edges, onSelectEdge, dragging, settled]);
+  return full ?? partial ?? edges;
+}
+
+// Module constants, not literals in render: React Flow keeps both in its store, and every edge
+// and every minimap node renders again when one of them is new (T-372).
+const DEFAULT_EDGE_OPTIONS = { type: "smoothstep" } as const;
+function figureMinimapColor(node: Node): string {
+  return minimapColorForKind((node.data as FigureCardData).figure.type);
+}
+
 export function FigureCanvas({
   controller,
   connecting,
@@ -48,11 +114,17 @@ export function FigureCanvas({
   children,
 }: FigureCanvasProps) {
   const { t } = useI18n();
-  const { nodes, edges, zoomTier } = controller;
-  const positionedEdges = useMemo(
-    () => positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge }),
-    [edges, nodes, onSelectEdge],
-  );
+  const { nodes, edges, zoomTier, nodeZoom } = controller;
+  const positionedEdges = useFigureEdgeLabels(nodes, edges, onSelectEdge);
+  // Read only, by onEdgeClick below.
+  const onSelectEdgeRef = useLatest(onSelectEdge);
+  // Stable: React Flow hands it to every edge, and a new one rendered all of them again on
+  // every zoom step (T-372).
+  const onEdgeClick = useCallback((_: unknown, edge: Edge) => {
+    if ((edge.data as { kind?: string } | undefined)?.kind !== "relationship") return;
+    onSelectEdgeRef.current(edge.id);
+  }, []);
+  const nodesRef = useLatest(nodes);
   const pendingTouch = useRef<{
     timer: number;
     trigger: HTMLElement;
@@ -67,7 +139,7 @@ export function FigureCanvas({
       return element?.closest(".figure-workspace") ? element : null;
     };
     const openFromElement = (element: HTMLElement, x?: number, y?: number) => {
-      const node = nodes.find((candidate) => candidate.id === element.dataset.id);
+      const node = nodesRef.current.find((candidate) => candidate.id === element.dataset.id);
       if (!node) return false;
       const box = element.getBoundingClientRect();
       onOpenNodeMenu(
@@ -137,14 +209,17 @@ export function FigureCanvas({
       document.removeEventListener("pointerup", clearTouch, true);
       document.removeEventListener("pointercancel", clearTouch, true);
     };
-  }, [nodes, onOpenNodeMenu]);
+    // The nodes are read through a ref: depending on them tore the five document listeners
+    // down and put them up again on every pointer move of a drag.
+  }, [onOpenNodeMenu]);
 
   return (
     <StoryGraphCanvas
       nodes={nodes}
       edges={positionedEdges}
       zoomTier={zoomTier}
-      className={`graph-edge-surface ${children ? "has-timeline" : ""} ${edgeInspector ? "has-edge-inspector" : ""} ${connecting ? "is-connecting" : ""} ${playing ? "timeline-playing" : ""}`}
+      nodeZoom={nodeZoom}
+      className={`graph-edge-surface ${edgeInspector ? "has-edge-inspector" : ""} ${connecting ? "is-connecting" : ""} ${playing ? "timeline-playing" : ""}`}
       showGrid={controller.snapToGrid}
       gridSize={GRID_SIZE}
       overlay={
@@ -159,14 +234,11 @@ export function FigureCanvas({
         edgeTypes: graphRelationshipEdgeTypes,
         connectionMode: ConnectionMode.Loose,
         connectionLineType: ConnectionLineType.SmoothStep,
-        defaultEdgeOptions: { type: "smoothstep" },
+        defaultEdgeOptions: DEFAULT_EDGE_OPTIONS,
         onInit: controller.onInit,
         onMove: (_, viewport) => controller.onMove(viewport),
         onNodeClick: (_, node: FigureFlowNode) => onSelectNode(node.id),
-        onEdgeClick: (_, edge) => {
-          if ((edge.data as { kind?: string } | undefined)?.kind !== "relationship") return;
-          onSelectEdge(edge.id);
-        },
+        onEdgeClick,
         onNodeContextMenu: (event, node) => {
           event.preventDefault();
           const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
@@ -190,7 +262,7 @@ export function FigureCanvas({
       }}
       minimapProps={{
         nodeComponent: FigureMiniMapNode,
-        nodeColor: (node) => minimapColorForKind((node.data as FigureCardData).figure.type),
+        nodeColor: figureMinimapColor,
       }}
       flowChildren={edgeInspector}
     >

@@ -82,6 +82,7 @@ jobs:
       run_browser: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_browser == 'false' && 'false' || 'true') }}
       run_lint: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_lint == 'false' && 'false' || 'true') }}
       run_oidc: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_oidc == 'false' && 'false' || 'true') }}
+      run_desktop: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_desktop == 'false' && 'false' || 'true') }}
     steps:
       - id: decide
         env:
@@ -121,7 +122,7 @@ jobs:
             # itself stays green; later lines of $GITHUB_OUTPUT win over earlier ones.
             python "$base/distribution/tooling/path_filter.py" plan --repository . --merge HEAD --output "$GITHUB_OUTPUT" || {
               echo "::warning::the path filter failed, running everything"
-              for group in checks python rust client browser lint oidc; do
+              for group in checks python rust client browser lint oidc desktop; do
                 echo "run_$group=true" >> "$GITHUB_OUTPUT"
               done
             }
@@ -154,8 +155,40 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # test_restore_full_disk needs a small disk to fill (T-436). Ubuntu 24.04 forbids the
+      # user namespace it would otherwise mount one in, so the job mounts it and names it.
+      # A failed mount ends nothing here: the test then skips, and the report below warns.
+      - name: Mount a small disk for the full-disk restore test
+        id: small-disk
+        run: |
+          set -uo pipefail
+          disk="$RUNNER_TEMP/small-disk"
+          mkdir -p "$disk"
+          if sudo mount -t tmpfs -o "size=24m,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$disk"; then
+            echo "QUILTOR_TEST_SMALL_DISK=$disk" >> "$GITHUB_ENV"
+            echo "mounted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=No small disk::the tmpfs for test_restore_full_disk could not be mounted"
+            echo "- :warning: the tmpfs for test_restore_full_disk could not be mounted" >> "$GITHUB_STEP_SUMMARY"
+            echo "mounted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python -v
+
+      # A skipped test is no evidence (T-479): the module runs once more on its own. With the
+      # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
+      # a skip is a warning and a line in the step summary.
+      - name: Report a skipped full-disk restore test
+        env:
+          MOUNTED: ${{ steps.small-disk.outputs.mounted }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/full-disk.log"
+          python -m unittest tests.python.test_restore_full_disk -v 2>&1 | tee "$log"
+          strict=()
+          if [ "$MOUNTED" = "true" ]; then strict=(--fail-on-skip); fi
+          node tools/dev/report-skips.mjs "${strict[@]}" "$log" tests.python.test_restore_full_disk
 
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
@@ -656,9 +689,36 @@ jobs:
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python
 
+      # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
+      # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never
+      # skips, when the venv does not end up with that pip.
+      - name: MLX repair with the pip of the MLX lock
+        if: runner.os == 'macOS'
+        env:
+          QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"
+        run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests
+
       # Formatting and clippy are platform independent and run once, on Linux.
       - name: Portable core
         run: cargo --locked test --workspace --all-targets
+
+      # Last, because the lock replaces the packages the steps above installed. The same two
+      # commands as the release jobs, so the web view's packages are exactly what ships. Not a
+      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
+      # the desktop group is selected: the window costs minutes, and most changes do not reach it.
+      - name: Install the desktop packages
+        if: needs.plan.outputs.run_desktop == 'true'
+        shell: bash
+        env:
+          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
+        run: |
+          python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+
+      - name: Desktop window
+        if: needs.plan.outputs.run_desktop == 'true'
+        timeout-minutes: 15
+        run: python tests/desktop/window_smoke.py
 
   # The full Windows and macOS matrix: the complete product and design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
@@ -668,8 +728,8 @@ jobs:
   # tests run once per system, in slot 1, which the assignment counts as offset: 3.1 minutes on
   # Windows and 2.5 on macOS, measured in the run on 15e0b43.
   #
-  # Windows runs nine slots and at most 100 product tests per slot (eight slots hold at most 800 tests, and
-  # the suite reached 803 with T-220's drag spec): Chromium exhausted the
+  # Windows runs fourteen slots and at most 100 product tests per slot (thirteen slots hold at most
+  # 1300 tests, and the suites reach 1301 with T-528, D-661): Chromium exhausted the
   # runner's network buffers after more than 115 product tests even with serialized browser
   # contexts. macOS runs four slots, the most the free plan's five concurrent macOS jobs allow next to
   # Core on macos-15 (T-160); with two its first slot took 13.5 minutes, with three 9 to 10.7.
@@ -708,64 +768,88 @@ jobs:
             diagnostics: macos-15-4-of-4
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 1 of 10
+            label: windows-2025 / slot 1 of 14
             slot: 1
-            slots: 10
-            diagnostics: windows-2025-1-of-10
+            slots: 14
+            diagnostics: windows-2025-1-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 2 of 10
+            label: windows-2025 / slot 2 of 14
             slot: 2
-            slots: 10
-            diagnostics: windows-2025-2-of-10
+            slots: 14
+            diagnostics: windows-2025-2-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 3 of 10
+            label: windows-2025 / slot 3 of 14
             slot: 3
-            slots: 10
-            diagnostics: windows-2025-3-of-10
+            slots: 14
+            diagnostics: windows-2025-3-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 4 of 10
+            label: windows-2025 / slot 4 of 14
             slot: 4
-            slots: 10
-            diagnostics: windows-2025-4-of-10
+            slots: 14
+            diagnostics: windows-2025-4-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 5 of 10
+            label: windows-2025 / slot 5 of 14
             slot: 5
-            slots: 10
-            diagnostics: windows-2025-5-of-10
+            slots: 14
+            diagnostics: windows-2025-5-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 6 of 10
+            label: windows-2025 / slot 6 of 14
             slot: 6
-            slots: 10
-            diagnostics: windows-2025-6-of-10
+            slots: 14
+            diagnostics: windows-2025-6-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 7 of 10
+            label: windows-2025 / slot 7 of 14
             slot: 7
-            slots: 10
-            diagnostics: windows-2025-7-of-10
+            slots: 14
+            diagnostics: windows-2025-7-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 8 of 10
+            label: windows-2025 / slot 8 of 14
             slot: 8
-            slots: 10
-            diagnostics: windows-2025-8-of-10
+            slots: 14
+            diagnostics: windows-2025-8-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 9 of 10
+            label: windows-2025 / slot 9 of 14
             slot: 9
-            slots: 10
-            diagnostics: windows-2025-9-of-10
+            slots: 14
+            diagnostics: windows-2025-9-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 10 of 10
+            label: windows-2025 / slot 10 of 14
             slot: 10
-            slots: 10
-            diagnostics: windows-2025-10-of-10
+            slots: 14
+            diagnostics: windows-2025-10-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 11 of 14
+            slot: 11
+            slots: 14
+            diagnostics: windows-2025-11-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 12 of 14
+            slot: 12
+            slots: 14
+            diagnostics: windows-2025-12-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 13 of 14
+            slot: 13
+            slots: 14
+            diagnostics: windows-2025-13-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 14 of 14
+            slot: 14
+            slots: 14
+            diagnostics: windows-2025-14-of-14
     env:
       PYTHONPATH: src
     steps:

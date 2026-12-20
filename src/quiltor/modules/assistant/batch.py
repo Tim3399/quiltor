@@ -4,11 +4,18 @@ rough time estimate shown before a user opts into batch mode."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from typing import Any
 
 from quiltor.domain.story_world.knowledge import scoped_chapters
-from quiltor.modules.assistant.ports import AssistantProgressStore
+from quiltor.modules.assistant.extraction_run import (
+    ExtractionRun,
+    failures_trace,
+    missing_trace,
+    partial_reply,
+)
+from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
 
 # Per-group ceiling for batch mode's chapter grouping. Chapters vary a lot in length (a
@@ -34,6 +41,10 @@ def _format_minutes(seconds: float) -> str:
     return str(max(1, round(seconds / 60)))
 
 
+# An en dash between word joiners: a range of minutes does not break at the dash (T-534).
+_RANGE = "\u2060\u2013\u2060"
+
+
 def broad_scope_message(chapter_count: int) -> str:
     low, high = (
         estimate_batch_seconds(chapter_count, 0.7),
@@ -41,10 +52,10 @@ def broad_scope_message(chapter_count: int) -> str:
     )
     return (
         f"Das betrifft alle {chapter_count} Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
-        f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann stattdessen kapitelweise "
-        f"in Gruppen durchgehen, lokal geschätzt "
-        f"{_format_minutes(low)}-{_format_minutes(high)} Minuten. Wähle einzelne Kapitel aus, "
-        f"oder lass mich in Gruppen durchgehen."
+        f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen "
+        f"Teil für Teil lesen, lokal geschätzt "
+        f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten. "
+        f"Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen."
     )
 
 
@@ -74,7 +85,7 @@ def batch_summary_reply(
     frontend needs -- see locales/{de,en}/assistant.ts's batchSummary key."""
     return {
         "message": (
-            f"{chapter_count} Kapitel in {group_count} Gruppen verarbeitet, {proposal_count} Vorschläge vorbereitet. "
+            f"{chapter_count} Kapitel verarbeitet, {proposal_count} Vorschläge vorbereitet. "
             "Jeder Vorschlag kann einzeln geprüft und übernommen werden."
         ),
         "messageKey": "batchSummary",
@@ -109,6 +120,63 @@ def _group_chapters_by_budget(
     if current:
         groups.append(current)
     return groups
+
+
+def open_choice_ids(results: list[dict[str, Any]]) -> set[str]:
+    """The tempIds of the ambiguous creates in ``results``: proposals that wait for the
+    author's choice and are never created as they stand (proposal_resolution, T-344)."""
+
+    return {
+        str((envelope.get("proposal") or {}).get("tempId"))
+        for result in results
+        for envelope in result.get("proposalEnvelopes") or []
+        if isinstance(envelope, dict)
+        and (envelope.get("resolution") or {}).get("outcome") == "ambiguous"
+    }
+
+
+def without_open_candidates(result: dict[str, Any], open_ids: set[str]) -> dict[str, Any]:
+    """``result`` with the open choices of earlier parts or groups taken out of its own
+    ambiguous proposals' candidates.
+
+    Earlier proposals stay folded into the next part's world, so the same name resolves to the
+    open proposal instead of becoming a second card with the same tempId (F-344-12). Only as a
+    candidate of another ambiguous mention it is wrong: it is not an element yet (F-344-10).
+    """
+
+    if not open_ids:
+        return result
+    envelopes = []
+    for envelope in result.get("proposalEnvelopes") or []:
+        resolution = envelope.get("resolution") if isinstance(envelope, dict) else None
+        if not isinstance(resolution, dict) or resolution.get("outcome") != "ambiguous":
+            envelopes.append(envelope)
+            continue
+        own = str((envelope.get("proposal") or {}).get("tempId"))
+        hidden = open_ids - {own}
+        envelopes.append(
+            {
+                **envelope,
+                "resolution": {
+                    **resolution,
+                    "candidateIds": [
+                        item for item in resolution.get("candidateIds") or [] if item not in hidden
+                    ],
+                    **(
+                        {
+                            "candidates": [
+                                item
+                                for item in resolution["candidates"]
+                                if str(item.get("id")) not in hidden
+                            ]
+                        }
+                        if isinstance(resolution.get("candidates"), list)
+                        else {}
+                    ),
+                },
+            }
+        )
+    return {**result, "proposalEnvelopes": envelopes}
 
 
 def _merge_accumulated(
@@ -175,6 +243,71 @@ def _merge_accumulated(
     }
 
 
+class _PartCount:
+    """Reports the running part of a batch job, counted over all its groups (T-530).
+
+    ``done`` holds the finished parts only. A part is reported when it begins and never when it
+    ends, so the count is not full while the job still works. ``total`` is an estimate.
+
+    How many parts a later group takes is known only once it runs. A group is estimated from
+    its size (``sizes``, its manuscript tokens) at the tokens one part was seen to carry, so the
+    total barely moves when the group starts (T-530, N1). The tokens per part are a lower bound
+    (size / parts), so the guess leans to more parts, not fewer.
+
+    A group of one part says only that the part held at least that much: a short first chapter
+    would make every later one look like hundreds of parts (F-530-2). So a group teaches when it
+    took more than one part, or when its one part carried more than assumed (F-530-3). Until
+    then a later group counts at ``per_part`` tokens a part, the group budget, and the very first
+    group counts as one until its first part.
+    """
+
+    def __init__(
+        self,
+        report: Callable[[int, int, str], None],
+        groups: int,
+        sizes: list[int] | None = None,
+        per_part: float = BATCH_GROUP_TOKEN_BUDGET,
+    ) -> None:
+        self._report = report
+        self._assumed = per_part
+        self._opened = False
+        self._sizes = list(sizes) if sizes is not None else [0] * groups
+        self._finished = 0
+        self._titles = ""
+        self._part = 0
+        self._size = 0
+        self._per_part = 0.0
+
+    def open_group(self, titles: str) -> None:
+        self._finished += self._part
+        self._size = self._sizes.pop(0) if self._sizes else 0
+        self._titles = titles
+        # Its own size gives the guess, as it did while the group waited (N1, F-530-5). Only the
+        # very first group opens as one: its first model call reports one part, not a guess
+        # (F-530-4).
+        first, self._opened = not self._opened, True
+        self._emit(1, 1 if first else self._guess(self._size))
+
+    def part(self, part: int, parts: int) -> None:
+        # One part teaches only once it carried more than assumed (F-530-3).
+        if self._size and (parts > 1 or self._size > self._assumed):
+            self._per_part = max(self._per_part, self._size / parts)
+        self._emit(part, parts)
+
+    def _later(self) -> int:
+        return sum(self._guess(size) for size in self._sizes)
+
+    def _guess(self, size: int) -> int:
+        per_part = self._per_part or self._assumed
+        return max(1, math.ceil(size / per_part)) if per_part else 1
+
+    def _emit(self, part: int, parts: int) -> None:
+        self._part = part
+        done = self._finished + part - 1
+        total = self._finished + max(part, parts) + self._later()
+        self._report(done, total, self._titles)
+
+
 def run_batches(
     question: str,
     manuscript: dict[str, Any],
@@ -192,12 +325,15 @@ def run_batches(
     progress: AssistantProgressStore,
     identity: str,
     count_tokens: Callable[[str], int],
+    should_stop: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Run an explicitly approved broad request through token-budgeted groups.
 
     Runtime-owned collaborators are supplied as ports/callables, keeping the product
     batching policy independent from process lifecycle and inference infrastructure.
     """
+    # One state for the whole extraction (T-416); chat groups fail as a whole, as before.
+    run = ExtractionRun() if mode == "world_extraction" else None
     chapters = scoped_chapters(manuscript, chapter_ids)
     groups = _group_chapters_by_budget(
         chapters,
@@ -216,22 +352,53 @@ def run_batches(
         {"step": "batch_start", "groups": len(groups), "chapters": len(chapters)}
     ]
     accumulated: list[dict[str, Any]] = []
+    # The ambiguous creates of earlier groups: no candidate for a later one (F-344-10).
+    earlier: list[dict[str, Any]] = []
     notes: list[str] = []
     citations: list[str] = []
     sources: list[dict[str, Any]] = []
     envelopes: list[dict[str, Any]] = []
     clarification_candidates: list[dict[str, Any]] = []
+
+    def report(done: int, total: int, titles: str) -> None:
+        if progress_id:
+            progress.update(
+                owner_sub,
+                world_id,
+                progress_id,
+                done,
+                "chapterGroupPartLabel" if total > 1 else "chapterGroupLabel",
+                {"titles": titles, "part": done + 1, "parts": total},
+                total,
+            )
+
+    bodies = {chapter["id"]: str(chapter.get("body") or "") for chapter in chapters}
+    count = _PartCount(
+        report,
+        len(groups),
+        [sum(count_tokens(bodies.get(cid, "")) for cid in group) for group in groups],
+    )
     if progress_id:
         progress.start(owner_sub, world_id, progress_id, len(groups))
     try:
         for index, group in enumerate(groups, start=1):
-            label_params = {
-                "index": index,
-                "total": len(groups),
-                "titles": ", ".join(titles[cid] for cid in group),
-            }
-            label = f"Kapitel {index}/{len(groups)}: " + label_params["titles"]
+            if index > 1 and should_stop is not None and should_stop():
+                # A cancelled job starts no further group (T-330); the runner knows the error.
+                raise InferenceUnavailableError("cancelled")
+            if run is not None and run.stopped:
+                run.skip(manuscript, group)
+                continue
+            group_titles = ", ".join(titles[cid] for cid in group)
+            label = f"Kapitel {index}/{len(groups)}: {group_titles}"
+            count.open_group(group_titles)
             merged_figures = _merge_accumulated(figures, accumulated)
+
+            # A chapter taken in parts (T-330) shows which part is running.
+            extra: dict[str, Any] = {"on_part": count.part}
+            if should_stop is not None:
+                extra["should_stop"] = should_stop
+            if run is not None:
+                extra["run"] = run
             result = complete(
                 question,
                 manuscript,
@@ -243,7 +410,12 @@ def run_batches(
                 world_id=world_id,
                 world_revision=world_revision,
                 mode=mode,
+                **extra,
             )
+            if run is not None and not result:
+                # Not one part of this group was answered: it leaves nothing but what is missing.
+                continue
+            result = without_open_candidates(result, open_choice_ids(earlier))
             if result.get("clarification"):
                 known_ids = {str(item.get("id")) for item in clarification_candidates}
                 clarification_candidates.extend(
@@ -265,15 +437,6 @@ def run_batches(
                         *(result.get("agentTrace") or []),
                     ]
                 )
-                if progress_id:
-                    progress.update(
-                        owner_sub,
-                        world_id,
-                        progress_id,
-                        index,
-                        "chapterGroupLabel",
-                        label_params,
-                    )
                 continue
             proposals = result.get("proposals") or []
             result_sources = [
@@ -297,8 +460,16 @@ def run_batches(
                     for proposal in proposals
                 )
             accumulated.extend(proposals)
+            earlier.append(result)
             if result.get("message"):
                 notes.append(f"{label}: {result['message']}")
+            # The parts a chapter of this group was taken in, and what each carried (T-330).
+            trace.extend(
+                step
+                for step in result.get("agentTrace") or []
+                if isinstance(step, dict)
+                and step.get("step") in {"extraction_part", "extraction_sent"}
+            )
             trace.append(
                 {
                     "step": "batch_group",
@@ -316,18 +487,14 @@ def run_batches(
                     ),
                 }
             )
-            if progress_id:
-                progress.update(
-                    owner_sub,
-                    world_id,
-                    progress_id,
-                    index,
-                    "chapterGroupLabel",
-                    label_params,
-                )
     finally:
         if progress_id:
             progress.finish(owner_sub, world_id, progress_id)
+    if run is not None and not run.succeeded and run.first_error is not None:
+        raise run.first_error
+    missing = run.missing(manuscript, chapter_ids, language) if run is not None else []
+    if missing:
+        trace.extend([failures_trace(run.failures if run else []), missing_trace(missing)])
     group_order = ("elements", "updates", "relationships", "timeline", "presence")
     group_for_kind = {
         "create_element": "elements",
@@ -356,6 +523,8 @@ def run_batches(
             "message": "In der gewählten Kapitelauswahl wurde kein neuer prüfbarer Weltzustand gefunden.",
             "messageKey": "extractionEmpty",
         }
+    if missing:
+        summary = partial_reply(len(accumulated), language)
     return {
         **summary,
         "citations": citations,
@@ -373,6 +542,7 @@ def run_batches(
             "chapterIds": [str(chapter.get("id")) for chapter in chapters],
             "chapterCount": len(chapters),
             "groupCount": len(groups),
+            **({"complete": False, "missing": missing} if missing else {}),
         }
         if mode == "world_extraction"
         else None,

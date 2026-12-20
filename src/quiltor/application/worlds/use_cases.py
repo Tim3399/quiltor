@@ -6,7 +6,13 @@ from pathlib import Path
 
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds.ports import WorldRepository
-from quiltor.application.worlds.types import OpenedWorld, PublicWorld, WorldPaths, WorldSummary
+from quiltor.application.worlds.types import (
+    OpenedWorld,
+    PublicWorld,
+    WorldPaths,
+    WorldRestore,
+    WorldSummary,
+)
 
 
 class WorldUseCases:
@@ -35,23 +41,37 @@ class WorldUseCases:
     def list_trash(self, owner_sub: str) -> list[PublicWorld]:
         return [world.public() for world in self._worlds.list_trash(owner_sub)]
 
-    def create(self, title: str, backup_url: str, owner_sub: str) -> PublicWorld:
+    def create(
+        self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
+    ) -> PublicWorld:
         with self._observer.observe("persistence", "create_world"):
-            return self._worlds.create(title, backup_url, owner_sub).public()
+            return self._worlds.create(title, backup_url, owner_sub, request_key).public()
+
+    def find_requested(
+        self, title: str, backup_url: str, owner_sub: str, request_key: str
+    ) -> PublicWorld | None:
+        """The world an earlier call with this key made, or None (T-431)."""
+        with self._observer.observe("persistence", "find_requested_world"):
+            found = self._worlds.find_requested(title, backup_url, owner_sub, request_key)
+            return found.public() if found else None
 
     def create_preview(self, title: str, owner_sub: str) -> WorldSummary:
         """A world marked as a preview of the example world, hidden from the list."""
         with self._observer.observe("persistence", "create_preview"):
             return self._worlds.create_preview(title, owner_sub)
 
+    def require_owner(self, world_id: str, owner_sub: str | None) -> None:
+        """PermissionError for another account's world, FileNotFoundError for none."""
+        self._worlds.require_owner(world_id, owner_sub)
+
     def discard_preview(self, world_id: str, owner_sub: str | None) -> None:
         """Remove a preview; ValueError when the world has become real meanwhile."""
         with self._observer.observe("persistence", "discard_preview"):
             self._worlds.discard_preview(world_id, owner_sub)
 
-    def discard_expired_previews(self) -> list[str]:
-        with self._observer.observe("persistence", "discard_expired_previews"):
-            return self._worlds.discard_expired_previews()
+    def expired_previews(self) -> list[str]:
+        with self._observer.observe("persistence", "expired_previews"):
+            return self._worlds.expired_previews()
 
     def finish_promotion(self, world_id: str) -> PublicWorld:
         """After the first change of a preview: a real world with a title of its own."""
@@ -67,20 +87,33 @@ class WorldUseCases:
         with self._observer.observe("persistence", "open_world"):
             return self._worlds.open(world_id, owner_sub)
 
+    def bring_back(self, world_id: str) -> bool:
+        """Whether a world whose file was put aside is at its place again. Under the lock."""
+        return self._worlds.bring_back(world_id)
+
     def paths_for(self, world_id: str) -> WorldPaths:
         return self._worlds.paths_for(world_id)
 
-    def delete(self, world_id: str, owner_sub: str) -> None:
+    def delete(self, world_id: str, owner_sub: str) -> bool:
+        """Whether this call changed anything; False means the world was already where wanted."""
         with self._observer.observe("persistence", "delete_world"):
-            self._worlds.delete(world_id, owner_sub)
+            return self._worlds.delete(world_id, owner_sub)
 
-    def restore(self, world_id: str, owner_sub: str) -> None:
+    def restore(self, world_id: str, owner_sub: str) -> WorldRestore:
         with self._observer.observe("persistence", "restore_world"):
-            self._worlds.restore(world_id, owner_sub)
+            return self._worlds.restore(world_id, owner_sub)
 
-    def purge(self, world_id: str, owner_sub: str) -> None:
+    def purge(self, world_id: str, owner_sub: str, deleted_at: str | None = None) -> bool:
+        """`deleted_at`: the trash entry meant; a request for one that is gone changes nothing."""
         with self._observer.observe("persistence", "purge_world"):
-            self._worlds.purge(world_id, owner_sub)
+            if deleted_at:
+                return self._worlds.purge(world_id, owner_sub, deleted_at)
+            return self._worlds.purge(world_id, owner_sub)
+
+    def purge_damaged(self, world_id: str, owner_sub: str) -> bool:
+        """A world that cannot be opened has no trash; it goes for good at once (T-439-2)."""
+        with self._observer.observe("persistence", "purge_damaged_world"):
+            return self._worlds.purge_damaged(world_id, owner_sub)
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         self._worlds.assign_owner(world_id, owner_sub)

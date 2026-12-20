@@ -50,19 +50,18 @@ function resolvedNumericSource(name: string, stack: string[] = []): string {
   return alias ? resolvedNumericSource(alias, [...stack, name]) : value;
 }
 
-function publicOwnerPaths() {
-  return ["primitives", "components", "patterns"].flatMap((root) =>
-    cssPaths(join(designRoot, root)),
-  );
-}
+// Read while the file loads: the stylesheets of the whole client are many small files, and on a
+// busy disk reading them alone outlasted a test's five seconds (T-443).
+const allCss = cssPaths(clientRoot)
+  .filter((path) => path !== join(designRoot, "tokens.css"))
+  .map((path) => readFileSync(path, "utf8"))
+  .join("\n");
+const publicOwners = ["primitives", "components", "patterns"]
+  .flatMap((root) => cssPaths(join(designRoot, root)))
+  .map((path) => ({ path, source: readFileSync(path, "utf8") }));
 
 describe("semantic typography roles", () => {
   it("defines used aliases for all seven role families and resolves each to the numeric scale", () => {
-    const allCss = cssPaths(clientRoot)
-      .filter((path) => path !== join(designRoot, "tokens.css"))
-      .map((path) => readFileSync(path, "utf8"))
-      .join("\n");
-
     for (const family of roleFamilies) {
       const familyRoles = [...fontSizes.keys()].filter(
         (name) => name === `--font-size-${family}` || name.startsWith(`--font-size-${family}-`),
@@ -76,9 +75,8 @@ describe("semantic typography roles", () => {
   });
 
   it("keeps public design-owner typography behind semantic roles", () => {
-    for (const path of publicOwnerPaths()) {
+    for (const { path, source } of publicOwners) {
       const owner = relative(designRoot, path).replaceAll("\\", "/");
-      const source = readFileSync(path, "utf8");
       const directDeclarations = [
         ...source.matchAll(/^\s*(?:font-size|font)\s*:\s*[^;]*var\(--font-size-[1-8]\)[^;]*;/gm),
       ].map((match) => match[0].trim());

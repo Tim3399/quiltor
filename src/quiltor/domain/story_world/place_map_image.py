@@ -39,6 +39,8 @@ _JPEG_SIGNATURE = b"\xff\xd8"
 _JPEG_FRAME_MARKERS = frozenset(
     marker for marker in range(0xC0, 0xD0) if marker not in {0xC4, 0xC8, 0xCC}
 )
+_JPEG_APP1 = 0xE1
+_EXIF_ORIENTATION_TAG = 0x0112
 _JPEG_STANDALONE_MARKERS = frozenset({0x01, *range(0xD0, 0xD8)})
 
 
@@ -87,14 +89,42 @@ def _png_dimensions(payload: bytes) -> tuple[int, int]:
     # offset: 8 signature bytes, 4 length, 4 type, then two big-endian widths.
     if len(payload) < 24 or payload[12:16] != b"IHDR":
         raise UnsupportedImage("PNG header is incomplete.")
-    return (
-        int.from_bytes(payload[16:20], "big"),
-        int.from_bytes(payload[20:24], "big"),
-    )
+    width = int.from_bytes(payload[16:20], "big")
+    height = int.from_bytes(payload[20:24], "big")
+    # The eXIf chunk holds a bare TIFF block. Browsers turn the picture by it,
+    # exactly as they do for a JPEG, so the frame has to follow.
+    if _png_has_quarter_turn(payload):
+        return height, width
+    return width, height
+
+
+def _png_has_quarter_turn(payload: bytes) -> bool:
+    position = 8
+    limit = len(payload)
+    while position + 8 <= limit:
+        length = int.from_bytes(payload[position : position + 4], "big")
+        kind = payload[position + 4 : position + 8]
+        body = position + 8
+        if kind == b"eXIf":
+            return _tiff_is_quarter_turn(payload[body : body + length])
+        if kind == b"IEND":
+            break
+        # Length, type, body and the four byte CRC.
+        position = body + length + 4
+    return False
 
 
 def _jpeg_dimensions(payload: bytes) -> tuple[int, int]:
+    """Frame size as a browser will show it, so EXIF quarter turns swap it.
+
+    A frame header holds the sensor's pixels. A browser applies the Exif
+    orientation when it draws an `<img>`, so a phone photo taken upright is
+    stored 4000 by 3000 and shown 3000 by 4000. The frame built from the stored
+    size would then be turned on its side around a picture that is not.
+    """
+
     position = 2
+    quarter_turn = False
     limit = len(payload)
     while position + 1 < limit:
         if payload[position] != 0xFF:
@@ -115,12 +145,56 @@ def _jpeg_dimensions(payload: bytes) -> tuple[int, int]:
         if marker in _JPEG_FRAME_MARKERS:
             if position + 7 > limit:
                 break
-            return (
-                int.from_bytes(payload[position + 5 : position + 7], "big"),
-                int.from_bytes(payload[position + 3 : position + 5], "big"),
+            width = int.from_bytes(payload[position + 5 : position + 7], "big")
+            height = int.from_bytes(payload[position + 3 : position + 5], "big")
+            return (height, width) if quarter_turn else (width, height)
+        if marker == _JPEG_APP1:
+            quarter_turn = quarter_turn or _exif_is_quarter_turn(
+                payload[position + 2 : position + length]
             )
         position += length
     raise UnsupportedImage("JPEG carries no frame header.")
+
+
+def _exif_is_quarter_turn(segment: bytes) -> bool:
+    """Whether an APP1 body is Exif whose orientation (tag 0x0112) is 5 to 8.
+
+    Anything unreadable counts as no rotation: a damaged Exif block must not
+    cost a picture whose frame header is fine.
+    """
+
+    if not segment.startswith(b"Exif\x00\x00"):
+        return False
+    return _tiff_is_quarter_turn(segment[6:])
+
+
+def _tiff_is_quarter_turn(tiff: bytes) -> bool:
+    """The orientation test shared by every container that embeds Exif.
+
+    JPEG wraps the TIFF block in an APP1 segment behind an `Exif` marker, PNG
+    (`eXIf`) and WebP (`EXIF`) store it bare. Unreadable data is no rotation.
+    """
+
+    if tiff[:2] == b"II":
+        order = "little"
+    elif tiff[:2] == b"MM":
+        order = "big"
+    else:
+        return False
+    if len(tiff) < 8 or int.from_bytes(tiff[2:4], order) != 0x2A:
+        return False
+    directory = int.from_bytes(tiff[4:8], order)
+    if directory + 2 > len(tiff):
+        return False
+    entries = int.from_bytes(tiff[directory : directory + 2], order)
+    for index in range(entries):
+        start = directory + 2 + index * 12
+        if start + 12 > len(tiff):
+            return False
+        if int.from_bytes(tiff[start : start + 2], order) == _EXIF_ORIENTATION_TAG:
+            # A SHORT stored inline: the value sits in the first two value bytes.
+            return int.from_bytes(tiff[start + 8 : start + 10], order) in range(5, 9)
+    return False
 
 
 def _webp_dimensions(payload: bytes) -> tuple[int, int]:
@@ -143,11 +217,30 @@ def _webp_dimensions(payload: bytes) -> tuple[int, int]:
         # Extended: flags, then the canvas size as two 24 bit values, less one.
         if len(payload) < 30:
             raise UnsupportedImage("WebP extended header is incomplete.")
-        return (
-            int.from_bytes(payload[24:27], "little") + 1,
-            int.from_bytes(payload[27:30], "little") + 1,
-        )
+        width = int.from_bytes(payload[24:27], "little") + 1
+        height = int.from_bytes(payload[27:30], "little") + 1
+        if _webp_has_quarter_turn(payload):
+            return height, width
+        return width, height
     raise UnsupportedImage("WebP variant is not supported.")
+
+
+def _webp_has_quarter_turn(payload: bytes) -> bool:
+    # The RIFF chunks follow the 12 byte header; each body is padded to even.
+    position = 12
+    limit = len(payload)
+    while position + 8 <= limit:
+        kind = payload[position : position + 4]
+        length = int.from_bytes(payload[position + 4 : position + 8], "little")
+        body = position + 8
+        if kind == b"EXIF":
+            data = payload[body : body + length]
+            # Some writers keep the JPEG style `Exif` prefix the format forbids.
+            if data.startswith(b"Exif\x00\x00"):
+                data = data[6:]
+            return _tiff_is_quarter_turn(data)
+        position = body + length + (length & 1)
+    return False
 
 
 __all__ = [

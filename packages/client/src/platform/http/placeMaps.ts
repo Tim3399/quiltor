@@ -6,6 +6,19 @@ import {
 import { currentMessages } from "./locale";
 import { type HttpApplicationState, requestJson, withWorldQuery } from "./request";
 
+const uploads = new WeakMap<HttpApplicationState, Map<string, number>>();
+
+/** An upload is the author's change too: a preview must not be discarded under it (T-430). */
+export function hasPendingUpload(state: HttpApplicationState, worldId: string): boolean {
+  return (uploads.get(state)?.get(worldId) ?? 0) > 0;
+}
+
+function countUpload(state: HttpApplicationState, worldId: string, change: 1 | -1): void {
+  const counts = uploads.get(state) ?? new Map<string, number>();
+  counts.set(worldId, (counts.get(worldId) ?? 0) + change);
+  uploads.set(state, counts);
+}
+
 /**
  * Uploads travel base64-encoded inside a JSON body rather than as multipart.
  *
@@ -17,6 +30,8 @@ import { type HttpApplicationState, requestJson, withWorldQuery } from "./reques
 export function createPlaceMapsHttpGateway(state: HttpApplicationState): PlaceMapsGateway {
   return {
     store: async (content: Blob) => {
+      const worldId = state.activeWorldId;
+      countUpload(state, worldId, 1);
       try {
         return await requestJson<StoredMapImage>(withWorldQuery(state, "/api/place-maps"), {
           method: "POST",
@@ -32,6 +47,8 @@ export function createPlaceMapsHttpGateway(state: HttpApplicationState): PlaceMa
           });
         }
         throw error;
+      } finally {
+        countUpload(state, worldId, -1);
       }
     },
     sourceUrl: (imageId: string) =>

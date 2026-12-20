@@ -708,7 +708,7 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     }
     if len(entries) != len(expected) or set(entries) != expected:
         raise WorkflowContractError(
-            "the full cross-platform matrix must run slots 1..4 on macOS and 1..9 on Windows, "
+            "the full cross-platform matrix must run slots 1..4 on macOS and 1..14 on Windows, "
             "each with both suites, one entry per slot, with unique diagnostics"
         )
     if "--shard=" in browser:
@@ -987,7 +987,7 @@ SLOT_RUN_EVIDENCE = (
     "path: test-results/reports/*.json",
 )
 # (runner, the system name tools/dev/test-shards.mjs takes, slots)
-CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 10))
+CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 14))
 LINUX_BROWSER_GUARD = "    if: needs.plan.outputs.run_browser == 'true'"
 FULL_MATRIX_GUARD = (
     "if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'"
@@ -1086,7 +1086,7 @@ PATH_FILTER_COMMAND = (
     '            python "$base/distribution/tooling/path_filter.py" plan --repository .'
     ' --merge HEAD --output "$GITHUB_OUTPUT" || {\n'
     '              echo "::warning::the path filter failed, running everything"\n'
-    "              for group in checks python rust client browser lint oidc; do\n"
+    "              for group in checks python rust client browser lint oidc desktop; do\n"
     '                echo "run_$group=true" >> "$GITHUB_OUTPUT"\n'
     "              done\n"
     "            }\n"
@@ -1949,7 +1949,9 @@ def validate_full_mode_runs_everything(sources: dict[Path, str]) -> None:
 STEP_CONDITIONS = (
     re.compile(r"matrix\.[a-z_]+ == (?:\d+|'[^'\n]*')"),
     re.compile(r"matrix\.[a-z_]+ != ''"),
-    re.compile(r"runner\.os [!=]= 'Windows'"),
+    # Fixed per runner: Windows and macOS each run in every full matrix, so a step bound to one
+    # of them still runs in full mode (D-T-527-6). Linux is not named: no step needs it.
+    re.compile(r"runner\.os [!=]= '(?:Windows|macOS)'"),
 )
 # Status functions are for collecting results after a test step, so only uploads may use them.
 UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")

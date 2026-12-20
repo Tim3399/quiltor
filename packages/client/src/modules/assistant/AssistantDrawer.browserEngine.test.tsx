@@ -1,9 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import { AssistantDrawer } from "./AssistantDrawer";
 import { api, CHAPTERS, ONLINE, preferences } from "./AssistantDrawer.testSupport";
+import { forgetGpuPage, gpuOccasion, gpuSnapshot } from "./engines/webllm/gpuPage";
 
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
@@ -20,7 +21,15 @@ vi.mock("./engines/registry", () => ({
         }
       : {},
 }));
-vi.mock("./engines/webllm/webgpu", () => ({ browserWebGpu: async () => gpu.present }));
+vi.mock("./engines/webllm/webgpu", async (original) => ({
+  ...(await original<typeof import("./engines/webllm/webgpu")>()),
+  currentGpuState: async () => (gpu.present ? "ready" : "missing"),
+}));
+vi.mock("./engines/webllm/gpuPage", async (original) => {
+  const page = await original<typeof import("./engines/webllm/gpuPage")>();
+  return { ...page, gpuOccasion: vi.fn(page.gpuOccasion) };
+});
+afterEach(() => forgetGpuPage());
 
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
 const NO_WEBGPU =
@@ -40,7 +49,9 @@ function renderDrawer({
   multiUser = true,
   webgpu = false,
   first = multiUser ? HOSTED : { ...HOSTED, multiUser: false, assistantInstall: true },
+  open = true,
 }: {
+  open?: boolean;
   stored?: string;
   webgpu?: boolean;
   serverAi?: boolean;
@@ -56,7 +67,7 @@ function renderDrawer({
     store.set(key, value);
   });
   vi.mocked(api.status).mockResolvedValue(ONLINE as Awaited<ReturnType<typeof api.status>>);
-  const tree = (value: InstanceCapabilities | null) => (
+  const tree = (value: InstanceCapabilities | null, shown = open) => (
     <I18nProvider>
       <CapabilitiesProvider value={value} user={{ serverAi }}>
         <AssistantDrawer
@@ -64,7 +75,7 @@ function renderDrawer({
           figures={{ nodes: [], edges: [] }}
           chapters={CHAPTERS}
           currentChapterId="c1"
-          open
+          open={shown}
           onApply={vi.fn()}
           onNavigate={vi.fn()}
           onBeforeSend={vi.fn().mockResolvedValue(undefined)}
@@ -74,7 +85,11 @@ function renderDrawer({
     </I18nProvider>
   );
   const view = render(tree(first));
-  return { store, arrive: (value: InstanceCapabilities) => view.rerender(tree(value)) };
+  return {
+    store,
+    arrive: (value: InstanceCapabilities) => view.rerender(tree(value)),
+    show: () => view.rerender(tree(first, true)),
+  };
 }
 
 describe("a stored browser choice survives a missing WebGPU (D-205, T-275 F4)", () => {
@@ -163,5 +178,16 @@ describe("a stored browser choice survives capabilities that are not there yet (
     expect(screen.getByRole("radio", { name: "Im Browser" })).toBeChecked();
     expect(screen.getByPlaceholderText(COMPOSER)).toBeDisabled();
     expect(store.get("quiltor-assistant-engine")).toBe("webllm");
+  });
+});
+
+describe("opening the assistant asks whether a missing GPU is back (T-448)", () => {
+  it("asks on opening, not while it stays closed", async () => {
+    vi.mocked(gpuOccasion).mockClear();
+    const { show } = renderDrawer({ open: false });
+    await waitFor(() => expect(gpuSnapshot()).toBe("missing"));
+    expect(gpuOccasion).not.toHaveBeenCalled();
+    show();
+    expect(gpuOccasion).toHaveBeenCalledTimes(1);
   });
 });

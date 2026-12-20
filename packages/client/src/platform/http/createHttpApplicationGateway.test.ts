@@ -12,7 +12,13 @@ function response(body: unknown): Response {
 }
 
 const platform: PlatformGateway = {
-  preferences: { get: () => null, set: () => undefined, remove: () => undefined },
+  preferences: {
+    get: () => null,
+    set: () => undefined,
+    remove: () => undefined,
+    setDurable: () => false,
+    keys: () => [],
+  },
   clipboard: { writeText: async () => undefined },
   externalNavigation: { open: () => undefined },
   files: { save: async () => ({ status: "saved" }) },

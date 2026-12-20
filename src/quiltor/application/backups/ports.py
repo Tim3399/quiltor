@@ -6,7 +6,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.types import (
+    BackupAuthorization,
+    RestoreLookup,
+    RestoreRequest,
+    WorldBackupContext,
+)
 
 # Who named a snapshot (contracts/persistence/history-labels). The store keeps it
 # beside the history; the client words every kind but "manual" itself.
@@ -26,7 +31,11 @@ class BackupRepository(Protocol):
     def interval_seconds(self) -> int: ...
     @property
     def keep(self) -> int: ...
-    def backup_if_due(self, database: Path, backups: Path) -> None: ...
+    def backup_if_due(self, database: Path, backups: Path) -> str | None:
+        """ "ok" or "damaged" when a copy was made and checked."""
+        ...
+
+    def keep_damaged(self, database: Path, backups: Path) -> None: ...
     def list_local(self, backups: Path) -> list[dict[str, Any]]: ...
     def preview_local(self, name: str, backups: Path) -> dict[str, Any]: ...
     def restore_local(
@@ -35,9 +44,20 @@ class BackupRepository(Protocol):
         database: Path,
         backups: Path,
         previous_revisions: dict[str, int],
+        request: RestoreRequest | None = None,
     ) -> None: ...
-    def mirror_manuscript(self, chapters: list[dict[str, Any]], destination: Path) -> None: ...
-    def mirror_story_world(self, state: dict[str, Any], destination: Path) -> None: ...
+    def find_restore(
+        self, database: Path, key: str, owner_sub: str | None = None
+    ) -> RestoreLookup: ...
+    # The manuscript state; its chapters are written in tree order (`chapters_in_tree_order`).
+    # remember=False: a first run whose adoption failed leaves the ledger missing (F-438-5).
+    def mirror_manuscript(
+        self, manuscript: dict[str, Any], destination: Path, *, remember: bool = True
+    ) -> None: ...
+    def mirror_story_world(
+        self, state: dict[str, Any], destination: Path, *, remember: bool = True
+    ) -> None: ...
+    def adopt_mirrors(self, database: Path, manuscripts: Path, story_world: Path) -> None: ...
     def safe_name(self, title: str) -> str: ...
 
 
@@ -72,12 +92,22 @@ class SnapshotHistory(Protocol):
         *,
         kind: SnapshotKind = "manual",
     ) -> dict[str, Any]: ...
+    def gather(
+        self,
+        context: WorldBackupContext,
+        /,
+        entry: dict[str, Any],
+        fetch: Callable[[str], bytes],
+    ) -> dict[str, bytes]: ...
     def restore(
         self,
         context: WorldBackupContext,
         /,
         entry: dict[str, Any],
         fetch: Callable[[str], bytes] | None = None,
+        *,
+        prepare: Callable[[Path], None] | None = None,
+        guard: Callable[[Path], None] | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -118,7 +148,7 @@ class BackupLoginGateway(Protocol):
     def begin(self, endpoint: str, redirect_uri: str) -> str: ...
     def sign_out(self, endpoint: str) -> None: ...
     def complete(self, code: str, state: str, redirect_uri: str) -> None: ...
-    def access_token(self, endpoint: str) -> str: ...
+    def access_token(self, endpoint: str, *, retry_now: bool = False) -> str: ...
 
 
 __all__ = ["BackupLoginGateway", "BackupRepository", "RemoteBackupGateway", "SnapshotHistory"]

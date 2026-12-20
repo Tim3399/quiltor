@@ -6,6 +6,8 @@ through the same strict document boundary without sharing persistence state.
 
 from __future__ import annotations
 
+import re
+
 from quiltor.application import (
     MAX_SAFE_REVISION,
     InvalidDocumentState,
@@ -15,9 +17,35 @@ from quiltor.application import (
     decode_document_v1,
     encode_document_v1,
 )
-from quiltor.application.documents import DocumentKind
+from quiltor.application.documents import DocumentKind, DocumentWriter
+from quiltor.application.errors import PdfExportUnavailable, PdfRenderBusy
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+
+SAVE_MARK = re.compile(r"([A-Za-z0-9-]{8,64}):([1-9][0-9]{0,15})")
+MAX_CONTINUED_MARKS = 4
+
+
+def _save_mark(text: str) -> tuple[str, int] | None:
+    match = SAVE_MARK.fullmatch(text.strip(" "))
+    if match is None or int(match[2]) > MAX_SAFE_REVISION:
+        return None
+    return match[1], int(match[2])
+
+
+def _writer(headers) -> DocumentWriter | None:
+    """Who sends this save (T-428). An unusable header never prevents it: it reads as absent.
+
+    The values stay out of the log.
+    """
+
+    own = _save_mark(headers.get("Quiltor-Save", ""))
+    if own is None:
+        return None
+    entries = headers.get("Quiltor-Save-Continues", "").split(",")
+    marks = [_save_mark(entry) for entry in entries] if len(entries) <= MAX_CONTINUED_MARKS else []
+    continues = tuple(mark for mark in marks if mark is not None)
+    return DocumentWriter(*own, continues)
 
 
 @get("/api/state", world=True)
@@ -35,9 +63,28 @@ def read_storyboards(handler, request: Request, app) -> None:
     _read(handler, request, app, kind="storyboards")
 
 
+@get("/api/revisions", world=True)
+def read_revisions(handler, request: Request, app) -> None:
+    """What is stored now, as three numbers read under one lock (T-447, D-370).
+
+    After a restore or sync whose answer was lost, the page compares them with its own.
+    """
+
+    try:
+        with app.lock:
+            revisions = app.documents.revisions(request.db_path)
+    except FileNotFoundError as exc:
+        return handler.send_exception(exc)
+    handler.send_json({"ok": True, "revisions": revisions})
+
+
 def _read(handler, request: Request, app, *, kind: DocumentKind) -> None:
-    with app.lock:
-        document = app.documents.load(kind, request.db_path)
+    try:
+        with app.lock:
+            document = app.documents.load(kind, request.db_path)
+    except FileNotFoundError as exc:
+        # Left as a preview between finding the world and reading it (T-501).
+        return handler.send_exception(exc)
     try:
         envelope = encode_document_v1(kind, document.state, document.revision)
     except InvalidDocumentWireV1:
@@ -107,7 +154,11 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     with app.lock:
         try:
             saved = app.documents.save_with_status(
-                kind, payload, expected, request.world.document_location
+                kind,
+                payload,
+                expected,
+                request.world.document_location,
+                writer=_writer(handler.headers),
             )
         except RevisionConflict as conflict:
             handler.log_rejection(
@@ -129,6 +180,10 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     if getattr(request.world, "preview", False):
         with app.lock:
             promoted = app.finish_promotion(request.world.id)
+    elif saved.outcome != "stored":
+        # The lost answer may have been the one that made a preview real. Its title is set
+        # already; promoting again here could rename an ordinary world, so only tell it.
+        promoted = getattr(request.world, "summary", None)
     now = datetime.now().strftime("%H:%M:%S")
     if kind == "manuscript":
         chapters = payload["chapters"]
@@ -149,6 +204,7 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
             "revision": updated_revision,
             **({"warnings": list(saved.warnings)} if saved.warnings else {}),
             **({"world": promoted} if promoted is not None else {}),
+            **({"health": saved.health} if saved.health in {"ok", "damaged"} else {}),
         },
         headers={"ETag": f'"{updated_revision}"'},
     )
@@ -188,8 +244,19 @@ def book_pdf(handler, request: Request, app) -> None:
     # Keycloak, and not by borrowing a loopback session it has no cookie for
     # -- so it gets a short-lived token that redeems into a real session cookie
     # on its first request (see redeem_render_token).
-    token = app.issue_render_token(request.session.sub)
+    if not app.render_available:
+        # Asked before a token is issued: a host without a renderer fills no store (N2).
+        return handler.send_exception(
+            PdfExportUnavailable("PDF export is unavailable on this server.")
+        )
+    try:
+        token = app.issue_render_token(request.session.sub)
+    except PdfRenderBusy as busy:
+        # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
+        return handler.send_exception(busy)
     target = f"http://127.0.0.1:{port}/?world={world.id}&renderToken={token}&bookRender=1"
+    failed: PdfRendererError | PdfExportUnavailable | None = None
+    body = b""
     try:
         body = app.render_pdf(target)
     except PdfRendererError as error:
@@ -202,5 +269,23 @@ def book_pdf(handler, request: Request, app) -> None:
                 category=error.category,
                 exit_code=error.exit_code,
             )
+        app.release_render_token(token)
+        failed = error
+    except PdfExportUnavailable as error:
+        # The system forbids the helper process (F-538-11): expected, answered 501 without
+        # an unhandled line.
+        app.release_render_token(token)
+        failed = error
+    except BaseException:
+        # A failed render keeps no token for its 90 s (N2); the renderer may not have used it.
+        app.release_render_token(token)
         raise
+    finally:
+        # On a failure's answer too: the print window was open either way.
+        app.keep_signed_in(handler)
+    if failed is not None:
+        # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
+        # The same for a forbidden helper process, answered 501 pdf.unavailable.
+        # Sent after keep_signed_in, so the answer carries the window's cookie (T-458).
+        return handler.send_exception(failed)
     handler.send_pdf(body)

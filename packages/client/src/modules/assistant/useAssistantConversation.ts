@@ -1,15 +1,26 @@
+import {
+  candidateBlock,
+  chosenElements,
+  resolvedToExisting,
+  withChosenElements,
+} from "./candidateChoice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useRelayLoop } from "./useRelayLoop";
+import { useResumeClientJob } from "./useResumeClientJob";
 import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
 import type { AssistantClaimStatus, AssistantProposal, AssistantReply } from "./model";
 import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./proposals";
 import { useBatchProgress } from "./useBatchProgress";
-import { readAssistantHistory, writeAssistantHistory } from "./historyStore";
+import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
+
+function isLeftBeforeJob(entry: AssistantEntry): boolean {
+  return Boolean(entry.requestId) && !entry.jobId && !entry.reply && !entry.error;
+}
 
 export function useAssistantConversation({
   worldId,
@@ -34,6 +45,11 @@ export function useAssistantConversation({
   const [sending, setSending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const activeJobRef = useRef<string | null>(null);
+  // The wait for a persisted job, which ends when the conversation does (T-503).
+  const resumedWaitRef = useRef<AbortController | null>(null);
+  // The wait of a fresh send, which ends with the conversation as well (T-503-2).
+  const sendWaitRef = useRef<AbortController | null>(null);
+  const unmountedRef = useRef(false);
   // React state is not a mutex. Flip this synchronously so duplicate submit events
   // in the same render turn cannot both reach the API.
   const sendLockRef = useRef(false);
@@ -79,6 +95,7 @@ export function useAssistantConversation({
                 chapterIds: undefined,
                 runBatches: undefined,
                 progressId: undefined,
+                jobNotice: undefined,
                 claimStatuses: Object.fromEntries(
                   (reply.proposalEnvelopes || []).map((envelope, index) => [
                     index,
@@ -97,9 +114,7 @@ export function useAssistantConversation({
   // ever sending the prompt a second time.
   useEffect(() => {
     if (sending || sendLockRef.current) return;
-    const pending = [...entries]
-      .reverse()
-      .find((entry) => entry.jobId && !entry.reply && !entry.error);
+    const pending = openJob(entries);
     if (!pending?.jobId) return;
 
     sendLockRef.current = true;
@@ -108,6 +123,7 @@ export function useAssistantConversation({
     const controller = new AbortController();
     abortRef.current = controller;
     activeJobRef.current = pending.jobId;
+    resumedWaitRef.current = controller;
     const progressInterval = pending.progressId
       ? watchBatchProgress(pending.progressId)
       : undefined;
@@ -116,6 +132,9 @@ export function useAssistantConversation({
       .wait(pending.jobId, controller.signal)
       .then((response) => storeReply(pending.id, response))
       .catch((error) => {
+        // Left with its world: only this page stopped waiting. The job runs on and stays in the
+        // history, to be waited for again when the world is opened (T-503).
+        if (unmountedRef.current) return;
         const message = controller.signal.aborted
           ? t("requestAborted")
           : assistantErrorMessage(error, t);
@@ -128,19 +147,72 @@ export function useAssistantConversation({
                   requestId: undefined,
                   jobId: undefined,
                   progressId: undefined,
+                  jobNotice: undefined,
                 }
               : entry,
           ),
         );
       })
       .finally(() => {
+        relayLoop.stop();
         sendLockRef.current = false;
         setSending(false);
         if (abortRef.current === controller) abortRef.current = null;
         if (activeJobRef.current === pending.jobId) activeJobRef.current = null;
         finishBatchProgress(progressInterval);
       });
-  }, [entries, finishBatchProgress, persistEntries, sending, storeReply, t, watchBatchProgress]);
+  }, [
+    entries,
+    finishBatchProgress,
+    persistEntries,
+    relayLoop,
+    sending,
+    storeReply,
+    t,
+    watchBatchProgress,
+  ]);
+
+  // A send whose world was left before the server named its job: whether the job exists is
+  // unknown. It is not sent again by itself; the request key stays, so a retry fetches the job the
+  // server may already have, without asking twice (T-503-2).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once per mount, on the history as it was read.
+  useEffect(() => {
+    persistEntries((current) =>
+      current.some(isLeftBeforeJob)
+        ? current.map((entry) =>
+            isLeftBeforeJob(entry) ? { ...entry, error: t("assistantLeftBeforeAnswer") } : entry,
+          )
+        : current,
+    );
+  }, []);
+
+  // Leaving the world unmounts the conversation. A wait going on would ask without a world, and
+  // the server's 400 would end the job here. Stopping it cancels nothing on the server.
+  useEffect(() => {
+    // StrictMode mounts twice: the second mount is live again.
+    unmountedRef.current = false;
+    return () => {
+      unmountedRef.current = true;
+      resumedWaitRef.current?.abort();
+      sendWaitRef.current?.abort();
+    };
+  }, []);
+
+  // A client job needs more than waiting for: this page works its calls again (T-421).
+  const ownJobsRef = useRef(new Set<string>());
+  const setJobNotice = useCallback(
+    (entryId: string, jobNotice: AssistantEntry["jobNotice"]) =>
+      persistEntries((current) =>
+        current.map((entry) => (entry.id === entryId ? { ...entry, jobNotice } : entry)),
+      ),
+    [persistEntries],
+  );
+  useResumeClientJob({
+    open: openJob(entries),
+    ownJobs: ownJobsRef,
+    relayLoop,
+    onNotice: setJobNotice,
+  });
 
   const send = useCallback(
     async (retryId?: string, options?: AssistantSendOptions, explicitQuestion?: string) => {
@@ -225,6 +297,7 @@ export function useAssistantConversation({
       setSending(true);
       const controller = new AbortController();
       abortRef.current = controller;
+      sendWaitRef.current = controller;
       // A browser engine answers the job's model calls itself, beside the usual job polling.
       const { slot } = currentEngine();
       let progressInterval: number | undefined;
@@ -241,6 +314,7 @@ export function useAssistantConversation({
           idempotencyKey,
           (job) => {
             activeJobRef.current = job.id;
+            ownJobsRef.current.add(job.id);
             const currentProgressId = job.progressId || batch?.progressId || undefined;
             persistEntries((current) =>
               current.map((entry) =>
@@ -257,6 +331,9 @@ export function useAssistantConversation({
         );
         storeReply(id, response);
       } catch (error) {
+        // Left with its world: the job or its creation stays in the history, with its id or its
+        // request key, so nothing is asked twice (T-503-2).
+        if (unmountedRef.current) return;
         const message = controller.signal.aborted
           ? t("requestAborted")
           : assistantErrorMessage(error, t);
@@ -309,27 +386,43 @@ export function useAssistantConversation({
   const apply = useCallback(
     (entryId: string, proposals: AssistantProposal[], indices: number[]) => {
       const entry = entriesRef.current.find((item) => item.id === entryId);
+      const choices = entry?.candidateChoices || {};
       const accepted = proposals
         .map((proposal, offset) => ({ proposal, index: indices[offset] }))
         .filter(
-          ({ index }) =>
+          ({ index, proposal }) =>
             index !== undefined &&
             entry !== undefined &&
             !entry.applied.includes(index) &&
             !entry.dismissed?.includes(index) &&
             (entry?.mode !== "world_extraction" ||
-              entry.claimStatuses?.[index] === "objective_fact"),
+              entry.claimStatuses?.[index] === "objective_fact") &&
+            // An ambiguous element waits for the author's choice, and so does what hangs on it.
+            !(entry.reply && candidateBlock(entry.reply, choices, index, proposal)),
         );
       if (!accepted.length) return;
-      const result = onApply(accepted.map(({ proposal }) => proposal));
-      const acceptedIndices = result.appliedIndices.map((offset) => accepted[offset].index);
+      // A candidate chosen: nothing is created, and what hangs on the proposal points at it.
+      const chosen = entry?.reply
+        ? chosenElements(entry.reply, choices)
+        : new Map<string, string>();
+      const existing = accepted.filter(
+        ({ index }) => !!entry?.reply && resolvedToExisting(entry.reply, choices, index),
+      );
+      const sent = accepted.filter((item) => !existing.includes(item));
+      const result = sent.length
+        ? onApply(sent.map(({ proposal }) => withChosenElements(proposal, chosen)))
+        : { appliedIndices: [], skipped: [] };
+      const acceptedIndices = [
+        ...result.appliedIndices.map((offset) => sent[offset].index),
+        ...existing.map(({ index }) => index),
+      ];
       persistEntries((current) =>
         current.map((entry) => {
           if (entry.id !== entryId) return entry;
           const proposalErrors = { ...entry.proposalErrors };
           for (const { index } of accepted) delete proposalErrors[index];
           for (const { index, reason } of result.skipped)
-            proposalErrors[accepted[index].index] = reason;
+            proposalErrors[sent[index].index] = reason;
           return {
             ...entry,
             applied: [...new Set([...entry.applied, ...acceptedIndices])],
@@ -384,6 +477,21 @@ export function useAssistantConversation({
     [persistEntries],
   );
 
+  const chooseCandidate = useCallback(
+    (entryId: string, index: number, choice: string) =>
+      persistEntries((current) =>
+        current.map((entry) =>
+          entry.id === entryId
+            ? {
+                ...entry,
+                candidateChoices: { ...(entry.candidateChoices || {}), [index]: choice },
+              }
+            : entry,
+        ),
+      ),
+    [persistEntries],
+  );
+
   const clear = useCallback(() => persistEntries(() => []), [persistEntries]);
 
   return {
@@ -396,6 +504,7 @@ export function useAssistantConversation({
     dismiss,
     edit,
     classifyClaim,
+    chooseCandidate,
     clear,
   };
 }

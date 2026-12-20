@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PYINSTALLER_ROOT = REPO_ROOT / "distribution" / "desktop" / "pyinstaller"
 TOOLING_ROOT = REPO_ROOT / "distribution" / "tooling"
@@ -275,57 +277,17 @@ class EmbeddedProfileTests(unittest.TestCase):
         self.assertIn("context: .", backup_section)
         self.assertIn("dockerfile: services/backup-server/Dockerfile", backup_section)
 
-    def test_backup_server_imports_from_the_flat_container_layout(self):
-        """The image copies server.py to /app/server.py, two levels shallower than the
-        checkout every other test imports it from -- so a path assumption that only
-        breaks inside the container would otherwise ship green. A real temporary
-        directory cannot be that shallow, hence compiling under the container filename:
-        __file__ is what the ancestor walk reads, and /app/server.py has two parents on
-        both platforms. The package next to it stands in for the Dockerfile's COPY.
-        """
-        with tempfile.TemporaryDirectory() as directory:
-            app = Path(directory) / "app"
-            (app / "quiltor" / "application").mkdir(parents=True)
-            shutil.copy(
-                REPO_ROOT / "src/quiltor/application/backup_manifest.py",
-                app / "quiltor/application/backup_manifest.py",
-            )
-            probe = (
-                "import pathlib, sys; "
-                "source = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8'); "
-                "namespace = {'__file__': '/app/server.py', '__name__': 'probe'}; "
-                "exec(compile(source, '/app/server.py', 'exec'), namespace); "
-                "print(namespace['validate_manifest'].__module__)"
-            )
-            environment = {
-                key: value
-                for key, value in os.environ.items()
-                if not key.startswith("QUILTOR_") and key != "PYTHONPATH"
-            }
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "-c",
-                    probe,
-                    str(REPO_ROOT / "services/backup-server/server.py"),
-                ],
-                cwd=app,
-                env=environment,
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        # The validator came from the copied package, not from a source tree the
-        # container does not have.
-        self.assertEqual(result.stdout.strip(), "quiltor.application.backup_manifest")
-
     def test_backup_image_payload_imports_with_nothing_but_itself(self):
         """Rebuild the backup image's /app from the Dockerfile's own COPY lines and import
         every Python module in it with `-I -S`: no site-packages, no PYTHONPATH, no
         checkout. An editable install of the project otherwise supplies any module the
-        image forgot -- that is how `quiltor.domain.json_values` went missing from the
-        image while the flat-layout test above stayed green (T-152).
+        image forgot -- that is how `quiltor.domain.json_values` once went missing from
+        the image unnoticed (T-152).
+
+        The image also holds server.py at /app/server.py, two levels shallower than the
+        checkout every other test imports it from. A real temporary directory cannot be
+        that shallow, hence compiling under the container filename: __file__ is what the
+        ancestor walk reads, and /app/server.py has two parents on both platforms.
         """
         dockerfile = (REPO_ROOT / "services/backup-server/Dockerfile").read_text(encoding="utf-8")
         with tempfile.TemporaryDirectory() as directory:
@@ -353,15 +315,16 @@ class EmbeddedProfileTests(unittest.TestCase):
             )
             self.assertIn("quiltor.application.backup_manifest", modules)
             # server.py runs as a script in the image, so it is executed under its
-            # container filename rather than imported.
+            # container filename rather than imported. It goes first: modules imported
+            # before it would hide an import it cannot resolve itself.
             probe = (
                 "import importlib, sys; "
                 "sys.path.insert(0, sys.argv[1]); "
-                "[importlib.import_module(name) for name in sys.argv[3:]]; "
                 "source = open(sys.argv[2], encoding='utf-8').read(); "
                 "namespace = {'__file__': '/app/server.py', '__name__': 'probe'}; "
                 "exec(compile(source, '/app/server.py', 'exec'), namespace); "
-                "print('ok')"
+                "[importlib.import_module(name) for name in sys.argv[3:]]; "
+                "print(sys.modules[namespace['validate_manifest'].__module__].__file__)"
             )
             environment = {
                 key: value
@@ -386,7 +349,11 @@ class EmbeddedProfileTests(unittest.TestCase):
                 timeout=60,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "ok")
+        # The validator came from the copied package, not from a source tree the
+        # container does not have.
+        self.assertEqual(
+            Path(result.stdout.strip()), app / "quiltor/application/backup_manifest.py"
+        )
 
     def test_backup_contract_payload_matches_the_dockerfile_copies(self):
         """The image's build step asserts its files equal the contract's payload. Checking
@@ -771,6 +738,29 @@ class DesktopBuildContractTests(unittest.TestCase):
             with self.assertRaises(SystemExit) as caught:
                 bundle.bundled_binaries("macos-app-store")
         self.assertIn("runtime", str(caught.exception))
+
+    def test_a_store_build_ships_the_runtime_from_either_folder_where_it_is_looked_up(self):
+        files = ("llama-server.exe", "ggml-base.dll", "libomp140.x86_64.dll")
+        for folder, others in (("runtime", ()), ("runtime/llamacpp", ("quiltor-installed.json",))):
+            with self.subTest(folder), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / folder).mkdir(parents=True)
+                for name in (*files, *others):
+                    (root / folder / name).write_bytes(b"")
+                with patch.object(bundle, "REPO_ROOT", root):
+                    shipped = bundle.bundled_binaries("macos-app-store")
+                self.assertEqual({Path(source).name for source, _ in shipped}, set(files))
+                self.assertEqual({target for _, target in shipped}, {"runtime"})
+
+    def test_a_runtime_placed_by_hand_is_shipped_rather_than_an_installed_one(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            runtime = Path(temporary) / "runtime"
+            (runtime / "llamacpp").mkdir(parents=True)
+            for folder in (runtime, runtime / "llamacpp"):
+                (folder / "llama-server").write_bytes(b"")
+            with patch.object(bundle, "REPO_ROOT", Path(temporary)):
+                shipped = bundle.bundled_binaries("macos-app-store")
+        self.assertEqual(shipped, [(str(runtime / "llama-server"), "runtime")])
 
     def test_spec_consumes_profile_driven_bundle_data(self):
         spec = (PYINSTALLER_ROOT / "quiltor.spec").read_text(encoding="utf-8")

@@ -7,6 +7,9 @@ const paged = vi.hoisted(() => ({
   preview: vi.fn(),
   chunkerDestroy: vi.fn(),
   polisherDestroy: vi.fn(),
+  // Like Paged.js: the queue takes requestAnimationFrame when it is built, and the preview ends
+  // only through it (T-459). Off for the tests that are not about frames.
+  framed: false,
 }));
 
 const fonts = vi.hoisted(() => ({ load: vi.fn() }));
@@ -15,7 +18,13 @@ vi.mock("pagedjs", () => ({
   Previewer: class {
     chunker = { destroy: paged.chunkerDestroy };
     polisher = { destroy: paged.polisherDestroy };
-    preview = paged.preview;
+    tick = globalThis.requestAnimationFrame;
+    preview = (...args: unknown[]) =>
+      paged.framed
+        ? new Promise<void>((done) => this.tick.call(window, () => done())).then(() =>
+            paged.preview(...args),
+          )
+        : paged.preview(...args);
   },
 }));
 
@@ -87,6 +96,75 @@ afterEach(async () => {
   await vi.runAllTimersAsync();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("BookDocument in a page nobody sees (T-459)", () => {
+  const realFrames = { request: window.requestAnimationFrame, cancel: window.cancelAnimationFrame };
+  // A hidden page: frames never come.
+  const noFrames = vi.fn((_run: FrameRequestCallback) => 0);
+
+  function seen(state: DocumentVisibilityState) {
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+  }
+
+  beforeEach(() => {
+    paged.framed = true;
+    window.requestAnimationFrame = noFrames;
+  });
+  afterEach(() => {
+    paged.framed = false;
+    window.requestAnimationFrame = realFrames.request;
+    window.cancelAnimationFrame = realFrames.cancel;
+    Reflect.deleteProperty(document, "visibilityState");
+  });
+
+  function status(view: ReturnType<typeof render>) {
+    return view.container.querySelector(".print-document")?.getAttribute("data-book-ready");
+  }
+
+  it("finishes the book although no frame ever comes", async () => {
+    seen("hidden");
+    const view = render(<BookDocument manuscript={manuscript} />);
+    await passDebounce();
+    await vi.waitFor(() => expect(status(view)).toBe("true"), { timeout: 2000 });
+    expect(noFrames).not.toHaveBeenCalled();
+  });
+
+  it("puts the page's own frames back once the book is done, and after a failure", async () => {
+    seen("hidden");
+    const view = render(<BookDocument manuscript={manuscript} />);
+    await passDebounce();
+    await vi.waitFor(() => expect(status(view)).toBe("true"), { timeout: 2000 });
+    expect(window.requestAnimationFrame).toBe(noFrames);
+    cleanup();
+
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    paged.preview.mockRejectedValueOnce(new Error("broken book"));
+    const failing = render(<BookDocument manuscript={manuscript} />);
+    await passDebounce();
+    await vi.waitFor(
+      () =>
+        expect(
+          failing.container.querySelector(".print-document")?.getAttribute("data-book-error"),
+        ).toBe("true"),
+      { timeout: 2000 },
+    );
+    expect(window.requestAnimationFrame).toBe(noFrames);
+  });
+
+  it("leaves a page that is seen with its real frames", async () => {
+    seen("visible");
+    const view = render(<BookDocument manuscript={manuscript} />);
+    await passDebounce();
+    await flushPromises();
+    expect(noFrames).toHaveBeenCalled();
+    expect(status(view)).toBe("false");
+
+    // Pagination runs one book at a time, for the whole module: a book left waiting here would
+    // hold up every later test in this file. Hand it the frames it asked for and let it finish.
+    for (const [run] of noFrames.mock.calls) act(() => run(performance.now()));
+    await vi.waitFor(() => expect(status(view)).toBe("true"), { timeout: 2000 });
+  });
 });
 
 describe("BookDocument pagination lifecycle", () => {

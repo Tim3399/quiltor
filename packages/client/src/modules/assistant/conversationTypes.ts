@@ -21,16 +21,25 @@ export type AssistantEntry = {
   chapterIds?: string[];
   runBatches?: boolean;
   progressId?: string;
+  /** Why this page cannot work the running job, shown beside it while it runs (T-421). */
+  jobNotice?: Extract<
+    MessageKey,
+    "assistantJobOtherSession" | "assistantJobRestartedTooOften" | "errorAssistantClientAiDisabled"
+  >;
   mode?: AssistantMode;
   dismissed?: number[];
   proposalEdits?: Record<number, AssistantProposal>;
   claimStatuses?: Record<number, AssistantClaimStatus>;
+  /** The author's choice for an ambiguous proposal: a candidate's id or "new" (T-344). */
+  candidateChoices?: Record<number, string>;
   proposalErrors?: Record<number, AssistantProposalSkipReason>;
 };
 
 export type AssistantBatchProgress = {
   total: number;
   done: number;
+  /** How full the bar is drawn, held so it never goes back (T-530); the numbers follow the report. */
+  share?: number;
   labelKey?: MessageKey;
   labelParams?: Record<string, string | number>;
 };

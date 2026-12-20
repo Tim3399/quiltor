@@ -169,8 +169,20 @@ def request(
         raise RuntimeError(f"{path} failed ({exc.code}): {code or detail}") from exc
 
 
-def assistant_request(base: str, world_id: str, payload: dict) -> dict:
-    """Submit one durable job and poll that exact job until it is terminal."""
+# The product stops a chat job after 10 minutes, but checks that limit only before an
+# inference call, so a job can run about 12 minutes before it reports "failed: timeout".
+# The tool waits longer than that, so the evaluation sees the product's own timeout
+# instead of giving up first (D-T-399-3f-B).
+DEFAULT_JOB_TIMEOUT = 900.0
+
+
+def assistant_request(
+    base: str, world_id: str, payload: dict, job_timeout: float = DEFAULT_JOB_TIMEOUT
+) -> dict:
+    """Submit one durable job and poll that exact job until it is terminal.
+
+    The limit is measured on the clock, so the time each status request takes counts.
+    """
 
     created = request(
         base,
@@ -183,7 +195,8 @@ def assistant_request(base: str, world_id: str, payload: dict) -> dict:
     if not job_id:
         raise RuntimeError("Assistant job creation returned no job id.")
     status_path = "/api/assistant/job?" + urllib.parse.urlencode({"id": job_id, "world": world_id})
-    for _ in range(2400):
+    deadline = time.monotonic() + job_timeout
+    while True:
         status = str(job.get("status") or "")
         if status == "completed":
             result = job.get("result")
@@ -195,9 +208,12 @@ def assistant_request(base: str, world_id: str, payload: dict) -> dict:
                 f"Assistant job {job_id} ended as {status}: "
                 f"{job.get('errorType') or job.get('error') or 'unknown error'}"
             )
+        if time.monotonic() >= deadline:
+            raise RuntimeError(
+                f"Assistant job {job_id} did not finish within {job_timeout:g} seconds."
+            )
         time.sleep(0.1)
         job = request(base, status_path).get("job") or {}
-    raise RuntimeError(f"Assistant job {job_id} did not finish within 240 seconds.")
 
 
 def main() -> None:
@@ -209,6 +225,12 @@ def main() -> None:
     )
     parser.add_argument(
         "--output", type=Path, help="Write the machine-readable result to this JSON file."
+    )
+    parser.add_argument(
+        "--job-timeout",
+        type=float,
+        default=DEFAULT_JOB_TIMEOUT,
+        help="Seconds on the clock one assistant job may take (default: %(default)g).",
     )
     args = parser.parse_args()
     request(args.base, "/api/worlds/open", {"id": args.world})
@@ -236,7 +258,7 @@ def main() -> None:
             for key in ("question", "history", "chapterIds", "runBatches")
             if key in case
         }
-        response = assistant_request(args.base, args.world, payload)
+        response = assistant_request(args.base, args.world, payload, args.job_timeout)
         kinds = [proposal.get("kind") for proposal in response.get("proposals", [])]
         metrics = next(
             (

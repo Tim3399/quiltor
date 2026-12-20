@@ -54,6 +54,8 @@ function SeededTextWorkspace({
 
 type HistoryActions<T> = {
   change: (value: T) => void;
+  update?: (next: (value: T) => T, options?: { onlyInEpoch?: number }) => void;
+  epoch?: number;
   undo: () => void;
   redo: () => void;
   canUndo: boolean;
@@ -149,6 +151,8 @@ export function WorkspaceSurface({
         figures={figures}
         orphanedMentions={orphanedMentions}
         onChange={manuscriptHistory.change}
+        onUpdate={manuscriptHistory.update}
+        epoch={manuscriptHistory.epoch}
         onOpenEntity={onNavigate}
         currentChapterId={currentChapterId}
         onCurrentChapterId={onCurrentChapterId}

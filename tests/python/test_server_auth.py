@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
@@ -97,6 +99,7 @@ def _assert_icons_served(test: unittest.TestCase, port: int, headers: dict | Non
         # /email-logo.png is linked from no page: its path is a contract with the
         # Keycloak mails, which load it from https://quiltor.app (T-175).
         for path in ["/favicon.ico", "/email-logo.png", *(f"/{href[2:]}" for href in hrefs)]:
+            # The links carry ?v=<digest> (T-323); the server must answer them as the file.
             conn.request("GET", path, headers=dict(headers or {}))
             response = conn.getresponse()
             body = response.read()
@@ -117,6 +120,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
     add tests that share this fixture via self._request/self._login."""
 
     def setUp(self):
+        self._close_first: list[Any] = []
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         self.environment_patch = patch.dict(
@@ -155,7 +159,16 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         )
         self.thread.start()
 
+    def close_before_teardown(self, close) -> None:
+        """Run `close` at the start of tearDown, ahead of the temp directory's removal.
+
+        addCleanup runs after tearDown, so a runner closed that way outlives the files it
+        writes to (WinError 32 on Windows, T-424)."""
+        self._close_first.append(close)
+
     def tearDown(self):
+        while self._close_first:
+            self._close_first.pop()()
         self.httpd.shutdown()
         self.httpd.server_close()
         self.thread.join(timeout=5)
@@ -523,7 +536,7 @@ class ClientEngineJobTests(_LiveAuthServerTestCase):
             structured_logger=SilentLogger(),
             metrics=TestMetrics(),
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         runtime = MagicMock()
         runtime.progress = SQLiteAssistantProgressStore(
             self.directories.data / "assistant-progress.sqlite3"

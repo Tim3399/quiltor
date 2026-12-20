@@ -5,6 +5,8 @@ import unittest
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 TYPER_AVAILABLE = importlib.util.find_spec("typer") is not None
 # The class below is skipped without typer, so these names are bound wherever they run.
 if TYPE_CHECKING or TYPER_AVAILABLE:

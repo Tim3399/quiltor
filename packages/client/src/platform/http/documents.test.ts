@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import manuscriptFixture from "../../../../../contracts/fixtures/application-api/manuscript/wire.v1.json";
 import manuscriptExportFixture from "../../../../../contracts/fixtures/application-api/manuscript-export/preview.v1.json";
+import revisionsFixture from "../../../../../contracts/fixtures/application-api/revisions/stored.v1.json";
+import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
 import type {
@@ -8,8 +10,14 @@ import type {
   ManuscriptDocxPreview,
   ManuscriptEpubPreview,
 } from "../application";
+import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure, SAVE_TIMEOUT_CODE } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
+import {
+  BOOK_PDF_TIMEOUT_MS,
+  MANUSCRIPT_SAVE_TIMEOUT_MS,
+  SAVE_CLARIFY_TIMEOUT_MS,
+} from "./documents";
 
 const WORLD_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const docxPreview: ManuscriptDocxPreview = {
@@ -67,6 +75,31 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("document HTTP v1 boundary", () => {
+  it("reads the three stored revisions of the world in one question", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response(revisionsFixture));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(application.documents.storedRevisions()).resolves.toEqual(
+      revisionsFixture.revisions,
+    );
+    expect(fetchMock).toHaveBeenCalledOnce();
+    expect(fetchMock.mock.calls[0][0]).toBe(`/api/revisions?world=${WORLD_ID}`);
+  });
+
+  it.each([
+    ["no revisions", { ok: true }],
+    ["a family missing", { ok: true, revisions: { manuscript: 1, figures: 1 } }],
+    [
+      "a revision that is no count",
+      { ok: true, revisions: { ...revisionsFixture.revisions, figures: "1" } },
+    ],
+    ["no confirmation", { revisions: revisionsFixture.revisions }],
+  ])("refuses stored revisions with %s", async (_, body) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(body)));
+    await expect(application.documents.storedRevisions()).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+
   it("previews, renders, and saves a reviewed manuscript EPUB", async () => {
     const fetchMock = vi
       .fn()
@@ -446,6 +479,83 @@ describe("document HTTP v1 boundary", () => {
     expect(save).toHaveBeenCalledOnce();
   });
 
+  it("stops waiting for a book PDF that never arrives and says it timed out", async () => {
+    vi.useFakeTimers();
+    try {
+      // A proxy that never answers: the request only ends when it is aborted.
+      const fetchMock = vi.fn(
+        (_url: string, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () =>
+              reject(new DOMException("aborted", "AbortError")),
+            );
+          }),
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      const rendering = application.documents.renderBookPdf();
+      const outcome = expect(rendering).rejects.toMatchObject({
+        code: BOOK_PDF_TIMEOUT_CODE,
+        retryable: true,
+      });
+      await vi.advanceTimersByTimeAsync(BOOK_PDF_TIMEOUT_MS - 1);
+      expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await outcome;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["damaged", { health: "damaged" }],
+    ["ok", { health: "ok" }],
+    ["something newer", {}],
+    [undefined, {}],
+  ])("passes on what a save says about the world's health: %s", async (health, expected) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, zeit: "10:00:00", revision: 1, health })),
+    );
+    const { ok, zeit, revision, ...rest } = await application.manuscript.save({ chapters: [] });
+    expect([ok, zeit, revision]).toEqual([true, "10:00:00", 1]);
+    expect(rest).toEqual(expected);
+  });
+
+  it.each([
+    [{}, "Die Datei dieser Welt ist beschädigt. Vorhandene Sicherungen bleiben erhalten."],
+    [
+      { operation: "open" },
+      "Diese Welt ist beschädigt und lässt sich nicht öffnen. Vorhandene Sicherungen bleiben erhalten.",
+    ],
+    [
+      { operation: "save" },
+      "Die Datei dieser Welt ist beschädigt. Lass dieses Fenster offen und rette deinen Text mit „Entwurf retten“.",
+    ],
+    [
+      { operation: "version" },
+      "Es wurde keine Version angelegt, weil die Datei dieser Welt beschädigt ist. Vorhandene Versionen bleiben erhalten.",
+    ],
+  ])("says what a damaged world means for %o", async (params, message) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: { code: "world.damaged", retryable: false, params },
+          }),
+          { status: 500, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    await expect(application.manuscript.load()).rejects.toMatchObject({
+      code: "world.damaged",
+      message,
+      retryable: false,
+    });
+  });
+
   it("loads the envelope, verifies its revision and exposes only the domain document", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response(manuscriptFixture, { ETag: '"7"' }));
     vi.stubGlobal("fetch", fetchMock);
@@ -490,6 +600,25 @@ describe("document HTTP v1 boundary", () => {
     );
     expect(body).toEqual(manuscriptFixture);
     expect(body.payload).not.toHaveProperty("worldId");
+  });
+
+  it("hands a save that lost the connection on as a NetworkFailure, still a TypeError", async () => {
+    const original = new TypeError("Load failed");
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+      .mockRejectedValueOnce(original);
+    vi.stubGlobal("fetch", fetchMock);
+    const manuscript = await application.manuscript.load();
+
+    const failure = await application.manuscript.save(manuscript).catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NetworkFailure);
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
+    expect(failure.cause).toBe(original);
   });
 
   it.each(['"7"', 'W/"7"', '"7-gzip"', '"7-zstd"', '"7-br"', 'W/"7-zstd"'])(
@@ -681,6 +810,409 @@ describe("document HTTP v1 boundary", () => {
     );
   });
 
+  describe("naming the save (T-428)", () => {
+    const headersOf = (mock: ReturnType<typeof vi.fn>, call: number) =>
+      (mock.mock.calls[call][1] as RequestInit).headers as Record<string, string>;
+    const families = [
+      ["manuscript", () => application.manuscript, manuscriptFixture],
+      ["storyboards", () => application.storyboards, storyboardsFixture],
+      ["story world", () => application.storyWorld, storyWorldFixture],
+    ] as const;
+
+    it.each(families)("marks every %s save, also after a failed one", async (_n, gateway, wire) => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(response(wire, { ETag: `"${wire.revision}"` }))
+        .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+        .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 99 }))
+        .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:01", revision: 100 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const target = gateway();
+      expect(target.saveMark()).toBeUndefined();
+      const document = (await target.load()) as never;
+
+      await expect(target.save(document)).rejects.toThrow();
+      await target.save(document);
+      await target.save(document);
+
+      const sent = [1, 2, 3].map((call) => headersOf(fetchMock, call));
+      const [writer] = sent[0]["Quiltor-Save"].split(":");
+      expect(writer).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+      expect(sent.map((headers) => headers["Quiltor-Save"])).toEqual([
+        `${writer}:1`,
+        `${writer}:2`,
+        `${writer}:3`,
+      ]);
+      // The lost answer never moved the revision; the confirmed one did.
+      expect(sent.map((headers) => headers["If-Match"])).toEqual([
+        `"${wire.revision}"`,
+        `"${wire.revision}"`,
+        '"99"',
+      ]);
+      expect(sent.every((headers) => !("Quiltor-Save-Continues" in headers))).toBe(true);
+    });
+
+    it("is another writer in every gateway", async () => {
+      const fetchMock = vi.fn(async () => response({ ok: true, zeit: "12:00:00", revision: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const other = createHttpApplicationGateway(createPlatformGateway());
+      other.worlds.select(WORLD_ID);
+      await application.manuscript.save({ chapters: [] });
+      await other.manuscript.save({ chapters: [] });
+      expect(application.manuscript.saveMark()?.writer).not.toBe(
+        other.manuscript.saveMark()?.writer,
+      );
+    });
+
+    it("knows the mark as soon as the promise exists, and before any answer", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      void application.manuscript.save({ chapters: [] });
+      const first = application.manuscript.saveMark();
+      expect(first?.seq).toBe(1);
+      expect(headersOf(fetchMock, 0)["Quiltor-Save"]).toBe(`${first?.writer}:1`);
+      void application.manuscript.save({ chapters: [] });
+      expect(application.manuscript.saveMark()).toEqual({ writer: first?.writer, seq: 2 });
+    });
+
+    it("keeps the mark when the data cannot be encoded, and sends nothing", async () => {
+      const fetchMock = vi.fn(() => new Promise<Response>(() => {}));
+      vi.stubGlobal("fetch", fetchMock);
+      void application.manuscript.save({ chapters: [] });
+      const before = application.manuscript.saveMark();
+      const cyclic: Record<string, unknown> = {};
+      cyclic.self = cyclic;
+      const broken = { chapters: [], extension: cyclic } as never;
+      const onSent = vi.fn();
+      await expect(application.manuscript.save(broken)).rejects.toThrow();
+      await expect(application.manuscript.saveExpected(broken, 0, [], onSent)).rejects.toThrow();
+      expect(application.manuscript.saveMark()).toEqual(before);
+      expect(onSent).not.toHaveBeenCalled();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends the saves a taken-over draft continues, and no header for none", async () => {
+      const fetchMock = vi.fn(async () => response({ ok: true, zeit: "12:00:00", revision: 1 }));
+      vi.stubGlobal("fetch", fetchMock);
+      const marks = [
+        { writer: "writer-aaaa", seq: 3 },
+        { writer: "writer-bbbb", seq: 1 },
+      ];
+      await application.manuscript.saveExpected({ chapters: [] }, 0, marks);
+      await application.manuscript.saveExpected({ chapters: [] }, 1, []);
+      expect(headersOf(fetchMock, 0)["Quiltor-Save-Continues"]).toBe(
+        "writer-aaaa:3, writer-bbbb:1",
+      );
+      expect("Quiltor-Save-Continues" in headersOf(fetchMock, 1)).toBe(false);
+    });
+  });
+
+  // D-430: the server takes a writer's next save for one that contains the save before.
+  describe("a line of work", () => {
+    const body = (text: string) => ({
+      chapters: [{ id: "c1", title: "", body: text, note: "" }],
+    });
+    const ok = (revision: number) => response({ ok: true, zeit: "12:00:00", revision });
+    const at = (revision: number) =>
+      response(manuscriptAtRevision(revision), { ETag: `"${revision}"` });
+    const conflict = () =>
+      new Response(JSON.stringify({ ok: false, error: revisionConflict }), {
+        status: 409,
+        headers: { "Content-Type": "application/json" },
+      });
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    /** What the PUTs of a run named: their expected revision, whose they are, which of them. */
+    let answers: (() => Response | Promise<Response>)[];
+    let puts: { base: string; writer: string; seq: string }[];
+    const gateway = () => application.manuscript;
+    beforeEach(() => {
+      answers = [];
+      puts = [];
+      vi.stubGlobal("fetch", async (_url: string, init?: RequestInit) => {
+        if (init?.method === "PUT") {
+          const headers = init.headers as Record<string, string>;
+          const [writer, seq] = headers["Quiltor-Save"].split(":");
+          puts.push({ base: headers["If-Match"], writer, seq });
+        }
+        const answer = answers.shift();
+        if (!answer) throw new Error("nothing to answer with");
+        return answer();
+      });
+    });
+    const writers = () => {
+      const names = [...new Set(puts.map(({ writer }) => writer))];
+      return puts.map(({ writer, seq }) => `${"ABCDE"[names.indexOf(writer)]}${seq}`);
+    };
+
+    it("goes on through saves, answered or not", async () => {
+      answers = [() => at(7), () => ok(8), lost, () => ok(9)];
+      await gateway().load();
+      await gateway().save(body("1"));
+      await gateway()
+        .save(body("2"))
+        .catch(() => undefined);
+      await gateway().save(body("3"));
+      expect(writers()).toEqual(["A1", "A2", "A3"]);
+      expect(puts.map(({ base }) => base)).toEqual(['"7"', '"8"', '"8"']);
+    });
+
+    it("ends where a version is loaded", async () => {
+      answers = [() => at(7), lost, () => at(7), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway().load();
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("ends where the server's version is adopted", async () => {
+      answers = [() => at(7), lost, () => at(7), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      gateway().adoptPersisted(await gateway().peek());
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("does not end where a version is only looked at", async () => {
+      answers = [() => at(7), lost, () => at(7), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway().peek();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "A2"]);
+    });
+
+    it("ends where another world is selected, though nothing is loaded and the number is the same", async () => {
+      answers = [lost, () => ok(1)];
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      application.worlds.select(WORLD_ID);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("ends with a conflict", async () => {
+      answers = [() => at(7), conflict, () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("does not end with another refusal", async () => {
+      answers = [() => at(7), () => new Response("{}", { status: 503 }), () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "A2"]);
+    });
+
+    it("is another one for a save against an expected version, and goes on with that once it is stored", async () => {
+      const onSent = vi.fn();
+      answers = [() => at(7), () => ok(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      await gateway().save(body("1"));
+      const saving = gateway().saveExpected(body("Entwurf"), 7, [], onSent);
+      expect(onSent).toHaveBeenCalledExactlyOnceWith({ writer: puts[1].writer, seq: 1 });
+      // What is on the page does not contain it yet.
+      expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
+      const stored = await saving;
+      // Not before the caller shows what it saved.
+      expect(gateway().saveMark()?.writer).toBe(puts[0].writer);
+      expect(gateway().revision()).toBe(8);
+      expect(stored.goOn?.()).toBe(true);
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("Entwurf und mehr"));
+      expect(writers()).toEqual(["A1", "B1", "B2"]);
+      expect(puts[2].base).toBe('"9"');
+    });
+
+    it("is not left for one that was stored where the caller does not go on with it (T-427-3)", async () => {
+      answers = [() => at(7), () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway().saveExpected(body("Entwurf"), 7);
+      await gateway().save(body("anderes"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"7"');
+    });
+
+    it("goes on once only, however often it is told to", async () => {
+      answers = [() => at(7), () => ok(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      const stored = await gateway().saveExpected(body("Entwurf"), 7);
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("weiter"));
+      expect(stored.goOn?.()).toBe(true);
+      await gateway().save(body("weiter und weiter"));
+      expect(puts.map(({ base }) => base)).toEqual(['"7"', '"8"', '"9"']);
+    });
+
+    it("begins a new line where the page leaves its own", async () => {
+      answers = [() => at(7), lost, lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .save(body("1"))
+        .catch(() => undefined);
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      gateway().leaveLine();
+      expect(gateway().saveMark()).toBeUndefined();
+      expect(gateway().revision()).toBe(7);
+      await gateway().save(body("2"));
+      // And the very same request does not take the old line up again.
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "B1", "C1", "D1"]);
+    });
+
+    it("is left for that one only when it was stored", async () => {
+      answers = [() => at(7), lost, () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("anderes"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"7"');
+    });
+
+    it("is another one for what is typed while such a save is out", async () => {
+      answers = [() => at(1), () => new Promise<Response>(() => undefined), conflict];
+      await gateway().load();
+      void gateway().saveExpected(body("Entwurf"), 1);
+      await gateway()
+        .save(body("neu"))
+        .catch(() => undefined);
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts.map(({ base }) => base)).toEqual(['"1"', '"1"']);
+    });
+
+    it("sends the very same request once while it is out, and again after its answer was lost", async () => {
+      let lose: (reason: unknown) => void = () => undefined;
+      answers = [
+        () => at(7),
+        () =>
+          new Promise<Response>((_resolve, reject) => {
+            lose = reject;
+          }),
+        () => ok(8),
+      ];
+      await gateway().load();
+      const onSent = vi.fn();
+      const both = [
+        gateway().saveExpected(body("Entwurf"), 6, [], onSent),
+        gateway().saveExpected(body("Entwurf"), 6, [], onSent),
+      ];
+      expect(writers()).toEqual(["A1"]);
+      expect(onSent).toHaveBeenCalledOnce();
+      lose(new TypeError("Failed to fetch"));
+      for (const one of both) await expect(one).rejects.toThrow();
+      await gateway().saveExpected(body("Entwurf"), 6, [], onSent);
+      expect(writers()).toEqual(["A1", "A2"]);
+      expect(onSent).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps another request apart while one is out", async () => {
+      answers = [() => at(7), () => new Promise<Response>(() => undefined), () => ok(8)];
+      await gateway().load();
+      void gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("anderer"), 6);
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it("is the same one when the same request is sent again, as it must be (T-428)", async () => {
+      answers = [() => at(7), lost, () => ok(8)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "A2"]);
+    });
+
+    it("is a new one once the same request, lost before, was stored", async () => {
+      answers = [() => at(7), lost, () => ok(8), () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      await gateway().saveExpected(body("Entwurf"), 6);
+      expect(writers()).toEqual(["A1", "A2", "B1"]);
+    });
+
+    it.each([
+      ["another text", lost, body("anderer Entwurf"), 6],
+      ["another expected version", lost, body("Entwurf"), 5],
+      ["the same after a conflict", conflict, body("Entwurf"), 6],
+      ["the same after it was stored", () => ok(8), body("Entwurf"), 6],
+    ])("is a new one for %s", async (_name, first, document, base) => {
+      answers = [() => at(7), first, () => ok(9)];
+      await gateway().load();
+      await gateway()
+        .saveExpected(body("Entwurf"), 6)
+        .catch(() => undefined);
+      await gateway().saveExpected(document, base);
+      expect(writers()).toEqual(["A1", "B1"]);
+    });
+
+    it.each([
+      ["save", () => gateway().save(body("1"))],
+      ["saveExpected", () => gateway().saveExpected(body("1"), 7)],
+    ])("is not taken up again by a late answer to %s", async (_name, send) => {
+      let answer: (response: Response) => void = () => undefined;
+      const late = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      answers = [() => at(7), () => late, () => at(8), () => ok(9)];
+      await gateway().load();
+      const sending = send();
+      await gateway().load();
+      answer(ok(20));
+      const lateAnswer = (await sending) as { revision: number; goOn?: () => boolean };
+      expect(lateAnswer).toMatchObject({ revision: 20 });
+      expect(lateAnswer.goOn?.() ?? false).toBe(false);
+      expect(gateway().revision()).toBe(8);
+      expect(gateway().saveMark()).toBeUndefined();
+      await gateway().save(body("2"));
+      expect(writers()).toEqual(["A1", "B1"]);
+      expect(puts[1].base).toBe('"8"');
+    });
+
+    it("is not ended by a late conflict of an earlier one", async () => {
+      let answer: (response: Response) => void = () => undefined;
+      const late = new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+      answers = [() => at(7), () => late, () => at(8), () => ok(9), () => ok(10)];
+      await gateway().load();
+      const sending = gateway().save(body("1"));
+      await gateway().load();
+      await gateway().save(body("2"));
+      answer(conflict());
+      await expect(sending).rejects.toMatchObject({ category: "conflict" });
+      await gateway().save(body("3"));
+      expect(writers()).toEqual(["A1", "B1", "B2"]);
+    });
+  });
+
   it("revalidates an explicitly reviewed revision when resolving a conflict", async () => {
     const fetchMock = vi
       .fn()
@@ -830,5 +1362,165 @@ describe("document HTTP v1 boundary", () => {
     expect((fetchMock.mock.calls[0][1] as RequestInit).headers).toEqual(
       expect.objectContaining({ "If-Match": '"11"' }),
     );
+  });
+});
+
+describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
+  /** A PUT that only ends when it is aborted; every GET answers with `read()`. */
+  function serverThatHangs(read: () => Promise<Response> | Response) {
+    const fetchMock = vi.fn((_url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return Promise.resolve(read());
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const puts = () => fetchMock.mock.calls.filter(([, init]) => init?.method === "PUT");
+    return { fetchMock, puts };
+  }
+
+  async function loadedAtSeven(read: (url: string) => Promise<Response> | Response) {
+    const server = serverThatHangs(() => response(manuscriptAtRevision(7), { ETag: '"7"' }));
+    const manuscript = await application.manuscript.load();
+    server.fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (init?.method !== "PUT") return Promise.resolve(read(url));
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      });
+    });
+    return { ...server, manuscript };
+  }
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("waits until the limit, then asks and takes a stored version that is the text it sent", async () => {
+    const { manuscript, puts, fetchMock } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS - 1);
+    expect(puts()[0][1]?.signal?.aborted).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(1);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8 });
+    expect(puts()).toHaveLength(1);
+    // The answer is still lost for the server: the page stays where its save went on from, and
+    // the next save goes on on the same line (F-R2-5-1).
+    expect(application.manuscript.revision()).toBe(7);
+    fetchMock.mockResolvedValueOnce(response({ ok: true, zeit: "12:01:00", revision: 9 }));
+    await expect(application.manuscript.save(manuscript)).resolves.toMatchObject({ revision: 9 });
+    const [one, two] = puts().map(([, init]) => init?.headers as Record<string, string>);
+    const [writer, seq] = one["Quiltor-Save"].split(":");
+    expect(two["Quiltor-Save"]).toBe(`${writer}:${Number(seq) + 1}`);
+    expect(two["If-Match"]).toBe('"7"');
+    expect(application.manuscript.revision()).toBe(9);
+  });
+
+  it("says not saved when the server still holds the version the save went on from", async () => {
+    const { manuscript, puts } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(7), { ETag: '"7"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await outcome;
+    expect(puts()).toHaveLength(1);
+    expect(application.manuscript.revision()).toBe(7);
+  });
+
+  it("does not take a newer version with other text as its own", async () => {
+    const other = manuscriptAtRevision(8);
+    const payload = other.payload as { chapters: Array<{ body: string }> };
+    payload.chapters[0].body = `${payload.chapters[0].body} Aus einem anderen Tab.`;
+    const { manuscript } = await loadedAtSeven(() => response(other, { ETag: '"8"' }));
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await outcome;
+    expect(application.manuscript.revision()).toBe(7);
+  });
+
+  it("says not saved when the question hangs as well", async () => {
+    const { manuscript, fetchMock } = await loadedAtSeven(() => new Promise<Response>(() => {}));
+    // The question ends only when it is aborted.
+    fetchMock.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS + SAVE_CLARIFY_TIMEOUT_MS - 1);
+    const question = fetchMock.mock.calls.at(-1)?.[1];
+    expect(question?.method).toBeUndefined();
+    expect(question?.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await outcome;
+  });
+
+  it("goes on on the same line when tried again, so a late arrival is no conflict (D-430)", async () => {
+    const { manuscript, puts, fetchMock } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(7), { ETag: '"7"' }),
+    );
+    const first = application.manuscript.save(manuscript).catch((error) => error);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    expect(await first).toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    // The server took the aborted save after all; the author tries again.
+    fetchMock.mockResolvedValueOnce(response({ ok: true, zeit: "12:01:00", revision: 9 }));
+    await expect(application.manuscript.save(manuscript)).resolves.toMatchObject({ revision: 9 });
+    const [one, two] = puts().map(([, init]) => init?.headers as Record<string, string>);
+    const [writer, seq] = one["Quiltor-Save"].split(":");
+    expect(two["Quiltor-Save"]).toBe(`${writer}:${Number(seq) + 1}`);
+    expect(two["If-Match"]).toBe('"7"');
+  });
+
+  it("hands on the world, as a save's own answer does, so a preview made real is known (F-R2-5-2)", async () => {
+    const world = {
+      id: WORLD_ID,
+      title: "Meine Welt",
+      backupUrl: "",
+      updated: "2026-12-19T12:00:00",
+    };
+    const { manuscript, puts } = await loadedAtSeven((url: string) =>
+      url.startsWith("/api/worlds")
+        ? response({ ok: true, worlds: [world] })
+        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8, world });
+    expect(puts()).toHaveLength(1);
+  });
+
+  it("still says saved when the world cannot be read after the question", async () => {
+    const { manuscript } = await loadedAtSeven((url: string) =>
+      url.startsWith("/api/worlds")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const result = await saving;
+    expect(result).toMatchObject({ ok: true, revision: 8 });
+    expect(result).not.toHaveProperty("world");
+  });
+
+  it("puts no limit on the other documents", async () => {
+    const { fetchMock } = serverThatHangs(() =>
+      response({ ...JSON.parse(JSON.stringify(storyboardsFixture)), revision: 3 }),
+    );
+    const storyboards = await application.storyboards.load();
+    void application.storyboards.save(storyboards).catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS * 2);
+    const put = fetchMock.mock.calls.find(([, init]) => init?.method === "PUT");
+    expect(put?.[1]?.signal).toBeUndefined();
   });
 });

@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import http.client
 import time
 from collections.abc import Callable
 from typing import Any, TypeVar
 
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
+from quiltor.application.backups.errors import (
+    BackupServerAnswer,
+    BackupServerFailed,
+    BackupServerRefusedSignIn,
+    BackupSignOutFailed,
+)
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
+from quiltor.infrastructure.platform.ports import CredentialVaultError
 
 T = TypeVar("T")
 
@@ -60,6 +69,15 @@ class HttpRemoteBackupGateway:
                     operation=operation,
                     error_type=type(exc).__name__,
                 )
+            if isinstance(exc, BackupServerRefusedSignIn):
+                raise
+            if isinstance(
+                exc, (BackupServerAnswer, BackupContractError, http.client.HTTPException)
+            ):
+                # The server refused, answered in a shape we do not accept, or broke off: its
+                # fault, not a defect here, and the author may try again later (T-537). A defect
+                # of ours (TypeError, RecursionError, ...) passes on untouched (F-537-5).
+                raise BackupServerFailed(params={"operation": operation}) from exc
             raise
         else:
             if self._metrics is not None:
@@ -145,13 +163,16 @@ class OidcBackupLoginGateway:
         return self._runtime.begin(endpoint, redirect_uri)
 
     def sign_out(self, endpoint: str) -> None:
-        self._runtime.sign_out(endpoint)
+        try:
+            self._runtime.sign_out(endpoint)
+        except (OSError, CredentialVaultError) as error:
+            raise BackupSignOutFailed() from error
 
     def complete(self, code: str, state: str, redirect_uri: str) -> None:
         self._runtime.complete(code, state, redirect_uri)
 
-    def access_token(self, endpoint: str) -> str:
-        return self._runtime.access_token(endpoint)
+    def access_token(self, endpoint: str, *, retry_now: bool = False) -> str:
+        return self._runtime.access_token(endpoint, retry_now=retry_now)
 
 
 __all__ = ["HttpRemoteBackupGateway", "OidcBackupLoginGateway"]

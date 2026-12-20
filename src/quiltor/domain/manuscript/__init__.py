@@ -11,6 +11,7 @@ from .story_time import (
 from .tree import (
     ManuscriptTreeError,
     breadcrumb_for_chapter,
+    chapters_in_tree_order,
     delete_folder,
     descendants,
     flat_structure,
@@ -26,6 +27,7 @@ __all__ = [
     "ManuscriptTreeError",
     "StoryTimeAnchorIssue",
     "breadcrumb_for_chapter",
+    "chapters_in_tree_order",
     "delete_folder",
     "descendants",
     "flat_structure",

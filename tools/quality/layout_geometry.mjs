@@ -28,6 +28,7 @@ export const BREAKPOINT_EXCEPTIONS = Object.freeze({
   380: "ToolbarButton: its own threshold, below which the label gives way in compact mode too",
   399: "WorldGate: the narrowest device class on which the world list would still be two columns",
   520: "Storyboard: width and height of the same threshold, so flat windows break alike",
+  299: "TimelineStrip: name and date stack once the strip is narrower than a phone at 200% zoom (195px); 359 would stack them at 320px too and push the chosen moment's details out of the strip (320x640, tested)",
   760: "NoteEditor: follows the measure of the text, not the window ladder",
 });
 

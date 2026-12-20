@@ -8,6 +8,7 @@ unchanged is discarded when its tab leaves or, at the latest, after a day.
 
 from __future__ import annotations
 
+import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -62,10 +63,22 @@ class ExampleWorldUseCases:
         self._place_maps = place_maps
         self._source = source
 
+    def expired_previews(self) -> list[str]:
+        """The ids of every owner's previews past their day, for `discard_expired`."""
+
+        return self._worlds.expired_previews()
+
+    def discard_expired(self, world_id: str) -> None:
+        """Remove one expired preview. The caller holds that world's lifecycle lock (T-502)."""
+
+        # One that became real or went meanwhile stays as it is; a file another process holds
+        # open (Windows) is tried again by the next sweep. A new preview never fails over it.
+        with contextlib.suppress(OSError, ValueError):
+            self._worlds.discard_preview(world_id, None)
+
     def open(self, owner_sub: str, requested_language: object) -> PublicWorld:
         """Make a fresh preview for `owner_sub` and return its record (`preview: true`)."""
 
-        self._worlds.discard_expired_previews()
         try:
             source = self._source(example_language(requested_language))
             document = source.document

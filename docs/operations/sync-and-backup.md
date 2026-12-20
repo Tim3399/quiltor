@@ -220,11 +220,13 @@ Quiltor reads that metadata before sign-in.
 - Every world has its own SQLite file under `data/worlds/`.
 - SQLite is the authoritative data source.
 - Manuscript/profile mirrors live per world under `data/manuscripts/<world-id>/` and `data/profiles/<world-id>/`.
+- The mirrors are an output. Quiltor does not read them back. If you change a file, Quiltor sets your version aside as "Von Hand …" at the next save. Quiltor remembers which files it wrote itself in `data/mirror-state/<world-id>.json` and leaves files of your own in these folders alone. Leftovers of an interrupted write are named `.quiltor-mirror-*.tmp` and are removed at the next save.
 - Automatic SQLite backups can be restored locally.
 - Revision checks prevent stale browser tabs from overwriting newer changes.
 - Every world keeps local version history.
 - Snapshots are content-addressed, so unchanged chapters do not need to be stored repeatedly.
 - Remote backup is optional.
+- If restoring a missing world keeps failing and the log names a file `.<world-id>.claim`, it is left over from an interrupted attempt (only on file systems without hard links): stop Quiltor, delete the file in `data/worlds/` and restore again.
 - World content, models, backups, and history are excluded from public version control.
 
 ### Notes for upgrading older versions

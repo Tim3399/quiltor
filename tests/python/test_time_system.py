@@ -2,6 +2,8 @@ import unittest
 from collections.abc import Mapping
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.time_system import (
     CalendarDate,
     add_time,

@@ -49,8 +49,10 @@ function AliasRow({
   const aliases = figure.aliases || [];
   const index = aliases.indexOf(alias);
   const errorId = `figure-alias-${figure.id}-${index}-error`;
+  const skipCommit = useRef(false);
 
   const commit = () => {
+    if (skipCommit.current) return;
     const value = draft.trim();
     const nextError = validateFigureAlias(value, figure, alias);
     setError(nextError);
@@ -84,7 +86,10 @@ function AliasRow({
             if (event.key === "Escape") {
               setDraft(alias.alias);
               setError(null);
+              // The blur comes within this call and still sees the discarded draft.
+              skipCommit.current = true;
               event.currentTarget.blur();
+              skipCommit.current = false;
             }
           }}
         />

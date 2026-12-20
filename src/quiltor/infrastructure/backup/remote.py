@@ -35,6 +35,7 @@ Standard library only.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.parse
@@ -51,7 +52,11 @@ from quiltor.application.backup_manifest import (
     validate_manifest,
     verify_blob,
 )
-from quiltor.application.backups import BackupAuthorization
+from quiltor.application.backups import (
+    BackupAuthorization,
+    BackupServerAnswer,
+    BackupServerRefusedSignIn,
+)
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 
 TIMEOUT_METADATA = 15
@@ -186,10 +191,13 @@ def _request(
         with opener.open(request, timeout=timeout) as response:
             body = response.read(maximum + 1)
             if len(body) > maximum:
-                raise RuntimeError("Backup endpoint response is too large.")
+                raise BackupServerAnswer("Backup endpoint response is too large.")
             return body
     except urllib.error.HTTPError as exc:
-        body = exc.read(MAX_METADATA_BYTES + 1)
+        try:
+            body = exc.read(MAX_METADATA_BYTES + 1)
+        except (OSError, http.client.HTTPException) as broken:
+            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
         if len(body) <= MAX_METADATA_BYTES:
             try:
                 value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
@@ -204,9 +212,12 @@ def _request(
                         status=exc.code,
                         head=head if isinstance(head, dict) else None,
                     ) from exc
-        raise RuntimeError(f"Backup endpoint rejected the request ({exc.code}).") from exc
-    except urllib.error.URLError as exc:
-        raise RuntimeError("Backup endpoint is unreachable.") from exc
+        refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
+        raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
+        # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
+        raise SyncGatewayFailure("sync.unavailable", status=502) from exc
 
 
 def _sync_json_request(
@@ -240,7 +251,10 @@ def _sync_json_request(
                 raise SyncGatewayFailure("sync.invalid_response", status=502)
             value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
     except urllib.error.HTTPError as exc:
-        body = exc.read(MAX_METADATA_BYTES + 1)
+        try:
+            body = exc.read(MAX_METADATA_BYTES + 1)
+        except (OSError, http.client.HTTPException) as broken:
+            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
         value: Any = {}
         try:
             if len(body) <= MAX_METADATA_BYTES:
@@ -262,7 +276,7 @@ def _sync_json_request(
             status=exc.code,
             head=head if isinstance(head, dict) else None,
         ) from exc
-    except (urllib.error.URLError, OSError, ValueError) as exc:
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc
     if not isinstance(value, dict):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
@@ -430,7 +444,7 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, 
         or frozenset(parsed) != {"worlds"}
         or type(parsed["worlds"]) is not list
     ):
-        raise RuntimeError("Backup endpoint returned an invalid response.")
+        raise BackupServerAnswer("Backup endpoint returned an invalid response.")
     return list(parsed["worlds"])
 
 

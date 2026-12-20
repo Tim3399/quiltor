@@ -66,6 +66,18 @@ function sourceFiles(directory: string): string[] {
   });
 }
 
+/**
+ * Every source file, read once while this file loads: on a slow disk the reading alone can take
+ * longer than one test or hook may (T-514). This file names the pattern it searches for, so it
+ * is left out.
+ */
+const SOURCE_FILES = sourceFiles(sources)
+  .map((path) => ({
+    path: relative(root, path).replaceAll("\\", "/"),
+    source: readFileSync(path, "utf8"),
+  }))
+  .filter(({ path }) => path !== "packages/client/src/shared/hooks/useLatest.lint.test.ts");
+
 function unnamedLatestRefs(files: { path: string; source: string }[]): string[] {
   const offenders: string[] = [];
   for (const { path, source } of files) {
@@ -81,15 +93,8 @@ function unnamedLatestRefs(files: { path: string; source: string }[]): string[] 
 
 describe("useLatest naming guard", () => {
   it("finds every result of useLatest named …Ref", () => {
-    // This file names the pattern it searches for, so it is left out.
-    const files = sourceFiles(sources)
-      .map((path) => ({
-        path: relative(root, path).replaceAll("\\", "/"),
-        source: readFileSync(path, "utf8"),
-      }))
-      .filter(({ path }) => path !== "packages/client/src/shared/hooks/useLatest.lint.test.ts");
-    expect(files.some(({ source }) => source.includes("= useLatest("))).toBe(true);
-    expect(unnamedLatestRefs(files)).toEqual([]);
+    expect(SOURCE_FILES.some(({ source }) => source.includes("= useLatest("))).toBe(true);
+    expect(unnamedLatestRefs(SOURCE_FILES)).toEqual([]);
   });
 
   it("reports a result without the Ref suffix", () => {

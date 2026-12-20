@@ -22,6 +22,17 @@
   gap: var(--space-8);
   margin-bottom: var(--space-24);
 }
+/* The help button stands beside two segmented controls, whose frame adds padding and a
+   1px border on each side around the same control height. The button takes that outer
+   size, square, from the same tokens, so all three are one size and on one line (T-324).
+   Stretching to the row does not work: in a flex row aspect-ratio cannot carry a
+   stretched height over to the width, and the button collapsed to its icon. */
+.gate-preferences .world-help {
+  --world-help-size: calc(var(--control-regular) + 2 * var(--spacing-optical-base) + 2px);
+  align-self: center;
+  width: var(--world-help-size);
+  height: var(--world-help-size);
+}
 .world-gate > section > header {
   display: flex;
   align-items: flex-start;
@@ -259,4 +270,31 @@
 .world-example-hint {
   margin: var(--space-8) 0 0;
   color: var(--muted);
+}
+
+/* T-439-2: the stored states of a damaged world, one row per state. */
+.damaged-world-sources {
+  display: grid;
+  gap: var(--spacing-compact-wide);
+}
+.damaged-world-sources h3 {
+  margin: 0;
+}
+.damaged-world-sources__list {
+  display: grid;
+  gap: var(--spacing-compact-wide);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.damaged-world-sources__action {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--spacing-compact-wide);
+}
+/* Restoring asks no further question: on the narrowest screens the word stays, the icon goes. */
+@media (max-width: 359px) {
+  .damaged-world-sources__action > svg {
+    display: none;
+  }
 }

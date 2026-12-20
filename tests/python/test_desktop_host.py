@@ -3,12 +3,16 @@
 import ast
 import base64
 import json
+import os
+import socket
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Any, cast
-from unittest.mock import MagicMock
+from typing import Any, ClassVar, cast
+from unittest.mock import MagicMock, patch
+
+import _isolation  # noqa: F401
 
 from quiltor.hosts.desktop import app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
@@ -271,3 +275,151 @@ class NativeBridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _RecordingSocket:
+    """A socket that binds wherever it is asked and remembers its options."""
+
+    made: ClassVar[list["_RecordingSocket"]] = []
+
+    def __init__(self, *_args) -> None:
+        self.options: list[tuple[int, int, int]] = []
+        self.port = 0
+        _RecordingSocket.made.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+    def setsockopt(self, level, option, value) -> None:
+        self.options.append((level, option, value))
+
+    def bind(self, address) -> None:
+        self.port = address[1]
+
+    def getsockname(self):
+        return ("127.0.0.1", self.port)
+
+
+class UsualPortTests(unittest.TestCase):
+    """T-458: the usual port is asked for the way the server binds it, or it looks taken."""
+
+    def ask(self, os_name: str) -> list[tuple[int, int, int]]:
+        _RecordingSocket.made = []
+        with (
+            patch.object(app.os, "name", os_name),
+            patch.object(app.socket, "socket", _RecordingSocket),
+        ):
+            self.assertEqual(app._free_port(), app.DEFAULT_PORT)
+        return _RecordingSocket.made[0].options
+
+    def test_posix_asks_beside_the_last_windows_connections(self):
+        reuse = (socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.assertEqual(self.ask("posix"), [reuse])
+
+    def test_windows_does_not_share_the_port(self):
+        self.assertEqual(self.ask("nt"), [])
+
+    def test_it_matches_how_the_server_binds(self):
+        from quiltor.hosts.web.server import Server
+
+        self.assertEqual(Server.allow_reuse_address, os.name != "nt")
+
+    @unittest.skipIf(os.name == "nt", "TIME_WAIT beside a bind is a POSIX matter")
+    def test_a_port_with_connections_in_time_wait_is_still_the_usual_one(self):
+        """The server ends the connection first, as Quiltor's does, and so keeps TIME_WAIT."""
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _ = server.accept()
+        accepted.close()
+        client.recv(1)
+        client.close()
+        server.close()
+        self.assertEqual(app._free_port(port), port)
+
+
+class _SystemPorts:
+    """Stands in for the system: names the given ports in turn when asked for port 0."""
+
+    def __init__(self, *named: int, taken: tuple[int, ...] = ()) -> None:
+        self.named = list(named)
+        self.taken = taken
+        self.held: set[int] = set()
+        self.held_at_request: list[set[int]] = []
+        self.sockets = 0
+        self.closed = 0
+
+    def socket(self, *_args) -> "_SystemPortSocket":
+        self.sockets += 1
+        return _SystemPortSocket(self)
+
+
+class _SystemPortSocket:
+    def __init__(self, system: _SystemPorts) -> None:
+        self.system = system
+        self.port = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.system.closed += 1
+        self.system.held.discard(self.port)
+
+    def setsockopt(self, *_args) -> None:
+        return None
+
+    def bind(self, address) -> None:
+        port = address[1]
+        if port in self.system.taken:
+            raise OSError("in use")
+        if port == 0:
+            self.system.held_at_request.append(set(self.system.held))
+            port = self.system.named.pop(0)
+        self.port = port
+        self.system.held.add(port)
+
+    def getsockname(self):
+        return ("127.0.0.1", self.port)
+
+
+class BlockedPortTests(unittest.TestCase):
+    """T-509: a port the Fetch standard blocks never reaches the window."""
+
+    def ask(self, system: _SystemPorts, *preferred: int) -> int:
+        with patch.object(app.socket, "socket", system.socket):
+            return app._free_port(*preferred)
+
+    def test_a_blocked_port_is_passed_over_when_the_usual_one_is_taken(self):
+        system = _SystemPorts(10080, 50123, taken=(app.DEFAULT_PORT,))
+        self.assertEqual(self.ask(system), 50123)
+        self.assertEqual(system.closed, system.sockets)
+
+    def test_a_blocked_port_is_passed_over_on_a_retry(self):
+        system = _SystemPorts(10080, 50123)
+        self.assertEqual(self.ask(system, 0), 50123)
+        self.assertEqual(system.closed, system.sockets)
+
+    def test_rejected_ports_stay_bound_until_another_is_found(self):
+        system = _SystemPorts(6668, 6669, 50123)
+        self.assertEqual(self.ask(system, 0), 50123)
+        self.assertEqual(system.held_at_request, [set(), {6668}, {6668, 6669}])
+        self.assertEqual(system.held, set())
+
+    def test_the_search_ends_with_an_error_and_every_probe_closed(self):
+        blocked = sorted(app.BLOCKED_PORTS)
+        system = _SystemPorts(*blocked, taken=(app.DEFAULT_PORT,))
+        with self.assertRaisesRegex(RuntimeError, "Could not find a free local port"):
+            self.ask(system)
+        self.assertEqual(len(system.held_at_request), app.FREE_PORT_PROBES)
+        self.assertEqual(system.closed, system.sockets)
+        self.assertEqual(system.held, set())
+
+    def test_the_usual_port_is_not_blocked(self):
+        self.assertNotIn(app.DEFAULT_PORT, app.BLOCKED_PORTS)

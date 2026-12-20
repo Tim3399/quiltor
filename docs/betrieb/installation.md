@@ -136,6 +136,15 @@ Unter Windows `py -3.12 apps/web/server.py 8010 --no-open` verwenden.
 `QUILTOR_API_PORT` und `QUILTOR_DEV_PORT` übersteuern die Ports des Entwicklungsstarts;
 `PLAYWRIGHT_BASE_URL` übersteuert das Ziel der Produkttests.
 
+### Ein Datenordner, ein Prozess
+
+Quiltor geht von einem laufenden Prozess je Datenordner aus. Das endgültige Löschen einer Welt hält
+jedem Abbruch stand (Absturz, geschlossenes Fenster): Die Welt bleibt mit ihrem Text im Papierkorb,
+der nächste Versuch beendet das Löschen. Bei zwei Prozessen auf demselben Ordner bleibt ein Fenster:
+Eine Welt, die der zweite Prozess in den wenigen Millisekunden zwischen der letzten Prüfung und dem
+Löschen der Datenbank wiederherstellt, kann trotzdem gelöscht werden. Unter Windows verhindert eine
+Datei, die der zweite Prozess offen hält, das; anderswo nichts. Dieser Betrieb wird nicht unterstützt.
+
 ## Desktop-App
 
 Quiltor kann unter macOS und Windows als eigenständige Fensteranwendung gebaut werden – ohne Browser-Tab und ohne separate Python-Installation auf dem Zielsystem. Die direkten Profile unterstützen derzeit macOS auf Apple Silicon und Windows x86_64.
@@ -193,6 +202,24 @@ macOS signiert und notarisiert automatisch, wenn gesetzt:
 QUILTOR_SIGN_IDENTITY
 QUILTOR_NOTARY_PROFILE
 ```
+
+### Was das Fenster behält
+
+Das Desktop-Fenster behält seinen lokalen Speicher (Darstellung, Sprache, Anordnung der Leisten, Verlauf des Assistenten im Fenster) zwischen den Starts:
+
+| System  | Wo                                                                               |
+| ------- | -------------------------------------------------------------------------------- |
+| Windows | `%LOCALAPPDATA%\Quiltor\webview`                                                 |
+| macOS   | die WebKit-Daten der Anwendung unter `~/Library`; den Ordner wählt nicht Quiltor |
+| Linux   | `~/.local/state/quiltor/webview`                                                 |
+
+Mit `QUILTOR_HOME` ist es `<QUILTOR_HOME>/webview`. Der Ordner gehört nicht zu den Sicherungen und Exporten von Quiltor, enthält Text unverschlüsselt wie jedes Browserprofil und bleibt bei der Deinstallation liegen. `QUILTOR_HOME` nicht auf eine Netzwerkfreigabe oder in einen synchronisierten Ordner legen: Die Web-Ansicht unterstützt Freigaben nicht, und was das Fenster behält, würde mitkopiert.
+
+Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Programm), läuft das Fenster auf einem anderen Port, sieht das für 8843 Behaltene nicht, und was es selbst behält, findet kein späterer Start wieder; einen Entwurf legt es deshalb gar nicht erst ab. Das für 8843 Behaltene geht dabei nicht verloren: Beim nächsten Start auf 8843 ist es wieder da. Zwei Quiltor gleichzeitig teilen unter macOS eine Anmeldung und sind nicht unterstützt.
+
+Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
+
+Das Buch-PDF der Desktop-App druckt die Web-Ansicht des Fensters selbst: unter Windows WebView2 (in CI geprüft), unter macOS WKWebView. Unter Linux ist der PDF-Export der Desktop-App nie gelaufen und eine bekannte Grenze; `QUILTOR_PDF_RENDERER=system_browser` nimmt stattdessen ein installiertes Chrome.
 
 PDF-Export nutzt einen vorhandenen Systembrowser bzw. die jeweilige Plattformimplementierung, statt unnötig einen vollständigen Browser mit jedem Desktop-Build auszuliefern.
 
@@ -383,6 +410,37 @@ nie den Text des Renderers, denn der kann die Render-URL samt Token enthalten.
 Sitzungen liegen im Prozessspeicher. Ein Container-Neustart meldet Web-Nutzer daher ab.
 
 Wo das Server-Log liegt, wie man eine Fehler-ID darin findet und wie man Log-Level und Logdatei setzt, steht in [`docs/operations/logging.md`](../operations/logging.md) (englisch).
+
+### Zwei Quiltor am selben Datenordner
+
+Zwei Quiltor am selben Datenordner sind nicht unterstützt, im Zweifel alle beenden und einen
+starten. Das gilt auch für die Desktop-App neben einem Server und für einen neuen Container, der
+startet, während der alte noch läuft. Ein zweiter Start zerstört keine laufenden Aufträge und
+nimmt keinen belegten Port, gleichzeitiges Speichern, Wiederherstellen und Löschen ist zwischen
+zwei Prozessen aber nicht überall geschützt.
+
+- **Stürzt einer ab, während ein anderer läuft, bleiben seine KI-Aufträge liegen,** bis ein
+  Quiltor neu startet; auch ein Start neben dem lebenden gibt sie frei. Bis dahin blockieren sie: Ein
+  laufender Auftrag der Server-KI hält die Server-KI **aller** Konten an, und Abbrechen gibt sie
+  nicht frei. Ein laufender Auftrag der KI im Browser sperrt nur sein Konto, höchstens gut zwei
+  Stunden lang. Die Meldung, der andere Auftrag ende nach einigen Minuten von selbst, stimmt in
+  diesem Fall nicht. Ein so freigegebener Auftrag der Server-KI läuft einmal neu; stürzt auch
+  dieser Prozess ab, scheitert er. Auch ein ordentliches Beenden zählt als Wiederholung, selbst
+  wenn Quiltor allein läuft: Wird es während desselben Auftrags der Server-KI zweimal beendet,
+  scheitert der Auftrag (`runtime_unavailable`).
+- **Wer immer erst das neue Quiltor startet und dann das alte beendet** (Rolling Update): Der
+  nächste Start gibt einen liegengebliebenen Auftrag frei, ohne Neustart bleibt er liegen.
+- **Eine ältere Version daneben** kennt diese Regel nicht. Startet sie, bricht sie laufende
+  Aufträge ab.
+- Quiltor erkennt die anderen an Sperrdateien in `data/.quiltor-processes`. Auf einem Laufwerk,
+  das keine Dateisperren kennt, gilt die Regel nicht: Dort bricht jeder Start die laufenden
+  Aufträge ab. Den Ordner nicht löschen, solange ein Quiltor läuft.
+- **Reste abgebrochener Importe und Sicherungen** räumt ein Quiltor, das beim Start allein am
+  Datenordner war, im Hintergrund weg, sobald sie älter als 24 Stunden sind. Im Log steht dann
+  `storage.staging_swept` mit der Anzahl. Neben einem anderen Quiltor, auf einem Laufwerk ohne
+  Dateisperren oder in verlinkten Unterordnern des Datenordners räumt es nichts weg.
+- Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
+  danach weiter, ist für spätere Starts aber nicht sichtbar.
 
 ### Fertige Container-Images
 

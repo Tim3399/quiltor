@@ -2,16 +2,20 @@
 
 from __future__ import annotations
 
+import functools
 import os
 import platform
 import subprocess
 import tempfile
 from pathlib import Path
 
+from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
-from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
+# os.rename onto an existing file replaces it.
+RENAME_REFUSES_EXISTING_TARGET = False
 
 
 def app_directories() -> AppDirectories:
@@ -29,6 +33,10 @@ def app_directories() -> AppDirectories:
 
 def reveal_in_file_manager(path: Path) -> None:
     subprocess.run(["xdg-open", str(path)], check=False)
+
+
+def who_refuses(path: str) -> Refusal:
+    return "rights"  # an open file is never refused here
 
 
 def spawn_flags() -> int:
@@ -55,9 +63,30 @@ def in_os_app_package() -> bool:
     return False
 
 
+def process_start(pid: int) -> str | None:
+    """Field 22 of /proc/<pid>/stat; `ps` where there is no /proc."""
+    if Path("/proc/self/stat").exists():
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        # Field 22 of stat (start time in clock ticks) is the 20th after `comm`.
+        return stat.rsplit(")", 1)[-1].split()[19]
+    return _ps_start(pid)
+
+
+def _ps_start(pid: int) -> str | None:
+    started = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    return started or None
+
+
 def os_name() -> str:
     return "linux"
 
 
 def machine_arch() -> str:
     return "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+
+
+@functools.cache
+def process_locks() -> ByteRangeLocks:
+    return ByteRangeLocks(PosixRanges())

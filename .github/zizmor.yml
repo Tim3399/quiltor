@@ -33,4 +33,11 @@ rules:
       # Test calls llama-conformance.yml the same way, on request only (T-179, D-167); the
       # same reason applies, and workflow_contract.py (OPTIONAL_JOBS) holds the job to exactly
       # this path.
-      - test.yml:1010
+      # Re-justified for D-392 and D-443: unchanged; the eleventh and twelfth Windows slots
+      # moved it down by 6 each.
+      # Re-justified for T-479: unchanged; the backend job's small disk and skip report moved
+      # it down by 23, and the skip rule (D-525) by 13 more.
+      # Re-justified for D-590: unchanged; the thirteenth Windows slot moved it down by 6.
+      # Re-justified for D-T-527-4: unchanged; the MLX pip step moved it down by 9.
+      # Re-justified for T-539 (D-661): unchanged; the fourteenth Windows slot moved it down by 6.
+      - test.yml:1094

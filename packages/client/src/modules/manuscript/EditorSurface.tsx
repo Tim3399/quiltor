@@ -79,7 +79,14 @@ interface EditorSurfaceProps {
   onCreateChapter: () => void;
   onNavigateChapter: (id: string) => void;
   onUpdateTitle: (title: string) => void;
-  onEditorChange: (body: string, mentions: EntityMention[], marks: TextMark[]) => void;
+  onEditorChange: (
+    body: string,
+    mentions: EntityMention[],
+    marks: TextMark[],
+    again?: boolean,
+  ) => void;
+  /** Counts the texts that came from outside the editor; see `useHistoryState`. */
+  epoch?: number;
   onSelection: (selection: WorkspaceSelection | null) => void;
   onSelectionMenu: (selection: WorkspaceSelection) => void;
   onIssue: (issue: WritingIssue) => void;
@@ -124,6 +131,7 @@ export function EditorSurface({
   onNavigateChapter,
   onUpdateTitle,
   onEditorChange,
+  epoch = 0,
   onSelection,
   onSelectionMenu,
   onIssue,
@@ -711,6 +719,7 @@ export function EditorSurface({
             ) : (
               <ManuscriptEditor
                 key={current.id}
+                epoch={epoch}
                 value={historyOpen && historicalChapter ? historicalChapter.text : current.body}
                 mentions={historyOpen ? NO_MENTIONS : current.mentions}
                 marks={historyOpen && historicalChapter ? historicalChapter.marks : current.marks}

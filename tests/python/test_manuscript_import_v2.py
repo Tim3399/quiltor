@@ -6,6 +6,8 @@ import uuid
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.manuscript_import import (
     ConflictingManuscriptRequest,
     InvalidManuscriptFile,

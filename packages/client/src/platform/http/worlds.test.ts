@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPlaceMapsHttpGateway } from "./placeMaps";
 import { createHttpApplicationState } from "./request";
 import { createWorldsHttpGateway } from "./worlds";
 
@@ -53,6 +54,61 @@ function response(body: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("worlds HTTP port", () => {
+  it("sends the request key of a create in the body, and none without one", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => response({ ok: true, world }));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+
+    await gateway.create("Welt", "", "0123abcd-4567-89ab-cdef-0123456789ab");
+    await gateway.create("Welt", "");
+
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      title: "Welt",
+      backupUrl: "",
+      requestKey: "0123abcd-4567-89ab-cdef-0123456789ab",
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ title: "Welt", backupUrl: "" });
+  });
+
+  it("makes keys the server accepts, a new one each time", () => {
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    const keys = [gateway.createRequestKey(), gateway.createRequestKey()];
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
+
+  it("reads the mark of a removal that stopped halfway in the trash, and refuses a wrong one", async () => {
+    const trashed = { ...world, deletedAt: "2026-08-24T12:00:00Z" };
+    const gateway = (worlds: unknown[]) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, worlds })));
+      return createWorldsHttpGateway(createHttpApplicationState());
+    };
+    const marked = await gateway([{ ...trashed, purgeStarted: true }, trashed]).listTrash();
+    expect(marked.worlds.map((entry) => entry.purgeStarted)).toEqual([true, undefined]);
+    await expect(gateway([{ ...trashed, purgeStarted: false }]).listTrash()).rejects.toThrow(
+      "Invalid world wire value",
+    );
+  });
+
+  it("names the trash entry a permanent removal is meant for (D-410)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    await gateway.purge(WORLD_ID, "2026-12-01T10:11:12.123456+01:00");
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body)).toEqual({
+      id: WORLD_ID,
+      deletedAt: "2026-12-01T10:11:12.123456+01:00",
+    });
+  });
+
+  it("hands on the answer that says a removal had begun", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, purgeInterrupted: true })),
+    );
+    const gateway = createWorldsHttpGateway(createHttpApplicationState());
+    await expect(gateway.restore(WORLD_ID)).resolves.toEqual({ ok: true, purgeInterrupted: true });
+  });
   it.each(posts)("preserves $name serialization failure timing before fetch", async (post) => {
     const failure = new Error("Serialization failed");
     const fetchMock = vi.fn();
@@ -127,13 +183,17 @@ describe("worlds HTTP port", () => {
 
   it.each(posts)("propagates $name transport and structured HTTP errors", async (post) => {
     const gateway = createWorldsHttpGateway(createHttpApplicationState());
-    for (const error of [
-      new DOMException("Cancelled", "AbortError"),
-      new TypeError("Network failed"),
-    ]) {
-      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(error));
-      await expect(post.call(gateway)).rejects.toBe(error);
-    }
+    const abort = new DOMException("Cancelled", "AbortError");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+    await expect(post.call(gateway)).rejects.toBe(abort);
+    const lost = new TypeError("Network failed");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(lost));
+    await expect(post.call(gateway)).rejects.toMatchObject({
+      name: "NetworkFailure",
+      message:
+        "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+      cause: lost,
+    });
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
@@ -308,6 +368,33 @@ describe("worlds HTTP port", () => {
     });
   });
 
+  it("does not discard a preview while a map image is being uploaded to it", async () => {
+    let answer: (value: Response) => void = () => undefined;
+    const fetchMock = vi.fn((url: string) =>
+      url.startsWith("/api/place-maps")
+        ? new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+        : Promise.resolve(response({ ok: true, discarded: true })),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const state = createHttpApplicationState();
+    const worlds = createWorldsHttpGateway(state);
+    worlds.select(WORLD_ID);
+    const discards = () =>
+      fetchMock.mock.calls.filter(([url]) => url === "/api/worlds/discard-preview").length;
+
+    const upload = createPlaceMapsHttpGateway(state).store(new Blob(["x"]));
+    worlds.discardPreview(WORLD_ID);
+    expect(discards()).toBe(0);
+
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    answer(response({ id: "a" }));
+    await upload;
+    worlds.discardPreview(WORLD_ID);
+    expect(discards()).toBe(1);
+  });
+
   it("refuses an origin or a preview mark it does not know", async () => {
     for (const marks of [{ origin: "imported" }, { preview: false }, { preview: "yes" }]) {
       vi.stubGlobal(
@@ -318,5 +405,42 @@ describe("worlds HTTP port", () => {
         TypeError,
       );
     }
+  });
+});
+
+describe("asking about one world (T-528)", () => {
+  const answer = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { "Content-Type": "application/json" },
+    });
+  const lookUp = async (reply: () => Response | Promise<Response>) => {
+    const fetch = vi.fn(async () => reply());
+    vi.stubGlobal("fetch", fetch);
+    const result = await createWorldsHttpGateway(createHttpApplicationState()).lookUp(WORLD_ID);
+    return { result, url: String((fetch.mock.calls[0] as unknown[])[0]) };
+  };
+  const error = (code: string) => ({ ok: false, error: { code, message: "x", retryable: false } });
+
+  it("reads through the server's lookup of that world, and nothing else", async () => {
+    const { result, url } = await lookUp(() =>
+      answer(200, { ok: true, revisions: { manuscript: 1, figures: 1, storyboards: 1 } }),
+    );
+    expect(result).toBe("there");
+    expect(url).toBe(`/api/revisions?world=${WORLD_ID}`);
+  });
+
+  it("calls a world gone only when the server says it does not have it", async () => {
+    expect((await lookUp(() => answer(404, error("request.not_found")))).result).toBe("gone");
+  });
+
+  it.each<[string, () => Response | Promise<Response>]>([
+    ["a missing route", () => answer(404, error("route_not_found"))],
+    ["a proxy's 404 without a code", () => new Response("Not Found", { status: 404 })],
+    ["another account's world", () => answer(403, error("world.forbidden"))],
+    ["a world another program holds", () => answer(503, error("storage.locked"))],
+    ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
+  ])("leaves it unclear after %s", async (_name, reply) => {
+    expect((await lookUp(reply)).result).toBe("unclear");
   });
 });

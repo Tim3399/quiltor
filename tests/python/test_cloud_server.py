@@ -14,6 +14,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import build_manifest_files, manifest_identifier
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path

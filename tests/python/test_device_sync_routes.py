@@ -11,6 +11,8 @@ import json
 import unittest
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from tests.python.test_server_logging import _LiveServer
@@ -38,6 +40,9 @@ LOCAL_ROUTES = {
     ("GET", "/api/backups/location"),
     ("GET", "/api/backups/preview"),
     ("SAVE", "/api/backups/restore"),
+    # A damaged world (T-439-2): open, the server source is refused from the body (F-439-17).
+    ("GET", "/api/backups/damaged"),
+    ("SAVE", "/api/backups/damaged/restore"),
 }
 
 SYNC_FRAGMENTS = (

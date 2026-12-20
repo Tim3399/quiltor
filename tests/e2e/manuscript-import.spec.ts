@@ -137,7 +137,7 @@ for (const theme of ["light", "dark"] as const) {
           response.status() === 200,
       );
       await page.getByLabel("Kapiteltext").click();
-      await page.keyboard.press("Control+End");
+      await page.keyboard.press("ControlOrMeta+End");
       await page.keyboard.type(" Weiter.");
       await saved;
       const edited = (

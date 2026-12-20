@@ -11,6 +11,8 @@ from collections.abc import Callable
 from copy import deepcopy
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 
 type Payload = dict[str, Any]

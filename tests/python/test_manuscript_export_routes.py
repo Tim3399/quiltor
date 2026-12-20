@@ -9,6 +9,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.manuscript_export import (
     DOCX_MEDIA_TYPE,
     EPUB_MEDIA_TYPE,

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from quiltor.application import ApplicationError, encode_document_v1
+from quiltor.application.backups import BackupServerFailed
+from quiltor.application.errors import RequestInvalid
 from quiltor.application.synchronization import (
     SyncGatewayFailure,
     SyncRequestInvalid,
     SyncTargetInvalid,
 )
+from quiltor.delivery.http.errors import is_own_refusal
 from quiltor.delivery.http.routes import Request, get, save
 
 
@@ -28,6 +31,13 @@ def _send_failure(handler, error: SyncGatewayFailure) -> None:
         },
         error.status,
     )
+
+
+def _send_unauthorized(handler, error: PermissionError | RuntimeError) -> None:
+    if isinstance(error, PermissionError) and not is_own_refusal(error):
+        # The system refused a file of the world or its history; signing in again cannot help.
+        return handler.send_exception(error)
+    _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
 
 
 def _target(app, world_url: str) -> dict:
@@ -80,7 +90,7 @@ def set_sync_target(handler, request: Request, app) -> None:
     try:
         with app.lock:
             stored = app.worlds.set_backup_url(request.world.id, value)
-    except ValueError:
+    except RequestInvalid:
         return handler.send_exception(SyncTargetInvalid(params={"field": "backupUrl"}))
     handler.send_json(_target(app, stored))
 
@@ -112,10 +122,14 @@ def sync_status(handler, request: Request, app) -> None:
         handler.send_json(result)
     except SyncGatewayFailure as exc:
         _send_failure(handler, exc)
+    except BackupServerFailed:
+        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
+        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
+        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
     except ApplicationError as exc:
         handler.send_exception(exc)
-    except (PermissionError, RuntimeError):
-        _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 @get("/api/sync/preview", world=True, device_sync=True)
@@ -135,10 +149,14 @@ def sync_preview(handler, request: Request, app) -> None:
         handler.send_json(result)
     except SyncGatewayFailure as exc:
         _send_failure(handler, exc)
+    except BackupServerFailed:
+        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
+        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
+        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
     except ApplicationError as exc:
         handler.send_exception(exc)
-    except (PermissionError, RuntimeError):
-        _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 @save("/api/sync", device_sync=True)
@@ -193,10 +211,14 @@ def synchronize(handler, request: Request, app) -> None:
         handler.send_json(response)
     except SyncGatewayFailure as exc:
         _send_failure(handler, exc)
+    except BackupServerFailed:
+        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
+        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
+        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
     except ApplicationError as exc:
         handler.send_exception(exc)
-    except (PermissionError, RuntimeError):
-        _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 __all__ = ["sync_preview", "sync_status", "synchronize"]

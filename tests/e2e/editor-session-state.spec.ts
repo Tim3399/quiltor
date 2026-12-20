@@ -349,7 +349,7 @@ test("Explicit search navigation overrides a snapshot without leaving a stale ch
 
   const editor = page.getByLabel("Kapiteltext");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
 
   await page.keyboard.press("Control+KeyF");
@@ -362,7 +362,7 @@ test("Explicit search navigation overrides a snapshot without leaving a stale ch
 
   await selectChapter(page, 1, "Erstes Kapitel");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
   await switchWorkspace(page, "Text");
 
@@ -387,7 +387,7 @@ test("Editor session state does not cross worlds with matching chapter IDs", asy
   await selectChapter(page, 2, "Zweites Kapitel");
   const editor = page.getByLabel("Kapiteltext");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
 
   await returnToWorldSelection(page);
@@ -408,7 +408,7 @@ test("Editor session state does not survive a page reload", async ({ page }, tes
   await selectChapter(page, 3, "Drittes Kapitel");
   const editor = page.getByLabel("Kapiteltext");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
   await page.reload();
 

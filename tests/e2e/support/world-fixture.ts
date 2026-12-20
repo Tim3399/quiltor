@@ -1,4 +1,4 @@
-import { request as playwrightRequest, type APIRequestContext, type Page } from "@playwright/test";
+import { type APIRequestContext, type Page, request as playwrightRequest } from "@playwright/test";
 import { test as base, expect } from "./transient-network";
 
 export interface TestWorld {
@@ -10,15 +10,20 @@ export interface TestWorld {
 
 interface WorldRegistry {
   testIds: Set<string>;
-  workerIds: Set<string>;
+  pending: PendingWorlds;
+  /** The server this test talks to. A spec with a server of its own sets it as `baseURL`. */
+  server: string;
 }
+
+/** Worlds still to be deleted, each with the server that has it. */
+type PendingWorlds = Map<string, string>;
 
 interface WorldCleanupFixtures {
   worldCleanup: true;
 }
 
 interface WorldCleanupWorkerFixtures {
-  pendingWorldIds: Set<string>;
+  pendingWorldIds: PendingWorlds;
 }
 
 const registries = new WeakMap<Page, WorldRegistry>();
@@ -30,16 +35,44 @@ export function registerTestWorld(page: Page, id: string): void {
     throw new Error("A valid test-created world and the shared E2E fixture are required.");
   }
   registry.testIds.add(id);
-  registry.workerIds.add(id);
+  registry.pending.set(id, registry.server);
 }
 
-async function deleteRegisteredWorlds(
-  request: APIRequestContext,
-  ids: Iterable<string>,
-): Promise<string[]> {
+/**
+ * The next "create a world" is carried out by the server and its answer is lost on the way
+ * back; the world it made is registered, like every world a test makes.
+ */
+export async function loseNextCreateAnswer(page: Page): Promise<void> {
+  let seen = 0;
+  await page.route("**/api/worlds/create", async (route) => {
+    seen += 1;
+    if (seen > 1) return route.continue();
+    const created = (await (await route.fetch()).json()) as { world?: { id?: string } };
+    if (created.world?.id) registerTestWorld(page, created.world.id);
+    return route.abort("connectionreset");
+  });
+}
+
+/**
+ * Deletes the worlds on the server that has them, through a connection of its own. The page's
+ * `page.request` ends with the browser, and a visible Chromium ends with its last page: the
+ * cleanup closes that page first and then lost its connection (D-SCHLUSS-2).
+ */
+async function deleteRegisteredWorlds(server: string, ids: Iterable<string>): Promise<string[]> {
+  const worlds = [...ids];
+  if (worlds.length === 0) return [];
+  const request = await playwrightRequest.newContext({ baseURL: server });
+  try {
+    return await deleteWorlds(request, worlds);
+  } finally {
+    await request.dispose();
+  }
+}
+
+async function deleteWorlds(request: APIRequestContext, ids: string[]): Promise<string[]> {
   const failures: string[] = [];
   await Promise.all(
-    [...ids].map(async (id) => {
+    ids.map(async (id) => {
       try {
         const response = await request.post("/api/worlds/delete", {
           data: { id },
@@ -95,7 +128,7 @@ export async function createTestWorld(
     throw new Error("World creation returned an invalid payload.");
   }
   registry.testIds.add(payload.world.id);
-  registry.workerIds.add(payload.world.id);
+  registry.pending.set(payload.world.id, registry.server);
   if (!("title" in payload.world) || typeof payload.world.title !== "string") {
     throw new Error("World creation returned an invalid title.");
   }
@@ -120,32 +153,27 @@ export async function createTestWorld(
 export const test = base.extend<WorldCleanupFixtures, WorldCleanupWorkerFixtures>({
   pendingWorldIds: [
     // biome-ignore lint/correctness/noEmptyPattern: Playwright reads a fixture's dependencies from this pattern and rejects anything but object destructuring.
-    async ({}, use, workerInfo) => {
-      const pendingWorldIds = new Set<string>();
+    async ({}, use) => {
+      const pendingWorldIds: PendingWorlds = new Map();
       await use(pendingWorldIds);
 
-      if (pendingWorldIds.size === 0) return;
-      const configuredBaseUrl = workerInfo.project.use.baseURL;
-      const baseURL =
-        typeof configuredBaseUrl === "string"
-          ? configuredBaseUrl
-          : process.env.PLAYWRIGHT_BASE_URL || "http://127.0.0.1:8010";
-      const request = await playwrightRequest.newContext({ baseURL });
-      try {
-        const failures = await deleteRegisteredWorlds(request, pendingWorldIds);
-        if (failures.length > 0) {
-          throw new Error(`E2E world cleanup failed:\n${failures.join("\n")}`);
-        }
-      } finally {
-        await request.dispose();
+      const failures: string[] = [];
+      for (const server of new Set(pendingWorldIds.values())) {
+        const ids = [...pendingWorldIds].filter(([, owner]) => owner === server).map(([id]) => id);
+        failures.push(...(await deleteRegisteredWorlds(server, ids)));
+      }
+      if (failures.length > 0) {
+        throw new Error(`E2E world cleanup failed:\n${failures.join("\n")}`);
       }
     },
     { scope: "worker" },
   ],
   worldCleanup: [
-    async ({ page, pendingWorldIds }, use, testInfo) => {
+    async ({ page, baseURL, pendingWorldIds }, use, testInfo) => {
       const testIds = new Set<string>();
-      registries.set(page, { testIds, workerIds: pendingWorldIds });
+      // No other address to fall back to: on :8010 a real server with real worlds may be running.
+      if (!baseURL) throw new Error("The world cleanup needs the baseURL of the test's server.");
+      registries.set(page, { testIds, pending: pendingWorldIds, server: baseURL });
 
       try {
         await use(true);
@@ -160,7 +188,7 @@ export const test = base.extend<WorldCleanupFixtures, WorldCleanupWorkerFixtures
             failures.push(`page: ${error instanceof Error ? error.message : String(error)}`);
           }
         }
-        failures.push(...(await deleteRegisteredWorlds(page.request, testIds)));
+        failures.push(...(await deleteRegisteredWorlds(baseURL, testIds)));
         const failedIds = new Set(
           failures.map((failure) => failure.slice(0, failure.indexOf(":"))),
         );

@@ -6,6 +6,8 @@ export type ApplicationGatewayErrorOptions = {
   retryable?: boolean;
   /** Server request id of the failed call, for matching the error to the server log. */
   requestId?: string;
+  /** The HTTP status of the answer, where there was one. */
+  status?: number;
 };
 
 const categories = new Set<ApplicationErrorCategory>([
@@ -30,6 +32,8 @@ export class ApplicationGatewayError extends Error {
   readonly params: Readonly<Record<string, unknown>>;
   readonly retryable: boolean;
   readonly requestId: string | undefined;
+  /** The HTTP status of the answer, where there was one: 502 to 504 is a gateway without a server. */
+  readonly status: number | undefined;
 
   constructor(
     message: string,
@@ -43,6 +47,31 @@ export class ApplicationGatewayError extends Error {
     this.params = Object.freeze({ ...(options.params ?? {}) });
     this.retryable = options.retryable ?? false;
     this.requestId = options.requestId;
+    this.status = options.status;
+  }
+}
+
+/** The code of a book PDF the client stopped waiting for (T-370). */
+export const BOOK_PDF_TIMEOUT_CODE = "pdf.client_timeout";
+
+/**
+ * The code of a manuscript save the client stopped waiting for, and whose arrival the server
+ * could not confirm (D-F-R2-5). It is tried again only when the author asks.
+ */
+export const SAVE_TIMEOUT_CODE = "save.client_timeout";
+
+/**
+ * A call that never got an answer because the connection failed. The browser reports that as a
+ * TypeError, and only that, but its wording differs per browser; a TypeError of our own code is
+ * not one, so the HTTP adapter wraps only the network call itself (platform/http/request.ts).
+ * It stays a TypeError for every caller that already handles one (T-423). Like an
+ * `ApplicationGatewayError` its `message` is the author's text, chosen by the adapter; the
+ * browser's own wording is only in the `cause` (T-425).
+ */
+export class NetworkFailure extends TypeError {
+  constructor(message: string, cause: TypeError) {
+    super(message, { cause });
+    this.name = "NetworkFailure";
   }
 }
 

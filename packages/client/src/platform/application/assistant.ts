@@ -1,6 +1,6 @@
 import type { MessageKey } from "../../i18n";
 import type { AssistantEngineWire } from "../../modules/assistant";
-import type { RelayAnswerV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
+import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 import type {
   AssistantHistoryMessage,
   AssistantJobState,
@@ -27,9 +27,16 @@ export type RelayNext =
 
 export type RelayAnswered = { kind: "ok" } | { kind: "ended"; status: number };
 
+/** A job taken up again, with the engine it runs on, or the status that refused it (T-421). */
+export type RelayResumed =
+  | { kind: "ok"; engine: RelayEngineV1 }
+  | { kind: "ended"; status: number };
+
 /** The browser's half of a client job: take the next model call, send its answer. */
 export interface AssistantRelayGateway {
-  relayNext(jobId: string, signal?: AbortSignal): Promise<RelayNext>;
+  /** `runner` names one start of a loop; the server takes a job's calls from one at a time. */
+  relayNext(jobId: string, runner: string, signal?: AbortSignal): Promise<RelayNext>;
+  relayResume(jobId: string, runner: string, signal?: AbortSignal): Promise<RelayResumed>;
   relayAnswer(answer: RelayAnswerV1, signal?: AbortSignal): Promise<RelayAnswered>;
 }
 

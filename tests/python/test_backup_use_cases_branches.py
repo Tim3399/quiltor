@@ -13,6 +13,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups.errors import BackupSnapshotNotFound
 from quiltor.application.backups.use_cases import BackupUseCases
 from quiltor.application.documents.types import DocumentLocation
@@ -73,14 +75,21 @@ class RemoteRestoreTests(unittest.TestCase):
         with self.assertRaises(BackupSnapshotNotFound) as caught:
             ports.restore("ccc")
         self.assertEqual(caught.exception.params, {"operation": "restore"})
-        ports.worlds.finalize_restore.assert_not_called()
+        ports.history.restore.assert_not_called()
 
     def test_an_empty_id_restores_the_newest(self) -> None:
         ports = Ports()
         result = ports.restore("")
         self.assertEqual(ports.history.restore.call_args.args[1]["id"], "aaa333")
         self.assertEqual(
-            result, {"ok": True, "restored": 2, "title": "", "created": "2026-01-03T00:00:00Z"}
+            result,
+            {
+                "ok": True,
+                "restored": "aaa333",
+                "files": 0,
+                "title": "",
+                "created": "2026-01-03T00:00:00Z",
+            },
         )
 
     def test_a_prefix_restores_the_newest_match(self) -> None:
@@ -95,13 +104,32 @@ class RemoteRestoreTests(unittest.TestCase):
         ports.history.commit.assert_called_once_with(
             "context", "Before restore", push=False, authorization=None, kind="before-restore"
         )
-        ports.worlds.finalize_restore.assert_called_once_with("w", "owner", {"manuscript": 3})
+        # Owner and revisions are stamped into the staged database, in the same step (T-436).
+        options = ports.history.restore.call_args.kwargs
+        options["prepare"](Path("staged"))
+        staged, owner, previous, restore_id, target, request = (
+            ports.worlds.prepare_restore.call_args.args
+        )
+        self.assertEqual((staged, owner, previous), (Path("staged"), "owner", {"manuscript": 3}))
+        self.assertTrue(restore_id)
+        self.assertEqual((target, request), (LOCATION.database, None))
+        options["guard"](Path("world"))
+        ports.worlds.check_restore_target.assert_called_once_with(
+            Path("world"), "owner", {"manuscript": 3}, None
+        )
+        ports.worlds.refresh_mirrors.assert_called_once_with("w")
+        ports.worlds.finalize_restore.assert_not_called()
+
+    def test_mirrors_that_cannot_be_written_do_not_undo_a_committed_restore(self) -> None:
+        ports = Ports()
+        ports.worlds.refresh_mirrors.side_effect = OSError("locked")
+        self.assertTrue(ports.restore("")["ok"])
 
     def test_a_missing_database_and_an_unopened_world(self) -> None:
         ports = Ports(exists=False, opened=False)
         ports.restore("")
         ports.history.commit.assert_not_called()
-        ports.worlds.paths_for.assert_called_once_with("w")
+        ports.worlds.paths_for.assert_called_with("w")
         self.assertEqual(ports.history.context.call_args.kwargs, {"title": ""})
 
     def test_the_fetch_goes_to_the_remote_with_the_same_authorization(self) -> None:

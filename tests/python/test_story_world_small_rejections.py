@@ -8,6 +8,8 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.entity_resolution import normalize_entity_name, resolve_entity
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.story_world.time_system import (

@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference import engine as engine_module
 from quiltor.infrastructure.inference import select
 from quiltor.infrastructure.inference.runtimes import llamacpp, mlx

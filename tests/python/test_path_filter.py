@@ -14,6 +14,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "distribution" / "tooling"))
 
@@ -178,6 +180,35 @@ class ConfigTests(unittest.TestCase):
     def test_the_repository_configuration_parses(self):
         loaded = path_filter.load_config()
         self.assertIn("browser", loaded.groups)
+
+    def test_the_desktop_window_runs_for_what_it_depends_on_and_not_for_dist(self):
+        """T-459 F-459-1: the book's sources select it, the built dist/ alone does not."""
+        loaded = path_filter.load_config()
+        selecting = (
+            "src/quiltor/hosts/desktop/window_storage.py",
+            "src/quiltor/infrastructure/pdf/webview2.py",
+            "src/quiltor/modules/identity/service.py",
+            "tests/desktop/window_smoke.py",
+            "packages/client/src/modules/manuscript/BookDocument.tsx",
+            "packages/client/src/modules/manuscript/BookContent.tsx",
+            "packages/client/src/modules/manuscript/bookPagination.ts",
+            "packages/client/src/modules/manuscript/framesWhileHidden.ts",
+            "package-lock.json",
+        )
+        for path in selecting:
+            with self.subTest(path=path):
+                selected, everything = path_filter.plan(loaded, [path])
+                self.assertEqual(everything, [])
+                self.assertTrue(selected["desktop"])
+                self.assertTrue(selected["python"], "the steps run inside Core")
+        for path in (
+            "dist/index.html",
+            "packages/client/src/modules/manuscript/TextWorkspace.tsx",
+            "src/quiltor/hosts/web/server.py",
+        ):
+            with self.subTest(path=path):
+                selected, _ = path_filter.plan(loaded, [path])
+                self.assertFalse(selected["desktop"])
 
 
 class CoverageTests(unittest.TestCase):

@@ -143,30 +143,30 @@ visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix un
 
 ### Components
 
-| API                | Zweck                                                     |
-| ------------------ | --------------------------------------------------------- |
-| `AdaptivePanel`    | Responsiver Panel-Container für verfügbare Flächen        |
-| `Alert`            | Semantische Status- und Fehlermeldung                     |
-| `Chip`             | Kompaktes Label beziehungsweise filterbarer Zustand       |
-| `Dialog`           | Modaler Dialog mit Fokus- und Größenvertrag               |
-| `Disclosure`       | Ein- und ausklappbarer Inhaltsbereich                     |
-| `EmptyState`       | Konsistenter leerer Zustand mit optionaler Aktion         |
-| `ListboxSelect`    | Tastaturbedienbare Listbox-Auswahl                        |
-| `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü          |
-| `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State         |
-| `Popover`          | Nicht modales, positioniertes Overlay                     |
-| `ProgressBar`      | Semantischer bestimmter oder unbestimmter Fortschritt     |
-| `SaveStatus`       | Kompakter Speicher- und Synchronisationszustand           |
-| `ScrollArea`       | Semantikerhaltende, gestaltete Scrollfläche               |
-| `Sheet`            | Modale Seitenfläche mit Fokusvertrag                      |
-| `SidePanel`        | Binder-/Inspector-Fläche mit Default- und Fill-Breite     |
-| `StatusBar`        | Gemeinsame Statuszeile für Arbeitskontext und Rückmeldung |
-| `Tabs`             | Zugängliche Tab-Navigation und Panels                     |
-| `Toast`            | Flüchtige Statusmeldung und Toast-Region                  |
-| `ToolbarButton`    | Einheitliche Toolbar-Aktion mit responsivem Label         |
-| `Tooltip`          | Kurze Zusatzhilfe bei Hover, Fokus und Tippen             |
-| `UndoRedoControls` | Gekoppelte Undo-/Redo-Aktionen                            |
-| `WorkspaceToolbar` | Struktur und Gruppierung eines Workspace-Kontexts         |
+| API                | Zweck                                                      |
+| ------------------ | ---------------------------------------------------------- |
+| `AdaptivePanel`    | Responsiver Panel-Container für verfügbare Flächen         |
+| `Alert`            | Semantische Status- und Fehlermeldung                      |
+| `Chip`             | Kompaktes Label beziehungsweise filterbarer Zustand        |
+| `Dialog`           | Modaler Dialog mit Fokus- und Größenvertrag                |
+| `Disclosure`       | Ein- und ausklappbarer Inhaltsbereich                      |
+| `EmptyState`       | Konsistenter leerer Zustand mit optionaler Aktion          |
+| `ListboxSelect`    | Tastaturbedienbare Listbox-Auswahl                         |
+| `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü           |
+| `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State          |
+| `Popover`          | Nicht modales, positioniertes Overlay                      |
+| `ProgressBar`      | Bestimmter oder unbestimmter Fortschritt; `active` = läuft |
+| `SaveStatus`       | Kompakter Speicher- und Synchronisationszustand            |
+| `ScrollArea`       | Semantikerhaltende, gestaltete Scrollfläche                |
+| `Sheet`            | Modale Seitenfläche mit Fokusvertrag                       |
+| `SidePanel`        | Binder-/Inspector-Fläche mit Default- und Fill-Breite      |
+| `StatusBar`        | Gemeinsame Statuszeile für Arbeitskontext und Rückmeldung  |
+| `Tabs`             | Zugängliche Tab-Navigation und Panels                      |
+| `Toast`            | Flüchtige Statusmeldung und Toast-Region                   |
+| `ToolbarButton`    | Einheitliche Toolbar-Aktion mit responsivem Label          |
+| `Tooltip`          | Kurze Zusatzhilfe bei Hover, Fokus und Tippen              |
+| `UndoRedoControls` | Gekoppelte Undo-/Redo-Aktionen                             |
+| `WorkspaceToolbar` | Struktur und Gruppierung eines Workspace-Kontexts          |
 
 ### Patterns
 

@@ -13,6 +13,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.synchronization import SynchronizationUseCases
@@ -35,6 +37,12 @@ class _MigratingWorlds(_Worlds):
         del world_id, owner_sub
         schema.initialize(self.database)
         revisions.advance_restore_revisions(previous_revisions, db_path=self.database)
+
+    def prepare_restore(
+        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+    ):
+        schema.initialize(staged)
+        super().prepare_restore(staged, owner_sub, previous_revisions, restore_id, target, request)
 
 
 class ReferenceNotePullTests(unittest.TestCase):

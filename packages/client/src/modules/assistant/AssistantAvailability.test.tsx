@@ -102,6 +102,21 @@ describe("assistant availability and installation", () => {
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
   });
 
+  it("moves the bar without a number while the installer reports none (T-533)", async () => {
+    vi.mocked(api.status).mockResolvedValue(NOT_INSTALLED);
+    vi.mocked(api.installStatus).mockResolvedValue({
+      ok: true,
+      running: true,
+      phase: "Smoke test",
+      percent: 0,
+      error: "",
+    });
+    setup();
+    const progress = await screen.findByRole("progressbar", { name: "Wird geprüft …" });
+    expect(progress).not.toHaveAttribute("aria-valuenow");
+    expect(screen.queryByText("0%")).not.toBeInTheDocument();
+  });
+
   it("re-checks status once installation reports it finished", async () => {
     vi.mocked(api.status).mockResolvedValueOnce(NOT_INSTALLED).mockResolvedValueOnce(ONLINE);
     vi.mocked(api.installStatus).mockResolvedValue({

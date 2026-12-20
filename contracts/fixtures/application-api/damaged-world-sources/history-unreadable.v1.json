@@ -1,0 +1,14 @@
+{
+  "ok": true,
+  "title": "Der gläserne Atlas",
+  "versions": [],
+  "historyAvailable": false,
+  "local": [
+    {
+      "name": "backup-20261215-205837-974892.sqlite3",
+      "created": "2026-12-15T20:58:37.981591",
+      "size": 303104
+    }
+  ],
+  "remote": { "endpoint": "https://sync.example", "available": false, "snapshots": [] }
+}

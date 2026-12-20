@@ -1,6 +1,7 @@
 import { AlertCircle, Check, LoaderCircle } from "lucide-react";
-import type { HTMLAttributes } from "react";
+import { useId, type HTMLAttributes } from "react";
 import { Button } from "../../primitives/Button";
+import { Tooltip } from "../Tooltip";
 import "./SaveStatus.css";
 
 export type SaveStatusPhase = "idle" | "dirty" | "saving" | "saved" | "error";
@@ -47,6 +48,21 @@ export function SaveStatus({
           ? AlertCircle
           : Check;
   const idLine = phase === "error" && errorId ? (errorIdLabel ?? errorId) : "";
+  const detailId = useId();
+  // The explanation stands once for screen readers: in this detail while the toggletip is
+  // closed, in the toggletip while it is open (F-R2-1-4).
+  const detail = (shownElsewhere: boolean) =>
+    (error || idLine) && (
+      <span
+        id={detailId}
+        className="save-status-component__detail"
+        aria-hidden={shownElsewhere || undefined}
+      >
+        {error}
+        {error && idLine && <br />}
+        {idLine}
+      </span>
+    );
   const idAt = idLine ? idLine.indexOf(errorId ?? "") : -1;
   return (
     <div
@@ -59,17 +75,45 @@ export function SaveStatus({
       aria-live={phase === "error" ? "assertive" : "polite"}
       aria-busy={phase === "saving" || undefined}
     >
-      <span className="save-status-component__state">
-        <Icon aria-hidden="true" />
-        <span>{label}</span>
-      </span>
-      {(error || idLine) && (
-        <span className="save-status-component__detail">
-          {error}
-          {error && idLine && <br />}
-          {idLine}
+      {phase === "error" && error ? (
+        // The explanation of a failure is otherwise only read out. The label is its one trigger,
+        // for pointer, keyboard focus and touch alike; a tap on it saves nothing (A6a).
+        // The open toggletip stands in for the detail, so it carries the same: the sentence and,
+        // where there is one, the error id (F-R2-1-7).
+        <Tooltip
+          content={
+            <>
+              {error}
+              {idLine && <br />}
+              {idLine}
+            </>
+          }
+          toggletip
+        >
+          {(trigger) => (
+            <>
+              <Button
+                {...trigger}
+                aria-describedby={trigger["aria-expanded"] ? trigger["aria-describedby"] : detailId}
+                className="save-status-component__state save-status-component__toggletip"
+                appearance="ghost"
+                tone="danger"
+                size="compact"
+                icon={<Icon />}
+              >
+                {label}
+              </Button>
+              {detail(Boolean(trigger["aria-expanded"]))}
+            </>
+          )}
+        </Tooltip>
+      ) : (
+        <span className="save-status-component__state">
+          <Icon aria-hidden="true" />
+          <span>{label}</span>
         </span>
       )}
+      {!(phase === "error" && error) && detail(false)}
       {idLine && (
         <span className="save-status-component__error-id" title={idLine} aria-hidden="true">
           {idAt < 0 ? (

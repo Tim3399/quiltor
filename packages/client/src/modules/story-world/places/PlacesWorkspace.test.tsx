@@ -806,6 +806,19 @@ describe("active expanded map chrome", () => {
   };
   const second = { ...map, id: "seekarte", name: "Seekarte", mapX: 1800 };
 
+  it("names the places on an opened-out map beside the level's own count (T-379)", () => {
+    const harbour = { ...child, id: "mole", name: "Mole", mapU: 0.6 };
+    const plain = { id: "kap", type: "ort" as const, name: "Kap", x: 900, y: 0 };
+    render(
+      <ControlledPlaces
+        initialState={{ nodes: [map, child, harbour, plain], edges: [] }}
+        onChange={vi.fn()}
+      />,
+    );
+    // The level holds the map and the cape; the map shows the harbour and the mole.
+    expect(screen.getByText("2 Orte · 2 auf Karten")).toBeInTheDocument();
+  });
+
   it("keeps map identity while selecting a child and clearing canvas selection", () => {
     const { container } = render(
       <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
@@ -900,6 +913,35 @@ describe("active expanded map chrome", () => {
     expect(screen.getByRole("button", { name: "Bild in Weltkarte anpassen" })).toBeInTheDocument();
   });
 
+  it("ends neither measuring nor crop on Escape while a modal dialog is open (T-462)", () => {
+    render(
+      <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Bild in Weltkarte anpassen" }));
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.append(dialog);
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+
+    expect(screen.getByRole("button", { name: "Distanz messen" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(
+      screen.getByRole("button", { name: "Bild in Weltkarte fertig anpassen" }),
+    ).toBeInTheDocument();
+    dialog.remove();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Distanz messen" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+    expect(screen.getByRole("button", { name: "Bild in Weltkarte anpassen" })).toBeInTheDocument();
+  });
+
   it("clears removed identities before undo restores multiple maps", () => {
     const content = (nodes: FigureState["nodes"]) => (
       <I18nProvider>
@@ -948,11 +990,25 @@ describe("active expanded map chrome", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Weltkarte öffnen" }));
     await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledOnce());
-    expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({ padding: 0.12, maxZoom: 1 });
+    expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({ maxZoom: 1 });
 
     fireEvent.click(screen.getByTestId("place-node-hafen"));
     await act(async () => new Promise((resolve) => setTimeout(resolve, 120)));
     expect(flowInstance.fitView).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the fitted level clear of the minimap on a desktop-wide canvas (T-379)", async () => {
+    // The test environment reports a wide desktop canvas with a pointer, as at 1440px.
+    flowInstance.fitView.mockClear();
+    render(
+      <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weltkarte öffnen" }));
+    await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledOnce());
+    // The minimap's 150px, its 14px inset and the 10px gap stay below what is framed.
+    expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({
+      padding: { x: 0.12, top: 0.12, bottom: "174px" },
+    });
   });
 
   it("fits the view on entering a level that holds only an opened-out map", async () => {
@@ -1287,6 +1343,41 @@ describe("resizing a map with a scale", () => {
     fireEvent.click(screen.getByRole("button", { name: "Orte rückgängig" }));
     expect(screen.getByTestId("frame")).toHaveTextContent("1500x1000@0.15");
     expect(screen.queryByText("Maßstab neu messen?")).not.toBeInTheDocument();
+  });
+});
+
+describe("applying a measured scale", () => {
+  it("returns to measuring distances, where the legend shows the new scale", () => {
+    const onChange = vi.fn();
+    render(
+      <ControlledPlaces
+        initialState={{
+          nodes: [{ id: "hafen", type: "ort", name: "Hafen", x: 0, y: 0 }],
+          edges: [],
+        }}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Auf der Karte messen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Testfläche" }), { clientX: 0, clientY: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Testfläche" }), {
+      clientX: 300,
+      clientY: 0,
+    });
+    fireEvent.change(screen.getByLabelText("Länge der Strecke"), { target: { value: "3" } });
+    fireEvent.change(screen.getByLabelText("Einheit"), { target: { value: "km" } });
+    fireEvent.click(screen.getByRole("button", { name: "Übernehmen" }));
+
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("button", { name: "Übernehmen" })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Pro Ort werden die drei nächsten Distanzen angezeigt. Klicke zwei Orte für eine weitere Strecke.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Einheit" })).toHaveValue("km");
+    expect(screen.getByRole("button", { name: "Auf der Karte messen" })).toBeInTheDocument();
   });
 });
 

@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world import StoryWorldReadTools
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.modules.assistant import (
@@ -593,15 +595,16 @@ class AssistantRuntimeCompleteTests(unittest.TestCase):
     def test_the_repair_retry_is_checked_against_lengths_and_uniqueness(self):
         for label, repaired in (
             (
-                "duplicate citations",
+                # Repeated citations are dropped since T-363; an empty name still breaks.
+                "empty name",
                 {
                     "message": "Vorbereitet.",
-                    "citations": ["c1", "c1"],
+                    "citations": [],
                     "proposals": [
                         {
                             "kind": "create_element",
                             "tempId": "new:igor",
-                            "element": {"type": "person", "name": "Igor"},
+                            "element": {"type": "person", "name": ""},
                         }
                     ],
                 },
@@ -960,12 +963,11 @@ class AssistantRuntimeCompleteTests(unittest.TestCase):
             result["proposals"][0]["element"]["aliases"],
             [{"alias": "Die Botin", "source": "assistant"}],
         )
-        schema = inference.calls[0]["response_format"]["json_schema"]["schema"]
+        # Extraction answers with the plain reply, without a step (T-369).
+        final = inference.calls[0]["response_format"]["json_schema"]["schema"]
         proposal_kinds = {
             branch["properties"]["kind"]["enum"][0]
-            for branch in schema["properties"]["step"]["anyOf"][1]["properties"]["final"][
-                "properties"
-            ]["proposals"]["items"]["anyOf"]
+            for branch in final["properties"]["proposals"]["items"]["anyOf"]
         }
         self.assertNotIn("arrange_elements", proposal_kinds)
 

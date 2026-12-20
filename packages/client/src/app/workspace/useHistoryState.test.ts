@@ -128,4 +128,59 @@ describe("useHistoryState", () => {
 
     expect([result.current.canUndo, result.current.canRedo]).toEqual([false, false]);
   });
+
+  it("updates from the state as it is, so two updates between two renders both land (T-454)", () => {
+    const { result } = renderHook(() => useHistoryState<{ text: string; note: string }>());
+    act(() => result.current.load({ text: "", note: "" }));
+    act(() => {
+      result.current.update((latest) => ({ ...latest, text: "Text" }));
+      result.current.update((latest) => ({ ...latest, note: "Notiz" }));
+    });
+    expect(result.current.value).toEqual({ text: "Text", note: "Notiz" });
+  });
+
+  it("opens no step for an update that changes nothing, and none without a value", () => {
+    const { result } = renderHook(() => useHistoryState<{ text: string }>());
+    const update = vi.fn((latest: { text: string }) => latest);
+    act(() => result.current.update(update));
+    expect(update).not.toHaveBeenCalled();
+    expect(result.current.value).toBeNull();
+    act(() => result.current.load({ text: "Anfang" }));
+    act(() => result.current.update(update));
+    expect(update).toHaveBeenCalled();
+    expect(result.current.canUndo).toBe(false);
+  });
+
+  it("counts an epoch for every text from outside and for nothing else", () => {
+    const { result } = renderHook(() => useHistoryState<{ text: string }>());
+    const epochs: number[] = [];
+    const step = (run: () => void) => {
+      act(run);
+      epochs.push(result.current.epoch);
+    };
+    step(() => result.current.load({ text: "a" }));
+    step(() => result.current.undo());
+    step(() => result.current.redo());
+    step(() => result.current.change({ text: "b" }, { separateHistoryStep: true }));
+    step(() => result.current.update(() => ({ text: "c" }), { separateHistoryStep: true }));
+    step(() => result.current.undo());
+    step(() => result.current.redo());
+    step(() => result.current.change({ text: "d" }, { replacesText: true }));
+    step(() => result.current.update(() => ({ text: "e" }), { replacesText: true }));
+    step(() => result.current.clear());
+    expect(epochs).toEqual([1, 1, 1, 1, 1, 2, 3, 4, 5, 6]);
+  });
+
+  it("drops an update meant for another epoch", () => {
+    const { result } = renderHook(() => useHistoryState<{ text: string }>());
+    act(() => result.current.load({ text: "a" }));
+    const { epoch } = result.current;
+    act(() => {
+      result.current.load({ text: "b" });
+      result.current.update(() => ({ text: "alt" }), { onlyInEpoch: epoch });
+    });
+    expect(result.current.value).toEqual({ text: "b" });
+    act(() => result.current.update(() => ({ text: "neu" }), { onlyInEpoch: epoch + 1 }));
+    expect(result.current.value).toEqual({ text: "neu" });
+  });
 });

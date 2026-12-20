@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import errno
+import functools
 import http.client
 import io
 import json
@@ -30,13 +31,26 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
-from quiltor.application.backups import BackupGatewayError
+import _isolation  # noqa: F401
+
+from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, CopyCheck
+from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
+from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.adapters.credentials import (
+    RestrictedFileCredentialVault,
+    WindowsDpapiCredentialVault,
+)
+from quiltor.infrastructure.platform.ports import ProcessLockTimeout
+from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
@@ -86,8 +100,12 @@ BACKUP_FAILURES = frozenset(
         "backup.local_restore_request_invalid",
         "backup.local_restore_failed",
         "backup.login_start_failed",
+        "backup.logout_failed",
         "backup.login_callback_rejected",
         "backup.login_callback_failed",
+        "backup.damaged_sources_failed",
+        "backup.damaged_restore_request_invalid",
+        "backup.damaged_restore_failed",
     }
 )
 
@@ -323,15 +341,23 @@ class _PrivacyServer(_LiveServer):
     def scenario_worlds(self):
         self.assertEqual(self.request("GET", self.manuscript_path(CANARIES["query_world"]))[0], 400)
         self.assertEqual(self.request("GET", self.manuscript_path(UNRESOLVED_WORLD))[0], 404)
-        with patch.object(
-            type(self.application),
-            "resolve_world",
-            side_effect=PermissionError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]),
+        # Another account's world, and one whose file the system refuses (T-518).
+        for error, status in (
+            (PermissionError(CANARIES["exception"]), 403),
+            (PermissionError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]), 503),
         ):
-            self.assertEqual(self.request("GET", self.manuscript_path())[0], 403)
+            with patch.object(type(self.application), "resolve_world", side_effect=error):
+                self.assertEqual(self.request("GET", self.manuscript_path())[0], status)
         self.request(
             "POST", "/api/assistant/jobs", {"worldId": CANARIES["query_world"], "kind": "x"}
         )
+        worlds = type(self.application.application.worlds)
+        with patch.object(
+            worlds, "delete", side_effect=OSError(errno.EBUSY, CANARIES["exception"])
+        ):
+            self.assertEqual(
+                self.request("POST", "/api/worlds/delete", {"id": self.world_id})[0], 503
+            )
 
     def _failing_route(self, path: str, error_or_route):
         route = error_or_route
@@ -379,11 +405,13 @@ class _PrivacyServer(_LiveServer):
                 self.assertIn(self.request("GET", path)[0], {500, 503})
 
     def scenario_sqlite_text(self):
-        full = sqlite3.OperationalError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
-        full.sqlite_errorcode = sqlite3.SQLITE_FULL
-        full.sqlite_errorname = "SQLITE_FULL"
-        with self._failing_route("/api/test-sqlite-text", full):
-            self.assertIn(self.request("GET", "/api/test-sqlite-text")[0], {500, 503})
+        # A failure that stays a defect, so it writes http.unhandled: a full disk no longer
+        # does (T-547, D-674).
+        broken = sqlite3.DatabaseError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
+        broken.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        broken.sqlite_errorname = "SQLITE_CORRUPT"
+        with self._failing_route("/api/test-sqlite-text", broken):
+            self.assertEqual(self.request("GET", "/api/test-sqlite-text")[0], 500)
 
     def scenario_operator_only(self):
         # A hosted server refuses an install and a device sync; each line names the
@@ -408,10 +436,19 @@ class _PrivacyServer(_LiveServer):
         stubs = {
             "default_endpoint": MagicMock(return_value="https://backup.example"),
             "preview_local": MagicMock(side_effect=OSError(errno.EACCES, text, path)),
-            "list_remote_worlds": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            "list_remote_worlds": MagicMock(
+                side_effect=BackupGatewayError(
+                    f"{text} {path}", params={"operation": "list_remote_worlds"}
+                )
+            ),
             "commit": MagicMock(side_effect=BackupGatewayError(params={"operation": "upload"})),
-            "restore_remote": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
+            "restore_remote": MagicMock(
+                side_effect=BackupGatewayError(
+                    f"{text} {path}", params={"operation": "restore_remote"}
+                )
+            ),
             "restore_local": MagicMock(side_effect=OSError(errno.ENOENT, text, path)),
+            "end_login": MagicMock(side_effect=BackupSignOutFailed(f"{text} {path}")),
             "begin_login": MagicMock(side_effect=RuntimeError(f"{text} {path}")),
             "complete_login": complete_login,
         }
@@ -428,9 +465,74 @@ class _PrivacyServer(_LiveServer):
             self.request("POST", "/api/backups/restore", f'{{"{CANARIES["body_raw"]}": '.encode())
             self.request("POST", "/api/backups/restore", {"worldId": world, "name": path})
             self.request("POST", f"/api/backup/login?world={world}", {})
+            self.request("POST", f"/api/backup/logout?world={world}", {})
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
             complete_login.side_effect = RuntimeError(f"{text} {path}")
             self.request("GET", f"/backup/callback?code={CANARIES['oidc_token']}&state={path}")
+        # The damaged-world recovery routes (T-439-2): a source listing that fails, a body
+        # that is not JSON and a restore that fails, each with the author's text in it.
+        damaged = type(self.application.application.damaged_worlds)
+        damaged_stubs = {
+            "sources": MagicMock(side_effect=BackupGatewayError(params={"operation": "list"})),
+            # A version that fails its check, carrying the author's text (F-537-7: a defect
+            # would go to the server's own handler instead).
+            "restore": MagicMock(
+                side_effect=BackupContractError("backup_restore_failed", f"{text} {path}")
+            ),
+        }
+        with patch.multiple(damaged, **damaged_stubs):
+            self.request("GET", f"/api/backups/damaged?world={world}")
+            self.request(
+                "POST", "/api/backups/damaged/restore", f'{{"{CANARIES["body_raw"]}": '.encode()
+            )
+            self.request(
+                "POST",
+                "/api/backups/damaged/restore",
+                {"worldId": world, "source": "local", "ref": path},
+            )
+        # A listing whose history was left out (D-CI-49612601438-1), with a title in it.
+        skipped = {"ok": True, "title": text, "versions": [], "historyAvailable": False}
+        with patch.object(damaged, "sources", MagicMock(return_value={**skipped, "local": []})):
+            self.request("GET", f"/api/backups/damaged?world={world}")
+
+    def scenario_start_lock(self) -> None:
+        """Another start on the data folder holds the start lock too long (T-437)."""
+        data = self.application.data_directory
+        impatient = functools.partial(start_lock, seconds=0.05)
+        with (
+            start_lock(data),
+            patch("quiltor.bootstrap.web.start_lock", impatient),
+            # The sweep would run over the real system temp (F-473-2).
+            patch("quiltor.bootstrap.web.start_restore_sweep"),
+            self.application.starting(),
+        ):
+            pass
+
+    def scenario_process_locks(self) -> None:
+        """Another process holds a world (T-536), and a folder where locks do not work."""
+        held = MagicMock(side_effect=ProcessLockTimeout())
+        with patch.object(self.application.world_lifecycle, "_across", held):
+            self.assertEqual(
+                self.request("POST", "/api/worlds/delete", {"id": self.world_id})[0], 503
+            )
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        refused = OSError(errno.EROFS, CANARIES["exception"], CANARIES["file_path"])
+        with patch.object(system.process_locks()._ranges, "open", side_effect=refused):
+            with system.process_locks().hold(Path(folder.name) / "x.lock", 0, timeout=0) as state:
+                self.assertEqual(state, "unavailable")
+
+    def scenario_staging_sweep(self) -> None:
+        """The sweep of a start fails with a path and the author's text in the error (T-435)."""
+        app = self.application
+        failure = OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"])
+        with (
+            patch.object(app, "presence", MagicMock(state=ALONE)),
+            patch("quiltor.bootstrap.web.sweep_orphaned_staging", side_effect=failure),
+        ):
+            app.sweep_staging()
+            assert app.sweeping is not None
+            app.sweeping.join(30)
 
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
@@ -440,6 +542,69 @@ class _PrivacyServer(_LiveServer):
             SnapshotStore, "_append_label", side_effect=OSError(errno.ENOSPC, text, path)
         ):
             self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
+
+    def scenario_login_store(self):
+        # A broken file of the backup logins is put aside for a new one: the composed runtime,
+        # with the folder's name, the server and the token as canaries (D-639). No real DPAPI.
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        path = Path(folder) / CANARIES["file_path"].replace("/", "_").replace("\\", "_")
+        path.write_bytes(CANARIES["exception"].encode())
+        notify = self.application.observability.logger
+        vault = WindowsDpapiCredentialVault(
+            path, lambda: notify.event("warning", "backup.login_store_set_aside")
+        )
+        with patch.object(vault, "_protect", side_effect=lambda payload: payload):
+            vault.write("service", CANARIES["file_path"], CANARIES["api_key"])
+
+    def scenario_login_held(self):
+        # Another process holds the backup logins (T-529): a sign-out is busy, a login is kept
+        # but not stored yet. The server, a world-named folder and the tokens are canaries.
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        notify = self.application.observability.logger
+
+        class Held:
+            @contextlib.contextmanager
+            def hold(self, *args, **kwargs):
+                raise ProcessLockTimeout()
+                yield
+
+            def report_unavailable_to(self, report):
+                pass
+
+        runtime = BackupLoginRuntime(
+            vault=RestrictedFileCredentialVault(folder / CANARIES["file_path"].replace("/", "_")),
+            data_directory=folder,
+            change_marker=folder / "changed",
+            login_lock=folder / "backup-login.lock",
+            process_locks=Held(),
+            report=lambda event: notify.event("warning", event),
+        )
+        self.addCleanup(runtime.forget_cache)
+        base = f"https://{CANARIES['file_path'].replace('/', '-')}.example"
+        with contextlib.suppress(BackupGatewayError):
+            runtime.sign_out(base)
+        gateway = MagicMock()
+        gateway.exchange_code.return_value = {
+            "access_token": CANARIES["api_key"],
+            "refresh_token": CANARIES["api_key"],
+            "id_token": CANARIES["api_key"],
+            "expires_in": 300,
+        }
+        gateway.verify_id_token.return_value = {"sub": "canary-sub", "email": CANARIES["email"]}
+        pending = {
+            "base_url": base,
+            "redirect_uri": "http://127.0.0.1/callback",
+            "issuer": f"https://{CANARIES['exception']}.example",
+            "scope": "quiltor.backup",
+            "verifier": "v",
+            "nonce": "n",
+        }
+        with (
+            patch.object(runtime, "consume_pending", return_value=pending),
+            patch.object(runtime, "_gateway", return_value=gateway),
+            patch.object(runtime, "_probe", return_value=("", "", None)),
+        ):
+            runtime.complete("code", "state", "http://127.0.0.1/callback")
 
     def scenario_backup_remote(self):
         # The gateway's own line when a call to the endpoint fails, with the author's text,
@@ -453,9 +618,10 @@ class _PrivacyServer(_LiveServer):
             capabilities,
             structured_logger=self.application.observability.logger,
         )
-        failure = RuntimeError(f"{text} {path} {CANARIES['api_key']}")
+        failure = BackupServerAnswer(f"{text} {path} {CANARIES['api_key']}")
         with patch.object(backup_adapters.remote, "worlds", side_effect=failure):
-            with self.assertRaises(RuntimeError):
+            # What the server does wrong leaves the gateway as a gateway failure (T-537).
+            with self.assertRaises(BackupGatewayError):
                 gateway.worlds(f"https://{path}.example", MagicMock())
 
     def scenario_assistant_claim(self):
@@ -509,6 +675,106 @@ class _PrivacyServer(_LiveServer):
         with patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": "off"}):
             pdf_package.warn_if_sandbox_disabled(self.application.observability.logger)
 
+    def scenario_damaged_copy(self):
+        # A copy that is damaged and one that cannot be checked, each with the author's text
+        # and a world-named path in the error: the lines carry the reason and the codes only.
+        text, path = CANARIES["exception"], CANARIES["file_path"]
+        broken = sqlite3.DatabaseError(f"{text} {path}")
+        broken.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+        broken.sqlite_errorname = "SQLITE_CORRUPT"
+        checks = [
+            CopyCheck("damaged", "quick_check", broken),
+            CopyCheck("unknown", "open", OSError(errno.EACCES, text, path)),
+        ]
+        for check in checks:
+            with (
+                patch.object(restore_module, "_due", return_value=True),
+                patch.object(restore_module, "check_copy", return_value=check),
+            ):
+                self.request("PUT", self.manuscript_path(), self.envelope())
+
+    def scenario_backup_rotation(self):
+        # An old backup that cannot be removed: the line names the world, never the file.
+        unlink = Path.unlink
+
+        def refuse(path, missing_ok=False):
+            if path.name == CANARIES["file_path"]:
+                raise PermissionError(errno.EACCES, CANARIES["exception"], str(path))
+            unlink(path, missing_ok=missing_ok)
+
+        with (
+            patch.object(restore_module, "_due", return_value=True),
+            patch.object(
+                restore_module, "expired_backups", return_value=[Path(CANARIES["file_path"])]
+            ),
+            patch.object(Path, "unlink", refuse),
+        ):
+            self.request("PUT", self.manuscript_path(), self.envelope())
+
+    def scenario_assistant_result_discarded(self):
+        # An orderly end puts the running job back, so the result the model then returns is
+        # dropped (T-453): the line names the job's id and nothing of the job's content.
+        import threading
+        import time
+
+        from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        class Hanging:
+            def __init__(self):
+                self.go, self.started = threading.Event(), threading.Event()
+
+            def reload(self):
+                pass
+
+            def complete(self, *_args, **_kwargs):
+                self.started.set()
+                self.go.wait(20)
+                return {
+                    "message": CANARIES["prose"],
+                    "citations": [],
+                    "sources": [],
+                    "proposals": [],
+                }
+
+        class Present:
+            def exists(self, owner_sub, world_id):
+                return True
+
+            def revisions(self, owner_sub, world_id):
+                return {}
+
+            def revision(self, owner_sub, world_id):
+                return 0
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "jobs.sqlite3"
+        model = Hanging()
+        runner = assistant_jobs.AssistantJobRunner(
+            model,
+            store_factory=lambda: AssistantJobStore(path),
+            interaction_logger=MagicMock(),
+            world_access=Present(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        runner.runner = "a" * 32
+        runner.start()
+        runner.store.submit(
+            owner_sub=CANARIES["name"],
+            world_id=CANARIES["world_name"],
+            idempotency_key=CANARIES["body_key"],
+            intent={"question": CANARIES["prose"]},
+            execution={},
+        )
+        self.assertTrue(model.started.wait(10))
+        runner.close(timeout=0.3)
+        model.go.set()
+        deadline = time.monotonic() + 20
+        while "assistant.result_discarded" not in self.events() and time.monotonic() < deadline:
+            time.sleep(0.05)
+
     SCENARIOS = (
         "scenario_content",
         "scenario_rejected_saves",
@@ -523,8 +789,16 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup",
         "scenario_backup_remote",
         "scenario_assistant_claim",
+        "scenario_assistant_result_discarded",
         "scenario_backup_label",
+        "scenario_login_store",
+        "scenario_login_held",
         "scenario_pdf",
+        "scenario_damaged_copy",
+        "scenario_backup_rotation",
+        "scenario_start_lock",
+        "scenario_staging_sweep",
+        "scenario_process_locks",
     )
 
 
@@ -560,6 +834,19 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.assertIn("http.unhandled", self.events())
         self.assert_clean()
 
+    def test_an_old_backup_that_stays_is_logged_without_its_name(self):
+        self.scenario_backup_rotation()
+        self.assertIn("backup.rotation_failed", self.events())
+        self.assert_clean()
+
+    def test_a_world_held_by_another_process_is_logged_without_a_traceback(self):
+        self.scenario_process_locks()
+        events = self.events()
+        self.assertIn("world.command_held", events)
+        self.assertIn("process_lock.unavailable", events)
+        self.assertNotIn("http.unhandled", events)
+        self.assert_clean()
+
     def test_a_storage_failure_logs_codes_but_no_path_or_text(self):
         self.scenario_storage()
         self.assertIn("storage.failed", self.events())
@@ -572,19 +859,24 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.assert_clean()
         unhandled = [line for line in self.parsed() if line["event"] == "http.unhandled"]
         # Once on stderr, once in the file.
-        self.assertEqual([line["message"] for line in unhandled], ["SQLITE_FULL"] * 2)
+        self.assertEqual([line["message"] for line in unhandled], ["SQLITE_CORRUPT"] * 2)
         for line in unhandled:
-            self.assertTrue(line["traceback"].endswith("OperationalError: SQLITE_FULL"))
+            self.assertTrue(line["traceback"].endswith("DatabaseError: SQLITE_CORRUPT"))
 
     def test_backup_failures_log_the_error_type_and_nothing_else(self):
         self.scenario_backup()
         lines = [line for line in self.parsed() if line["event"] in BACKUP_FAILURES]
         self.assertEqual({line["event"] for line in lines}, set(BACKUP_FAILURES))
         for line in lines:
+            allowed = {"request_id", "error_type"}
+            if line["event"] == "backup.local_restore_failed":
+                # Its cause by number only (F-538-13): an int, never text.
+                allowed |= {"errno", "sqlite_code"}
+                for number in ("errno", "sqlite_code"):
+                    if number in line:
+                        self.assertIs(type(line[number]), int, line)
             self.assertLessEqual(
-                set(line) - {"event", "level", "timestamp"},
-                {"request_id", "error_type"},
-                line["event"],
+                set(line) - {"event", "level", "timestamp"}, allowed, line["event"]
             )
         self.assert_clean()
 
@@ -606,7 +898,7 @@ class ServerLogPrivacyTests(_PrivacyServer):
         self.assertTrue(lines)
         for line in lines:
             self.assertEqual(line["operation"], "worlds")
-            self.assertEqual(line["error_type"], "RuntimeError")
+            self.assertEqual(line["error_type"], "BackupServerAnswer")
             self.assertLessEqual(
                 set(line) - {"event", "level", "timestamp"},
                 {"request_id", "operation", "error_type"},
@@ -623,6 +915,31 @@ class ServerLogPrivacyTests(_PrivacyServer):
             self.assertLessEqual(
                 set(line) - {"event", "level", "timestamp"}, {"request_id", "error_type"}
             )
+        self.assert_clean()
+
+    def test_a_login_store_put_aside_logs_the_event_and_nothing_about_it(self):
+        self.scenario_login_store()
+        lines = [line for line in self.parsed() if line["event"] == "backup.login_store_set_aside"]
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertEqual(line["level"], "warning")
+            self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})
+        self.assert_clean()
+
+    def test_a_held_backup_login_logs_the_events_and_nothing_about_it(self):
+        self.scenario_login_held()
+        lines = [
+            line
+            for line in self.parsed()
+            if line["event"] in {"backup.login_busy", "backup.login_not_stored_yet"}
+        ]
+        self.assertEqual(
+            {line["event"] for line in lines},
+            {"backup.login_busy", "backup.login_not_stored_yet"},
+        )
+        for line in lines:
+            self.assertEqual(line["level"], "warning")
+            self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})
         self.assert_clean()
 
     def test_a_failed_backup_request_drops_a_field_it_does_not_list(self):

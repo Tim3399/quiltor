@@ -26,6 +26,7 @@ def _select():
 _impl = _select()
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = _impl.TRAY_SUPPORTS_BACKGROUND_THREAD
+RENAME_REFUSES_EXISTING_TARGET = _impl.RENAME_REFUSES_EXISTING_TARGET
 app_directories = _impl.app_directories
 reveal_in_file_manager = _impl.reveal_in_file_manager
 spawn_flags = _impl.spawn_flags
@@ -36,6 +37,9 @@ is_apple_silicon = _impl.is_apple_silicon
 in_os_app_package = _impl.in_os_app_package
 os_name = _impl.os_name
 machine_arch = _impl.machine_arch
+process_start = _impl.process_start
+who_refuses = _impl.who_refuses
+process_locks = _impl.process_locks
 
 
 def force_utf8_streams() -> None:
@@ -47,6 +51,7 @@ def force_utf8_streams() -> None:
 
 __all__ = [
     "APP_NAME",
+    "RENAME_REFUSES_EXISTING_TARGET",
     "TRAY_SUPPORTS_BACKGROUND_THREAD",
     "app_directories",
     "bind_child_lifetime",
@@ -56,7 +61,10 @@ __all__ = [
     "is_apple_silicon",
     "machine_arch",
     "os_name",
+    "process_locks",
+    "process_start",
     "reveal_in_file_manager",
     "spawn_flags",
     "strip_quarantine",
+    "who_refuses",
 ]

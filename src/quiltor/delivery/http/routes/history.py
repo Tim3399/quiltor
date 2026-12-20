@@ -5,6 +5,7 @@ from __future__ import annotations
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.errors import ApplicationError
 from quiltor.application.history import HistoryRequestInvalid
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 
@@ -38,7 +39,7 @@ def diff(handler, request: Request, app) -> None:
 @get("/api/history/chapter-text", world=True)
 def chapter_text(handler, request: Request, app) -> None:
     chapter = request.param("chapter")
-    if not chapter.isdigit():
+    if not chapter.isdecimal():
         return handler.send_exception(HistoryRequestInvalid(params={"field": "chapter"}))
     title = request.param("title")
     if not title.strip():
@@ -75,7 +76,7 @@ def chapter_timeline(handler, request: Request, app) -> None:
     if not chapter_id.strip() or len(chapter_id) > 200:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "chapterId"}))
     limit = request.param("limit", "20")
-    if not (limit.isdigit() and 1 <= int(limit) <= 50):
+    if not (limit.isdecimal() and 1 <= int(limit) <= 50):
         return handler.send_exception(HistoryRequestInvalid(params={"field": "limit"}))
     before = request.param("before", "")
     if len(before) > 200:
@@ -100,24 +101,36 @@ def restore(handler, request: Request, app) -> None:
     if not isinstance(revision_id, str) or not revision_id.strip() or len(revision_id) > 200:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "id"}))
     world = request.world
+    request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
     try:
         with app.lock:
-            if refuse_growth_over_quota(handler, request):
-                return
-            result = app.restore_version(
-                world.backup,
-                world.document_location,
-                world.id,
-                request.session.sub,
-                revision_id,
-            )
-            if getattr(world, "preview", False):
+            # A repeat whose answer was lost changes nothing any more, so it is not asked for
+            # room; what came after the restore itself may still be owed (T-446).
+            earlier = app.version_restored(world.document_location, revision_id, request_key)
+            if earlier is not None:
+                result = dict(earlier.answer)
+                promote = earlier.promote
+            else:
+                if refuse_growth_over_quota(handler, request):
+                    return
+                promote = bool(getattr(world, "preview", False))
+                result = app.restore_version(
+                    world.backup,
+                    world.document_location,
+                    world.id,
+                    request.session.sub,
+                    revision_id,
+                    request_key,
+                    promote,
+                )
+            if promote:
                 app.finish_promotion(world.id)
     except ApplicationError as exc:
         return handler.send_exception(exc)
     except BackupContractError as exc:
         # A blob of that version is missing or damaged; the world was not touched.
         return handler.send_api_error(409, error_code=exc.code, retryable=False)
+    app.forget_world_damage(world.id)
     handler.send_json(result)
 
 

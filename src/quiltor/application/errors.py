@@ -48,6 +48,19 @@ class InvalidApplicationInput(ApplicationError):
     code = "request.invalid"
 
 
+class RequestInvalid(InvalidApplicationInput, ValueError):
+    """What the request asks for is not valid: 400 `request.invalid` (T-538).
+
+    The one way to that answer. A plain ValueError or TypeError is a defect and answers 500
+    with its traceback in the log. Still a ValueError, so a caller that caught the plain one
+    before keeps working.
+    """
+
+
+class InvalidWorldId(RequestInvalid):
+    """A world id that is not of the form Quiltor gives its worlds."""
+
+
 class SchemaNewerThanSupported(ApplicationError, ValueError):
     """Stored data was written by a newer version than this one can read.
 
@@ -64,6 +77,12 @@ class SchemaNewerThanSupported(ApplicationError, ValueError):
             f"Database schema version {found} is newer than supported version {supported}.",
             params={"found": found, "supported": supported},
         )
+
+
+class WorldDamaged(ApplicationError):
+    """The file of a world is broken. Trying again cannot help, and nothing was changed."""
+
+    code = "world.damaged"
 
 
 class ApplicationConflict(ApplicationError):
@@ -99,6 +118,12 @@ class PdfExportUnavailable(ApplicationNotSupported):
     code = "pdf.unavailable"
 
 
+class PdfRenderBusy(ApplicationUnavailable):
+    """Every one-shot token of the PDF render is taken: retry once some expire (D-667)."""
+
+    code = "pdf.render_busy"
+
+
 #: The only things a failed PDF render may say about itself. Chosen by the renderer from
 #: stderr, never copied from it: stderr can carry the render URL with its one-shot token.
 PDF_FAILURE_CATEGORIES = (
@@ -127,7 +152,32 @@ class PdfRendererError(ApplicationGatewayError):
         self.exit_code = exit_code
 
 
+# Win32 codes that say the drive or share behind a path is gone for now, not that the path is
+# wrong (T-547, D-674): a USB drive pulled, a network share dropped or restarting. CPython
+# hands them on as OSError with `winerror`; its errno is a guess (EINVAL, ENOENT, EACCES).
+DRIVE_GONE_WINERRORS = frozenset(
+    {
+        21,  # ERROR_NOT_READY
+        53,  # ERROR_BAD_NETPATH
+        55,  # ERROR_DEV_NOT_EXIST
+        59,  # ERROR_UNEXP_NET_ERR
+        64,  # ERROR_NETNAME_DELETED
+        67,  # ERROR_BAD_NET_NAME: also a NAS that is restarting
+        121,  # ERROR_SEM_TIMEOUT
+        1117,  # ERROR_IO_DEVICE, the EIO of Windows
+        1167,  # ERROR_DEVICE_NOT_CONNECTED
+    }
+)
+
+
+def is_drive_gone(error: BaseException) -> bool:
+    """Whether Windows said the drive or share is unreachable (T-547)."""
+
+    return isinstance(error, OSError) and getattr(error, "winerror", None) in DRIVE_GONE_WINERRORS
+
+
 __all__ = [
+    "DRIVE_GONE_WINERRORS",
     "PDF_FAILURE_CATEGORIES",
     "ApplicationConflict",
     "ApplicationError",
@@ -140,4 +190,6 @@ __all__ = [
     "PdfExportUnavailable",
     "PdfRendererError",
     "SchemaNewerThanSupported",
+    "WorldDamaged",
+    "is_drive_gone",
 ]

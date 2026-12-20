@@ -61,6 +61,37 @@ describe("project transfer HTTP gateway", () => {
     });
   });
 
+  it("sends the request key of an import as Idempotency-Key and none without one", async () => {
+    const reply = () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          world: { id: "new-owned-id", title: "Die Stadt", backupUrl: "", updated: "" },
+        }),
+        { status: 201, headers: { "Content-Type": "application/json" } },
+      );
+    const fetchMock = vi.fn().mockImplementation(async () => reply());
+    vi.stubGlobal("fetch", fetchMock);
+    const gateway = createProjectTransferHttpGateway();
+
+    await gateway.importProject(new Blob(["a"]), "0123abcd-4567-89ab-cdef-0123456789ab");
+    await gateway.importProject(new Blob(["a"]));
+
+    expect(fetchMock.mock.calls[0][1].headers).toEqual({
+      "Content-Type": "application/octet-stream",
+      "Idempotency-Key": "0123abcd-4567-89ab-cdef-0123456789ab",
+    });
+    expect(fetchMock.mock.calls[1][1].headers).toEqual({
+      "Content-Type": "application/octet-stream",
+    });
+  });
+
+  it("makes keys the server accepts, a new one each time", () => {
+    const gateway = createProjectTransferHttpGateway();
+    const keys = [gateway.createRequestKey(), gateway.createRequestKey()];
+    for (const key of keys) expect(key).toMatch(/^[A-Za-z0-9-]{8,64}$/);
+    expect(keys[0]).not.toBe(keys[1]);
+  });
   it("preserves a safe structured archive error", async () => {
     vi.stubGlobal(
       "fetch",

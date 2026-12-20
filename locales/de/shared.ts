@@ -75,7 +75,8 @@ export const shared = {
   // the progress bar shows it, and a number of seconds would have rounded the actual
   // one-and-a-half-second duration up or down.
   holdAriaLabel: "{label} – gedrückt halten zum Bestätigen",
-  holdToConfirm: "{label} · gedrückt halten",
+  // The space before the dot does not break: on two lines the dot stays with the action.
+  holdToConfirm: "{label}\u00a0· gedrückt halten",
   keepHolding: "Weiter halten …",
   undoHint: "Lässt sich mit {shortcut} rückgängig machen.",
   unsaved: "Ungespeichert",
@@ -87,12 +88,100 @@ export const shared = {
   saveErrorId: "Fehler-ID: {id}",
   saveSessionEnded:
     "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
+  saveSessionEndedNotKept:
+    "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  saveUnreachable:
+    "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.",
+  saveSlow: "Quiltor antwortet gerade langsam. Dein Text liegt als Entwurf in diesem Browser.",
+  saveSlowNotKept:
+    "Quiltor antwortet gerade langsam. Lass dieses Fenster offen, bis gespeichert ist.",
+  saveUnreachableNotKept:
+    "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  exitWorldSaveFailed:
+    "Die Welt bleibt offen, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
+  exitWorldUnsaved:
+    "Die Welt bleibt offen, weil noch nicht alles gespeichert ist. Versuche es gleich erneut.",
+  logoutSaveFailed:
+    "Abmelden ist noch nicht möglich, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
+  logoutSaveFailedDraftKept: "Ein Entwurf bleibt in diesem Browser, bis du dich abmelden konntest.",
+  loggedOutUnsaved:
+    "Du bist abgemeldet, aber dein letzter Text ist noch nicht gespeichert. Rette deinen Entwurf oder melde dich in einem neuen Tab an.",
+  logoutFailed:
+    "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:
-    "Auf diesem Gerät liegt ein Entwurf vom {time}, der nicht mehr gespeichert werden konnte. Betroffen: {items}.",
+    "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",
+  draftOfferExpired: "Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht.",
+  draftOfferUnreadable:
+    "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+  draftNoSpace:
+    "Deine letzten Änderungen passen nicht mehr als Entwurf in diesen Browser. Lass dieses Fenster offen, sonst können sie verloren gehen.",
+  draftNoSpaceOthers: "Ältere Entwürfe belegen Platz.",
+  draftNoSpaceManage: "Entwürfe ansehen",
+  draftSpaceFreed: "Deine letzten Änderungen liegen jetzt als Entwurf in diesem Browser.",
+  draftListTitle: "Entwürfe in diesem Browser",
+  draftListBody:
+    "Lade einen Entwurf herunter oder lösche ihn, um Platz zu schaffen. Beim nächsten Öffnen seiner Welt wird dir ein Entwurf wieder angeboten.",
+  draftsWithoutWorldTitle: "Hier liegt noch ungespeicherter Text",
+  draftsWithoutWorldOne:
+    "Ein Entwurf gehört zu einer Welt, die gerade nicht da ist. Lade ihn herunter, um ihn zu behalten. Am {date} wird er aus diesem Browser gelöscht.",
+  draftsWithoutWorldMany:
+    "{n} Entwürfe gehören zu Welten, die gerade nicht da sind. Lade sie herunter, um sie zu behalten. Der älteste wird am {date} aus diesem Browser gelöscht.",
+  draftExpiring:
+    "Ein Entwurf zu „{world}“ wird am {date} aus diesem Browser gelöscht. Öffne die Welt, dann bietet Quiltor ihn dir an.",
+  draftExpired:
+    "Ein Entwurf zu „{world}“ ist älter als 30 Tage. Öffne die Welt, dann bietet Quiltor ihn dir ein letztes Mal an.",
+  draftExpiringTrashed:
+    "Ein Entwurf zu „{world}“ wird am {date} aus diesem Browser gelöscht. Die Welt liegt im Papierkorb. Stell sie wieder her und öffne sie, dann bietet Quiltor ihn dir an.",
+  draftsExpiring:
+    "{n} Entwürfe liegen noch in diesem Browser. Der älteste wird am {date} gelöscht. Öffne die Welt dazu, dann bietet Quiltor dir den Entwurf an.",
+  draftsExpiringTrashed: "Liegt sie im Papierkorb, stell sie vorher wieder her.",
+  draftsExpiringGone: "Ist sie nicht mehr da, lade den Entwurf herunter.",
+  draftsWithoutWorldListOne:
+    "Die Welt zu diesem Entwurf ist gerade nicht da. Lade ihn herunter, um ihn zu behalten. Am {date} wird er aus diesem Browser gelöscht.",
+  draftsWithoutWorldOneNoDate:
+    "Ein Entwurf gehört zu einer Welt, die gerade nicht da ist. Lade ihn herunter, um ihn zu behalten.",
+  draftsWithoutWorldManyNoDate:
+    "{n} Entwürfe gehören zu Welten, die gerade nicht da sind. Lade sie herunter, um sie zu behalten.",
+  draftsWithoutWorldListOneNoDate:
+    "Die Welt zu diesem Entwurf ist gerade nicht da. Lade ihn herunter, um ihn zu behalten.",
+  draftsSomeWithoutWorldListNoDate:
+    "Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
+  draftsWithoutWorldListManyNoDate:
+    "Die Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest.",
+  draftsSomeWithoutWorldList:
+    "Einige Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest. Der älteste Entwurf wird am {date} aus diesem Browser gelöscht.",
+  draftsWithoutWorldListMany:
+    "Die Welten zu diesen Entwürfen sind gerade nicht da. Lade herunter, was du behalten möchtest. Der älteste Entwurf wird am {date} aus diesem Browser gelöscht.",
+  draftListItem: "{family} in „{world}“, {time}",
+  draftListItemUnknownWorld: "{family} in einer unbekannten Welt, {time}",
+  draftListDownload: "Entwurf herunterladen",
+  draftListDelete: "Entwurf löschen",
+  draftListDeleteConfirm:
+    "Dieser Entwurf wird aus diesem Browser gelöscht. Das lässt sich nicht rückgängig machen.",
   draftOfferMore: "und {n} weitere",
   draftOfferAdopt: "Entwurf übernehmen",
+  draftAdoptUnclear:
+    "Quiltor antwortet nicht. Ob dein Entwurf übernommen wurde, ist unklar. Du kannst schließen und weiterschreiben. Der Entwurf bleibt in diesem Browser. Hat Quiltor ihn schon gespeichert, vergleichst du beim nächsten Speichern beide Fassungen.",
+  draftAdoptedLate:
+    "Quiltor hat deinen Entwurf inzwischen gespeichert. Auf dieser Seite steht noch dein Stand ohne ihn. Lade die Seite neu, um ihn zu sehen. Hast du weitergeschrieben, vergleichst du beide Fassungen beim nächsten Speichern.",
+  restoreOutcomeUnknown:
+    "Quiltor hat keine Bestätigung bekommen. Es ist unklar, ob wiederhergestellt wurde, und es kann noch laufen.",
+  syncOutcomeUnknown:
+    "Quiltor hat keine Bestätigung bekommen. Es ist unklar, ob abgeglichen wurde, und es kann noch laufen.",
+  outcomeUnchanged: "Bei der letzten Prüfung ({time}) war der gespeicherte Stand unverändert.",
+  outcomeChanged:
+    "Der gespeicherte Stand hat sich geändert. Hier siehst du noch den alten. Lade den neuen, bevor du weiterschreibst.",
+  outcomeLoad: "Neuen Stand laden",
+  outcomeChangedUnsaved:
+    "Der gespeicherte Stand hat sich geändert. Deine Änderungen hier sind noch nicht gespeichert und bleiben stehen. Vergleiche beide Fassungen.",
+  outcomeCheckFailed: "Der gespeicherte Stand ließ sich gerade nicht prüfen.",
+  outcomeCheck: "Stand prüfen",
+  outcomeCompare: "Fassungen vergleichen",
+  outcomeLoaded: "Neuer Stand geladen.",
+  outcomeLoadFailed: "Der neue Stand ließ sich gerade nicht laden. Versuche es gleich noch einmal.",
+  outcomeFieldUnfinished: "Beende zuerst die Eingabe in diesem Feld.",
   draftOfferDiscard: "Entwurf verwerfen",
   draftFamilyManuscript: "Manuskript",
   draftFamilyFigures: "Figuren und Orte",
@@ -103,6 +192,11 @@ export const shared = {
   recoveryTitle: "Ungespeicherten Entwurf retten",
   recoveryDescription:
     "Das Speichern ist fehlgeschlagen. Sichere den aktuellen Stand, bevor du die Seite verlässt oder gespeicherte Fassungen vergleichst.",
+  worldDamagedBar:
+    "Die Datei dieser Welt ist beschädigt. Quiltor legt keine neuen Sicherungen an, damit die vorhandenen erhalten bleiben.",
+  worldDamagedDownload: "Lade deinen Text jetzt herunter.",
+  worldTextDownload: "Text herunterladen",
+  worldTextTitle: "Text dieser Welt herunterladen",
   recoveryCopyManuscript: "Manuskripttext kopieren",
   recoveryDownloadManuscript: "Manuskripttext herunterladen",
   recoveryDownloadAll: "Dokumentdaten als JSON herunterladen",
@@ -121,7 +215,7 @@ export const shared = {
   recoveryConflictTitle: "Konflikt vergleichen",
   recoveryConflictDescription:
     "Vergleiche deinen Entwurf mit der gespeicherten Fassung. Quiltor führt die Änderungen nicht automatisch zusammen.",
-  recoveryCompare: "Gespeicherte Fassung laden",
+  recoveryCompare: "Gespeicherte Fassung vergleichen",
   recoveryRefreshComparison: "Vergleich aktualisieren",
   recoveryComparing: "Lädt Vergleich …",
   recoveryComparisonFailed: "Die gespeicherte Fassung konnte nicht geladen werden.",

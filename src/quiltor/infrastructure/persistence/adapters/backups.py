@@ -2,14 +2,47 @@
 
 from __future__ import annotations
 
+import errno
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backups.types import CopyCheck, RestoreLookup, RestoreRequest
+from quiltor.application.observability import StructuredLogger
+from quiltor.domain.manuscript import chapters_in_tree_order
 from quiltor.infrastructure.persistence import mirror
-from quiltor.infrastructure.persistence.sqlite import restore
+from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
+from quiltor.infrastructure.persistence.sqlite import restore, restore_receipts
 
 
 class SQLiteBackupRepository:
+    def __init__(self, structured_logger: StructuredLogger | None = None) -> None:
+        self._structured_logger = structured_logger
+        # Worlds whose copies could not be checked: said once per start, not at every save.
+        self._unchecked: set[str] = set()
+
+    def _report(self, world_id: str, check: CopyCheck) -> None:
+        if self._structured_logger is None or check.health == "ok":
+            return
+        name = "world.damaged"
+        if check.health == "unknown":
+            if world_id in self._unchecked:
+                return
+            self._unchecked.add(world_id)
+            name = "backup.check_failed"
+        self._structured_logger.event("warning", name, world_id=world_id, **check.log_fields())
+
+    def _report_rotation(self, world_id: str, error: OSError) -> None:
+        if self._structured_logger is None:
+            return
+        self._structured_logger.event(
+            "warning",
+            "backup.rotation_failed",
+            world_id=world_id,
+            error_type=type(error).__name__,
+            errno=error.errno,
+            errno_name=errno.errorcode.get(error.errno) if error.errno is not None else None,
+        )
+
     @property
     def interval_seconds(self) -> int:
         return restore.BACKUP_INTERVAL
@@ -18,8 +51,16 @@ class SQLiteBackupRepository:
     def keep(self) -> int:
         return restore.MAX_BACKUPS
 
-    def backup_if_due(self, database: Path, backups: Path) -> None:
-        restore.backup_if_due(db_path=database, backups_dir=backups)
+    def backup_if_due(self, database: Path, backups: Path) -> str | None:
+        return restore.backup_if_due(
+            db_path=database,
+            backups_dir=backups,
+            report=lambda check: self._report(database.stem, check),
+            report_rotation=lambda error: self._report_rotation(database.stem, error),
+        )
+
+    def keep_damaged(self, database: Path, backups: Path) -> None:
+        restore.keep_damaged_world(database, backups)
 
     def list_local(self, backups: Path) -> list[dict[str, Any]]:
         return restore.list_backups(backups)
@@ -34,19 +75,35 @@ class SQLiteBackupRepository:
         database: Path,
         backups: Path,
         previous_revisions: dict[str, int],
+        request: RestoreRequest | None = None,
     ) -> None:
         restore.restore_backup(
             name,
             db_path=database,
             backups_dir=backups,
             previous_revisions=previous_revisions,
+            request=request,
+            report=lambda check: self._report(database.stem, check),
+            report_rotation=lambda error: self._report_rotation(database.stem, error),
         )
 
-    def mirror_manuscript(self, chapters: list[dict[str, Any]], destination: Path) -> None:
-        mirror.mirror_text(chapters, manuscript_dir=destination)
+    def find_restore(self, database: Path, key: str, owner_sub: str | None = None) -> RestoreLookup:
+        return restore_receipts.find_restore(database, key, owner_sub)
 
-    def mirror_story_world(self, state: dict[str, Any], destination: Path) -> None:
-        mirror.mirror_profiles(state, profile_dir=destination)
+    def mirror_manuscript(
+        self, manuscript: dict[str, Any], destination: Path, *, remember: bool = True
+    ) -> None:
+        mirror.mirror_text(
+            chapters_in_tree_order(manuscript), manuscript_dir=destination, remember=remember
+        )
+
+    def mirror_story_world(
+        self, state: dict[str, Any], destination: Path, *, remember: bool = True
+    ) -> None:
+        mirror.mirror_profiles(state, profile_dir=destination, remember=remember)
+
+    def adopt_mirrors(self, database: Path, manuscripts: Path, story_world: Path) -> None:
+        adopt_mirrors(database, manuscripts, story_world)
 
     def safe_name(self, title: str) -> str:
         return mirror.safe_name(title)

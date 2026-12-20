@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import { quiltorClient, RestoreKeys } from "../../platform";
 import { VersionsPanel } from "./VersionsPanel";
 
 const chapterDiff = [
@@ -51,7 +51,11 @@ function renderDialog({
     log,
     ...render(
       <I18nProvider>
-        <VersionsPanel flush={flush} onDocumentsReplaced={vi.fn()} />
+        <VersionsPanel
+          flush={flush}
+          onDocumentsReplaced={vi.fn()}
+          restoreKeys={new RestoreKeys()}
+        />
       </I18nProvider>,
     ),
   };

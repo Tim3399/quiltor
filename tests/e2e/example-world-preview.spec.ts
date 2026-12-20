@@ -110,6 +110,69 @@ test.describe("example world preview", () => {
       .toBe(404);
   });
 
+  test("closing the tab discards an unchanged preview", async ({ page }) => {
+    await page.goto("/");
+    const id = await openExampleFromHelp(page);
+    const api = page.context().request;
+    await page.close({ runBeforeUnload: false });
+    await expect
+      .poll(async () => (await api.get(`/api/manuscript?world=${id}`)).status())
+      .toBe(404);
+  });
+
+  // T-430: leaving discarded the preview even with a change the server had not confirmed.
+  // What was only in the tab is gone with the tab; the world must be there all the same.
+  for (const leave of ["reload", "close"] as const) {
+    test(`a change that never reached the server keeps the preview on ${leave}`, async ({
+      page,
+    }) => {
+      await page.goto("/");
+      const id = await openExampleFromHelp(page);
+      const discards: string[] = [];
+      page
+        .context()
+        .on("request", (request) =>
+          request.url().endsWith("/api/worlds/discard-preview")
+            ? discards.push(request.url())
+            : undefined,
+        );
+      await page.route("**/api/manuscript*", (route) =>
+        route.request().method() === "GET" ? route.fallback() : route.abort("internetdisconnected"),
+      );
+      const editor = page.getByRole("textbox", { name: "Kapiteltext" });
+      await editor.click();
+      await page.keyboard.type("Ein neuer Satz. ");
+      await expect(page.getByRole("button", { name: "Erneut versuchen" })).toBeVisible();
+      page.on("dialog", (dialog) => void dialog.accept());
+      const api = page.context().request;
+      if (leave === "reload") await page.reload();
+      else await page.close({ runBeforeUnload: false });
+      await expect
+        .poll(async () => (await api.get(`/api/manuscript?world=${id}`)).status(), {
+          intervals: [1_500],
+        })
+        .toBe(200);
+      expect(discards).toEqual([]);
+    });
+  }
+
+  test("a change whose save has no answer yet keeps the preview", async ({ page }) => {
+    await page.goto("/");
+    const id = await openExampleFromHelp(page);
+    const editor = page.getByRole("textbox", { name: "Kapiteltext" });
+    await editor.click();
+    // Every save is held back: the page is left before the first one has an answer.
+    await page.route("**/api/manuscript*", (route) =>
+      route.request().method() === "GET" ? route.fallback() : new Promise<void>(() => undefined),
+    );
+    await page.keyboard.type("Satz. ");
+    await expect(page.getByText("Speichert", { exact: false }).first()).toBeVisible();
+    page.on("dialog", (dialog) => void dialog.accept());
+    await page.reload();
+    await page.waitForTimeout(1_500);
+    expect((await page.request.get(`/api/manuscript?world=${id}`)).status()).toBe(200);
+  });
+
   test("the first saved change makes it a real world and the bar goes", async ({ page }) => {
     await page.goto("/");
     const id = await openExampleFromHelp(page);

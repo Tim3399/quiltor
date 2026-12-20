@@ -71,6 +71,131 @@ def check(value: Any, schema: dict[str, Any]) -> list[Violation]:
     return violations
 
 
+def drop_repeated_strings(value: Any, schema: dict[str, Any], depth: int = 0) -> Any:
+    """``value`` with repeated strings removed from every ``uniqueItems`` array of strings.
+
+    uniqueItems never goes over the wire (lac-schema-v1), so a grammar-bound engine may repeat
+    an item: llama.cpp cited the same id five times in a long chapter (T-363). A repeated
+    string carries nothing the first one does not, so it is dropped rather than failing the
+    reply. Repeated objects stay and are still a violation.
+    """
+
+    if depth > MAX_DEPTH or not isinstance(schema, dict):
+        return value
+    for branch in schema.get("anyOf") or []:
+        if _discriminator_matches(value, branch):
+            return drop_repeated_strings(value, branch, depth + 1)
+    if isinstance(value, list):
+        items = schema.get("items")
+        if schema.get("uniqueItems") is True and all(isinstance(item, str) for item in value):
+            return list(dict.fromkeys(value))
+        if isinstance(items, dict):
+            return [drop_repeated_strings(item, items, depth + 1) for item in value]
+        return value
+    if isinstance(value, dict):
+        properties = schema.get("properties") or {}
+        return {
+            name: drop_repeated_strings(item, properties[name], depth + 1)
+            if name in properties
+            else item
+            for name, item in value.items()
+        }
+    return value
+
+
+def drop_unknown_fields(value: Any, schema: dict[str, Any], depth: int = 0) -> Any:
+    """``value`` without the fields an ``additionalProperties: false`` object does not name.
+
+    WebLLM's grammar let a model add ``tempId`` to every create_relationship of a part, and the
+    whole job was lost to one extra key (T-414). A field the schema does not know carries
+    nothing the server reads, so it is dropped before the check. Branches of an ``anyOf`` are
+    only entered through their discriminator; a value that names none stays as it is.
+    """
+
+    if depth > MAX_DEPTH or not isinstance(schema, dict):
+        return value
+    for branch in schema.get("anyOf") or []:
+        if _discriminator_matches(value, branch):
+            return drop_unknown_fields(value, branch, depth + 1)
+    if isinstance(value, list):
+        items = schema.get("items")
+        if isinstance(items, dict):
+            return [drop_unknown_fields(item, items, depth + 1) for item in value]
+        return value
+    if isinstance(value, dict):
+        properties = schema.get("properties") or {}
+        closed = schema.get("additionalProperties") is False
+        return {
+            name: drop_unknown_fields(item, properties[name], depth + 1)
+            if name in properties
+            else item
+            for name, item in value.items()
+            if name in properties or not closed
+        }
+    return value
+
+
+_PROPOSAL_PATH = re.compile(r"^\$\.proposals\[(\d+)\]")
+
+
+def _references(proposal: Any) -> set[str]:
+    """Every id the proposal points at; its own tempId is not one."""
+
+    if not isinstance(proposal, dict):
+        return set()
+    relationship = proposal.get("relationship")
+    ends = relationship if isinstance(relationship, dict) else {}
+    values = [
+        *(proposal.get(key) for key in ("elementId", "placeId", "momentId", "relationshipId")),
+        ends.get("from"),
+        ends.get("to"),
+    ]
+    return {value for value in values if isinstance(value, str)}
+
+
+def _temp_id(proposal: Any) -> str | None:
+    # Without the prefix the id may be an existing element's, and what points at it stays.
+    value = proposal.get("tempId") if isinstance(proposal, dict) else None
+    return value if isinstance(value, str) and value.startswith("new:") else None
+
+
+def drop_invalid_proposals(
+    value: Any, violations: list[Violation], original: list[Any]
+) -> tuple[Any, list[Violation]]:
+    """Drop the proposals that broke the schema, and what points at them (T-414).
+
+    ``original`` holds the same proposals before their unknown fields were dropped: a
+    relationship's tempId is such a field, and a later proposal may still point at it.
+    Returns the reply without those proposals and the violations behind it. The reply stays
+    unchanged, and the caller fails it, when a violation lies outside ``$.proposals[i]`` or no
+    proposal would be left: an answer with nothing usable in it is not an empty answer.
+    """
+
+    if not isinstance(value, dict) or not isinstance(value.get("proposals"), list):
+        return value, []
+    indices: set[int] = set()
+    for violation in violations:
+        match = _PROPOSAL_PATH.match(violation.path)
+        if match is None:
+            return value, []
+        indices.add(int(match.group(1)))
+    while True:
+        kept_ids = {_temp_id(item) for i, item in enumerate(original) if i not in indices}
+        gone_ids = {_temp_id(original[i]) for i in indices} - kept_ids
+        hanging = {
+            i
+            for i, item in enumerate(original)
+            if i not in indices and _references(item) & gone_ids
+        }
+        if not hanging:
+            break
+        indices |= hanging
+    kept = [item for index, item in enumerate(value["proposals"]) if index not in indices]
+    if not kept:
+        return value, []
+    return {**value, "proposals": kept}, list(violations)
+
+
 def _check_schema(schema: Any, where: str, depth: int) -> None:
     if depth > MAX_DEPTH:
         raise UnsupportedSchemaKeyword(f"{where}: schema nested deeper than {MAX_DEPTH}")
@@ -127,13 +252,18 @@ def _check(value: Any, schema: dict[str, Any], path: str, depth: int, out: list[
     if "anyOf" in schema:
         # At least one branch. The schemas give every branch a distinct required enum
         # discriminator (schema_lint enforces it), so no value matches two.
+        chosen: list[Violation] | None = None
         for branch in schema["anyOf"]:
             trial: list[Violation] = []
             _check(value, branch, path, depth + 1, trial)
             if not trial:
                 break
+            if _discriminator_matches(value, branch):
+                chosen = trial
         else:
-            out.append(Violation(path, "anyOf"))
+            # The value names its branch through the discriminator, so that branch's own
+            # violations are the cause; a bare "anyOf" would hide which field broke (T-363).
+            out.extend(chosen or [Violation(path, "anyOf")])
     if isinstance(value, str):
         _check_string(value, schema, path, out)
     elif isinstance(value, list):
@@ -145,6 +275,19 @@ def _check(value: Any, schema: dict[str, Any], path: str, depth: int, out: list[
             out.append(Violation(path, "minimum"))
         if "maximum" in schema and value > schema["maximum"]:
             out.append(Violation(path, "maximum"))
+
+
+def _discriminator_matches(value: Any, branch: dict[str, Any]) -> bool:
+    """Whether ``value`` carries the single-value enum a branch is told apart by."""
+
+    if not isinstance(value, dict):
+        return False
+    properties = branch.get("properties") or {}
+    for name in branch.get("required") or []:
+        enum = (properties.get(name) or {}).get("enum")
+        if isinstance(enum, list) and len(enum) == 1 and name in value:
+            return _canonical(value[name]) == _canonical(enum[0])
+    return False
 
 
 def _check_string(value: str, schema: dict[str, Any], path: str, out: list[Violation]) -> None:
@@ -184,3 +327,34 @@ def _check_object(
             _check(item, properties[name], f"{path}.{name}", depth + 1, out)
         elif schema.get("additionalProperties") is False:
             out.append(Violation(f"{path}.{name}", "additionalProperties"))
+
+
+_PROPOSALS_OPEN = re.compile(r'^\s*\{\s*"proposals"\s*:\s*\[')
+
+
+def leading_proposals(text: str) -> list[dict[str, Any]]:
+    """The complete proposal objects at the start of a reply cut off by its output limit.
+
+    An extraction reply writes ``proposals`` first (T-369). When an engine's grammar does not
+    hold ``maxItems`` the list runs on until the limit (WebLLM); the items before the cut are
+    whole and are read here, the cut one and everything after it are not (F-369-1).
+    """
+
+    opened = _PROPOSALS_OPEN.match(text)
+    if opened is None:
+        return []
+    decoder = json.JSONDecoder()
+    position = opened.end()
+    found: list[dict[str, Any]] = []
+    while True:
+        while position < len(text) and text[position] in " \t\r\n,":
+            position += 1
+        if position >= len(text) or text[position] != "{":
+            return found
+        try:
+            item, position = decoder.raw_decode(text, position)
+        except ValueError:
+            return found
+        if not isinstance(item, dict):
+            return found
+        found.append(item)

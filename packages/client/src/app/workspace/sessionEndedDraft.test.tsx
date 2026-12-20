@@ -1,18 +1,16 @@
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
-import { ApplicationGatewayError, quiltorClient } from "../../platform";
-import {
-  draftChanges,
-  draftKey,
-  readDraft,
-  removeAllDrafts,
-  removeDraft,
-  writeDraft,
-} from "./draftStore";
 import { common } from "../../../../../locales/de/common";
-import { useAutosave } from "./useAutosave";
+import { I18nProvider } from "../../i18n";
+import type { Manuscript } from "../../modules/manuscript";
+import type { FigureState } from "../../modules/story-world";
+import type { StoryboardState } from "../../modules/storyboard";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { linkedDocuments } from "../world/linkedDocuments";
+import { draftChanges, removeAllDrafts, removeDraft } from "./draftStore";
+import { keptDraft, seedV1Draft } from "./draftTestSupport";
+import { keepsDraft, useAutosave } from "./useAutosave";
 
 function wrapper({ children }: { children: ReactNode }) {
   return <I18nProvider>{children}</I18nProvider>;
@@ -35,9 +33,9 @@ afterEach(() => {
 describe("a save refused because the session ended (T-58 P7b)", () => {
   it("keeps the text dirty, asks to sign in and hands over the unsaved value", async () => {
     const save = vi.fn().mockRejectedValue(sessionEnded());
-    const onSessionEnded = vi.fn();
+    const onUnsaved = vi.fn();
     const { result, rerender } = renderHook(
-      ({ value }) => useAutosave(value, save, undefined, { onSessionEnded }),
+      ({ value }) => useAutosave(value, save, undefined, { onUnsaved }),
       { initialProps: { value: { body: "gespeichert" } }, wrapper },
     );
     const typed = { body: "neu getippt" };
@@ -48,7 +46,10 @@ describe("a save refused because the session ended (T-58 P7b)", () => {
     expect(result.current.phase).toBe("error");
     expect(result.current.signInRequired).toBe(true);
     expect(result.current.isDirty()).toBe(true);
-    expect(onSessionEnded).toHaveBeenCalledWith(typed);
+    expect(onUnsaved).toHaveBeenCalledWith(typed, {
+      kind: "failed",
+      reason: expect.any(ApplicationGatewayError),
+    });
   });
 
   it("saves on retry after signing in again and lets go of the draft", async () => {
@@ -73,9 +74,9 @@ describe("a save refused because the session ended (T-58 P7b)", () => {
 
   it("does not ask to sign in for any other failure, as in local mode", async () => {
     const save = vi.fn().mockRejectedValue(new TypeError("Network connection failed"));
-    const onSessionEnded = vi.fn();
+    const onUnsaved = vi.fn();
     const { result, rerender } = renderHook(
-      ({ value }) => useAutosave(value, save, undefined, { onSessionEnded }),
+      ({ value }) => useAutosave(value, save, undefined, { onUnsaved }),
       { initialProps: { value: { body: "gespeichert" } }, wrapper },
     );
     rerender({ value: { body: "neu" } });
@@ -83,7 +84,8 @@ describe("a save refused because the session ended (T-58 P7b)", () => {
 
     expect(result.current.phase).toBe("error");
     expect(result.current.signInRequired).toBe(false);
-    expect(onSessionEnded).not.toHaveBeenCalled();
+    // Handed over all the same; whether it is a moment to keep a draft is keepsDraft's to say.
+    expect(onUnsaved).toHaveBeenCalledOnce();
   });
 });
 
@@ -94,11 +96,9 @@ describe("a save refused because the account is over its world limit (F-268-18)"
 
   it("shows the German quota sentence and keeps the unsaved text as a draft", async () => {
     const save = vi.fn().mockRejectedValue(overQuota());
+    const onUnsaved = vi.fn();
     const { result, rerender } = renderHook(
-      ({ value }) =>
-        useAutosave(value, save, undefined, {
-          onQuotaExceeded: (unsaved) => writeDraft(ADA, "manuscript", unsaved, 3),
-        }),
+      ({ value }) => useAutosave(value, save, undefined, { onUnsaved }),
       { initialProps: { value: { body: "gespeichert" } }, wrapper },
     );
     const typed = { body: "neu getippt" };
@@ -112,69 +112,54 @@ describe("a save refused because the account is over its world limit (F-268-18)"
     );
     expect(result.current.signInRequired).toBe(false);
     expect(result.current.isDirty()).toBe(true);
-    expect(readDraft(ADA, "manuscript")).toMatchObject({ value: typed, baseRevision: 3 });
+    expect(onUnsaved).toHaveBeenCalledWith(typed, {
+      kind: "failed",
+      reason: expect.any(ApplicationGatewayError),
+    });
+    expect(keepsDraft(overQuota())).toBe(true);
   });
 });
 
-describe("the draft kept on this device", () => {
-  it("survives in local storage under the user, the world and the family", () => {
-    expect(writeDraft(ADA, "manuscript", { chapters: [] }, 7)).toBe(true);
-
-    const stored = localStorage.getItem(draftKey(ADA, "manuscript"));
-    expect(stored).not.toBeNull();
-    expect(draftKey(ADA, "manuscript")).toContain("ada");
-    expect(draftKey(ADA, "manuscript")).toContain("world-a");
-    expect(readDraft(ADA, "manuscript")).toMatchObject({
+describe("a draft kept up to 3.26.2", () => {
+  it("is still found under the user, the world and the family, and by nobody else", () => {
+    seedV1Draft(ADA, "manuscript", { chapters: [] }, 7);
+    expect(keptDraft(ADA, "manuscript")).toMatchObject({
       family: "manuscript",
       baseRevision: 7,
       value: { chapters: [] },
     });
-    expect(readDraft(ADA, "figures")).toBeNull();
-    expect(readDraft({ ...ADA, worldId: "world-b" }, "manuscript")).toBeNull();
-  });
-
-  it("is never offered to another user on the same device", () => {
-    writeDraft(ADA, "manuscript", { chapters: [] }, 7);
-    expect(readDraft(BEN, "manuscript")).toBeNull();
-  });
-
-  it("is not kept at all without a signed-in user (local mode)", () => {
-    expect(writeDraft(null, "manuscript", { chapters: [] }, 7)).toBe(false);
-    expect(localStorage.length).toBe(0);
+    expect(keptDraft(ADA, "figures")).toBeNull();
+    expect(keptDraft({ ...ADA, worldId: "world-b" }, "manuscript")).toBeNull();
+    expect(keptDraft(BEN, "manuscript")).toBeNull();
   });
 
   it("goes when it is removed, and signing out removes every world's draft of that user", () => {
-    writeDraft(ADA, "manuscript", { chapters: [] }, 1);
-    writeDraft({ ...ADA, worldId: "world-b" }, "figures", { nodes: [] }, 2);
-    writeDraft(BEN, "manuscript", { chapters: [] }, 3);
+    seedV1Draft(ADA, "manuscript", { chapters: [] }, 1);
+    seedV1Draft({ ...ADA, worldId: "world-b" }, "figures", { nodes: [] }, 2);
+    seedV1Draft(BEN, "manuscript", { chapters: [] }, 3);
 
     removeDraft(ADA, "manuscript");
-    expect(readDraft(ADA, "manuscript")).toBeNull();
-    expect(readDraft({ ...ADA, worldId: "world-b" }, "figures")).not.toBeNull();
+    expect(keptDraft(ADA, "manuscript")).toBeNull();
+    expect(keptDraft({ ...ADA, worldId: "world-b" }, "figures")).not.toBeNull();
 
     removeAllDrafts("ada");
-    expect(readDraft({ ...ADA, worldId: "world-b" }, "figures")).toBeNull();
-    expect(readDraft(BEN, "manuscript")).not.toBeNull();
+    expect(keptDraft({ ...ADA, worldId: "world-b" }, "figures")).toBeNull();
+    expect(keptDraft(BEN, "manuscript")).not.toBeNull();
   });
 
-  it("leaves saving as it was when the store throws", () => {
+  it("leaves everything as it was when the store throws", () => {
     const preferences = quiltorClient.platform.preferences;
-    vi.spyOn(preferences, "set").mockImplementation(() => {
-      throw new DOMException("QuotaExceededError");
-    });
-    vi.spyOn(preferences, "get").mockImplementation(() => {
-      throw new DOMException("SecurityError");
-    });
-    vi.spyOn(preferences, "remove").mockImplementation(() => {
-      throw new DOMException("SecurityError");
-    });
-
-    expect(writeDraft(ADA, "manuscript", { chapters: [] }, 1)).toBe(false);
-    expect(readDraft(ADA, "manuscript")).toBeNull();
+    for (const method of ["set", "get", "remove", "setDurable", "keys"] as const)
+      vi.spyOn(preferences, method).mockImplementation(() => {
+        throw new DOMException("SecurityError");
+      });
+    expect(keptDraft(ADA, "manuscript")).toBeNull();
     expect(() => removeDraft(ADA, "manuscript")).not.toThrow();
     expect(() => removeAllDrafts("ada")).not.toThrow();
   });
+});
 
+describe("what a draft changes", () => {
   it("names the chapters a draft changes, adds or removes", () => {
     const loaded = {
       chapters: [
@@ -194,6 +179,32 @@ describe("the draft kept on this device", () => {
       "Der Hafen",
       "Ohne Titel",
       "Gestrichen",
+    ]);
+  });
+});
+
+describe("what a draft changes, against the same world loaded again (D-F-R2-3)", () => {
+  it("names only the chapter with new text, not every chapter with a mention", async () => {
+    const { buildExampleWorld } = await import("../../../../../tests/world/index.mjs");
+    const world = buildExampleWorld("de", { include: ["base"] });
+    // Each load gives the mentions it finds in the text ids of their own.
+    const load = () =>
+      linkedDocuments(
+        world.manuscript as unknown as Manuscript,
+        world.figures as unknown as FigureState,
+        world.storyboards as unknown as StoryboardState,
+      ).manuscript;
+    const earlier = load();
+    const draft = {
+      ...earlier,
+      chapters: earlier.chapters.map((chapter, index) =>
+        index === 0 ? { ...chapter, body: `${chapter.body} Ein neuer Satz.` } : chapter,
+      ),
+    };
+    const loaded = load();
+    expect(loaded.chapters.filter((chapter) => chapter.mentions?.length).length).toBeGreaterThan(1);
+    expect(draftChanges("manuscript", draft, loaded, "Ohne Titel")).toEqual([
+      earlier.chapters[0].title,
     ]);
   });
 });

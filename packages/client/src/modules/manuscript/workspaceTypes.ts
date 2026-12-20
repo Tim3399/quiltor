@@ -26,6 +26,13 @@ export interface TextWorkspaceProps {
   figures: FigureState;
   orphanedMentions?: number;
   onChange: (value: Manuscript) => void;
+  /** Changes the manuscript as it is by then; void outside the given epoch. */
+  onUpdate?: (
+    next: (manuscript: Manuscript) => Manuscript,
+    options?: { onlyInEpoch?: number },
+  ) => void;
+  /** Counts the texts that came from outside the editor; see `useHistoryState`. */
+  epoch?: number;
   onOpenEntity?: (target: { workspace: Workspace; id: string }) => void;
   currentChapterId?: string;
   onCurrentChapterId?: (chapterId: string) => void;

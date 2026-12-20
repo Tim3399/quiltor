@@ -10,6 +10,10 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const DIALOG = "Versionen & Sicherungen";
 
+// The dialog's answers wait while another worker's world is made under the same lock, which took
+// six seconds once (D-419). These tests are about the look: they wait for the answer.
+const ANSWERED = { timeout: 20_000 };
+
 const tabs = [
   {
     name: "Versionen",
@@ -106,8 +110,8 @@ for (const theme of ["light", "dark"] as const) {
         "aria-selected",
         "true",
       );
-      await expect(dialog).toContainText(tab.ready);
-      await expect(dialog.getByText("Cloud-Stand wird geprüft …")).toHaveCount(0);
+      await expect(dialog).toContainText(tab.ready, ANSWERED);
+      await expect(dialog.getByText("Cloud-Stand wird geprüft …")).toHaveCount(0, ANSWERED);
       await expectContained(page, dialog);
       await dialog.screenshot({
         path: testInfo.outputPath(`versions-dialog-${tab.name}-${theme}.png`),
@@ -120,7 +124,7 @@ for (const theme of ["light", "dark"] as const) {
   }, testInfo) => {
     const dialog = await openDialog(page, theme, false);
     await expect(dialog.getByRole("tab")).toHaveText(["Versionen", "Automatische Sicherungen"]);
-    await expect(dialog).toContainText(tabs[0].ready);
+    await expect(dialog).toContainText(tabs[0].ready, ANSWERED);
     await expectContained(page, dialog);
     await dialog.screenshot({
       path: testInfo.outputPath(`versions-dialog-without-sync-${theme}.png`),

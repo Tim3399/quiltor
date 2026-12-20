@@ -11,6 +11,7 @@ import contextlib
 import errno
 import http.client
 import io
+import itertools
 import json
 import logging
 import os
@@ -23,6 +24,8 @@ import unittest
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
+
+import _isolation  # noqa: F401
 
 from quiltor.application.documents.ports import RevisionConflict
 from quiltor.application.errors import (
@@ -45,6 +48,35 @@ SOURCE = ROOT / "src" / "quiltor"
 GENERATED_ID = re.compile(r"[a-z2-7]{16}")
 UNKNOWN_WORLD = "0" * 32
 CANARY = "CANARY-7f3a"
+
+# On Windows errno.ESTALE is WSAESTALE (10070), a socket code: no file reports it (F-547-7).
+FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
+
+
+# The errno CPython derives on Windows from each Win32 code the tests use (PC/errmap.h).
+WIN32_ERRNO = {
+    **dict.fromkeys((3, 53, 67), errno.ENOENT),
+    **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
+    **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
+    10024: errno.EMFILE,
+    10053: errno.ECONNABORTED,
+    10054: errno.ECONNRESET,
+}
+
+
+def win32_error(winerror: int, message: str, path: str | None) -> OSError:
+    """A Win32 failure as a failed call builds it, on every platform.
+
+    On Windows this is CPython's own constructor. Elsewhere it ignores `winerror`, so the
+    error is built from the errno Windows would derive (which also picks the subclass) and
+    `winerror` is set by hand; the product reads both.
+    """
+
+    if os.name == "nt":
+        return OSError(None, message, path, winerror)
+    error = OSError(WIN32_ERRNO[winerror], message, path)
+    cast(Any, error).winerror = winerror
+    return error
 
 
 class _Capture(logging.Handler):
@@ -423,6 +455,33 @@ class WorldResolutionTests(_LiveServer):
             self.assertEqual(answered, 403)
             self.assertEqual(self.only("world.resolve_failed")["reason"], "forbidden")
 
+        with self.subTest(reason="storage"):
+            self.fresh()
+            with patch.object(
+                type(self.application),
+                "resolve_world",
+                side_effect=PermissionError(errno.EACCES, "denied"),
+            ):
+                answered, _, _ = self.request("GET", f"/api/manuscript?world={self.world_id}")
+            self.assertEqual(answered, 503)
+            self.assertEqual(self.only("world.resolve_failed")["reason"], "storage")
+
+        # F-547-6: a share that is gone names itself by its Win32 code, whatever the type
+        # CPython gives it (53 and 67 a FileNotFoundError, 64 a plain OSError).
+        for winerror in (53, 67, 64):
+            with self.subTest(reason="storage", winerror=winerror):
+                self.fresh()
+                with patch.object(
+                    type(self.application),
+                    "resolve_world",
+                    side_effect=win32_error(winerror, "gone", None),
+                ):
+                    answered, _, raw = self.request("GET", f"/api/manuscript?world={self.world_id}")
+                self.assertEqual(answered, 503)
+                self.assertEqual(json.loads(raw)["error"]["code"], "storage.unavailable")
+                self.assertEqual(self.only("world.resolve_failed")["reason"], "storage")
+                self.assertEqual(self.lines("http.unhandled"), [])
+
     def test_a_world_the_request_only_names_is_not_its_world(self):
         self.fresh()
         status, _, _ = self.request("GET", f"/api/manuscript?world={UNKNOWN_WORLD}")
@@ -532,6 +591,91 @@ class UnhandledTests(_LiveServer):
         self.assertEqual(unhandled["status"], 200)
         self.assertNotIn(CANARY, repr(self.capture.lines))
 
+    def _write_fails(self, raised: Exception, *, began: bool, caught: bool = False) -> None:
+        """A route whose answer cannot be written: `raised` comes out of the socket.
+
+        `caught`: the route catches it itself and hands it to send_exception, as the
+        routes that guard their own reading and writing do (F-R2-4-1).
+        """
+
+        def writes(handler, request, app):
+            try:
+                if began:
+                    handler.send_response(200)
+                    handler.send_header("Content-Length", "10")
+                    handler.end_headers()
+                raise raised
+            except Exception as exc:
+                if not caught:
+                    raise
+                handler.send_exception(exc)
+
+        logged_before = self.fresh()
+        with patch.dict(api_routes.GET, {"/api/test-writes": api_routes.Registration(writes)}):
+            with contextlib.suppress(http.client.HTTPException, OSError):
+                self.request("GET", "/api/test-writes")
+            self.wait_logged(lambda ids: len(ids) > logged_before)
+
+    def client_gone_errors(self) -> list[Exception]:
+        return [
+            BrokenPipeError(errno.EPIPE, CANARY),
+            ConnectionResetError(errno.ECONNRESET, CANARY),
+            ConnectionAbortedError(errno.ECONNABORTED, CANARY),
+            win32_error(10053, CANARY, None),
+            win32_error(10054, CANARY, None),
+        ]
+
+    def test_a_browser_that_walked_away_is_no_unhandled_failure(self):
+        """D-F-R2-4: a cancelled upload whose answer meets a closed socket."""
+        for caught in (False, True):
+            for began in (False, True):
+                for raised in self.client_gone_errors():
+                    with self.subTest(caught=caught, began=began, error=repr(raised)):
+                        self._write_fails(raised, began=began, caught=caught)
+                        self.assertEqual(self.lines("http.unhandled"), [])
+                        self.assertEqual(self.lines("storage.failed"), [])
+                        errors = [line for line in self.capture.lines if line["level"] == "error"]
+                        self.assertEqual(errors, [])
+
+    def test_a_browser_that_walked_away_counts_alike_caught_or_not(self):
+        """F-R2-4-3: a route that catches the error itself counts no success."""
+        metrics = self.application.observability.metrics
+        counted: list[dict[str, str]] = []
+
+        def increment(name: str, value: int = 1, **labels: str) -> None:
+            if name == "http_requests_total" and labels.get("route") == "/api/test-writes":
+                counted.append(labels)
+
+        for caught, began in itertools.product((False, True), repeat=2):
+            for raised in self.client_gone_errors():
+                with self.subTest(caught=caught, began=began, error=repr(raised)):
+                    counted.clear()
+                    with patch.object(metrics, "increment", side_effect=increment):
+                        self._write_fails(raised, began=began, caught=caught)
+                    self.assertEqual(len(counted), 1, counted)
+                    self.assertEqual(counted[0]["outcome"], "failure")
+                    self.assertEqual(counted[0]["error_type"], type(raised).__name__)
+                    self.assertNotIn("status", counted[0])
+                    self.assertEqual(self.only("http.access")["status"], 200 if began else 0)
+
+    def test_another_write_failure_stays_unhandled(self):
+        for caught, began in itertools.product((False, True), repeat=2):
+            with self.subTest(caught=caught, began=began):
+                self._write_fails(ValueError(CANARY), began=began, caught=caught)  # closed file
+                line = self.only("http.unhandled")
+                self.assertEqual(line["level"], "error")
+                self.assertEqual(line["error_type"], "ValueError")
+
+    def test_handle_error_skips_a_browser_that_walked_away(self):
+        for raised in self.client_gone_errors():
+            with self.subTest(error=repr(raised)):
+                self.fresh()
+                try:
+                    raise raised
+                except OSError:
+                    self.httpd.handle_error(cast(Any, None), ("127.0.0.1", 0))
+                self.assertEqual(self.lines("http.unhandled"), [])
+
     def test_handle_error_writes_a_structured_line_instead_of_a_plain_traceback(self):
         self.fresh()
         stderr = io.StringIO()
@@ -618,12 +762,114 @@ class StorageFailureTests(_LiveServer):
 
     def test_failures_that_are_not_storage_failures_write_no_line(self):
         for error in (
-            PermissionError(errno.EACCES, "denied"),
+            PermissionError("denied"),
             FileNotFoundError(errno.ENOENT, "x"),
         ):
             with self.subTest(type(error).__name__):
                 self.fail_with(error)
                 self.assertEqual(self.lines("storage.failed"), [])
+
+    def test_a_file_the_system_refuses_is_logged_without_its_path(self):
+        status, body = self.fail_with(
+            PermissionError(errno.EACCES, CANARY, f"/private/{CANARY}.sqlite3")
+        )
+        line = self.only("storage.failed")
+        self.assertEqual(status, 503)
+        self.assertEqual((line["code"], line["errno_name"]), ("storage.read_only", "EACCES"))
+        self.assert_body_unchanged(body, http_errors.for_status(503, code=line["code"]), line)
+        self.assertNotIn(CANARY, repr(self.capture.lines))
+        self.assertNotIn("/private", repr(self.capture.lines))
+
+    def test_a_blocked_connection_writes_no_storage_line(self):
+        blocked = PermissionError(errno.EACCES, "blocked")
+        cast(Any, blocked).winerror = 10013
+        status, _ = self.fail_with(blocked)
+        self.assertEqual(status, 500)
+        self.assertEqual(self.lines("storage.failed"), [])
+
+    def unreachable(self, error: Exception) -> dict:
+        """The disk is gone for now: 503, retryable, its cause logged, no defect (T-547)."""
+
+        status, body = self.fail_with(error)
+        line = self.only("storage.failed")
+        self.assertEqual(status, 503)
+        self.assertEqual(body["error"]["code"], "storage.unavailable")
+        self.assertIs(body["error"]["retryable"], True)
+        self.assertEqual(line["code"], "storage.unavailable")
+        self.assertEqual(self.lines("http.unhandled"), [])
+        self.assertNotIn(CANARY, repr(self.capture.lines))
+        return line
+
+    def test_a_disk_that_cannot_be_reached_is_no_defect(self):
+        for number in (errno.EIO, *FILE_ESTALE, errno.EMFILE, errno.ENFILE):
+            with self.subTest(errno.errorcode[number]):
+                line = self.unreachable(OSError(number, CANARY, f"/private/{CANARY}"))
+                self.assertEqual(line["errno"], number)
+        for raw_code, name in (
+            (sqlite3.SQLITE_IOERR, "SQLITE_IOERR"),
+            (sqlite3.SQLITE_IOERR_READ, "SQLITE_IOERR_READ"),
+            (sqlite3.SQLITE_IOERR_WRITE, "SQLITE_IOERR_WRITE"),
+        ):
+            with self.subTest(name):
+                line = self.unreachable(self.sqlite_error(raw_code, name))
+                self.assertEqual(line["sqlite_code"], raw_code)
+
+    def test_a_drive_windows_reports_gone_is_no_defect(self):
+        for winerror in (21, 53, 55, 59, 64, 67, 121, 1117, 1167):
+            with self.subTest(winerror=winerror):
+                # CPython's own constructor for a Win32 failure, as a failed call builds it.
+                line = self.unreachable(win32_error(winerror, CANARY, f"/private/{CANARY}"))
+                self.assertIn("errno", line)
+
+    def test_the_other_storage_states_are_no_defect_either(self):
+        # D-674: a full, read-only or held disk reaching the dispatcher is no defect.
+        for error in (
+            OSError(errno.ENOSPC, CANARY),
+            OSError(errno.EROFS, CANARY),
+            OSError(errno.EBUSY, CANARY),
+            self.sqlite_error(sqlite3.SQLITE_FULL, "SQLITE_FULL"),
+            self.sqlite_error(sqlite3.SQLITE_BUSY, "SQLITE_BUSY"),
+        ):
+            with self.subTest(repr(error)):
+                status, _ = self.fail_with(error)
+                self.assertEqual(status, 503)
+                self.assertEqual(self.lines("http.unhandled"), [])
+                self.only("storage.failed")
+
+    def test_a_refusal_and_a_file_sqlite_cannot_open_keep_their_defect_line(self):
+        # T-545: what the system refuses stays a failure. CANTOPEN may be a wrong path.
+        for error, code in (
+            (PermissionError(errno.EACCES, CANARY, f"/private/{CANARY}"), "storage.read_only"),
+            (self.sqlite_error(sqlite3.SQLITE_CANTOPEN, "SQLITE_CANTOPEN"), "storage.unavailable"),
+        ):
+            with self.subTest(code):
+                status, body = self.fail_with(error)
+                self.assertEqual((status, body["error"]["code"]), (503, code))
+                self.assertEqual(len(self.lines("http.unhandled")), 1)
+
+    def test_a_socket_code_stays_a_defect(self):
+        # F-547-7: a Winsock code says nothing about a disk.
+        for error in (win32_error(10024, CANARY, None), OSError(10070, CANARY)):
+            with self.subTest(errno=error.errno):
+                status, body = self.fail_with(error)
+                self.assertEqual(
+                    (status, body["error"]["code"]), (500, "application.internal_error")
+                )
+                self.assertEqual(len(self.lines("http.unhandled")), 1)
+                self.assertEqual(self.lines("storage.failed"), [])
+
+    def test_a_short_read_and_a_defect_stay_a_500_with_one_unhandled_line(self):
+        for error in (
+            self.sqlite_error(sqlite3.SQLITE_IOERR_SHORT_READ, "SQLITE_IOERR_SHORT_READ"),
+            RuntimeError(CANARY),
+            MemoryError(),
+        ):
+            with self.subTest(type(error).__name__):
+                status, body = self.fail_with(error)
+                self.assertEqual(
+                    (status, body["error"]["code"]), (500, "application.internal_error")
+                )
+                self.assertEqual(len(self.lines("http.unhandled")), 1)
 
     def test_the_log_fields_never_reach_the_response_payload(self):
         error = http_errors.from_exception(self.sqlite_error(sqlite3.SQLITE_FULL, "SQLITE_FULL"))

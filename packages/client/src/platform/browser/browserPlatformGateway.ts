@@ -31,6 +31,24 @@ export const browserPreferences: PreferenceStore = {
       // See set(): a blocked persistence layer must not prevent the app from opening.
     }
   },
+  setDurable(key, value) {
+    try {
+      globalThis.localStorage.setItem(key, value);
+      return globalThis.localStorage.getItem(key) === value;
+    } catch {
+      return false;
+    }
+  },
+  keys() {
+    try {
+      const { localStorage } = globalThis;
+      return Array.from({ length: localStorage.length }, (_, index) =>
+        localStorage.key(index),
+      ).filter((key) => key !== null);
+    } catch {
+      return [];
+    }
+  },
 };
 
 export const browserClipboard: ClipboardGateway = {

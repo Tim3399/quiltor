@@ -67,6 +67,37 @@ describe("explicit autosave flush", () => {
     expect(result.current.phase).toBe("saved");
   });
 
+  it("stays dirty while a save is out and after a conflict, and is clean once given up", async () => {
+    let refuse!: (reason: unknown) => void;
+    const save = vi.fn().mockImplementationOnce(
+      () =>
+        new Promise<void>((_resolve, reject) => {
+          refuse = reject;
+        }),
+    );
+    const { result, rerender } = renderHook(({ value }) => useAutosave(value, save), {
+      initialProps: { value: { body: "saved" } },
+      wrapper,
+    });
+    const draft = { body: "unsaved" };
+    rerender({ value: draft });
+    expect(result.current.isDirty()).toBe(true);
+    let flushed!: Promise<void>;
+    await act(async () => {
+      flushed = result.current.flush();
+    });
+    expect(result.current.isDirty()).toBe(true);
+    await act(async () => {
+      refuse(new ApplicationGatewayError("changed", "document.conflict", { category: "conflict" }));
+      await expect(flushed).rejects.toThrow("changed");
+    });
+    expect(result.current.isDirty()).toBe(true);
+    act(() => {
+      expect(result.current.replace(draft, { body: "persisted" })).toBe(true);
+    });
+    expect(result.current.isDirty()).toBe(false);
+  });
+
   it("handles background save rejection without an unhandled promise", async () => {
     vi.useFakeTimers();
     const save = vi.fn().mockRejectedValue(new Error("Server unavailable"));

@@ -7,6 +7,8 @@ from typing import Any, cast
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
 
+import _isolation  # noqa: F401
+
 from quiltor.application.manuscript_export import ExportLimitExceeded, InvalidExportContent
 from quiltor.infrastructure.exporting import epub as epub_export
 from quiltor.infrastructure.exporting.docx import ExportChapter

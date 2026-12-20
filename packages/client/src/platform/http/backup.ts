@@ -153,9 +153,11 @@ export function createBackupHttpGateway(state: HttpApplicationState): BackupGate
           withWorldQuery(state, `/api/backups/preview?name=${encodeURIComponent(name)}`),
         ),
       ),
-    restore: async (name: string) =>
+    restore: async (name: string, requestKey: string) =>
       restoreResult(
-        await postJson<unknown>("/api/backups/restore", withWorldBody(state, { name })),
+        await postJson<unknown>("/api/backups/restore", withWorldBody(state, { name }), undefined, {
+          "Idempotency-Key": requestKey,
+        }),
       ),
   };
 }

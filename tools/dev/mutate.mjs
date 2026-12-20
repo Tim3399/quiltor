@@ -1,5 +1,6 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { constants } from "node:os";
 import { delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -10,18 +11,35 @@ import { fileURLToPath } from "node:url";
  * anything was right. That has already happened in this tree: a geometry test passed while
  * the bug was back in, because the column it measured was not on screen at all.
  *
- *   node tools/dev/mutate.mjs <file> --from "<text>" --to "<text>" -- <command ...>
+ *   node tools/dev/mutate.mjs <file> --from "<text>" --to "<text>" [--no-baseline] -- <command ...>
  *
- * Success here means the command fails. The file is restored afterwards, even if the
- * command crashes or somebody interrupts.
+ * The command runs twice: first on the file as it is, where it must pass, then with the text
+ * replaced, where it must fail. Without the first run a mistyped command counted as a bite:
+ * it failed, only not because of the change (T-520). `--no-baseline` leaves the first run out
+ * and the verdict then says that the proof is incomplete.
+ *
+ * Exit codes: 0 the command failed with the change, 1 it passed all the same, 2 nothing was
+ * checked (wrong arguments, text not found, command not startable, file changed meanwhile),
+ * 5 the command is already red without the change. 128 + the signal after an interruption.
+ *
+ * The file is restored afterwards, even if the command crashes or somebody interrupts with
+ * SIGINT, SIGTERM or SIGHUP. Nothing can be restored after SIGKILL, nor after a kill from
+ * outside on Windows: that is how gate.mjs ends a run over its time limit.
  *
  * Every argument after -- reaches the command exactly as this script received it. No shell
  * sits in between: a shell would re-split and re-interpret the arguments, and on Windows
  * cmd.exe turned `bash -c "exit 1"` into `bash -c exit 1` -- a command that passes, so a
- * mutation that was never checked read as "does not bite". See runCommand below.
+ * mutation that was never checked read as "does not bite". See commandLine below.
  */
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const EXIT_ALREADY_RED = 5;
+// How much of the red run is shown again beside the verdict.
+const TAIL_LINES = 30;
+const TAIL_BYTES = 64 * 1024;
+// How long output may still come after the command ended: a process it left behind can hold
+// the pipes open for ever.
+const DRAIN_MS = 2000;
 
 function fail(text) {
   console.error(text);
@@ -36,12 +54,16 @@ const [file, ...rest] = args.slice(0, separator);
 const command = args.slice(separator + 1);
 if (!file || !command.length) fail("Usage: mutate.mjs <file> --from X --to Y -- <command>");
 
-const optionValue = (name) => {
-  const at = rest.indexOf(name);
-  return at < 0 ? undefined : rest[at + 1];
-};
-const from = optionValue("--from");
-const to = optionValue("--to") ?? "";
+let from;
+let to = "";
+let baseline = true;
+while (rest.length) {
+  const option = rest.shift();
+  if (option === "--from") from = rest.shift();
+  else if (option === "--to") to = rest.shift() ?? "";
+  else if (option === "--no-baseline") baseline = false;
+  else fail(`Unknown argument before the --: ${option}`);
+}
 if (from === undefined)
   fail("--from is missing: without the text to replace there is nothing to do.");
 
@@ -52,40 +74,128 @@ if (!original.includes(from)) fail(`Not found in ${file}: ${from.slice(0, 60)}`)
 const occurrences = original.split(from).length - 1;
 console.log(`${file}: ${occurrences}× "${from.slice(0, 50)}" -> "${to.slice(0, 50)}"`);
 
-let restored = false;
+let mutated = false;
 function restore() {
-  if (restored) return;
-  restored = true;
+  if (!mutated) return;
+  mutated = false;
   writeFileSync(path, original);
   console.log(`${file} restored.`);
 }
+let running;
 process.on("exit", restore);
-process.on("SIGINT", () => process.exit(130));
-
-writeFileSync(path, original.split(from).join(to));
-
-const run = runCommand(command[0], command.slice(1));
-restore();
-
-if (run.error) {
-  // The command never ran, so it says nothing about the mutation either way.
-  console.error(`Could not start ${command[0]}: ${run.error.message}`);
-  process.exit(2);
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  process.on(signal, () => {
+    restore();
+    running?.kill(signal);
+    process.exit(128 + constants.signals[signal]);
+  });
 }
 
-console.log("");
-if (run.status === 0) {
-  console.log("The command passed even though the change was undone.");
-  console.log("So the test does not check what it claims to check.");
-  process.exitCode = 1;
-} else {
-  const how = run.status === null ? `signal ${run.signal}` : `code ${run.status}`;
-  console.log(`The command failed (${how}) -- the test bites.`);
-  process.exitCode = 0;
+process.exitCode = await check();
+
+async function check() {
+  if (baseline) {
+    console.log("--- 1 of 2: without the change, must pass");
+    const clean = await runCommand(command[0], command.slice(1));
+    if (clean.error) return notStarted(clean);
+    if (clean.status !== 0) {
+      console.log(`\nThe command already fails without the change (${how(clean)}).`);
+      console.log(`So it says nothing about the change. ${file} was not touched.`);
+      return EXIT_ALREADY_RED;
+    }
+    // Restoring writes back what was read above, so an edit made meanwhile would be lost.
+    if (readFileSync(path, "utf8") !== original) {
+      console.error(`${file} changed during the first run. Nothing was checked.`);
+      return 2;
+    }
+    console.log("--- 2 of 2: with the change, must fail");
+  }
+
+  mutated = true;
+  writeFileSync(path, original.split(from).join(to));
+  const run = await runCommand(command[0], command.slice(1));
+  restore();
+  // The command never ran, so it says nothing about the mutation either way.
+  if (run.error) return notStarted(run);
+
+  console.log("");
+  if (run.status === 0) {
+    console.log("The command passed even though the change was undone.");
+    console.log("So the test does not check what it claims to check.");
+    return 1;
+  }
+  // Once more, beside the verdict: a log that keeps stdout and stderr apart has the reason
+  // somewhere else, and a reason nobody sees is how a usage error passed for a bite.
+  console.log("--- the end of the red run");
+  console.log(run.tail);
+  console.log("---");
+  if (baseline) {
+    console.log(`The command failed (${how(run)}) -- the test bites.`);
+  } else {
+    console.log(`The command failed (${how(run)}). INCOMPLETE: --no-baseline left out the run`);
+    console.log("without the change, so nothing shows that the command passes there.");
+  }
+  return 0;
+}
+
+function how(run) {
+  return run.status === null ? `signal ${run.signal}` : `code ${run.status}`;
+}
+
+function notStarted(run) {
+  console.error(`Could not start ${command[0]}: ${run.error.message}`);
+  return 2;
 }
 
 /*
- * Runs the command without a shell, so its arguments arrive unchanged.
+ * Starts the command, passes its output on as it comes and keeps the end of it.
+ *
+ * Not spawnSync: that blocks this process until the command is over, and a signal sent to
+ * it alone would be handled only then.
+ */
+function runCommand(program, programArgs) {
+  return new Promise((done) => {
+    const [found, args, options] = commandLine(program, programArgs);
+    const child = spawn(found, args, {
+      ...options,
+      cwd: ROOT,
+      stdio: ["inherit", "pipe", "pipe"],
+    });
+    running = child;
+    let kept = Buffer.alloc(0);
+    for (const [stream, target] of [
+      [child.stdout, process.stdout],
+      [child.stderr, process.stderr],
+    ]) {
+      stream.on("data", (chunk) => {
+        target.write(chunk);
+        kept = Buffer.concat([kept, chunk]).subarray(-TAIL_BYTES);
+      });
+    }
+    let over = false;
+    const finish = (result) => {
+      if (over) return;
+      over = true;
+      running = undefined;
+      child.stdout.destroy();
+      child.stderr.destroy();
+      const lines = kept.toString("utf8").trimEnd().split(/\r?\n/);
+      done({ ...result, tail: lines.slice(-TAIL_LINES).join("\n") || "(no output)" });
+    };
+    child.on("error", (error) => finish({ error }));
+    child.on("exit", (status, signal) => {
+      const drained = setTimeout(() => finish({ status, signal }), DRAIN_MS);
+      child.on("close", () => {
+        clearTimeout(drained);
+        finish({ status, signal });
+      });
+    });
+  });
+}
+
+/*
+ * What to start so that the command runs without a shell and its arguments arrive unchanged:
+ * program, arguments, options.
  *
  * On Linux and macOS that is all there is to it. On Windows two things need doing by hand,
  * because a shell used to do them:
@@ -103,19 +213,18 @@ if (run.status === 0) {
  *
  * Any other program is started directly, and Node quotes its arguments itself.
  */
-function runCommand(program, programArgs) {
-  const options = { cwd: ROOT, stdio: "inherit" };
-  if (process.platform !== "win32") return spawnSync(program, programArgs, options);
+function commandLine(program, programArgs) {
+  if (process.platform !== "win32") return [program, programArgs, {}];
 
   const found = findOnWindows(program);
-  if (!found || !/^\.(cmd|bat)$/i.test(extname(found)))
-    return spawnSync(found ?? program, programArgs, options);
+  if (!found || !/^\.(cmd|bat)$/i.test(extname(found))) return [found ?? program, programArgs, {}];
 
   const line = [escapeCmdMeta(found), ...programArgs.map(quoteForBatch)].join(" ");
-  return spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
-    ...options,
-    windowsVerbatimArguments: true,
-  });
+  return [
+    process.env.ComSpec || "cmd.exe",
+    ["/d", "/s", "/c", `"${line}"`],
+    { windowsVerbatimArguments: true },
+  ];
 }
 
 function findOnWindows(program) {

@@ -30,10 +30,25 @@ test("persistent E2E worlds are created only through the cleanup fixture", () =>
   assert.match(fixtureSource, /\/api\/worlds\/create/);
   assert.match(fixtureSource, /\/api\/worlds\/delete/);
   assert.match(fixtureSource, /await page\.close\(\)/);
-  assert.ok(
-    fixtureSource.indexOf("await page.close()") <
-      fixtureSource.indexOf("deleteRegisteredWorlds(page.request, testIds)"),
-    "the test page must close before its registered worlds are deleted",
+  const closed = fixtureSource.indexOf("await page.close()");
+  const deleted = fixtureSource.indexOf("deleteRegisteredWorlds(baseURL, testIds)");
+  assert.ok(deleted >= 0, "the fixture deletes the test's worlds on the test's own server");
+  assert.ok(closed < deleted, "the test page must close before its registered worlds are deleted");
+  // The browser may be gone by then: deleting goes through a request context of its own, and
+  // page.request is left to creating worlds.
+  const pageRequests = fixtureSource
+    .split("\n")
+    .filter((line) => line.includes("page.request") && !/^\s*(\*|\/\/)/.test(line));
+  assert.deepEqual(
+    pageRequests.filter((line) => !line.includes('page.request.post("/api/worlds/create"')),
+    [],
+    "the fixture must not delete worlds through page.request",
+  );
+  // A real server with real worlds may be running there.
+  assert.doesNotMatch(
+    fixtureSource,
+    /["'`][^"'`\n]*:8010/,
+    "the fixture must not fall back to :8010",
   );
 });
 

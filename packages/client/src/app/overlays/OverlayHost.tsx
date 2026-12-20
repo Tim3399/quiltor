@@ -1,7 +1,12 @@
-import { lazy } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { ConfirmDialog } from "../../design";
 import { useI18n } from "../../i18n";
-import { applyAssistantProposalsWithResult, loadAssistantDrawer } from "../../modules/assistant";
+import {
+  applyAssistantProposalsWithResult,
+  loadAssistantDrawer,
+  openJob,
+  readAssistantHistory,
+} from "../../modules/assistant";
 import { loadVersionsDialog } from "../../modules/history";
 import {
   isChapterInBook,
@@ -12,7 +17,9 @@ import {
 import { loadSearchDialog } from "../../modules/search";
 import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
+import type { OutcomeTracking } from "../../platform";
 import type { Workspace, WorkspaceTarget } from "../../shared";
+import { useInstanceCapabilities } from "../../shared/capabilities";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
 
 const AssistantDrawer = lazy(loadAssistantDrawer);
@@ -24,6 +31,21 @@ export type PendingEntityRename = {
   from: string;
   to: string;
 };
+
+/**
+ * Whether the opened world left a job running (T-421). The drawer is mounted closed for it then,
+ * so the conversation takes the job up again without the assistant being opened. Not before the
+ * account is known where one signs in (`signOut`): the history is the account's, and the drawer
+ * reads it once, when it mounts.
+ */
+function useOpenAssistantJob(accountSub: string | undefined, worldId: string): boolean {
+  const instance = useInstanceCapabilities();
+  const ready = instance !== null && (!instance.signOut || accountSub !== undefined);
+  return useMemo(
+    () => ready && openJob(readAssistantHistory(accountSub, worldId)) !== undefined,
+    [ready, accountSub, worldId],
+  );
+}
 
 export function OverlayHost({
   overlay,
@@ -46,10 +68,11 @@ export function OverlayHost({
   onCommand,
   flushAll,
   onDocumentsReplaced,
+  outcome,
   syncAvailable = false,
   versionsAvailable = true,
   pendingRename,
-  onManuscriptChange,
+  onManuscriptReplace,
   onCloseRename,
   onShowSetAside,
   onOpenChapterTrash,
@@ -75,49 +98,55 @@ export function OverlayHost({
   onCommand: (command: string) => void;
   flushAll: () => Promise<void>;
   onDocumentsReplaced: () => void;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
   /** Whether this server syncs with other devices (D-61): the sync tab and its command. */
   syncAvailable?: boolean;
   /** False while the open world is an example preview: the palette offers no versions. */
   versionsAvailable?: boolean;
   pendingRename: PendingEntityRename | null;
-  onManuscriptChange: (manuscript: Manuscript) => void;
+  onManuscriptReplace: (next: (manuscript: Manuscript) => Manuscript) => void;
   onCloseRename: () => void;
   onShowSetAside: () => void;
   onOpenChapterTrash: () => void;
 }) {
   const { t } = useI18n();
+  const openAssistantJob = useOpenAssistantJob(accountSub, worldId);
   return (
     <>
-      {assistantEverOpened && (
-        <AssistantDrawer
-          worldId={worldId}
-          accountSub={accountSub}
-          figures={figures}
-          chapters={orderedChapters(manuscript)}
-          chapterStatuses={
-            new Map([
-              ...manuscript.chapters
-                .filter((chapter) => !isChapterInBook(chapter))
-                .map((chapter) => [chapter.id, "set_aside" as const] as const),
-              ...(manuscript.trash ?? []).map(
-                (entry) => [entry.chapter.id, "deleted" as const] as const,
-              ),
-            ])
-          }
-          currentChapterId={currentChapterId}
-          open={assistantOpen}
-          onClose={onCloseAssistant}
-          onApply={(proposals) => {
-            const result = applyAssistantProposalsWithResult(figures, proposals, t);
-            if (result.appliedIndices.length) {
-              onAssistantFiguresChange(result.state);
-              onShowFigures();
+      {(assistantEverOpened || openAssistantJob) && (
+        // Its own boundary: loading the closed drawer must not blank the workspace meanwhile.
+        <Suspense fallback={null}>
+          <AssistantDrawer
+            worldId={worldId}
+            accountSub={accountSub}
+            figures={figures}
+            chapters={orderedChapters(manuscript)}
+            chapterStatuses={
+              new Map([
+                ...manuscript.chapters
+                  .filter((chapter) => !isChapterInBook(chapter))
+                  .map((chapter) => [chapter.id, "set_aside" as const] as const),
+                ...(manuscript.trash ?? []).map(
+                  (entry) => [entry.chapter.id, "deleted" as const] as const,
+                ),
+              ])
             }
-            return result;
-          }}
-          onNavigate={onNavigate}
-          onBeforeSend={flushAll}
-        />
+            currentChapterId={currentChapterId}
+            open={assistantOpen}
+            onClose={onCloseAssistant}
+            onApply={(proposals) => {
+              const result = applyAssistantProposalsWithResult(figures, proposals, t);
+              if (result.appliedIndices.length) {
+                onAssistantFiguresChange(result.state);
+                onShowFigures();
+              }
+              return result;
+            }}
+            onNavigate={onNavigate}
+            onBeforeSend={flushAll}
+          />
+        </Suspense>
       )}
       {overlay === "palette" && (
         <SearchDialog
@@ -143,6 +172,7 @@ export function OverlayHost({
           flush={flushAll}
           manuscript={manuscript}
           onDocumentsReplaced={onDocumentsReplaced}
+          outcome={outcome}
           syncAvailable={syncAvailable}
         />
       )}
@@ -156,8 +186,8 @@ export function OverlayHost({
           cancelLabel={t("cancel")}
           confirmLabel={t("updateMentions")}
           onConfirm={() => {
-            onManuscriptChange(
-              replaceEntityMentions(manuscript, pendingRename.id, pendingRename.to),
+            onManuscriptReplace((current) =>
+              replaceEntityMentions(current, pendingRename.id, pendingRename.to),
             );
             onCloseRename();
           }}

@@ -32,6 +32,30 @@
   white-space: nowrap;
 }
 
+/* The failed label is a toggletip button (A6a). It looks like the plain label; only the focus
+   ring shows that it can be reached. */
+.save-status-component__toggletip.ui-button {
+  min-height: 0;
+  max-width: 100%;
+  justify-content: flex-start;
+  gap: var(--spacing-compact-tight);
+  padding: 0;
+  border: 0;
+  background: var(--transparent);
+  color: inherit;
+  font-size: inherit;
+  cursor: help;
+}
+.save-status-component__toggletip.ui-button:hover:not(:disabled) {
+  background: var(--transparent);
+}
+/* The icon keeps the plain label's 15 px, not the button's icon slot. */
+.save-status-component__toggletip > .ui-button__icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
 .save-status-component[data-label-visibility="attention"] .save-status-component__state > span {
   display: none;
 }
@@ -126,6 +150,13 @@
 @media (max-width: 719px), (pointer: coarse) {
   .save-status-component {
     min-height: var(--control-touch);
+  }
+  /* The failed label is a touch target too. Its box grows to the touch height around the
+     one-line label, and the negative margin hands the growth back, so the layout and the look
+     stay as they are: the button has no background or border. */
+  .save-status-component__toggletip.ui-button {
+    min-height: var(--control-touch);
+    margin-block: calc((1lh - var(--control-touch)) / 2);
   }
 }
 

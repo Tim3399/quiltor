@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 from quiltor import resources
+from quiltor.infrastructure.inference import mlx_payload
 from quiltor.infrastructure.inference.model_store import model_store
 from quiltor.infrastructure.inference.runtimes import resolve_port, spawn_logged
 
@@ -32,18 +33,13 @@ def start(
     llama.cpp runtime in that case. Otherwise returns the spawned process
     and the path of the log its output is captured to.
     """
-    python = (
-        Path(binary_override)
-        if binary_override
-        else base / "runtime" / "mlx-venv" / "bin" / "python3"
-    )
+    venv = base / "runtime" / "mlx-venv"
+    python = Path(binary_override) if binary_override else venv / "bin" / "python3"
+    if not binary_override and mlx_payload.missing_packages(venv):
+        return None
     bridge = resources.sidecar_asset("inference/mlx/bridge.py")
     models_dir = model_store(base).mlx
-    models = (
-        sorted(p for p in models_dir.glob("*") if (p / "config.json").exists())
-        if models_dir.exists()
-        else []
-    )
+    models = mlx_payload.finished_models(models_dir)
     model = Path(model_override) if model_override else (models[0] if models else None)
     if not python.exists() or not bridge.exists() or not model or not model.exists():
         return None

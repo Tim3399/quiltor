@@ -24,6 +24,8 @@ export const assistant = {
   assistantInstalledByOperator: "Set up by the operator",
   installingAssistant: "Setting up … {percent}%",
   installingAssistantStep: "{phase} … {percent}%",
+  installingAssistantPending: "Setting up …",
+  installingAssistantStepPending: "{phase} …",
   installPhaseRuntime: "Downloading the runtime",
   installPhaseModel: "Downloading the language model",
   installPhaseVerifying: "Verifying",
@@ -44,8 +46,23 @@ export const assistant = {
   selectedChaptersScope: "the selected chapters",
   allChaptersScope: "the chapters in the book",
   requestAborted: "Request aborted.",
+  assistantLeftBeforeAnswer:
+    "You left the world before the answer arrived. “Try again” fetches it without asking twice.",
+  assistantJobErrorTimeout:
+    "The answer did not arrive in time. Try again, or ask a narrower question about fewer chapters.",
+  assistantJobErrorRuntimeUnavailable:
+    "The language model cannot be reached right now. Try again in a moment.",
+  assistantJobErrorContextTooLarge:
+    "The request is too large for the language model. Choose fewer chapters or start a new chat.",
+  assistantJobErrorTruncated:
+    "The answer grew too long and was cut off. Ask a narrower question or choose fewer chapters.",
+  assistantJobErrorValidation:
+    "The language model did not give a usable answer. Try again or phrase the question differently.",
+  assistantErrorUnreachable: "The server cannot be reached. Check your connection and try again.",
+  assistantJobErrorUnknown:
+    "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",
-  runInChapterGroups: "Run in chapter groups",
+  readAllChaptersInParts: "Read all chapters in parts",
   nProposals: "{n} proposals",
   applyAll: "Apply all",
   packageOnlyTogetherHelp:
@@ -67,6 +84,13 @@ export const assistant = {
   proposalGroupTimeline: "Timeline",
   proposalGroupPresence: "Presence",
   applyGroup: "Apply group",
+  candidateChoiceLabel: "Which element is meant?",
+  candidateUnchosen: "Not chosen yet",
+  candidateCreateNew: "Create new",
+  candidateChoiceHint:
+    "The name fits several elements. Choose which one is meant; nothing is created until then.",
+  candidateDependentHint:
+    "Depends on a proposal where you still have to choose which element is meant.",
   claimStatusLabel: "Classify statement",
   claimUnresolved: "Unresolved / ambiguous",
   claimObjectiveFact: "Objective world fact",
@@ -92,7 +116,7 @@ export const assistant = {
   proposalMoment: "Moment",
   proposalDirected: "Directed relationship",
   agentTraceSteps: "Trace ({n} steps)",
-  processingChapterGroups: "Processing chapter groups …",
+  processingChapterGroups: "Reading chapters …",
   assistantSearchingWorld: "Searching your world …",
   contextNChaptersForced: "Context: chapter selection ({n})",
   contextEntireWorld: "Context: entire world",
@@ -129,7 +153,7 @@ export const assistant = {
   duplicateElementExists:
     "“{name}” already exists, so I haven't proposed a duplicate element. You can extend its existing profile or relationships instead.",
   broadScopeMessage:
-    "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can work through it in chapter groups instead, locally an estimated {minMinutes}-{maxMinutes} minutes. Pick individual chapters, or let me work through it in groups.",
+    "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can read the chapters part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick individual chapters, or let me read all chapters in parts.",
   proseRefusal:
     "I don't write or complete novel prose. But I can analyse the planned scene against your world, find contradictions, sort out the characters and relationships involved, or prepare its consequences as notes.",
   proposalPreparedGeneric: "I've prepared the requested change as a reviewable proposal.",
@@ -162,8 +186,44 @@ export const assistant = {
   duplicateElementIssue: "duplicate element",
   duplicateMomentIssue: "duplicate moment",
   batchSummary:
-    "Processed {chapters} chapters in {groups} groups, preparing {proposals} proposals. Each proposal can be reviewed and applied individually.",
-  chapterGroupLabel: "Chapter {index}/{total}: {titles}",
+    "Chapters processed: {chapters}. Prepared {proposals} proposals. Each proposal can be reviewed and applied individually.",
+  batchSummaryOne:
+    "Chapters processed: {chapters}. Prepared 1 proposal. Each proposal can be reviewed and applied individually.",
+  chapterGroupLabel: "Reading: {titles}",
+  chapterGroupPartLabel: "Reading: {titles}. Part {part} of about {parts}",
+  chapterPartsDone: "{done} of about {total} parts done",
+  batchSummaryPartial:
+    "{proposals} proposals prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
+  batchSummaryPartialOne:
+    "1 proposal prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
+  extractionPartialEmpty: "Nothing new was found in the part that was read.",
+  extractionMissingTitle: "Not everything was read.",
+  extractionMissingLead: "Missing:",
+  extractionMissingChapter: "“{title}”, the whole chapter ({reason})",
+  extractionMissingFrom: "“{title}”, from “{start} …” to the end ({reason})",
+  extractionMissingRange: "“{title}”, the passage from “{start} …” ({reason})",
+  extractionMissingNote: "Note on “{title}” ({reason})",
+  extractionMissingMore: "and {count} more",
+  extractionMissingRest: "The proposals below cover the rest.",
+  extractionMissingUnknown:
+    "What is missing could not be determined. Run “Update world” for your selection again.",
+  extractionMissingNoRestart: "Starting again does not help here.",
+  extractionMissingWorldTooLarge:
+    "Starting again does not help here because the world is too large for this AI.",
+  extractionMissingSomeNoRestart:
+    "That does not help with chapters that are too long or a world that is too large.",
+  extractionMissingAgainOne:
+    "To catch up on what is missing, run “Update world” for this chapter once more.",
+  extractionMissingAgainMany:
+    "To catch up on what is missing, run “Update world” for these chapters once more.",
+  extractionReasonTimeout: "the AI took too long",
+  extractionReasonValidation: "the answer could not be read",
+  extractionReasonEngine: "the AI could not be reached",
+  extractionReasonNotPickedUp: "no open tab took it on",
+  extractionReasonTooLong: "the chapter is too long",
+  extractionReasonWorldTooLarge: "the world is too large for the AI",
+  extractionReasonStopped: "the update ended before that",
+  extractionReasonOther: "unexpected error",
   extractionEmpty: "No new reviewable world state was found in the selected chapters.",
   errorAssistantPremiumRequired:
     "The AI assistant on this server is only available with premium access.",

@@ -14,6 +14,8 @@ import re
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world.read_tools import read_tool_catalog
 from quiltor.modules.assistant.schema_check import check
 from quiltor.modules.assistant.schemas import (

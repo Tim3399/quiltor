@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { Sheet, SheetHeader, Tab, TabList, TabPanel, Tabs } from "../../design";
 import { useI18n } from "../../i18n";
+import { type OutcomeTracking, RestoreKeys } from "../../platform";
 import { BackupDialog } from "../backup";
 import { CloudDialog } from "../cloud";
 import type { Manuscript } from "../manuscript";
@@ -38,6 +39,7 @@ export function VersionsDialog({
   flush,
   manuscript,
   onDocumentsReplaced,
+  outcome,
 }: VersionsOpenOptions & {
   /** Whether this installation syncs with other devices at all; an absent answer means yes. */
   syncAvailable?: boolean;
@@ -46,12 +48,15 @@ export function VersionsDialog({
   manuscript: Manuscript;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
 }) {
   const { t } = useI18n();
   const [active, setActive] = useState<VersionsTab>(() => startingVersionsTab(tab, syncAvailable));
   const [backupsBusy, setBackupsBusy] = useState(false);
   const [syncBusy, setSyncBusy] = useState(false);
   const [versionsBusy, setVersionsBusy] = useState(false);
+  const [restoreKeys] = useState(() => new RestoreKeys());
   const busy = backupsBusy || syncBusy || versionsBusy;
   // A restore or a sync in flight must not be walked away from, and neither closed over.
   const guardedClose = useCallback(() => {
@@ -65,6 +70,7 @@ export function VersionsDialog({
           closeLabel={t("closeDialog")}
           onClose={guardedClose}
         />
+        {outcome?.announcement}
         <Tabs
           className="versions-dialog__tabs"
           value={active}
@@ -90,7 +96,9 @@ export function VersionsDialog({
                 autoFocusNote={focusNote}
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
+                outcome={outcome}
                 onBusyChange={setVersionsBusy}
+                restoreKeys={restoreKeys}
               />
             )}
           </TabPanel>
@@ -101,7 +109,9 @@ export function VersionsDialog({
                 onClose={onClose}
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
+                outcome={outcome}
                 onBusyChange={setBackupsBusy}
+                restoreKeys={restoreKeys}
               />
             )}
           </TabPanel>
@@ -115,6 +125,7 @@ export function VersionsDialog({
                     flush={flush}
                     manuscript={manuscript}
                     onDocumentsReplaced={onDocumentsReplaced}
+                    outcome={outcome}
                     onBusyChange={setSyncBusy}
                   />
                 </div>

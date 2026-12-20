@@ -18,7 +18,9 @@ from quiltor.application import (
     ApplicationUnavailable,
     PdfExportUnavailable,
     RevisionConflict,
+    WorldDamaged,
 )
+from quiltor.application.errors import is_drive_gone
 
 _STATUS_CODES = {
     400: "request.invalid",
@@ -92,9 +94,64 @@ def _storage_log_fields(error: Exception) -> dict[str, Any]:
     return fields
 
 
-def from_exception(error: Exception) -> HttpError:
-    response = _from_exception(error)
-    if response.status in {500, 503}:
+def is_own_refusal(error: Exception) -> bool:
+    """Whether Quiltor itself said "you may not", rather than the operating system (T-518).
+
+    Both are a PermissionError. Quiltor raises its own with a text only; what the system
+    refuses carries an errno and says nothing about the person's rights in Quiltor.
+    """
+
+    return isinstance(error, PermissionError) and error.errno is None
+
+
+# A disk that failed a read or write, a network file whose handle went stale, and a process
+# out of file handles: states of the machine a retry can outlast, no defect (D-674).
+_UNAVAILABLE_ERRNOS = frozenset({errno.EIO, errno.ESTALE, errno.EMFILE, errno.ENFILE})
+
+
+def is_storage_state(error: Exception, response: HttpError) -> bool:
+    """A 503 storage answer whose cause is no defect, so no `http.unhandled` line (T-547).
+
+    A refusal of the system (T-545) and a file SQLite could not open, which may be a wrong
+    path, keep their line.
+    """
+
+    if response.status != 503 or not response.code.startswith("storage."):
+        return False
+    if is_drive_gone(error):
+        # Windows hands some of these on as a PermissionError (21 maps to EACCES).
+        return True
+    if isinstance(error, PermissionError):
+        return False
+    return not (
+        isinstance(error, sqlite3.Error)
+        and getattr(error, "sqlite_errorcode", 0) & 0xFF == sqlite3.SQLITE_CANTOPEN
+    )
+
+
+def _is_socket_code(error: OSError) -> bool:
+    """A Winsock code, which says nothing about a disk (F-547-7).
+
+    CPython turns WSAEMFILE (10024) into EMFILE through `winerror`, and on Windows
+    errno.ESTALE itself is WSAESTALE (10070).
+    """
+
+    number = error.errno
+    return _is_network_failure(error) or (isinstance(number, int) and 10000 <= number < 12000)
+
+
+def _is_network_failure(error: Exception) -> bool:
+    # The Winsock codes. 10013 (a firewall) has the errno and the type of a refused file.
+    winerror = getattr(error, "winerror", None)
+    return isinstance(winerror, int) and 10000 <= winerror < 12000
+
+
+def from_exception(error: Exception, *, held: bool = False) -> HttpError:
+    """`held`: the host found another program holding the file the system refused."""
+
+    response = for_status(503, code="storage.locked") if held else _from_exception(error)
+    socket = isinstance(error, OSError) and _is_socket_code(error)
+    if response.status in {500, 503} and not socket:
         fields = _storage_log_fields(error)
         if fields:
             return replace(response, log_fields={"code": response.code, **fields})
@@ -104,7 +161,9 @@ def from_exception(error: Exception) -> HttpError:
 def _from_exception(error: Exception) -> HttpError:
     if isinstance(error, ApplicationError):
         status = 400
-        if isinstance(error, (RevisionConflict, ApplicationConflict)):
+        if isinstance(error, WorldDamaged):
+            status = 500
+        elif isinstance(error, (RevisionConflict, ApplicationConflict)):
             status = 409
         elif isinstance(error, ApplicationGatewayError):
             status = 502
@@ -122,8 +181,6 @@ def _from_exception(error: Exception) -> HttpError:
             params=error.params,
             retryable=error.retryable,
         )
-    if isinstance(error, (UnicodeDecodeError, TypeError, ValueError)):
-        return for_status(400, code="request.invalid")
     if isinstance(error, sqlite3.Error):
         primary_code = getattr(error, "sqlite_errorcode", 0) & 0xFF
         if primary_code == sqlite3.SQLITE_READONLY:
@@ -132,15 +189,35 @@ def _from_exception(error: Exception) -> HttpError:
             return for_status(503, code="storage.full")
         if primary_code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
             return for_status(503, code="storage.locked")
+        # The disk could not be read or written, or a file not opened: a drive that is gone
+        # for now (D-674). A short read is a file cut off, its own fault: no storage code.
+        full_code = getattr(error, "sqlite_errorcode", 0)
+        if (
+            primary_code in {sqlite3.SQLITE_IOERR, sqlite3.SQLITE_CANTOPEN}
+            and full_code != sqlite3.SQLITE_IOERR_SHORT_READ
+        ):
+            return for_status(503, code="storage.unavailable")
+    if is_drive_gone(error):
+        # Before the errno: Windows hands a lost drive on as EINVAL, ENOENT or EACCES (T-547).
+        return for_status(503, code="storage.unavailable")
     if isinstance(error, OSError):
+        if error.errno in _UNAVAILABLE_ERRNOS and not _is_socket_code(error):
+            return for_status(503, code="storage.unavailable")
         if error.errno == errno.ENOSPC:
             return for_status(503, code="storage.full")
         if error.errno == errno.EROFS:
             return for_status(503, code="storage.read_only")
         if error.errno == errno.EBUSY:
             return for_status(503, code="storage.locked")
-    if isinstance(error, PermissionError):
+    if is_own_refusal(error):
         return for_status(403)
+    if isinstance(error, PermissionError):
+        if _is_network_failure(error):
+            return for_status(500)
+        # The system refused a file. Never a 403: the client keeps no draft then (T-518).
+        # 32 and 33: another program holds the file open, so a retry can help.
+        held = getattr(error, "winerror", None) in {32, 33}
+        return for_status(503, code="storage.locked" if held else "storage.read_only")
     if isinstance(error, FileNotFoundError):
         return for_status(404)
     if isinstance(error, TimeoutError):
@@ -211,6 +288,8 @@ __all__ = [
     "HttpError",
     "for_status",
     "from_exception",
+    "is_own_refusal",
+    "is_storage_state",
     "normalize_payload",
     "normalize_response",
 ]

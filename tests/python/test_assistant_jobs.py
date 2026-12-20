@@ -8,12 +8,20 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.modules.assistant.extraction_run import reason_of
 from quiltor.modules.assistant.jobs import (
+    SERVER_JOB_SECONDS,
     AssistantJobRunner,
     IdempotencyConflict,
 )
-from quiltor.modules.assistant.ports import TooManyOpenJobs
+from quiltor.modules.assistant.ports import (
+    InferenceDeadlineError,
+    InferenceValidationError,
+    TooManyOpenJobs,
+)
 from tests.python.narrowing import present
 
 WORLD_ID = "a" * 32
@@ -121,7 +129,7 @@ class TestMetrics:
 
 
 def create_runner(
-    assistant, data: Path, *, world_access: FakeWorldAccess | None = None
+    assistant, data: Path, *, world_access: FakeWorldAccess | None = None, **options
 ) -> AssistantJobRunner:
     return AssistantJobRunner(
         assistant,
@@ -130,6 +138,7 @@ def create_runner(
         world_access=world_access or FakeWorldAccess(data),
         structured_logger=SilentLogger(),
         metrics=TestMetrics(),
+        **options,
     )
 
 
@@ -544,6 +553,253 @@ class AssistantJobRunnerTests(unittest.TestCase):
             finally:
                 assistant.release_first.set()
                 runner.close()
+
+
+#: The extraction's limit as the composition root passes it (the relay's JOB_TOTAL_SECONDS).
+EXTRACTION_SECONDS = 2 * 60 * 60.0
+
+#: What llama.cpp's peg-500 becomes in contract._http_error (D-T-399-1, D-T-399-3f).
+PEG_500 = "The model produced output that does not match the expected peg-native format"
+
+
+class StagedClock:
+    """A clock that only moves when the staged engine says a call took its time."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class StagedEngine:
+    """An inference engine without a model: each call takes ``seconds`` on the staged clock
+    and then answers with what ``reply`` gives, or raises it."""
+
+    identity = "http://staged"
+
+    def __init__(self, clock: StagedClock, seconds: float, reply) -> None:
+        self.clock = clock
+        self.seconds = seconds
+        self.reply = reply
+        self.started: list[float] = []
+
+    def reload(self) -> None:
+        pass
+
+    def status(self) -> dict:
+        return {"available": True, "mode": "local", "reason": ""}
+
+    def invoke(self, payload):
+        self.started.append(self.clock.now)
+        self.clock.now += self.seconds
+        return self.reply(payload)
+
+    def count_tokens(self, text: str) -> int:
+        return 0
+
+    def close(self) -> None:
+        pass
+
+
+def peg_500(payload):
+    raise InferenceValidationError(PEG_500)
+
+
+def plain_answer(payload):
+    return {"message": "Fertig.", "citations": [], "proposals": []}
+
+
+class PartsAssistant:
+    """Calls its engine ``parts`` times, the way an extraction calls it once per part; an
+    engine error ends the job, as a part that cannot go on does."""
+
+    def __init__(self, inference, parts: int) -> None:
+        self.inference = inference
+        self.parts = parts
+
+    def reload(self) -> None:
+        pass
+
+    def complete(self, question, *args, **scope):
+        for _ in range(self.parts):
+            self.inference.invoke({})
+        return {"message": question, "proposals": [], "sources": []}
+
+
+IN_PARTS_QUESTION = "Prüfe alle Kapitel auf Widersprüche."
+
+
+class BatchEngine(StagedEngine):
+    """A staged engine that answers every step of a batch group with a valid final answer."""
+
+    def __init__(self, clock: StagedClock, seconds: float) -> None:
+        super().__init__(clock, seconds, None)
+
+    def invoke(self, payload):
+        self.started.append(self.clock.now)
+        self.clock.now += self.seconds
+        name = payload.get("response_format", {}).get("json_schema", {}).get("name")
+        final = {"message": "Geprüft.", "citations": [], "proposals": []}
+        if name == "quiltor_read_tool_step":
+            return {"step": {"action": "final", "final": final}}
+        return final
+
+    def count_tokens(self, text: str) -> int:
+        return len(text) // 4
+
+
+def in_parts_manuscript(chapters: int) -> dict:
+    body = "Tarek ging zum Hafen und sah Mara. " * 160
+    return {
+        "chapters": [
+            {"id": f"c{i}", "title": f"Kapitel {i}", "body": body} for i in range(chapters)
+        ]
+    }
+
+
+def batch_groups(terminal: dict) -> list:
+    trace = (terminal.get("result") or {}).get("agentTrace") or []
+    return [step for step in trace if step.get("step") == "batch_group"]
+
+
+def chat_runtime(engine):
+    from test_assistant_runtime import _Progress, _ReadTools
+
+    from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
+    from quiltor.modules.assistant import AssistantRuntime
+
+    return AssistantRuntime(
+        Path("."),
+        Path("."),
+        engine,
+        progress=_Progress(),
+        read_tools=_ReadTools(),
+        token_cache=BoundedTokenCountCache(),
+    )
+
+
+class ServerJobDeadlineTests(unittest.TestCase):
+    """A server-engine job ends at its total time (D-T-399-3f): 10 min for a chat, the relay's
+    JOB_TOTAL_SECONDS for an extraction. Checked before each call; a running call finishes."""
+
+    def _run(
+        self,
+        assistant,
+        clock: StagedClock,
+        mode: str = "chat",
+        question: str = "Lege eine Zeitlinie für Tarek an.",
+        **stored,
+    ) -> dict:
+        # The route stores runBatches true for every extraction (routes/assistant.py).
+        in_parts = bool(stored.pop("runBatches", mode == "world_extraction"))
+        with tempfile.TemporaryDirectory() as tmp_name:
+            data = Path(tmp_name)
+            create_world_file(data)
+            runner = create_runner(
+                assistant, data, extraction_job_seconds=EXTRACTION_SECONDS, clock=clock
+            )
+            try:
+                job, _ = runner.submit(
+                    owner_sub="user",
+                    world_id=WORLD_ID,
+                    idempotency_key=f"deadline-{mode}-{in_parts}",
+                    intent={**intent(question), "runBatches": in_parts, "mode": mode},
+                    execution={
+                        **execution(question),
+                        "mode": mode,
+                        "runBatches": in_parts,
+                        **stored,
+                    },
+                )
+                return runner.wait(job["id"], "user", WORLD_ID, timeout=JOB_WAIT_SECONDS)
+            finally:
+                runner.close()
+
+    def test_a_chat_that_keeps_failing_ends_as_timeout_and_calls_nothing_after_the_limit(self):
+        clock = StagedClock()
+        start = clock.now
+        # Every call is a peg-500 that ran for 6 minutes, as the </think> loop does at
+        # max_tokens; the repair path would otherwise keep asking.
+        engine = StagedEngine(clock, 6 * 60.0, peg_500)
+        runtime = chat_runtime(engine)
+        terminal = self._run(runtime, clock)
+        self.assertEqual(terminal["status"], "failed")
+        self.assertEqual(terminal["errorType"], "timeout")
+        self.assertTrue(engine.started)
+        self.assertTrue(all(at < start + SERVER_JOB_SECONDS for at in engine.started))
+        self.assertIs(runtime.inference, engine)  # the job's wrapper is given back
+
+    def test_a_call_that_runs_past_the_limit_still_answers(self):
+        clock = StagedClock()
+        engine = StagedEngine(clock, SERVER_JOB_SECONDS + 60.0, plain_answer)
+        terminal = self._run(PartsAssistant(engine, parts=1), clock)
+        self.assertEqual(terminal["status"], "completed")
+        self.assertEqual(len(engine.started), 1)
+
+    def test_only_the_call_after_the_limit_is_refused(self):
+        clock = StagedClock()
+        engine = StagedEngine(clock, SERVER_JOB_SECONDS + 60.0, plain_answer)
+        terminal = self._run(PartsAssistant(engine, parts=2), clock)
+        self.assertEqual(terminal["status"], "failed")
+        self.assertEqual(terminal["errorType"], "timeout")
+        self.assertEqual(len(engine.started), 1)
+
+    def test_an_extraction_runs_past_ten_minutes(self):
+        clock = StagedClock()
+        engine = StagedEngine(clock, 11 * 60.0, plain_answer)
+        terminal = self._run(PartsAssistant(engine, parts=3), clock, mode="world_extraction")
+        self.assertEqual(terminal["status"], "completed")
+        self.assertEqual(len(engine.started), 3)
+
+    def test_an_extraction_ends_at_the_relay_total(self):
+        clock = StagedClock()
+        engine = StagedEngine(clock, EXTRACTION_SECONDS / 2 + 60.0, plain_answer)
+        terminal = self._run(PartsAssistant(engine, parts=3), clock, mode="world_extraction")
+        self.assertEqual(terminal["status"], "failed")
+        self.assertEqual(terminal["errorType"], "timeout")
+        self.assertEqual(len(engine.started), 2)
+
+    def test_a_chat_read_in_parts_runs_past_ten_minutes(self):
+        # "Read all chapters in parts" (AssistantDrawer, mode chat with runBatches) is
+        # announced at 8 to 14 minutes; it takes the long limit (D-T-399-3f-B2, F-NB-1).
+        # Driven through the real AssistantRuntime: several batch groups, valid answers.
+        clock = StagedClock()
+        engine = BatchEngine(clock, 0.0)
+        runtime = chat_runtime(engine)
+        manuscript = in_parts_manuscript(12)
+        dry = self._run(
+            runtime,
+            clock,
+            question=IN_PARTS_QUESTION,
+            runBatches=True,
+            progressId="p1",
+            manuscript=manuscript,
+        )
+        self.assertEqual(dry["status"], "completed")
+        calls = len(engine.started)
+        self.assertGreater(len(batch_groups(dry)), 1)
+
+        clock = StagedClock()
+        # Each call takes long enough that the whole job runs 15 minutes on the clock.
+        engine = BatchEngine(clock, 15 * 60.0 / calls)
+        runtime = chat_runtime(engine)
+        terminal = self._run(
+            runtime,
+            clock,
+            question=IN_PARTS_QUESTION,
+            runBatches=True,
+            progressId="p1",
+            manuscript=manuscript,
+        )
+        self.assertEqual(terminal["status"], "completed", terminal.get("error"))
+        self.assertEqual(len(engine.started), calls)
+        self.assertGreater(clock.now - 1000.0, SERVER_JOB_SECONDS)
+        self.assertEqual(len(batch_groups(terminal)), len(batch_groups(dry)))
+
+    def test_a_part_past_the_limit_is_lost_for_timeout(self):
+        # extraction_run keeps its own reason per part; the server deadline lands on it.
+        self.assertEqual(reason_of(InferenceDeadlineError(EXTRACTION_SECONDS)), "timeout")
 
 
 if __name__ == "__main__":

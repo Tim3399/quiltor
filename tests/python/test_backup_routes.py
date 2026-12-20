@@ -19,6 +19,7 @@ subject is wiring between parties, and a mocked transport would let a client
 that never sends a header pass.
 """
 
+import errno
 import http.client
 import json
 import os
@@ -30,7 +31,10 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.hosts.web import server
 from quiltor.infrastructure.backup import remote
@@ -38,7 +42,7 @@ from quiltor.infrastructure.backup.adapters import OidcBackupLoginGateway
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.platform.adapters.credentials import InMemoryCredentialVault
-from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.ports import AppDirectories, CredentialVaultBroken
 from quiltor.modules.identity import service as identity
 from tests.python import late_body
 from tests.python.fake_issuer import FakeIssuer
@@ -273,6 +277,96 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         self.assertEqual(
             self.endpoint.header_for("/v1/worlds"), f"Bearer {backup_login.access_token(self.base)}"
         )
+
+    def test_an_outage_of_the_issuer_is_not_called_signed_out(self):
+        """T-523: every route that needs the token says "try again", and none sends one."""
+        world_id = self.create_world()
+        self.issuer.access_ttl = 0
+        self.sign_in()
+        self.issuer.token_answer = ({}, 503)
+        seen = len(self.endpoint.seen)
+        for method, path, body in (
+            ("GET", "/api/backup/remote", None),
+            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
+            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
+            ("GET", f"/api/sync?world={world_id}", None),
+            ("GET", f"/api/sync/preview?world={world_id}", None),
+            ("POST", "/api/sync", {"worldId": world_id, "action": "sync"}),
+        ):
+            with self.subTest(f"{method} {path.split('?')[0]}"):
+                status, _, raw = self.request(method, path, body=body)
+                self.assertEqual(status, 502, raw)
+                error = json.loads(raw)["error"]
+                self.assertEqual(
+                    (error["code"], error["retryable"]), ("backup.gateway_failed", True)
+                )
+        # What a person starts is a real attempt, whatever failed a moment ago.
+        damaged = patch.object(
+            DamagedWorldRecovery,
+            "restore",
+            lambda *_args, authorization, **_kwargs: authorization(),
+        )
+        for path, body in (
+            ("/api/backup", {"worldId": world_id, "message": "m", "push": True}),
+            ("/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
+            ("/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
+        ):
+            with self.subTest(attempt=path), damaged:
+                grants = self.issuer.token_grants
+                status, _, raw = self.request("POST", path, body=body)
+                self.assertEqual(status, 502, raw)
+                self.assertEqual(self.issuer.token_grants, grants + 1)
+        self.assertEqual([p for p, _ in self.endpoint.seen[seen:] if p.startswith("/v1/")], [])
+        self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
+
+    def test_a_login_file_the_system_refuses_is_the_disk_not_a_sign_in(self):
+        """T-547: signing in again cannot help a refused file; only Quiltor's own no is a 403."""
+        world_id = self.create_world()
+        self.sign_in()
+        damaged = patch.object(
+            DamagedWorldRecovery,
+            "restore",
+            lambda *_args, authorization, **_kwargs: authorization(),
+        )
+        routes = (
+            ("GET", "/api/backup/remote", None),
+            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
+            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
+            ("POST", "/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
+        )
+        for refusal, expected in (
+            (
+                PermissionError(errno.EACCES, "private", "/private/credentials.json"),
+                (503, "storage.read_only", True),
+            ),
+            (PermissionError("not authorized"), (403, "backup.authorization_unavailable", False)),
+        ):
+            for method, path, body in routes:
+                with (
+                    self.subTest(path, refusal=repr(refusal)),
+                    damaged,
+                    patch.object(type(self.app), "backup_authorization", side_effect=refusal),
+                ):
+                    status, _, raw = self.request(method, path, body=body)
+                    error = json.loads(raw)["error"]
+                    self.assertEqual((status, error["code"]), expected[:2], raw)
+                    self.assertIs(error["retryable"], expected[2])
+                    self.assertNotIn(b"private", raw)
+
+    def test_a_sign_out_that_fails_says_so_and_stays_signed_in(self):
+        """D-647: success only when the login is gone, and no 500 when it is not."""
+        self.sign_in()
+        for failure in (CredentialVaultBroken("private"), PermissionError(13, "private")):
+            with self.subTest(type(failure).__name__):
+                with patch.object(backup_login, "sign_out", side_effect=failure):
+                    status, _, raw = self.request("POST", "/api/backup/logout", body={})
+                self.assertEqual(status, 503, raw)
+                error = json.loads(raw)["error"]
+                self.assertEqual(
+                    (error["code"], error["retryable"]), ("backup.sign_out_failed", True)
+                )
+                self.assertNotIn(b"private", raw)
+                self.assertTrue(self.json_of("GET", "/api/backup/login")["signedIn"])
 
     def test_signing_out_forgets_the_credential(self):
         self.sign_in()

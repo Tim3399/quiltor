@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Dialog, Disclosure, ScrollArea, TextField } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import {
+  ApplicationGatewayError,
   applicationErrorMessage,
   MANUSCRIPT_IMPORT_MAX_BYTES,
   type ManuscriptImportPreview,
@@ -199,20 +200,35 @@ export function ManuscriptImportDialog({
     setError("");
     let importCommitted = Boolean(committedWorld);
     try {
-      const world = committedWorld
-        ? committedWorld
-        : (
-            await quiltorClient.application.manuscriptImport.importManuscript({
-              source: source as ManuscriptImportSource,
-              sourceSha256: (preview as ManuscriptImportPreview).sourceSha256,
-              title: (selection as ManuscriptImportSelection).title,
-              chapters: (selection as ManuscriptImportSelection).chapters,
-              acknowledgedWarnings: (preview as ManuscriptImportPreview).warnings
-                .map(({ code }) => code)
-                .filter((code) => acknowledged.has(code)),
-              requestId,
-            })
-          ).world;
+      const send = (id: string) =>
+        quiltorClient.application.manuscriptImport.importManuscript({
+          source: source as ManuscriptImportSource,
+          sourceSha256: (preview as ManuscriptImportPreview).sourceSha256,
+          title: (selection as ManuscriptImportSelection).title,
+          chapters: (selection as ManuscriptImportSelection).chapters,
+          acknowledgedWarnings: (preview as ManuscriptImportPreview).warnings
+            .map(({ code }) => code)
+            .filter((code) => acknowledged.has(code)),
+          requestId: id,
+        });
+      const publish = async () => {
+        try {
+          return await send(requestId);
+        } catch (reason) {
+          // An earlier attempt of this import blocks it, or its world is in the trash: one more
+          // try under a new request id (T-431). If that fails too, the error stays.
+          if (
+            !(reason instanceof ApplicationGatewayError) ||
+            reason.code !== "world.request_claimed"
+          ) {
+            throw reason;
+          }
+          const fresh = quiltorClient.application.manuscriptImport.createRequestId();
+          setRequestId(fresh);
+          return await send(fresh);
+        }
+      };
+      const world = committedWorld ? committedWorld : (await publish()).world;
       setCommittedWorld(world);
       importCommitted = true;
       await onImported(world);

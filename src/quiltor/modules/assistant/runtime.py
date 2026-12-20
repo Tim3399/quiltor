@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from quiltor.modules.assistant.batch import run_batches
 from quiltor.modules.assistant.completion import complete_request
 from quiltor.modules.assistant.config import RUNTIME_CONFIG
+from quiltor.modules.assistant.extraction_run import ExtractionRun
 from quiltor.modules.assistant.planner import plan
 from quiltor.modules.assistant.ports import (
     AssistantProgressStore,
@@ -20,6 +23,14 @@ from quiltor.modules.assistant.ports import (
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, MODEL_CONTEXT_TOKENS
 from quiltor.modules.assistant.proposals import forced_proposal
 from quiltor.modules.assistant.schema_check import check as check_schema
+from quiltor.modules.assistant.schema_check import (
+    drop_invalid_proposals,
+    drop_repeated_strings,
+    drop_unknown_fields,
+    leading_proposals,
+)
+
+LOGGER = logging.getLogger(__name__)
 
 
 class AssistantRuntime:
@@ -27,6 +38,9 @@ class AssistantRuntime:
 
     # Set per request by completion.complete_request; declared for CompletionRuntime.
     _invocation_metrics: list[dict[str, Any]]
+    _extraction_context: list[Any] | None = None
+    _extraction_world: dict[str, Any] | None = None
+    _extraction_parts_left: int | None = None
 
     def __init__(
         self,
@@ -88,6 +102,9 @@ class AssistantRuntime:
         owner_sub: str = "",
         world_id: str = "",
         world_revision: int = 0,
+        should_stop: Callable[[], bool] | None = None,
+        on_part: Callable[[int, int], None] | None = None,
+        run: ExtractionRun | None = None,
     ) -> dict[str, Any]:
         return complete_request(
             self,
@@ -104,6 +121,9 @@ class AssistantRuntime:
             owner_sub=owner_sub,
             world_id=world_id,
             world_revision=world_revision,
+            should_stop=should_stop,
+            on_part=on_part,
+            run=run,
         )
 
     def _run_batches(
@@ -119,6 +139,7 @@ class AssistantRuntime:
         world_revision: int = 0,
         chapter_ids: list[str] | None = None,
         mode: str = "chat",
+        should_stop: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
         return run_batches(
             question,
@@ -136,6 +157,7 @@ class AssistantRuntime:
             progress=self.progress,
             identity=self.url,
             count_tokens=self.inference.count_tokens,
+            should_stop=should_stop,
         )
 
     def _plan(self, question: str, context: list[Any]) -> dict[str, Any]:
@@ -147,7 +169,17 @@ class AssistantRuntime:
         return forced_proposal(question, context_json, figures)
 
     def _invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
-        result = self.inference.invoke(payload)
+        response_format = payload.get("response_format") or {}
+        limit = getattr(response_format, "trim_proposals", None)
+        try:
+            result = self.inference.invoke(payload)
+        except IncompleteInferenceResponse as exc:
+            # An extraction part cut off at its output limit keeps the whole proposals it wrote
+            # before the cut (F-369-1); without one it is truncated as before.
+            kept = leading_proposals(exc.raw_content) if isinstance(limit, int) else []
+            if not kept:
+                raise
+            result = {"proposals": kept, "citations": [], "message": ""}
         metadata = result.pop("_runtime", {})
         if isinstance(metadata, dict):
             getattr(self, "_invocation_metrics", []).append(metadata)
@@ -155,12 +187,29 @@ class AssistantRuntime:
         # works on a copy, so the payload here still carries it. The full schema is the
         # check_schema json_schema_format attached; the wire form lacks lengths and
         # uniqueness, so it is only the fallback for a format built by hand.
-        response_format = payload.get("response_format") or {}
         schema = getattr(response_format, "check_schema", None)
         if schema is None:
             schema = (response_format.get("json_schema") or {}).get("schema")
+        if isinstance(limit, int) and isinstance(result.get("proposals"), list):
+            # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
+            # and failed the check (T-369). What fits is kept, the rest is dropped.
+            result = {**result, "proposals": result["proposals"][:limit]}
         if isinstance(schema, dict):
+            result = drop_repeated_strings(result, schema)
+            # Only an extraction part is repaired; chat and planner replies fail as a whole.
+            extraction = isinstance(limit, int)
+            original = result.get("proposals")
+            if extraction:
+                result = drop_unknown_fields(result, schema)
             violations = check_schema(result, schema)
+            if violations and extraction and isinstance(original, list):
+                # One broken proposal costs itself and what hangs on it, not the part (T-414).
+                result, dropped = drop_invalid_proposals(result, violations, original)
+                if dropped:
+                    LOGGER.warning(
+                        "assistant: dropped invalid proposals: %s", ", ".join(map(str, dropped))
+                    )
+                    violations = check_schema(result, schema)
             if violations:
                 raise InferenceValidationError(f"schema: {violations[0]}")
         return result

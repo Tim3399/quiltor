@@ -209,6 +209,11 @@ _discovery: dict[str, dict] = {}
 _tokens: dict[str, tuple[float, dict]] = {}
 _account_locks: dict[str, threading.RLock] = {}
 STAGING_PREFIX = ".quiltor-upload-"
+# A whole staging name: the prefix and the eight characters tempfile.mkstemp draws.
+STAGING_NAME = re.compile(re.escape(STAGING_PREFIX) + r"[a-z0-9_]{8}")
+# Where one is written, below <account>/<world>: an upload into blobs, and _atomic_write
+# beside its target, a manifest in snapshots or sync.json in the world itself.
+STAGING_DIRECTORIES = (("blobs",), ("snapshots",), ())
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -523,7 +528,7 @@ def _read_file_limited(path: Path, maximum: int) -> bytes:
 def _atomic_write(target: Path, payload: bytes) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     _safe_storage_path(*target.relative_to(ROOT).parts)
-    descriptor, staged_name = tempfile.mkstemp(prefix=".quiltor-upload-", dir=target.parent)
+    descriptor, staged_name = tempfile.mkstemp(prefix=STAGING_PREFIX, dir=target.parent)
     staged = Path(staged_name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -1263,6 +1268,95 @@ def _storage_process_lock():
         handle.close()
 
 
+def _unlinked_mode(path: Path) -> int | None:
+    """The mode of the entry itself, or None for a symlink, junction or other reparse point."""
+
+    info = os.lstat(path)
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(
+        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
+    ):
+        return None
+    return info.st_mode
+
+
+def _is_linked(path: Path) -> bool:
+    """True for a link or reparse point; what cannot be read is left to the listing."""
+
+    try:
+        return _unlinked_mode(path) is None
+    except OSError:
+        return False
+
+
+def _sweep_interrupted_uploads() -> tuple[int, int]:
+    """Remove the staging files a killed server left behind; returns (removed, failed).
+
+    Only call this while holding `_storage_process_lock`, before the server accepts a
+    connection: then no process is uploading into this root, so every staging file is
+    abandoned. It deletes, so it is narrow: regular files whose whole name is a STAGING_NAME,
+    exactly in the STAGING_DIRECTORIES of `<account>/<world>`, through directories that are
+    neither links nor reparse points. Nothing else is touched, and no failure keeps the server
+    from starting.
+    """
+
+    removed = failed = 0
+
+    def children(directory: Path) -> list[Path]:
+        nonlocal failed
+        try:
+            mode = _unlinked_mode(directory)
+            if mode is None or not stat.S_ISDIR(mode):
+                return []
+            return [directory / name for name in sorted(os.listdir(directory))]
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        except OSError:
+            failed += 1
+            return []
+
+    for account in children(ROOT):
+        # NAME_RE leaves out the server's own entries (.quiltor-expired, the lock file).
+        if not NAME_RE.fullmatch(account.name):
+            continue
+        for world in children(account):
+            if not NAME_RE.fullmatch(world.name):
+                continue
+            for below in STAGING_DIRECTORIES:
+                # A link is skipped without a word, not a failure to report on every start.
+                # _safe_storage_path refuses it too, should one appear in between.
+                if _is_linked(world) or _is_linked(world.joinpath(*below)):
+                    continue
+                try:
+                    directory = _safe_storage_path(account.name, world.name, *below)
+                except BackupContractError:
+                    failed += 1
+                    continue
+                for path in children(directory):
+                    if not STAGING_NAME.fullmatch(path.name):
+                        continue
+                    try:
+                        mode = _unlinked_mode(path)
+                        if mode is None or not stat.S_ISREG(mode):
+                            continue
+                        path.unlink()
+                        removed += 1
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        failed += 1
+    return removed, failed
+
+
+def _sweep_at_start() -> None:
+    """Sweep and report counts only: paths would name accounts and worlds."""
+
+    removed, failed = _sweep_interrupted_uploads()
+    if removed:
+        print(f"  Removed {removed} interrupted upload(s)", flush=True)
+    if failed:
+        print(f"  Could not clean up {failed} upload path(s)", flush=True)
+
+
 def _validate_purge_tree(root: Path) -> None:
     root.resolve(strict=False).relative_to(ROOT.resolve(strict=False))
     count = 0
@@ -1391,11 +1485,13 @@ def main() -> None:
     print(f"  Issuer  {ISSUER}")
     print(f"  Scope   {REQUIRED_SCOPE}")
     try:
-        with _storage_process_lock(), Server((args.host, args.port), Handler) as httpd:
-            try:
-                httpd.serve_forever()
-            except KeyboardInterrupt:
-                print("\nStopped.")
+        with _storage_process_lock():
+            _sweep_at_start()
+            with Server((args.host, args.port), Handler) as httpd:
+                try:
+                    httpd.serve_forever()
+                except KeyboardInterrupt:
+                    print("\nStopped.")
     except ValueError as error:
         raise SystemExit(f"Backup storage lock refused: {error}") from error
 

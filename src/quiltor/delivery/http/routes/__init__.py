@@ -59,6 +59,10 @@ class Registration:
     auth_only: bool = False
     operator_only: bool = False
     device_sync: bool = False
+    # Removes, replaces or sets aside a world's files, so the route takes that world's
+    # lifecycle lock itself, before app.lock: only the body names the world (T-501, T-502).
+    # tests/python/test_world_lifecycle_lock.py checks that every marked route does.
+    lifecycle: bool = False
 
 
 @dataclass

@@ -9,6 +9,7 @@ import {
   formatPrelude,
   formatReport,
   LINKS,
+  main,
   planPrelude,
   RUST_LINKS,
   RUST_PRELUDE,
@@ -103,6 +104,55 @@ test("never runs more links at once than allowed", async () => {
   };
   await runLinks(["a", "b", "c", "d", "e", "f"], run, 2);
   assert.equal(peak, 2);
+});
+
+test("every step is named when it starts and when it ends, not only at the end (T-511)", async () => {
+  const said = [];
+  let finishB;
+  const b = new Promise((resolve) => {
+    finishB = resolve;
+  });
+  const running = runCheck(["a", "b", ...RUST_LINKS], {
+    runStep: async () => ({ code: 0, output: "" }),
+    runLink: async (link) => {
+      if (link === "b") await b;
+      return { code: link === "a" ? 1 : 0, output: `${link} output\n` };
+    },
+    jobs: 2,
+    say: (line) => said.push(line.replace(/\d+\.\d+s/, "0.0s")),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // b still runs: it is the one link with a start and no end.
+  assert.deepEqual(said, [
+    "check: start prelude: rust toolchain",
+    "check: end   prelude: rust toolchain -- ok (0.0s)",
+    "check: start a",
+    "check: start b",
+    "check: end   a -- FAILED (0.0s)",
+    "check: start check:format",
+    "check: end   check:format -- ok (0.0s)",
+  ]);
+  finishB();
+  const { results, prelude } = await running;
+  assert.equal(said.at(-1), "check: end   b -- ok (0.0s)");
+  // The report and the exit code are the same as without the lines.
+  assert.equal(exitCode(results, prelude), 1);
+  assert.match(formatReport(results, 0), /^=== a -- FAILED .*\na output\n=== b -- ok/);
+});
+
+test("main prints every start and end before the report and returns the exit code (T-511)", async () => {
+  const printed = [];
+  const code = await main({
+    links: ["a", "b"],
+    runLink: fake({ b: 1 }),
+    runStep: () => assert.fail("no cargo link, no prelude"),
+    print: (text) => printed.push(text),
+  });
+  assert.equal(code, 1);
+  assert.equal(printed[0], "check: start a");
+  const count = (start) => printed.filter((text) => text.startsWith(start)).length;
+  assert.deepEqual([count("check: start "), count("check: end ")], [2, 2]);
+  assert.match(printed.at(-1), /^=== a -- ok[\s\S]*b broke[\s\S]*1 of 2 links red/);
 });
 
 test("QUILTOR_CHECK_JOBS overrides the default job count", () => {

@@ -3,6 +3,7 @@ import manuscriptWire from "../../../../../contracts/fixtures/application-api/ma
 import storyWorldWire from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsWire from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import backupGatewayError from "../../../../../contracts/fixtures/application-api/structured-error/backup-gateway.v1.json";
+import { NetworkFailure } from "../application";
 import { createBackupHttpGateway } from "./backup";
 import { createHttpApplicationState } from "./request";
 
@@ -58,7 +59,7 @@ describe("backup HTTP port", () => {
       {
         name: "restore",
         invoke: (gateway: ReturnType<typeof createBackupHttpGateway>) =>
-          gateway.restore("snapshot-1.zip"),
+          gateway.restore("snapshot-1.zip", "click-0001"),
         response: { ok: true },
         url: "/api/backups/restore",
         body: (worldId: string) =>
@@ -88,7 +89,10 @@ describe("backup HTTP port", () => {
             {
               cache: "no-store",
               method: "POST",
-              headers: { "Content-Type": "application/json" },
+              headers: {
+                "Content-Type": "application/json",
+                ...(requestCase.name === "restore" ? { "Idempotency-Key": "click-0001" } : {}),
+              },
               body: requestCase.body(worldId),
             },
           ],
@@ -161,7 +165,7 @@ describe("backup HTTP port", () => {
       log: ["saved"],
       status: savedStatus,
     });
-    await expect(backup.restore("snapshot-1.zip")).resolves.toEqual({ ok: true });
+    await expect(backup.restore("snapshot-1.zip", "click-0001")).resolves.toEqual({ ok: true });
 
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       "/api/backup",
@@ -322,11 +326,11 @@ describe("backup HTTP port", () => {
     vi.stubGlobal("fetch", fetchMock);
     const backup = createBackupHttpGateway(createHttpApplicationState());
 
-    await expect(backup.restore("snapshot-1")).resolves.toEqual({
+    await expect(backup.restore("snapshot-1", "click-0001")).resolves.toEqual({
       ok: true,
       warnings: ["backup.mirror_failed"],
     });
-    await expect(backup.restore("snapshot-2")).rejects.toMatchObject({
+    await expect(backup.restore("snapshot-2", "click-0001")).rejects.toMatchObject({
       code: "invalid_response",
     });
   });
@@ -361,7 +365,8 @@ describe("backup HTTP port", () => {
         gateway.saveSnapshot("Sichern", false),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.signOut(),
-      (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.restore("snapshot-1"),
+      (gateway: ReturnType<typeof createBackupHttpGateway>) =>
+        gateway.restore("snapshot-1", "click-0001"),
     ];
 
     for (const invoke of operations) {
@@ -393,25 +398,33 @@ describe("backup HTTP port", () => {
     }
   });
 
-  it("preserves native fetch rejection identity for every POST operation", async () => {
+  it("words a lost connection for every POST operation and leaves an abort alone", async () => {
     const operations = [
       (gateway: ReturnType<typeof createBackupHttpGateway>) =>
         gateway.saveSnapshot("Sichern", false),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.signOut(),
-      (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.restore("snapshot-1"),
+      (gateway: ReturnType<typeof createBackupHttpGateway>) =>
+        gateway.restore("snapshot-1", "click-0001"),
     ];
 
-    for (const error of [
-      new TypeError("fetch failed"),
-      new DOMException("cancelled", "AbortError"),
-    ]) {
-      for (const invoke of operations) {
-        vi.stubGlobal("fetch", vi.fn().mockRejectedValue(error));
-        await expect(invoke(createBackupHttpGateway(createHttpApplicationState()))).rejects.toBe(
-          error,
-        );
-      }
+    const lost = new TypeError("fetch failed");
+    const abort = new DOMException("cancelled", "AbortError");
+    for (const invoke of operations) {
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(lost));
+      const failure = await invoke(createBackupHttpGateway(createHttpApplicationState())).catch(
+        (error) => error,
+      );
+      expect(failure).toBeInstanceOf(NetworkFailure);
+      expect(failure).toMatchObject({
+        message:
+          "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+        cause: lost,
+      });
+      vi.stubGlobal("fetch", vi.fn().mockRejectedValue(abort));
+      await expect(invoke(createBackupHttpGateway(createHttpApplicationState()))).rejects.toBe(
+        abort,
+      );
     }
   });
 
@@ -435,7 +448,7 @@ describe("backup HTTP port", () => {
     await expect(gateway.saveSnapshot("Sichern", false)).rejects.toMatchObject({
       code: "invalid_response",
     });
-    await expect(gateway.restore("snapshot-1")).rejects.toMatchObject({
+    await expect(gateway.restore("snapshot-1", "click-0001")).rejects.toMatchObject({
       code: "invalid_response",
     });
   });

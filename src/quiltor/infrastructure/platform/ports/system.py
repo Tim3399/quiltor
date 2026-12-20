@@ -3,18 +3,26 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from quiltor.infrastructure.platform.ports.directories import AppDirectories
+from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
+
+# Who stands behind a refused open: another program holding the file, the rights to it (or it is
+# not there), or nobody any more.
+Refusal = Literal["holder", "rights", "nobody"]
 
 
 @runtime_checkable
 class SystemAdapter(Protocol):
     TRAY_SUPPORTS_BACKGROUND_THREAD: bool
+    RENAME_REFUSES_EXISTING_TARGET: bool
 
     def app_directories(self) -> AppDirectories: ...
 
     def reveal_in_file_manager(self, path: Path) -> None: ...
+
+    def who_refuses(self, path: str) -> Refusal: ...
 
     def spawn_flags(self) -> int: ...
 
@@ -30,7 +38,18 @@ class SystemAdapter(Protocol):
 
     def os_name(self) -> str: ...
 
+    def process_locks(self) -> ProcessLocks:
+        """The one lock table of this process for locks across processes (T-536)."""
+        ...
+
     def machine_arch(self) -> str: ...
 
+    def process_start(self, pid: int) -> str | None:
+        """When `pid` started, as an opaque token; None if no such process runs.
 
-__all__ = ["SystemAdapter"]
+        `PROCESS_START_UNREADABLE` when it runs but its start cannot be read here.
+        """
+        ...
+
+
+__all__ = ["Refusal", "SystemAdapter"]

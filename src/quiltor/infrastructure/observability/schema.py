@@ -119,6 +119,10 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "file": _text(),
     "transfer_encoding_present": _boolean,
     "roles_claim_present": _boolean,
+    # An assistant job's id, a random hex string (T-453).
+    "job_id": _matching(_REQUEST_ID_RE, 64),
+    "removed": _integer,
+    "failed": _integer,
 }
 
 _REQUEST = frozenset({"request_id", "method", "route"})
@@ -143,6 +147,32 @@ EVENTS: dict[str, frozenset[str]] = {
     ),
     "document.save_conflict": frozenset({"request_id", "document", "expected", "actual"}),
     "world.resolve_failed": frozenset({"request_id", "world_id", "world_id_invalid", "reason"}),
+    # A check or a read that found a world's file broken: the step that found it and the
+    # error's type, never what the world holds (T-439).
+    # A command on a world whose file another program holds; answered 503 (T-522).
+    "world.command_held": frozenset({"request_id", "world_id", "operation"}),
+    "world.damaged": frozenset({"request_id", "world_id", "reason", "error_type", "sqlite_code"}),
+    # A damaged world's history could not be listed and was left out of its recovery list;
+    # its backups stay listed (D-CI-49612601438-1).
+    "backup.damaged_history_skipped": frozenset({"request_id", "world_id", "reason"}),
+    # The copies of a world cannot be checked, so damage would go unseen. Once per start.
+    "backup.check_failed": frozenset(
+        {"request_id", "world_id", "reason", "error_type", "sqlite_code"}
+    ),
+    # An old backup could not be removed and stays for the next rotation; one line per backup
+    # made, however many stayed (T-518). Never which file.
+    "backup.rotation_failed": frozenset(
+        {"request_id", "world_id", "error_type", "errno", "errno_name"}
+    ),
+    # The file of the backup logins could not be understood and was put aside for a new login
+    # (D-639). Nothing about the file or the servers in it.
+    "backup.login_store_set_aside": frozenset({"request_id"}),
+    # Another Quiltor process held the backup logins for longer than a renewal or a sign-out
+    # waits; the person is told to try again, nobody is signed out (T-529). Nothing else.
+    "backup.login_busy": frozenset({"request_id"}),
+    # A login succeeded but could not be stored yet for that reason; this process keeps it and
+    # stores it with its next renewal or when it ends (T-529). Never the server or the token.
+    "backup.login_not_stored_yet": frozenset({"request_id"}),
     "storage.failed": frozenset(
         {"request_id", "code", "sqlite_code", "sqlite_name", "errno", "errno_name"}
     ),
@@ -163,13 +193,18 @@ EVENTS: dict[str, frozenset[str]] = {
             "backup.snapshot_failed",
             "backup.remote_restore_failed",
             "backup.local_restore_request_invalid",
-            "backup.local_restore_failed",
             "backup.login_start_failed",
+            "backup.logout_failed",
             "backup.login_callback_rejected",
             "backup.login_callback_failed",
+            "backup.damaged_sources_failed",
+            "backup.damaged_restore_request_invalid",
+            "backup.damaged_restore_failed",
         ),
         frozenset({"request_id", "error_type"}),
     ),
+    # The local restore adds its cause by number: errno or SQLite code, never text (F-538-13).
+    "backup.local_restore_failed": frozenset({"request_id", "error_type", "errno", "sqlite_code"}),
     # infrastructure/backup/adapters.py, when a call to the backup endpoint fails: which
     # call and the exception's type. The endpoint, the credentials and the exception's
     # text stay out (T-123).
@@ -185,6 +220,20 @@ EVENTS: dict[str, frozenset[str]] = {
     # modules/assistant/jobs.py, when the job queue itself fails under a worker: which
     # worker (server or client) and the exception's type; the worker keeps running (T-61).
     "assistant.claim_failed": frozenset({"operation", "error_type"}),
+    # bootstrap/web.py, when another start on the same data folder holds the start lock too
+    # long: which of the two places waited (build or run); the start goes on (T-437).
+    "startup.lock_timeout": frozenset({"operation"}),
+    # bootstrap/application.py, once per lock file and process, when locks across processes do
+    # not work on the data folder (a network share, a read-only disk): Quiltor goes on without
+    # them. The errno's name only, never the path (T-536).
+    "process_lock.unavailable": frozenset({"errno_name"}),
+    # modules/assistant/jobs.py, when a job was released while this process computed it
+    # (an orderly end, or a start that took it for an ended neighbour's): its result is not
+    # written (T-453).
+    "assistant.result_discarded": frozenset({"job_id"}),
+    # bootstrap/web.py, after a start has removed staging files a killed process left, or
+    # could not: counts and the exception's type, never a name or a path (T-435).
+    "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

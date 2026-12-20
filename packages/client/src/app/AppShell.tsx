@@ -97,6 +97,7 @@ export function AppShell({
   warning,
   retry,
   signInRequired = false,
+  draftKept = false,
   onSignIn,
   onRecover,
   theme,
@@ -126,6 +127,8 @@ export function AppShell({
   retry: () => void;
   /** The last save failed because the session ended (T-58 P7b). */
   signInRequired?: boolean;
+  /** Everything unsaved is kept as a draft in this browser. */
+  draftKept?: boolean;
   onSignIn?: () => void;
   onRecover?: () => void;
   theme: Theme;
@@ -159,9 +162,15 @@ export function AppShell({
   const now = useMinuteTick(showSavedAgo);
   const savedAgo = showSavedAgo && savedAt ? relativeTime(locale, savedAt, now) : null;
   const saveLabel = savedAgo ? t("savedAgo", { ago: savedAgo }) : t(SAVE_STATUS_LABEL_KEYS[phase]);
+  // An ended session's sign-in button takes recovery's label: recovery is then an icon.
+  const signInShown = phase === "error" && signInRequired && Boolean(onSignIn);
   return (
     <div className="app-frame" data-workspace={workspace} data-notice={notice ? "" : undefined}>
-      <header className={`app-bar${phase === "error" ? " app-bar--save-error" : ""}`}>
+      <header
+        className={`app-bar${phase === "error" ? " app-bar--save-error" : ""}${
+          signInShown ? " app-bar--sign-in" : ""
+        }`}
+      >
         <div className="app-bar__leading">
           {navigationAvailable && (
             <IconButton
@@ -279,7 +288,11 @@ export function AppShell({
             className="app-save-status"
             phase={phase}
             label={saveLabel}
-            error={signInRequired ? t("saveSessionEnded") : error || warning}
+            error={
+              signInRequired
+                ? t(draftKept ? "saveSessionEnded" : "saveSessionEndedNotKept")
+                : error || warning
+            }
             errorId={phase === "error" ? errorId : undefined}
             errorIdLabel={errorId ? t("saveErrorId", { id: errorId }) : undefined}
             retryLabel={t("retry")}
@@ -294,6 +307,7 @@ export function AppShell({
               size="compact"
               icon={<ArchiveRestore />}
               aria-label={t("recoveryOpen")}
+              title={signInShown ? t("recoveryOpen") : undefined}
               onClick={onRecover}
             >
               <span className="app-save-recovery__label">{t("recoveryOpen")}</span>

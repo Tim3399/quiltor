@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import {
   assign,
   formatDurations,
+  isSerialSource,
   lineSelects,
   listSuite,
   parseOffsets,
@@ -13,6 +14,7 @@ import {
   planSlots,
   readDurations,
   selectionErrors,
+  serialGroups,
   ShardError,
   testId,
   testsFromReport,
@@ -134,6 +136,57 @@ test("the test cap holds even where the durations would pile up", () => {
   assert.throws(() => assign(ids, table, 2, { maxTests: 4 }), /do not fit/);
 });
 
+test("the tests of a serial file share one slot, however the durations would spread them", () => {
+  // D-CI-49612601438-3: world-cleanup.spec.ts makes its worlds in two tests and checks them in a
+  // third; spread over slots, the third saw no worlds.
+  const table = { s1: 100, s2: 100, s3: 100, a: 150, b: 150, c: 150 };
+  const together = new Set(["s1", "s2", "s3"]);
+  const groupOf = (id) => (together.has(id) ? "serial" : null);
+  for (const slots of [2, 3, 4]) {
+    const assigned = assign(Object.keys(table), table, slots, { groupOf });
+    const holding = assigned.filter((slot) => slot.ids.some((id) => together.has(id)));
+    assert.equal(holding.length, 1, `${slots} slots`);
+    assert.deepEqual(
+      holding[0].ids.filter((id) => together.has(id)),
+      ["s1", "s2", "s3"],
+    );
+    assert.deepEqual(
+      partitionErrors(
+        Object.keys(table),
+        assigned.map((slot) => slot.ids),
+      ),
+      [],
+    );
+  }
+  assert.throws(
+    () => assign(["s1", "s2", "s3", "a"], table, 2, { groupOf, maxTests: 2 }),
+    /do not fit/,
+  );
+});
+
+test("serial files are found by their mode, and grouped per project and file", () => {
+  assert.ok(isSerialSource('test.describe.configure({ mode: "serial" });'));
+  assert.ok(!isSerialSource('test.describe.configure({ mode: "parallel" });'));
+  const tests = [
+    { id: "w1", project: "wide", file: "a.spec.ts" },
+    { id: "w2", project: "wide", file: "a.spec.ts" },
+    { id: "n1", project: "narrow", file: "a.spec.ts" },
+    { id: "o1", project: "wide", file: "b.spec.ts" },
+  ];
+  const groupOf = serialGroups(tests, (file) => file === "a.spec.ts");
+  assert.equal(groupOf("w1"), groupOf("w2"));
+  assert.notEqual(groupOf("w1"), groupOf("n1"));
+  assert.equal(groupOf("o1"), null);
+});
+
+test("world-cleanup.spec.ts is a serial file", () => {
+  const source = readFileSync(
+    fileURLToPath(new URL("../../tests/e2e/world-cleanup.spec.ts", import.meta.url)),
+    "utf8",
+  );
+  assert.ok(isSerialSource(source));
+});
+
 test("the assignment is deterministic", () => {
   const table = { a: 10, b: 10, c: 10, d: 10, e: 10 };
   const first = assign(Object.keys(table), table, 3);
@@ -234,7 +287,7 @@ test("the workflow names a slot shape for every system", () => {
     workflowShapes().map(({ os, slots, maxTests }) => [os, slots, maxTests]),
     [
       ["linux", 6, Infinity],
-      ["windows", 10, 100],
+      ["windows", 14, 100],
       ["macos", 4, Infinity],
     ],
   );

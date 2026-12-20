@@ -27,16 +27,29 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from quiltor.modules.assistant.engines import CLIENT_FAILURE_CODES, SERVER
+from quiltor.application.errors import RequestInvalid
+from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
+from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
+from quiltor.modules.assistant.engines import (
+    CLIENT_FAILURE_CODES,
+    EXTRACTION_FAILURE_CODES,
+    SERVER,
+)
 from quiltor.modules.assistant.ports import ClientJobRunning, IdempotencyConflict, TooManyOpenJobs
 
 JOB_RETENTION_DAYS = 7
+
+#: A client job running longer than this has no process any more: its engine ends it at
+#: JOB_TOTAL_SECONDS in whichever process runs it (T-437). Server jobs end themselves the same
+#: way, at JOB_TOTAL_SECONDS for a job that runs in parts and SERVER_JOB_SECONDS for every
+#: other job (D-T-399-3f), checked before each inference call.
+ABANDONED_CLIENT_JOB_SECONDS = JOB_TOTAL_SECONDS + 600.0
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -76,6 +89,16 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _abandoned_before() -> str:
+    moment = datetime.now(UTC) - timedelta(seconds=ABANDONED_CLIENT_JOB_SECONDS)
+    return moment.isoformat()
+
+
+def _still_claimed(row: sqlite3.Row, claimed_at: str | None) -> bool:
+    """Whether a result may still be written for the claim made at `claimed_at`."""
+    return claimed_at is None or (row["status"] == "running" and row["started_at"] == claimed_at)
+
+
 def _request_hash(intent: dict[str, Any]) -> str:
     canonical = json.dumps(
         intent,
@@ -91,7 +114,14 @@ class AssistantJobStore:
 
     def __init__(self, path: Path):
         self.path = path
+        #: The presence file of this process, written with every job it claims; empty when it
+        #: has none (no locks, or the start lock timed out). Set by the job runner (T-453).
+        self.runner = ""
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        retry_colliding_start(self._create)
+        self.prune()
+
+    def _create(self) -> None:
         with self._connection() as conn:
             conn.executescript(SCHEMA)
             # Queues written before T-61 have no engine column; every job in them ran on
@@ -102,7 +132,15 @@ class AssistantJobStore:
                     "ALTER TABLE assistant_jobs ADD COLUMN engine_kind TEXT NOT NULL "
                     "DEFAULT 'server'"
                 )
-        self.prune()
+            # Which process runs a job, and how often a neighbour has released one (T-453).
+            # With defaults: an older version beside inserts with a fixed list of columns.
+            for column, definition in (
+                ("runner", "TEXT NOT NULL DEFAULT ''"),
+                ("runner_started_at", "TEXT NOT NULL DEFAULT ''"),
+                ("replays", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if column not in columns:
+                    conn.execute(f"ALTER TABLE assistant_jobs ADD COLUMN {column} {definition}")
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
@@ -149,8 +187,10 @@ class AssistantJobStore:
                     }
                 }
                 if row["status"] == "failed"
-                and row["engine_kind"] != SERVER
-                and row["error_type"] in CLIENT_FAILURE_CODES
+                and (
+                    (row["engine_kind"] != SERVER and row["error_type"] in CLIENT_FAILURE_CODES)
+                    or row["error_type"] in EXTRACTION_FAILURE_CODES
+                )
                 else {}
             ),
             "httpStatus": row["http_status"] or None,
@@ -193,7 +233,7 @@ class AssistantJobStore:
 
         key = idempotency_key.strip()
         if not key or len(key) > 200:
-            raise ValueError("Idempotency-Key must contain between 1 and 200 characters.")
+            raise RequestInvalid("Idempotency-Key must contain between 1 and 200 characters.")
 
         digest = _request_hash(intent)
         request_json = json.dumps(execution, ensure_ascii=False, separators=(",", ":"))
@@ -222,10 +262,10 @@ class AssistantJobStore:
                     """
                     SELECT id FROM assistant_jobs
                     WHERE owner_sub=? AND engine_kind!='server'
-                      AND status IN ('queued','running')
+                      AND (status='queued' OR (status='running' AND started_at>=?))
                     ORDER BY created_at, id LIMIT 1
                     """,
-                    (owner_sub,),
+                    (owner_sub, _abandoned_before()),
                 ).fetchone()
                 if running is not None:
                     conn.rollback()
@@ -235,9 +275,10 @@ class AssistantJobStore:
                 (open_jobs,) = conn.execute(
                     """
                     SELECT COUNT(*) FROM assistant_jobs
-                    WHERE owner_sub=? AND status IN ('queued','running')
+                    WHERE owner_sub=? AND (status='queued' OR (status='running'
+                      AND (engine_kind='server' OR started_at>=?)))
                     """,
-                    (owner_sub,),
+                    (owner_sub, _abandoned_before()),
                 ).fetchone()
                 if open_jobs >= max_open:
                     conn.rollback()
@@ -320,26 +361,32 @@ class AssistantJobStore:
                     SELECT 1 FROM assistant_jobs AS other
                     WHERE other.owner_sub=candidate.owner_sub
                       AND other.engine_kind!='server' AND other.status='running'
+                      AND other.started_at>=?
                   )
                 ORDER BY candidate.created_at, candidate.id LIMIT 1
             """,
+            parameters=(_abandoned_before(),),
         )
 
-    def _claim(self, *, blocked_by: str | None, candidates: str) -> dict[str, Any] | None:
+    def _claim(
+        self, *, blocked_by: str | None, candidates: str, parameters: tuple[str, ...] = ()
+    ) -> dict[str, Any] | None:
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if blocked_by is not None and conn.execute(blocked_by).fetchone() is not None:
                 conn.rollback()
                 return None
 
-            row = conn.execute(candidates).fetchone()
+            row = conn.execute(candidates, parameters).fetchone()
             if row is None:
                 conn.rollback()
                 return None
 
+            started = _now()
             conn.execute(
-                "UPDATE assistant_jobs SET status='running', started_at=? WHERE id=?",
-                (_now(), row["id"]),
+                "UPDATE assistant_jobs SET status='running', started_at=?, runner=?, "
+                "runner_started_at=? WHERE id=?",
+                (started, self.runner, started, row["id"]),
             )
             claimed = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
@@ -401,16 +448,22 @@ class AssistantJobStore:
         job_id: str,
         result: dict[str, Any],
         interaction_id: str,
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None:
-        """Commit success unless cancellation won the race at the boundary."""
+        """Commit success unless cancellation won the race at the boundary.
+
+        With `claimed_at`, only while the job is still the one claimed then: a job another
+        process has released meanwhile keeps what happened to it since (T-453).
+        """
 
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT cancel_requested FROM assistant_jobs WHERE id=?",
+                "SELECT cancel_requested, status, started_at FROM assistant_jobs WHERE id=?",
                 (job_id,),
             ).fetchone()
-            if row is None:
+            if row is None or not _still_claimed(row, claimed_at):
                 conn.rollback()
                 return None
             if row["cancel_requested"]:
@@ -452,16 +505,19 @@ class AssistantJobStore:
         error_type: str,
         http_status: int,
         interaction_id: str = "",
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None:
-        """Commit failure unless cancellation won the race at the boundary."""
+        """Commit failure unless cancellation won the race at the boundary; `claimed_at` as in
+        finish_success."""
 
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
-                "SELECT cancel_requested FROM assistant_jobs WHERE id=?",
+                "SELECT cancel_requested, status, started_at FROM assistant_jobs WHERE id=?",
                 (job_id,),
             ).fetchone()
-            if row is None:
+            if row is None or not _still_claimed(row, claimed_at):
                 conn.rollback()
                 return None
             if row["cancel_requested"]:
@@ -490,6 +546,79 @@ class AssistantJobStore:
             ).fetchone()
             conn.commit()
             return self._public(updated)
+
+    def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None:
+        """Fail those of the caller's client jobs that nobody has started (T-437).
+
+        A job claimed meanwhile, here or by another process, is running and stays untouched.
+        """
+
+        with self._connection() as conn:
+            conn.executemany(
+                """
+                UPDATE assistant_jobs
+                SET status='failed', finished_at=?, request_json='{}',
+                    error='The browser computing this job is no longer connected.',
+                    error_type='client_unavailable', http_status=503
+                WHERE id=? AND engine_kind!='server' AND status='queued'
+                """,
+                [(_now(), job_id) for job_id in job_ids],
+            )
+
+    def release_runner(self, runner: str) -> int:
+        """Release the jobs a process that has ended left running (T-453). How many.
+
+        Only rows that process claimed itself: an older version beside sets `started_at` but no
+        `runner`, so a row whose `runner_started_at` is not its `started_at` is not that
+        process's. A server job runs once more and fails the time after: a job that ends its
+        process would otherwise take every neighbour down in turn. A client job's browser is
+        gone with the process.
+        """
+
+        if not runner:
+            return 0
+        now = _now()
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            released = conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='cancelled', finished_at=?, request_json='{}'
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND cancel_requested=1
+                """,
+                (now, runner),
+            ).rowcount
+            released += conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='failed', finished_at=?, request_json='{}',
+                    error='The browser computing this job is no longer connected.',
+                    error_type='client_unavailable', http_status=503
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind!='server'
+                """,
+                (now, runner),
+            ).rowcount
+            released += conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='failed', finished_at=?, request_json='{}',
+                    error='The process computing this job ended twice.',
+                    error_type='runtime_unavailable', http_status=503
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind='server' AND replays>=1
+                """,
+                (now, runner),
+            ).rowcount
+            released += conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET status='queued', started_at=NULL, runner='', runner_started_at='',
+                    replays=replays+1
+                WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind='server'
+                """,
+                (runner,),
+            ).rowcount
+            conn.commit()
+        return released
 
     def recover_interrupted(self) -> None:
         """Recover rows left `running` by a previous process.

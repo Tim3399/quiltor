@@ -74,7 +74,8 @@ export const shared = {
   // names a number of seconds: the progress bar shows the short duration, and any number would have
   // been rounded up or down anyway at one and a half seconds.
   holdAriaLabel: "{label} – press and hold to confirm",
-  holdToConfirm: "{label} · press and hold",
+  // The space before the dot does not break: on two lines the dot stays with the action.
+  holdToConfirm: "{label}\u00a0· press and hold",
   keepHolding: "Keep holding …",
   undoHint: "Can be undone with {shortcut}.",
   unsaved: "Unsaved",
@@ -85,12 +86,98 @@ export const shared = {
   saveFailed: "Save failed",
   saveErrorId: "Error ID: {id}",
   saveSessionEnded: "Your sign-in has expired. Sign in again in a new tab; your text stays here.",
+  saveSessionEndedNotKept:
+    "Your session has ended. Sign in again in a new tab and keep this window open, or your latest changes may be lost.",
+  saveUnreachable:
+    "No connection to Quiltor. Your latest changes are kept as a draft in this browser.",
+  saveSlow: "Quiltor is responding slowly. Your text is kept as a draft in this browser.",
+  saveSlowNotKept: "Quiltor is responding slowly. Keep this window open until your text is saved.",
+  saveUnreachableNotKept:
+    "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
+  exitWorldSaveFailed:
+    "The world stays open because saving didn't work. Try again or rescue your draft.",
+  exitWorldUnsaved:
+    "The world stays open because not everything is saved yet. Try again in a moment.",
+  logoutSaveFailed:
+    "You can't log out yet because saving didn't work. Try again or rescue your draft.",
+  logoutSaveFailedDraftKept: "A draft stays in this browser until you have been able to log out.",
+  loggedOutUnsaved:
+    "You are signed out, but your latest text has not been saved yet. Rescue your draft or sign in again in a new tab.",
+  logoutFailed:
+    "Logging out didn't work, so you are probably still logged in. Check your connection and try again.",
   saveSignInNewTab: "Sign in in a new tab",
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:
-    "This device holds a draft from {time} that could not be saved any more. Affected: {items}.",
+    "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",
+  draftOfferExpired: "This draft has expired. Closing it deletes it.",
+  draftOfferUnreadable:
+    "This draft comes from another version of Quiltor and can't be restored. You can download the text.",
+  draftNoSpace:
+    "Your latest changes no longer fit in this browser as a draft. Keep this window open, or they may be lost.",
+  draftNoSpaceOthers: "Older drafts are taking up space.",
+  draftNoSpaceManage: "View drafts",
+  draftSpaceFreed: "Your latest changes are now kept as a draft in this browser.",
+  draftListTitle: "Drafts in this browser",
+  draftListBody:
+    "Download a draft or delete it to make room. A draft is offered again the next time you open its world.",
+  draftsWithoutWorldTitle: "There is still unsaved text here",
+  draftsWithoutWorldOne:
+    "One draft belongs to a world that isn't there right now. Download it to keep it. It will be deleted from this browser on {date}.",
+  draftsWithoutWorldMany:
+    "{n} drafts belong to worlds that aren't there right now. Download them to keep them. The oldest will be deleted from this browser on {date}.",
+  draftExpiring:
+    "A draft for “{world}” will be deleted from this browser on {date}. Open the world and Quiltor will offer it to you.",
+  draftExpired:
+    "A draft for “{world}” is older than 30 days. Open the world and Quiltor will offer it to you one last time.",
+  draftExpiringTrashed:
+    "A draft for “{world}” will be deleted from this browser on {date}. The world is in the trash. Restore it and open it, and Quiltor will offer you the draft.",
+  draftsExpiring:
+    "{n} drafts are still in this browser. The oldest will be deleted on {date}. Open its world and Quiltor will offer you the draft.",
+  draftsExpiringTrashed: "If it is in the trash, restore it first.",
+  draftsExpiringGone: "If it is no longer there, download the draft.",
+  draftsWithoutWorldListOne:
+    "The world of this draft isn't there right now. Download it to keep it. It will be deleted from this browser on {date}.",
+  draftsWithoutWorldOneNoDate:
+    "One draft belongs to a world that isn't there right now. Download it to keep it.",
+  draftsWithoutWorldManyNoDate:
+    "{n} drafts belong to worlds that aren't there right now. Download them to keep them.",
+  draftsWithoutWorldListOneNoDate:
+    "The world of this draft isn't there right now. Download it to keep it.",
+  draftsSomeWithoutWorldListNoDate:
+    "Some worlds of these drafts aren't there right now. Download what you want to keep.",
+  draftsWithoutWorldListManyNoDate:
+    "The worlds of these drafts aren't there right now. Download what you want to keep.",
+  draftsSomeWithoutWorldList:
+    "Some worlds of these drafts aren't there right now. Download what you want to keep. The oldest draft will be deleted from this browser on {date}.",
+  draftsWithoutWorldListMany:
+    "The worlds of these drafts aren't there right now. Download what you want to keep. The oldest draft will be deleted from this browser on {date}.",
+  draftListItem: "{family} in “{world}”, {time}",
+  draftListItemUnknownWorld: "{family} in an unknown world, {time}",
+  draftListDownload: "Download draft",
+  draftListDelete: "Delete draft",
+  draftListDeleteConfirm: "This draft will be deleted from this browser. This can't be undone.",
   draftOfferMore: "and {n} more",
   draftOfferAdopt: "Adopt draft",
+  draftAdoptUnclear:
+    "Quiltor isn't answering. It is unclear whether your draft was restored. You can close this and keep writing. The draft stays in this browser. If Quiltor has already saved it, you compare both versions the next time you save.",
+  draftAdoptedLate:
+    "Quiltor has saved your draft in the meantime. This page still shows your text without it. Reload the page to see it. If you kept writing, you compare both versions the next time you save.",
+  restoreOutcomeUnknown:
+    "Quiltor got no confirmation. It is unclear whether the restore took place, and it may still be running.",
+  syncOutcomeUnknown:
+    "Quiltor got no confirmation. It is unclear whether the sync took place, and it may still be running.",
+  outcomeUnchanged: "When last checked ({time}), the saved state was unchanged.",
+  outcomeChanged:
+    "The saved state has changed. You still see the old one here. Load the new one before you continue writing.",
+  outcomeLoad: "Load new state",
+  outcomeChangedUnsaved:
+    "The saved state has changed. Your changes here are not saved yet and stay in place. Compare both versions.",
+  outcomeCheckFailed: "The saved state could not be checked just now.",
+  outcomeCheck: "Check saved state",
+  outcomeCompare: "Compare versions",
+  outcomeLoaded: "New state loaded.",
+  outcomeLoadFailed: "The new state could not be loaded just now. Try again in a moment.",
+  outcomeFieldUnfinished: "Finish your input in this field first.",
   draftOfferDiscard: "Discard draft",
   draftFamilyManuscript: "Manuscript",
   draftFamilyFigures: "Figures and places",
@@ -100,6 +187,11 @@ export const shared = {
   recoveryTitle: "Rescue unsaved draft",
   recoveryDescription:
     "Saving failed. Preserve the current draft before leaving the page or comparing saved versions.",
+  worldDamagedBar:
+    "This world's file is damaged. Quiltor makes no new backups so that the existing ones are kept.",
+  worldDamagedDownload: "Download your text now.",
+  worldTextDownload: "Download text",
+  worldTextTitle: "Download this world's text",
   recoveryCopyManuscript: "Copy manuscript text",
   recoveryDownloadManuscript: "Download manuscript text",
   recoveryDownloadAll: "Download document data as JSON",
@@ -117,7 +209,7 @@ export const shared = {
   recoveryConflictTitle: "Compare conflict",
   recoveryConflictDescription:
     "Compare your draft with the saved version. Quiltor does not merge the changes automatically.",
-  recoveryCompare: "Load saved version",
+  recoveryCompare: "Compare with saved version",
   recoveryRefreshComparison: "Refresh comparison",
   recoveryComparing: "Loading comparison …",
   recoveryComparisonFailed: "The saved version could not be loaded.",

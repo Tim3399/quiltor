@@ -7,6 +7,8 @@ import threading
 import time
 from collections.abc import Callable
 
+from quiltor.application.errors import PdfRenderBusy
+
 MAX_RENDER_TOKENS = 512
 
 
@@ -39,7 +41,7 @@ class InMemoryRenderTokenStore:
             for key in [key for key, (_, expires) in self._tokens.items() if expires < now]:
                 self._tokens.pop(key, None)
             if len(self._tokens) >= self._capacity:
-                raise RuntimeError("Render-token capacity has been reached.")
+                raise PdfRenderBusy("Render-token capacity has been reached.")
             self._tokens[token] = (subject, now + self._ttl_seconds)
         return token
 

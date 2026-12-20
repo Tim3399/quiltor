@@ -7,16 +7,19 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from quiltor import resources
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.worlds.active_writes import ActiveWorldWrites
+from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.bootstrap.application import (
     ApplicationServices,
     AssistantServices,
@@ -33,7 +36,16 @@ from quiltor.bootstrap.application import (
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
 from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.process_presence import (
+    ALONE,
+    OTHERS,
+    ProcessPresence,
+    start_lock,
+)
+from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
 from quiltor.modules.identity.auth import SessionData
@@ -41,6 +53,8 @@ from quiltor.modules.identity.service import Identity, LocalIdentity
 from quiltor.modules.writing_assistance import WritingAssistanceService
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+#: How long an ending server waits for its sweep; that looks for the stop between two files.
+SWEEP_STOP_SECONDS = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +65,8 @@ class WebWorldContext:
     # An unchanged preview of the example world (T-214-5a). The first change a route writes
     # makes it real; sync and backups refuse it until then.
     preview: bool = False
+    # The catalogue entry the request was resolved from.
+    summary: Mapping[str, Any] | None = None
 
     @property
     def db_path(self) -> Path:
@@ -75,6 +91,10 @@ class WorldRouteServices:
     lock: threading.Lock
     syncable: bool = True
     example_worlds: Any = None
+    # A preview a save is on its way to is not discarded (T-430).
+    active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    # No default: a table of its own would exclude nobody (T-502).
+    world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,6 +107,11 @@ class DocumentRouteServices:
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     # The PDF route logs its failure category (F-269-13).
     observability: ObservabilityServices | None = None
+    # The render may have cost the window its cookie (T-458).
+    keep_signed_in: Callable[[Any], None] = lambda _handler: None
+    # No token without a renderer, and none kept after a failed render (N2, D-667).
+    render_available: bool = True
+    release_render_token: Callable[[str], object] = lambda _token: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +139,12 @@ class AssistantRouteServices:
     relay_tickets: Any = None
 
 
+class BackupAuthorizationSource(Protocol):
+    def __call__(
+        self, base_url: str, session: SessionData | None, /, *, retry_now: bool = False
+    ) -> BackupAuthorization: ...
+
+
 @dataclass(frozen=True, slots=True)
 class BackupRouteServices:
     backups: Any
@@ -121,15 +152,21 @@ class BackupRouteServices:
     identity: Identity
     observability: ObservabilityServices
     lock: threading.Lock
-    backup_authorization: Callable[[str, SessionData | None], BackupAuthorization]
+    backup_authorization: BackupAuthorizationSource
     syncable: bool = True
+    # After a successful restore: damage met later is new and is logged again (D-536).
+    forget_world_damage: Callable[[str], None] = lambda _world_id: None
+    # The way back to a world whose file cannot be read (T-439-2).
+    damaged_worlds: Any = None
+    # No default: a table of its own would exclude nobody (T-502).
+    world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
 class SynchronizationRouteServices:
     synchronization: Any
     lock: threading.Lock
-    backup_authorization: Callable[[str, SessionData | None], BackupAuthorization]
+    backup_authorization: BackupAuthorizationSource
     worlds: Any = None
     default_endpoint: Callable[[], str] = lambda: ""
 
@@ -166,6 +203,9 @@ class HistoryRouteServices:
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
+    version_restored: Any = None
+    # After a successful restore: damage met later is new and is logged again (D-536).
+    forget_world_damage: Callable[[str], None] = lambda _world_id: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +238,8 @@ class CapabilitiesRouteServices:
     client_ai: bool = False
     # QUILTOR_TEST_HOOKS=1 only: the client may offer its test profile (T-61 part 6/8).
     test_hooks: bool = False
+    # Set by the desktop host only: whether its window keeps local storage beyond itself (T-458).
+    window_store_kept: bool | None = None
 
 
 DEFAULT_ASSISTANT_MAX_OPEN_JOBS = 3
@@ -379,6 +421,23 @@ class WebApplication:
     content_security_policy: tuple[str, str] | None = None
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
+    active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    # One lock per world, held while it is looked up and while a route removes, replaces or
+    # sets aside its files (T-501, T-502). Order: always taken BEFORE `lock`, never while
+    # `lock` is held, and never two worlds' at once.
+    world_lifecycle: WorldLifecycleLocks = field(default_factory=WorldLifecycleLocks)
+    # Who else runs on this data folder; None until `starting` (T-437).
+    presence: ProcessPresence | None = None
+    # The sweep of `sweep_staging`, while it runs (T-435).
+    sweeping: threading.Thread | None = None
+    stop_sweeping: threading.Event = field(default_factory=threading.Event)
+    # World damage already logged, as (world, reason): a client that keeps asking a broken
+    # world would otherwise fill the log (T-477).
+    damage_logged: set[tuple[str | None, str]] = field(default_factory=set)
+    damage_logged_lock: threading.Lock = field(default_factory=threading.Lock)
+    # Whether the desktop window keeps what the page stores beyond itself; only the desktop host
+    # knows, after its server listens (T-458). None everywhere else: a browser keeps it.
+    window_store_kept: bool | None = None
 
     @property
     def installable(self) -> bool:
@@ -410,11 +469,89 @@ class WebApplication:
     def backups_directory(self) -> Path:
         return self.data_directory / "backups"
 
+    @contextmanager
+    def starting(self) -> Iterator[None]:
+        """One start at a time on this data folder, and who else runs here (T-437).
+
+        The databases are made inside; whether jobs may be recovered is settled here too.
+        """
+        with start_lock(
+            self.data_directory, on_timeout=lambda: _lock_timed_out(self.observability, "run")
+        ) as held:
+            self.presence = ProcessPresence(self.data_directory)
+            self.presence.join(held)
+            self.assistant_jobs.recover_on_start = self.presence.state != OTHERS
+            presence = self.presence
+            jobs = self.assistant_jobs
+            jobs.runner = presence.name
+            jobs.release_ended = lambda: presence.release_ended(jobs.store.release_runner)
+            start_restore_sweep(
+                lambda level, name, fields: self.observability.logger.event(level, name, **fields)
+            )
+            yield
+
     def prepare(self) -> None:
         self.application.worlds.prepare()
 
+    def is_world_damage(self, error: Exception) -> bool:
+        """Whether an error a route met on its world means the world's file is broken."""
+        return is_damage(error)
+
+    def first_world_damage(self, world_id: str | None, reason: str) -> bool:
+        """True the first time this process meets this damage of this world, then never again."""
+        with self.damage_logged_lock:
+            if (world_id, reason) in self.damage_logged:
+                return False
+            self.damage_logged.add((world_id, reason))
+            return True
+
+    def forget_world_damage(self, world_id: str) -> None:
+        """A restore succeeded: damage met after it is new and is logged again (D-536)."""
+        with self.damage_logged_lock:
+            self.damage_logged.difference_update(
+                [entry for entry in self.damage_logged if entry[0] == world_id]
+            )
+
+    def sweep_staging(self) -> None:
+        """Remove staging files a killed process left, beside the server (T-435).
+
+        Only a process that was surely alone on the data folder when it started sweeps. It never
+        delays or fails a start.
+        """
+        if self.presence is None or self.presence.state != ALONE:
+            return
+
+        def sweep() -> None:
+            try:
+                swept = sweep_orphaned_staging(
+                    self.data_directory, stopped=self.stop_sweeping.is_set
+                )
+                if swept.removed or swept.failed:
+                    self.observability.logger.event(
+                        "info",
+                        "storage.staging_swept",
+                        removed=swept.removed,
+                        failed=swept.failed,
+                    )
+            except Exception as exc:  # noqa: BLE001 -- housekeeping never ends a server
+                self.observability.logger.event(
+                    "warning", "storage.staging_swept", error_type=type(exc).__name__
+                )
+
+        self.sweeping = threading.Thread(target=sweep, name="staging-sweep", daemon=True)
+        self.sweeping.start()
+
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
-        opened = self.application.worlds.open(world_id, session.sub)
+        try:
+            opened = self.application.worlds.open(world_id, session.sub)
+        except FileNotFoundError:
+            # A stop may have left a sound world put aside; a save from an open tab must find it
+            # again (T-522). `lock` after the lifecycle the caller holds, never the other way.
+            with self.lock:
+                back = self.application.worlds.bring_back(world_id)
+            if not back:
+                raise
+            opened = self.application.worlds.open(world_id, session.sub)
         location = opened.paths.documents
         context = self.application.backups.context(
             world_id,
@@ -422,7 +559,13 @@ class WebApplication:
             location,
             title=opened.summary.title,
         )
-        return WebWorldContext(world_id, location, context, preview=opened.summary.preview)
+        return WebWorldContext(
+            world_id,
+            location,
+            context,
+            preview=opened.summary.preview,
+            summary=opened.summary.public(),
+        )
 
     def issue_render_token(self, subject: str) -> str:
         return self.identity.issue_render_token(subject)
@@ -431,19 +574,25 @@ class WebApplication:
         return self.identity.redeem_render_token(token)
 
     def backup_authorization(
-        self, base_url: str, session: SessionData | None
+        self, base_url: str, session: SessionData | None, *, retry_now: bool = False
     ) -> BackupAuthorization:
         # A hosted server offers no device sync (D-61), so no route reaches this there
         # (T-87 S). Refuse rather than fall back to the local login: that credential
         # belongs to whoever runs the process, not to the person asking (T-157).
         if self.identity.multi_user:
             raise PermissionError("Device sync is not offered on a hosted server.")
-        return self.backup_authorizer.authorize_local(base_url)
+        return self.backup_authorizer.authorize_local(base_url, retry_now=retry_now)
 
     def close(self) -> None:
         self.assistant_jobs.close()
         self.assistant.close()
         self.writing_assistance.close()
+        # The sweep ends before others may take this data folder for free.
+        self.stop_sweeping.set()
+        if self.sweeping is not None:
+            self.sweeping.join(timeout=SWEEP_STOP_SECONDS)
+        if self.presence is not None:
+            self.presence.leave()
 
     def route_services(self, path: str):
         """Expose only the capabilities owned by the selected route context."""
@@ -454,8 +603,16 @@ class WebApplication:
                 self.lock,
                 self.syncable,
                 self.application.example_worlds,
+                self.active_writes,
+                world_lifecycle=self.world_lifecycle,
             )
-        if path in {"/api/state", "/api/manuscript", "/api/storyboards", "/api/book.pdf"}:
+        if path in {
+            "/api/state",
+            "/api/manuscript",
+            "/api/storyboards",
+            "/api/revisions",
+            "/api/book.pdf",
+        }:
             return DocumentRouteServices(
                 self.application.documents,
                 self.lock,
@@ -463,6 +620,10 @@ class WebApplication:
                 self.issue_render_token,
                 self.application.worlds.finish_promotion,
                 self.observability,
+                self.identity.keep_signed_in,
+                render_available=self.render_pdf is not unavailable.render,
+                # Redeeming takes the token out of the store: what a release needs.
+                release_render_token=self.redeem_render_token,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
@@ -496,6 +657,9 @@ class WebApplication:
                 self.lock,
                 self.backup_authorization,
                 self.syncable,
+                self.forget_world_damage,
+                self.application.damaged_worlds,
+                world_lifecycle=self.world_lifecycle,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(
@@ -526,6 +690,8 @@ class WebApplication:
                 self.lock,
                 self.application.backups.restore_version,
                 self.application.worlds.finish_promotion,
+                self.application.backups.version_restored,
+                self.forget_world_damage,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(
@@ -543,6 +709,7 @@ class WebApplication:
                 self.identity.is_premium,
                 client_ai=self.assistant_client_ai,
                 test_hooks=self.test_hooks,
+                window_store_kept=self.window_store_kept,
             )
         return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
 
@@ -571,6 +738,10 @@ def _validated_public_url(identity: Identity) -> str:
     if parts.scheme == "https" and os.environ.get("QUILTOR_COOKIE_SECURE", "auto") == "0":
         raise RuntimeError("Secure session cookies cannot be disabled for an HTTPS public URL.")
     return public_url
+
+
+def _lock_timed_out(observability: ObservabilityServices, operation: str) -> None:
+    observability.logger.event("warning", "startup.lock_timeout", operation=operation)
 
 
 def build_web_application(
@@ -605,6 +776,9 @@ def build_web_application(
         selected_identity.require_token()
     public_url = _validated_public_url(selected_identity)
     lock = threading.Lock()
+    # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
+    # Across processes too, on the same data folder (T-536).
+    world_lifecycle = WorldLifecycleLocks(across=application.world_locks.hold)
     runtime_home = (
         app_directories.data.parent
         if app_directories is not None
@@ -613,25 +787,31 @@ def build_web_application(
     installation = build_assistant_installation(capabilities, runtime_home)
     if ensure_assistant_installed:
         installation.ensure_installed()
-    assistant = build_assistant_services(
-        base=runtime_home,
-        data=application.worlds.data_directory,
-        assistant=application.assistant,
-        lock=lock,
-        observability=observability,
-        capabilities=capabilities,
-        inference=inference,
-        # Hosted accounts only; a single local owner has no role to lose (S268-100).
-        server_job_gate=(
-            (
-                lambda sub: selected_identity.auth.premium_confirmed(
-                    sub, selected_identity.premium_role
+    data = application.worlds.data_directory
+    # The progress store and the move of the writing assistance's files meet another start
+    # here already, before anything runs (T-437).
+    with start_lock(data, on_timeout=lambda: _lock_timed_out(observability, "build")):
+        assistant = build_assistant_services(
+            base=runtime_home,
+            data=data,
+            assistant=application.assistant,
+            lock=lock,
+            lifecycle=world_lifecycle,
+            observability=observability,
+            capabilities=capabilities,
+            inference=inference,
+            # Hosted accounts only; a single local owner has no role to lose (S268-100).
+            server_job_gate=(
+                (
+                    lambda sub: selected_identity.auth.premium_confirmed(
+                        sub, selected_identity.premium_role
+                    )
                 )
-            )
-            if selected_identity.multi_user
-            else None
-        ),
-    )
+                if selected_identity.multi_user
+                else None
+            ),
+        )
+        writing_assistance = build_writing_assistance_service(data, capabilities)
     backup_authorizer = build_backup_authorizer(application.backups)
     version_file = resources.version_file()
     version = version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "dev"
@@ -646,9 +826,7 @@ def build_web_application(
         identity=selected_identity,
         assistant_services=assistant,
         assistant_installation=installation,
-        writing_assistance=build_writing_assistance_service(
-            application.worlds.data_directory, capabilities
-        ),
+        writing_assistance=writing_assistance,
         observability=observability,
         backup_authorizer=backup_authorizer,
         render_pdf=render_pdf or unavailable.render,
@@ -657,6 +835,7 @@ def build_web_application(
         public_url=public_url,
         bound_to_loopback=(os.environ.get("QUILTOR_HOST", "127.0.0.1") in LOOPBACK_HOSTS),
         lock=lock,
+        world_lifecycle=world_lifecycle,
         operation_profile=operation_profile,
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")

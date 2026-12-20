@@ -2,19 +2,28 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
+import http.server
 import json
 import os
+import socket
+import struct
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from typing import cast
+from typing import ClassVar, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
+from quiltor.application.backups import BackupAuthorization
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.hosts.web import server
+from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python.request_timeout import REQUEST_TIMEOUT
@@ -410,6 +419,371 @@ class CloudSyncRouteTests(_LiveSyncServer):
         self.assertEqual(args[3], "keep-local")
         self.assertEqual(kwargs["expected_generation"], 7)
         self.assertEqual(kwargs["expected_local_fingerprint"], "a" * 64)
+
+
+class CloudSyncRefusalTests(_LiveSyncServer):
+    def test_only_a_missing_authorization_is_answered_as_one(self) -> None:
+        world_id = self.create_world(backup_url="https://cloud.example.test")
+        refused = PermissionError(errno.EACCES, "Permission denied", "private.sqlite3")
+        unauthorized = (403, "sync.authorization_unavailable")
+        for method, path, name, body in (
+            ("GET", f"/api/sync?world={world_id}", "status", None),
+            ("GET", f"/api/sync/preview?world={world_id}", "preview", None),
+            ("POST", "/api/sync", "synchronize", {"worldId": world_id, "action": "upload"}),
+        ):
+            for error, expected in (
+                (PermissionError("not authorized"), unauthorized),
+                (RuntimeError("not configured safely"), unauthorized),
+                (refused, (503, "storage.read_only")),
+            ):
+                with (
+                    self.subTest(name, error=repr(error)),
+                    patch.object(
+                        type(self.application), "backup_authorization", return_value=MagicMock()
+                    ),
+                    patch.object(
+                        type(self.application.application.synchronization), name, side_effect=error
+                    ) as called,
+                ):
+                    status, answer = self.json_request(method, path, body=body)
+                    called.assert_called_once()
+                    self.assertEqual((status, answer["error"]["code"]), expected)
+                    self.assertNotIn("private", str(answer))
+
+
+class _BrokenCloud:
+    """A cloud that breaks off while answering: at the account, or only after account and head."""
+
+    def __init__(self, how: str, status: int, *, at_account: bool = False) -> None:
+        self.how, self.status, self.at_account = how, status, at_account
+        self.release = threading.Event()
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.listener.getsockname()[1]}"
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def close(self) -> None:
+        self.release.set()
+        self.listener.close()
+
+    def _accept(self) -> None:
+        while True:
+            try:
+                connection, _ = self.listener.accept()
+            except OSError:
+                return
+            threading.Thread(target=self._answer, args=(connection,), daemon=True).start()
+
+    def _answer(self, connection: socket.socket) -> None:
+        with connection:
+            path = connection.recv(65536).decode("latin-1").split()[1]
+            whole = {
+                "/v1/account": {
+                    "accountId": "account-1",
+                    "access": "read-write",
+                    "usedBytes": 0,
+                    "limitBytes": None,
+                    "deleteAfter": None,
+                },
+                "sync": {"generation": 1, "snapshotId": "a" * 64},
+            }.get(path if path == "/v1/account" else path.rsplit("/", 1)[-1])
+            head = "HTTP/1.1 {} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n"
+            if whole is not None and not self.at_account:
+                body = json.dumps(whole)
+                connection.sendall((head.format(200, len(body)) + body).encode())
+                return
+            if self.how == "cuts off":
+                # Chunked, and closed in the middle of a chunk: http.client raises IncompleteRead,
+                # which is no OSError (F-518-4).
+                chunked = "HTTP/1.1 {} X\r\nContent-Type: application/json\r\n"
+                chunked += "Transfer-Encoding: chunked\r\n\r\n64\r\n{{"
+                connection.sendall(chunked.format(self.status).encode())
+                return
+            connection.sendall((head.format(self.status, 100) + "{").encode())
+            if self.how == "stalls":
+                self.release.wait(REQUEST_TIMEOUT)
+                return
+            # Closing with no time to linger sends a reset instead of an end.
+            linger = struct.pack("hh" if system.os_name() == "windows" else "ii", 1, 0)
+            connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+
+
+class CloudConnectionTests(_LiveSyncServer):
+    """A connection that fails is a gateway failure the author may repeat (F-518-2)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        signed_in = patch.object(
+            type(self.application),
+            "backup_authorization",
+            # The signature of WebApplication.backup_authorization, retry_now included (T-523).
+            lambda _self, endpoint, _session, *, retry_now=False: BackupAuthorization(
+                endpoint, "token"
+            ),
+        )
+        signed_in.start()
+        self.addCleanup(signed_in.stop)
+
+    def _failures(self) -> list[str]:
+        logger = self.application.observability.logger
+        seen: list[str] = []
+        original = logger.event
+
+        def event(level: str, name: str, **fields) -> None:
+            if name in {"storage.failed", "http.unhandled"}:
+                seen.append(name)
+            original(level, name, **fields)
+
+        patcher = patch.object(type(logger), "event", staticmethod(event))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return seen
+
+    def _every_route(self, endpoint: str) -> None:
+        world_id = self.create_world(backup_url=endpoint)
+        backups = type(self.application.application.backups)
+        with (
+            patch.object(remote, "TIMEOUT_METADATA", 0.5),
+            patch.object(backups, "default_endpoint", return_value=endpoint),
+        ):
+            for method, path, body in (
+                ("GET", f"/api/sync/preview?world={world_id}", None),
+                ("GET", "/api/backup/remote", None),
+                ("POST", "/api/backup/restore", {"worldId": world_id}),
+            ):
+                with self.subTest(path.split("?")[0]):
+                    status, answer = self.json_request(method, path, body=body)
+                    self.assertEqual((status, answer["error"]["code"]), (502, "sync.unavailable"))
+                    self.assertTrue(answer["error"]["retryable"])
+
+    def test_a_cloud_that_stalls_or_resets_while_answering_is_unavailable(self) -> None:
+        seen = self._failures()
+        for how in ("stalls", "resets", "cuts off"):
+            for status in (200, 500):
+                with self.subTest(how, status=status):
+                    cloud = _BrokenCloud(how, status)
+                    self.addCleanup(cloud.close)
+                    self._every_route(cloud.url)
+        self.assertEqual(seen, [], "no storage failed and nothing went unhandled")
+
+    def test_a_cloud_that_breaks_off_at_the_account_is_unavailable(self) -> None:
+        seen = self._failures()
+        for how in ("stalls", "resets", "cuts off"):
+            for status in (200, 500):
+                cloud = _BrokenCloud(how, status, at_account=True)
+                self.addCleanup(cloud.close)
+                world_id = self.create_world(backup_url=cloud.url)
+                with (
+                    self.subTest(how, status=status),
+                    patch.object(remote, "TIMEOUT_METADATA", 0.5),
+                ):
+                    code, answer = self.json_request("GET", f"/api/sync?world={world_id}")
+                    self.assertEqual((code, answer["error"]["code"]), (502, "sync.unavailable"))
+        self.assertEqual(seen, [])
+
+    def test_a_cloud_that_cannot_be_reached_is_unavailable(self) -> None:
+        seen = self._failures()
+        with socket.create_server(("127.0.0.1", 0)) as closed:
+            endpoint = f"http://127.0.0.1:{closed.getsockname()[1]}"
+        self._every_route(endpoint)
+        self.assertEqual(seen, [])
+
+    def test_a_version_whose_upload_breaks_off_is_kept(self) -> None:
+        cloud = _BrokenCloud("resets", 200)
+        self.addCleanup(cloud.close)
+        world_id = self.create_world(backup_url=cloud.url)
+        status, answer = self.json_request(
+            "POST", "/api/backup", body={"worldId": world_id, "message": "Stand", "push": True}
+        )
+        self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"))
+        self.assertTrue(answer["error"]["params"]["snapshotCreated"])
+
+    def _restore(self, world_id: str) -> tuple[int, dict]:
+        return self.json_request("POST", "/api/backup/restore", body={"worldId": world_id})
+
+    def test_a_defect_while_restoring_is_no_gateway_failure(self) -> None:
+        # Only what the backup server does wrong is its fault (T-537). A defect in Quiltor
+        # goes to the server's own handler, which logs it.
+        world_id = self.create_world(backup_url="https://backup.example")
+        backups = type(self.application.application.backups)
+        for error, status in ((RuntimeError("defect"), 500), (TypeError("defect"), 500)):
+            seen = self._failures()
+            with (
+                self.subTest(type(error).__name__),
+                patch.object(backups, "default_endpoint", return_value="https://backup.example"),
+                patch.object(backups, "restore_remote", side_effect=error),
+            ):
+                code, answer = self._restore(world_id)
+                self.assertNotEqual(answer["error"]["code"], "backup.gateway_failed")
+                self.assertEqual(code, status, answer)
+                self.assertEqual(seen, ["http.unhandled"])
+
+    def test_a_backup_server_that_answers_wrongly_is_a_gateway_failure(self) -> None:
+        # F-537-1: a refusal without a code of its own, an answer that is no JSON, of the wrong
+        # shape, too large or cut off are the server's fault, never 500 or 400. A refused
+        # sign-in asks for a new one (F-537-4); a sync route keeps its own codes.
+        backups = type(self.application.application.backups)
+        for mode in _WrongCloud.MODES:
+            refused = mode == "http401_plain"
+            backup = (
+                (403, "backup.authorization_unavailable")
+                if refused
+                else (502, "backup.gateway_failed")
+            )
+            sync = (403, "sync.authorization_unavailable") if refused else (502, "sync.unavailable")
+            seen = self._failures()
+            cloud = _WrongCloud(mode)
+            self.addCleanup(cloud.close)
+            world_id = self.create_world(backup_url=cloud.url)
+            with (
+                self.subTest(mode),
+                patch.object(remote, "TIMEOUT_METADATA", 2),
+                patch.object(remote, "MAX_LIST_BYTES", 64),
+                patch.object(backups, "default_endpoint", return_value=cloud.url),
+            ):
+                for method, path, body, expected in (
+                    ("POST", "/api/backup/restore", {"worldId": world_id}, backup),
+                    ("GET", "/api/backup/remote", None, backup),
+                    ("GET", f"/api/sync/preview?world={world_id}", None, sync),
+                ):
+                    code, answer = self.json_request(method, path, body=body)
+                    self.assertEqual((code, answer["error"]["code"]), expected, (path, answer))
+                    self.assertEqual(answer["error"]["retryable"], not refused, path)
+                self.assertEqual(seen, [], "nothing went unhandled")
+
+    def test_a_defect_while_asking_the_backup_server_is_logged_as_one(self) -> None:
+        # F-537-5: only the server's answers are its fault. A defect of ours while asking it
+        # arrives as a defect, once, with its traceback.
+        backups = type(self.application.application.backups)
+        cloud = _WrongCloud("empty_list")
+        self.addCleanup(cloud.close)
+        world_id = self.create_world(backup_url=cloud.url)
+        for name, error in (
+            ("worlds", KeyError("defect")),
+            ("snapshots", RecursionError("defect")),
+        ):
+            seen = self._failures()
+            with (
+                self.subTest(name),
+                patch.object(backups, "default_endpoint", return_value=cloud.url),
+                patch.object(remote, name, side_effect=error),
+            ):
+                path, body = (
+                    ("/api/backup/remote", None)
+                    if name == "worlds"
+                    else ("/api/backup/restore", {"worldId": world_id})
+                )
+                code, answer = self.json_request("POST" if body else "GET", path, body=body)
+                self.assertEqual(
+                    (code, answer["error"]["code"]), (500, "application.internal_error"), answer
+                )
+                self.assertEqual(seen, ["http.unhandled"])
+
+    def test_a_backup_server_without_a_version_is_not_found(self) -> None:
+        backups = type(self.application.application.backups)
+        cloud = _WrongCloud("empty_list")
+        self.addCleanup(cloud.close)
+        world_id = self.create_world(backup_url=cloud.url)
+        with patch.object(backups, "default_endpoint", return_value=cloud.url):
+            code, answer = self._restore(world_id)
+        self.assertEqual((code, answer["error"]["code"]), (404, "backup.snapshot_not_found"))
+
+    def test_local_storage_while_restoring_is_no_gateway_failure(self) -> None:
+        # F-537-2: a full or read-only disk is answered as on every other route (T-518).
+        world_id = self.create_world(backup_url="https://backup.example")
+        backups = type(self.application.application.backups)
+        for error, expected in (
+            (OSError(errno.ENOSPC, "No space left on device"), (503, "storage.full")),
+            (OSError(errno.EROFS, "Read-only file system"), (503, "storage.read_only")),
+        ):
+            with (
+                self.subTest(errno=error.errno),
+                patch.object(backups, "default_endpoint", return_value="https://backup.example"),
+                patch.object(backups, "restore_remote", side_effect=error),
+            ):
+                code, answer = self._restore(world_id)
+                self.assertEqual((code, answer["error"]["code"]), expected)
+
+    def test_restoring_without_a_sign_in_is_refused(self) -> None:
+        world_id = self.create_world(backup_url="https://backup.example")
+        backups = type(self.application.application.backups)
+
+        def unauthorized(_self, _endpoint, _session, *, retry_now=False):
+            raise PermissionError("Backup endpoint has not been authorized.")
+
+        with (
+            patch.object(backups, "default_endpoint", return_value="https://backup.example"),
+            patch.object(type(self.application), "backup_authorization", unauthorized),
+        ):
+            for method, path, body in (
+                ("POST", "/api/backup/restore", {"worldId": world_id}),
+                ("GET", "/api/backup/remote", None),
+            ):
+                with self.subTest(path):
+                    code, answer = self.json_request(method, path, body=body)
+                    self.assertEqual(
+                        (code, answer["error"]["code"]), (403, "backup.authorization_unavailable")
+                    )
+
+
+class _WrongCloud:
+    """A backup server that answers, but not as Quiltor expects (F-537-1)."""
+
+    MODES: ClassVar[dict[str, tuple[int, bytes, int | None]]] = {
+        "http500_plain": (500, b"oops", None),
+        "http503_plain": (503, b"", None),
+        "http404_plain": (404, b"", None),
+        "http401_plain": (401, b'{"error":"nope"}', None),
+        "html": (200, b"<html>captive portal</html>", None),
+        "wrong_shape": (200, b'{"snapshots": "x"}', None),
+        "bad_manifest": (200, b'{"snapshots": [{"id": 1}]}', None),
+        "cut_off": (200, b"{", 1000),
+        # Longer than the 64 bytes the test allows a list (MAX_LIST_BYTES).
+        "too_large": (200, b'{"snapshots": []}' + b" " * 80, None),
+    }
+
+    def __init__(self, mode: str) -> None:
+        status, body, length = {**self.MODES, "empty_list": (200, b'{"snapshots": []}', None)}[mode]
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                fine = {
+                    "/v1/account": {
+                        "accountId": "a",
+                        "access": "read-write",
+                        "usedBytes": 0,
+                        "limitBytes": None,
+                        "deleteAfter": None,
+                    },
+                    "sync": {"generation": 1, "snapshotId": "a" * 64},
+                }.get("sync" if self.path.endswith("/sync") else self.path)
+                if fine is not None:
+                    # Account and sync head are fine and name a version, so a sync preview goes
+                    # on to ask for the versions, where the server answers wrongly.
+                    head = json.dumps(fine).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(head)))
+                    self.end_headers()
+                    self.wfile.write(head)
+                    return
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(length or len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:
+                pass
+
+        self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
+        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
+        self.thread.start()
+
+    def close(self) -> None:
+        self.httpd.shutdown()
+        self.httpd.server_close()
+        self.thread.join(timeout=5)
 
 
 class CloudSyncOwnershipRouteTests(_LiveSyncServer):

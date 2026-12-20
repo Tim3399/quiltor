@@ -2,10 +2,14 @@ import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Dialog } from "../../../design";
 import { I18nProvider } from "../../../i18n";
 import type { Manuscript } from "../../manuscript";
 import type { FigureState } from "../model";
 import { FigureWorkspace } from "./FigureWorkspace";
+
+// The edges the board handed to React Flow last, to see whether a zoom step built them anew.
+const renderedEdges: { current: unknown } = { current: null };
 
 vi.mock("@xyflow/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@xyflow/react")>()),
@@ -39,79 +43,85 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
     onMove: (event: null, viewport: { x: number; y: number; zoom: number }) => void;
     onNodeClick: (event: null, node: { id: string }) => void;
     onPaneClick?: () => void;
-  }) => (
-    <div
-      data-testid="figure-flow"
-      data-connection-line-type={connectionLineType}
-      data-default-edge-type={defaultEdgeOptions?.type}
-    >
-      {nodes.map((node) => (
-        <div key={node.id}>
-          <output aria-label={`Kontext ${node.id}`}>
-            {String(node.data.deceased)}:{node.data.zoomTier}
-          </output>
-          <button type="button" onClick={() => onNodeClick(null, node)}>
-            Testauswahl {node.id}
+  }) => {
+    renderedEdges.current = edges;
+    return (
+      <div
+        data-testid="figure-flow"
+        data-connection-line-type={connectionLineType}
+        data-default-edge-type={defaultEdgeOptions?.type}
+      >
+        {nodes.map((node) => (
+          <div key={node.id}>
+            <output aria-label={`Kontext ${node.id}`}>
+              {String(node.data.deceased)}:{node.data.zoomTier}
+            </output>
+            <button type="button" onClick={() => onNodeClick(null, node)}>
+              Testauswahl {node.id}
+            </button>
+          </div>
+        ))}
+        {edges.map((edge) => (
+          <button
+            type="button"
+            data-testid="rendered-relationship"
+            data-edge-id={edge.id}
+            key={edge.id}
+            onClick={() => onEdgeClick?.(null, edge)}
+          >
+            Kante {edge.id}
           </button>
-        </div>
-      ))}
-      {edges.map((edge) => (
+        ))}
+        {children}
         <button
           type="button"
-          data-testid="rendered-relationship"
-          data-edge-id={edge.id}
-          key={edge.id}
-          onClick={() => onEdgeClick?.(null, edge)}
+          disabled={!nodesConnectable}
+          onClick={() =>
+            onConnect({
+              source: "a",
+              target: "b",
+              sourceHandle: "neutral-bottom",
+              targetHandle: "neutral-top",
+            })
+          }
         >
-          Kante {edge.id}
+          Testverbindung eins
         </button>
-      ))}
-      {children}
-      <button
-        type="button"
-        disabled={!nodesConnectable}
-        onClick={() =>
-          onConnect({
-            source: "a",
-            target: "b",
-            sourceHandle: "neutral-bottom",
-            targetHandle: "neutral-top",
-          })
-        }
-      >
-        Testverbindung eins
-      </button>
-      <button
-        type="button"
-        disabled={!nodesConnectable}
-        onClick={() =>
-          onConnect({ source: "a", target: "c", sourceHandle: "out", targetHandle: "in" })
-        }
-      >
-        Testverbindung zwei
-      </button>
-      <button
-        type="button"
-        disabled={!nodesConnectable}
-        onClick={() =>
-          onConnect({
-            source: "b",
-            target: "c",
-            sourceHandle: "neutral-bottom",
-            targetHandle: "neutral-top",
-          })
-        }
-      >
-        Testverbindung drei
-      </button>
-      <button type="button" onClick={() => onMove(null, { x: 0, y: 0, zoom: 0.2 })}>
-        Testzoom
-      </button>
-      <button type="button" onClick={onPaneClick}>
-        Leere Fläche
-      </button>
-    </div>
-  ),
+        <button
+          type="button"
+          disabled={!nodesConnectable}
+          onClick={() =>
+            onConnect({ source: "a", target: "c", sourceHandle: "out", targetHandle: "in" })
+          }
+        >
+          Testverbindung zwei
+        </button>
+        <button
+          type="button"
+          disabled={!nodesConnectable}
+          onClick={() =>
+            onConnect({
+              source: "b",
+              target: "c",
+              sourceHandle: "neutral-bottom",
+              targetHandle: "neutral-top",
+            })
+          }
+        >
+          Testverbindung drei
+        </button>
+        <button type="button" onClick={() => onMove(null, { x: 0, y: 0, zoom: 0.2 })}>
+          Testzoom
+        </button>
+        <button type="button" onClick={() => onMove(null, { x: 0, y: 0, zoom: 0.22 })}>
+          Testzoom weiter
+        </button>
+        <button type="button" onClick={onPaneClick}>
+          Leere Fläche
+        </button>
+      </div>
+    );
+  },
   Background: () => null,
   Controls: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
   ControlButton: ({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => (
@@ -128,6 +138,10 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
   Position: { Bottom: "bottom", Left: "left", Right: "right", Top: "top" },
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
   useUpdateNodeInternals: () => vi.fn(),
+  useStoreApi: () => ({
+    getState: () => ({ transform: [0, 0, 1] }),
+    subscribe: () => () => {},
+  }),
 }));
 
 afterEach(cleanup);
@@ -182,6 +196,24 @@ function NewElementHarness() {
 }
 
 describe("FigureWorkspace relationships", () => {
+  it("hands React Flow the same edges after a zoom step inside a tier", () => {
+    render(
+      <EdgeInspectorHarness
+        initial={{
+          ...initialState,
+          edges: [{ id: "ab", from: "a", to: "b", label: "kennt" }],
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Testzoom" }));
+    const before = renderedEdges.current;
+
+    fireEvent.click(screen.getByRole("button", { name: "Testzoom weiter" }));
+
+    expect(before).not.toBeNull();
+    expect(renderedEdges.current).toBe(before);
+  });
+
   it("offers a useful first action instead of an empty grid", () => {
     render(<EmptyFigureHarness />);
 
@@ -205,7 +237,7 @@ describe("FigureWorkspace relationships", () => {
     expect(screen.getByLabelText("Rollen")).not.toHaveTextContent("Rolle");
   });
 
-  it("marks the canvas when the timeline needs its own overlay zone", () => {
+  it("docks the timeline above the canvas and toggles it from the toolbar", () => {
     const state: FigureState = {
       nodes: [],
       edges: [],
@@ -217,7 +249,19 @@ describe("FigureWorkspace relationships", () => {
       </I18nProvider>,
     );
 
-    expect(container.querySelector(".flow-area")).toHaveClass("has-timeline");
+    const stage = container.querySelector(".figure-stage");
+    expect(stage?.firstElementChild).toHaveClass("timeline-strip");
+    expect(stage?.lastElementChild).toHaveClass("flow-area");
+    const toggle = screen.getByRole("button", { name: "Zeit" });
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+    // Pressed alone, like "Verbinden": aria-controls would point nowhere once it is hidden.
+    expect(toggle).not.toHaveAttribute("aria-controls");
+
+    fireEvent.click(toggle);
+
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    expect(container.querySelector(".timeline-strip")).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: /Zeit (ein|aus)blenden/ })).toBeNull();
   });
 
   it("shows the minimap by default and keeps its toggle in the graph controls", () => {
@@ -264,6 +308,37 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen einblenden" }));
     expect(screen.getAllByTestId("rendered-relationship")).toHaveLength(3);
+  });
+
+  it("keeps connection mode on Escape while a modal dialog is open (T-462)", () => {
+    const onClose = vi.fn();
+    const dialog = (
+      <Dialog title="Darüber" closeLabel="Schließen" onClose={onClose}>
+        Inhalt
+      </Dialog>
+    );
+    const { rerender } = render(
+      <>
+        <FigureHarness />
+        {dialog}
+      </>,
+    );
+    const connectMode = screen.getByRole("button", { name: "Verbinden" });
+    fireEvent.click(connectMode);
+    expect(connectMode).toHaveAttribute("aria-pressed", "true");
+
+    // Escape in the dialog closes the dialog; with focus on the page it ends nothing behind it.
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onClose).toHaveBeenCalled();
+    expect(connectMode).toHaveAttribute("aria-pressed", "true");
+
+    rerender(<FigureHarness />);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Verbinden" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
   });
 
   it("opens the existing relationship inspector instead of creating a duplicate edge", () => {

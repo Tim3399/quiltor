@@ -137,6 +137,15 @@ On Windows, use `py -3.12 apps/web/server.py 8010 --no-open`.
 `QUILTOR_API_PORT` and `QUILTOR_DEV_PORT` override the development launcher ports;
 `PLAYWRIGHT_BASE_URL` overrides the product test target.
 
+### One data folder, one process
+
+Quiltor expects one running process per data folder. Permanently deleting a world is safe against a
+stop at any point (a crash, a closed window): the world stays in the trash with its text and the
+next attempt finishes the job. With two processes on the same folder one window remains: a world
+that the second process restores in the few milliseconds between the last check and the removal of
+the database can still be removed. On Windows a file the second process holds open prevents this;
+elsewhere nothing does. That setup is not supported.
+
 ## Desktop app
 
 Quiltor can be built as a standalone macOS or Windows desktop application, with a native window and no separate Python installation required on the target machine. Direct build profiles currently target macOS arm64 and Windows x86_64.
@@ -191,6 +200,47 @@ The macOS build signs and notarizes automatically when these are configured:
 QUILTOR_SIGN_IDENTITY
 QUILTOR_NOTARY_PROFILE
 ```
+
+### What the window keeps
+
+The desktop window keeps its local storage -- appearance, language, panel layout, the assistant's
+history in the window -- between starts:
+
+| System  | Where                                                                             |
+| ------- | --------------------------------------------------------------------------------- |
+| Windows | `%LOCALAPPDATA%\Quiltor\webview`                                                  |
+| macOS   | the application's own WebKit data under `~/Library`; not a folder Quiltor chooses |
+| Linux   | `~/.local/state/quiltor/webview`                                                  |
+
+With `QUILTOR_HOME` set it is `<QUILTOR_HOME>/webview`. The folder is not part of Quiltor's backups
+and exports, holds text unencrypted like any browser profile, and stays when Quiltor is uninstalled.
+Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the web view does not
+support shares, and what the window keeps would be copied along.
+
+The same goes for the data folder itself. Two Quiltor processes on one data folder keep each
+other from removing or restoring a world the other one uses through byte locks in
+`<data>/lifecycle.lock`. Many network shares do not honour such locks, or not between machines;
+where the system refuses them, Quiltor goes on without and logs `process_lock.unavailable` once.
+
+Do not delete, move or rename `lifecycle.lock` or `lifecycle-moves.lock` while Quiltor runs. The
+locks belong to the open file: a process that opens the name anew gets a lock of its own, and the
+two no longer keep each other out. Quiltor itself never removes them.
+
+The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
+window runs on another port and does not see what is kept for 8843, and nothing it keeps itself is
+found by a later start, so it puts down no draft at all. What is kept for 8843 is not lost: it is
+there again with the next start on 8843. Two Quiltor at the same time on macOS share one sign-in and
+are not supported.
+
+A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it
+with one that is thrown away (Windows and Linux). Such folders are deleted when the window closes;
+what a killed window leaves is deleted by a later start that needs one. Where files cannot be locked
+(some network shares), a killed window's folder `quiltor-window-…` stays in the system's temporary
+folder for good.
+
+The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
+(checked in CI), on macOS WKWebView. On Linux the desktop app's PDF export has never run and is a
+known limit; `QUILTOR_PDF_RENDERER=system_browser` uses an installed Chrome instead.
 
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
@@ -369,6 +419,35 @@ the renderer's own text, which can contain the render URL and its token.
 Sessions live in process memory. Restarting the container therefore signs web users out.
 
 Where the server log lives, how to find an error ID in it and how to set the log level and log file is described in [`docs/operations/logging.md`](logging.md).
+
+### Two Quiltor processes on one data folder
+
+Two Quiltor processes on the same data folder are not supported; if in doubt, end all of them
+and start one. That includes the desktop app beside a server and a new container that starts
+while the old one still runs. A second start destroys no running jobs and takes no port in use,
+but saving, restoring and deleting at the same time is not protected everywhere between two
+processes.
+
+- **If one crashes while another runs, its AI jobs stay behind** until a Quiltor starts again; a
+  start beside the living one frees them too. Until then they block: a running job of the server
+  AI stops the server AI of **all** accounts, and cancelling it does not free it. A running job of
+  the in-browser AI blocks only its own account, for a little over two hours at most. The message
+  that the other job ends on its own after a few minutes is not true in this case. A server AI job
+  freed this way runs once more; if that process crashes as well, the job fails. An orderly end
+  counts as a retry too, even when Quiltor runs alone: quit it twice during the same server AI
+  job and the job fails (`runtime_unavailable`).
+- **If you always start the new Quiltor before ending the old one** (rolling update): the next
+  start frees a job left behind; without a restart it stays.
+- **An older version beside it** does not know this rule. When it starts, it aborts running jobs.
+- Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
+  file locks the rule does not apply: every start aborts the running jobs there. Do not delete
+  the folder while a Quiltor runs.
+- **What interrupted imports and backups leave behind** is removed in the background by a
+  Quiltor that was alone on the data folder when it started, once it is older than 24 hours. The
+  log then says `storage.staging_swept` with the count. Beside another Quiltor, on a drive
+  without file locks or in linked subfolders of the data folder it removes nothing.
+- If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
+  on, but later starts do not see it.
 
 ### Prebuilt container images
 

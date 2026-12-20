@@ -84,6 +84,16 @@ extend-ignore-re = [
 
   # The German search term the README "search" view types (tools/documentation/capture_readme.mjs).
   "searchTerm: \"Archiv\"",
+  # The title of a long chapter in the check world, quoted in its comment (T-355).
+  "Das Siegel am Archiv",
+
+  # The version-stage walk (tools/release/stage-rundgang.mjs) quotes interface labels to find
+  # them, and types one German sentence of fixture prose.
+  "name: \"Ordner hinzufügen\"",
+  "name: \"Assistent\"",
+  "Rundgang-Satz am Ende des Kapitels\\.",
+  # ... and the export menu entry the stage script clicks (stage-exports.mjs).
+  "Manuskript als Markdown",
 
   # A SQL keyword in the plural: "UPDATEs" is split as UPDAT + Es.
   "\\bUPDATEs\\b",
@@ -165,6 +175,8 @@ extend-ignore-re = [
   "LEINWAND_TOLERANZ",
   "Bleibt offen",
   "Handlungszeit offen",
+  "Welt bleibt offen, weil",
+  "Fenster offen, bis gespeichert",
   "noch offen\\?",
   "\\$\\{offen \\?",
   "name: \"Offen\"",
@@ -224,6 +236,8 @@ extend-glob = [
   "*.story.tsx",
   "*.testSupport.tsx",
   "*.v[0-9].json",
+  # The desktop-window check is a test of its own kind (not unittest), with a German book as input.
+  "window_smoke.py",
 ]
 
 # The agent-team tooling in team/ has English code but German comments, messages and test
@@ -285,6 +299,7 @@ assistent = "assistent"
 alle = "alle"
 elemente = "elemente"
 prozess = "prozess"
+programm = "programm"
 beginn = "beginn"
 szene = "szene"
 paket = "paket"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { useStatusTick } from "../../shared/hooks/useStatusTick";
+import { assistantCallErrorMessage } from "./engineErrors";
 
 const INSTALL_POLL_MS = 1000;
 
@@ -53,7 +54,7 @@ export function useAssistantAvailability(open: boolean) {
         if (category === "unauthorized" || category === "not_found") setStopped(true);
         setStatus({
           available: false,
-          reason: applicationErrorMessage(error),
+          reason: assistantCallErrorMessage(error),
           installed: false,
           chunks: 0,
         });
@@ -140,7 +141,7 @@ export function useAssistantAvailability(open: boolean) {
           running: false,
           phase: "",
           percent: 0,
-          error: applicationErrorMessage(error),
+          error: assistantCallErrorMessage(error),
         });
         checkStatus();
       });

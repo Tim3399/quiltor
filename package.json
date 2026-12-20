@@ -2,7 +2,7 @@
   "name": "quiltor",
   "private": true,
   "license": "PolyForm-Noncommercial-1.0.0 OR PolyForm-Small-Business-1.0.0",
-  "version": "3.26.2",
+  "version": "3.26.3",
   "packageManager": "npm@10.9.8",
   "type": "module",
   "scripts": {
@@ -39,7 +39,7 @@
     "check:format:docs": "prettier --check \"**/*.{md,yml,yaml,html}\"",
     "check:format:rust": "cargo fmt --all -- --check",
     "check:contracts": "node tools/quality/check_contracts.mjs",
-    "check:architecture": "node --test tools/quality/architecture_docs.test.mjs tools/quality/frontend_boundaries.test.mjs tools/quality/css_ownership.test.mjs tools/quality/shared_feature_classes.test.mjs tools/quality/e2e_world_lifecycle.test.mjs tools/quality/rust_safety.test.mjs && node tools/quality/check_architecture.mjs && node tools/quality/check_shared_feature_classes.mjs",
+    "check:architecture": "node --test tools/quality/architecture_docs.test.mjs tools/quality/frontend_boundaries.test.mjs tools/quality/css_ownership.test.mjs tools/quality/shared_feature_classes.test.mjs tools/quality/e2e_world_lifecycle.test.mjs tools/quality/e2e_etag.test.mjs tools/quality/rust_safety.test.mjs && node tools/quality/check_architecture.mjs && node tools/quality/check_shared_feature_classes.mjs",
     "check:design": "node --test tools/quality/semantic_color_roles.test.mjs tools/quality/layout_geometry.test.mjs && node tools/quality/check_design.mjs && node tools/quality/check_layout_geometry.mjs",
     "check:design-system": "node --test tools/quality/design_system_debt.test.mjs tools/quality/design_public_api.test.mjs tools/quality/css_design_debt.test.mjs tools/quality/menu_contracts.test.mjs tools/quality/action_ranks.test.mjs && node tools/quality/check_design_system_debt.mjs && node tools/quality/check_design_public_api.mjs && node tools/quality/check_css_design_debt.mjs && node tools/quality/check_menu_contracts.mjs && node tools/quality/check_action_ranks.mjs",
     "check:keycloak-tokens": "node --test tools/design/export-keycloak-tokens.test.mjs && node tools/design/export-keycloak-tokens.mjs --check",
@@ -100,12 +100,13 @@
     "stylelint": "17.16.0",
     "stylelint-config-recommended": "18.0.0",
     "typescript": "7.0.2",
-    "vite": "8.1.6",
+    "vite": "8.1.7",
     "vitest": "4.1.12"
   },
   "overrides": {
     "katex": "0.18.2",
-    "minimatch": "11.0.1",
-    "re2js": "2.8.7"
+    "minimatch": "11.0.10",
+    "re2js": "2.8.7",
+    "semver@6.3.1": "6.3.2"
   }
 }

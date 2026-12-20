@@ -5,6 +5,31 @@ const overlayStack: symbol[] = [];
 const focusableSelector =
   'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
 
+/**
+ * The elements a newly opened overlay hides. An earlier overlay that does not
+ * contain the new one is hidden whole. An earlier overlay that contains it --
+ * a dialog rendered inside a sheet -- cannot be: inert and aria-hidden reach
+ * every descendant, the new overlay included. For such an ancestor, the
+ * siblings along the path down to the new overlay are hidden instead.
+ */
+function obscuredBy(modal: HTMLElement, earlierModals: HTMLElement[]): HTMLElement[] {
+  const hidden = new Set<HTMLElement>();
+  for (const earlier of earlierModals) {
+    if (!earlier.contains(modal)) {
+      hidden.add(earlier);
+      continue;
+    }
+    for (let node: HTMLElement = modal; node !== earlier && node.parentElement; ) {
+      const parent: HTMLElement = node.parentElement;
+      for (const sibling of parent.children) {
+        if (sibling !== node && sibling instanceof HTMLElement) hidden.add(sibling);
+      }
+      node = parent;
+    }
+  }
+  return [...hidden];
+}
+
 /** Shared focus, Escape and restoration behavior for modal design-system overlays. */
 export function useOverlayFocus(
   container: RefObject<HTMLElement | null>,
@@ -23,13 +48,13 @@ export function useOverlayFocus(
     const modal = container.current;
     const renderedModals = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')];
     const modalIndex = modal ? renderedModals.indexOf(modal) : -1;
-    const obscuredModals = (modalIndex >= 0 ? renderedModals.slice(0, modalIndex) : []).map(
-      (element) => ({
-        element,
-        ariaHidden: element.getAttribute("aria-hidden"),
-        inert: element.hasAttribute("inert"),
-      }),
-    );
+    const obscuredModals = (
+      modal && modalIndex >= 0 ? obscuredBy(modal, renderedModals.slice(0, modalIndex)) : []
+    ).map((element) => ({
+      element,
+      ariaHidden: element.getAttribute("aria-hidden"),
+      inert: element.hasAttribute("inert"),
+    }));
     for (const { element } of obscuredModals) {
       element.setAttribute("aria-hidden", "true");
       element.setAttribute("inert", "");

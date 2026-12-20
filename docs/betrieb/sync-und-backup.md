@@ -225,11 +225,13 @@ Quiltor liest diese Metadaten vor dem Login.
 - Jede Welt besitzt eine eigene SQLite-Datei unter `data/worlds/`.
 - SQLite ist die maßgebliche Datenquelle.
 - Manuskript- und Profil-Spiegel liegen je Welt unter `data/manuscripts/<welt-id>/` und `data/profiles/<welt-id>/`.
+- Die Spiegel sind eine Ausgabe. Quiltor liest sie nicht ein. Änderst du eine Datei, legt Quiltor deine Fassung beim nächsten Speichern als „Von Hand …“ daneben. Welche Dateien Quiltor selbst geschrieben hat, merkt es sich in `data/mirror-state/<welt-id>.json`; eigene Dateien in den Ordnern fasst es nicht an. Reste eines abgebrochenen Schreibvorgangs heißen `.quiltor-mirror-*.tmp` und werden beim nächsten Speichern entfernt.
 - Automatische SQLite-Sicherungen sind lokal wiederherstellbar.
 - Revisionsprüfungen schützen vor Überschreiben durch veraltete Browser-Tabs.
 - Jede Welt führt einen lokalen Versionsverlauf.
 - Snapshots sind inhaltsadressiert; unveränderte Kapitel müssen nicht erneut gespeichert werden.
 - Remote-Backup ist optional.
+- Scheitert das Wiederherstellen einer fehlenden Welt immer wieder und nennt das Protokoll eine Datei `.<welt-id>.claim`, stammt sie von einem abgebrochenen Versuch (nur auf Dateisystemen ohne harte Links): Quiltor beenden, die Datei in `data/worlds/` löschen und erneut wiederherstellen.
 - Weltinhalte, Modelle, Backups und Verlauf werden nicht öffentlich versioniert.
 
 ### Hinweise beim Upgrade älterer Versionen

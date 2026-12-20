@@ -13,6 +13,7 @@ import { clickVisibleGraphEdge } from "./support/graph-interaction";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
+import { ifMatch, revisionFromEtag } from "./support/etag";
 
 async function openBlankWorld(page: Page, title = "Testwelt", backupUrl = "") {
   const world = await createTestWorld(page, title, backupUrl);
@@ -41,6 +42,17 @@ function waitForSuccessfulStoryWorldWrite(page: Page, payloadMarker: string) {
       Boolean(response.request().postData()?.includes(payloadMarker)) &&
       response.ok(),
   );
+}
+
+/** Opens the figure board's view controls: the toolbar's view menu, or "Verwalten" at phone
+ *  width, where they stand as a section of their own (T-328, D-262). */
+async function openFigureViewMenu(page: Page) {
+  const view = page.getByRole("button", { name: "Ansicht", exact: true });
+  if (await view.isVisible()) {
+    await view.click();
+    return;
+  }
+  await page.getByRole("button", { name: "Verwalten", exact: true }).click();
 }
 
 async function expectKeyboardMenuContract(page: Page, triggerName: string, menuName = triggerName) {
@@ -261,7 +273,13 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
 
       await page.getByRole("button", { name: "Figuren", exact: true }).click();
       await expectKeyboardMenuContract(page, "Element", "Element erstellen");
-      await expectKeyboardMenuContract(page, "Ansicht");
+      if (viewport.width > 429) {
+        await expectKeyboardMenuContract(page, "Ansicht");
+      } else {
+        // At phone width "Zeit" takes the view menu's place and the view menu moves into
+        // "Verwalten" as a submenu (T-328).
+        await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
+      }
       await expectKeyboardMenuContract(page, "Verwalten");
 
       await page.getByRole("button", { name: "Timeline", exact: true }).click();
@@ -1063,7 +1081,7 @@ test("CodeMirror keeps the text selection stable for contextual writing tools", 
   await openBlankWorld(page);
   const editor = page.getByLabel("Kapiteltext");
   await editor.fill("Der Morgen lag still über dem Hafen.");
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(editor.locator(".cm-placeholder")).toBeVisible();
   await editor.fill("Der Morgen lag still über dem Hafen.");
   await editor.selectText();
@@ -1925,8 +1943,65 @@ test("The local assistant applies world edits only once confirmed, and as one un
   await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(2);
   await expect(page.locator(".react-flow__edge")).toHaveCount(1);
-  await page.keyboard.press("Control+z");
+  await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".story-node")).toHaveCount(0);
+});
+
+test("A real dialog over the compact assistant sheet still keeps undo from the world (T-485)", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "compact",
+    "The assistant is a modal sheet only when compact.",
+  );
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
+  );
+  await page.route("**/api/assistant/jobs", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        created: true,
+        job: {
+          id: "job-e2e-485",
+          status: "completed",
+          error: "",
+          errorType: "",
+          cancelRequested: false,
+          createdAt: "2026-12-06T12:00:00Z",
+          result: {
+            ok: true,
+            message: "Ich habe Ada als Vorschlag vorbereitet.",
+            sources: [],
+            proposals: [
+              {
+                kind: "create_element",
+                tempId: "new:ada",
+                element: { type: "person", name: "Ada", label: "Archivarin" },
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await openBlankWorld(page);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
+  await drawer
+    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
+    .fill("Lege Ada an.");
+  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
+  await expect(page.locator(".story-node")).toHaveCount(1);
+  // The confirmation is a real modal dialog (D-507, D-508): undo stays shut off behind it.
+  await drawer.getByRole("button", { name: "Neuer Chat" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Neuer Chat" });
+  await expect(confirm).toBeVisible();
+  await expect(confirm.getByRole("button", { name: "Neuer Chat starten" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await page.waitForTimeout(500);
+  await expect(page.locator(".story-node")).toHaveCount(1);
 });
 
 test("The command palette runs every visible action atomically", async ({ page }) => {
@@ -2024,9 +2099,9 @@ test("Note references and flexible profile fields stay stable across a rename", 
   const world = await createTestWorld(page, `Notizreferenz ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const initial = await page.request.get(`/api/state?world=${worldId}`);
-  const revision = initial.headers().etag || '"0"';
+  const revision = revisionFromEtag(initial.headers().etag);
   const saved = await page.request.put(`/api/state?world=${worldId}`, {
-    headers: { "If-Match": revision },
+    headers: { "If-Match": ifMatch(revision) },
     data: encodeStoryWorldDocument(
       {
         nodes: [
@@ -2048,7 +2123,7 @@ test("Note references and flexible profile fields stay stable across a rename", 
         ],
         edges: [],
       },
-      Number(revision.replaceAll('"', "")),
+      revision,
     ),
   });
   expect(saved.ok()).toBeTruthy();
@@ -2546,12 +2621,12 @@ test("The minimap tells element kinds apart and the grid can be released", async
   await expect(page.locator(".react-flow__background path")).toHaveCount(
     zoomTier === "overview" ? 0 : 1,
   );
-  await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+  await openFigureViewMenu(page);
   await page.getByRole("menuitem", { name: "Anordnen", exact: true }).click();
   await expect
     .poll(() => page.locator(".react-flow__node").first().getAttribute("style"))
     .toContain("translate(96px, 96px)");
-  await page.getByRole("button", { name: "Ansicht", exact: true }).click();
+  await openFigureViewMenu(page);
   await page.getByRole("menuitem", { name: "Raster ausblenden", exact: true }).click();
   await expect(page.locator(".react-flow__background")).toHaveCount(0);
 
@@ -2595,8 +2670,7 @@ test("The minimap tells element kinds apart and the grid can be released", async
     Math.abs((minimapAfterToggle?.y ?? 0) - (minimapBeforeToggle?.y ?? 0)),
   ).toBeLessThanOrEqual(1);
 
-  await page.getByRole("button", { name: "Ansicht", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Zeit einblenden", exact: true }).click();
+  await page.getByRole("button", { name: "Zeit", exact: true }).click();
   const minimapWithTimeline = await minimap.boundingBox();
   const timeline = await page.getByLabel("Beziehungen über die Zeit").boundingBox();
   const controls = await page.getByLabel("Kartensteuerung").boundingBox();
@@ -2624,7 +2698,7 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
   // creating a world no longer makes it the process's "active" one, so a request
   // that names none has no world at all and is answered with a 400.
   const initial = await page.request.get(`/api/state?world=${world.id}`);
-  const revision = initial.headers().etag || '"0"';
+  const revision = revisionFromEtag(initial.headers().etag);
   const nodes = Array.from({ length: 12 }, (_, index) => ({
     id: `n${index}`,
     x: 100 + (index % 4) * 240,
@@ -2640,8 +2714,8 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
     directed: index % 2 === 0,
   }));
   const saved = await page.request.put(`/api/state?world=${encodeURIComponent(world.id)}`, {
-    headers: { "If-Match": revision },
-    data: encodeStoryWorldDocument({ nodes, edges }, Number(revision.replaceAll('"', ""))),
+    headers: { "If-Match": ifMatch(revision) },
+    data: encodeStoryWorldDocument({ nodes, edges }, revision),
   });
   expect(saved.ok()).toBeTruthy();
   await page.goto(`/?world=${world.id}`);
@@ -2760,8 +2834,7 @@ test("The timeline strip plays back relationship states and times of death", asy
   ).toBeVisible();
   const controlsBeforeTimeline = await page.locator(".react-flow__controls").boundingBox();
   const minimapBeforeTimeline = await page.locator(".react-flow__minimap").boundingBox();
-  await page.getByRole("button", { name: "Ansicht", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Zeit einblenden", exact: true }).click();
+  await page.getByRole("button", { name: "Zeit", exact: true }).click();
   const stripBox = await page.getByLabel("Beziehungen über die Zeit").boundingBox();
   const controlsBox = await page.locator(".react-flow__controls").boundingBox();
   const minimapBox = await page.locator(".react-flow__minimap").boundingBox();
@@ -3110,7 +3183,8 @@ test("The dark theme is preserved and accessible across the core views", async (
     ".react-flow__controls-zoomin",
     ".react-flow__controls-zoomout",
     ".react-flow__controls-fitview",
-    ".react-flow__controls-interactive",
+    // Quiltor's own arrangement lock replaced React Flow's padlock in T-359.
+    ".graph-arrangement-lock",
   ]) {
     await expect(graphControls.locator(coreControl)).toHaveCount(1);
   }
@@ -3228,7 +3302,7 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
   await item.getByRole("button", { name: "Endgültig löschen" }).click();
   const permanentDelete = page.getByRole("alertdialog", { name: "Welt endgültig löschen" });
   await expect(permanentDelete).toContainText(
-    "Dabei gehen die lokale Datenbank, alle lokalen Sicherungen, der Verlauf und lokale Spiegel unwiderruflich verloren.",
+    "Dabei gehen die lokale Datenbank, alle lokalen Sicherungen, der Verlauf und die Markdown-Ordner der Welt samt deinen eigenen Dateien darin unwiderruflich verloren.",
   );
 
   // Press-and-hold protects the irreversible boundary. Letting go early must leave both the
@@ -3266,4 +3340,59 @@ test("The language is chosen in the world picker and nowhere else", async ({ pag
     page.locator(".workspace-switch").getByRole("button", { name: "Manuscript", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("radiogroup", { name: "Language" })).toHaveCount(0);
+});
+
+test("The new-chat confirmation over the compact assistant sheet takes real clicks (T-492)", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "compact",
+    "The assistant is a modal sheet only when compact.",
+  );
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
+  );
+  await page.route("**/api/assistant/jobs", (route) =>
+    route.fulfill({
+      json: {
+        ok: true,
+        created: true,
+        job: {
+          id: "job-e2e-492",
+          status: "completed",
+          error: "",
+          errorType: "",
+          cancelRequested: false,
+          createdAt: "2026-12-06T12:00:00Z",
+          result: { ok: true, message: "Ada ist die Archivarin.", sources: [], proposals: [] },
+        },
+      },
+    }),
+  );
+  await openBlankWorld(page);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
+  await drawer
+    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
+    .fill("Wer ist Ada?");
+  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await expect(drawer.getByText("Ada ist die Archivarin.")).toBeVisible();
+
+  // Without force: Playwright refuses to click an element that does not receive the pointer.
+  await drawer.getByRole("button", { name: "Neuer Chat" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "Neuer Chat" });
+  await expect(confirm).toBeVisible();
+  await expect(confirm).toContainText("Der aktuelle Gesprächsverlauf wird gelöscht");
+  await expect
+    .poll(() => confirm.evaluate((element) => element.contains(document.activeElement)))
+    .toBe(true);
+  await confirm.getByRole("button", { name: "Abbrechen" }).click({ timeout: 3000 });
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer.getByText("Ada ist die Archivarin.")).toBeVisible();
+
+  await drawer.getByRole("button", { name: "Neuer Chat" }).click();
+  await confirm.getByRole("button", { name: "Neuer Chat starten" }).click({ timeout: 3000 });
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText("Ada ist die Archivarin.")).toHaveCount(0);
 });

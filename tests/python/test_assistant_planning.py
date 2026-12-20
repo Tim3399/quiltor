@@ -1,5 +1,7 @@
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.modules.assistant import (
     AssistantRuntime,
     complete_compound_proposals,

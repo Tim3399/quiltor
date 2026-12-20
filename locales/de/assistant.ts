@@ -25,6 +25,8 @@ export const assistant = {
   assistantInstalledByOperator: "Wird vom Betreiber eingerichtet",
   installingAssistant: "Wird eingerichtet … {percent}%",
   installingAssistantStep: "{phase} … {percent}%",
+  installingAssistantPending: "Wird eingerichtet …",
+  installingAssistantStepPending: "{phase} …",
   installPhaseRuntime: "Laufzeit wird geladen",
   installPhaseModel: "Sprachmodell wird geladen",
   installPhaseVerifying: "Wird geprüft",
@@ -46,8 +48,24 @@ export const assistant = {
   selectedChaptersScope: "den ausgewählten Kapiteln",
   allChaptersScope: "den Kapiteln im Buch",
   requestAborted: "Anfrage abgebrochen.",
+  assistantLeftBeforeAnswer:
+    "Du hast die Welt verlassen, bevor die Antwort da war. „Erneut versuchen“ holt sie ab, ohne die Frage doppelt zu stellen.",
+  assistantJobErrorTimeout:
+    "Die Antwort kam nicht rechtzeitig. Versuche es noch einmal, oder stelle eine engere Frage zu weniger Kapiteln.",
+  assistantJobErrorRuntimeUnavailable:
+    "Das Sprachmodell ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
+  assistantJobErrorContextTooLarge:
+    "Die Anfrage ist zu groß für das Sprachmodell. Wähle weniger Kapitel oder beginne einen neuen Chat.",
+  assistantJobErrorTruncated:
+    "Die Antwort wurde zu lang und brach ab. Stelle eine engere Frage oder wähle weniger Kapitel.",
+  assistantJobErrorValidation:
+    "Das Sprachmodell hat keine brauchbare Antwort geliefert. Versuche es noch einmal oder formuliere die Frage anders.",
+  assistantErrorUnreachable:
+    "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+  assistantJobErrorUnknown:
+    "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
-  runInChapterGroups: "In Kapitel-Gruppen ausführen",
+  readAllChaptersInParts: "Alle Kapitel in Teilen lesen",
   nProposals: "{n} Vorschläge",
   applyAll: "Alle übernehmen",
   packageOnlyTogetherHelp:
@@ -69,6 +87,13 @@ export const assistant = {
   proposalGroupTimeline: "Timeline",
   proposalGroupPresence: "Anwesenheit",
   applyGroup: "Gruppe übernehmen",
+  candidateChoiceLabel: "Welches Element ist gemeint?",
+  candidateUnchosen: "Noch nicht gewählt",
+  candidateCreateNew: "Neu anlegen",
+  candidateChoiceHint:
+    "Der Name passt zu mehreren Elementen. Wähle, welches gemeint ist; bis dahin wird nichts angelegt.",
+  candidateDependentHint:
+    "Hängt an einem Vorschlag, bei dem noch zu wählen ist, welches Element gemeint ist.",
   claimStatusLabel: "Aussage einordnen",
   claimUnresolved: "Ungeklärt / mehrdeutig",
   claimObjectiveFact: "Objektiver Weltfakt",
@@ -94,7 +119,7 @@ export const assistant = {
   proposalMoment: "Zeitpunkt",
   proposalDirected: "Gerichtete Beziehung",
   agentTraceSteps: "Ablauf ({n} Schritte)",
-  processingChapterGroups: "Kapitel-Gruppen werden verarbeitet …",
+  processingChapterGroups: "Kapitel werden gelesen …",
   assistantSearchingWorld: "Ich durchsuche deine Welt …",
   contextNChaptersForced: "Kontext: Kapitelauswahl ({n})",
   contextEntireWorld: "Kontext: gesamte Welt",
@@ -132,7 +157,7 @@ export const assistant = {
   duplicateElementExists:
     "„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen. Du kannst stattdessen den vorhandenen Steckbrief oder seine Beziehungen ergänzen.",
   broadScopeMessage:
-    "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann stattdessen kapitelweise in Gruppen durchgehen, lokal geschätzt {minMinutes}-{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich in Gruppen durchgehen.",
+    "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen Teil für Teil lesen, lokal geschätzt {minMinutes}\u2060\u2013\u2060{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen.",
   proseRefusal:
     "Ich schreibe oder vervollständige keine Romanprosa. Ich kann die geplante Szene aber anhand deiner Welt analysieren, Widersprüche finden, beteiligte Figuren und Beziehungen ordnen oder ihre Konsequenzen als Notizen vorbereiten.",
   proposalPreparedGeneric: "Ich habe die gewünschte Änderung als prüfbaren Vorschlag vorbereitet.",
@@ -166,8 +191,45 @@ export const assistant = {
   duplicateElementIssue: "doppeltes Element",
   duplicateMomentIssue: "doppelter Zeitpunkt",
   batchSummary:
-    "{chapters} Kapitel in {groups} Gruppen verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
-  chapterGroupLabel: "Kapitel {index}/{total}: {titles}",
+    "{chapters} Kapitel verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  batchSummaryOne:
+    "{chapters} Kapitel verarbeitet, 1 Vorschlag vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  chapterGroupLabel: "Liest: {titles}",
+  chapterGroupPartLabel: "Liest: {titles}. Teil {part} von etwa {parts}",
+  chapterPartsDone: "{done} von etwa {total} Teilen fertig",
+  // Partial result of a world update (T-416): a failed part is missing, the rest holds.
+  batchSummaryPartial:
+    "{proposals} Vorschläge vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  batchSummaryPartialOne:
+    "1 Vorschlag vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+  extractionPartialEmpty: "Im gelesenen Teil wurde nichts Neues gefunden.",
+  extractionMissingTitle: "Nicht alles wurde gelesen.",
+  extractionMissingLead: "Es fehlt:",
+  extractionMissingChapter: "„{title}“, das ganze Kapitel ({reason})",
+  extractionMissingFrom: "„{title}“, ab „{start} …“ bis zum Ende ({reason})",
+  extractionMissingRange: "„{title}“, die Stelle ab „{start} …“ ({reason})",
+  extractionMissingNote: "Notiz zu „{title}“ ({reason})",
+  extractionMissingMore: "und {count} weitere",
+  extractionMissingRest: "Die Vorschläge unten gelten für den Rest.",
+  extractionMissingUnknown:
+    "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
+  extractionMissingNoRestart: "Ein neuer Start hilft hier nicht.",
+  extractionMissingWorldTooLarge:
+    "Ein neuer Start hilft hier nicht, weil die Welt für diese KI zu groß ist.",
+  extractionMissingSomeNoRestart:
+    "Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
+  extractionMissingAgainOne:
+    "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
+  extractionMissingAgainMany:
+    "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal.",
+  extractionReasonTimeout: "die KI hat zu lange gebraucht",
+  extractionReasonValidation: "die Antwort war nicht lesbar",
+  extractionReasonEngine: "die KI war nicht erreichbar",
+  extractionReasonNotPickedUp: "kein offener Tab hat sie übernommen",
+  extractionReasonTooLong: "das Kapitel ist zu lang",
+  extractionReasonWorldTooLarge: "die Welt ist zu groß für die KI",
+  extractionReasonStopped: "die Aktualisierung wurde vorher beendet",
+  extractionReasonOther: "unerwarteter Fehler",
   extractionEmpty:
     "In der gewählten Kapitelauswahl wurde kein neuer prüfbarer Weltzustand gefunden.",
   errorAssistantPremiumRequired:

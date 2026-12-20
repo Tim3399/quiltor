@@ -108,13 +108,16 @@ describe("a job on a browser engine", () => {
 describe("a failed job on a browser engine", () => {
   const german = (key: Parameters<typeof translateUiMessage>[1]) => translateUiMessage("de", key);
 
-  async function failWith(engineError: { code: string; detail?: string }) {
+  async function failWith(
+    engineError: { code: string; detail?: string },
+    param: "engineError" | "jobError" = "engineError",
+  ) {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.spyOn(quiltorClient.platform.preferences, "get").mockReturnValue("cloud");
     vi.spyOn(quiltorClient.application.assistant, "chat").mockRejectedValue(
       // What terminalReply throws for the job (platform/http/assistantJobs.ts).
       new ApplicationGatewayError(engineError.detail ?? "", "unavailable", {
-        params: { engineError },
+        params: { [param]: engineError },
       }),
     );
     const { result } = renderHook(
@@ -143,9 +146,17 @@ describe("a failed job on a browser engine", () => {
       { code: "engine_unavailable", detail: "WebGPU device lost" },
       "assistantEngineErrorUnavailable",
     ],
+    [
+      { code: "engine_unavailable", detail: "the GPU has not come back yet" },
+      "assistantEngineErrorGpuNotBack",
+    ],
     [{ code: "client_unavailable" }, "assistantEngineErrorClientUnavailable"],
     [{ code: "provider_error", detail: "401" }, "assistantEngineErrorProvider"],
     [{ code: "context_too_large" }, "assistantEngineErrorContextTooLarge"],
+    [{ code: "world_too_large" }, "assistantErrorWorldTooLarge"],
+    [{ code: "chapter_too_long" }, "assistantErrorChapterTooLong"],
+    [{ code: "extraction_incomplete", detail: "part 3" }, "assistantErrorExtractionIncomplete"],
+    [{ code: "extraction_part_failed", detail: "part 2" }, "assistantErrorExtractionPartFailed"],
     [{ code: "client_error", detail: "gpu_on_fire" }, "assistantEngineErrorUnknown"],
     [{ code: "something_new" }, "assistantEngineErrorUnknown"],
   ] as const)("words %o in German, without the raw code", async (engineError, key) => {
@@ -153,5 +164,28 @@ describe("a failed job on a browser engine", () => {
     expect(message).toBe(german(key));
     expect(message).not.toContain(engineError.code);
     if ("detail" in engineError) expect(message).not.toContain(engineError.detail);
+  });
+
+  // T-420: a failure without a client engine's code is worded from the job's errorType.
+  it.each([
+    ["premium_required", "errorAssistantPremiumRequired"],
+    ["timeout", "assistantJobErrorTimeout"],
+    ["runtime_unavailable", "assistantJobErrorRuntimeUnavailable"],
+    ["context_too_large", "assistantJobErrorContextTooLarge"],
+    ["response_truncated", "assistantJobErrorTruncated"],
+    ["validation_error", "assistantJobErrorValidation"],
+    ["assistant_error", "assistantJobErrorUnknown"],
+    ["world_too_large", "assistantErrorWorldTooLarge"],
+    ["chapter_too_long", "assistantErrorChapterTooLong"],
+    ["extraction_incomplete", "assistantErrorExtractionIncomplete"],
+    ["extraction_part_failed", "assistantErrorExtractionPartFailed"],
+    ["something_new", "assistantJobErrorUnknown"],
+    ["", "assistantJobErrorUnknown"],
+  ] as const)("words the job code %j in German, without the server's text", async (code, key) => {
+    const detail = "The local model did not complete the request within 300 seconds.";
+    const message = await failWith({ code, detail }, "jobError");
+    expect(message).toBe(german(key));
+    expect(message).not.toContain(detail);
+    expect(console.warn).toHaveBeenCalledWith("assistant job:", code, detail);
   });
 });

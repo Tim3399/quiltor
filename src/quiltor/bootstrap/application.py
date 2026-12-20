@@ -15,6 +15,7 @@ from typing import Any, NoReturn, cast
 from quiltor import resources
 from quiltor.application.assistant import AssistantAuditUseCases
 from quiltor.application.backups import BackupUseCases
+from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.application.capabilities import FeatureAvailability
 from quiltor.application.documents import DocumentUseCases
 from quiltor.application.history import HistoryUseCases
@@ -27,6 +28,7 @@ from quiltor.application.synchronization import SynchronizationUseCases
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds import WorldUseCases
 from quiltor.application.worlds.example import ExampleWorldSource, ExampleWorldUseCases
+from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.adapters import (
     HttpRemoteBackupGateway,
@@ -46,6 +48,7 @@ from quiltor.infrastructure.identity import (
 from quiltor.infrastructure.inference.engine import LocalInferenceEngine
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
+from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.observability import (
     InMemoryMetrics,
@@ -65,6 +68,10 @@ from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistan
 from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscriptImportRepository
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
+from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
+from quiltor.infrastructure.persistence.world_locks import WAIT_SECONDS, WorldFileLocks
+from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.feature_availability import (
     DistributionCapabilitySource,
     HostCapabilitySource,
@@ -125,10 +132,14 @@ class ApplicationServices:
     manuscript_import: ManuscriptImportUseCases
     manuscript_export: ManuscriptExportUseCases
     backups: BackupUseCases
+    # The way back to a world whose file cannot be read (T-439-2).
+    damaged_worlds: DamagedWorldRecovery
     history: HistoryUseCases
     assistant: AssistantAuditUseCases
     story_world: StoryWorldUseCases
     synchronization: SynchronizationUseCases
+    # The worlds' locks across processes on this data folder (T-536).
+    world_locks: WorldFileLocks
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,13 +151,33 @@ class McpApplicationServices:
     story_world: StoryWorldUseCases
 
 
+def build_world_locks(paths: SQLitePaths, observability: ObservabilityServices) -> WorldFileLocks:
+    """The worlds' locks across processes; one warning per lock file where locks do not work."""
+
+    locks = system.process_locks()
+    locks.report_unavailable_to(
+        lambda errno_name: observability.logger.event(
+            "warning", "process_lock.unavailable", errno_name=errno_name
+        )
+    )
+    return WorldFileLocks(paths.data, locks)
+
+
 def build_mcp_application_services(
     observability: ObservabilityServices,
     persistence_paths: SQLitePaths | None = None,
 ) -> McpApplicationServices:
-    worlds = SQLiteWorldRepository(persistence_paths or SQLitePaths.from_environment())
+    paths = persistence_paths or SQLitePaths.from_environment()
+    # The MCP server opens and lists the worlds the app writes, from a process of its own: its
+    # opening and the list's tidying take the same locks as the app's (T-536).
+    worlds = SQLiteWorldRepository(
+        paths,
+        observability.logger,
+        build_world_locks(paths, observability),
+        open_wait=WAIT_SECONDS,
+    )
     documents = SQLiteDocumentRepository()
-    local_backups = SQLiteBackupRepository()
+    local_backups = SQLiteBackupRepository(observability.logger)
     observer = UseCaseObserver(observability.logger, observability.metrics)
     return McpApplicationServices(
         worlds=WorldUseCases(worlds, observer),
@@ -161,9 +192,10 @@ def build_application_services(
     persistence_paths: SQLitePaths | None = None,
 ) -> ApplicationServices:
     selected_paths = persistence_paths or SQLitePaths.from_environment()
-    worlds = SQLiteWorldRepository(selected_paths)
+    world_locks = build_world_locks(selected_paths, observability)
+    worlds = SQLiteWorldRepository(selected_paths, observability.logger, world_locks)
     documents = SQLiteDocumentRepository()
-    local_backups = SQLiteBackupRepository()
+    local_backups = SQLiteBackupRepository(observability.logger)
     observer = UseCaseObserver(observability.logger, observability.metrics)
     remote_backups = HttpRemoteBackupGateway(
         lambda: os.environ.get("QUILTOR_BACKUP_URL", ""),
@@ -174,14 +206,20 @@ def build_application_services(
     backup_login = BackupLoginRuntime(
         client_id=os.environ.get("QUILTOR_BACKUP_CLIENT_ID", "quiltor-desktop"),
         data_directory=lambda: worlds.data_directory,
+        vault=default_credential_vault(
+            lambda: observability.logger.event("warning", "backup.login_store_set_aside")
+        ),
         allow_insecure_loopback=(
             os.environ.get("QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK", "") == "1"
         ),
+        report=lambda event: observability.logger.event("warning", event),
     )
     history = SnapshotStore(
         lambda: worlds.data_directory / "history",
         remote_backups,
         structured_logger=observability.logger,
+        check_copy=check_copy,
+        is_damage=is_damage,
     )
     synchronization = SynchronizationUseCases(
         worlds,
@@ -195,7 +233,17 @@ def build_application_services(
         documents, local_backups, observer, SQLitePlaceMapRepository()
     )
     place_map_use_cases = PlaceMapUseCases(SQLitePlaceMapRepository())
+    backup_use_cases = BackupUseCases(
+        worlds,
+        documents,
+        local_backups,
+        history,
+        remote_backups,
+        OidcBackupLoginGateway(backup_login),
+        observer,
+    )
     return ApplicationServices(
+        world_locks=world_locks,
         worlds=world_use_cases,
         documents=document_use_cases,
         place_maps=place_map_use_cases,
@@ -221,14 +269,9 @@ def build_application_services(
                 ).content
             ),
         ),
-        backups=BackupUseCases(
-            worlds,
-            documents,
-            local_backups,
-            history,
-            remote_backups,
-            OidcBackupLoginGateway(backup_login),
-            observer,
+        backups=backup_use_cases,
+        damaged_worlds=DamagedWorldRecovery(
+            worlds, backup_use_cases, documents, local_backups, history, remote_backups, observer
         ),
         history=HistoryUseCases(history, local_backups.safe_name),
         assistant=AssistantAuditUseCases(worlds, documents),
@@ -427,6 +470,11 @@ class RelayDeadlines:
     job_seconds: float
 
 
+#: How long the progress of a job stays readable after its last report. One part reports once,
+#: when it begins, and may then take up to two hours (RELAY_DEADLINE_LIMITS): its entry must not
+#: expire under it, or the bar stands still for the rest of the job (T-530).
+ASSISTANT_PROGRESS_SECONDS = 3 * 60 * 60
+
 #: name, default, lower and upper bound, unit factor to seconds.
 RELAY_DEADLINE_LIMITS = {
     "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (300, 30, 3600, 1.0),
@@ -522,9 +570,13 @@ def build_assistant_services(
     observability: ObservabilityServices,
     capabilities: FeatureAvailability,
     inference: InferenceEngine | None = None,
+    # The web application's world_lifecycle; taken before `lock` (T-501).
+    lifecycle: WorldLifecycleLocks | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
-    progress = SQLiteAssistantProgressStore(data / "assistant-progress.sqlite3")
+    progress = SQLiteAssistantProgressStore(
+        data / "assistant-progress.sqlite3", ttl_seconds=ASSISTANT_PROGRESS_SECONDS
+    )
     read_tools = StoryWorldReadTools()
     debug_enabled = bool(os.environ.get("QUILTOR_AI_DEBUG"))
     runtime = AssistantRuntime(
@@ -537,14 +589,16 @@ def build_assistant_services(
         debug_enabled=debug_enabled,
     )
     tickets = RelayTicketStore()
-    interactions = LockedAssistantInteractionLogger(assistant, lock)
+    lifecycle = lifecycle if lifecycle is not None else WorldLifecycleLocks()
+    interactions = LockedAssistantInteractionLogger(assistant, lock, lifecycle)
     jobs = AssistantJobRunner(
         runtime,
         store_factory=lambda: AssistantJobStore(data / "assistant-jobs.sqlite3"),
         interaction_logger=interactions,
-        world_access=ApplicationAssistantWorldAccess(assistant),
+        world_access=ApplicationAssistantWorldAccess(assistant, lifecycle),
         structured_logger=observability.logger,
         metrics=observability.metrics,
+        extraction_job_seconds=JOB_TOTAL_SECONDS,
         client_runtime_factory=client_runtime_factory(
             base=base,
             data=data,

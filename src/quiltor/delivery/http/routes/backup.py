@@ -11,16 +11,25 @@ from __future__ import annotations
 
 import html
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 
 from quiltor.application import ApplicationError, encode_document_v1
+from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import (
     BackupAuthorizationUnavailable,
     BackupEndpointNotConfigured,
     BackupGatewayError,
     BackupRequestInvalid,
     BackupRestoreFailed,
+    BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
+from quiltor.application.errors import RequestInvalid, is_drive_gone
+from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
+from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 
@@ -29,10 +38,20 @@ from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 # context there is -- no process-wide "currently open world" exists any more.
 
 
-def _observe_failure(app, event: str, exc: Exception) -> None:
+def _observe_failure(app, event: str, exc: Exception, *, cause: bool = False) -> None:
     """Record only bounded diagnostics; never return provider text or paths."""
 
-    app.observability.logger.event("warning", event, error_type=type(exc).__name__)
+    fields: dict[str, object] = {"error_type": type(exc).__name__}
+    if cause:
+        # The cause by its number, never its text: errno or SQLite code (F-538-13).
+        origin = exc.__cause__ if exc.__cause__ is not None else exc
+        number = getattr(origin, "errno", None)
+        if isinstance(number, int):
+            fields["errno"] = number
+        code = getattr(origin, "sqlite_errorcode", None)
+        if isinstance(code, int):
+            fields["sqlite_code"] = code
+    app.observability.logger.event("warning", event, **fields)
 
 
 @get("/api/backup", world=True)
@@ -74,7 +93,23 @@ def preview_local_backup(handler, request: Request, app) -> None:
         handler.send_json({"ok": True, "documents": preview})
     except (OSError, ValueError, sqlite3.Error) as exc:
         _observe_failure(app, "backup.preview_failed", exc)
+        if http_errors.from_exception(exc).code.startswith("storage."):
+            # The disk, not the chosen backup: answered 503 with its own code (T-547).
+            return handler.send_exception(exc)
         handler.send_api_error(400, error_code="backup.preview_failed", retryable=False)
+
+
+def _refused_by_system(error: Exception) -> bool:
+    """The system refused the file of the backup logins, rather than Quiltor (T-547)."""
+
+    return isinstance(error, PermissionError) and not http_errors.is_own_refusal(error)
+
+
+def _send_unauthorized(handler, error: Exception, operation: str) -> None:
+    if _refused_by_system(error):
+        # Like the sync routes: a refused file is the disk's state, a 503 of its own.
+        return handler.send_exception(error)
+    handler.send_exception(BackupAuthorizationUnavailable(params={"operation": operation}))
 
 
 @get("/api/backup/remote", device_sync=True)
@@ -86,6 +121,9 @@ def remote_worlds(handler, request: Request, app) -> None:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
         authorization = app.backup_authorization(endpoint, request.session)
+    except (PermissionError, RuntimeError) as exc:
+        return _send_unauthorized(handler, exc, "list_remote_worlds")
+    try:
         handler.send_json(
             {
                 "ok": True,
@@ -93,12 +131,15 @@ def remote_worlds(handler, request: Request, app) -> None:
                 "worlds": app.backups.list_remote_worlds(endpoint, authorization),
             }
         )
+    except BackupServerRefusedSignIn:
+        handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "list_remote_worlds"})
+        )
     except ApplicationError as exc:
+        # The gateway turns what the backup server does wrong into an ApplicationError; anything
+        # else is a defect or local storage and goes to the server's own handler (T-537).
         _observe_failure(app, "backup.remote_worlds_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
-        _observe_failure(app, "backup.remote_worlds_failed", exc)
-        handler.send_exception(BackupGatewayError(params={"operation": "list_remote_worlds"}))
 
 
 @save("/api/backup")
@@ -115,7 +156,11 @@ def snapshot(handler, request: Request, app) -> None:
     if getattr(world, "preview", False):
         # A preview of the example world keeps no history until it is the author's (T-214-5a).
         return handler.send_api_error(409, error_code="world.preview", retryable=False)
-    message = (payload.get("message") or "").strip()
+    message = payload.get("message") or ""
+    if not isinstance(message, str):
+        # A number or a list failed with a 500 (F-538-3).
+        return handler.send_exception(RequestInvalid(params={"field": "message"}))
+    message = message.strip()
     push = bool(payload.get("push"))
     if push and not app.syncable:
         # Keeping a version stays open; uploading it to an endpoint is device sync,
@@ -125,12 +170,12 @@ def snapshot(handler, request: Request, app) -> None:
 
     try:
         authorization = (
-            app.backup_authorization(world.backup.endpoint_url, request.session) if push else None
+            app.backup_authorization(world.backup.endpoint_url, request.session, retry_now=True)
+            if push
+            else None
         )
-    except (PermissionError, RuntimeError):
-        return handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "upload"})
-        )
+    except (PermissionError, RuntimeError) as exc:
+        return _send_unauthorized(handler, exc, "upload")
     try:
         with app.lock:
             # The blobs of a version are the bulk of what an account stores (F-268-18).
@@ -149,7 +194,7 @@ def snapshot(handler, request: Request, app) -> None:
 @save("/api/backup/restore", device_sync=True)
 def restore_from_endpoint(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
     except Exception:
         payload = {}
     world_id = str(payload.get("worldId", ""))
@@ -160,23 +205,29 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
     if not endpoint:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
-        authorization = app.backup_authorization(endpoint, request.session)
+        authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
+    except (PermissionError, RuntimeError) as exc:
+        return _send_unauthorized(handler, exc, "restore_remote")
+    try:
         with app.lock:
-            handler.send_json(
-                app.backups.restore_remote(
-                    world_id,
-                    request.session.sub,
-                    snapshot_id,
-                    endpoint,
-                    authorization,
-                )
+            result = app.backups.restore_remote(
+                world_id,
+                request.session.sub,
+                snapshot_id,
+                endpoint,
+                authorization,
+                parse_request_key(handler.headers.get("Idempotency-Key")),
             )
+        app.forget_world_damage(world_id)
+        handler.send_json(result)
+    except BackupServerRefusedSignIn:
+        handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
+        )
     except ApplicationError as exc:
+        # As in remote_worlds: the backup server's faults arrive as an ApplicationError (T-537).
         _observe_failure(app, "backup.remote_restore_failed", exc)
         handler.send_exception(exc)
-    except Exception as exc:
-        _observe_failure(app, "backup.remote_restore_failed", exc)
-        handler.send_exception(BackupGatewayError(params={"operation": "restore_remote"}))
 
 
 @save("/api/backups/restore")
@@ -192,12 +243,160 @@ def restore_local(handler, request: Request, app) -> None:
     try:
         with app.lock:
             result = app.backups.restore_local(
-                str(payload.get("name", "")), world.document_location
+                str(payload.get("name", "")),
+                world.document_location,
+                parse_request_key(handler.headers.get("Idempotency-Key")),
             )
+        app.forget_world_damage(world.id)
         handler.send_json(result)
+    except ApplicationError as exc:
+        # A backup that cannot be restored (BackupFileUnusable) answers 400 as before.
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
+        handler.send_exception(exc)
+    except FileNotFoundError as exc:
+        # A backup that is not there (any more): the author's choice, 400 as before. A drive
+        # that is gone says so too, by its Win32 code: the disk, 503 (F-538-15).
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
+        handler.send_exception(exc if is_drive_gone(exc) else BackupRestoreFailed())
+    except OSError as exc:
+        # The disk: full, read-only or a file another program holds, with its own code. A
+        # defect goes to the server's own handler, with its line (N1).
+        _observe_failure(app, "backup.local_restore_failed", exc, cause=True)
+        handler.send_exception(exc)
+
+
+# --------------------------------------------------- A world that cannot be opened
+#
+# Neither route is `world=True`: resolving the world opens it, and a damaged one does not open
+# (T-439-2). The use case finds the owner by the world's id and answers 404 for any world that
+# is not a damaged one of this account. The backup server is device sync: where the deployment
+# refuses that (hosted, D-61) the list has no server section and a restore from it is refused,
+# decided here because only the body names the source (F-439-17).
+
+
+def _damaged_authorization(app, request: Request, endpoint: str):
+    return lambda: app.backup_authorization(endpoint, request.session)
+
+
+@get("/api/backups/damaged")
+def damaged_sources(handler, request: Request, app) -> None:
+    world_id = request.param("world")
+    endpoint = (
+        app.damaged_worlds.endpoint(world_id, app.backups.default_endpoint())
+        if (app.syncable and app.worlds.is_valid_id(world_id))
+        else ""
+    )
+    try:
+        # Only this machine's part under the lock; the server is asked after it (T-525).
+        result = app.damaged_worlds.sources(
+            world_id,
+            request.session.sub,
+            endpoint,
+            _damaged_authorization(app, request, endpoint) if app.syncable else None,
+            locked=lambda: app.lock,
+        )
+    except (OSError, RequestInvalid) as exc:
+        return handler.send_exception(exc)
+    except ApplicationError as exc:
+        _observe_failure(app, "backup.damaged_sources_failed", exc)
+        return handler.send_exception(exc)
+    if result.get("historyAvailable") is False:
+        # Skipped, not failed: the rest of the list stays usable, so no error answer.
+        app.observability.logger.event(
+            "warning",
+            "backup.damaged_history_skipped",
+            world_id=world_id,
+            reason="index_invalid",
+        )
+    handler.send_json(result)
+
+
+@contextmanager
+def _world_locks(app, world_id: str) -> Iterator[None]:
+    # Locks in this order only: _sync_lock(world) -> world_lifecycle.holding(world) ->
+    # app.lock, never an earlier one under a later one. Neither of these two is held over the
+    # network (T-525): a slow backup server would stop every save.
+    with app.world_lifecycle.holding(world_id), app.lock:
+        yield
+
+
+@save("/api/backups/damaged/restore", lifecycle=True)
+def restore_damaged(handler, request: Request, app) -> None:
+    try:
+        payload = json_object(handler._read_json_body())
+    except BodyNotAnObject as exc:
+        return handler.send_exception(exc)
     except Exception as exc:
-        _observe_failure(app, "backup.local_restore_failed", exc)
-        handler.send_exception(BackupRestoreFailed())
+        _observe_failure(app, "backup.damaged_restore_request_invalid", exc)
+        return handler.send_exception(BackupRequestInvalid(params={"operation": "restore_damaged"}))
+    world_id = str(payload.get("worldId", ""))
+    source = str(payload.get("source", ""))
+    if not app.worlds.is_valid_id(world_id):
+        return handler.send_exception(BackupRequestInvalid(params={"field": "worldId"}))
+    if source == "server" and not app.syncable:
+        return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
+    endpoint = (
+        app.damaged_worlds.endpoint(world_id, app.backups.default_endpoint())
+        if source == "server"
+        else ""
+    )
+    if source == "server" and not endpoint:
+        return handler.send_exception(BackupEndpointNotConfigured())
+
+    def authorization():
+        try:
+            return app.backup_authorization(endpoint, request.session, retry_now=True)
+        except (PermissionError, RuntimeError) as error:
+            if _refused_by_system(error):
+                raise  # the disk, answered 503 below; signing in again cannot help (T-547)
+            raise BackupAuthorizationUnavailable(params={"operation": "restore"}) from error
+
+    ref = str(payload.get("ref", ""))
+    request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
+    try:
+        if source == "server":
+            # The restore takes these locks for each step and lets them go while it asks the
+            # server (T-525), so a slow backup server holds up no other request.
+            result = app.damaged_worlds.restore(
+                world_id,
+                request.session.sub,
+                source,
+                ref,
+                request_key,
+                endpoint=endpoint,
+                authorization=authorization,
+                locked=lambda: _world_locks(app, world_id),
+            )
+        else:
+            # From this machine: no network, one step under both locks.
+            with _world_locks(app, world_id):
+                result = app.damaged_worlds.restore(
+                    world_id, request.session.sub, source, ref, request_key
+                )
+        app.forget_world_damage(world_id)
+        handler.send_json(result)
+    except (FileNotFoundError, PermissionError) as exc:
+        handler.send_exception(exc)
+    except ApplicationError as exc:
+        _observe_failure(app, "backup.damaged_restore_failed", exc)
+        handler.send_exception(exc)
+    except OSError as exc:
+        _observe_failure(app, "backup.damaged_restore_failed", exc)
+        handler.send_exception(exc)
+    except BackupServerRefusedSignIn:
+        # As on the other backup routes: the author signs in again (F-537-7).
+        handler.send_exception(
+            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
+        )
+    except BackupContractError as exc:
+        # A version that fails its check: the server's fault if it sent it wrong, else this
+        # machine's. Anything else is a defect and goes to the server's own handler (F-537-7).
+        _observe_failure(app, "backup.damaged_restore_failed", exc)
+        handler.send_exception(
+            BackupGatewayError(params={"operation": "restore_remote"})
+            if source == "server" and exc.code in SERVER_CONTENT_CODES
+            else BackupRestoreFailed()
+        )
 
 
 # --------------------------------------------------- Signing in to the endpoint
@@ -291,12 +490,16 @@ def _endpoint_for(request: Request, app) -> str:
     """
     world_id = request.param("world")
     if world_id:
-        try:
-            # BackupContext already falls back to the account-wide endpoint when
-            # the world names none (SnapshotStore.context), so this is resolved.
-            return app.backups.endpoint_for_world(world_id, request.session.sub)
-        except Exception:  # noqa: S110 - falls through to the default on purpose, see above
-            pass
+        # Asking opens the world, and a world removed meanwhile came back empty (F-502-1).
+        # Outside the `try`, so a lock refused to this thread is not mistaken for a bad id.
+        # Shared: it only looks the world up (F-536-10).
+        with app.world_lifecycle.holding(world_id, shared=True):
+            try:
+                # BackupContext already falls back to the account-wide endpoint when
+                # the world names none (SnapshotStore.context), so this is resolved.
+                return app.backups.endpoint_for_world(world_id, request.session.sub)
+            except Exception:  # noqa: S110 - falls through to the default on purpose, see above
+                pass
     return app.backups.default_endpoint()
 
 
@@ -365,7 +568,11 @@ def login_end(handler, request: Request, app) -> None:
     until it expires or is revoked there."""
     endpoint = _endpoint_for(request, app)
     if endpoint:
-        app.backups.end_login(endpoint)
+        try:
+            app.backups.end_login(endpoint)
+        except ApplicationError as exc:
+            _observe_failure(app, "backup.logout_failed", exc)
+            return handler.send_exception(exc)
     handler.send_json({"ok": True, "signedIn": False})
 
 
