@@ -3,8 +3,9 @@ name: Release Publish
 on:
   # workflow_run is the hand-off from Release Build and stays. zizmor flags it because the
   # triggering run's inputs are untrusted; the publish job never checks out or executes
-  # them unverified: it re-reads the run through the API, requires release.yml on main at
-  # the current main head, and only then checks out that exact SHA.
+  # them: it re-reads the run through the API and requires release.yml on main at the
+  # current main head. It then checks out the event's own default ref (github.sha, never a
+  # SHA taken from the run) and fails unless that checkout is exactly the verified build SHA.
   workflow_run: # zizmor: ignore[dangerous-triggers]
     workflows: ["Release Build"]
     types: [completed]
@@ -101,11 +102,19 @@ jobs:
             || { echo "::error::build revision $SHA is not current main $MAIN_SHA"; exit 1; }
           echo "run-id=$RUN_ID" >> "$GITHUB_OUTPUT"
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+      # No ref: the event's own commit (github.sha), never one computed by a step (T-581).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: ${{ steps.build.outputs.sha }}
           fetch-depth: 0
+      - name: Require the checkout to be the verified build revision
+        env:
+          BUILD_SHA: ${{ steps.build.outputs.sha }}
+        run: |
+          set -euo pipefail
+          HEAD_SHA="$(git rev-parse HEAD)"
+          [ "$HEAD_SHA" = "$BUILD_SHA" ] \
+            || { echo "::error::checkout $HEAD_SHA is not the verified build $BUILD_SHA"; exit 1; }
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"

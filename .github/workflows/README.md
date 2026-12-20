@@ -110,17 +110,20 @@ dispatch for a run without a manifest is an error. The publish job needs
 already released stops at the existing checks: a published release, or a draft
 that points at another revision, is refused before anything is promoted.
 
-`release-publish.yml` accepts one successful build run, checks out its exact SHA,
-and resolves the same source-controlled release targets. It always downloads the
-manifest and Python package group and downloads a native group only when its
-marker was present at that revision. It then verifies every selected file against
-the manifest digest, checks every selected native signature/notarization record
-against the exact desktop artifact digest, and promotes without rebuilding.
-Release asset names come from the verified manifest, never hard-coded paths or
-globs. Automatic publication runs only for a successful `main` build; manual
-recovery requires the explicit build run ID and verifies the workflow
-ID/name/path, successful conclusion, `main` branch and that the run revision is
-still the exact current `main` head. Both workflows reject `VERSION` unless it is
+`release-publish.yml` accepts one successful build run, checks out the event's
+own ref (never a SHA taken from the run) and stops unless that checkout is
+exactly the verified build SHA, and then resolves the same source-controlled
+release targets. It always downloads the manifest and Python package group and
+downloads a native group only when its marker was present at that revision. It
+then verifies every selected file against the manifest digest, checks every
+selected native signature/notarization record against the exact desktop artifact
+digest, and promotes without rebuilding. Release asset names come from the
+verified manifest, never hard-coded paths or globs. Automatic publication runs
+only for a successful `main` build; manual recovery requires the explicit build
+run ID and verifies the workflow ID/name/path, successful conclusion, `main`
+branch and that the run revision is still the exact current `main` head. Start
+that dispatch from `main`: a dispatch from any other branch or tag checks out
+that ref and stops at the guard. Both workflows reject `VERSION` unless it is
 newer than every published stable release and every semantic-version tag, so an
 older build can never become the GitHub `latest` release.
 OCI entries in the manifest are `repository@sha256:...` references returned by
