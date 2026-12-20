@@ -97,7 +97,8 @@ Every task and every assignment names its **version** and has these three mandat
 Project-specific rules are in the following block. `agent-team update` leaves it unchanged.
 
 <!-- agent-team:project -->
-# Agent workflow
+
+## Agent workflow
 
 Development coordination starts in the knowledge base, at `<KB_ROOT>/orchestrator/`
 (`roadmap.md`, `taskboard.md`); section 'Knowledge base' above says how `<KB_ROOT>` is resolved.
