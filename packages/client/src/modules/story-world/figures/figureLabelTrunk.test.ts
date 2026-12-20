@@ -117,24 +117,139 @@ describe("relation labels of one source with many targets (T-579)", () => {
     expectOwnPart("x-e7", replaced.data as LabelData, routes);
   });
 
-  it("routes only the edges of the dragged card in each frame of a drag", async () => {
+  it("routes and parses only the edges of the dragged card in each frame of a drag", async () => {
     const { state, timeline } = await fanOutWorld();
     const edges = createRelationshipFlowEdges(state, timeline, null);
-    const full = { routePairs: 0, routes: 0 };
+    const full = { routePairs: 0, routes: 0, parses: 0 };
     const settled = positionGraphRelationshipEdgeLabels(cards(state), edges, {
       onLabelClick,
       metrics: full,
     });
     expect(full.routes, "the full pass routes every edge once").toBe(8);
+    expect(full.parses, "the full pass parses every route once").toBe(8);
 
     for (const shift of [-6, -12, -18]) {
-      const frame = { routePairs: 0, routes: 0 };
+      const frame = { routePairs: 0, routes: 0, parses: 0 };
       positionGraphRelationshipEdgeLabels(cards(state, { id: "x-krieger-1", y: shift }), edges, {
         onLabelClick,
         keep: { positioned: settled, movedNodeIds: new Set(["x-krieger-1"]) },
         metrics: frame,
       });
-      expect(frame.routes, `frame at ${shift}`).toBe(1);
+      expect(frame.routes, `routes in the frame at ${shift}`).toBe(1);
+      expect(frame.parses, `parses in the frame at ${shift}`).toBe(1);
     }
   });
+
+  it("routes an unlabelled edge of a dragged card again instead of taking the settled course", async () => {
+    const { state, timeline } = await fanOutWorld();
+    // The first warrior's edge carries no label; the first two warriors move together.
+    const unlabelled = {
+      ...state,
+      edges: state.edges.map((edge) => (edge.id === "x-e7" ? { ...edge, label: "" } : edge)),
+    };
+    const edges = createRelationshipFlowEdges(unlabelled, timeline, null);
+    const settled = positionGraphRelationshipEdgeLabels(cards(state), edges, { onLabelClick });
+    const movedNodeIds = new Set(["x-krieger-1", "x-krieger-2"]);
+    const moved = cards(state).map((card) =>
+      movedNodeIds.has(card.id)
+        ? { ...card, position: { ...card.position, y: card.position.y - 12 } }
+        : card,
+    );
+    const frame = { routePairs: 0, routes: 0, parses: 0 };
+    const positioned = positionGraphRelationshipEdgeLabels(moved, edges, {
+      onLabelClick,
+      keep: { positioned: settled, movedNodeIds },
+      metrics: frame,
+    });
+    expect(frame.routes, "both edges of the moved cards are routed again").toBe(2);
+    expect(frame.parses, "both edges of the moved cards are parsed again").toBe(2);
+    const routes = courses(
+      positionGraphRelationshipEdgeLabels(
+        moved,
+        createRelationshipFlowEdges(state, timeline, null),
+        { onLabelClick },
+      ),
+    );
+    const replaced = positioned.find((edge) => edge.id === "x-e8");
+    if (!replaced) throw new Error("x-e8 is missing");
+    expectOwnPart("x-e8", replaced.data as LabelData, routes);
+  });
+});
+
+/** Three cards in one row and the relations A->B, B->C and A->C, `gap` units apart (T-579). */
+async function rowWorld(gap: number) {
+  const { buildExampleWorld } = await import("../../../../../../tests/world/index.mjs");
+  const { figures } = buildExampleWorld("de", { include: ["base"] }) as { figures: FigureState };
+  const template = figures.nodes.find((node) => node.type === "person") ?? figures.nodes[0];
+  if (!template) throw new Error("the test world has no card");
+  const nodes = ["a", "b", "c"].map((id, index) => ({
+    ...template,
+    id,
+    name: id.toUpperCase(),
+    x: index * (222 + gap),
+    y: 100,
+  }));
+  const relation = (id: string, from: string, to: string, label: string) => ({
+    id,
+    from,
+    to,
+    label,
+    directed: true,
+    lineStyle: "solid" as const,
+  });
+  const state = {
+    ...figures,
+    nodes,
+    edges: [
+      relation("ab", "a", "b", "kennt"),
+      relation("bc", "b", "c", "kennt"),
+      relation("ac", "a", "c", "liebt"),
+    ],
+  } as FigureState;
+  return { state, timeline: figures.timeline ?? [] };
+}
+
+describe("relation labels of an edge that runs behind a card (T-579)", () => {
+  // Where the base version 20c80655 put the label of A->C: free, in the gap between B and C.
+  for (const [gap, baseX] of [
+    [158, 652],
+    [120, 613],
+    [100, 591],
+  ] as const) {
+    it(`keeps the label of A->C off card B at a card gap of ${gap}`, async () => {
+      const { state, timeline } = await rowWorld(gap);
+      const nodes = cards(state);
+      const positioned = positionGraphRelationshipEdgeLabels(
+        nodes,
+        createRelationshipFlowEdges(state, timeline, null),
+        { onLabelClick },
+      );
+      for (const edge of positioned) {
+        const data = edge.data as LabelData;
+        const center = data.labelPlacement;
+        if (!center) throw new Error(`${edge.id} has no label`);
+        // T-234: a label's hit target stays off the cards. At the narrow gaps B->C still meets
+        // the label of A->C, as it did on the base version; that is a label, not a card.
+        const hit = {
+          left: center.x - 22,
+          right: center.x + 22,
+          top: center.y - 22,
+          bottom: center.y + 22,
+        };
+        for (const node of nodes) {
+          const onCard =
+            hit.left < node.position.x + 222 &&
+            hit.right > node.position.x &&
+            hit.top < node.position.y + 74 &&
+            hit.bottom > node.position.y;
+          expect(onCard, `${edge.id} lies on card ${node.id}`).toBe(false);
+        }
+      }
+      const across = positioned.find((edge) => edge.id === "ac");
+      const data = across?.data as LabelData | undefined;
+      expect(data?.labelCollisionFallback, "A->C collides").toBe(false);
+      const center = data?.labelPlacement;
+      expect(center?.x, "A->C sits where the base version put it").toBeCloseTo(baseX, 0);
+    });
+  }
 });

@@ -69,9 +69,11 @@ export type GraphEdgeLabelPlacementOptions = {
 /**
  * Work counters of the label passes. `routePairs` grows by one for every pair of routes the
  * shared-part test looks at more closely; `routes` by one for every edge route the board
- * computes (`positionGraphRelationshipEdgeLabels`). Tests read them; nothing else does.
+ * computes (`positionGraphRelationshipEdgeLabels`); `parses` by one for every route turned
+ * into a shape (`graphEdgeRouteShape`, or a request without one). Tests read them; nothing
+ * else does.
  */
-export type GraphEdgeLabelMetrics = { routePairs: number; routes: number };
+export type GraphEdgeLabelMetrics = { routePairs: number; routes: number; parses: number };
 
 type LineSegment = {
   kind: "line";
@@ -423,7 +425,11 @@ function routeGeometry(route: GraphEdgeRoute): PathGeometry | null {
  * Prepares a route for the shared-part test of `placeGraphEdgeLabels` (`otherRoutes`, or a
  * request's `shape`). Null for a route without length.
  */
-export function graphEdgeRouteShape(route: GraphEdgeRoute): GraphEdgeRouteShape | null {
+export function graphEdgeRouteShape(
+  route: GraphEdgeRoute,
+  metrics?: GraphEdgeLabelMetrics,
+): GraphEdgeRouteShape | null {
+  if (metrics) metrics.parses += 1;
   const geometry = routeGeometry(route);
   return geometry ? shapeOf(geometry) : null;
 }
@@ -457,39 +463,49 @@ function onRoute(
 }
 
 /**
- * The route boxes of one pass on a grid of ROUTE_INDEX_CELL squares, built once per call, so
- * the shared-part test of a route looks only at the routes near it instead of at every route
- * of the board (T-579).
+ * The pieces of the routes of one pass on a grid of ROUTE_INDEX_CELL squares, built once per
+ * call, so the shared-part test of a route looks only at the routes whose pieces come near its
+ * own pieces, instead of at every route of the board (T-579). Pieces, not whole routes: the box
+ * of a route between two far-apart cards covers much of the board, its pieces do not.
  */
 class RouteIndex {
-  private readonly cells = new Map<string, number[]>();
+  private readonly cells = new Map<string, { shape: number; bounds: GraphRect }[]>();
 
   constructor(private readonly shapes: readonly GraphEdgeRouteShape[]) {
     shapes.forEach((shape, index) => {
-      for (const key of this.keys(shape.bounds)) {
-        const cell = this.cells.get(key);
-        if (cell) cell.push(index);
-        else this.cells.set(key, [index]);
+      for (const piece of shape.pieces) {
+        for (const key of this.keys(piece.bounds)) {
+          const entry = { shape: index, bounds: piece.bounds };
+          const cell = this.cells.get(key);
+          if (cell) cell.push(entry);
+          else this.cells.set(key, [entry]);
+        }
       }
     });
   }
 
-  /** The shapes whose box comes within SHARE_TOLERANCE of this one's, the shape itself left out. */
+  /**
+   * The shapes with a piece whose box comes within SHARE_TOLERANCE of the box of one of this
+   * shape's pieces, in index order, the shape itself left out.
+   */
   near(index: number): GraphEdgeRouteShape[] {
     const shape = this.shapes[index];
     if (!shape) return [];
-    const reach = expandRect(shape.bounds, SHARE_TOLERANCE);
     const found = new Set<number>();
-    for (const key of this.keys(shape.bounds)) {
-      for (const other of this.cells.get(key) ?? []) {
-        if (other !== index) found.add(other);
+    for (const piece of shape.pieces) {
+      const reach = expandRect(piece.bounds, SHARE_TOLERANCE);
+      for (const key of this.keys(piece.bounds)) {
+        for (const entry of this.cells.get(key) ?? []) {
+          if (entry.shape === index || found.has(entry.shape)) continue;
+          if (touches(reach, entry.bounds)) found.add(entry.shape);
+        }
       }
     }
     return [...found]
       .sort((first, second) => first - second)
       .flatMap((other) => {
         const candidate = this.shapes[other];
-        return candidate && touches(reach, candidate.bounds) ? [candidate] : [];
+        return candidate ? [candidate] : [];
       });
   }
 
@@ -518,25 +534,36 @@ function touches(first: GraphRect, second: GraphRect): boolean {
 /** A stretch of a route, as arc lengths from its start, that no other route runs along. */
 type OwnStretch = { start: number; end: number };
 
+/** Strictly inside the rectangle: a route that leaves a card at its border is not under it. */
+function insideRect(rect: GraphRect, point: GraphPoint): boolean {
+  return (
+    point.x > rect.x &&
+    point.x < rect.x + rect.width &&
+    point.y > rect.y &&
+    point.y < rect.y + rect.height
+  );
+}
+
 /**
- * The parts of a route that no other route runs along (T-579). Edges that leave one card
- * towards several others share a trunk until they part; a label there could belong to any of
- * them. The route is tested every SHARE_STEP units; a shared run shorter than MIN_SHARED_RUN is
- * a crossing and stays own. Returns every own stretch in order and whether anything is shared.
+ * The visible parts of a route that no other route runs along (T-579). Edges that leave one
+ * card towards several others share a trunk until they part; a label there could belong to any
+ * of them. The route is tested every SHARE_STEP units; a shared run shorter than MIN_SHARED_RUN
+ * is a crossing and stays own. A part that runs under a card is never own: the card hides it,
+ * and a label there would lie on the card. Returns every own stretch in order and whether
+ * anything is shared.
  */
 function ownStretches(
   geometry: PathGeometry,
   near: readonly GraphEdgeRouteShape[],
+  cards: readonly GraphRect[],
 ): { stretches: OwnStretch[]; shared: boolean } {
   const count = Math.max(1, Math.ceil(geometry.length / SHARE_STEP));
   const offsets = Array.from(
     { length: count + 1 },
     (_, index) => (geometry.length * index) / count,
   );
-  const own = offsets.map((offset) => {
-    const point = pathPointAt(geometry, offset / geometry.length);
-    return !near.some((shape) => onRoute(point, shape));
-  });
+  const points = offsets.map((offset) => pathPointAt(geometry, offset / geometry.length));
+  const own = points.map((point) => !near.some((shape) => onRoute(point, shape)));
   for (let start = 0; start < own.length; ) {
     if (own[start]) {
       start += 1;
@@ -549,18 +576,18 @@ function ownStretches(
     if (endOffset - startOffset < MIN_SHARED_RUN) own.fill(true, start, end + 1);
     start = end + 1;
   }
+  const visible = points.map(
+    (point, index) => own[index] && !cards.some((card) => insideRect(card, point)),
+  );
   const stretches: OwnStretch[] = [];
-  let shared = false;
-  own.forEach((isOwn, index) => {
+  visible.forEach((isVisible, index) => {
+    if (!isVisible) return;
     const offset = offsets[index] ?? 0;
-    if (!isOwn) {
-      shared = true;
-      return;
-    }
     const last = stretches.at(-1);
-    if (last && own[index - 1]) last.end = offset;
+    if (last && visible[index - 1]) last.end = offset;
     else stretches.push({ start: offset, end: offset });
   });
+  const shared = own.includes(false);
   return { stretches, shared };
 }
 
@@ -685,7 +712,10 @@ function compareRects(first: GraphRect, second: GraphRect): number {
   );
 }
 
-function requestShape(request: GraphEdgeLabelRequest): GraphEdgeRouteShape | null {
+function requestShape(
+  request: GraphEdgeLabelRequest,
+  metrics?: GraphEdgeLabelMetrics,
+): GraphEdgeRouteShape | null {
   if (request.shape) return request.shape;
   const source = { x: finiteOr(request.source.x, 0), y: finiteOr(request.source.y, 0) };
   const target = {
@@ -693,7 +723,7 @@ function requestShape(request: GraphEdgeLabelRequest): GraphEdgeRouteShape | nul
     y: finiteOr(request.target.y, source.y),
   };
   const straight = { pathData: `M${source.x} ${source.y}L${target.x} ${target.y}` };
-  return graphEdgeRouteShape(request) ?? graphEdgeRouteShape(straight);
+  return graphEdgeRouteShape(request, metrics) ?? graphEdgeRouteShape(straight, metrics);
 }
 
 /**
@@ -788,7 +818,7 @@ export function placeGraphEdgeLabels(
   const placements = new Map<string, GraphEdgeLabelPlacement>();
   const placedBounds: GraphRect[] = (options.reserved ?? []).map(normalizedRect);
   const sorted = [...requests].sort((first, second) => first.id.localeCompare(second.id));
-  const requestShapes = sorted.map(requestShape);
+  const requestShapes = sorted.map((request) => requestShape(request, options.metrics));
   const otherRoutes = options.otherRoutes ?? [];
   const shapes = [...requestShapes.flatMap((shape) => (shape ? [shape] : [])), ...otherRoutes];
   const index = new RouteIndex(shapes);
@@ -818,7 +848,8 @@ export function placeGraphEdgeLabels(
     const { geometry } = shape;
     const near = index.near(shapeIndex.get(shape) ?? -1);
     if (options.metrics) options.metrics.routePairs += near.length;
-    const { stretches, shared } = ownStretches(geometry, near);
+    const cards = normalizedObstacles.filter((card) => touches(card, shape.bounds));
+    const { stretches, shared } = ownStretches(geometry, near, cards);
     const aim = shared ? homeOnOwnPart(geometry, stretches, size) : undefined;
     const home = aim?.stretch;
     const idealRatio = aim ? aim.offset / geometry.length : nearestPathRatio(geometry, idealCenter);

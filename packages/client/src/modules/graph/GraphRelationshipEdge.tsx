@@ -256,7 +256,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
         movedNodeIds && !movedNodeIds.has(edge.source) && !movedNodeIds.has(edge.target);
       const shape =
         (unmoved ? settledShapes?.get(edge.id) : undefined) ??
-        graphEdgeRouteShape(route(edge, sourceRect, targetRect));
+        graphEdgeRouteShape(route(edge, sourceRect, targetRect), options.metrics);
       if (shape) {
         otherRoutes.push(shape);
         shapes.set(edge.id, shape);
@@ -264,7 +264,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
       return [];
     }
     const edgeRoute = route(edge, sourceRect, targetRect);
-    const shape = graphEdgeRouteShape(edgeRoute);
+    const shape = graphEdgeRouteShape(edgeRoute, options.metrics);
     routes.set(edge.id, edgeRoute);
     if (shape) shapes.set(edge.id, shape);
     return [
