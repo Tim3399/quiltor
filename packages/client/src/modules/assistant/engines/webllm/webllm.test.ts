@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ASK_LIMIT_MS, createGpuWatch, GPU_NO_ANSWER } from "./gpuReturn";
+import { ASK_LIMIT_MS, createGpuWatch, GPU_NO_ANSWER, GPU_NOT_BACK } from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
 import { GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
 import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
@@ -1009,6 +1009,179 @@ describe("webllm executor", () => {
     const back = gpu.back(controller.signal, Number.POSITIVE_INFINITY);
     controller.abort();
     await expect(back).rejects.toBe(controller.signal.reason);
+  });
+
+  // F-576 round 1: every branch of the bounded wait.
+  describe("the bounded GPU questions", () => {
+    const never = <T>() => new Promise<T>(() => {});
+    const answerAfter = <T>(ms: number, answer: T) =>
+      new Promise<T>((resolve) => setTimeout(() => resolve(answer), ms));
+
+    /** One ticket whose first engine is lost, or whose first load fails, on a faked clock. */
+    async function afterALoss(
+      gpu: { state: () => Promise<GpuState>; hadAdapter?: () => Promise<boolean> },
+      check: (run: {
+        outcome: ReturnType<typeof vi.fn>;
+        load: ReturnType<typeof vi.fn<WebllmRuntime["load"]>>;
+      }) => Promise<void>,
+      { loadFails = false, limits = undefined as { answerBySeconds: number } | undefined } = {},
+    ) {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+        const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
+        if (loadFails) load.mockRejectedValueOnce(new Error("Failed to fetch"));
+        else
+          load.mockResolvedValueOnce(
+            engineAnswering(async () => {
+              throw new Error("The device was lost.");
+            }),
+          );
+        const store = createModelStore(
+          { load, isCached: async () => true, remove: async () => {} },
+          {},
+        );
+        const watch = createGpuWatch({
+          state: gpu.state,
+          hadAdapter: gpu.hadAdapter ?? (async () => true),
+          onWaiting: (waiting, again) => store.setWaiting(waiting, again),
+        });
+        const executor = createWebllmExecutor(store, { grammar: true, gpu: watch });
+        const outcome = vi.fn();
+        executor.execute(PAYLOAD, new AbortController().signal, limits).then(outcome, outcome);
+        await check({ outcome, load });
+        expect(store.getState().phase).not.toBe("waiting");
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    /** `back()` of a watch that never saw a GPU, on a faked clock: its result and when it came. */
+    async function backOf(
+      gpu: { state: () => Promise<GpuState>; hadAdapter: () => Promise<boolean> },
+      latest = Number.POSITIVE_INFINITY,
+    ) {
+      const watch = createGpuWatch(gpu);
+      const start = performance.now();
+      let ended: { result: string; at: number } | undefined;
+      watch.back(new AbortController().signal, start + latest).then((result) => {
+        ended = { result, at: performance.now() - start };
+      });
+      await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+      return ended;
+    }
+
+    async function onFakeTime(check: () => Promise<void>) {
+      vi.useFakeTimers();
+      try {
+        await check();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it("takes an answer that comes after the limit, and loads (F-576-3)", async () => {
+      const state = vi.fn(() => answerAfter<GpuState>(12_000, "ready"));
+      await afterALoss({ state }, async ({ outcome, load }) => {
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          content: '{"fresh":true}',
+          finishReason: "stop",
+        });
+        expect(load).toHaveBeenCalledTimes(2);
+        // One question in flight: the late one was waited for, not asked anew.
+        expect(state).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it("bounds the earlier-adapter question as well, both questions of a round (F-576-2)", async () => {
+      await onFakeTime(async () => {
+        const ended = await backOf({ state: never, hadAdapter: never });
+        expect(ended?.result).toBe("silent");
+        expect(ended?.at).toBeGreaterThan(GPU_RETURN_LIMIT_MS);
+        expect(ended?.at).toBeLessThanOrEqual(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+      });
+    });
+
+    it("names the silence when only the earlier-adapter question goes unanswered", async () => {
+      await onFakeTime(async () => {
+        const ended = await backOf({ state: async () => "missing", hadAdapter: never });
+        expect(ended?.result).toBe("silent");
+      });
+    });
+
+    it("gives up with the silence after a failed load, too", async () => {
+      await afterALoss(
+        { state: never },
+        async ({ outcome, load }) => {
+          await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+          expect(outcome).toHaveBeenCalledExactlyOnceWith({
+            error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+          });
+          expect(load).toHaveBeenCalledTimes(1);
+        },
+        { loadFails: true },
+      );
+    });
+
+    it("counts the absence from the question, so a slow first answer adds no time", async () => {
+      await onFakeTime(async () => {
+        let asked = 0;
+        const state = () =>
+          asked++ === 0
+            ? answerAfter<GpuState>(9_000, "missing")
+            : Promise.resolve<GpuState>("missing");
+        const ended = await backOf({ state, hadAdapter: async () => true });
+        expect(ended).toEqual({ result: "gone", at: GPU_RETURN_LIMIT_MS });
+      });
+    });
+
+    it("names the GPU, not the silence, when a late question is answered after all", async () => {
+      let asked = 0;
+      const state = () =>
+        asked++ === 0
+          ? answerAfter<GpuState>(12_000, "missing")
+          : Promise.resolve<GpuState>("missing");
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
+        });
+      });
+    });
+
+    it("names the silence when the ticket's time ends the wait", async () => {
+      // 200 s granted leave 50 s for the wait (see "takes the time to wait from the ticket").
+      await afterALoss(
+        { state: never },
+        async ({ outcome }) => {
+          await vi.advanceTimersByTimeAsync(49_000);
+          expect(outcome).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(2 * ASK_LIMIT_MS);
+          expect(outcome).toHaveBeenCalledExactlyOnceWith({
+            error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+          });
+        },
+        { limits: { answerBySeconds: 200 } },
+      );
+    });
+
+    it("leaves no timer behind for a question that throws at once", async () => {
+      await onFakeTime(async () => {
+        const watch = createGpuWatch({
+          state: async () => "missing",
+          hadAdapter: () => {
+            throw new Error("no navigator.gpu");
+          },
+        });
+        await expect(
+          watch.back(new AbortController().signal, Number.POSITIVE_INFINITY),
+        ).rejects.toThrow("no navigator.gpu");
+      });
+    });
   });
 
   it("shows the wait in the store and ends it on an abort", async () => {
