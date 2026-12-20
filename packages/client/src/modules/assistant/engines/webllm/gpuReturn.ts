@@ -26,13 +26,21 @@ export const GPU_NO_ANSWER = "the browser did not answer about the GPU";
  * How long one question about the GPU may take (T-576). requestAdapter has no deadline of its
  * own: a question that is never answered would hold the wait, and with it the ticket and the
  * relay loop behind it, without end. A round whose question is over this goes on as without a GPU;
- * the question stays open, and a later round takes its answer when it comes (F-576-3). A wait
- * whose last question went unanswered ends with that reason. Placeholder, not measured: an answer took at most
- * about one second on a Mac (D-576-1). A wait thus ends at the latest GPU_RETURN_LIMIT_MS plus
- * two questions (the GPU's state and, on a page that never saw one, the earlier adapter) after
- * it began.
+ * the question stays open and the next round asks anew, so a late answer counts (F-576-3) and a
+ * lost one blocks nothing (F-576-4). A wait whose last question went unanswered ends with that
+ * reason. Placeholder, not measured: an answer took at most about one second on a Mac
+ * (D-576-1). A wait thus ends at the latest GPU_RETURN_LIMIT_MS plus two questions (the GPU's
+ * state and, on a page that never saw one, the earlier adapter) after it began.
  */
 export const ASK_LIMIT_MS = 10_000;
+
+/**
+ * How many unanswered questions about the GPU's state one wait keeps in its race (F-576-4). A
+ * round over ASK_LIMIT_MS adds one, so a wait of GPU_RETURN_LIMIT_MS would hold up to nine; the
+ * oldest beyond this is dropped from the race, its answer no longer read. Questions answered
+ * after one in the race was are dropped too.
+ */
+export const OPEN_QUESTIONS = 3;
 
 /** Until when, on the clock of performance.now(), a ticket granted this long may start a load. */
 export function latestLoad(answerBySeconds: number = DEFAULT_ANSWER_SECONDS): number {
@@ -157,14 +165,16 @@ export function createGpuWatch({
       async function poll(): Promise<GpuReturn> {
         // Whether the last question went unanswered: the reason the wait ends with.
         let silent = false;
-        // The question about the GPU's state that has no answer yet: one at a time, so a browser
-        // that answers late still counts (F-576-3).
-        let open: Promise<GpuState> | null = null;
+        // The questions about the GPU's state without an answer yet, newest first. Each round asks
+        // anew and takes the first answer of any of them: a late one counts (F-576-3), and a lost
+        // one does not hold the answers of the questions after it (F-576-4).
+        let open: Promise<GpuState>[] = [];
         const ask = async (): Promise<GpuState> => {
-          if (!open) open = state();
-          const question = open;
-          const found = await within<GpuState | null>(() => question, ASK_LIMIT_MS, null, signal);
-          if (found !== null) open = null;
+          const question = state();
+          open = [question, ...open].slice(0, OPEN_QUESTIONS);
+          const race = Promise.race(open);
+          const found = await within<GpuState | null>(() => race, ASK_LIMIT_MS, null, signal);
+          if (found !== null) open = [];
           silent = found === null;
           return found ?? "missing";
         };
