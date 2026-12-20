@@ -267,7 +267,8 @@ export const POPULATE_SCRIPT = [
   'nm=$GATES_NM; [ -n "$nm" ] || nm=/nm; d="$nm/$1"',
   't="$d.lock.$HOSTNAME"',
   'rm -rf "$t"; mkdir -p "$t"; echo "$HOSTNAME" > "$t/owner"',
-  `if ! mv -T "$t" "$d.lock" 2>/dev/null; then rm -rf "$t"; exit ${EXIT_LOCK_HELD}; fi`,
+  // No `mv -T` (GNU only): onto a held lock a plain mv moves $t inside it, which shows below.
+  `if ! mv "$t" "$d.lock" 2>/dev/null || [ -e "$d.lock/\${t##*/}" ]; then rm -rf "$t" "$d.lock/\${t##*/}"; exit ${EXIT_LOCK_HELD}; fi`,
   // Release only the own lock: a lock cleared and taken by another run stays its lock.
   'trap \'[ "$(cat "$d.lock/owner" 2>/dev/null)" = "$HOSTNAME" ] && rm -rf "$d.lock"\' EXIT',
   'if [ ! -e "$d/.complete" ]; then',
