@@ -359,8 +359,16 @@ describe("labels on a shared trunk (T-579)", () => {
     const { targets, routes, requests } = fanOut(158);
     const id = "warrior-4";
     const route = routes.get(id) ?? [];
-    // A card over everything right of the trunk: every own point of the edge collides.
-    const blocker: GraphRect = { x: trunkX(route) - 20, y: -500, width: 1_000, height: 2_500 };
+    // A card right above the own part, just clear of the line: the 44-unit target of the label
+    // reaches into it at every own point. The card does not cover the route, which would hide
+    // the part instead of blocking it.
+    const lineY = targets[3]?.y ?? 0;
+    const blocker: GraphRect = {
+      x: trunkX(route) - 20,
+      y: lineY - 1_000,
+      width: 1_000,
+      height: 1_000 - 2,
+    };
     const placed = placeGraphEdgeLabels(
       requests.filter((entry) => entry.id === id),
       [blocker],
@@ -517,8 +525,9 @@ describe("labels on a shared trunk (T-579)", () => {
   });
 
   it("prefers a place where the whole label is own to one where only its centre is", () => {
-    // Shared from 200 to 300. A card covers the last own part except its first few units,
-    // where the label would reach back over the shared part; the earlier own part is free.
+    // Shared from 200 to 300. A card just above the last own part blocks it except its first
+    // few units, where the label would reach back over the shared part; the earlier own part
+    // is free. The card stays clear of the line: a card over it would hide the part instead.
     const placed = placeGraphEdgeLabels(
       [
         request("edge", {
@@ -527,7 +536,7 @@ describe("labels on a shared trunk (T-579)", () => {
           pathPoints: line([0, 0], [600, 0]),
         }),
       ],
-      [{ x: 347, y: -50, width: 400, height: 100 }],
+      [{ x: 347, y: -50, width: 400, height: 48 }],
       { otherRoutes: [routeOf(line([200, 100], [200, 0], [300, 0], [300, 100]))] },
     ).get("edge");
     if (!placed) throw new Error("label not placed");
@@ -537,7 +546,7 @@ describe("labels on a shared trunk (T-579)", () => {
     );
   });
 
-  it("looks only at the routes near each one on a board of 600 labelled edges", () => {
+  it("looks only at the routes near each one on a board of 600 near and 50 far-reaching edges", () => {
     // 400 cards on a grid, 600 edges between near cards, every second source with three
     // edges; the quadratic pass looked at 600 x 599 route pairs.
     let seed = 7;
@@ -561,10 +570,30 @@ describe("labels on a shared trunk (T-579)", () => {
         pathPoints: smoothStep(source, target),
       });
     });
-    const metrics = { routePairs: 0, routes: 0 };
-    const placements = placeGraphEdgeLabels(requests, [], { metrics });
+    // 50 edges that reach around the whole board, 10 units apart: their boxes cover every
+    // card, their pieces run outside the grid. A route is near another only where its pieces
+    // are, not wherever its box reaches.
+    const around = Array.from({ length: 50 }, (_, index) => {
+      const offset = index * 10;
+      const pathPoints = line(
+        [-500 - offset, 5_000],
+        [-500 - offset, -500 - offset],
+        [8_000 + offset, -500 - offset],
+        [8_000 + offset, 5_000],
+      );
+      const source = pathPoints[0] ?? { x: 0, y: 0 };
+      const target = pathPoints.at(-1) ?? source;
+      return request(`around-${index}`, {
+        source,
+        target,
+        idealCenter: { x: 3_750, y: -500 - offset },
+        pathPoints,
+      });
+    });
+    const metrics = { routePairs: 0, routes: 0, parses: 0 };
+    const placements = placeGraphEdgeLabels([...requests, ...around], [], { metrics });
 
-    expect(placements.size).toBe(600);
+    expect(placements.size).toBe(650);
     expect(metrics.routePairs).toBeGreaterThan(0);
     expect(metrics.routePairs).toBeLessThan((600 * 599) / 10);
   });
