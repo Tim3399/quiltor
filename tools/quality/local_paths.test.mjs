@@ -89,6 +89,19 @@ test("a user path at a path start is reported whatever precedes it", () => {
   }
 });
 
+test("a home below /var is reported, a var/home folder further down passes", () => {
+  assertReported(unix("var", "home", "someone", "x"));
+  assert.deepEqual(check({ "a.ts": `./pages${unix("var", "home", "Hero")}` }), []);
+});
+
+test("a path after an escaped newline, return or tab is reported, after the bare letter not", () => {
+  for (const letter of ["n", "r", "t"]) {
+    assertReported(`"line\\${letter}${unix("home", "someone", "x")}"`);
+    assertReported(`"a\\${letter}${unix("Users", "someone")}"`);
+    assert.deepEqual(check({ "a.ts": `ma${letter}${unix("home", "Hero")}` }), [], letter);
+  }
+});
+
 test("claude.ai without a path is prose and passes", () => {
   assert.deepEqual(check({ "a.md": "see claude.ai in prose" }), []);
 });

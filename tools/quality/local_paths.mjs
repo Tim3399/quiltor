@@ -12,8 +12,9 @@ const SEP = String.raw`[\\/]{1,4}`;
 const NAME = "[A-Za-z0-9._-]+";
 // `web_user` is the home of Emscripten's virtual file system, which the bundles in dist/ name.
 const HOME = String.raw`home${SEP}(?!web_user\b)${NAME}`;
-// A root path starts here, so `pages/home/Hero` or `/api/home/feed` is not one.
-const START = String.raw`(?<![\w.-])`;
+// A root path starts here, so `pages/home/Hero` or `/api/home/feed` is not one. The letter of an
+// escaped newline, return or tab in a string does not count as part of a path before it.
+const START = String.raw`(?<![\w.-](?<!\\[nrt]))`;
 
 export const PATTERNS = [
   // Below a drive letter (`C:`) or an administrative share (`c$`).
@@ -23,7 +24,8 @@ export const PATTERNS = [
     kind: "macOS user path",
     regex: new RegExp(String.raw`${START}(?:(?:\/mnt)?\/[a-z])?\/Users\/${NAME}`),
   },
-  { kind: "Linux home path", regex: new RegExp(String.raw`${START}\/${HOME}`) },
+  // `/var/home` is the home directory of ostree systems such as Fedora Silverblue.
+  { kind: "Linux home path", regex: new RegExp(String.raw`${START}(?:\/var)?\/${HOME}`) },
   {
     kind: "WSL home path",
     regex: new RegExp(String.raw`wsl(?:\$|\.localhost)${SEP}[^\\/\s]+${SEP}${HOME}`, "i"),
