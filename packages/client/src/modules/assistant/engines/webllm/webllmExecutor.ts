@@ -1,5 +1,12 @@
 import type { ClientEngineExecutor, ClientEngineResult } from "../types";
-import { createGpuWatch, GPU_NOT_BACK, type GpuWatch, latestLoad, pause } from "./gpuReturn";
+import {
+  createGpuWatch,
+  GPU_NO_ANSWER,
+  GPU_NOT_BACK,
+  type GpuWatch,
+  latestLoad,
+  pause,
+} from "./gpuReturn";
 import type { ModelStore } from "./modelStore";
 import type { WebllmCompletionRequest, WebllmEngine } from "./webllmTypes";
 
@@ -101,6 +108,18 @@ const NO_GPU: ClientEngineResult = {
   error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
 };
 
+/** The same, when the browser never answered the last question about its GPU (T-576). */
+const NO_GPU_ANSWER: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+};
+
+/** The answer for a wait that ended without a GPU, or null to go on and load. */
+function givenUp(found: Awaited<ReturnType<GpuWatch["back"]>>): ClientEngineResult | null {
+  if (found === "gone") return NO_GPU;
+  if (found === "silent") return NO_GPU_ANSWER;
+  return null;
+}
+
 /** Only seen when a fresh engine breaks too, under a ticket that waited for both. */
 const ENGINE_DROPPED: ClientEngineResult = {
   error: { code: "engine_unavailable", detail: "the engine was dropped" },
@@ -163,13 +182,17 @@ export function createWebllmExecutor(
     signal.throwIfAborted();
     let engine: Awaited<ReturnType<ModelStore["engine"]>>;
     // No load before the browser has a GPU again (T-433): it could only fail.
-    if (reload && (await gpu.back(signal, latest)) === "gone") return NO_GPU;
+    if (reload) {
+      const away = givenUp(await gpu.back(signal, latest));
+      if (away) return away;
+    }
     try {
       engine = await engineLoaded();
     } catch (error) {
       note("load failed", error);
       const found = await gpu.back(signal, latest);
-      if (found === "gone") return NO_GPU;
+      const away = givenUp(found);
+      if (away) return away;
       const lostHere = dropped && GPU_GONE.test(errorText(error));
       if (found !== "returned") {
         if (!engineBroken(error) && !lostHere) return webllmFailure(error);
