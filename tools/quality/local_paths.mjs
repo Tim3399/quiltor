@@ -12,20 +12,35 @@ const SEP = String.raw`[\\/]{1,4}`;
 const NAME = "[A-Za-z0-9._-]+";
 // `web_user` is the home of Emscripten's virtual file system, which the bundles in dist/ name.
 const HOME = String.raw`home${SEP}(?!web_user\b)${NAME}`;
-// A root path starts here, so `pages/home/Hero` or `/api/home/feed` is not one. The letter of an
-// escaped newline, return or tab in a string does not count as part of a path before it.
+/*
+ * Where a home directory may stand. A `home` or `Users` folder further down a path is an
+ * ordinary folder (`pages/home/Hero`, `/api/home/feed`, `src/components/Users/Table.tsx`), so a
+ * home counts only at the start of a path or below one of the known roots that hold homes.
+ * The letter of an escaped newline, return or tab in a string does not belong to a path.
+ */
 const START = String.raw`(?<![\w.-](?<!\\[nrt]))`;
+// macOS volumes: `/Volumes/<disk>`, and `/System/Volumes/Data`, where `/Users` really lives.
+const VOLUME = String.raw`(?:\/System)?\/Volumes\/[^\/\s]+`;
 
 export const PATTERNS = [
   // Below a drive letter (`C:`) or an administrative share (`c$`).
   { kind: "Windows user path", regex: new RegExp(`[a-z][:$]${SEP}Users${SEP}`, "i") },
-  // Also below `/c` (Git Bash) and `/mnt/c` (WSL).
+  {
+    kind: "Windows user path",
+    // A drive as a folder of its own (`/c/Users`) is a mount of a Windows disk wherever it
+    // stands: Git Bash `/c`, WSL `/mnt/c`, Cygwin `/cygdrive/c`, Docker Desktop `/host_mnt/c`
+    // and `/run/desktop/mnt/host/c`.
+    regex: new RegExp(String.raw`\/[A-Za-z]\/Users\/${NAME}`),
+  },
   {
     kind: "macOS user path",
-    regex: new RegExp(String.raw`${START}(?:(?:\/mnt)?\/[a-z])?\/Users\/${NAME}`),
+    regex: new RegExp(String.raw`${START}(?:${VOLUME})?\/Users\/${NAME}`),
   },
-  // `/var/home` is the home directory of ostree systems such as Fedora Silverblue.
-  { kind: "Linux home path", regex: new RegExp(String.raw`${START}(?:\/var)?\/${HOME}`) },
+  // `/var/home` on ostree systems such as Fedora Silverblue, `/export/home` on Solaris and NFS.
+  {
+    kind: "Linux home path",
+    regex: new RegExp(String.raw`${START}(?:\/var|\/export)?\/${HOME}`),
+  },
   {
     kind: "WSL home path",
     regex: new RegExp(String.raw`wsl(?:\$|\.localhost)${SEP}[^\\/\s]+${SEP}${HOME}`, "i"),
@@ -57,20 +72,30 @@ export function trackedFiles(root) {
   return listed.split("\0").filter(Boolean);
 }
 
-/** One message per matching line, and one per allowlist entry that matches nothing. */
+/**
+ * One message per matching line of a text file, one per binary file that matches anywhere, and
+ * one per allowlist entry that matches nothing. A file with a NUL byte is binary, as for git;
+ * its bytes are read as latin1, so every ASCII path in it stays readable (`git grep -a` sees it
+ * too). The allowlist holds text lines only.
+ */
 export function checkLocalPaths(root, files, allowlist = ALLOWLIST) {
   const unused = new Set(allowlist);
   const problems = [];
   for (const file of files) {
-    let text;
+    let bytes;
     try {
-      text = readFileSync(join(root, file), "utf8");
+      bytes = readFileSync(join(root, file));
     } catch (error) {
       // Deleted in the working tree, or a submodule.
       if (error.code === "ENOENT" || error.code === "EISDIR") continue;
       throw error;
     }
-    if (text.includes("\0")) continue; // binary
+    if (bytes.includes(0)) {
+      const hit = PATTERNS.find(({ regex }) => regex.test(bytes.toString("latin1")));
+      if (hit) problems.push(`${file}: ${hit.kind} (binary)`);
+      continue;
+    }
+    const text = bytes.toString("utf8");
     for (const [index, line] of text.split("\n").entries()) {
       const hit = PATTERNS.find(({ regex }) => regex.test(line));
       if (!hit) continue;

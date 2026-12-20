@@ -106,7 +106,7 @@ test("claude.ai without a path is prose and passes", () => {
   assert.deepEqual(check({ "a.md": "see claude.ai in prose" }), []);
 });
 
-test("placeholders, other paths and binary files pass", () => {
+test("placeholders and other paths pass", () => {
   assert.deepEqual(
     check({
       "a.md": [
@@ -116,7 +116,6 @@ test("placeholders, other paths and binary files pass", () => {
         unix("api", "users", "someone"),
         "https://claude.com/claude-code",
       ].join("\n"),
-      "b.bin": `\0${unix("Users", "someone")}`,
     }),
     [],
   );
@@ -143,4 +142,112 @@ test("a tracked file that is gone from the working tree is skipped", () => {
 
 test("a listed directory, as a submodule is, is skipped", () => {
   assert.deepEqual(checkLocalPaths(tmpdir(), ["."], []), []);
+});
+
+/** A binary file: a NUL byte and other non-text bytes around `text`. */
+const binary = (text) =>
+  Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0xff]),
+    Buffer.from(text),
+    Buffer.from([0, 0xfe]),
+  ]);
+
+test("a user path in a binary file is reported", () => {
+  assert.deepEqual(check({ "icon.png": binary(unix("Users", "someone", "x")) }), [
+    "icon.png: macOS user path (binary)",
+  ]);
+  assert.deepEqual(check({ "icon.png": binary("no path") }), []);
+});
+
+test("a Windows home behind the Docker Desktop mount of WSL 2 is reported", () => {
+  assertReported(unix("run", "desktop", "mnt", "host", "c", "Users", "someone", "git"));
+});
+
+test("a Windows home behind the Docker Desktop host mount is reported", () => {
+  assertReported(unix("host_mnt", "c", "Users", "someone", "git"));
+});
+
+test("a Windows home behind the Cygwin drive mount is reported", () => {
+  assertReported(unix("cygdrive", "c", "Users", "someone", "git"));
+});
+
+test("a macOS home on another volume is reported", () => {
+  assertReported(unix("Volumes", "Data", "Users", "someone", "git"));
+  assertReported(unix("System", "Volumes", "Data", "Users", "someone", "x"));
+});
+
+test("a home below /export is reported", () => {
+  assertReported(unix("export", "home", "someone", "x"));
+});
+
+/*
+ * Parity with the grep of the T-573 brief: whatever that grep finds, the check reports. The
+ * corpus holds every spelling the reviews of T-573 named, in a text and in a binary file.
+ * `git grep -E` reads its pattern as a POSIX ERE; for this pattern a JavaScript RegExp matches
+ * the same lines.
+ */
+const BRIEF_GREP = new RegExp(
+  ["C:[/\\\\]Users[/\\\\]", "/Users/[a-z]+/", "/home/[a-z]+/", "claude\\.ai/"].join("|"),
+);
+
+const REPORTED = [
+  ["C:", "Users", "someone", "x"].join("/"),
+  ["c:", "users", "someone"].join("\\"),
+  ["C:", "Users", "someone", "x"].join("\\"),
+  ["C:", "Users", "someone", "x"].join("\\\\"),
+  ["C:", "Users", "someone", "x"].join("\\\\\\\\"),
+  windows("", "", "host", "c$", "Users", "someone"),
+  windows("", "", "wsl$", "Ubuntu", "home", "someone", "x"),
+  windows("", "", "wsl.localhost", "Ubuntu", "home", "someone"),
+  ["", "", "wsl.localhost", "Ubuntu", "home", "someone"].join("\\\\"),
+  unix("Users", "someone", "x"),
+  unix("Users", "Some.One2", "x"),
+  unix("c", "Users", "someone", "x"),
+  unix("mnt", "c", "Users", "someone", "x"),
+  unix("run", "desktop", "mnt", "host", "c", "Users", "someone", "git"),
+  unix("host_mnt", "c", "Users", "someone", "git"),
+  unix("cygdrive", "c", "Users", "someone", "git"),
+  unix("Volumes", "Data", "Users", "someone", "git"),
+  unix("System", "Volumes", "Data", "Users", "someone", "x"),
+  unix("home", "someone", "x"),
+  unix("home", "Some.One2", "x"),
+  unix("var", "home", "someone", "x"),
+  unix("export", "home", "someone", "x"),
+  ...["n", "r", "t"].flatMap((letter) => [
+    `"line\\${letter}${unix("home", "someone", "x")}"`,
+    `"a\\${letter}${unix("Users", "someone", "x")}"`,
+  ]),
+  ...["PATH=", '"', "(", "file://", "-v /srv:"].map(
+    (before) => `${before}${unix("home", "someone", "x")}`,
+  ),
+  ["https://claude.ai", "code", "abc"].join("/"),
+];
+
+// Ordinary folders named home or Users (F-573s2-1). The brief's grep does not hit them either:
+// its names are lowercase and end in a slash.
+const PASSED = [
+  `./pages${unix("home", "Hero")}`,
+  `/api${unix("home", "feed")}`,
+  `src/components${unix("Users", "Table.tsx")}`,
+  "see claude.ai in prose",
+];
+
+test("the check reports every line of the corpus that the brief's grep finds", () => {
+  for (const line of [...REPORTED, ...PASSED]) {
+    for (const content of [`x\n${line}\n`, binary(line)]) {
+      const reported = check({ "a.bin": content }).length > 0;
+      if (BRIEF_GREP.test(line)) assert.ok(reported, `the grep finds it, the check not: ${line}`);
+    }
+  }
+});
+
+test("the corpus: every spelling is reported, the ordinary folders pass", () => {
+  for (const line of REPORTED) {
+    assert.equal(check({ "a.md": `${line}\n` }).length, 1, line);
+    assert.equal(check({ "a.bin": binary(line) }).length, 1, line);
+  }
+  for (const line of PASSED) {
+    assert.equal(BRIEF_GREP.test(line), false, `the brief's grep hits ${line}`);
+    assert.deepEqual(check({ "a.ts": `${line}\n`, "a.bin": binary(line) }), [], line);
+  }
 });

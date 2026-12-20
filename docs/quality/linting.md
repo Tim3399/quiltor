@@ -599,11 +599,14 @@ the list is empty. When it was introduced it found two: an e-mail address in
 ## Local paths
 
 **No user paths in tracked files: `check:local-paths`.** The repository is public.
-`tools/quality/check_local_paths.mjs` reads every file `git ls-files` lists (binary files
-skipped) and fails on a user's home directory and on a link to a claude.ai page. A home
-directory is `Users` below a drive letter or an administrative share, `/Users/<name>` or
-`/home/<name>` at the start of a path, and `home/<name>` behind a WSL share; `Users` and `home`
-folders further down a path pass. Write `<repo>`, `<name>` or a path outside any home instead.
+`tools/quality/check_local_paths.mjs` reads every file `git ls-files` lists, binary files
+too (their bytes as latin1, reported per file), and fails on a user's home directory and on a
+link to a claude.ai page. A home directory is `Users` below a drive letter, an administrative
+share or a drive folder (`/c/Users`, also behind `/mnt`, `/cygdrive` or a Docker Desktop
+mount), `/Users/<name>` or `/home/<name>` at the start of a path or below `/Volumes/<disk>`,
+`/var` or `/export`, and `home/<name>` behind a WSL share; `Users` and `home` folders further
+down a path pass. A test runs the check and the grep of the T-573 brief over one corpus of
+spellings: whatever the grep finds, the check must report. Write `<repo>`, `<name>` or a path outside any home instead.
 Single lines that may match stand in `ALLOWLIST` in `tools/quality/local_paths.mjs`, each with
 its file, exact text and reason; an entry whose line is gone is red. Part of `npm run check`.
 
