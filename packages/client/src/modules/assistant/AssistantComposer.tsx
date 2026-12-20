@@ -145,6 +145,7 @@ export function AssistantComposer({
           label={t("cancelRequest")}
           icon={<Square />}
           appearance="primary"
+          size="regular"
           onClick={onCancel}
         />
       ) : (
@@ -153,6 +154,7 @@ export function AssistantComposer({
           label={t("sendMessage")}
           icon={<ArrowUp />}
           appearance="primary"
+          size="regular"
           disabled={!draft.trim() || unavailable}
           onClick={onSend}
         />
