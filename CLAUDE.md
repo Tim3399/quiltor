@@ -9,6 +9,9 @@
 Project-specific notes for Claude Code are in the following block. `agent-team update` leaves it unchanged.
 
 <!-- agent-team:project -->
+
+<!-- markdownlint-disable-file MD041 -- the first line is the generated @AGENTS.md import, not a heading -->
+
 # Working in this repository
 
 ## Language: German for the user, English for the developer

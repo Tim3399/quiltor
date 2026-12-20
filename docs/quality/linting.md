@@ -40,7 +40,7 @@ section of `biome.json` admits: TypeScript, JavaScript and CSS in `packages/`, `
 **Files that are not checked.** `files.includes` in `biome.json` leaves out `team` and
 `docs/standards`: agent-team ships and generates those files (`team/.agent-team.json`), so a
 finding in them is fixed in agent-team, not here. `.prettierignore` leaves out the same two
-folders and `CLAUDE.md`.
+folders; `CLAUDE.md` is formatted like any other file.
 
 **How to run it.**
 
@@ -560,9 +560,9 @@ It is part of `npm run check` and of the `frontend` CI job. Configuration is in
 
 **Files that are not linted.** `.claude/agents`, `.claude/output-styles` and `team/roles`:
 `team/sync.mjs` generates them from role sources, and `.prettierignore` skips them for the same
-reason. `CLAUDE.md` and `docs/standards/**` are shipped by agent-team (`team/.agent-team.json`);
-`CLAUDE.md` opens with the generated `@AGENTS.md` import line instead of a heading, and both
-are fixed in agent-team, not here. `tests/fixtures/manuscript-import/**` is excluded as well: German manuscripts the
+reason. `docs/standards/**` is shipped by agent-team (`team/.agent-team.json`) and fixed there, not
+here. `CLAUDE.md` is linted; only MD041 is off for it, in the file itself, because it opens with
+the generated `@AGENTS.md` import line instead of a heading. `tests/fixtures/manuscript-import/**` is excluded as well: German manuscripts the
 importer tests feed in as input, whose structure (a second `#` chapter, say) is deliberate.
 Nothing else is excluded; German texts pass because the rules look at structure, not at
 language.
