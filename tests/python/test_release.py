@@ -3877,6 +3877,7 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
             workflow_contract.validate_release_concurrency,
             workflow_contract.validate_dry_run_boundary,
             workflow_contract.validate_publish_selection,
+            workflow_contract.validate_publish_checkout,
             workflow_contract.validate_release_cache_boundary,
             workflow_contract.validate_rerun_rechecks,
             workflow_contract.validate_ci_release_scope,
@@ -4058,6 +4059,199 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 ' \\\n              || { echo "::error::v$VERSION is already published"; exit 1; }\n',
                 "",
                 "run check",
+            ),
+            (
+                "the checkout takes the SHA a step computed",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          persist-credentials: false\n"
+                "          ref: ${{ steps.build.outputs.sha }}\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "the checkout before the run is verified",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - id: build\n",
+                "      - id: verify\n",
+                "must verify the build run before its checkout",
+            ),
+            (
+                "no comparison after the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "a comparison that does not fail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                'is not the verified build $BUILD_SHA"; exit 1; }',
+                'is not the verified build $BUILD_SHA"; }',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard switched off",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        if: false\n",
+                "may not set if",
+            ),
+            (
+                "the guard limited to one event",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        if: github.event_name == 'workflow_run'\n",
+                "may not set if",
+            ),
+            (
+                "a guard that may fail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        continue-on-error: true\n",
+                "may not set continue-on-error",
+            ),
+            (
+                "the guard under another shell",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        shell: sh\n",
+                "may not set shell",
+            ),
+            (
+                "the guard in another directory",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        working-directory: /tmp\n",
+                "may not set working-directory",
+            ),
+            (
+                "a quoted ref key on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                '          "ref": ${{ steps.build.outputs.sha }}\n'
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "a single-quoted ref key on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          'ref': ${{ steps.build.outputs.sha }}\n"
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "a ref in a flow mapping on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
+                "        with: {persist-credentials: false, fetch-depth: 0,"
+                " ref: '${{ steps.build.outputs.sha }}'}\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "another repository on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          repository: someone/else\n"
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may take only persist-credentials",
+            ),
+            (
+                "a job default shell that swallows the exit",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "  publish:\n    needs: select\n",
+                "  publish:\n    needs: select\n    defaults:\n      run:\n"
+                '        shell: bash -c "bash {0} || true"\n',
+                "may not set defaults",
+            ),
+            (
+                "a workflow default shell that swallows the exit",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "permissions: {}\n\njobs:\n",
+                "permissions: {}\n\ndefaults:\n  run:\n"
+                '    shell: bash -c "bash {0} || true"\n\njobs:\n',
+                "may not set defaults",
+            ),
+            (
+                "the checkout switched off",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          persist-credentials: false\n          fetch-depth: 0\n"
+                "        if: false\n",
+                "may not set if",
+            ),
+            (
+                "a step between the checkout and its guard",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          fetch-depth: 0\n      - name: Require the checkout",
+                "          fetch-depth: 0\n      - run: git checkout -\n"
+                "      - name: Require the checkout",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the build SHA taken from the event",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "        env:\n          BUILD_SHA: ${{ steps.build.outputs.sha }}\n        run: |\n"
+                "          set -euo pipefail\n          HEAD_SHA=",
+                "        env:\n          BUILD_SHA: ${{ github.sha }}\n        run: |\n"
+                "          set -euo pipefail\n          HEAD_SHA=",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "HEAD compared with itself",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '[ "$HEAD_SHA" = "$BUILD_SHA" ]',
+                '[ "$HEAD_SHA" = "$HEAD_SHA" ]',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard without set -euo pipefail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard leaves before the comparison",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                '          exit 0\n          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "hold nothing else",
+            ),
+            (
+                "a trap that turns the failure into success",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "          set -euo pipefail\n          trap 'exit 0' EXIT\n"
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "hold nothing else",
             ),
             # C-11
             (
@@ -4301,6 +4495,26 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
             with self.subTest(name=name):
                 code, output = complete(**values)
                 self.assertEqual(code, expected, output)
+
+    def test_publish_fails_unless_the_checkout_is_the_verified_build(self):
+        """T-581: the default checkout must be exactly the build revision the job verified."""
+        publish = self.sources[PUBLISH_WORKFLOW]
+        build_sha = "a" * 40
+
+        def compare(head_sha):
+            stubs = f"BUILD_SHA={build_sha}\ngit() {{ echo {head_sha}; }}\n"
+            return run_step_script(
+                publish,
+                "publish",
+                "Require the checkout to be the verified build revision",
+                stubs,
+            )
+
+        code, output = compare(build_sha)
+        self.assertEqual(code, 0, output)
+        code, output = compare("b" * 40)
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"checkout {'b' * 40} is not the verified build {build_sha}", output)
 
     def test_a_second_run_cannot_release_a_published_version_again(self):
         """F-35-15: the draft step refuses a published release and a draft on another revision."""

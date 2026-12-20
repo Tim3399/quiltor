@@ -27,10 +27,14 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { resolveKbRoot } from "../../team/hooks/kb-root.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const KB = "C:/Users/timra/git/quiltor-kb";
+const KB = resolveKbRoot({
+  projectDir: root,
+  config: JSON.parse(readFileSync(join(root, "team", "team.config.json"), "utf8")),
+}).path;
 
 const { values } = parseArgs({
   options: {

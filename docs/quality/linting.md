@@ -7,7 +7,7 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs 21 links, once a single
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 22 links, once a single
 `&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
@@ -96,7 +96,7 @@ Exceptions, each with its reason where it is made:
 
 | Where                                                                | Audit                | Why                                                                                                                                                                                                         |
 | -------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-publish.yml`, `workflow_run` trigger                        | `dangerous-triggers` | The hand-off from Release Build. The job re-reads the run through the API, requires `release.yml` on main at the current head, and only then checks out that SHA.                                           |
+| `release-publish.yml`, `workflow_run` trigger                        | `dangerous-triggers` | The hand-off from Release Build. The job re-reads the run through the API, requires `release.yml` on main at the current head, then checks out the event's own ref and fails unless it is that SHA.         |
 | `release.yml`, `release-context` checkout                            | `artipacked`         | Keeps the token to fetch `origin/main`; the job uploads no artifact. Written as `persist-credentials: true`.                                                                                                |
 | `visual-baselines-bootstrap.yml`, `bootstrap` checkout               | `artipacked`         | Pushes the generated baselines with that token; its upload takes only test results and the Vite log.                                                                                                        |
 | `.github/zizmor.yml`, seven lines of the Release Build manifest step | `template-injection` | `tests/python/test_release.py` asserts those `${{ }}` expressions literally. The values are this workflow's own validated job outputs. The ignores are by line, so moving the step makes zizmor fail again. |
@@ -595,6 +595,22 @@ are not ours to fix go on `EXCEPTIONS` in `tools/quality/markdown_links.mjs` wit
 the list is empty. When it was introduced it found two: an e-mail address in
 `COMMERCIAL.md` without `mailto:`, and a link into the ignored local `ai/` folder from
 `packages/client/src/design/README.md`, now a plain path.
+
+## Local paths
+
+**No user paths in tracked files: `check:local-paths`.** The repository is public.
+`tools/quality/check_local_paths.mjs` reads every file `git ls-files` lists, binary files
+too (their bytes as latin1, reported per file), and fails on a user's home directory and on a
+link to a claude.ai page. A home directory is `Users` below a drive letter, an administrative
+share or a drive folder (`/c/Users`, also behind `/mnt`, `/cygdrive` or a Docker Desktop
+mount), `/Users/<name>` or `/home/<name>` at the start of a path or below `/Volumes/<disk>`,
+`/var` or `/export`, and `home/<name>` behind a WSL share; `Users` and `home` folders further
+down a path pass in text files; a binary file packs strings back to back and has no path
+start, so there every home marker counts. A test runs the check and the grep of the T-573
+brief over one corpus of spellings: whatever the grep finds, the check must report. Write
+`<repo>`, `<name>` or a path outside any home instead.
+Single lines that may match stand in `ALLOWLIST` in `tools/quality/local_paths.mjs`, each with
+its file, exact text and reason; an entry whose line is gone is red. Part of `npm run check`.
 
 ## knip
 

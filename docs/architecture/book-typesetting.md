@@ -85,7 +85,7 @@ server used port 8120 and a disposable data directory under
 | `npm run check:format`                                                                 | Passed for web, Python and documentation.                                                                                                                                     |
 | `$env:PYTHONPATH='src'; py -3.12 -m unittest discover -s tests/python -t tests/python` | 918 tests ran successfully; five skipped. Explicit `PYTHONPATH` selects this worktree instead of the machine's existing editable checkout.                                    |
 | `node --check src/quiltor/resources/sidecars/pdf/render-book-pdf.mjs`                  | Passed after correcting the Playwright readiness timeout argument.                                                                                                            |
-| `git -c safe.directory=C:/Users/timra/git/quiltor/quiltor-buchsatz diff --check`       | Passed.                                                                                                                                                                       |
+| `git -c safe.directory=<repo> diff --check`                                            | Passed.                                                                                                                                                                       |
 
 Browser commands and results:
 
