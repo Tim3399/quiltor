@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ASK_LIMIT_MS, createGpuWatch, GPU_NO_ANSWER, GPU_NOT_BACK } from "./gpuReturn";
+import {
+  ASK_LIMIT_MS,
+  createGpuWatch,
+  GPU_NO_ANSWER,
+  GPU_NOT_BACK,
+  OPEN_QUESTIONS,
+} from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
 import { GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
 import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
@@ -1086,14 +1092,16 @@ describe("webllm executor", () => {
     it("takes an answer that comes after the limit, and loads (F-576-3)", async () => {
       const state = vi.fn(() => answerAfter<GpuState>(12_000, "ready"));
       await afterALoss({ state }, async ({ outcome, load }) => {
-        await vi.advanceTimersByTimeAsync(20_000);
+        await vi.advanceTimersByTimeAsync(14_000);
         expect(outcome).toHaveBeenCalledExactlyOnceWith({
           content: '{"fresh":true}',
           finishReason: "stop",
         });
         expect(load).toHaveBeenCalledTimes(2);
-        // One question in flight: the late one was waited for, not asked anew.
-        expect(state).toHaveBeenCalledTimes(1);
+        // Round 2 at 13 s asked anew, but took the first question's answer, there since 12 s.
+        expect(state).toHaveBeenCalledTimes(2);
+        // The second question's own answer, at 25 s, is no longer read.
+        await vi.advanceTimersByTimeAsync(12_000);
       });
     });
 
@@ -1180,6 +1188,108 @@ describe("webllm executor", () => {
         await expect(
           watch.back(new AbortController().signal, Number.POSITIVE_INFINITY),
         ).rejects.toThrow("no navigator.gpu");
+      });
+    });
+
+    /** Answers by the time since the first question: one function per question, in turn. */
+    function questions(...answers: ((since: number) => Promise<GpuState>)[]) {
+      let start: number | undefined;
+      let asked = 0;
+      return vi.fn(() => {
+        start ??= performance.now();
+        const since = performance.now() - start;
+        const answer = answers[Math.min(asked, answers.length - 1)];
+        asked += 1;
+        return answer(since);
+      });
+    }
+    const backAt =
+      (ms: number, delay = 0) =>
+      (since: number) =>
+        answerAfter<GpuState>(delay, since + delay >= ms ? "ready" : "missing");
+    const FRESH_ANSWER = { content: '{"fresh":true}', finishReason: "stop" };
+
+    it("is not held by a question that is lost for good (F-576-4)", async () => {
+      // The first question never settles; the GPU is back 30 s into the wait.
+      const state = questions(never, backAt(30_000));
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(outcome).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH_ANSWER);
+        expect(state.mock.calls.length).toBeGreaterThan(1);
+      });
+    });
+
+    it("lets an old question's late answer change nothing once a newer one was answered", async () => {
+      // The first answers "ready" at 20 s, after the second said "missing" at 14 s.
+      const state = questions(
+        () => answerAfter<GpuState>(20_000, "ready"),
+        () => answerAfter<GpuState>(1_000, "missing"),
+      );
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
+        });
+      });
+    });
+
+    it("reads each answer once: a GPU back at 30 s, answering in 1 s, loads at 35 s", async () => {
+      // Rounds ask at 0, 4, 8, 12, 16, 22, 28 and 34 s; the one at 34 s hears "ready" at 35 s.
+      // An answer read again would end each round at once, and the load would come at 36 s.
+      const state = questions(backAt(30_000, 1_000));
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(34_999);
+        expect(outcome).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH_ANSWER);
+      });
+    });
+
+    it("takes the newest answer when several came in during a pause", async () => {
+      // The first says "missing" at 12 s, in the pause; the second, at 13 s, "ready" at once.
+      const state = questions(
+        () => answerAfter<GpuState>(12_000, "missing"),
+        async () => "ready",
+      );
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH_ANSWER);
+      });
+    });
+
+    // Rounds ask at 0, 13, 28 and 43 s, so the first question is the oldest of three from 28 s
+    // and leaves the race at 43 s.
+    it.each([
+      [30_000, "still read as the oldest of three", FRESH_ANSWER],
+      [
+        45_000,
+        "no longer read once a fourth was asked",
+        { error: { code: "engine_unavailable", detail: GPU_NO_ANSWER } },
+      ],
+    ])(
+      `keeps ${OPEN_QUESTIONS} unanswered questions in the race: an answer at %i ms is %s`,
+      async (at, _, expected) => {
+        const state = questions(() => answerAfter<GpuState>(at, "ready"), never);
+        await afterALoss({ state }, async ({ outcome }) => {
+          await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+          expect(outcome).toHaveBeenCalledExactlyOnceWith(expected);
+        });
+      },
+    );
+
+    it("stops an unanswered earlier-adapter question on an abort (F-576s3-1)", async () => {
+      await onFakeTime(async () => {
+        const controller = new AbortController();
+        const watch = createGpuWatch({ state: async () => "missing", hadAdapter: never });
+        const back = watch.back(controller.signal, Number.POSITIVE_INFINITY);
+        const ended = vi.fn();
+        back.then(ended, ended);
+        await vi.advanceTimersByTimeAsync(3_000);
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ended).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
       });
     });
   });
