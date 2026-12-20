@@ -19,7 +19,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -45,6 +45,9 @@ class _Quiet(BaseHTTPRequestHandler):
 
     def _reply(self, status: int, body: dict[str, Any], headers: dict[str, str] | None = None):
         data = json.dumps(body).encode()
+        for value in (headers or {}).values():
+            if "\r" in value or "\n" in value:
+                raise ValueError("CR or LF in a header value")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -55,6 +58,16 @@ class _Quiet(BaseHTTPRequestHandler):
 
     def _drain(self) -> None:
         self.rfile.read(int(self.headers.get("Content-Length", "0")))
+
+
+class HeaderValueTests(unittest.TestCase):
+    def test_the_double_refuses_a_header_value_with_a_line_break_before_it_sends_anything(self):
+        for value in ("http://x/\r\nX-Injected: 1", "a\rb", "a\nb"):
+            with self.subTest(value=value):
+                handler = MagicMock()
+                with self.assertRaisesRegex(ValueError, "CR or LF"):
+                    _Quiet._reply(handler, 302, {}, {"Location": value})
+                self.assertEqual(handler.mock_calls, [])
 
 
 class _FakeSidecar(_Quiet):
