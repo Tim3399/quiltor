@@ -37,11 +37,10 @@ section of `biome.json` admits: TypeScript, JavaScript and CSS in `packages/`, `
 `tests/` and `tools/`. Warnings fail the gate as much as errors do
 (`--error-on-warnings`); infos are reported and should be fixed too.
 
-**Configuration.** agent-team ships `biome.json` (`team/.agent-team.json`), so the project's own
-settings live in `biome.project.jsonc`, which extends it; the npm scripts pass it with
-`--config-path`. It turns the linter and the formatter off for `team/**` and
-`docs/standards/**`: agent-team ships and generates those files, and a finding in them is fixed in
-agent-team.
+**Files that are not checked.** `files.includes` in `biome.json` leaves out `team` and
+`docs/standards`: agent-team ships and generates those files (`team/.agent-team.json`), so a
+finding in them is fixed in agent-team, not here. `.prettierignore` leaves out the same two
+folders and `CLAUDE.md`.
 
 **How to run it.**
 
