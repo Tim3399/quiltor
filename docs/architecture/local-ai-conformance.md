@@ -30,7 +30,8 @@ meant to be copied into fixtures by a person.
 
 `.github/workflows/llama-conformance.yml` runs `tools/ci/llama_conformance.py` for each release
 in its matrix. It is not a required check. It runs on a pull request that touches what it
-measures (the manifest, `llamacpp.py`, `shared/contract.py`, the suite, the script and its pins)
+measures (the manifest, `runtimes/llamacpp.py` and `shared/contract.py` under
+`src/quiltor/infrastructure/inference/`, the suite, the script and its pins)
 and by hand from the Actions tab.
 
 The script:

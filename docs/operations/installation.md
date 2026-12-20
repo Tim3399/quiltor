@@ -307,7 +307,7 @@ Environment variables:
 The limits per account apply to a hosted instance only. For every world of the account,
 including those in the trash, they count the world database, its automatic backups, the
 mirror folders and the saved versions (`data/history`). Once an account is at the limit,
-Quiltor refuses creating, importing, saving, "Keep version", map images and restoring with
+Quiltor refuses creating, importing, saving, "Save version", map images and restoring with
 `403 world.quota`. Unsaved text stays on the device as a draft. Reading and deleting stay
 allowed. Only one thing makes room: delete a world and empty the trash ("Delete permanently" in the trash). A deleted world still
 counts while it sits in the trash; emptying the trash removes it for good, and with it its
