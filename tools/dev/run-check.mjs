@@ -50,6 +50,7 @@ export const LINKS = [
   "lint:stylelint",
   "lint:markdown",
   "check:markdown-links",
+  "check:local-paths",
   "lint:knip",
   "lint:typos",
   "test:tools",
