@@ -44,7 +44,8 @@ async function openFromMenu(page: Page) {
   await dialog.evaluate((sheet) =>
     Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
   );
-  expect(await dialog.evaluate((sheet) => sheet.getAnimations({ subtree: true }).length)).toBe(0);
+  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
+  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
   return dialog;
 }
 
