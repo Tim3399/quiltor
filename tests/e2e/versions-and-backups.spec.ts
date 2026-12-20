@@ -21,38 +21,12 @@ async function openWorld(page: Page, title: string, body = "Der Morgen lag still
   return world;
 }
 
-// Holding on runs behind the dialog's own reads, which share the server's one lock: on a slow
-// runner the comparison alone took 4.9 s, so the save is awaited, not a fixed 5 s window
-// (D-CI-49641840292-1).
-async function holdVersion(page: Page, dialog: Locator) {
-  const held = page.waitForResponse(
-    (response) =>
-      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/backup",
-  );
-  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
-  expect((await held).ok()).toBeTruthy();
-}
-
-async function openFromMenu(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
-  await expect(dialog).toBeVisible();
-  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
-  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
-  // came to rest near y=670, and nothing was selected.
-  await dialog.evaluate((sheet) =>
-    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
-  );
-  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
-  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
-  return dialog;
-}
-
 // Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
-// notice only follows the read. Under load that chain outlasts a 5 s text wait, so the test
-// waits for the server's answers instead and then expects the notice straight away (T-243).
-async function holdVersion(page: Page, dialog: ReturnType<Page["getByRole"]>) {
+// notice only follows the read. Those run behind the dialog's own reads, which share the server's
+// one lock: on a slow runner the comparison alone took 4.9 s, so the test waits for the server's
+// answers instead of a fixed 5 s window and then expects the notice straight away
+// (D-CI-49641840292-1, T-243).
+async function holdVersion(page: Page, dialog: Locator) {
   const snapshot = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === "/api/backup",
@@ -71,6 +45,22 @@ async function holdVersion(page: Page, dialog: ReturnType<Page["getByRole"]>) {
   expect((await snapshot).ok()).toBeTruthy();
   const read = await (await listed).response();
   expect(read?.ok()).toBeTruthy();
+}
+
+async function openFromMenu(page: Page) {
+  await page.getByRole("button", { name: "Mehr", exact: true }).click();
+  await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  await expect(dialog).toBeVisible();
+  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
+  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
+  // came to rest near y=670, and nothing was selected.
+  await dialog.evaluate((sheet) =>
+    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
+  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
+  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
+  return dialog;
 }
 
 async function openPalette(page: Page) {
