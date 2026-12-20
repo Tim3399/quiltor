@@ -25,9 +25,14 @@ const LINK = /!?\[(?:[^\]\\]|\\.)*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g;
 
 /** GitHub's heading anchor: what remains of the visible text, lower case, hyphenated. */
 export function slug(heading) {
-  return heading
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, "")
+  let text = heading.replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1");
+  // Innermost tags first, until none is left: one pass can leave a new tag behind.
+  let previous;
+  do {
+    previous = text;
+    text = text.replace(/<[^<>]+>/g, "");
+  } while (text !== previous);
+  return text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .replace(/\s/g, "-");
