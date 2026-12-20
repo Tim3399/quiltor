@@ -7,7 +7,7 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs 21 links, once a single
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 22 links, once a single
 `&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
@@ -595,6 +595,16 @@ are not ours to fix go on `EXCEPTIONS` in `tools/quality/markdown_links.mjs` wit
 the list is empty. When it was introduced it found two: an e-mail address in
 `COMMERCIAL.md` without `mailto:`, and a link into the ignored local `ai/` folder from
 `packages/client/src/design/README.md`, now a plain path.
+
+## Local paths
+
+**No user paths in tracked files: `check:local-paths`.** The repository is public.
+`tools/quality/check_local_paths.mjs` reads every file `git ls-files` lists (binary files
+skipped) and fails on a user's home directory (`Users` below a drive letter, `/Users/` or
+`/home/` followed by a name) and on a link to claude.ai. Write `<repo>`, `<name>` or a path
+outside any home instead. Whole files that may match stand in `ALLOWLIST` in
+`tools/quality/local_paths.mjs`, each with its reason; an entry that no longer matches is
+red. Part of `npm run check`.
 
 ## knip
 

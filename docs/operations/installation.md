@@ -375,13 +375,13 @@ deliberately the operator's call; try them in this order, narrowest first:
 2. **An AppArmor profile for the PDF sidecar's Chromium only.** It lets that one program
    use `userns` while everything else stays restricted. The path is that of Playwright's
    Chromium Headless Shell; `~/.cache/ms-playwright/` shows it. Example
-   `/etc/apparmor.d/quiltor-chromium` (adjust path and user name):
+   `/etc/apparmor.d/quiltor-chromium` (adjust the path):
 
    ```text
    abi <abi/4.0>,
    include <tunables/global>
 
-   profile quiltor-chromium /home/quiltor/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+   profile quiltor-chromium /home/*/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
      userns,
 
      include if exists <local/quiltor-chromium>

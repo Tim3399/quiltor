@@ -72,6 +72,8 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # The German half of the bilingual SECURITY.md, up to its English heading.
+  "(?s)\n## Deutsch\n.*?\n## English\n",
   # Commit hashes quoted in documents ("13dbe50" reads as "dbe").
   "\\b[0-9a-f]{7,40}\\b",
 

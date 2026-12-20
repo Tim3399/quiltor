@@ -65,7 +65,7 @@ Executed commands and evidence:
 | `npx vitest run packages/client/src/modules/history/HistoryDialog.test.tsx packages/client/src/design/testing/colorContrast.test.ts` | Passed: 70 tests.                                                                                                        |
 | `npm test`                                                                                                                           | Passed: 210 files, 1,275 tests.                                                                                          |
 | `npm run check:format`                                                                                                               | Passed: web, Python, documentation and Rust.                                                                             |
-| `git -c safe.directory=C:/Users/timra/git/quiltor/quiltor diff --check`                                                              | Passed.                                                                                                                  |
+| `git -c safe.directory=<repo> diff --check`                                                                                          | Passed.                                                                                                                  |
 | `npx playwright test tests/e2e/history-design.spec.ts --output="$env:TEMP/quiltor-design-review-01a0960d/product-source-results"`    | Against Vite on 5273: 12 passed across wide, regular and compact views in both themes, before the additional 320px case. |
 
 The 67 CSS owners migrated by the implementation worker were formatted with the local Biome CLI;
