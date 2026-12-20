@@ -38,6 +38,12 @@ async function openFromMenu(page: Page) {
   await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
   await expect(dialog).toBeVisible();
+  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
+  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
+  // came to rest near y=670, and nothing was selected.
+  await dialog.evaluate((sheet) =>
+    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
   return dialog;
 }
 
