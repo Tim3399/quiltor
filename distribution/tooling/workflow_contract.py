@@ -2588,6 +2588,44 @@ def validate_publish_selection(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("release-publish must check the main head three times")
 
 
+PUBLISH_CHECKOUT_GUARD = (
+    "          BUILD_SHA: ${{ steps.build.outputs.sha }}\n",
+    "          set -euo pipefail\n",
+    '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+    '          [ "$HEAD_SHA" = "$BUILD_SHA" ] \\\n',
+    '            || { echo "::error::checkout $HEAD_SHA is not the verified build $BUILD_SHA";'
+    " exit 1; }\n",
+)
+
+
+def validate_publish_checkout(sources: dict[Path, str]) -> None:
+    """
+    C-10 (T-581): the privileged publish job checks out the event's own ref, never a ref a
+    step computed from the triggering run, and the step right after the checkout fails unless
+    HEAD is the build revision the job verified.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "release-publish.yml"], "publish"))
+    checkouts = [i for i, step in enumerate(steps) if "uses: actions/checkout@" in step]
+    if len(checkouts) != 1:
+        raise WorkflowContractError("release-publish publish must check out exactly once")
+    index = checkouts[0]
+    if not any(step.startswith("      - id: build\n") for step in steps[:index]):
+        raise WorkflowContractError("release-publish must verify the build run before its checkout")
+    if _step_input(steps[index], "ref") is not None:
+        raise WorkflowContractError(
+            "release-publish publish may not pass a ref to its checkout: it checks out the "
+            "event's default ref"
+        )
+    guard = steps[index + 1] if index + 1 < len(steps) else ""
+    for evidence in PUBLISH_CHECKOUT_GUARD:
+        if evidence not in guard:
+            raise WorkflowContractError(
+                "the step after the release-publish checkout must compare HEAD with the "
+                f"verified build: missing {evidence.strip()}"
+            )
+
+
 def validate_release_cache_boundary(sources: dict[Path, str]) -> None:
     """
     C-11: nothing that builds or publishes a release restores a cache another run could write.
@@ -2907,6 +2945,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_release_concurrency(sources)
         validate_dry_run_boundary(sources)
         validate_publish_selection(sources)
+        validate_publish_checkout(sources)
         validate_release_cache_boundary(sources)
         validate_rerun_rechecks(sources)
         validate_ci_release_scope(sources)
