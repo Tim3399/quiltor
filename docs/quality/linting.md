@@ -605,7 +605,8 @@ link to a claude.ai page. A home directory is `Users` below a drive letter, an a
 share or a drive folder (`/c/Users`, also behind `/mnt`, `/cygdrive` or a Docker Desktop
 mount), `/Users/<name>` or `/home/<name>` at the start of a path or below `/Volumes/<disk>`,
 `/var` or `/export`, and `home/<name>` behind a WSL share; `Users` and `home` folders further
-down a path pass. A test runs the check and the grep of the T-573 brief over one corpus of
+down a path pass in text files; a binary file packs strings back to back and has no path
+start, so there every home marker counts. A test runs the check and the grep of the T-573 brief over one corpus of
 spellings: whatever the grep finds, the check must report. Write `<repo>`, `<name>` or a path outside any home instead.
 Single lines that may match stand in `ALLOWLIST` in `tools/quality/local_paths.mjs`, each with
 its file, exact text and reason; an entry whose line is gone is red. Part of `npm run check`.
