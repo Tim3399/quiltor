@@ -4139,6 +4139,60 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "may not set working-directory",
             ),
             (
+                "a quoted ref key on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                '          "ref": ${{ steps.build.outputs.sha }}\n'
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "a single-quoted ref key on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          'ref': ${{ steps.build.outputs.sha }}\n"
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "a ref in a flow mapping on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
+                "        with: {persist-credentials: false, fetch-depth: 0,"
+                " ref: '${{ steps.build.outputs.sha }}'}\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "another repository on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          repository: someone/else\n"
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may take only persist-credentials",
+            ),
+            (
+                "a job default shell that swallows the exit",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "  publish:\n    needs: select\n",
+                "  publish:\n    needs: select\n    defaults:\n      run:\n"
+                '        shell: bash -c "bash {0} || true"\n',
+                "may not set defaults",
+            ),
+            (
+                "a workflow default shell that swallows the exit",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "permissions: {}\n\njobs:\n",
+                "permissions: {}\n\ndefaults:\n  run:\n"
+                '    shell: bash -c "bash {0} || true"\n\njobs:\n',
+                "may not set defaults",
+            ),
+            (
                 "the checkout switched off",
                 w.validate_publish_checkout,
                 PUBLISH_WORKFLOW,
