@@ -1,3 +1,4 @@
+import { getSmoothStepPath, Position } from "@xyflow/react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type GraphEdgeLabelRequest,
@@ -283,5 +284,125 @@ describe("graph edge label placement", () => {
       hit.y >= card.y + card.height + 8 ||
       hit.y + hit.height <= card.y - 8;
     expect(apart, "the hit target keeps its clearance from the card").toBe(true);
+  });
+});
+
+/** A Smooth-Step route from a card's right side to another card's left side, as the board draws it. */
+function smoothStep(source: { x: number; y: number }, target: { x: number; y: number }) {
+  const [pathData] = getSmoothStepPath({
+    sourceX: source.x,
+    sourceY: source.y,
+    sourcePosition: Position.Right,
+    targetX: target.x,
+    targetY: target.y,
+    targetPosition: Position.Left,
+  });
+  return sampleGraphSmoothStepPath(pathData);
+}
+
+/** The smallest distance from the point to any of the other routes. */
+function distanceToOthers(
+  point: { x: number; y: number },
+  routes: ReadonlyMap<string, readonly { x: number; y: number }[]>,
+  own: string,
+) {
+  return Math.min(
+    ...[...routes].filter(([id]) => id !== own).map(([, path]) => distanceToPolyline(point, path)),
+  );
+}
+
+describe("labels on a shared trunk (T-579)", () => {
+  // One source and eight targets of the same relation, stacked in one column: every route
+  // leaves the source on one trunk and turns off it towards its own card.
+  const source = { x: 0, y: 805 };
+  const targets = Array.from({ length: 8 }, (_, index) => ({ x: 158, y: index * 230 }));
+  const routes = new Map<string, readonly { x: number; y: number }[]>(
+    targets.map((target, index) => [`warrior-${index + 1}`, smoothStep(source, target)]),
+  );
+  const fanOut = (size = { width: 63.5, height: 24 }) =>
+    targets.map((target, index) =>
+      request(`warrior-${index + 1}`, {
+        source,
+        target,
+        idealCenter: { x: (source.x + target.x) / 2, y: (source.y + target.y) / 2 },
+        size,
+        hitTarget: { width: 44, height: 44 },
+        pathPoints: routes.get(`warrior-${index + 1}`),
+      }),
+    );
+
+  it("puts each label of one source's eight edges on a part no other edge uses", () => {
+    const cards: GraphRect[] = [
+      { x: -222, y: source.y - 37, width: 222, height: 74 },
+      ...targets.map((target) => ({ x: target.x, y: target.y - 37, width: 222, height: 74 })),
+    ];
+    const placements = placeGraphEdgeLabels(fanOut(), cards);
+
+    expect(placements.size).toBe(8);
+    targets.forEach((target, index) => {
+      const id = `warrior-${index + 1}`;
+      const placement = placements.get(id);
+      if (!placement) throw new Error(`${id} was not placed`);
+      const route = routes.get(id) ?? [];
+      expect(placement.collides, `${id} collides`).toBe(false);
+      expect(distanceToPolyline(placement.center, route), `${id} leaves its edge`).toBeLessThan(
+        0.001,
+      );
+      expect(
+        distanceToOthers(placement.center, routes, id),
+        `${id} sits on a part another edge uses`,
+      ).toBeGreaterThan(2);
+      // The last segment before the target card is the preferred place.
+      expect(placement.center.y, `${id} is not on its last segment`).toBeCloseTo(target.y, 6);
+    });
+  });
+
+  it("counts a shared trunk with an edge that carries no label of its own", () => {
+    const labelled = fanOut().slice(0, 1);
+    const unlabelled = [...routes].slice(1).map(([, pathPoints]) => ({ pathPoints }));
+    const placed = placeGraphEdgeLabels(labelled, [], { otherRoutes: unlabelled }).get("warrior-1");
+    if (!placed) throw new Error("label not placed");
+    expect(distanceToOthers(placed.center, routes, "warrior-1")).toBeGreaterThan(2);
+    expect(placed.center.y).toBeCloseTo(targets[0]?.y ?? 0, 6);
+
+    // Alone, the edge has no trunk to share and keeps its label at the ideal centre.
+    const alone = placeGraphEdgeLabels(labelled, []).get("warrior-1");
+    expect(alone?.candidateIndex).toBe(0);
+  });
+
+  it("falls back to the middle of the longest own part when none is long enough", () => {
+    // The fourth warrior leaves the trunk 79 units before its card: a label 120 wide does
+    // not fit on that own part. Its centre still goes there, and the label reaches over the
+    // trunk line instead of sitting on it.
+    const id = "warrior-4";
+    const labelled = fanOut({ width: 120, height: 24 }).filter((entry) => entry.id === id);
+    const unlabelled = [...routes]
+      .filter(([other]) => other !== id)
+      .map(([, pathPoints]) => ({ pathPoints }));
+    const placed = placeGraphEdgeLabels(labelled, [], { otherRoutes: unlabelled }).get(id);
+    if (!placed) throw new Error("label not placed");
+
+    expect(placed.collides).toBe(false);
+    expect(distanceToPolyline(placed.center, routes.get(id) ?? [])).toBeLessThan(0.001);
+    expect(distanceToOthers(placed.center, routes, id), "centre on the trunk").toBeGreaterThan(2);
+    expect(placed.center.y).toBeCloseTo(targets[3]?.y ?? 0, 6);
+    expect(placed.bounds.x, "the label is wider than its own part").toBeLessThan(79);
+  });
+
+  it("places two edges on the very same course as unshared ones", () => {
+    const course = routes.get("warrior-1");
+    const twins = ["twin-a", "twin-b"].map((id) =>
+      request(id, {
+        pathPoints: course,
+        source,
+        target: targets[0],
+        idealCenter: { x: 79, y: 402 },
+      }),
+    );
+    const placements = placeGraphEdgeLabels(twins, []);
+    const [first, second] = ["twin-a", "twin-b"].map((id) => placements.get(id));
+    expect(first?.collides).toBe(false);
+    expect(second?.collides).toBe(false);
+    expect(overlaps(first?.bounds as GraphRect, second?.bounds as GraphRect, 8)).toBe(false);
   });
 });
