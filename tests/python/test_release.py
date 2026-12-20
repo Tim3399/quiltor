@@ -4093,6 +4093,112 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 'is not the verified build $BUILD_SHA"; }',
                 "must compare HEAD with the verified build",
             ),
+            (
+                "the guard switched off",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        if: false\n",
+                "may not set if",
+            ),
+            (
+                "the guard limited to one event",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        if: github.event_name == 'workflow_run'\n",
+                "may not set if",
+            ),
+            (
+                "a guard that may fail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        continue-on-error: true\n",
+                "may not set continue-on-error",
+            ),
+            (
+                "the guard under another shell",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        shell: sh\n",
+                "may not set shell",
+            ),
+            (
+                "the guard in another directory",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        working-directory: /tmp\n",
+                "may not set working-directory",
+            ),
+            (
+                "the checkout switched off",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          persist-credentials: false\n          fetch-depth: 0\n"
+                "        if: false\n",
+                "may not set if",
+            ),
+            (
+                "a step between the checkout and its guard",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          fetch-depth: 0\n      - name: Require the checkout",
+                "          fetch-depth: 0\n      - run: git checkout -\n"
+                "      - name: Require the checkout",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the build SHA taken from the event",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "        env:\n          BUILD_SHA: ${{ steps.build.outputs.sha }}\n        run: |\n"
+                "          set -euo pipefail\n          HEAD_SHA=",
+                "        env:\n          BUILD_SHA: ${{ github.sha }}\n        run: |\n"
+                "          set -euo pipefail\n          HEAD_SHA=",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "HEAD compared with itself",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '[ "$HEAD_SHA" = "$BUILD_SHA" ]',
+                '[ "$HEAD_SHA" = "$HEAD_SHA" ]',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard without set -euo pipefail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard leaves before the comparison",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                '          exit 0\n          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "hold nothing else",
+            ),
+            (
+                "a trap that turns the failure into success",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "          set -euo pipefail\n          trap 'exit 0' EXIT\n"
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "hold nothing else",
+            ),
             # C-11
             (
                 "npm cache back in a signing job",

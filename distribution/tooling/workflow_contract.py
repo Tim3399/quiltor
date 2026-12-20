@@ -2596,6 +2596,18 @@ PUBLISH_CHECKOUT_GUARD = (
     '            || { echo "::error::checkout $HEAD_SHA is not the verified build $BUILD_SHA";'
     " exit 1; }\n",
 )
+PUBLISH_CHECKOUT_GUARD_STEP = (
+    "      - name: Require the checkout to be the verified build revision\n"
+    "        env:\n"
+    + PUBLISH_CHECKOUT_GUARD[0]
+    + "        run: |\n"
+    + "".join(PUBLISH_CHECKOUT_GUARD[1:])
+)
+# Keys that skip a step or change how its script runs; neither the checkout nor its guard may
+# carry one (F-581s2-1).
+PUBLISH_CHECKOUT_STEP_KEYS = re.compile(
+    r"^        (if|continue-on-error|shell|working-directory):", re.MULTILINE
+)
 
 
 def validate_publish_checkout(sources: dict[Path, str]) -> None:
@@ -2618,12 +2630,24 @@ def validate_publish_checkout(sources: dict[Path, str]) -> None:
             "event's default ref"
         )
     guard = steps[index + 1] if index + 1 < len(steps) else ""
+    for step in (steps[index], guard):
+        key = PUBLISH_CHECKOUT_STEP_KEYS.search(step)
+        if key is not None:
+            raise WorkflowContractError(
+                "the release-publish checkout and its guard step may not set "
+                f"{key.group(1)}: the guard must always run, and fail the job"
+            )
     for evidence in PUBLISH_CHECKOUT_GUARD:
         if evidence not in guard:
             raise WorkflowContractError(
                 "the step after the release-publish checkout must compare HEAD with the "
                 f"verified build: missing {evidence.strip()}"
             )
+    if guard != PUBLISH_CHECKOUT_GUARD_STEP:
+        raise WorkflowContractError(
+            "the step after the release-publish checkout must compare HEAD with the verified "
+            "build and hold nothing else: an added line can exit early or soften the comparison"
+        )
 
 
 def validate_release_cache_boundary(sources: dict[Path, str]) -> None:
