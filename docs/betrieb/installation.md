@@ -368,13 +368,14 @@ dieser Reihenfolge, vom engsten zum weitesten:
 2. **Ein AppArmor-Profil nur für das Chromium des PDF-Sidecars.** Es erlaubt genau diesem
    einen Programm `userns`, alle anderen bleiben beschränkt. Der Pfad ist der von
    Playwrights Chromium Headless Shell; `~/.cache/ms-playwright/` zeigt ihn. Beispiel
-   `/etc/apparmor.d/quiltor-chromium` (Pfad anpassen):
+   `/etc/apparmor.d/quiltor-chromium` (Pfad anpassen und `<service-user>` durch den
+   Benutzernamen des Kontos ersetzen, unter dem Quiltor läuft):
 
    ```text
    abi <abi/4.0>,
    include <tunables/global>
 
-   profile quiltor-chromium /home/*/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+   profile quiltor-chromium /home/<service-user>/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
      userns,
 
      include if exists <local/quiltor-chromium>

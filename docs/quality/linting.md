@@ -600,11 +600,12 @@ the list is empty. When it was introduced it found two: an e-mail address in
 
 **No user paths in tracked files: `check:local-paths`.** The repository is public.
 `tools/quality/check_local_paths.mjs` reads every file `git ls-files` lists (binary files
-skipped) and fails on a user's home directory (`Users` below a drive letter, `/Users/` or
-`/home/` followed by a name) and on a link to claude.ai. Write `<repo>`, `<name>` or a path
-outside any home instead. Whole files that may match stand in `ALLOWLIST` in
-`tools/quality/local_paths.mjs`, each with its reason; an entry that no longer matches is
-red. Part of `npm run check`.
+skipped) and fails on a user's home directory and on a link to a claude.ai page. A home
+directory is `Users` below a drive letter or an administrative share, `/Users/<name>` or
+`/home/<name>` at the start of a path, and `home/<name>` behind a WSL share; `Users` and `home`
+folders further down a path pass. Write `<repo>`, `<name>` or a path outside any home instead.
+Single lines that may match stand in `ALLOWLIST` in `tools/quality/local_paths.mjs`, each with
+its file, exact text and reason; an entry whose line is gone is red. Part of `npm run check`.
 
 ## knip
 

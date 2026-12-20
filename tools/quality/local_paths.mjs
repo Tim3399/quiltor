@@ -7,19 +7,41 @@ import { join } from "node:path";
  * private claude.ai page. Write `<repo>`, `<name>` or a path outside any home instead.
  */
 
+// One to four slashes or backslashes: plain, UNC, and escaped once or twice in a string.
+const SEP = String.raw`[\\/]{1,4}`;
+const NAME = "[A-Za-z0-9._-]+";
+// `web_user` is the home of Emscripten's virtual file system, which the bundles in dist/ name.
+const HOME = String.raw`home${SEP}(?!web_user\b)${NAME}`;
+// A root path starts here, so `pages/home/Hero` or `/api/home/feed` is not one. The letter of an
+// escaped newline, return or tab in a string does not count as part of a path before it.
+const START = String.raw`(?<![\w.-](?<!\\[nrt]))`;
+
 export const PATTERNS = [
-  // Also the doubled backslashes of a JSON or JavaScript string.
-  { kind: "Windows user path", regex: /[a-z]:(?:\\{1,2}|\/)Users(?:\\{1,2}|\/)/i },
-  { kind: "macOS user path", regex: /\/Users\/[A-Za-z0-9._-]+/ },
-  // `web_user` is the home of Emscripten's virtual file system, which the bundles in dist/ name.
-  { kind: "Linux home path", regex: /\/home\/(?!web_user\b)[A-Za-z0-9._-]+/ },
+  // Below a drive letter (`C:`) or an administrative share (`c$`).
+  { kind: "Windows user path", regex: new RegExp(`[a-z][:$]${SEP}Users${SEP}`, "i") },
+  // Also below `/c` (Git Bash) and `/mnt/c` (WSL).
+  {
+    kind: "macOS user path",
+    regex: new RegExp(String.raw`${START}(?:(?:\/mnt)?\/[a-z])?\/Users\/${NAME}`),
+  },
+  // `/var/home` is the home directory of ostree systems such as Fedora Silverblue.
+  { kind: "Linux home path", regex: new RegExp(String.raw`${START}(?:\/var)?\/${HOME}`) },
+  {
+    kind: "WSL home path",
+    regex: new RegExp(String.raw`wsl(?:\$|\.localhost)${SEP}[^\\/\s]+${SEP}${HOME}`, "i"),
+  },
   { kind: "claude.ai link", regex: /claude\.ai\//i },
 ];
 
-/* Whole files that may match, each with its reason. Keep this list small. */
+/*
+ * Single lines that may match, each with its reason. The line is compared exactly, so anything
+ * else in the same file is still reported. Keep this list small.
+ */
 export const ALLOWLIST = [
   {
     file: "team/hooks/user-config.mjs",
+    // Joined, so this file does not match the check itself.
+    line: ["// Git Bash spelling /c/Users/… is C:", "Users/… on Windows"].join("/"),
     reason:
       "Shipped by agent-team, so it is not edited here. A comment explains the Git Bash " +
       "spelling of a Windows user path; it names no user.",
@@ -37,8 +59,7 @@ export function trackedFiles(root) {
 
 /** One message per matching line, and one per allowlist entry that matches nothing. */
 export function checkLocalPaths(root, files, allowlist = ALLOWLIST) {
-  const allowed = new Set(allowlist.map((entry) => entry.file));
-  const used = new Set();
+  const unused = new Set(allowlist);
   const problems = [];
   for (const file of files) {
     let text;
@@ -53,13 +74,13 @@ export function checkLocalPaths(root, files, allowlist = ALLOWLIST) {
     for (const [index, line] of text.split("\n").entries()) {
       const hit = PATTERNS.find(({ regex }) => regex.test(line));
       if (!hit) continue;
-      if (allowed.has(file)) used.add(file);
+      const entry = allowlist.find((allowed) => allowed.file === file && allowed.line === line);
+      if (entry) unused.delete(entry);
       else problems.push(`${file}:${index + 1}: ${hit.kind}`);
     }
   }
-  for (const file of allowed) {
-    if (!used.has(file))
-      problems.push(`${file}: allowlisted but matches nothing, remove the entry`);
+  for (const { file } of unused) {
+    problems.push(`${file}: allowlisted line not found, remove or update the entry`);
   }
   return problems;
 }
