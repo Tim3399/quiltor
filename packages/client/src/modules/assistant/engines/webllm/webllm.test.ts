@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGpuWatch } from "./gpuReturn";
+import { ASK_LIMIT_MS, createGpuWatch, GPU_NO_ANSWER } from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
-import { type GpuState, probeWebGpu } from "./webgpu";
+import { GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
 import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
 import { CONTEXT_WINDOW_SIZE, createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type {
@@ -956,6 +956,59 @@ describe("webllm executor", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // T-576: a question about the GPU that the browser never answers must not hold the wait.
+  it("ends the wait with its reason when the browser never answers about the GPU", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const lost = engineAnswering(async () => {
+        throw new Error("The device was lost.");
+      });
+      const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValueOnce(lost);
+      const store = createModelStore(
+        { load, isCached: async () => true, remove: async () => {} },
+        {},
+      );
+      // The GPU is missing once; after that the browser never answers (the endless wait of T-576).
+      const asked = vi
+        .fn<() => Promise<GpuState>>(() => new Promise<GpuState>(() => {}))
+        .mockResolvedValueOnce("missing");
+      const gpu = createGpuWatch({
+        state: asked,
+        hadAdapter: () => new Promise<boolean>(() => {}),
+        onWaiting: (waiting, again) => store.setWaiting(waiting, again),
+      });
+      const executor = createWebllmExecutor(store, { grammar: true, gpu });
+      const outcome = vi.fn();
+      executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.getState()).toEqual({ phase: "waiting", again: false });
+      expect(outcome).not.toHaveBeenCalled();
+      // The wait's bound, plus the two questions of its last round (GPU state, earlier adapter).
+      await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS - 30_000);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+      });
+      expect(store.getState().phase).not.toBe("waiting");
+      expect(asked.mock.calls.length).toBeGreaterThan(1);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops an unanswered question about the GPU on an abort", async () => {
+    const controller = new AbortController();
+    const gpu = createGpuWatch({
+      state: () => new Promise<GpuState>(() => {}),
+      hadAdapter: async () => true,
+    });
+    const back = gpu.back(controller.signal, Number.POSITIVE_INFINITY);
+    controller.abort();
+    await expect(back).rejects.toBe(controller.signal.reason);
   });
 
   it("shows the wait in the store and ends it on an abort", async () => {
