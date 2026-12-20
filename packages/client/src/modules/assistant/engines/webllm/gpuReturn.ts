@@ -59,7 +59,7 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** The answer of `question`, or `late` once `ms` have passed; rejects on an abort (T-576). */
-export function within<T>(
+function within<T>(
   question: () => Promise<T>,
   ms: number,
   late: T,
