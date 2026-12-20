@@ -1,22 +1,22 @@
 {
   "version": "3.26.3",
-  "platform": "win32",
+  "platform": "linux",
   "viewport": {
     "width": 1440,
     "height": 900
   },
   "inputs": "bbb4414b40767e03bd9349506a438c5ac01da798389ee0796c59b9ddedeb8630",
   "images": {
-    "manuscript.png": "5ca282e7b3e3c67def28a182824d252c5982d49fa3b0e7bd206f21c4dd8cf472",
-    "world-graph.png": "03557489ce407cb2636eb16106c96c25c2cd103f7270880c363c4cdd47375ace",
-    "timeline-playback.png": "4cc7320488e7370b11d31cc2db9dc3160f4eed5273a62e443088e730ea8bd724",
-    "timeline-manager.png": "f5dc0631b82e7bd4868d299267b4401f5c7f8c46bda3033e28c582f3236252f4",
-    "timeline-calendar.png": "2036a2c8b4a60f47b13b2ca8d9db2f23b55a28618aff3e4aee4e7e53729a4403",
-    "places.png": "1ec304832e1d39d4b085360e78601e9da63dda78ab57ed5836a43e1404df292a",
-    "places-map.png": "d29c73f4b855fdcda287d9d54363f096b0f14f177e5c09f29cd9853a47854bd3",
-    "storyboard.png": "db2f90f92fb4183778a49a3725dfbff467d8b7194c853ce1c65ee6742aaa4407",
-    "shared-notes.png": "531466f7d5a05a42ebbd0b95c1fd9882095b35589c289602a946d5496b7e7196",
-    "search.png": "836dd2fcd7fe556f4783b63ac7371fcde80e66955bc1078674877088613dc6dc",
-    "versions.png": "2dc78caccabf752215c0e812ce2cca0982c91fe5b5cc00cd039725f441fc4de5"
+    "manuscript.png": "94078acb8829408de6e1c5f19b3137a46ef3250f15c81610a26237e9c020e264",
+    "world-graph.png": "1026b3b7f7cbb267df0d12939f8710225cac6199810c0465eeac155319c8fbf1",
+    "timeline-playback.png": "b0fb97e32695ce4b4ea783035abc5d8bc8a1b1ed940b620a880899491ab39a4d",
+    "timeline-manager.png": "5f1d4ba008f4445d613c9890c89a0ac0f03addb184596abb6a141eefbb7b4a85",
+    "timeline-calendar.png": "afb08e23632f329313dfda2e8a43085e9620a736604c2ace676355d9b5def30b",
+    "places.png": "854c96744ddd562bde23358c59a95383a48c4adf810c30155c9577576f559cea",
+    "places-map.png": "821c86abef6049bcd174db6b4bfd9a6a44c0f48917022e2b9a3a15d6b7de46ea",
+    "storyboard.png": "dc4b85f60d61696dd5e5dad5633ec6b0e2ca977b03a841ee86ec0e10dddba142",
+    "shared-notes.png": "d9821a4184ac910c0ff485cbf0532ae48131eb03506a735003ea5df1174dc367",
+    "search.png": "f448b2440ede45b963a8bcc927242bd5567c4ae7216648893cd0098711147751",
+    "versions.png": "0ceef96032630fa0353f31c3ade74a582422642ac25a6b47d52141d0e91d9408"
   }
 }
