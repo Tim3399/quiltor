@@ -152,6 +152,21 @@ const binary = (text) =>
     Buffer.from([0, 0xfe]),
   ]);
 
+/** A binary file whose path follows the letters of another string, as strings are packed. */
+const packed = (before, text) => Buffer.concat([Buffer.from([0]), Buffer.from(before + text)]);
+
+test("a user path packed right after another string in a binary file is reported", () => {
+  // A SQLite row writes its columns one after the other: the path follows the world's name.
+  const row = Buffer.concat([
+    Buffer.from("SQLite format 3\0"),
+    packed("Gezeitenatlas", unix("Users", "someone", "Library", "Quiltor", "a.sqlite3")),
+  ]);
+  assert.deepEqual(check({ "world.sqlite3": row }), ["world.sqlite3: macOS user path (binary)"]);
+  // A compiled Rust program packs its source locations, and the cargo home follows them.
+  const program = packed("src/lib.rs", unix("Users", "someone", ".cargo", "registry", "src"));
+  assert.deepEqual(check({ program }), ["program: macOS user path (binary)"]);
+});
+
 test("a user path in a binary file is reported", () => {
   assert.deepEqual(check({ "icon.png": binary(unix("Users", "someone", "x")) }), [
     "icon.png: macOS user path (binary)",
@@ -223,7 +238,7 @@ const REPORTED = [
   ["https://claude.ai", "code", "abc"].join("/"),
 ];
 
-// Ordinary folders named home or Users (F-573s2-1). The brief's grep does not hit them either:
+// Ordinary folders named home or Users in a text file (F-573s2-1). The brief's grep does not hit them either:
 // its names are lowercase and end in a slash.
 const PASSED = [
   `./pages${unix("home", "Hero")}`,
@@ -234,7 +249,9 @@ const PASSED = [
 
 test("the check reports every line of the corpus that the brief's grep finds", () => {
   for (const line of [...REPORTED, ...PASSED]) {
-    for (const content of [`x\n${line}\n`, binary(line)]) {
+    // In a binary file after arbitrary bytes, after a string and after a source location.
+    const contents = [binary(line), packed("Gezeitenatlas", line), packed("src/lib.rs", line)];
+    for (const content of [`x\n${line}\n`, ...contents]) {
       const reported = check({ "a.bin": content }).length > 0;
       if (BRIEF_GREP.test(line)) assert.ok(reported, `the grep finds it, the check not: ${line}`);
     }
@@ -245,9 +262,11 @@ test("the corpus: every spelling is reported, the ordinary folders pass", () => 
   for (const line of REPORTED) {
     assert.equal(check({ "a.md": `${line}\n` }).length, 1, line);
     assert.equal(check({ "a.bin": binary(line) }).length, 1, line);
+    assert.equal(check({ "a.bin": packed("Gezeitenatlas", line) }).length, 1, line);
   }
   for (const line of PASSED) {
     assert.equal(BRIEF_GREP.test(line), false, `the brief's grep hits ${line}`);
-    assert.deepEqual(check({ "a.ts": `${line}\n`, "a.bin": binary(line) }), [], line);
+    // Only in text: a binary file has no path start, so there a home folder is reported.
+    assert.deepEqual(check({ "a.ts": `${line}\n` }), [], line);
   }
 });

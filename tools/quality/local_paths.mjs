@@ -17,12 +17,15 @@ const HOME = String.raw`home${SEP}(?!web_user\b)${NAME}`;
  * ordinary folder (`pages/home/Hero`, `/api/home/feed`, `src/components/Users/Table.tsx`), so a
  * home counts only at the start of a path or below one of the known roots that hold homes.
  * The letter of an escaped newline, return or tab in a string does not belong to a path.
+ * Binary files have no path start: they pack strings back to back (a SQLite row, the source
+ * locations in a compiled program), so there every home marker counts wherever it stands.
  */
 const START = String.raw`(?<![\w.-](?<!\\[nrt]))`;
 // macOS volumes: `/Volumes/<disk>`, and `/System/Volumes/Data`, where `/Users` really lives.
 const VOLUME = String.raw`(?:\/System)?\/Volumes\/[^\/\s]+`;
 
-export const PATTERNS = [
+/** The patterns; `start` is what a home must follow. */
+const patterns = (start) => [
   // Below a drive letter (`C:`) or an administrative share (`c$`).
   { kind: "Windows user path", regex: new RegExp(`[a-z][:$]${SEP}Users${SEP}`, "i") },
   {
@@ -34,12 +37,12 @@ export const PATTERNS = [
   },
   {
     kind: "macOS user path",
-    regex: new RegExp(String.raw`${START}(?:${VOLUME})?\/Users\/${NAME}`),
+    regex: new RegExp(String.raw`${start}(?:${VOLUME})?\/Users\/${NAME}`),
   },
   // `/var/home` on ostree systems such as Fedora Silverblue, `/export/home` on Solaris and NFS.
   {
     kind: "Linux home path",
-    regex: new RegExp(String.raw`${START}(?:\/var|\/export)?\/${HOME}`),
+    regex: new RegExp(String.raw`${start}(?:\/var|\/export)?\/${HOME}`),
   },
   {
     kind: "WSL home path",
@@ -47,6 +50,9 @@ export const PATTERNS = [
   },
   { kind: "claude.ai link", regex: /claude\.ai\//i },
 ];
+
+export const PATTERNS = patterns(START);
+export const BINARY_PATTERNS = patterns("");
 
 /*
  * Single lines that may match, each with its reason. The line is compared exactly, so anything
@@ -91,7 +97,7 @@ export function checkLocalPaths(root, files, allowlist = ALLOWLIST) {
       throw error;
     }
     if (bytes.includes(0)) {
-      const hit = PATTERNS.find(({ regex }) => regex.test(bytes.toString("latin1")));
+      const hit = BINARY_PATTERNS.find(({ regex }) => regex.test(bytes.toString("latin1")));
       if (hit) problems.push(`${file}: ${hit.kind} (binary)`);
       continue;
     }
