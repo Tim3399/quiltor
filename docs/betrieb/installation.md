@@ -215,6 +215,10 @@ Das Desktop-Fenster behält seinen lokalen Speicher (Darstellung, Sprache, Anord
 
 Mit `QUILTOR_HOME` ist es `<QUILTOR_HOME>/webview`. Der Ordner gehört nicht zu den Sicherungen und Exporten von Quiltor, enthält Text unverschlüsselt wie jedes Browserprofil und bleibt bei der Deinstallation liegen. `QUILTOR_HOME` nicht auf eine Netzwerkfreigabe oder in einen synchronisierten Ordner legen: Die Web-Ansicht unterstützt Freigaben nicht, und was das Fenster behält, würde mitkopiert.
 
+Dasselbe gilt für den Datenordner selbst. Zwei Quiltor-Prozesse auf einem Datenordner hindern einander über Byte-Sperren in `<data>/lifecycle.lock` daran, eine Welt zu entfernen oder wiederherzustellen, die der andere gerade nutzt. Viele Netzwerkfreigaben beachten solche Sperren nicht, oder nicht zwischen Rechnern; wo das System sie verweigert, läuft Quiltor ohne sie weiter und schreibt einmal `process_lock.unavailable` ins Log.
+
+`lifecycle.lock` und `lifecycle-moves.lock` nicht löschen, verschieben oder umbenennen, solange Quiltor läuft. Die Sperren gehören zur geöffneten Datei: Ein Prozess, der den Namen neu öffnet, bekommt eine eigene Sperre, und die beiden halten einander nicht mehr ab. Quiltor selbst entfernt die Dateien nie.
+
 Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Programm), läuft das Fenster auf einem anderen Port, sieht das für 8843 Behaltene nicht, und was es selbst behält, findet kein späterer Start wieder; einen Entwurf legt es deshalb gar nicht erst ab. Das für 8843 Behaltene geht dabei nicht verloren: Beim nächsten Start auf 8843 ist es wieder da. Zwei Quiltor gleichzeitig teilen unter macOS eine Anmeldung und sind nicht unterstützt.
 
 Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
@@ -287,7 +291,7 @@ Umgebungsvariablen:
 Die Grenzen je Konto gelten nur für eine gehostete Instanz. Gezählt werden für jede Welt des
 Kontos, auch im Papierkorb, die Welt-Datenbank, ihre automatischen Sicherungen, die
 Spiegel-Ordner und die gespeicherten Versionen (`data/history`). Ist ein Konto an der Grenze,
-lehnt Quiltor Anlegen, Importieren, Speichern, „Version sichern“, Kartenbilder und
+lehnt Quiltor Anlegen, Importieren, Speichern, „Version festhalten“, Kartenbilder und
 Wiederherstellen mit `403 world.quota` ab. Ungespeicherter Text bleibt als Entwurf auf dem
 Gerät. Lesen und Löschen bleiben erlaubt. Platz schafft nur eines: Welt löschen und Papierkorb
 leeren (im Papierkorb „Endgültig löschen“). Eine gelöschte Welt zählt im Papierkorb weiter mit; erst das Leeren entfernt sie

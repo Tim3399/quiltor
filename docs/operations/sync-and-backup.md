@@ -81,7 +81,7 @@ An instance bound to `0.0.0.0` without OIDC cannot rely on the local loopback id
 | Symptom                                     | Fix                                                                                                  |
 | ------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `python3: command not found`                | On Windows, use `py -3.12`; inside an activated virtual environment, use `python`.                   |
-| Assistant reports "Local model unavailable" | Run `PYTHONPATH=src python3 -m quiltor.infrastructure.inference.installer`, then restart the server. |
+| Assistant reports "Local model unreachable" | Run `PYTHONPATH=src python3 -m quiltor.infrastructure.inference.installer`, then restart the server. |
 | Download is interrupted                     | Run the installer again; complete files are reused.                                                  |
 | Firewall/antivirus flags `llama-server.exe` | The binary comes from the official llama.cpp release and listens locally.                            |
 | Port 8000 is taken                          | `python3 apps/web/server.py 8080`                                                                    |

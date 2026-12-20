@@ -106,7 +106,7 @@ wird derzeit nicht angeboten.
 | Kürzel                             | Aktion                            |
 | ---------------------------------- | --------------------------------- |
 | `Cmd/Ctrl + S`                     | Sofort speichern                  |
-| `Cmd/Ctrl + Shift + S`             | Backup-Dialog                     |
+| `Cmd/Ctrl + Shift + S`             | Versionen & Sicherungen           |
 | `Cmd/Ctrl + F` oder `Cmd/Ctrl + K` | Suchen & Befehle                  |
 | `Cmd/Ctrl + Z`                     | Rückgängig                        |
 | `Cmd/Ctrl + Shift + Z`             | Wiederholen                       |

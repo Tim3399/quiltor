@@ -408,7 +408,7 @@ may differ, but depth zero must not accidentally inherit nested indentation.
 `ChapterFolderTree.css` own its layout. The Design system supplies spacing,
 line and focus tokens, not binder hierarchy semantics.
 
-The deliberate previous/next chapter hold changes from 850 ms to **425 ms**.
+The deliberate previous/next chapter hold is **425 ms** (it was 850 ms).
 The pure transition in `chapterOverscroll.ts` owns that threshold,
 `EditorSurface` feeds monotonic input timestamps and performs navigation, and
 `ChapterTurnAffordance` visualizes progress. The mouse re-grip grace is a
@@ -654,8 +654,9 @@ The shipped slice implements this ownership with a dedicated
 `StoryboardsGateway`. Storyboard note cards reuse the shared `NoteEditor` and
 Focus Mode while editing the same Storyboard node. Planning changes never enter
 the Story World lane. Backlink extraction is an explicit, rebuildable client
-projection; Assistant planning context remains later work rather than an
-implicit effect of the save.
+projection. Assistant planning context is not an implicit effect of the save:
+read-only Assistant questions retrieve Storyboard text as labelled `planning`
+context, and mutation and extraction paths leave it out.
 
 ## Assistant acceptance sequence
 
@@ -704,7 +705,7 @@ canonical mutation path remain application responsibilities.
 | History-owned `versionDiff.ts::diffVersionText` preserves exact input and returns stable segments                    | proposed `ChapterTextDiffProjection` role; the class name remains optional until its phase gate is enforced           |
 | `ChapterHistoryPanel` renders semantic `del`/`ins` and an unavailable-comparison state                               | retain Manuscript presentation ownership and Design-owned semantic diff/status tokens                                 |
 | binder root indentation encoded in row-specific CSS                                                                  | local binder layout rule over `data-binder-depth`; no manuscript-tree or persistence change                           |
-| 850 ms chapter overscroll hold                                                                                       | manuscript-local pure interaction policy with a tested 425 ms threshold                                               |
+| 425 ms chapter overscroll hold in `chapterOverscroll.ts`                                                             | manuscript-local pure interaction policy with a tested 425 ms threshold                                               |
 
 ## Enforced dependency direction
 

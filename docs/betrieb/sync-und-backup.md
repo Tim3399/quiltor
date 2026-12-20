@@ -83,14 +83,14 @@ Eine Instanz auf `0.0.0.0` ohne OIDC kann sich nicht auf die lokale Loopback-Ide
 
 ### Problembehebung
 
-| Symptom                                           | Lösung                                                                                                                       |
-| ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `python3: command not found`                      | Unter Windows den installierten Python-Launcher mit `py -3.12` verwenden, in einer aktivierten virtuellen Umgebung `python`. |
-| Assistent meldet „Lokales Modell nicht verfügbar“ | `PYTHONPATH=src python3 -m quiltor.infrastructure.inference.installer` ausführen und Server neu starten.                     |
-| Download bricht ab                                | Installer erneut starten; vorhandene vollständige Dateien werden wiederverwendet.                                            |
-| Firewall/Virenscanner meldet `llama-server.exe`   | Die Binärdatei stammt aus dem offiziellen llama.cpp-Release und lauscht lokal.                                               |
-| Port 8000 belegt                                  | `python3 apps/web/server.py 8080`                                                                                            |
-| Andere Runtime / anderes Modell                   | `QUILTOR_AI_BINARY`, `QUILTOR_AI_MODEL` oder `QUILTOR_AI_URL` verwenden.                                                     |
+| Symptom                                            | Lösung                                                                                                                       |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `python3: command not found`                       | Unter Windows den installierten Python-Launcher mit `py -3.12` verwenden, in einer aktivierten virtuellen Umgebung `python`. |
+| Assistent meldet „Lokales Modell nicht erreichbar“ | `PYTHONPATH=src python3 -m quiltor.infrastructure.inference.installer` ausführen und Server neu starten.                     |
+| Download bricht ab                                 | Installer erneut starten; vorhandene vollständige Dateien werden wiederverwendet.                                            |
+| Firewall/Virenscanner meldet `llama-server.exe`    | Die Binärdatei stammt aus dem offiziellen llama.cpp-Release und lauscht lokal.                                               |
+| Port 8000 belegt                                   | `python3 apps/web/server.py 8080`                                                                                            |
+| Andere Runtime / anderes Modell                    | `QUILTOR_AI_BINARY`, `QUILTOR_AI_MODEL` oder `QUILTOR_AI_URL` verwenden.                                                     |
 
 ## Backup und Keycloak
 
