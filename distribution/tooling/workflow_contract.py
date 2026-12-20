@@ -2608,6 +2608,14 @@ PUBLISH_CHECKOUT_GUARD_STEP = (
 PUBLISH_CHECKOUT_STEP_KEYS = re.compile(
     r"^        (if|continue-on-error|shell|working-directory):", re.MULTILINE
 )
+# A ref key in any YAML spelling: bare, quoted, or inside a flow mapping (F-581-1).
+PUBLISH_CHECKOUT_REF = re.compile(r"""(?:^|[{,\s])["']?ref["']?\s*:""", re.MULTILINE)
+# Everything after the checkout's `uses:` line; no other input (ref, repository, path) (F-581-1).
+PUBLISH_CHECKOUT_WITH = (
+    "        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
+)
+# A default shell or directory changes how the guard's script runs (F-581-2).
+PUBLISH_DEFAULTS = re.compile(r"^ *defaults:", re.MULTILINE)
 
 
 def validate_publish_checkout(sources: dict[Path, str]) -> None:
@@ -2617,14 +2625,20 @@ def validate_publish_checkout(sources: dict[Path, str]) -> None:
     HEAD is the build revision the job verified.
     """
 
-    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "release-publish.yml"], "publish"))
+    publish = sources[WORKFLOW_ROOT / "release-publish.yml"]
+    if PUBLISH_DEFAULTS.search(publish):
+        raise WorkflowContractError(
+            "release-publish.yml may not set defaults: a default shell or directory changes "
+            "how the checkout guard runs"
+        )
+    steps = _steps(_job_body(publish, "publish"))
     checkouts = [i for i, step in enumerate(steps) if "uses: actions/checkout@" in step]
     if len(checkouts) != 1:
         raise WorkflowContractError("release-publish publish must check out exactly once")
     index = checkouts[0]
     if not any(step.startswith("      - id: build\n") for step in steps[:index]):
         raise WorkflowContractError("release-publish must verify the build run before its checkout")
-    if _step_input(steps[index], "ref") is not None:
+    if PUBLISH_CHECKOUT_REF.search(steps[index]):
         raise WorkflowContractError(
             "release-publish publish may not pass a ref to its checkout: it checks out the "
             "event's default ref"
@@ -2637,6 +2651,11 @@ def validate_publish_checkout(sources: dict[Path, str]) -> None:
                 "the release-publish checkout and its guard step may not set "
                 f"{key.group(1)}: the guard must always run, and fail the job"
             )
+    if steps[index].partition("\n")[2] != PUBLISH_CHECKOUT_WITH:
+        raise WorkflowContractError(
+            "the release-publish checkout may take only persist-credentials: false and "
+            "fetch-depth: 0"
+        )
     for evidence in PUBLISH_CHECKOUT_GUARD:
         if evidence not in guard:
             raise WorkflowContractError(
