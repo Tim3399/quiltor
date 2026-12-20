@@ -13,6 +13,7 @@ import { type CSSProperties, type ReactNode, useLayoutEffect, useRef } from "rea
 import { Button } from "../../design";
 import { GRAPH_CONNECTION_HANDLES } from "./connectionModel";
 import {
+  type GraphEdgeRoute,
   type GraphPoint,
   type GraphRect,
   type GraphSize,
@@ -222,17 +223,23 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   );
   const obstacles = nodes.map(nodeObstacle);
   const routes = new Map<string, ReturnType<typeof graphEdgeRoute>>();
+  // Edges drawn without a label of their own in this pass still share trunks with the
+  // labelled ones; the placement needs their routes to find each label's own part (T-579).
+  const otherRoutes: GraphEdgeRoute[] = [];
   const requests = edges.flatMap((edge) => {
+    if (edge.type !== GRAPH_RELATIONSHIP_EDGE_TYPE) return [];
+    const sourceRect = nodeRects.get(edge.source);
+    const targetRect = nodeRects.get(edge.target);
+    if (!sourceRect || !targetRect) return [];
     const label = typeof edge.label === "string" ? edge.label.trim() : "";
     const badges = ((edge.data as GraphRelationshipEdgeData | undefined)?.labelBadges ?? []).filter(
       (badge): badge is GraphEdgeLabelBadge => badge === "kinship" || badge === "temporal",
     );
-    if (edge.type !== GRAPH_RELATIONSHIP_EDGE_TYPE || (!label && !badges.length)) return [];
-    if (kept.has(edge.id)) return [];
-    const sourceRect = nodeRects.get(edge.source);
-    const targetRect = nodeRects.get(edge.target);
-    if (!sourceRect || !targetRect) return [];
     const route = graphEdgeRoute(edge, sourceRect, targetRect);
+    if ((!label && !badges.length) || kept.has(edge.id)) {
+      otherRoutes.push({ pathPoints: route.pathPoints });
+      return [];
+    }
     routes.set(edge.id, route);
     return [
       {
@@ -251,7 +258,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   });
   if (!requests.length) return edges.map((edge) => kept.get(edge.id) ?? edge);
 
-  const placements = placeGraphEdgeLabels(requests, obstacles, { reserved });
+  const placements = placeGraphEdgeLabels(requests, obstacles, { reserved, otherRoutes });
   return edges.map((edge) => {
     const keptEdge = kept.get(edge.id);
     if (keptEdge) return keptEdge;
