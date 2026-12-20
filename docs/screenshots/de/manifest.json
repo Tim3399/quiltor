@@ -1,5 +1,5 @@
 {
-  "version": "3.26.2",
+  "version": "3.26.3",
   "platform": "win32",
   "viewport": {
     "width": 1440,
@@ -9,14 +9,14 @@
   "images": {
     "manuscript.png": "5ca282e7b3e3c67def28a182824d252c5982d49fa3b0e7bd206f21c4dd8cf472",
     "world-graph.png": "03557489ce407cb2636eb16106c96c25c2cd103f7270880c363c4cdd47375ace",
-    "timeline-playback.png": "204ec7a27d6d41b9b67a84e7851d733197f3228508dc509d9f575b3eb993c3fb",
-    "timeline-manager.png": "5557deda85c31264338e83f9f0a4ca911523bd0badcbe0ced60a92962f6624c0",
-    "timeline-calendar.png": "942099de9fd8509157d69bf13329b030b17a7cb6e6f2ab188af7d3257f2025b3",
+    "timeline-playback.png": "4cc7320488e7370b11d31cc2db9dc3160f4eed5273a62e443088e730ea8bd724",
+    "timeline-manager.png": "f5dc0631b82e7bd4868d299267b4401f5c7f8c46bda3033e28c582f3236252f4",
+    "timeline-calendar.png": "2036a2c8b4a60f47b13b2ca8d9db2f23b55a28618aff3e4aee4e7e53729a4403",
     "places.png": "1ec304832e1d39d4b085360e78601e9da63dda78ab57ed5836a43e1404df292a",
-    "places-map.png": "913098d226dccbd51e11c041d5407b11e775f90910396ec4837910825833d2cd",
-    "storyboard.png": "6ff30250782dad66a3b5e2e070ccdb32c11ab4b4103554473ffbe92105bfcb10",
+    "places-map.png": "d29c73f4b855fdcda287d9d54363f096b0f14f177e5c09f29cd9853a47854bd3",
+    "storyboard.png": "db2f90f92fb4183778a49a3725dfbff467d8b7194c853ce1c65ee6742aaa4407",
     "shared-notes.png": "531466f7d5a05a42ebbd0b95c1fd9882095b35589c289602a946d5496b7e7196",
     "search.png": "836dd2fcd7fe556f4783b63ac7371fcde80e66955bc1078674877088613dc6dc",
-    "versions.png": "f11977c48c84a9f039a41434817df89ae33ba856c818c23fb6754cd2250e4ff2"
+    "versions.png": "2dc78caccabf752215c0e812ce2cca0982c91fe5b5cc00cd039725f441fc4de5"
   }
 }
