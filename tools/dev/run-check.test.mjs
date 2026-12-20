@@ -22,7 +22,8 @@ const pkg = JSON.parse(
 );
 
 // The chain `check` was before it became a runner: v3.22.1, 17 links; check:readme-screenshots joined
-// in v3.25.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens in v3.26.0 (T-175).
+// in v3.25.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens in v3.26.0 (T-175),
+// check:local-paths in v3.27.0 (T-573).
 const FORMER_CHAIN = [
   "check:contracts",
   "check:architecture",
@@ -42,6 +43,7 @@ const FORMER_CHAIN = [
   "lint:stylelint",
   "lint:markdown",
   "check:markdown-links",
+  "check:local-paths",
   "lint:knip",
   "lint:typos",
   "test:tools",

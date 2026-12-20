@@ -123,6 +123,8 @@ Für Autorinnen und Autoren, die selbst schreiben und keinen KI-Ghostwriter such
 
 ## Status und Lizenz
 
+Schwachstellen bitte vertraulich melden: siehe [SECURITY.md](SECURITY.md).
+
 Quiltor befindet sich in aktiver Entwicklung. Die fünf Arbeitsbereiche sind umgesetzt;
 tiefere Quellen- und Herkunftsnachweise, dauerhafte Befunde, inkrementelle Analyse und eigene
 KI-Abläufe für das Storyboard stehen in der [Roadmap](https://github.com/Tim3399/quiltor/blob/main/docs/TODO.md).

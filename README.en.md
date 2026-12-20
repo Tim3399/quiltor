@@ -123,6 +123,8 @@ For authors who write themselves and are not looking for an AI ghostwriter. Espe
 
 ## Status and license
 
+Please report vulnerabilities privately: see [SECURITY.md](SECURITY.md).
+
 Quiltor is under active development. The current five-workspace workflow is
 implemented; deeper evidence/provenance, persistent findings, incremental analysis, and
 dedicated AI storyboard workflows are tracked in the [roadmap](https://github.com/Tim3399/quiltor/blob/main/docs/TODO.md).

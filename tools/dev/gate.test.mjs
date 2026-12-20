@@ -104,19 +104,19 @@ test("gate hashes the lock file", () => {
 });
 
 test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
-  const rootWin = "C:\\Users\\timra\\git\\quiltor\\quiltor";
+  const rootWin = "C:\\work\\git\\quiltor\\quiltor";
   assert.equal(toContainerPath(rootWin, rootWin), "/repo");
   assert.equal(
-    toContainerPath(rootWin, "c:/Users/timra/git/quiltor/quiltor/.claude/worktrees/dev-5"),
+    toContainerPath(rootWin, "c:/work/git/quiltor/quiltor/.claude/worktrees/dev-5"),
     "/repo/.claude/worktrees/dev-5",
   );
   assert.equal(toContainerPath("C:/x/repo/", "C:\\X\\Repo\\tests\\python"), "/repo/tests/python");
-  assert.equal(toContainerPath("/home/u/q", "/home/u/q/tools"), "/repo/tools");
+  assert.equal(toContainerPath("/srv/u/q", "/srv/u/q/tools"), "/repo/tools");
   assert.throws(
-    () => toContainerPath(rootWin, "C:/Users/timra/git/quiltor/quiltor-kb"),
+    () => toContainerPath(rootWin, "C:/work/git/quiltor/quiltor-kb"),
     /not inside the mounted checkout/,
   );
-  assert.throws(() => toContainerPath("/home/u/q", "/home/u/Q/tools"), /not inside/);
+  assert.throws(() => toContainerPath("/srv/u/q", "/srv/u/Q/tools"), /not inside/);
 });
 
 test("gate reads the limits file and refuses nonsense", () => {
@@ -257,7 +257,7 @@ function wrapperWorld(t) {
   writeFileSync(join(repo, ".git", "config"), "[core]\n\tbare = false\n");
   const wt = join(base, "wt").replace(/\\/g, "/");
   mkdirSync(join(wt, "sub"), { recursive: true });
-  writeFileSync(join(wt, ".git"), "gitdir: C:/Users/x/quiltor/.git/worktrees/w1\n");
+  writeFileSync(join(wt, ".git"), "gitdir: C:/work/quiltor/.git/worktrees/w1\n");
   const scratch = join(base, "scratch").replace(/\\/g, "/");
   mkdirSync(scratch);
   const record = join(base, "args.txt");
@@ -294,13 +294,13 @@ test("git wrapper: a worktree whose .git file names a missing POSIX gitdir is re
   const { run, repo, wt } = wrapperWorld(t);
   const posix = join(wt, "..", "posix").replace(/\\/g, "/");
   mkdirSync(join(posix, "sub"), { recursive: true });
-  writeFileSync(join(posix, ".git"), "gitdir: /Users/x/quiltor/.git/worktrees/w1\n");
+  writeFileSync(join(posix, ".git"), "gitdir: /no-such-host/quiltor/.git/worktrees/w1\n");
   assert.match(
     run(join(posix, "sub"), ["ls-files"]),
     new RegExp(`--git-dir=${repo}/.git/worktrees/w1 --work-tree=.*/posix ls-files`),
   );
   // Unknown name: plain git. Existing POSIX gitdir: no remap.
-  writeFileSync(join(posix, ".git"), "gitdir: /Users/x/quiltor/.git/worktrees/nope\n");
+  writeFileSync(join(posix, ".git"), "gitdir: /no-such-host/quiltor/.git/worktrees/nope\n");
   assert.equal(run(posix, ["status"]), "status");
   writeFileSync(join(posix, ".git"), `gitdir: ${repo}/.git/worktrees/w1\n`);
   assert.equal(run(posix, ["status"]), "status");
