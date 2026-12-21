@@ -25,7 +25,7 @@ import {
  */
 
 /** The day limit of every account in the limits file, in micro-dollars. */
-export const DAY_MICRO = 1_000_000;
+const DAY_MICRO = 1_000_000;
 /** An account at 85 % of its day: the share and the notice show. */
 export const NEARLY_SPENT = "e2e-nearly-spent";
 /** An account at 100 % of its day: the server engine refuses it. */
