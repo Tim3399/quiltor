@@ -90,7 +90,7 @@ implementation tasks in this delivery.
 
 The following checks ran on the combined sources in `quiltor-cloud-integration/` on
 2026-09-19. npm commands used `npm_config_prefix=C:/Program Files/nodejs`; Python used
-`PYTHONPATH=C:/Users/timra/git/quiltor/quiltor-cloud-integration/src`.
+`PYTHONPATH=<repo>/src`.
 
 | Command                                                                                                                                                       | Result                                                                                                                                                               |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

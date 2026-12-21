@@ -15,7 +15,7 @@ in another pid namespace (WSL, a container) could not judge whether a run is sti
 
 ```bash
 node tools/dev/gate.mjs -- npx vitest run packages/client/src/foo.test.ts
-node tools/dev/gate.mjs --log C:/Users/timra/git/quiltor-kb/logs check -- npm run check
+node tools/dev/gate.mjs --log /path/to/quiltor-kb/logs check -- npm run check
 node tools/dev/gate.mjs -- python -m unittest discover -s tests/python -t tests/python -p test_foo.py
 node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.spec.ts --repeat-each=20
 ```

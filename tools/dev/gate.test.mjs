@@ -104,19 +104,19 @@ test("gate hashes the lock file", () => {
 });
 
 test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
-  const rootWin = "C:\\Users\\timra\\git\\quiltor\\quiltor";
+  const rootWin = "C:\\work\\git\\quiltor\\quiltor";
   assert.equal(toContainerPath(rootWin, rootWin), "/repo");
   assert.equal(
-    toContainerPath(rootWin, "c:/Users/timra/git/quiltor/quiltor/.claude/worktrees/dev-5"),
+    toContainerPath(rootWin, "c:/work/git/quiltor/quiltor/.claude/worktrees/dev-5"),
     "/repo/.claude/worktrees/dev-5",
   );
   assert.equal(toContainerPath("C:/x/repo/", "C:\\X\\Repo\\tests\\python"), "/repo/tests/python");
-  assert.equal(toContainerPath("/home/u/q", "/home/u/q/tools"), "/repo/tools");
+  assert.equal(toContainerPath("/srv/u/q", "/srv/u/q/tools"), "/repo/tools");
   assert.throws(
-    () => toContainerPath(rootWin, "C:/Users/timra/git/quiltor/quiltor-kb"),
+    () => toContainerPath(rootWin, "C:/work/git/quiltor/quiltor-kb"),
     /not inside the mounted checkout/,
   );
-  assert.throws(() => toContainerPath("/home/u/q", "/home/u/Q/tools"), /not inside/);
+  assert.throws(() => toContainerPath("/srv/u/q", "/srv/u/Q/tools"), /not inside/);
 });
 
 test("gate reads the limits file and refuses nonsense", () => {
@@ -257,7 +257,7 @@ function wrapperWorld(t) {
   writeFileSync(join(repo, ".git", "config"), "[core]\n\tbare = false\n");
   const wt = join(base, "wt").replace(/\\/g, "/");
   mkdirSync(join(wt, "sub"), { recursive: true });
-  writeFileSync(join(wt, ".git"), "gitdir: C:/Users/x/quiltor/.git/worktrees/w1\n");
+  writeFileSync(join(wt, ".git"), "gitdir: C:/work/quiltor/.git/worktrees/w1\n");
   const scratch = join(base, "scratch").replace(/\\/g, "/");
   mkdirSync(scratch);
   const record = join(base, "args.txt");
@@ -294,13 +294,13 @@ test("git wrapper: a worktree whose .git file names a missing POSIX gitdir is re
   const { run, repo, wt } = wrapperWorld(t);
   const posix = join(wt, "..", "posix").replace(/\\/g, "/");
   mkdirSync(join(posix, "sub"), { recursive: true });
-  writeFileSync(join(posix, ".git"), "gitdir: /Users/x/quiltor/.git/worktrees/w1\n");
+  writeFileSync(join(posix, ".git"), "gitdir: /no-such-host/quiltor/.git/worktrees/w1\n");
   assert.match(
     run(join(posix, "sub"), ["ls-files"]),
     new RegExp(`--git-dir=${repo}/.git/worktrees/w1 --work-tree=.*/posix ls-files`),
   );
   // Unknown name: plain git. Existing POSIX gitdir: no remap.
-  writeFileSync(join(posix, ".git"), "gitdir: /Users/x/quiltor/.git/worktrees/nope\n");
+  writeFileSync(join(posix, ".git"), "gitdir: /no-such-host/quiltor/.git/worktrees/nope\n");
   assert.equal(run(posix, ["status"]), "status");
   writeFileSync(join(posix, ".git"), `gitdir: ${repo}/.git/worktrees/w1\n`);
   assert.equal(run(posix, ["status"]), "status");
@@ -715,7 +715,7 @@ function populateWorld(t, npmBody = "mkdir -p node_modules && echo ci > node_mod
     });
   const clear = (owner) =>
     spawnSync(sh, ["-c", CLEAR_STALE_LOCK_SCRIPT, "gate", "h1", owner], { encoding: "utf8", env });
-  return { nm, run, clear };
+  return { nm, run, clear, bin };
 }
 
 test("gate: POPULATE_SCRIPT names its owner, waits on a held lock and redoes a half fill", (t) => {
@@ -756,6 +756,21 @@ test("gate: a fill releases only its own lock, not one another run took over (F-
   const own = populateWorld(t, "exit 1");
   own.run("mine00000001");
   assert.ok(!existsSync(`${own.nm}/h1.lock`));
+});
+
+test("gate: a fill whose directory was moved into a held lock that is then removed gives up", (t) => {
+  // The race: mv moves the prepared directory into the held lock, the holder removes that lock
+  // with our directory inside, and the lock is gone. A negative "is our directory inside?" check
+  // would pass and the run would fill without a lock. A stand-in mv stages exactly that.
+  const { nm, run, bin } = populateWorld(t);
+  writeFileSync(join(bin, "mv"), '#!/bin/sh\n/bin/mv "$@"\nrm -rf "$2"\n', { mode: 0o755 });
+  mkdirSync(`${nm}/h1.lock`);
+  writeFileSync(`${nm}/h1.lock/owner`, "holder000001\n");
+  const r = run("mine00000001");
+  assert.equal(r.status, EXIT_LOCK_HELD, r.stderr);
+  assert.ok(!existsSync(`${nm}/h1/.complete`), "no fill without the lock");
+  assert.ok(!existsSync(`${nm}/h1`), "nothing was filled");
+  assert.ok(!existsSync(`${nm}/h1.lock.mine00000001`), "the own temp directory is cleaned up");
 });
 
 test("gate reads every build version from its source file", () => {

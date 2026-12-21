@@ -658,8 +658,8 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
     json(route, {
       ok: true,
       storage: {
-        databasePath: "C:/Users/Autorin/AppData/Roaming/Quiltor/Welten/gezeitenatlas.sqlite3",
-        backupDirectory: "C:/Users/Autorin/AppData/Roaming/Quiltor/Sicherungen/Gezeitenatlas",
+        databasePath: "C:/Profile/Autorin/AppData/Roaming/Quiltor/Welten/gezeitenatlas.sqlite3",
+        backupDirectory: "C:/Profile/Autorin/AppData/Roaming/Quiltor/Sicherungen/Gezeitenatlas",
         lastSuccessfulBackup: "2026-08-08T20:00:00Z",
         scope: "application-host",
         canOpenFolder: false,
