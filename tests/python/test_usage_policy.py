@@ -407,6 +407,7 @@ class _StopAfter(LimitsPolicy):
     def __init__(self, limits, clock, calls: int) -> None:
         super().__init__(limits, UsageWindows, clock=clock)
         self.left = calls
+        self.refused = 0
         self.refusal = UsageRefused(
             QUOTA_EXCEEDED, {"scope": "day", "resetAt": "2026-12-22T00:00:00Z"}
         )
@@ -415,6 +416,7 @@ class _StopAfter(LimitsPolicy):
         if not in_job:
             return super().admit(owner_sub, totals, limits, in_job)
         if self.left <= 0:
+            self.refused += 1
             return self.refusal
         self.left -= 1
         return None
@@ -425,7 +427,8 @@ class StopTests(_Runner):
 
     def test_an_extraction_returns_its_partial_result_and_asks_nothing_more(self):
         limits = self.limits()
-        meter = self.meter(limits, policy=_StopAfter(limits, self.clock, calls=1))
+        policy = _StopAfter(limits, self.clock, calls=1)
+        meter = self.meter(limits, policy=policy)
         engine = Engine()
         # One group and one part per chapter (extract sets this on the wrapper only).
         engine.heavy = {body(letter) for letter in "ABC"}
@@ -439,6 +442,8 @@ class StopTests(_Runner):
         )
         self.assertIs(result["extraction"]["complete"], False)
         self.assertEqual([row["outcome"] for row in rows(self.data)], ["ok"])
+        # The refused call is not asked again, and no later part asks either.
+        self.assertEqual(policy.refused, 1)
 
     def test_an_extraction_stopped_before_its_first_part_fails_with_the_code(self):
         limits = self.limits()
@@ -520,6 +525,16 @@ class FoldTests(_Runner):
         self.clock.now = utc(2026, 12, 21)
         self.runner(QuestionAssistant(MeterEngine()), meter).start()
         self.assertEqual(rows(self.data), [])
+        self.assertEqual(len(self.periods()), 1)
+
+    def test_the_first_claim_of_a_new_period_folds(self):
+        meter = self.meter()
+        runner = self.runner(QuestionAssistant(MeterEngine()), meter)
+        runner.start()  # folds December's nothing
+        self.call_at(meter, utc(2026, 9, 10), "september")
+        self.clock.now = utc(2027, 1, 5)
+        self.assertEqual(self.run_job(runner)["status"], "completed")
+        self.assertNotIn("september", [row["job_id"] for row in rows(self.data)])
         self.assertEqual(len(self.periods()), 1)
 
     def test_no_fold_while_the_limits_are_unavailable(self):
