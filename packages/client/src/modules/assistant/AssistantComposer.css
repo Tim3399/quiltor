@@ -45,14 +45,19 @@
 /* The field's own margin and the generic `.ui-field > textarea` rule (taller, resizable)
    used to win here: the box grew, its margin pushed the send button below the field's
    edge, and the note underneath was cut off (T-329). Both are taken back for the composer
-   only; .ui-field itself stays as it is. */
+   only; .ui-field itself stays as it is. The box is one control high for one line, so the
+   button of the same height sits centred on it, grows with its text or placeholder up to
+   four lines and keeps the button on its lower edge (T-578). */
 .assistant-composer-field {
   margin: 0;
 }
 .assistant-composer-field > .assistant-composer-input {
   width: 100%;
-  min-height: 0;
-  height: 58px;
+  min-height: var(--control-regular);
+  max-height: calc(var(--control-regular) + 3lh);
+  padding-block: calc((var(--control-regular) - 1lh - 2 * var(--space-1)) / 2);
+  field-sizing: content;
+  line-height: 1.4;
   resize: none;
 }
 .assistant-composer-action {

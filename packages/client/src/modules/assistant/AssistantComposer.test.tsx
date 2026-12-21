@@ -110,7 +110,7 @@ describe("composer field geometry", () => {
     // .ui-field > textarea is (0,1,1); two classes are (0,2,0) and win regardless of order.
     expect(rule(field, ".ui-field > textarea")).toMatch(/min-height:/);
     const input = rule(composer, ".assistant-composer-field > .assistant-composer-input");
-    expect(input).toMatch(/min-height:\s*0;/);
+    expect(input).toMatch(/min-height:\s*var\(--control-regular\);/);
     expect(input).toMatch(/resize:\s*none;/);
     expect(rule(composer, ".assistant-composer-field")).toMatch(/margin:\s*0;/);
     expect(rule(composer, ".assistant-drawer > footer")).not.toMatch(
