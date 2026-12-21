@@ -177,6 +177,7 @@ class AssistantJobStore(Protocol):
         interaction_id: str = "",
         *,
         claimed_at: str | None = None,
+        reset_at: str = "",
     ) -> dict[str, Any] | None: ...
 
     def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None: ...

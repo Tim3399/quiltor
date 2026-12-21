@@ -25,21 +25,36 @@ def _require_count(name: str, value: object) -> None:
 
 @dataclass(frozen=True)
 class UsageTokens:
-    """The four token classes of one call, as the provider reports them."""
+    """The four token classes of one call, as the provider reports them.
+
+    A cache class the provider does not report separately is None (NULL in the ledger): its
+    tokens are then part of `input_tokens`, and it adds nothing to the cost.
+    """
 
     input_tokens: int = 0
     output_tokens: int = 0
-    cache_read_tokens: int = 0
-    cache_write_tokens: int = 0
+    cache_read_tokens: int | None = 0
+    cache_write_tokens: int | None = 0
 
     def __post_init__(self) -> None:
-        for name in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"):
+        for name in ("input_tokens", "output_tokens"):
             _require_count(name, getattr(self, name))
+        for name in ("cache_read_tokens", "cache_write_tokens"):
+            if getattr(self, name) is not None:
+                _require_count(name, getattr(self, name))
+
+    @property
+    def cache_read(self) -> int:
+        return self.cache_read_tokens or 0
+
+    @property
+    def cache_write(self) -> int:
+        return self.cache_write_tokens or 0
 
     @property
     def prompt_tokens(self) -> int:
         """The prompt size a tier threshold is compared with."""
-        return self.input_tokens + self.cache_read_tokens + self.cache_write_tokens
+        return self.input_tokens + self.cache_read + self.cache_write
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -124,8 +139,8 @@ def call_cost_micro(entry: PriceEntry, tokens: UsageTokens) -> int:
     scaled = (
         tokens.input_tokens * rates.input_micro_per_mtok
         + tokens.output_tokens * rates.output_micro_per_mtok
-        + tokens.cache_read_tokens * rates.cache_read_micro_per_mtok
-        + tokens.cache_write_tokens * rates.cache_write_micro_per_mtok
+        + tokens.cache_read * rates.cache_read_micro_per_mtok
+        + tokens.cache_write * rates.cache_write_micro_per_mtok
     )
     return _round_up_micro(scaled)
 

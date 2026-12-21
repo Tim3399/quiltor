@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing, suppress
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -54,11 +54,11 @@ from quiltor.modules.assistant.usage_meter import (
     QUOTA_EXCEEDED,
     UNMETERED_PRICE_VERSION,
     USAGE_UNAVAILABLE,
-    AdmitAllPolicy,
     UsageMeter,
     UsageRefused,
     reported_usage,
 )
+from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from quiltor.modules.identity.auth import IdentityConfiguration
 from tests.python.narrowing import present
 from tests.python.test_assistant_jobs import (
@@ -126,6 +126,7 @@ def rows(data: Path) -> list[dict[str, Any]]:
 class MeterEngine:
     """A server engine without a model: answers with what `reply` gives, or raises it."""
 
+    identity = "http://meter"
     endpoint: Any = None
 
     def __init__(self, reply=None) -> None:
@@ -191,9 +192,9 @@ class QuestionAssistant:
         pass
 
 
-class _RefusingPolicy(AdmitAllPolicy):
+class _RefusingPolicy(LimitsPolicy):
     def __init__(self, refusal: UsageRefused) -> None:
-        super().__init__(UsageWindows)
+        super().__init__(UsageLimitsSource(None, SilentLogger()), UsageWindows)
         self.refusal = refusal
         self.seen: list[tuple[str, Any, bool]] = []
 
@@ -209,10 +210,11 @@ class _Folder(unittest.TestCase):
         self.data = Path(self.tmp.name)
 
     def meter(self, limits_path: Path | None, *, policy=None, model: str = MODEL) -> UsageMeter:
+        limits = UsageLimitsSource(limits_path, SilentLogger())
         return UsageMeter(
             ledger=AssistantUsageLedger(ledger_path(self.data)),
-            limits=UsageLimitsSource(limits_path, SilentLogger()),
-            policy=policy or AdmitAllPolicy(UsageWindows),
+            limits=limits,
+            policy=policy or LimitsPolicy(limits, UsageWindows),
             model=model,
         )
 
@@ -246,7 +248,8 @@ class SettleRuleTests(_Folder):
         self.assertEqual(row["state"], "settled")
         self.assertEqual(row["outcome"], "ok")
         self.assertEqual((row["input_tokens"], row["output_tokens"]), (1200, 300))
-        self.assertEqual((row["cache_read_tokens"], row["cache_write_tokens"]), (0, 0))
+        # The engines do not report cache classes separately: unknown is NULL (D-584-c).
+        self.assertEqual((row["cache_read_tokens"], row["cache_write_tokens"]), (None, None))
         expected = call_cost_micro(self.price(), UsageTokens(input_tokens=1200, output_tokens=300))
         self.assertEqual(row["cost_micro"], expected)
         self.assertNotEqual(row["cost_micro"], row["held_micro"])
@@ -391,17 +394,11 @@ class RefusalTests(unittest.TestCase):
             reported_usage({"_runtime": {"promptTokens": True, "completionTokens": 1}})
         )
         self.assertEqual(
-            reported_usage(with_usage(3, 4)), UsageTokens(input_tokens=3, output_tokens=4)
+            reported_usage(with_usage(3, 4)),
+            UsageTokens(
+                input_tokens=3, output_tokens=4, cache_read_tokens=None, cache_write_tokens=None
+            ),
         )
-
-    def test_the_default_policy_admits_and_counts_the_utc_day_and_month(self):
-        policy = AdmitAllPolicy(UsageWindows)
-        local = datetime(2026, 12, 21, 0, 30, tzinfo=timezone(timedelta(hours=2)))
-        windows = policy.windows(local)
-        self.assertEqual(windows.user_day_start, datetime(2026, 12, 20, tzinfo=UTC))
-        self.assertEqual(windows.user_period_start, datetime(2026, 12, 1, tzinfo=UTC))
-        self.assertEqual(windows.host_period_start, datetime(2026, 12, 1, tzinfo=UTC))
-        self.assertIsNone(policy.admit("alice", None, MagicMock(), True))
 
 
 class _RunnerFolder(_Folder):
@@ -510,7 +507,7 @@ class AbandonTests(_RunnerFolder):
             held_micro=held,
             price_version="v",
             runner=runner,
-            windows=AdmitAllPolicy(UsageWindows).windows(datetime.now(UTC)),
+            windows=UsageWindows(*[datetime(2000, 1, 1, tzinfo=UTC)] * 3),
             admit=lambda totals: None,
         )
         return present(reservation.call_id)

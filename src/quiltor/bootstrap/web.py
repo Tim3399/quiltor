@@ -55,7 +55,8 @@ from quiltor.infrastructure.platform.process_presence import (
 from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
-from quiltor.modules.assistant.usage_meter import AdmitAllPolicy, UsageMeter
+from quiltor.modules.assistant.usage_meter import UsageMeter
+from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from quiltor.modules.identity.auth import SessionData
 from quiltor.modules.identity.service import Identity, LocalIdentity
 from quiltor.modules.writing_assistance import WritingAssistanceService
@@ -761,17 +762,18 @@ def build_usage_meter(
     data: Path, inference: Any, observability: ObservabilityServices
 ) -> UsageMeter:
     """The meter of a hosted deployment: the ledger in the data folder, the limits file of
-    QUILTOR_ASSISTANT_LIMITS_FILE, and the default admission point (part c replaces it).
+    QUILTOR_ASSISTANT_LIMITS_FILE, and the limits of that file as its admission point.
 
     The model is the id the server engine sends to the provider (`QUILTOR_AI_MODEL_NAME`,
     default `local`), which is the key of its price in the limits file.
     """
     endpoint = getattr(inference, "endpoint", None)
     model = getattr(endpoint, "model_name", None)
+    limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
     return UsageMeter(
         ledger=AssistantUsageLedger(ledger_path(data)),
-        limits=UsageLimitsSource.from_environment(os.environ, observability.logger),
-        policy=AdmitAllPolicy(UsageWindows),
+        limits=limits,
+        policy=LimitsPolicy(limits, UsageWindows),
         model=model if isinstance(model, str) and model else DEFAULT_MODEL_NAME,
     )
 
