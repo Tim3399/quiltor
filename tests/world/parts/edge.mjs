@@ -250,8 +250,51 @@ export function describeEdge(api, world) {
 
   describeLongChapters(api, world);
   describeLongTitle(api, world);
+  describeFanOut(api, world);
 
   return world;
+}
+
+/**
+ * One source with eight targets of the same relation (T-579): "Die Acht" and their eight
+ * warriors, stacked in one column. Every edge leaves the source on the same trunk, so a label
+ * placed on that trunk could belong to any of the eight; each label has to sit on the part of
+ * its edge that leads to its own warrior.
+ */
+const FAN_OUT = Array.from({ length: 8 }, (_, index) => ({
+  id: `x-krieger-${index + 1}`,
+  edge: `x-e${index + 7}`,
+  y: 80 + index * 230,
+}));
+
+function describeFanOut(api, world) {
+  const { t } = api;
+  const { figures } = world;
+  const node = (id, type, x, y) => ({
+    id,
+    x,
+    y,
+    type,
+    name: t(`el.${id}.name`),
+    label: t(`el.${id}.label`),
+    sub: t(`el.${id}.sub`),
+    accent: "ink",
+    profile: { notes: t(`el.${id}.notes`), fields: [] },
+  });
+  figures.nodes.push(
+    node("x-die-acht", "organisation", 3880, 885),
+    ...FAN_OUT.map((spec) => node(spec.id, "person", 4260, spec.y)),
+  );
+  figures.edges.push(
+    ...FAN_OUT.map((spec) => ({
+      id: spec.edge,
+      from: "x-die-acht",
+      to: spec.id,
+      label: t("edge.x-fan-out.label"),
+      directed: true,
+      lineStyle: "solid",
+    })),
+  );
 }
 
 /** A chapter whose title is far longer than any list is wide (T-540), appended to act two. */
@@ -577,4 +620,12 @@ export const PURPOSE = {
     "long chapter, 8,000 to 9,000 words, days 12 to 17 of the Tide Reckoning; checkpoints a-* (T-355)",
   "x-siegel":
     "long chapter, 5,500 to 6,500 words, days 25 to 30 of the Tide Reckoning; checkpoints b-* (T-355)",
+  "x-die-acht":
+    "organisation with eight outgoing relations of one kind, all on one trunk; their labels must sit on the edges' own parts (T-579)",
+  ...Object.fromEntries(
+    FAN_OUT.map((spec, index) => [
+      spec.id,
+      `warrior ${index + 1} of eight in one column, target of x-die-acht (T-579)`,
+    ]),
+  ),
 };

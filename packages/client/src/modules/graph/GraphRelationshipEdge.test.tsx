@@ -4,6 +4,7 @@ import { render, screen } from "@testing-library/react";
 import { type Edge, type EdgeProps, Position } from "@xyflow/react";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { distanceToPolyline } from "../../test/routeGeometry";
 
 const xyflow = vi.hoisted(() => {
   const listeners = new Set<(state: { transform: [number, number, number] }) => void>();
@@ -84,29 +85,6 @@ function edgeProps(
     },
     ...overrides,
   } as EdgeProps<GraphRelationshipFlowEdge>;
-}
-
-function distanceToPolyline(
-  point: { x: number; y: number },
-  path: readonly { x: number; y: number }[],
-) {
-  return path.slice(1).reduce((closest, end, index) => {
-    const start = path[index];
-    const delta = { x: end.x - start.x, y: end.y - start.y };
-    const squaredLength = delta.x * delta.x + delta.y * delta.y;
-    const ratio =
-      squaredLength > 0
-        ? Math.min(
-            1,
-            Math.max(
-              0,
-              ((point.x - start.x) * delta.x + (point.y - start.y) * delta.y) / squaredLength,
-            ),
-          )
-        : 0;
-    const projected = { x: start.x + delta.x * ratio, y: start.y + delta.y * ratio };
-    return Math.min(closest, Math.hypot(point.x - projected.x, point.y - projected.y));
-  }, Number.POSITIVE_INFINITY);
 }
 
 describe("GraphRelationshipEdge", () => {
