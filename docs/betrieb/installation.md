@@ -267,6 +267,35 @@ Umgebungsvariablen:
 | `QUILTOR_PREMIUM_ROLE`            | Rolle für den KI-Assistenten; Standard `premium`            |
 | `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Offene Assistenten-Aufträge je Konto (1–100); Standard `3`  |
 
+### Verbrauchsgrenzen der Server-Engine (ab 3.27)
+
+`QUILTOR_ASSISTANT_LIMITS_FILE` nennt eine JSON-Datei mit den Grenzen, Sperren und Preisen
+der Server-Engine eines gehosteten Quiltor: eine Tages- und eine Monatsgrenze je Konto mit
+einer kleinen Überziehung für einen laufenden Auftrag, eine Annahme- und eine harte Grenze
+für den ganzen Host, gesperrte Konten und Konten mit eigenen Grenzen sowie den Preis jedes
+Modells in Mikrodollar je Million Tokens (1 $ = 1000000 Mikrodollar).
+`assistant-limits.example.json` neben `docker-compose.yml` ist ein Anfang: 0,50 $ am Tag und
+5 $ im Monat je Konto, 0,05 $ Überziehung, neue Aufträge ab 170 $ im Monat auf dem Host
+abgelehnt und laufende bei 180 $ beendet, der Zeitraum beginnt am 4. (UTC), und das
+mitgelieferte lokale Modell kostet 0. Das Format beschreibt
+`contracts/operations/assistant-limits/v1.md`.
+
+- Quiltor sieht vor jeder Prüfung auf die Änderungszeit der Datei und liest sie neu, wenn sie
+  sich geändert hat: Eine neue Grenze, Sperre oder ein neuer Preis gilt ohne Neustart.
+- **Nicht gesetzt:** Nichts wird begrenzt. Aufrufe der Server-Engine werden mit Kosten 0
+  erfasst, und das Log meldet beim Start einmal `assistant.limits_unset`.
+- **Gesetzt, aber beim Start fehlend oder ungültig:** Die Server-Engine wird für jedes
+  gehostete Konto abgelehnt, bis die Datei gültig ist; die Browser-KI funktioniert weiter. Das
+  Log meldet `assistant.limits_unavailable` mit dem Pfad, dem ersten falschen Feld und der
+  Zahl der Fehler.
+- **Ungültig oder fehlend nach einem gültigen Lesen:** Die bisherigen Grenzen, Sperren und
+  Preise bleiben. Das Log meldet `assistant.limits_invalid` einmal je Änderung der Datei. Eine
+  Datei mit einem Fehler wird ganz abgelehnt, ein Tippfehler hebt also nie eine Grenze auf.
+- Ein Modell ohne Preiseintrag wird abgelehnt. Beträge stehen ohne Dezimalpunkt.
+- Unter Docker den Ordner der Datei einhängen (zum Beispiel `./config:/config:ro`), nicht die
+  Datei selbst: Ein Editor, der die Datei ersetzt, ließe eine einzeln eingehängte Datei auf
+  der alten stehen.
+
 ### Reverse Proxy und Grenzen je Konto (ab 3.26)
 
 | Variable                              | Zweck                                                                                    |

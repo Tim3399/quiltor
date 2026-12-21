@@ -284,6 +284,33 @@ Environment variables:
 | `QUILTOR_PREMIUM_ROLE`            | Role for the AI assistant; default `premium`               |
 | `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Open assistant jobs per account (1–100); default `3`       |
 
+### Usage limits of the server engine (from 3.27)
+
+`QUILTOR_ASSISTANT_LIMITS_FILE` names a JSON file with the limits, blocks and prices of the
+server engine on a hosted Quiltor: a day and a month limit per account with a small overrun
+allowance for a running job, an admission and a hard limit for the whole host, blocked
+accounts and accounts with their own limits, and the price of each model in micro-dollars
+per million tokens (1 $ = 1000000 micro-dollars). `assistant-limits.example.json` next to
+`docker-compose.yml` is a start: 0.50 $ a day and 5 $ a month per account, 0.05 $ overrun,
+new jobs refused from 170 $ a month on the host and running ones stopped at 180 $, the
+period starting on the 4th (UTC), and the bundled local model at price 0. The format is
+described in `contracts/operations/assistant-limits/v1.md`.
+
+- Quiltor checks the file's modification time before each check and reads it again when it
+  changed: a new limit, block or price applies without a restart.
+- **Unset:** nothing is limited. Calls of the server engine are recorded at cost 0, and the
+  log says `assistant.limits_unset` once at start.
+- **Set, but missing or invalid at start:** the server engine is refused for every hosted
+  account until the file is valid; the browser engine still works. The log says
+  `assistant.limits_unavailable` with the path, the first wrong field and the number of
+  errors.
+- **Invalid or missing after a valid read:** the previous limits, blocks and prices stay.
+  The log says `assistant.limits_invalid` once per change of the file. A file with one
+  error is refused whole, so a typo never lifts a limit.
+- A model without a price entry is refused. Money is written without a decimal point.
+- In Docker, mount the folder of the file (for example `./config:/config:ro`), not the file
+  itself: an editor that replaces the file would leave a single-file mount on the old one.
+
 ### Reverse proxy and limits per account (from 3.26)
 
 | Variable                              | Purpose                                                                                 |

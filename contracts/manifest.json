@@ -467,6 +467,24 @@
       ]
     },
     {
+      "name": "operations.assistant-limits",
+      "version": 1,
+      "owner": "quiltor/assistant",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "New optional fields may be added in a later version; a field keeps its meaning and money stays whole micro-dollars."
+      },
+      "schema": "operations/assistant-limits/v1.schema.json",
+      "reference": "operations/assistant-limits/v1.md",
+      "fixtures": [
+        {
+          "path": "fixtures/operations/assistant-limits.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
       "name": "persistence.assistant-usage",
       "version": 1,
       "owner": "quiltor/persistence",

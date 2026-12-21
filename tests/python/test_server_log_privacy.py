@@ -41,6 +41,7 @@ from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
@@ -534,6 +535,30 @@ class _PrivacyServer(_LiveServer):
             assert app.sweeping is not None
             app.sweeping.join(30)
 
+    def scenario_assistant_limits(self) -> None:
+        """The limits file is unset, read, broken and missing (T-584); the author's words and
+        the file's values sit in it, only its path and field pointers may be written."""
+        logger = self.application.observability.logger
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "limits.json"
+        document = json.loads(
+            (Path(__file__).resolve().parents[2] / "assistant-limits.example.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        document["host"] = CANARIES["world_name"]
+        document["prices"]["local"]["version"] = CANARIES["prose"]
+        path.write_text(json.dumps(document), encoding="utf-8")
+        UsageLimitsSource(None, logger)
+        source = UsageLimitsSource(path, logger)
+        document["userDefaults"]["dayMicro"] = -1
+        document["accounts"] = {"sub-a": {"monthMicro": CANARIES["chapter_title"]}}
+        path.write_text(json.dumps(document), encoding="utf-8")
+        os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+        source.current()
+        UsageLimitsSource(Path(folder.name) / "missing.json", logger)
+
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
         # author's text in the exception (T-165).
@@ -799,6 +824,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_start_lock",
         "scenario_staging_sweep",
         "scenario_process_locks",
+        "scenario_assistant_limits",
     )
 
 
