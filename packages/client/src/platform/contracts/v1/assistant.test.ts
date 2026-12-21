@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { type AssistantReplyWireV1, decodeAssistantReplyV1 } from "./assistant";
+import meteredFixture from "../../../../../../contracts/fixtures/application-api/assistant-usage/metered.v1.json";
+import unmeteredFixture from "../../../../../../contracts/fixtures/application-api/assistant-usage/unmetered.v1.json";
+import {
+  type AssistantJobWireV1,
+  type AssistantReplyWireV1,
+  decodeAssistantJobV1,
+  decodeAssistantReplyV1,
+  decodeAssistantUsageV1,
+} from "./assistant";
 
 describe("assistant wire v1", () => {
   it("preserves Storyboard planning provenance and its card target", () => {
@@ -93,5 +101,57 @@ describe("assistant wire v1", () => {
       expect(decode(null)).toBeNull();
       expect(decode(undefined)).toBeUndefined();
     });
+  });
+});
+
+describe("usage limits on the wire (T-584)", () => {
+  const failed: AssistantJobWireV1 = {
+    id: "job-1",
+    status: "failed",
+    error: "",
+    errorType: "assistant.quota_exceeded",
+    httpStatus: 429,
+    cancelRequested: false,
+    createdAt: "2026-12-21T15:00:00Z",
+  };
+
+  it("keeps the reset time of a failed job", () => {
+    const job = decodeAssistantJobV1({ ...failed, resetAt: "2027-01-04T00:00:00Z" });
+    expect(job.resetAt).toBe("2027-01-04T00:00:00Z");
+    expect(job.errorType).toBe("assistant.quota_exceeded");
+  });
+
+  it.each([null, undefined, "tomorrow", 7])("leaves out a reset time of %s", (resetAt) => {
+    const job = decodeAssistantJobV1({ ...failed, resetAt: resetAt as never });
+    expect(job).not.toHaveProperty("resetAt");
+  });
+
+  it("reads the metered and the unmetered answer of the contract", () => {
+    expect(decodeAssistantUsageV1(meteredFixture)).toEqual({
+      metered: true,
+      day: { percent: 42, resetAt: "2026-12-22T00:00:00Z" },
+      month: { percent: 7, resetAt: "2027-01-04T00:00:00Z" },
+    });
+    expect(decodeAssistantUsageV1(unmeteredFixture)).toEqual({ metered: false });
+  });
+
+  it("drops a field the contract does not have", () => {
+    const decoded = decodeAssistantUsageV1({ ...meteredFixture, spentMicro: 210000 });
+    expect(decoded).not.toHaveProperty("spentMicro");
+  });
+
+  it.each([
+    ["no object", null],
+    ["not ok", { ...meteredFixture, ok: false }],
+    ["no metered flag", { ok: true }],
+    ["no month", { ok: true, metered: true, day: meteredFixture.day }],
+    ["a percent above 100", { ...meteredFixture, day: { ...meteredFixture.day, percent: 101 } }],
+    ["a fraction", { ...meteredFixture, day: { ...meteredFixture.day, percent: 4.5 } }],
+    [
+      "a reset time with an offset",
+      { ...meteredFixture, month: { percent: 7, resetAt: "2027-01-04T00:00:00+01:00" } },
+    ],
+  ])("refuses an answer with %s", (_, value) => {
+    expect(() => decodeAssistantUsageV1(value)).toThrow("Not an assistant usage v1 answer.");
   });
 });

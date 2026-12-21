@@ -9,6 +9,8 @@ import type {
   AssistantProposalEnvelope,
   AssistantReply,
   AssistantSource,
+  AssistantUsage,
+  AssistantUsageShare,
   ExtractionMissing,
 } from "../../../modules/assistant";
 import type { ApplicationErrorCategory } from "../../../shared";
@@ -59,6 +61,8 @@ export interface AssistantJobWireV1 {
   cancelRequested: boolean;
   /** The kind of engine the job runs on; an older server does not say. */
   engine?: string;
+  /** When the usage limit that stopped a failed job resets (T-584); null or absent otherwise. */
+  resetAt?: string | null;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -149,10 +153,40 @@ export function decodeAssistantJobV1(
   wire: AssistantJobWireV1,
   failureCode?: ApplicationErrorCategory,
 ): AssistantJobState {
-  const { httpStatus: _transportStatus, ...rest } = wire;
+  const { httpStatus: _transportStatus, resetAt, ...rest } = wire;
   return {
     ...rest,
+    ...(isResetTime(resetAt) ? { resetAt } : {}),
     result: wire.result ? decodeAssistantReplyV1(wire.result) : wire.result,
     failureCode,
   };
+}
+
+// GET /api/assistant/usage, contract application.assistant-usage v1 (T-584).
+const RESET_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/;
+
+function isResetTime(value: unknown): value is string {
+  return typeof value === "string" && RESET_TIME.test(value) && !Number.isNaN(Date.parse(value));
+}
+
+function decodeShare(value: unknown): AssistantUsageShare | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const { percent, resetAt } = value as Record<string, unknown>;
+  if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100)
+    return null;
+  return isResetTime(resetAt) ? { percent, resetAt } : null;
+}
+
+/** The usage answer; throws on anything that is not a v1 answer, so no number is made up. */
+export function decodeAssistantUsageV1(value: unknown): AssistantUsage {
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    const wire = value as Record<string, unknown>;
+    if (wire.ok === true && wire.metered === false) return { metered: false };
+    if (wire.ok === true && wire.metered === true) {
+      const day = decodeShare(wire.day);
+      const month = decodeShare(wire.month);
+      if (day && month) return { metered: true, day, month };
+    }
+  }
+  throw new Error("Not an assistant usage v1 answer.");
 }
