@@ -72,8 +72,8 @@ def run(
     err: TextIO | None = None,
 ) -> int:
     environ = os.environ if environ is None else environ
-    out = out or sys.stdout
-    err = err or sys.stderr
+    stdout = out or sys.stdout
+    stderr = err or sys.stderr
     parser = argparse.ArgumentParser(
         prog="quiltor usage report",
         description="Top users, today and the running period of the assistant usage ledger.",
@@ -88,7 +88,7 @@ def run(
     if named:
         loaded = _limits(Path(named).expanduser())
         if isinstance(loaded, str):
-            print(loaded, file=err)
+            print(loaded, file=stderr)
             return BAD_LIMITS
         limits = loaded
 
@@ -96,11 +96,11 @@ def run(
     if not ledger.is_file():
         print(
             f"No usage ledger at {ledger}: no server-engine call has been recorded there.",
-            file=err,
+            file=stderr,
         )
         return NO_LEDGER
 
-    out.write(format_report(build_report(ledger, limits, now(), args.top)))
+    stdout.write(format_report(build_report(ledger, limits, now(), args.top)))
     return 0
 
 

@@ -67,6 +67,10 @@ KNOWN_KEYS: dict[str, str] = {
     ),
     "QUILTOR_PREMIUM_ROLE": "Realm role an OIDC account needs for the AI assistant. Default: premium.",
     "QUILTOR_ASSISTANT_MAX_OPEN_JOBS": "Open AI assistant jobs per OIDC account, 1-100. Default: 3.",
+    "QUILTOR_ASSISTANT_LIMITS_FILE": (
+        "Hosted instances: JSON file with the limits, blocks and prices of the server engine. "
+        "Unset = nothing is limited and calls are recorded at cost 0. Read by `quiltor usage report` too."
+    ),
     "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (
         "Seconds the browser has to answer one model call on the in-browser AI, 30-3600. "
         "Default: 300."
