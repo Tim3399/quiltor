@@ -1,0 +1,17 @@
+{
+  "contract": "quiltor.assistant-usage-migrations",
+  "version": 1,
+  "database": "assistant-usage.sqlite3",
+  "baselineSchemaVersion": 1,
+  "currentSchemaVersion": 2,
+  "direction": "forward-only",
+  "steps": [
+    {
+      "from": 1,
+      "to": 2,
+      "guarantees": [
+        "Adds the usage_calls ledger and the usage_periods totals; neither holds prompt text, answer text, a world id or a chapter title."
+      ]
+    }
+  ]
+}
