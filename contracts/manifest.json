@@ -467,6 +467,24 @@
       ]
     },
     {
+      "name": "persistence.assistant-usage",
+      "version": 1,
+      "owner": "quiltor/persistence",
+      "compatibility": {
+        "policy": "forward-only",
+        "rule": "Published schema versions of the usage ledger are immutable and the ordered chain only appends idempotent forward migrations."
+      },
+      "schema": "persistence/assistant-usage/v1.schema.json",
+      "reference": "persistence/assistant-usage/v1.md",
+      "fixtures": [
+        {
+          "path": "fixtures/persistence/assistant-usage-migration-chain.v1.json",
+          "mediaType": "application/json",
+          "role": "migration-chain"
+        }
+      ]
+    },
+    {
       "name": "persistence.history-labels",
       "version": 1,
       "owner": "quiltor/persistence",
