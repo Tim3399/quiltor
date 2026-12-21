@@ -15,6 +15,10 @@ assistant is for accounts with `QUILTOR_PREMIUM_ROLE` (default `premium`), with 
 the server engine per account and host come from the JSON file named by
 `QUILTOR_ASSISTANT_LIMITS_FILE` (example: `assistant-limits.example.json`; unset: nothing is
 limited and calls are recorded at cost 0; missing or invalid at start: the server engine is
-refused until the file is valid). An external OpenAI-compatible
+refused until the file is valid). The operator report of that usage (top accounts, today,
+the period per model, accounts above 50 % of their month limit) runs inside the container,
+read-only: `docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report`.
+Restoring the data folder from an older backup winds the usage ledger back with it; see
+"Usage report" in `docs/operations/installation.md`. An external OpenAI-compatible
 provider is set with `QUILTOR_AI_URL`, `QUILTOR_AI_KEY` or `QUILTOR_AI_KEY_FILE`,
 `QUILTOR_AI_MODEL_NAME` and, for Anthropic, `QUILTOR_AI_JSON_MODE=json_object`.

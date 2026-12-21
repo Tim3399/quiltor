@@ -311,6 +311,33 @@ described in `contracts/operations/assistant-limits/v1.md`.
 - In Docker, mount the folder of the file (for example `./config:/config:ro`), not the file
   itself: an editor that replaces the file would leave a single-file mount on the old one.
 
+### Usage report (from 3.27)
+
+Every call of the server engine is recorded per account in `assistant-usage.sqlite3` in the
+data folder. The report shows the top accounts of the running period by cost, today's total
+(UTC day), the period's total per model with its tokens, and each account's share of its
+month limit; accounts above 50 % are marked with `*`. It opens the file read-only and can run
+while the server is serving:
+
+```bash
+docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
+```
+
+Outside Docker the same report is `quiltor usage report`. Options: `--top N` (default 10),
+`--data DIR` (default: `QUILTOR_DATA_DIR`) and `--limits FILE` (default:
+`QUILTOR_ASSISTANT_LIMITS_FILE`). Amounts are dollars; open calls count with their hold.
+
+- Exit 0: the report. Without a limits file it says that no month limit applies.
+- Exit 1, `No usage ledger at …`: no call of the server engine has been recorded yet.
+- Exit 2, `Limits file … is missing` or `… is not valid: <field>: …`: fix the file first; the
+  server refuses the server engine in that state too.
+
+**Restore.** The ledger is part of the data folder. Restoring the data folder from an older
+backup winds the ledger back to that backup: every call since then is forgotten, and each
+account and the host get that share of their limits back. Until the period ends, only the
+spend limits at the provider bound the overspend. Where you can, keep the current
+`assistant-usage.sqlite3` when you restore the rest (with the container stopped).
+
 ### Reverse proxy and limits per account (from 3.26)
 
 | Variable                              | Purpose                                                                                 |

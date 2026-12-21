@@ -296,6 +296,35 @@ mitgelieferte lokale Modell kostet 0. Das Format beschreibt
   Datei selbst: Ein Editor, der die Datei ersetzt, ließe eine einzeln eingehängte Datei auf
   der alten stehen.
 
+### Verbrauchsbericht (ab 3.27)
+
+Jeder Aufruf der Server-Engine wird je Konto in `assistant-usage.sqlite3` im Datenordner
+erfasst. Der Bericht zeigt die Konten mit den höchsten Kosten im laufenden Zeitraum, die
+Summe von heute (UTC-Tag), die Summe des Zeitraums je Modell mit ihren Tokens und den Anteil
+jedes Kontos an seiner Monatsgrenze; Konten über 50 % sind mit `*` markiert. Er öffnet die
+Datei nur lesend und kann laufen, während der Server arbeitet:
+
+```bash
+docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
+```
+
+Ohne Docker ist es `quiltor usage report`. Optionen: `--top N` (Standard 10), `--data ORDNER`
+(Standard: `QUILTOR_DATA_DIR`) und `--limits DATEI` (Standard:
+`QUILTOR_ASSISTANT_LIMITS_FILE`). Beträge stehen in Dollar; offene Aufrufe zählen mit ihrer
+Reservierung.
+
+- Exit-Code 0: der Bericht. Ohne Grenzdatei sagt er, dass keine Monatsgrenze gilt.
+- Exit-Code 1, `No usage ledger at …`: Es wurde noch kein Aufruf der Server-Engine erfasst.
+- Exit-Code 2, `Limits file … is missing` oder `… is not valid: <Feld>: …`: zuerst die Datei
+  reparieren; der Server lehnt die Server-Engine in diesem Zustand ebenfalls ab.
+
+**Wiederherstellung.** Das Verbrauchsbuch gehört zum Datenordner. Wer den Datenordner aus
+einer älteren Sicherung wiederherstellt, setzt es auf den Stand dieser Sicherung zurück:
+Alle Aufrufe seitdem sind vergessen, und jedes Konto und der Host bekommen diesen Anteil
+ihrer Grenzen zurück. Bis der Zeitraum endet, begrenzen nur die Ausgabegrenzen beim Anbieter
+die Mehrkosten. Wenn möglich, die aktuelle `assistant-usage.sqlite3` behalten und nur den
+Rest wiederherstellen (bei gestopptem Container).
+
 ### Reverse Proxy und Grenzen je Konto (ab 3.26)
 
 | Variable                              | Zweck                                                                                    |
