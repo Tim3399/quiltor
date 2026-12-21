@@ -34,7 +34,14 @@ from quiltor.bootstrap.application import (
     build_writing_assistance_service,
 )
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
+from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
+from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.pdf import unavailable
+from quiltor.infrastructure.persistence.assistant_usage import (
+    AssistantUsageLedger,
+    UsageWindows,
+    ledger_path,
+)
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
@@ -48,6 +55,7 @@ from quiltor.infrastructure.platform.process_presence import (
 from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
+from quiltor.modules.assistant.usage_meter import AdmitAllPolicy, UsageMeter
 from quiltor.modules.identity.auth import SessionData
 from quiltor.modules.identity.service import Identity, LocalIdentity
 from quiltor.modules.writing_assistance import WritingAssistanceService
@@ -484,7 +492,9 @@ class WebApplication:
             presence = self.presence
             jobs = self.assistant_jobs
             jobs.runner = presence.name
-            jobs.release_ended = lambda: presence.release_ended(jobs.store.release_runner)
+            jobs.release_ended = lambda: presence.release_ended(
+                lambda runner: _release_runner(jobs, runner)
+            )
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
             )
@@ -740,6 +750,32 @@ def _validated_public_url(identity: Identity) -> str:
     return public_url
 
 
+def _release_runner(jobs: Any, runner: str) -> None:
+    """An ended process's queue jobs and open ledger calls (T-453, T-584)."""
+    jobs.store.release_runner(runner)
+    if jobs.usage_meter is not None:
+        jobs.usage_meter.ledger.abandon_runner(runner)
+
+
+def build_usage_meter(
+    data: Path, inference: Any, observability: ObservabilityServices
+) -> UsageMeter:
+    """The meter of a hosted deployment: the ledger in the data folder, the limits file of
+    QUILTOR_ASSISTANT_LIMITS_FILE, and the default admission point (part c replaces it).
+
+    The model is the id the server engine sends to the provider (`QUILTOR_AI_MODEL_NAME`,
+    default `local`), which is the key of its price in the limits file.
+    """
+    endpoint = getattr(inference, "endpoint", None)
+    model = getattr(endpoint, "model_name", None)
+    return UsageMeter(
+        ledger=AssistantUsageLedger(ledger_path(data)),
+        limits=UsageLimitsSource.from_environment(os.environ, observability.logger),
+        policy=AdmitAllPolicy(UsageWindows),
+        model=model if isinstance(model, str) and model else DEFAULT_MODEL_NAME,
+    )
+
+
 def _lock_timed_out(observability: ObservabilityServices, operation: str) -> None:
     observability.logger.event("warning", "startup.lock_timeout", operation=operation)
 
@@ -811,6 +847,11 @@ def build_web_application(
                 else None
             ),
         )
+        if selected_identity.multi_user:
+            # Hosted accounts only: a single local owner is never metered (T-584 p2, F-584-1).
+            assistant.jobs.usage_meter = build_usage_meter(
+                data, assistant.runtime.inference, observability
+            )
         writing_assistance = build_writing_assistance_service(data, capabilities)
     backup_authorizer = build_backup_authorizer(application.backups)
     version_file = resources.version_file()
