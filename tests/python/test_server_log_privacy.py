@@ -670,6 +670,25 @@ class _PrivacyServer(_LiveServer):
         with patch.object(assistant_jobs, "CLAIM_RETRY_SECONDS", 0):
             self.assertIsNone(runner._claim(claim, "client"))
 
+    def scenario_assistant_usage_fold(self):
+        # Folding old usage rows fails at a start (T-584): the line names the exception's type,
+        # never its text, which can carry the ledger's path.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=MagicMock(),
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        meter = MagicMock()
+        meter.fold_due.side_effect = sqlite3.OperationalError(
+            f"{CANARIES['exception']} {CANARIES['file_path']}.sqlite3"
+        )
+        runner._fold(meter)
+
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
         # author's text, and the start-up warning of QUILTOR_PDF_SANDBOX=off. Only the
@@ -825,6 +844,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_staging_sweep",
         "scenario_process_locks",
         "scenario_assistant_limits",
+        "scenario_assistant_usage_fold",
     )
 
 

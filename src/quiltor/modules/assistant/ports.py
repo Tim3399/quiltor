@@ -143,6 +143,7 @@ class AssistantJobStore(Protocol):
         progress_id: str | None = None,
         max_open: int | None = None,
         engine_kind: str = "server",
+        admit: Callable[[], Exception | None] | None = None,
     ) -> tuple[dict[str, Any], bool]: ...
 
     def get(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...

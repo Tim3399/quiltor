@@ -23,7 +23,7 @@ Plain status lines the server prints (the start banner, "Manuscript saved") go t
 
 - An invalid level stops the start with exit code 2 and a message on stderr. It is not silently replaced by `INFO`, so a typo is noticed.
 - The file is rotated at 10 MiB and five backups are kept (`quiltor-server.log.1` ... `.5`). Its folder is created if missing. If it cannot be written, the start stops with exit code 2.
-- `DEBUG` adds the access lines for the web client's own files (`route` is `client_asset`). At `INFO` only API requests are logged, and the status polls of the assistant (`/api/assistant/progress`, `/api/assistant/status`) are `DEBUG` as well. Errors are always logged.
+- `DEBUG` adds the access lines for the web client's own files (`route` is `client_asset`). At `INFO` only API requests are logged, and the status polls of the assistant (`/api/assistant/progress`, `/api/assistant/status`, `/api/assistant/usage`) are `DEBUG` as well. Errors are always logged.
 - With Docker Compose set the variables in `.env` (see `.env.example`). A log file inside the container must live on a mounted volume, for example `/data/quiltor-server.log`; otherwise it is lost with the container.
 - With the CLI, `quiltor config set QUILTOR_LOG_LEVEL DEBUG` persists the setting.
 
@@ -75,6 +75,7 @@ grep '"event": "http.error"' quiltor-server.log
 | `assistant.limits_unavailable`   | the limits file is missing or invalid at start, with its path      |
 | `assistant.limits_invalid`       | the limits file became invalid; the previous limits stay           |
 | `assistant.limits_loaded`        | the limits file was read, at start or after a change               |
+| `assistant.usage_fold_failed`    | old usage rows could not be folded (`error_type`); retried later   |
 | `install.forbidden_hosted`       | an install request refused because the server is hosted (OIDC)     |
 | `sync.forbidden_hosted`          | a device-sync request refused because the server is hosted (OIDC)  |
 | `identity.login_without_roles`   | a login whose ID token grants no role (`roles_claim_present`)      |
