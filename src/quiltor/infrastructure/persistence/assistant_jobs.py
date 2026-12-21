@@ -27,7 +27,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -217,6 +217,7 @@ class AssistantJobStore:
         progress_id: str | None = None,
         max_open: int | None = None,
         engine_kind: str = SERVER,
+        admit: Callable[[], Exception | None] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Create or reuse one job atomically.
 
@@ -233,6 +234,9 @@ class AssistantJobStore:
         A job on a client engine is refused with ClientJobRunning while the owner has
         another open one, in the same transaction: one browser computes one job at a
         time, with or without the limit above.
+
+        `admit` runs after the key lookup, so a retry gets its job and never this refusal;
+        an exception it returns is raised and nothing is stored (usage limits, T-584).
         """
 
         key = idempotency_key.strip()
@@ -260,6 +264,12 @@ class AssistantJobStore:
                 public = self._public(existing)
                 assert public is not None  # noqa: S101 - type narrowing, not a runtime check
                 return public, False
+
+            if admit is not None:
+                refused = admit()
+                if refused is not None:
+                    conn.rollback()
+                    raise refused
 
             if engine_kind != SERVER:
                 running = conn.execute(

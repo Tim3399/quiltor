@@ -7,13 +7,16 @@ calls, the check at claim, the stop of a running job and the fold of old detail 
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import threading
 import unittest
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -536,6 +539,33 @@ class FoldTests(_Runner):
         self.assertEqual(self.run_job(runner)["status"], "completed")
         self.assertNotIn("september", [row["job_id"] for row in rows(self.data)])
         self.assertEqual(len(self.periods()), 1)
+
+    def test_a_failed_fold_is_logged_and_the_next_claim_folds_again(self):
+        meter = self.meter()
+        runner = self.runner(QuestionAssistant(MeterEngine()), meter)
+        events: list[tuple[str, str, dict[str, Any]]] = []
+        runner.structured_logger = cast(
+            Any,
+            SimpleNamespace(
+                event=lambda level, name, **fields: events.append((level, name, fields))
+            ),
+        )
+        self.call_at(meter, utc(2026, 9, 10), "september")
+        self.clock.now = utc(2027, 1, 5)
+        failing = patch.object(
+            meter.ledger, "fold", side_effect=sqlite3.OperationalError("database is locked")
+        )
+        with failing:
+            runner.start()
+            self.assertEqual(self.run_job(runner)["status"], "completed")
+        failures = [event for event in events if event[1] == "assistant.usage_fold_failed"]
+        self.assertEqual(
+            failures,
+            [("warning", "assistant.usage_fold_failed", {"error_type": "OperationalError"})] * 2,
+        )
+        self.assertIn("september", [row["job_id"] for row in rows(self.data)])
+        self.assertEqual(self.run_job(runner, owner="bob")["status"], "completed")
+        self.assertNotIn("september", [row["job_id"] for row in rows(self.data)])
 
     def test_no_fold_while_the_limits_are_unavailable(self):
         meter = self.meter(UsageLimitsSource(self.data / "not-there.json", SilentLogger()))

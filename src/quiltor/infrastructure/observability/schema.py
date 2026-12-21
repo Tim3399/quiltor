@@ -244,6 +244,9 @@ EVENTS: dict[str, frozenset[str]] = {
     "assistant.limits_unavailable": frozenset({"file", "reason", "field", "failed"}),
     "assistant.limits_invalid": frozenset({"file", "reason", "field", "failed"}),
     "assistant.limits_loaded": frozenset({"file"}),
+    # modules/assistant/jobs.py, when folding old usage ledger rows fails at the runner's start
+    # or at a claim: the exception's type only; the next claim tries again (T-584).
+    "assistant.usage_fold_failed": frozenset({"error_type"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their
@@ -263,7 +266,12 @@ LEGACY_EVENTS: frozenset[str] = frozenset(
 # not a list of polls; their errors are logged like any other. /api/capabilities is
 # re-read while the assistant drawer is open (T-102, F-102-7).
 QUIET_ROUTES: frozenset[str] = frozenset(
-    {"/api/assistant/progress", "/api/assistant/status", "/api/capabilities"}
+    {
+        "/api/assistant/progress",
+        "/api/assistant/status",
+        "/api/assistant/usage",
+        "/api/capabilities",
+    }
 )
 
 for _event, _fields in EVENTS.items():

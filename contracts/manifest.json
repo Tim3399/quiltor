@@ -156,6 +156,29 @@
       ]
     },
     {
+      "name": "application.assistant-usage",
+      "version": 1,
+      "owner": "quiltor/application",
+      "compatibility": {
+        "policy": "major-versioned",
+        "rule": "Both shapes are strict. A new field or a changed meaning of percent or resetAt requires a new version; an amount is never added."
+      },
+      "schema": "application-api/assistant-usage/v1.schema.json",
+      "reference": "application-api/README.md",
+      "fixtures": [
+        {
+          "path": "fixtures/application-api/assistant-usage/metered.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-usage/unmetered.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
       "name": "application.revisions",
       "version": 1,
       "owner": "quiltor/application",

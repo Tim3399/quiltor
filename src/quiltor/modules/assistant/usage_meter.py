@@ -61,7 +61,7 @@ from quiltor.modules.assistant.usage_cost import (
     call_cost_micro,
     hold_micro,
 )
-from quiltor.modules.assistant.usage_period import period_bounds
+from quiltor.modules.assistant.usage_period import day_bounds, period_bounds, reset_text
 
 QUOTA_EXCEEDED = "assistant.quota_exceeded"
 BUDGET_EXHAUSTED = "assistant.budget_exhausted"
@@ -159,6 +159,7 @@ class LimitsState(Protocol):
     @property
     def keep_totals_months(self) -> int: ...
     def price_for(self, model: str) -> PriceEntry | None: ...
+    def limits_for(self, owner_sub: str) -> Any: ...
 
 
 class LimitsSource(Protocol):
@@ -215,6 +216,39 @@ class UsageMeter:
             return refused
         totals = self.ledger.totals(owner_sub, state.host, self.policy.windows(self.now()))
         return self.policy.admit(owner_sub, totals, state, False)
+
+    def usage(self, owner_sub: str) -> dict[str, Any]:
+        """The share of the day and month limit `owner_sub` has used, for GET
+        /api/assistant/usage (T-584, D-584-e). Never an amount.
+
+        `{"metered": False}` without a limits file; `{"metered": True, "day": {percent,
+        resetAt}, "month": {percent, resetAt}}` with one. Percent counts open calls with
+        their hold, is rounded down and capped at 100; a limit of 0 is 100. Raises
+        UsageRefused for a blocked account (403) and for unreadable limits (503).
+        """
+        state = self.limits.current()
+        if state.status == "unavailable":
+            raise UsageRefused(USAGE_UNAVAILABLE)
+        if state.status != "active":
+            return {"metered": False}
+        account = state.limits_for(owner_sub)
+        if account.blocked:
+            raise UsageRefused(ACCOUNT_BLOCKED)
+        now = self.now()
+        totals = self.ledger.totals(owner_sub, state.host, self.policy.windows(now))
+        _, day_end = day_bounds(now)
+        _, period_end = period_bounds(now, state.anchor_day)
+        return {
+            "metered": True,
+            "day": {
+                "percent": _percent(totals.user_day_micro, account.day_micro),
+                "resetAt": reset_text(day_end),
+            },
+            "month": {
+                "percent": _percent(totals.user_period_micro, account.month_micro),
+                "resetAt": reset_text(period_end),
+            },
+        }
 
     def fold_due(self) -> bool:
         """Fold the detail rows older than the kept periods, once per period (T-584 p2, F-584-6).
@@ -278,6 +312,13 @@ def reported_usage(result: Mapping[str, Any]) -> UsageTokens | None:
         cache_read_tokens=None,
         cache_write_tokens=None,
     )
+
+
+def _percent(spent: int, limit: int) -> int:
+    """The share of `limit` used, rounded down, 0 to 100; a limit of 0 is used up."""
+    if limit <= 0:
+        return 100
+    return min(100, max(0, spent) * 100 // limit)
 
 
 def _price_of(state: LimitsState, model: str) -> PriceEntry | None:

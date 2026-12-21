@@ -364,8 +364,7 @@ class AssistantJobRunner:
                     # hold stays its cost (T-584). Beside a neighbour only release_ended does it.
                     self.usage_meter.ledger.abandon_open(self.runner)
             if self.usage_meter is not None:
-                with suppress(Exception):
-                    self.usage_meter.fold_due()
+                self._fold(self.usage_meter)
             if self.release_ended is not None:
                 self.release_ended()
             self._stop.clear()
@@ -568,8 +567,7 @@ class AssistantJobRunner:
             if gated and meter is not None:
                 # The limits were only checked at submit; the day or the budget may be spent
                 # since (T-584). The first claim of a new period folds the old detail rows.
-                with suppress(Exception):
-                    meter.fold_due()
+                self._fold(meter)
                 refused = meter.check_admission(str(job.get("_ownerSub") or ""))
                 if refused is not None:
                     raise refused
@@ -600,6 +598,15 @@ class AssistantJobRunner:
     def _discarded(self, job_id: str) -> None:
         """The job was released while this process computed it; its result is not written."""
         self.structured_logger.event("warning", "assistant.result_discarded", job_id=job_id)
+
+    def _fold(self, meter: UsageMeter) -> None:
+        """Fold old ledger rows; a failure is logged and the next claim tries again (T-584)."""
+        try:
+            meter.fold_due()
+        except Exception as exc:  # noqa: BLE001 - a failed fold must not fail a start or a job
+            self.structured_logger.event(
+                "warning", "assistant.usage_fold_failed", error_type=type(exc).__name__
+            )
 
     @contextmanager
     def _job_deadline(

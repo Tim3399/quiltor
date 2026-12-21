@@ -21,6 +21,7 @@ from quiltor.application import (
     WorldDamaged,
 )
 from quiltor.application.errors import is_drive_gone
+from quiltor.modules.assistant.usage_meter import UsageRefused
 
 _STATUS_CODES = {
     400: "request.invalid",
@@ -159,6 +160,10 @@ def from_exception(error: Exception, *, held: bool = False) -> HttpError:
 
 
 def _from_exception(error: Exception) -> HttpError:
+    if isinstance(error, UsageRefused):
+        # A usage limit (T-584): 429 quota or budget, 403 blocked, 503 limits unavailable.
+        # Waiting does not help before resetAt, so none of them is retryable.
+        return for_status(error.http_status, code=error.code, params=error.params, retryable=False)
     if isinstance(error, ApplicationError):
         status = 400
         if isinstance(error, WorldDamaged):
