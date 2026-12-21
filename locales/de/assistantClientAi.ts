@@ -29,6 +29,8 @@ export const assistantClientAi = {
     "Die Grafikkarte ist nicht rechtzeitig zurückgekommen, die Anfrage wurde nicht beantwortet. Warte kurz und stelle sie noch einmal. Hilft das nicht, lade die Seite neu.",
   assistantEngineErrorGpuNoAnswer:
     "Der Browser hat nicht geantwortet, ob die Grafikkarte bereit ist, die Anfrage wurde nicht beantwortet. Lade die Seite neu und stelle sie noch einmal. Hilft das nicht, starte den Browser neu.",
+  assistantEngineErrorGpuSilent:
+    "Die Grafikkarte hat während der Antwort nicht mehr reagiert, die Anfrage wurde abgebrochen. Lade die Seite neu und stelle sie noch einmal. Hilft das nicht, starte den Browser neu.",
   assistantEngineErrorClientUnavailable:
     "Dieser Browser hat den Auftrag nicht übernommen. Lass den Tab mit dem Assistenten geöffnet und versuche es noch einmal.",
   assistantEngineErrorProvider:

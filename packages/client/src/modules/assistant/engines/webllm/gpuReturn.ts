@@ -21,6 +21,8 @@ const LOAD_AND_PART_MS = 150_000;
 export const GPU_NOT_BACK = "the GPU has not come back yet";
 /** The `detail` of an answer given up because the browser did not answer about its GPU (T-576). */
 export const GPU_NO_ANSWER = "the browser did not answer about the GPU";
+/** The `detail` of a generation the GPU gave no answer to within its limit (D-576F-4). */
+export const GPU_SILENT = "the GPU did not answer the generation";
 
 /**
  * How long one question about the GPU may take (T-576). requestAdapter has no deadline of its

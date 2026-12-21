@@ -4,11 +4,12 @@ import {
   createGpuWatch,
   GPU_NO_ANSWER,
   GPU_NOT_BACK,
+  GPU_SILENT,
   OPEN_QUESTIONS,
 } from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
 import { GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
-import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
+import { createWebllmExecutor, GENERATION_LIMIT_MS, webllmRequest } from "./webllmExecutor";
 import { CONTEXT_WINDOW_SIZE, createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type {
   WebllmCompletion,
@@ -520,6 +521,8 @@ describe("webllm executor", () => {
       "OperationError",
       () => named("OperationError", "Failed to execute 'mapAsync' on 'GPUBuffer'."),
     ],
+    // D-576F-3: a lost device as Chrome 158 hands it over through the worker.
+    ["a disposed object", () => new Error("The current Object has already been disposed")],
   ];
 
   for (const [form, failure] of GPU_FAILURES) {
@@ -546,6 +549,122 @@ describe("webllm executor", () => {
       expect(runtime.load).toHaveBeenCalledTimes(2);
     });
   }
+
+  // T-576 (D-576F-3): Chrome 158 reports a device lost during a generation through the worker as
+  // this, and the engine is as dead as after the forms above.
+  const DISPOSED = () => new Error("The current Object has already been disposed");
+
+  it("runs a retry after a disposed engine on a fresh one, not on the disposed one", async () => {
+    // Both engines of the first ticket are lost; "Erneut versuchen" sends the next ticket.
+    const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+    const engines = [engineDyingAfter(0, DISPOSED), engineDyingAfter(0, DISPOSED), fresh];
+    const runtime: WebllmRuntime = {
+      load: vi.fn(async () => engines.shift() ?? fresh),
+      isCached: vi.fn(async () => true),
+      remove: vi.fn(async () => {}),
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      error: { code: "engine_unavailable", detail: "The current Object has already been disposed" },
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      content: '{"fresh":true}',
+      finishReason: "stop",
+    });
+    expect(runtime.load).toHaveBeenCalledTimes(3);
+  });
+
+  // D-576F-4: a GPU that stops answering mid-generation (a stopped GPU process in D-576F-3)
+  // leaves web-llm's call pending for good.
+  it("ends a generation the GPU gives no answer to, and runs the next ticket on a fresh engine", async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const silent = engineAnswering(() => new Promise<WebllmCompletion>(() => {}));
+      // Unloading on that GPU does not return either.
+      silent.unload = vi.fn(() => new Promise<void>(() => {}));
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      const engines = [silent, fresh];
+      const runtime: WebllmRuntime = {
+        load: vi.fn(async () => engines.shift() ?? fresh),
+        isCached: vi.fn(async () => true),
+        remove: vi.fn(async () => {}),
+      };
+      const gpu = createGpuWatch({ state: async () => "ready", hadAdapter: async () => true });
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const outcome = vi.fn();
+      executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(GENERATION_LIMIT_MS - 1);
+      expect(outcome).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: GPU_SILENT },
+      });
+      expect(silent.interruptGenerate).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith("webllm: generation got no answer from the GPU");
+      await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+        content: '{"fresh":true}',
+        finishReason: "stop",
+      });
+      expect(runtime.load).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never runs a ticket queued behind a silent generation on that engine", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const silent = engineAnswering(() => new Promise<WebllmCompletion>(() => {}));
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      const engines = [silent, fresh];
+      const runtime: WebllmRuntime = {
+        load: vi.fn(async () => engines.shift() ?? fresh),
+        isCached: vi.fn(async () => true),
+        remove: vi.fn(async () => {}),
+      };
+      const gpu = createGpuWatch({ state: async () => "ready", hadAdapter: async () => true });
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const first = vi.fn();
+      const queued = vi.fn();
+      executor.execute(PAYLOAD, new AbortController().signal).then(first, first);
+      executor.execute(PAYLOAD, new AbortController().signal).then(queued, queued);
+      await vi.advanceTimersByTimeAsync(GENERATION_LIMIT_MS + 1_000);
+      expect(first).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: GPU_SILENT },
+      });
+      expect(queued).toHaveBeenCalledExactlyOnceWith({
+        content: '{"fresh":true}',
+        finishReason: "stop",
+      });
+      expect(silent.chat.completions.create).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a silent generation before the server ends its ticket", () => {
+    // The server grants a ticket ANSWER_SECONDS = 300 (tickets.py).
+    expect(GENERATION_LIMIT_MS).toBeLessThan(300_000);
+  });
+
+  it("leaves no timer behind for a generation that answers in time", async () => {
+    vi.useFakeTimers();
+    try {
+      const executor = executorFor(
+        engineAnswering({ choices: [{ message: { content: '{"ok":true}' } }] }),
+      );
+      await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
+        content: '{"ok":true}',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("reports a GPU pipeline failure that a fresh engine repeats, without reloading on", async () => {
     const runtime: WebllmRuntime = {
