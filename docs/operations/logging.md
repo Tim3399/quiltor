@@ -71,6 +71,10 @@ grep '"event": "http.error"' quiltor-server.log
 | `backup.rotation_failed`         | an old backup could not be removed, kept for the next rotation     |
 | `storage.failed`                 | the database or the disk failed, with the raw error code           |
 | `logging.configured`             | once at start                                                      |
+| `assistant.limits_unset`         | no limits file is set (`QUILTOR_ASSISTANT_LIMITS_FILE`), once      |
+| `assistant.limits_unavailable`   | the limits file is missing or invalid at start, with its path      |
+| `assistant.limits_invalid`       | the limits file became invalid; the previous limits stay           |
+| `assistant.limits_loaded`        | the limits file was read, at start or after a change               |
 | `install.forbidden_hosted`       | an install request refused because the server is hosted (OIDC)     |
 | `sync.forbidden_hosted`          | a device-sync request refused because the server is hosted (OIDC)  |
 | `identity.login_without_roles`   | a login whose ID token grants no role (`roles_claim_present`)      |
