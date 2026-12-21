@@ -138,6 +138,8 @@ class AssistantJobStore:
                 ("runner", "TEXT NOT NULL DEFAULT ''"),
                 ("runner_started_at", "TEXT NOT NULL DEFAULT ''"),
                 ("replays", "INTEGER NOT NULL DEFAULT 0"),
+                # When a usage limit refused the job, the moment it resets (T-584).
+                ("reset_at", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE assistant_jobs ADD COLUMN {column} {definition}")
@@ -194,6 +196,8 @@ class AssistantJobStore:
                 else {}
             ),
             "httpStatus": row["http_status"] or None,
+            # Only on a job a usage limit refused or stopped (T-584): when it resets, UTC.
+            **({"resetAt": row["reset_at"]} if row["reset_at"] else {}),
             "interactionId": row["interaction_id"] or None,
             "cancelRequested": bool(row["cancel_requested"]),
             "engine": row["engine_kind"],
@@ -507,9 +511,10 @@ class AssistantJobStore:
         interaction_id: str = "",
         *,
         claimed_at: str | None = None,
+        reset_at: str = "",
     ) -> dict[str, Any] | None:
         """Commit failure unless cancellation won the race at the boundary; `claimed_at` as in
-        finish_success."""
+        finish_success. `reset_at`: when the usage limit that refused the job resets."""
 
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -535,10 +540,11 @@ class AssistantJobStore:
                     """
                     UPDATE assistant_jobs
                     SET status='failed', result_json=NULL, error=?, error_type=?,
-                        http_status=?, interaction_id=?, finished_at=?, request_json='{}'
+                        http_status=?, interaction_id=?, finished_at=?, request_json='{}',
+                        reset_at=?
                     WHERE id=?
                     """,
-                    (error, error_type, http_status, interaction_id, _now(), job_id),
+                    (error, error_type, http_status, interaction_id, _now(), reset_at, job_id),
                 )
             updated = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",

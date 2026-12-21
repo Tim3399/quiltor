@@ -257,6 +257,14 @@ def failure_fields(exc: Exception) -> tuple[str, str]:
     return str(exc), classify_assistant_error(exc)
 
 
+def reset_at_of(exc: Exception) -> str:
+    """When the usage limit that refused a job resets; empty for every other failure (T-584)."""
+    if isinstance(exc, UsageRefused):
+        value = exc.params.get("resetAt")
+        return value if isinstance(value, str) else ""
+    return ""
+
+
 def assistant_error_status(exc: Exception) -> int:
     if isinstance(exc, UsageRefused):
         return exc.http_status
@@ -355,6 +363,9 @@ class AssistantJobRunner:
                     # Alone on the data folder: every open call of an earlier run is over; its
                     # hold stays its cost (T-584). Beside a neighbour only release_ended does it.
                     self.usage_meter.ledger.abandon_open(self.runner)
+            if self.usage_meter is not None:
+                with suppress(Exception):
+                    self.usage_meter.fold_due()
             if self.release_ended is not None:
                 self.release_ended()
             self._stop.clear()
@@ -553,6 +564,15 @@ class AssistantJobRunner:
             if gated and gate is not None and not gate(str(job.get("_ownerSub") or "")):
                 # The role was only checked at submit; it may be gone since (S268-100).
                 raise PremiumRequiredError("The account no longer holds a confirmed premium role.")
+            meter = self.usage_meter
+            if gated and meter is not None:
+                # The limits were only checked at submit; the day or the budget may be spent
+                # since (T-584). The first claim of a new period folds the old detail rows.
+                with suppress(Exception):
+                    meter.fold_due()
+                refused = meter.check_admission(str(job.get("_ownerSub") or ""))
+                if refused is not None:
+                    raise refused
             self._execute(job, assistant)
         except Exception as exc:  # noqa: BLE001 - a failed job is recorded, never kills the worker
             self._fail(job, exc)
@@ -567,6 +587,7 @@ class AssistantJobRunner:
                 error_type,
                 assistant_error_status(exc),
                 claimed_at=job.get("startedAt"),
+                reset_at=reset_at_of(exc),
             )
         self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
         self.structured_logger.event(
@@ -740,6 +761,7 @@ class AssistantJobRunner:
                 assistant_error_status(exc),
                 interaction_id,
                 claimed_at=job.get("startedAt"),
+                reset_at=reset_at_of(exc),
             )
             if terminal is None:
                 self._discarded(job_id)

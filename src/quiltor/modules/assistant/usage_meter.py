@@ -38,13 +38,15 @@ Interface (fixed by D-584-b; parts c and e build on it):
         def windows(self, now: datetime) -> UsageWindows
         def admit(self, owner_sub: str, totals: UsageTotals, limits: LimitsState,
                   in_job: bool) -> UsageRefused | None
+
+    UsageMeter.check_admission(owner_sub) -> UsageRefused | None   # D-584-c: claim and submit
 """
 
 from __future__ import annotations
 
 import threading
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 from quiltor.modules.assistant.ports import (
@@ -59,6 +61,7 @@ from quiltor.modules.assistant.usage_cost import (
     call_cost_micro,
     hold_micro,
 )
+from quiltor.modules.assistant.usage_period import period_bounds
 
 QUOTA_EXCEEDED = "assistant.quota_exceeded"
 BUDGET_EXHAUSTED = "assistant.budget_exhausted"
@@ -131,6 +134,16 @@ class UsageLedger(Protocol):
 
     def abandon_open(self, alive_runner: str) -> int: ...
 
+    def totals(self, owner_sub: str, host: str, windows: Any) -> Any: ...
+
+    def fold(
+        self,
+        before_period_start: datetime,
+        keep_totals_months: int,
+        now: datetime,
+        period_start_of: Callable[[datetime], datetime],
+    ) -> Any: ...
+
 
 class LimitsState(Protocol):
     """The part of the limits state (part d) the meter uses."""
@@ -139,6 +152,12 @@ class LimitsState(Protocol):
     def status(self) -> str: ...
     @property
     def host(self) -> str: ...
+    @property
+    def anchor_day(self) -> int: ...
+    @property
+    def detail_periods(self) -> int: ...
+    @property
+    def keep_totals_months(self) -> int: ...
     def price_for(self, model: str) -> PriceEntry | None: ...
 
 
@@ -147,7 +166,7 @@ class LimitsSource(Protocol):
 
 
 class UsagePolicy(Protocol):
-    """The admission point; part c replaces the default with the real limits."""
+    """The admission point: `usage_policy.LimitsPolicy` in the product."""
 
     def windows(self, now: datetime) -> Any: ...
 
@@ -173,12 +192,57 @@ class UsageMeter:
         self.policy = policy
         self.model = model
         self._clock = clock or (lambda: datetime.now(UTC))
+        # The period whose fold has run: (anchor day, period start).
+        self._folded: tuple[int, datetime] | None = None
+        self._fold_lock = threading.Lock()
 
     def wrap(self, inference: Any, *, owner_sub: str, job_id: str, runner: str) -> MeteredInference:
         return MeteredInference(self, inference, owner_sub=owner_sub, job_id=job_id, runner=runner)
 
     def now(self) -> datetime:
         return self._clock()
+
+    def check_admission(self, owner_sub: str) -> UsageRefused | None:
+        """Whether a new server-engine job of `owner_sub` may start now (`in_job` False).
+
+        Used at claim, next to the premium re-check, and at submit (part e). Limits that
+        cannot be read, or no price for the model, refuse as a call would.
+        """
+        state = self.limits.current()
+        try:
+            _price_of(state, self.model)
+        except UsageRefused as refused:
+            return refused
+        totals = self.ledger.totals(owner_sub, state.host, self.policy.windows(self.now()))
+        return self.policy.admit(owner_sub, totals, state, False)
+
+    def fold_due(self) -> bool:
+        """Fold the detail rows older than the kept periods, once per period (T-584 p2, F-584-6).
+
+        Runs at the runner's start and at each server-engine claim; it does work only on the
+        first of them in a new period. Skipped while the limits are unavailable: their anchor
+        day is unknown. True when it folded.
+        """
+        state = self.limits.current()
+        if state.status == "unavailable":
+            return False
+        anchor = state.anchor_day
+        now = self.now()
+        start, _ = period_bounds(now, anchor)
+        with self._fold_lock:
+            if self._folded == (anchor, start):
+                return False
+            before = start
+            for _ in range(max(1, state.detail_periods) - 1):
+                before, _ = period_bounds(before - timedelta(microseconds=1), anchor)
+            self.ledger.fold(
+                before,
+                state.keep_totals_months,
+                now,
+                lambda moment: period_bounds(moment, anchor)[0],
+            )
+            self._folded = (anchor, start)
+        return True
 
 
 def _prompt_text(payload: Mapping[str, Any]) -> str:
@@ -198,7 +262,8 @@ def reported_usage(result: Mapping[str, Any]) -> UsageTokens | None:
 
     The OpenAI-compatible reply the engines read has prompt and completion tokens only; the
     prompt count includes any cached tokens, so the whole prompt is priced as input (never
-    cheaper than the provider bills it). Cache classes are therefore 0.
+    cheaper than the provider bills it). The cache classes are not reported separately, so
+    they are None (NULL in the ledger), not 0.
     """
     metadata = result.get("_runtime")
     if not isinstance(metadata, dict):
@@ -207,7 +272,24 @@ def reported_usage(result: Mapping[str, Any]) -> UsageTokens | None:
     completion = _count(metadata.get("completionTokens"))
     if prompt is None or completion is None:
         return None
-    return UsageTokens(input_tokens=prompt, output_tokens=completion)
+    return UsageTokens(
+        input_tokens=prompt,
+        output_tokens=completion,
+        cache_read_tokens=None,
+        cache_write_tokens=None,
+    )
+
+
+def _price_of(state: LimitsState, model: str) -> PriceEntry | None:
+    """The price of a call: None when unmetered; refused when unavailable or unpriced."""
+    if state.status == "unavailable":
+        raise UsageRefused(USAGE_UNAVAILABLE)
+    if state.status != "active":
+        return None
+    price = state.price_for(model)
+    if price is None:
+        raise UsageRefused(USAGE_UNAVAILABLE)
+    return price
 
 
 def _not_served(exc: Exception) -> bool:
@@ -239,20 +321,10 @@ class MeteredInference:
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inference, name)
 
-    def _price(self, state: LimitsState) -> PriceEntry | None:
-        if state.status == "unavailable":
-            raise UsageRefused(USAGE_UNAVAILABLE)
-        if state.status != "active":
-            return None
-        price = state.price_for(self._meter.model)
-        if price is None:
-            raise UsageRefused(USAGE_UNAVAILABLE)
-        return price
-
     def invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
         meter = self._meter
         state = meter.limits.current()
-        price = self._price(state)
+        price = _price_of(state, meter.model)
         if price is None:
             held, version = 0, UNMETERED_PRICE_VERSION
         else:
@@ -301,28 +373,6 @@ class MeteredInference:
         return result
 
 
-class AdmitAllPolicy:
-    """The default admission point: admits every call; windows are the UTC day and month.
-
-    Part c replaces it with the limits of the limits file and its anchor day.
-    """
-
-    def __init__(self, windows: Callable[[datetime, datetime, datetime], Any]) -> None:
-        # Builds the ledger's window object (part a's UsageWindows) from the three starts.
-        self._windows = windows
-
-    def windows(self, now: datetime) -> Any:
-        moment = now.astimezone(UTC)
-        day = moment.replace(hour=0, minute=0, second=0, microsecond=0)
-        month = day.replace(day=1)
-        return self._windows(day, month, month)
-
-    def admit(
-        self, owner_sub: str, totals: Any, limits: LimitsState, in_job: bool
-    ) -> UsageRefused | None:
-        return None
-
-
 __all__ = [
     "ACCOUNT_BLOCKED",
     "BUDGET_EXHAUSTED",
@@ -330,7 +380,6 @@ __all__ = [
     "UNMETERED_PRICE_VERSION",
     "USAGE_CODES",
     "USAGE_UNAVAILABLE",
-    "AdmitAllPolicy",
     "LimitsSource",
     "LimitsState",
     "MeteredInference",
