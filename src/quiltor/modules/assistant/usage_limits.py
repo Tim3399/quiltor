@@ -185,7 +185,7 @@ class _Reader:
 
     def integer(self, value: Any, pointer: str, *, minimum: int = 0) -> int | None:
         if isinstance(value, bool) or not isinstance(value, int):
-            self.error(pointer, "must be a whole number")
+            self.error(pointer, "must be a whole number, without a decimal point")
             return None
         if value < minimum:
             self.error(pointer, f"must be at least {minimum}")
@@ -193,9 +193,7 @@ class _Reader:
         return value
 
     def money(self, value: Any, pointer: str) -> int | None:
-        if isinstance(value, Decimal):
-            self.error(pointer, "must be whole micro-dollars, without a decimal point")
-            return None
+        """Whole micro-dollars: a JSON number with a decimal point or exponent is a Decimal."""
         return self.integer(value, pointer)
 
     def text(self, value: Any, pointer: str) -> str | None:
