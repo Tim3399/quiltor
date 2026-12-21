@@ -370,6 +370,46 @@
       "lineStyle": "solid",
       "to": "mara"
     },
+    "world.figures.edges[x-e10]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e10",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-4"
+    },
+    "world.figures.edges[x-e11]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e11",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-5"
+    },
+    "world.figures.edges[x-e12]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e12",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-6"
+    },
+    "world.figures.edges[x-e13]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e13",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-7"
+    },
+    "world.figures.edges[x-e14]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e14",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-8"
+    },
     "world.figures.edges[x-e1]": {
       "directed": true,
       "from": "oda",
@@ -431,6 +471,30 @@
       "label": "⟦edge.x-e6.label⟧",
       "lineStyle": "solid",
       "to": "x-pelle"
+    },
+    "world.figures.edges[x-e7]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e7",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-1"
+    },
+    "world.figures.edges[x-e8]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e8",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-2"
+    },
+    "world.figures.edges[x-e9]": {
+      "directed": true,
+      "from": "x-die-acht",
+      "id": "x-e9",
+      "label": "⟦edge.x-fan-out.label⟧",
+      "lineStyle": "solid",
+      "to": "x-krieger-3"
     },
     "world.figures.mapScale": {
       "unitLabel": "km",
@@ -993,6 +1057,20 @@
       "x": 1642,
       "y": 122
     },
+    "world.figures.nodes[x-die-acht]": {
+      "accent": "ink",
+      "id": "x-die-acht",
+      "label": "⟦el.x-die-acht.label⟧",
+      "name": "⟦el.x-die-acht.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-die-acht.notes⟧"
+      },
+      "sub": "⟦el.x-die-acht.sub⟧",
+      "type": "organisation",
+      "x": 3880,
+      "y": 885
+    },
     "world.figures.nodes[x-empty-note]": {
       "accent": "ink",
       "id": "x-empty-note",
@@ -1127,6 +1205,118 @@
       "type": "objekt",
       "x": 3120,
       "y": 310
+    },
+    "world.figures.nodes[x-krieger-1]": {
+      "accent": "ink",
+      "id": "x-krieger-1",
+      "label": "⟦el.x-krieger-1.label⟧",
+      "name": "⟦el.x-krieger-1.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-1.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-1.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 80
+    },
+    "world.figures.nodes[x-krieger-2]": {
+      "accent": "ink",
+      "id": "x-krieger-2",
+      "label": "⟦el.x-krieger-2.label⟧",
+      "name": "⟦el.x-krieger-2.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-2.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-2.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 310
+    },
+    "world.figures.nodes[x-krieger-3]": {
+      "accent": "ink",
+      "id": "x-krieger-3",
+      "label": "⟦el.x-krieger-3.label⟧",
+      "name": "⟦el.x-krieger-3.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-3.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-3.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 540
+    },
+    "world.figures.nodes[x-krieger-4]": {
+      "accent": "ink",
+      "id": "x-krieger-4",
+      "label": "⟦el.x-krieger-4.label⟧",
+      "name": "⟦el.x-krieger-4.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-4.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-4.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 770
+    },
+    "world.figures.nodes[x-krieger-5]": {
+      "accent": "ink",
+      "id": "x-krieger-5",
+      "label": "⟦el.x-krieger-5.label⟧",
+      "name": "⟦el.x-krieger-5.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-5.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-5.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 1000
+    },
+    "world.figures.nodes[x-krieger-6]": {
+      "accent": "ink",
+      "id": "x-krieger-6",
+      "label": "⟦el.x-krieger-6.label⟧",
+      "name": "⟦el.x-krieger-6.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-6.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-6.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 1230
+    },
+    "world.figures.nodes[x-krieger-7]": {
+      "accent": "ink",
+      "id": "x-krieger-7",
+      "label": "⟦el.x-krieger-7.label⟧",
+      "name": "⟦el.x-krieger-7.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-7.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-7.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 1460
+    },
+    "world.figures.nodes[x-krieger-8]": {
+      "accent": "ink",
+      "id": "x-krieger-8",
+      "label": "⟦el.x-krieger-8.label⟧",
+      "name": "⟦el.x-krieger-8.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-krieger-8.notes⟧"
+      },
+      "sub": "⟦el.x-krieger-8.sub⟧",
+      "type": "person",
+      "x": 4260,
+      "y": 1690
     },
     "world.figures.nodes[x-long-name]": {
       "accent": "ink",
@@ -3046,6 +3236,11 @@
       "en": "accompanies",
       "translatedFrom": "85e1fb1d8f7b0757"
     },
+    "edge.x-fan-out.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
     "el.ada.label": {
       "de": "Lotsin",
       "en": "Harbour pilot",
@@ -3526,6 +3721,26 @@
       "en": "Sits almost on the same point as its neighbours.",
       "translatedFrom": "e9acdfbf41875dc1"
     },
+    "el.x-die-acht.label": {
+      "de": "Wache",
+      "en": "Watch",
+      "translatedFrom": "070ecbbc0998af10"
+    },
+    "el.x-die-acht.name": {
+      "de": "Die Acht",
+      "en": "The Eight",
+      "translatedFrom": "a4e915e1c5ee4c0d"
+    },
+    "el.x-die-acht.notes": {
+      "de": "Die Acht stehen seit der Kettenordnung an der Hafenkette. Keiner von ihnen hat sie je gesenkt.",
+      "en": "The Eight have stood at the harbour chain since the Chain Order. None of them has ever lowered it.",
+      "translatedFrom": "682a68652637f1e6"
+    },
+    "el.x-die-acht.sub": {
+      "de": "Acht Krieger, die die Kette halten.",
+      "en": "Eight warriors who hold the chain.",
+      "translatedFrom": "89f6a31b1bb1a7bc"
+    },
     "el.x-empty-note.label": {
       "de": "Fundstück",
       "en": "Find",
@@ -3675,6 +3890,166 @@
       "de": "Dreißig Jahre alt, nie gebraucht.",
       "en": "Thirty years old, never used.",
       "translatedFrom": "ecc6bfe3c9a37f40"
+    },
+    "el.x-krieger-1.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-1.name": {
+      "de": "Arnulf",
+      "en": "Arnulf",
+      "translatedFrom": "ba9cfb347552a86f"
+    },
+    "el.x-krieger-1.notes": {
+      "de": "Arnulf gehört zu den Acht.",
+      "en": "Arnulf is one of the Eight.",
+      "translatedFrom": "a49006bdcbd5648f"
+    },
+    "el.x-krieger-1.sub": {
+      "de": "Hält das erste Glied der Kette.",
+      "en": "Holds the first link of the chain.",
+      "translatedFrom": "2b02dc6ff42323b9"
+    },
+    "el.x-krieger-2.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-2.name": {
+      "de": "Brede",
+      "en": "Brede",
+      "translatedFrom": "907a650f4a37a457"
+    },
+    "el.x-krieger-2.notes": {
+      "de": "Brede gehört zu den Acht.",
+      "en": "Brede is one of the Eight.",
+      "translatedFrom": "d9d4584210b8a28e"
+    },
+    "el.x-krieger-2.sub": {
+      "de": "Hält das zweite Glied der Kette.",
+      "en": "Holds the second link of the chain.",
+      "translatedFrom": "be9e8574dc9d7449"
+    },
+    "el.x-krieger-3.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-3.name": {
+      "de": "Ceske",
+      "en": "Ceske",
+      "translatedFrom": "7f30b798624d5b14"
+    },
+    "el.x-krieger-3.notes": {
+      "de": "Ceske gehört zu den Acht.",
+      "en": "Ceske is one of the Eight.",
+      "translatedFrom": "bf11f2036d8aa394"
+    },
+    "el.x-krieger-3.sub": {
+      "de": "Hält das dritte Glied der Kette.",
+      "en": "Holds the third link of the chain.",
+      "translatedFrom": "97733069c217c5ef"
+    },
+    "el.x-krieger-4.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-4.name": {
+      "de": "Dagny",
+      "en": "Dagny",
+      "translatedFrom": "0e87288a44b37942"
+    },
+    "el.x-krieger-4.notes": {
+      "de": "Dagny gehört zu den Acht.",
+      "en": "Dagny is one of the Eight.",
+      "translatedFrom": "4e3595d68da8422a"
+    },
+    "el.x-krieger-4.sub": {
+      "de": "Hält das vierte Glied der Kette.",
+      "en": "Holds the fourth link of the chain.",
+      "translatedFrom": "9780520062543ab1"
+    },
+    "el.x-krieger-5.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-5.name": {
+      "de": "Eskil",
+      "en": "Eskil",
+      "translatedFrom": "eb1582fb1e0f1e5e"
+    },
+    "el.x-krieger-5.notes": {
+      "de": "Eskil gehört zu den Acht.",
+      "en": "Eskil is one of the Eight.",
+      "translatedFrom": "db29930e3cf90523"
+    },
+    "el.x-krieger-5.sub": {
+      "de": "Hält das fünfte Glied der Kette.",
+      "en": "Holds the fifth link of the chain.",
+      "translatedFrom": "73d9fff898fd48cb"
+    },
+    "el.x-krieger-6.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-6.name": {
+      "de": "Frode",
+      "en": "Frode",
+      "translatedFrom": "48e7938dcd063dc1"
+    },
+    "el.x-krieger-6.notes": {
+      "de": "Frode gehört zu den Acht.",
+      "en": "Frode is one of the Eight.",
+      "translatedFrom": "0cbf13be1e9ccb71"
+    },
+    "el.x-krieger-6.sub": {
+      "de": "Hält das sechste Glied der Kette.",
+      "en": "Holds the sixth link of the chain.",
+      "translatedFrom": "2fcfa52c67377533"
+    },
+    "el.x-krieger-7.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-7.name": {
+      "de": "Gunnhild",
+      "en": "Gunnhild",
+      "translatedFrom": "301deb2bb67e4d08"
+    },
+    "el.x-krieger-7.notes": {
+      "de": "Gunnhild gehört zu den Acht.",
+      "en": "Gunnhild is one of the Eight.",
+      "translatedFrom": "7ca1ab9321dd0da8"
+    },
+    "el.x-krieger-7.sub": {
+      "de": "Hält das siebte Glied der Kette.",
+      "en": "Holds the seventh link of the chain.",
+      "translatedFrom": "0ee7d8eb3a553651"
+    },
+    "el.x-krieger-8.label": {
+      "de": "Krieger",
+      "en": "Warrior",
+      "translatedFrom": "4b60952f4cab8722"
+    },
+    "el.x-krieger-8.name": {
+      "de": "Halvar",
+      "en": "Halvar",
+      "translatedFrom": "ff5f251612fe695e"
+    },
+    "el.x-krieger-8.notes": {
+      "de": "Halvar gehört zu den Acht.",
+      "en": "Halvar is one of the Eight.",
+      "translatedFrom": "d00fa3e0cf04ce16"
+    },
+    "el.x-krieger-8.sub": {
+      "de": "Hält das achte Glied der Kette.",
+      "en": "Holds the eighth link of the chain.",
+      "translatedFrom": "aad528f8f2b3933a"
     },
     "el.x-long-name.label": {
       "de": "Stellvertreterin",

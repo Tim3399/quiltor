@@ -214,6 +214,85 @@ test("the send button ends on the message field's edge and the note stays whole"
   }
 });
 
+// T-577: the in-browser engine's box sat flush on the sources section below it.
+test("the browser engine's box keeps the same gap below as above", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, "gpu", {
+      get: () => ({ requestAdapter: async () => ({ info: { vendor: "apple" } }) }),
+    });
+  });
+  await capabilities(page, { hosted: true, serverAi: true });
+  const world = await createTestWorld(page, "Assistent im Browser");
+  await page.goto(`/?world=${world.id}`);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  await page.getByRole("radio", { name: "Im Browser" }).check();
+  await expect(page.locator(".webllm-panel")).toBeVisible();
+  // One reading for all boxes: the compact sheet may still be sliding in.
+  const gaps = await page.evaluate(() => {
+    const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+    const panel = box(".webllm-panel");
+    return {
+      above: panel.top - box(".assistant-engine-choice").bottom,
+      below: box(".assistant-scope").top - panel.bottom,
+    };
+  });
+  expect(gaps.above).toBeGreaterThan(0);
+  expect(Math.abs(gaps.below - gaps.above), JSON.stringify(gaps)).toBeLessThanOrEqual(0.5);
+});
+
+// T-578: the field was two lines high whatever it held, so the button hung below its middle.
+test("the send and stop button is centred on one line and ends on the edge of more", async ({
+  page,
+}) => {
+  await capabilities(page);
+  // The answer never comes, so the composer stays in its stop state.
+  await page.route("**/api/assistant/jobs", () => {});
+  const world = await createTestWorld(page, "Assistent Knopf");
+  await page.goto(`/?world=${world.id}`);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const field = page.getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" });
+  const measure = () =>
+    page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const input = box(".assistant-composer-input");
+      const button = box(".assistant-composer-action");
+      return {
+        height: input.height,
+        control: Number.parseFloat(
+          getComputedStyle(document.querySelector(".assistant-composer-input")!).minHeight,
+        ),
+        centres: button.top + button.height / 2 - (input.top + input.height / 2),
+        bottoms: button.bottom - input.bottom,
+        // The content line of the panel: the chapter picker spans it from edge to edge.
+        right: button.right - box(".assistant-chapter-picker").right,
+      };
+    });
+
+  await field.fill("Kurz");
+  const one = await measure();
+  expect(one.height, JSON.stringify(one)).toBeLessThanOrEqual(one.control + 0.5);
+  expect(Math.abs(one.centres), JSON.stringify(one)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(one.right), JSON.stringify(one)).toBeLessThanOrEqual(0.5);
+
+  await field.fill("Erste Zeile\nzweite Zeile\ndritte Zeile");
+  const several = await measure();
+  expect(several.height, JSON.stringify(several)).toBeGreaterThan(several.control + 10);
+  expect(Math.abs(several.bottoms), JSON.stringify(several)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(several.right), JSON.stringify(several)).toBeLessThanOrEqual(0.5);
+
+  await field.fill("Zeile\n".repeat(20));
+  const long = await measure();
+  expect(long.height, "the field stops growing").toBeLessThanOrEqual(long.control * 3);
+
+  await field.fill("Kurz");
+  await field.press("Enter");
+  await expect(page.getByRole("button", { name: "Anfrage abbrechen" })).toBeVisible();
+  await field.evaluate((element) => element.blur());
+  const stop = await measure();
+  expect(Math.abs(stop.bottoms), JSON.stringify(stop)).toBeLessThanOrEqual(0.5);
+  expect(Math.abs(stop.right), JSON.stringify(stop)).toBeLessThanOrEqual(0.5);
+});
+
 // T-540: the chapter picker under the composer showed a horizontal scroll bar although every
 // title fit. The list was as wide as the popover's border box cap, 2px more than the popover's
 // content box inside its border, so the popover scrolled sideways. A long title wraps instead.
