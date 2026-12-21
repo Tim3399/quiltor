@@ -17,8 +17,8 @@ describe("useAssistantUsage (T-584)", () => {
       .spyOn(quiltorClient.application.assistant, "usage")
       .mockResolvedValue({ metered: false });
     const { result } = renderHook(() => useAssistantUsage(true, false));
-    await waitFor(() => expect(usage).toHaveBeenCalled());
-    expect(result.current).toEqual({ metered: false });
+    await waitFor(() => expect(result.current).toEqual({ metered: false }));
+    expect(usage).toHaveBeenCalledTimes(1);
   });
 
   it("asks nothing while the drawer is closed", () => {
@@ -38,10 +38,17 @@ describe("useAssistantUsage (T-584)", () => {
     await waitFor(() => expect(usage).toHaveBeenCalledTimes(2));
   });
 
-  it("shows nothing when the read fails", async () => {
-    vi.spyOn(quiltorClient.application.assistant, "usage").mockRejectedValue(new Error("403"));
-    const { result } = renderHook(() => useAssistantUsage(true, false));
-    await waitFor(() => expect(quiltorClient.application.assistant.usage).toHaveBeenCalled());
-    expect(result.current).toBeNull();
+  it("drops an old share when a read fails", async () => {
+    vi.spyOn(quiltorClient.application.assistant, "usage")
+      .mockResolvedValueOnce(METERED)
+      .mockRejectedValue(new Error("403"));
+    const { result, rerender } = renderHook(({ sending }) => useAssistantUsage(true, sending), {
+      initialProps: { sending: false },
+    });
+    await waitFor(() => expect(result.current).toEqual(METERED));
+
+    rerender({ sending: true });
+    rerender({ sending: false });
+    await waitFor(() => expect(result.current).toBeNull());
   });
 });
