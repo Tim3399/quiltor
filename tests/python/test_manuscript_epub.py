@@ -285,6 +285,18 @@ class ManuscriptEpubExportTests(unittest.TestCase):
                 serialize_epub([ExportChapter("Title", "Body")], options)
             package_document.assert_not_called()
 
+    def test_metadata_with_an_unrepresentable_character_is_refused(self):
+        for options in (
+            EpubExportOptions(title="Bad\x00"),
+            EpubExportOptions(author="Bad\x00"),
+            EpubExportOptions(identifier="Bad\x00"),
+        ):
+            with self.subTest(options=options), self.assertRaises(InvalidExportContent) as caught:
+                serialize_epub([ExportChapter("Title", "Body")], options)
+            self.assertEqual(
+                str(caught.exception), "EPUB text contains an unrepresentable character."
+            )
+
     def test_stylesheet_inherits_reader_colors(self):
         exported = serialize_epub([ExportChapter("Title", "Body")], self.options)
         stylesheet = archive_files(exported.content)["EPUB/styles.css"]

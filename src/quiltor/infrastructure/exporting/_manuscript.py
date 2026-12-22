@@ -67,8 +67,7 @@ def validate_text(value: str, export_format: ExportFormat) -> None:
     for character in value:
         codepoint = ord(character)
         if (
-            character == "\r"
-            or (codepoint < 0x20 and character not in {"\t", "\n"})
+            (codepoint < 0x20 and character not in {"\t", "\n"})
             or 0xD800 <= codepoint <= 0xDFFF
             or codepoint in {0xFFFE, 0xFFFF}
         ):
@@ -132,7 +131,6 @@ def marks_in_range(
         at = indexes[kind]
         while at < len(marks) and marks[at]["to"] <= start:
             at += 1
-        indexes[kind] = at
         while at < len(marks) and marks[at]["from"] < end:
             mark = marks[at]
             result.append(

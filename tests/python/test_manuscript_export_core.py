@@ -69,7 +69,13 @@ class ManuscriptExportCoreTests(unittest.TestCase):
                 self.assertEqual(serialize([allowed]).counts["chapters"], 1)
 
     def test_malformed_marks_and_ranges_are_refused(self):
-        for malformed in ("bold", {"from": 0, "to": 1}, {**mark(0, 1), "id": "one"}):
+        for malformed in (
+            "bold",
+            5,
+            ["from", "to", "kind"],
+            {"from": 0, "to": 1},
+            {**mark(0, 1), "id": "one"},
+        ):
             self.assert_refused(
                 chapter_with(malformed), InvalidExportContent, "{a_name} mark is invalid."
             )
