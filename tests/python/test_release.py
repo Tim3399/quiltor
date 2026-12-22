@@ -3852,6 +3852,69 @@ def run_step_script(workflow, job, step_name, preamble, cwd=None):
     )
 
 
+class ReleasePlanDecisionTests(unittest.TestCase):
+    """T-574: a push releases exactly when no tag v<VERSION> exists."""
+
+    def decide(self, tagged, *, event="push", second_commit=False):
+        """
+        Run release-plan's real step in a throwaway repository with VERSION 1.2.3, tag v1.2.2
+        and the tags in `tagged`. `second_commit` adds a commit that leaves VERSION alone.
+        Returns the value of the `release` output.
+        """
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            (repo / "VERSION").write_bytes(b"1.2.2\n")
+            git("add", "VERSION")
+            git("commit", "--quiet", "-m", "previous")
+            git("tag", "v1.2.2")
+            before = git("rev-parse", "HEAD")
+            (repo / "VERSION").write_bytes(b"1.2.3\n")
+            git("commit", "--quiet", "-am", "version")
+            if second_commit:
+                before = git("rev-parse", "HEAD")
+                git("commit", "--quiet", "--allow-empty", "-m", "fix")
+            for tag in tagged:
+                git("tag", tag)
+            preamble = (
+                f"EVENT={event}\nDRY_RUN=false\nBEFORE={before}\n"
+                f"GITHUB_SHA={git('rev-parse', 'HEAD')}\nGITHUB_OUTPUT=outputs\n"
+            )
+            code, output = run_step_script(
+                BUILD_WORKFLOW.read_text(encoding="utf-8"),
+                "release-plan",
+                "Decide release and dry run",
+                preamble,
+                cwd=directory,
+            )
+            self.assertEqual(code, 0, output)
+            outputs = dict(
+                line.split("=", 1)
+                for line in (repo / "outputs").read_text(encoding="utf-8").splitlines()
+            )
+            return outputs["release"]
+
+    def test_a_push_with_a_new_version_releases(self):
+        self.assertEqual(self.decide([]), "true")
+
+    def test_a_push_whose_version_is_tagged_only_tests(self):
+        self.assertEqual(self.decide(["v1.2.3"]), "false")
+
+    def test_a_fix_pushed_after_a_red_release_releases_without_a_dispatch(self):
+        self.assertEqual(self.decide([], second_commit=True), "true")
+
+    def test_a_dispatch_releases_whatever_the_tags_say(self):
+        self.assertEqual(self.decide(["v1.2.3"], event="workflow_dispatch"), "true")
+
+
 class ReleaseSingleEntryContractTests(unittest.TestCase):
     """T-35 P2-c: release.yml is the single entry, and builds only on full-success."""
 
@@ -3981,11 +4044,19 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "every push to main",
             ),
             (
-                "the null SHA is no longer a release candidate",
+                "release decided by the push's diff again",
                 w.validate_single_entry,
                 BUILD_WORKFLOW,
-                '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n',
-                "",
+                'git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then',
+                'git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then',
+                "release-plan is missing its decision",
+            ),
+            (
+                "the plan's checkout without tags",
+                w.validate_single_entry,
+                BUILD_WORKFLOW,
+                "          fetch-tags: true\n      - id: plan\n",
+                "      - id: plan\n",
                 "release-plan is missing its decision",
             ),
             # C-8

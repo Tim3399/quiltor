@@ -2,9 +2,10 @@
 
 `release.yml` is the single entry point for every push to `main`. It always
 calls `test.yml` at the same commit with `full_matrix: true`; its release jobs
-run only when `release-plan` finds a changed `VERSION` (or on a manual
-dispatch). It creates immutable, named outputs and a canonical release
-manifest. Every enabled image/package/installer job has the same-workflow
+run only when `release-plan` finds no tag `v<VERSION>` (or on a manual
+dispatch). A push whose `VERSION` is already tagged runs the tests only. It
+creates immutable, named outputs and a canonical release manifest. Every
+enabled image/package/installer job has the same-workflow
 release gate and the called full test matrix as hard dependencies: the matrix's
 `browser-e2e` job reports `full-success` only if every required job, including
 every matrix expansion, succeeded. A skipped required job is a failure. A prior
@@ -60,10 +61,13 @@ fast-forward `main` to that branch head. The bootstrap never runs on `main`: it
 ignores pushes to `main` and refuses a dispatch that targets it, because a
 commit it pushed there would trigger no workflow and so carry no tests. If `main`
 still lacks images, fill them in on a branch off `main` and bring that branch
-back; release with a manual dispatch of `release.yml` if `VERSION` did not change
-in that push.
+back; that push releases on its own, without a dispatch, as long as the tag
+`v<VERSION>` does not exist.
 
 ### Re-running a red release
+
+A fix pushed to `main` after a red release releases again without a dispatch,
+because the tag `v<VERSION>` does not exist yet. Without a new commit:
 
 "Re-run failed jobs" continues the same run at the same commit: the called test
 matrix, the artifact jobs that waited for it and `release-manifest` run again,
