@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from quiltor.domain.json_values import as_array, as_object
+from quiltor.domain.json_values import as_array, as_object, text_field
 
 MAX_STORY_TIME_ID_LENGTH = 200
 
@@ -62,8 +62,7 @@ def story_time_anchor_issue(
         return StoryTimeAnchorIssue("ambiguous_timeline_coordinates")
 
     for chapter in anchored:
-        raw_id = chapter.get("id", "")
-        chapter_id = raw_id if isinstance(raw_id, str) else ""
+        chapter_id = text_field(chapter, "id")
         reference = as_object(chapter["storyTime"])
         if reference is None or not valid_story_time_reference(reference):
             return StoryTimeAnchorIssue("invalid_reference", chapter_id)

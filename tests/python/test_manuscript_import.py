@@ -508,6 +508,25 @@ class ManuscriptImportRepositoryTests(unittest.TestCase):
                 {"title": "Roman", "chapters": [{"sourceIndexes": [1], "title": "Lost"}]},
             )
 
+    def test_merged_paragraphs_and_chapters_shift_marks_by_utf16_units(self):
+        bold = "<w:rPr><w:b/></w:rPr>"
+        payload = docx(
+            document(
+                paragraph("A", style="Heading1")
+                + paragraph("😀")
+                + paragraph("fett", run_properties=bold)
+                + paragraph("B", style="Heading1")
+                + paragraph("kurz", run_properties=bold)
+            ),
+            styles=STYLES,
+        )
+        first = {"from": 4, "to": 8, "kind": "bold"}
+        self.assertEqual(parse_docx("Roman.docx", payload).chapters[0].marks, (first,))
+        selection = {"title": "Roman", "chapters": [{"sourceIndexes": [0, 1], "title": "A"}]}
+        merged = self.repository.preview("Roman.docx", payload, selection)["chapters"][0]
+        self.assertEqual(merged["body"], "😀\n\nfett\n\nB\n\nkurz")
+        self.assertEqual(merged["marks"], [first, {"from": 13, "to": 17, "kind": "bold"}])
+
     def test_publish_is_atomic_idempotent_owner_scoped_and_persists_provenance(self):
         preview = self.repository.preview("Roman.docx", self.payload)
         chapters = [
