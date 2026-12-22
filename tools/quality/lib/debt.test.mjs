@@ -109,7 +109,10 @@ test("compare, serialize and parse refuse an invalid manifest", () => {
   assert.throws(() => ratchet.parseManifest(JSON.stringify(bad)), {
     message: `Invalid shape debt baseline:\n${rule}`,
   });
-  assert.throws(() => ratchet.parseManifest("{"), /^Error: Shape debt baseline is not valid JSON: /);
+  assert.throws(
+    () => ratchet.parseManifest("{"),
+    /^Error: Shape debt baseline is not valid JSON: /,
+  );
   assert.deepEqual(ratchet.parseManifest(ratchet.serializeManifest(good)), good);
 });
 
