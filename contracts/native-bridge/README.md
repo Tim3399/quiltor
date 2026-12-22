@@ -12,3 +12,8 @@ Version 1 exposes `file.save`. Its payload carries a safe suggested file name
 and base64 bytes. The successful result is either `saved` or `cancelled`;
 failures use the shared structured-error contract. The response echoes every
 valid request ID, including validation, version and operation errors.
+
+`session.reopen` (T-460) takes an empty payload and answers with `{ "code": <one-time open
+code> }`. The page spends the code on its own origin to get the owner cookie again, so a window
+whose session ended keeps what was typed. A host without a local identity answers
+`native_bridge.capability_unavailable`.

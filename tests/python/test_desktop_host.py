@@ -15,7 +15,13 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.hosts.desktop import app
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
+from quiltor.hosts.desktop.bridge import (
+    BRIDGE_VERSION,
+    FILE_SAVE,
+    INVOKE,
+    SESSION_REOPEN,
+    NativeBridge,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_SOURCE = REPO_ROOT / "src" / "quiltor" / "hosts" / "desktop" / "app.py"
@@ -126,7 +132,7 @@ class NativeBridgeTests(unittest.TestCase):
 
         self.assertEqual(NATIVE_BRIDGE_CONTRACT["version"], BRIDGE_VERSION)
         self.assertEqual(request["properties"]["version"]["const"], BRIDGE_VERSION)
-        self.assertEqual(request["properties"]["operation"]["const"], FILE_SAVE)
+        self.assertEqual(request["properties"]["operation"]["enum"], [FILE_SAVE, SESSION_REOPEN])
         self.assertEqual(set(request["required"]), {"version", "id", "operation", "payload"})
 
     def test_registered_request_and_success_fixtures_are_executable(self):
@@ -255,6 +261,51 @@ class NativeBridgeTests(unittest.TestCase):
 
         self.assertEqual(unsupported["error"]["code"], "native_bridge.unsupported_operation")
         self.assertEqual(malformed["error"]["code"], "file.invalid_payload")
+
+    def _reopen(self, bridge: NativeBridge, payload: Any = None):
+        return bridge.invoke(
+            {
+                **_fixture("session-reopen-request.v1.json"),
+                "payload": {} if payload is None else payload,
+            }
+        )
+
+    def test_a_window_without_a_session_gets_a_fresh_open_code(self):
+        # T-460: the sign-in button of a window whose cookie is gone asks for this.
+        issued = iter(["first-code", "second-code"])
+        bridge = NativeBridge(self.capabilities, open_code=lambda: next(issued))
+
+        first = self._reopen(bridge)
+        second = self._reopen(bridge)
+
+        self.assertEqual(
+            first, _fixture("session-reopen-success.v1.json") | {"result": {"code": "first-code"}}
+        )
+        self.assertEqual(second["result"], {"code": "second-code"})
+
+    def test_session_reopen_refuses_a_payload_and_a_host_without_codes(self):
+        bridge = NativeBridge(self.capabilities, open_code=lambda: "code")
+
+        self.assertEqual(
+            self._reopen(bridge, {"code": "x"})["error"]["code"], "session.invalid_payload"
+        )
+        self.assertEqual(
+            self._reopen(self.bridge)["error"]["code"], "native_bridge.capability_unavailable"
+        )
+        self.assertEqual(
+            self._reopen(NativeBridge(self.capabilities, open_code=lambda: ""))["error"]["code"],
+            "native_bridge.capability_unavailable",
+        )
+
+    def test_the_window_bridge_is_given_the_identitys_open_codes(self):
+        create = next(
+            node
+            for node in ast.walk(_main_function())
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "NativeBridge"
+        )
+        self.assertIn("open_code", [keyword.arg for keyword in create.keywords])
 
     def test_the_next_export_starts_where_the_last_one_landed(self):
         folder = self.home / "Manuskripte"

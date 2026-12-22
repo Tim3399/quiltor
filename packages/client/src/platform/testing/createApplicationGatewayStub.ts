@@ -77,6 +77,7 @@ export function createApplicationGatewayStub(
     identity: {
       current: () => notStubbed("identity.current"),
       logout: () => notStubbed("identity.logout"),
+      reopen: () => notStubbed("identity.reopen"),
       ...overrides.identity,
     },
     capabilities: {

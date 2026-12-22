@@ -22,6 +22,7 @@ const platform: PlatformGateway = {
   clipboard: { writeText: async () => undefined },
   externalNavigation: { open: () => undefined },
   files: { save: async () => ({ status: "saved" }) },
+  session: { openCode: async () => null },
 };
 
 afterEach(() => vi.unstubAllGlobals());

@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "session-reopen-3",
+  "operation": "session.reopen",
+  "payload": {}
+}

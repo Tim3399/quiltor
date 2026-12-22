@@ -21,6 +21,15 @@ export interface ExternalNavigationGateway {
   open(url: string): void;
 }
 
+export interface SessionGateway {
+  /**
+   * A one-time open code from the host, for signing the window in again without leaving the
+   * page. Null where the host has none (a browser tab signs in on the provider's page instead)
+   * or it failed.
+   */
+  openCode(): Promise<string | null>;
+}
+
 export interface FileGateway {
   save(name: string, content: Blob): Promise<SaveFileResult>;
 }
@@ -35,4 +44,5 @@ export interface PlatformGateway {
   readonly clipboard: ClipboardGateway;
   readonly externalNavigation: ExternalNavigationGateway;
   readonly files: FileGateway;
+  readonly session: SessionGateway;
 }
