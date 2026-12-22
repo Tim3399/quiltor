@@ -89,15 +89,6 @@ CORE = [
 ]
 
 
-def validate_checksum(path: Path, checksum: str) -> bool:
-    algorithm, expected = checksum.split(":", 1)
-    digest = hashlib.new(algorithm)
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest() == expected
-
-
 def install(path: Path) -> dict:
     temporary = path.with_suffix(".installing")
     temporary.unlink(missing_ok=True)

@@ -14,13 +14,9 @@ from quiltor.domain.story_world.entity_resolution import normalize_entity_name, 
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.story_world.time_system import (
     MAX_SAFE_INTEGER,
-    add_time,
-    calendar_date_to_time,
-    format_time,
     time_to_calendar_date,
 )
-from quiltor.domain.story_world.world_state import WorldStateError, history_for, state_at
-from tests.python.narrowing import present
+from quiltor.domain.story_world.world_state import WorldStateError, state_at
 
 FIXTURE = json.loads(
     (Path(__file__).parents[2] / "contracts/fixtures/story-world/world-state.v1.json").read_text(
@@ -121,26 +117,6 @@ class WorldStateRejectionTests(unittest.TestCase):
             state_at(self.figures, "nowhere")
         self.assertEqual(str(caught.exception), "Unknown timeline moment: 'nowhere'.")
 
-    def test_history_rejects_unknown_entities_and_predicates(self) -> None:
-        with self.assertRaises(WorldStateError) as caught:
-            history_for(self.figures, "nobody")
-        self.assertEqual(str(caught.exception), "Unknown entity: 'nobody'.")
-        with self.assertRaises(WorldStateError) as caught:
-            history_for(self.figures, "ada", "mood")
-        self.assertEqual(str(caught.exception), "Unsupported entity predicate: 'mood'.")
-
-    def test_a_predicate_limits_the_reported_changes(self) -> None:
-        full = history_for(self.figures, "ada")
-        for predicate in ("alive", "location"):
-            with self.subTest(predicate=predicate):
-                narrowed = history_for(self.figures, "ada", predicate)
-                for entry in narrowed:
-                    self.assertEqual(set(entry["changes"]), {predicate})
-                self.assertEqual(
-                    [entry["momentId"] for entry in narrowed],
-                    [entry["momentId"] for entry in full if predicate in entry["changes"]],
-                )
-
     def test_an_invalid_aggregate_is_refused_before_projection(self) -> None:
         self.figures["timeline"][0]["position"] = "first"
         with self.assertRaises(WorldStateError) as caught:
@@ -173,19 +149,6 @@ class TimeSystemRejectionTests(unittest.TestCase):
         with self.assertRaises(error) as caught:
             call(*args)
         self.assertEqual(str(caught.exception), message)
-
-    def test_add_time_rejects_overflow_and_non_integers(self) -> None:
-        self.assertEqual(add_time(MAX_SAFE_INTEGER - 1, 1), MAX_SAFE_INTEGER)
-        self.assertRaisesMessage(
-            OverflowError,
-            "Canonical time exceeds JavaScript's safe integer range.",
-            add_time,
-            MAX_SAFE_INTEGER,
-            1,
-        )
-        self.assertRaisesMessage(
-            TypeError, "Canonical time and delta must be integers.", add_time, 1, 1.5
-        )
 
     def test_epoch_fields_must_be_safe_integers(self) -> None:
         self.assertRaisesMessage(
@@ -222,13 +185,6 @@ class TimeSystemRejectionTests(unittest.TestCase):
     def test_relative_time_has_no_calendar_date(self) -> None:
         self.assertIsNone(time_to_calendar_date(5, {"kind": "relative"}))
         self.assertIsNone(time_to_calendar_date(5, {}))
-        self.assertRaisesMessage(
-            ValueError,
-            "Relative time does not have calendar dates.",
-            calendar_date_to_time,
-            {"year": 1, "month": 1, "day": 1},
-            {},
-        )
 
     def test_gregorian_projection_outside_the_supported_range_is_refused(self) -> None:
         self.assertRaisesMessage(
@@ -239,7 +195,7 @@ class TimeSystemRejectionTests(unittest.TestCase):
             _gregorian(),
         )
 
-    def test_unknown_kinds_and_units_are_refused_in_both_directions(self) -> None:
+    def test_unknown_kinds_and_units_are_refused(self) -> None:
         self.assertRaisesMessage(
             ValueError,
             "Unknown time system kind: lunar",
@@ -247,50 +203,9 @@ class TimeSystemRejectionTests(unittest.TestCase):
             0,
             {"kind": "lunar"},
         )
-        self.assertRaisesMessage(
-            ValueError,
-            "Unknown time system kind: lunar",
-            calendar_date_to_time,
-            {"year": 1, "month": 1, "day": 1},
-            {"kind": "lunar"},
-        )
         hourly = _gregorian(unit="hour")
         self.assertRaisesMessage(
             ValueError, "Calendar projections require day units.", time_to_calendar_date, 0, hourly
-        )
-        self.assertRaisesMessage(
-            ValueError,
-            "Calendar projections require day units.",
-            calendar_date_to_time,
-            {"year": 1, "month": 1, "day": 1},
-            hourly,
-        )
-
-    def test_a_calendar_date_needs_integer_year_month_and_day(self) -> None:
-        for value in (None, {"year": 1}, {"year": 1, "month": 1}, 5):
-            with self.subTest(value=value):
-                self.assertRaisesMessage(
-                    ValueError,
-                    "A calendar date needs year, month and day.",
-                    calendar_date_to_time,
-                    value,
-                    _gregorian(),
-                )
-        self.assertRaisesMessage(
-            ValueError,
-            "Calendar date components must be integers.",
-            calendar_date_to_time,
-            {"year": 1, "month": "1", "day": 1},
-            _gregorian(),
-        )
-
-    def test_an_impossible_gregorian_date_is_refused(self) -> None:
-        self.assertRaisesMessage(
-            ValueError,
-            "Invalid Gregorian date.",
-            calendar_date_to_time,
-            {"year": 2024, "month": 2, "day": 30},
-            _gregorian(),
         )
 
     def test_a_custom_calendar_needs_months_with_positive_day_counts(self) -> None:
@@ -309,65 +224,6 @@ class TimeSystemRejectionTests(unittest.TestCase):
                 self.assertRaisesMessage(
                     ValueError, message, time_to_calendar_date, 0, _custom(months=months)
                 )
-        self.assertRaisesMessage(
-            ValueError,
-            message,
-            calendar_date_to_time,
-            {"year": 1, "month": 1, "day": 1},
-            {"kind": "custom", "unit": "day"},
-        )
-
-    def test_custom_dates_must_lie_inside_the_calendar(self) -> None:
-        for value, message in (
-            ({"year": 1, "month": 0, "day": 1}, "Month is outside the custom calendar."),
-            ({"year": 1, "month": 3, "day": 1}, "Month is outside the custom calendar."),
-            ({"year": 1, "month": 1, "day": 0}, "Day is outside the custom month."),
-            ({"year": 1, "month": 1, "day": 11}, "Day is outside the custom month."),
-        ):
-            with self.subTest(value=value):
-                self.assertRaisesMessage(
-                    ValueError, message, calendar_date_to_time, value, _custom()
-                )
-
-    def test_custom_dates_round_trip_through_time(self) -> None:
-        system = _custom()
-        for time in (0, 9, 10, 29, 30, -1, -31):
-            with self.subTest(time=time):
-                projected = present(time_to_calendar_date(time, system))
-                self.assertEqual(
-                    calendar_date_to_time(
-                        {
-                            "year": projected.year,
-                            "month": projected.month,
-                            "day": projected.day,
-                        },
-                        system,
-                    ),
-                    time,
-                )
-
-    def test_formatting_rejects_non_integer_relative_time_and_formats_the_rest(self) -> None:
-        self.assertRaisesMessage(
-            TypeError, "Canonical time must be an integer.", format_time, 1.5, {"kind": "relative"}
-        )
-        self.assertEqual(format_time(0, {}), "t0")
-        self.assertEqual(format_time(3, {}), "t+3")
-        self.assertEqual(format_time(-3, {}), "t-3")
-
-    def test_default_templates_depend_on_the_kind(self) -> None:
-        self.assertEqual(
-            format_time(0, _gregorian(epochYear=2024, epochMonth=3, epochDay=9)), "2024-03-09"
-        )
-        self.assertEqual(format_time(0, _custom()), "1 Aster, 1")
-        self.assertEqual(format_time(0, _custom(eraAbbreviation="n.E.")), "1 Aster, 1 n.E.")
-
-    def test_unknown_placeholders_stay_literal_and_broken_templates_fall_back(self) -> None:
-        self.assertEqual(format_time(0, _custom(displayFormat="{day}/{nope}")), "1/{nope}")
-        fallback = format_time(0, _gregorian(displayFormat="{year:s}"))
-        self.assertEqual(fallback, "0001-01-01")
-        self.assertEqual(format_time(0, _gregorian(displayFormat="{year")), "0001-01-01")
-        self.assertEqual(format_time(0, _gregorian(displayFormat="")), "0001-01-01")
-        self.assertEqual(format_time(0, _gregorian(displayFormat=5)), "0001-01-01")
 
 
 if __name__ == "__main__":

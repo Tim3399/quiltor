@@ -8,11 +8,9 @@ import _isolation  # noqa: F401
 from quiltor.domain.story_world.world_state import (
     UNKNOWN,
     WorldStateError,
-    history_for,
     state_after,
     state_at,
     state_before,
-    state_diff,
 )
 
 FIXTURE = json.loads(
@@ -62,48 +60,6 @@ class WorldStateResolverTests(unittest.TestCase):
         state = state_at(self.figures, "prologue")
         self.assertEqual(state["entities"]["ben"]["alive"], UNKNOWN)
         self.assertEqual(state["entities"]["ben"]["location"], UNKNOWN)
-
-    def test_diff_reports_only_fields_that_changed(self):
-        diff = state_diff(self.figures, "prologue", "end")
-        self.assertEqual(
-            diff["entities"]["ada"],
-            {
-                "alive": {"from": True, "to": False},
-                "location": {"from": "harbor", "to": "tower"},
-            },
-        )
-        self.assertEqual(
-            diff["entities"]["ben"]["location"],
-            {"from": UNKNOWN, "to": "harbor"},
-        )
-        self.assertNotIn("active", diff["relationships"]["bond"])
-        self.assertEqual(
-            diff["relationships"]["bond"]["label"],
-            {"from": "Freunde", "to": "Rivalen"},
-        )
-
-    def test_entity_history_is_chronological_and_filterable(self):
-        self.assertEqual(
-            history_for(self.figures, "ada"),
-            [
-                {
-                    "momentId": "break",
-                    "time": 4,
-                    "position": 2,
-                    "changes": {"location": {"from": "harbor", "to": "tower"}},
-                },
-                {
-                    "momentId": "end",
-                    "time": 8,
-                    "position": 4,
-                    "changes": {"alive": {"from": True, "to": False}},
-                },
-            ],
-        )
-        self.assertEqual(
-            [item["momentId"] for item in history_for(self.figures, "ada", "alive")],
-            ["end"],
-        )
 
     def test_dangling_references_and_missing_canonical_time_are_errors(self):
         dangling = deepcopy(self.figures)

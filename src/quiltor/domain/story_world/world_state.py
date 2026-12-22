@@ -9,7 +9,6 @@ remain distinct without interpreting their ids as time.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 from typing import Literal, NamedTuple, TypedDict
 
 from quiltor.domain.json_values import JsonObject, as_array, as_object
@@ -46,24 +45,6 @@ class WorldState(TypedDict):
     phase: Phase
     entities: dict[str, EntityState]
     relationships: dict[str, RelationshipState]
-
-
-FieldChange = TypedDict("FieldChange", {"from": object, "to": object})
-
-
-class StateDiff(TypedDict):
-    fromMomentId: str
-    toMomentId: str
-    # Per object id, per field that differs.
-    entities: dict[str, dict[str, FieldChange]]
-    relationships: dict[str, dict[str, FieldChange]]
-
-
-class HistoryEntry(TypedDict):
-    momentId: str
-    time: int
-    position: int
-    changes: dict[str, FieldChange]
 
 
 class WorldStateError(ValueError):
@@ -236,67 +217,3 @@ def state_after(figures: Mapping[str, object], moment_id: str) -> WorldState:
         phase="after",
         inclusive=True,
     )
-
-
-def _changes(
-    before: Mapping[str, Mapping[str, object]], after: Mapping[str, Mapping[str, object]]
-) -> dict[str, dict[str, FieldChange]]:
-    """Per object id, the fields whose values differ between two projections."""
-
-    result: dict[str, dict[str, FieldChange]] = {}
-    for object_id in sorted(set(before) | set(after)):
-        left = before.get(object_id, {})
-        right = after.get(object_id, {})
-        changes: dict[str, FieldChange] = {
-            field: {"from": deepcopy(left.get(field)), "to": deepcopy(right.get(field))}
-            for field in sorted(set(left) | set(right))
-            if left.get(field) != right.get(field)
-        }
-        if changes:
-            result[object_id] = changes
-    return result
-
-
-def state_diff(figures: Mapping[str, object], moment_a: str, moment_b: str) -> StateDiff:
-    before = state_at(figures, moment_a)
-    after = state_at(figures, moment_b)
-    return {
-        "fromMomentId": moment_a,
-        "toMomentId": moment_b,
-        "entities": _changes(before["entities"], after["entities"]),
-        "relationships": _changes(before["relationships"], after["relationships"]),
-    }
-
-
-def history_for(
-    figures: Mapping[str, object], entity_id: str, predicate: str | None = None
-) -> list[HistoryEntry]:
-    aggregate, timeline = _validated(figures)
-    if entity_id not in {_text(node, "id") for node in _rows(aggregate.get("nodes"))}:
-        raise WorldStateError(f"Unknown entity: {entity_id!r}.")
-    if predicate not in {None, "alive", "location"}:
-        raise WorldStateError(f"Unsupported entity predicate: {predicate!r}.")
-
-    base = _project(aggregate, timeline, None, moment_id=None, phase="before", inclusive=False)[
-        "entities"
-    ][entity_id]
-    entries: list[HistoryEntry] = []
-    previous = base
-    for moment in timeline:
-        current = state_at(aggregate, moment.id)["entities"][entity_id]
-        changes: dict[str, FieldChange] = {
-            field: {"from": deepcopy(previous[field]), "to": deepcopy(current[field])}
-            for field in ("alive", "location")
-            if previous[field] != current[field] and (predicate is None or predicate == field)
-        }
-        if changes:
-            entries.append(
-                {
-                    "momentId": moment.id,
-                    "time": moment.time,
-                    "position": moment.position,
-                    "changes": changes,
-                }
-            )
-        previous = current
-    return entries

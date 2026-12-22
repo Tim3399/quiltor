@@ -32,7 +32,6 @@ from quiltor.infrastructure.writing_assistance.installer import (
     ReleaseWritingAssistanceInstaller,
     install_release_asset,
     required_space,
-    validate_checksum,
 )
 from quiltor.modules.writing_assistance import registry
 from quiltor.modules.writing_assistance.errors import (
@@ -176,16 +175,6 @@ class WritingAssistanceServiceTests(unittest.TestCase):
             with conn:
                 conn.execute("UPDATE metadata SET value='old' WHERE key='version'")
         self.assertIsNone(self.service.status()["coverage"])
-
-    def test_checksum_validation_rejects_stale_data(self):
-        path = Path(self.temp.name) / "source"
-        path.write_bytes(b"valid")
-        self.assertTrue(
-            validate_checksum(
-                path, "sha256:ec654fac9599f62e79e2706abef23dfb7c07c08185aa86db4d8695f0b718d1b3"
-            )
-        )
-        self.assertFalse(validate_checksum(path, "sha256:" + "0" * 64))
 
 
 class DictionarySchemaTests(unittest.TestCase):

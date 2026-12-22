@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any
 
 from quiltor.domain.json_values import as_array, as_object
 
@@ -31,15 +30,6 @@ class _Month:
     short_name: str
 
 
-def add_time(base_time: int, delta: int) -> int:
-    if type(base_time) is not int or type(delta) is not int:
-        raise TypeError("Canonical time and delta must be integers.")
-    result = base_time + delta
-    if any(abs(value) > MAX_SAFE_INTEGER for value in (base_time, delta, result)):
-        raise OverflowError("Canonical time exceeds JavaScript's safe integer range.")
-    return result
-
-
 def _integer(system: Mapping[str, object], key: str, default: int) -> int:
     value = system.get(key, default)
     if type(value) is not int:
@@ -47,18 +37,6 @@ def _integer(system: Mapping[str, object], key: str, default: int) -> int:
     if abs(value) > MAX_SAFE_INTEGER:
         raise ValueError(f"{key} exceeds the safe integer range.")
     return value
-
-
-def _parts(value: CalendarDate | Mapping[str, object]) -> tuple[int, int, int]:
-    if isinstance(value, CalendarDate):
-        return value.year, value.month, value.day
-    try:
-        year, month, day = value["year"], value["month"], value["day"]
-    except (KeyError, TypeError) as exc:
-        raise ValueError("A calendar date needs year, month and day.") from exc
-    if type(year) is not int or type(month) is not int or type(day) is not int:
-        raise ValueError("Calendar date components must be integers.")
-    return year, month, day
 
 
 def _months(system: Mapping[str, object]) -> list[_Month]:
@@ -144,70 +122,3 @@ def time_to_calendar_date(time_value: int, system: Mapping[str, object]) -> Cale
         str(weekday_item.get("name", "")),
         str(weekday_item.get("shortName", "")),
     )
-
-
-def calendar_date_to_time(
-    value: CalendarDate | Mapping[str, object], system: Mapping[str, object]
-) -> int:
-    kind = system.get("kind", "relative")
-    if kind == "relative":
-        raise ValueError("Relative time does not have calendar dates.")
-    if system.get("unit", "day") != "day":
-        raise ValueError("Calendar projections require day units.")
-    year, month, day = _parts(value)
-    epoch_time = _integer(system, "epochTime", 0)
-    epoch = (
-        _integer(system, "epochYear", 1),
-        _integer(system, "epochMonth", 1),
-        _integer(system, "epochDay", 1),
-    )
-    if kind == "gregorian":
-        try:
-            return epoch_time + (date(year, month, day) - date(*epoch)).days
-        except ValueError as exc:
-            raise ValueError("Invalid Gregorian date.") from exc
-    if kind != "custom":
-        raise ValueError(f"Unknown time system kind: {kind}")
-    months = _months(system)
-    return epoch_time + _ordinal(year, month, day, months) - _ordinal(*epoch, months)
-
-
-class _FormatValues(dict[str, Any]):
-    def __missing__(self, key: str) -> str:
-        return "{" + key + "}"
-
-
-def format_time(time_value: int, system: Mapping[str, object]) -> str:
-    kind = system.get("kind", "relative")
-    if kind == "relative":
-        if type(time_value) is not int:
-            raise TypeError("Canonical time must be an integer.")
-        return "t0" if time_value == 0 else f"t{time_value:+d}"
-    projected = time_to_calendar_date(time_value, system)
-    assert projected is not None  # noqa: S101 - type narrowing, not a runtime check
-    era_name = str(system.get("eraName", ""))
-    era_abbreviation = str(system.get("eraAbbreviation", ""))
-    values = _FormatValues(
-        year=projected.year,
-        month=projected.month,
-        day=projected.day,
-        monthName=projected.month_name,
-        monthShortName=projected.month_short_name,
-        weekdayName=projected.weekday_name,
-        weekdayShortName=projected.weekday_short_name,
-        eraName=era_name,
-        eraAbbreviation=era_abbreviation,
-        era=era_abbreviation or era_name,
-        time=time_value,
-    )
-    template = system.get("displayFormat")
-    if not isinstance(template, str) or not template:
-        template = (
-            "{year:04d}-{month:02d}-{day:02d}"
-            if kind == "gregorian"
-            else "{day} {monthName}, {year} {era}"
-        )
-    try:
-        return template.format_map(values).strip()
-    except (ValueError, TypeError):
-        return f"{projected.year:04d}-{projected.month:02d}-{projected.day:02d}"
