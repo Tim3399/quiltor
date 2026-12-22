@@ -241,7 +241,12 @@ def main() -> None:
     web_application.window_store_kept = storage.kept
 
     # The page hands its exports to this instead of downloading them itself.
-    native_bridge = NativeBridge(web_application.capabilities)
+    # `session.reopen` hands the page a fresh open code once its cookie is gone (T-460).
+    issue_open_code = getattr(web_application.identity, "issue_open_code", None)
+    native_bridge = NativeBridge(
+        web_application.capabilities,
+        open_code=(lambda: str(issue_open_code())) if callable(issue_open_code) else None,
+    )
     # A one-time open code in the first URL (S269-4, F-269-11): the server answers with
     # its cookie and a redirect to the same path without the code. Nothing else on this
     # machine knows it, so the loopback port alone no longer opens the worlds.

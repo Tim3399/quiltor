@@ -21,6 +21,14 @@ export interface ExternalNavigationGateway {
   open(url: string): void;
 }
 
+export interface SessionGateway {
+  /**
+   * Signs the window in again where the host can, without leaving the page. False where the
+   * host has no way (a browser tab signs in on the provider's page instead) or it failed.
+   */
+  reopen(): Promise<boolean>;
+}
+
 export interface FileGateway {
   save(name: string, content: Blob): Promise<SaveFileResult>;
 }
@@ -35,4 +43,5 @@ export interface PlatformGateway {
   readonly clipboard: ClipboardGateway;
   readonly externalNavigation: ExternalNavigationGateway;
   readonly files: FileGateway;
+  readonly session: SessionGateway;
 }

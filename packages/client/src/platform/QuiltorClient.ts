@@ -29,6 +29,7 @@ const unconfiguredPlatform: PlatformGateway = {
   clipboard: { writeText: notConfigured },
   externalNavigation: { open: notConfigured },
   files: { save: notConfigured },
+  session: { reopen: notConfigured },
 };
 const unconfiguredApplication = new Proxy({} as ApplicationGateway, {
   get: notConfigured,

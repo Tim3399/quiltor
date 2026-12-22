@@ -170,10 +170,35 @@ describe("typing after the session ended", () => {
     });
 
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
-    expect(open).toHaveBeenCalledWith("/login?ui_locales=de");
+    await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
 
     fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
     await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
+    );
+  });
+
+  // T-460: in the desktop window the system browser is a dead end (/login answers 403 there).
+  it("signs the desktop window in again on the spot and saves what was typed", async () => {
+    const save = vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(ended())
+      .mockResolvedValue(saved);
+    const open = vi
+      .spyOn(quiltorClient.platform.externalNavigation, "open")
+      .mockImplementation(() => undefined);
+    const reopen = vi.spyOn(quiltorClient.platform.session, "reopen").mockResolvedValue(true);
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await screen.findByRole("button", { name: "In neuem Tab anmelden" }, { timeout: 3000 });
+
+    fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
+
+    await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
+    expect(reopen).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
     );

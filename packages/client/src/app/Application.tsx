@@ -1239,7 +1239,14 @@ export function App() {
               retry={activeSave.retry}
               signInRequired={activeSave.signInRequired}
               draftKept={draftKept}
-              onSignIn={() => quiltorClient.platform.externalNavigation.open(loginUrl(locale))}
+              onSignIn={() => {
+                // The desktop window signs itself in again and goes on writing; anywhere else
+                // the provider's page opens in a new tab (T-460).
+                void quiltorClient.platform.session.reopen().then((reopened) => {
+                  if (reopened) activeSave.retry();
+                  else quiltorClient.platform.externalNavigation.open(loginUrl(locale));
+                });
+              }}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}
               theme={theme}
               onTheme={toggleTheme}
