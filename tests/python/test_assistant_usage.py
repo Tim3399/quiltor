@@ -6,8 +6,8 @@ import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing
 from collections.abc import Callable
+from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
