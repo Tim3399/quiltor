@@ -15,9 +15,11 @@ import unittest
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.domain.storyboard import model
 from quiltor.domain.storyboard.model import (
     MAX_BOARDS,
     MAX_EDGES,
@@ -337,6 +339,14 @@ class ValidStoryboardDocumentTests(unittest.TestCase):
         for name, mutate in REJECTIONS.items():
             with self.subTest(case=name):
                 self.assertFalse(valid_storyboard_document(build(mutate)))
+
+    def test_a_note_holds_at_most_the_shared_number_of_references(self):
+        # Lowered, because ten thousand real references take this validator seconds.
+        document = build(_second_note_reference())
+        with patch.object(model, "MAX_NOTE_REFERENCES", 2):
+            self.assertTrue(valid_storyboard_document(document))
+        with patch.object(model, "MAX_NOTE_REFERENCES", 1):
+            self.assertFalse(valid_storyboard_document(document))
 
 
 if __name__ == "__main__":
