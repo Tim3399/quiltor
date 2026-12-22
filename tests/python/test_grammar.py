@@ -454,6 +454,30 @@ class SectionedGrammarCheckTests(unittest.TestCase):
         )
         self.assertEqual(result["issues"][0]["from"], len(first) + 2)
 
+    def test_a_match_at_the_very_end_counts_in_utf16_units(self):
+        # The emoji is two UTF-16 units: the match ends at unit 12 of a text of 11 characters.
+        text = "\U0001f30a ein Brief"
+        issues = self._check(text, "ein Brief")["issues"]
+        self.assertEqual([(issue["from"], issue["to"]) for issue in issues], [(3, 12)])
+
+    def test_a_match_past_the_end_is_dropped(self):
+        reply = {"matches": [{"offset": 3, "length": length} for length in (9, 10)]}
+        with (
+            patch.dict(os.environ, self.ENABLED, clear=False),
+            patch("urllib.request.urlopen", return_value=_Response(json.dumps(reply).encode())),
+        ):
+            issues = self.manager.check("de-DE", "\U0001f30a ein Brief", [])["issues"]
+        self.assertEqual([issue["to"] for issue in issues], [12])
+
+    def test_a_lone_surrogate_never_reaches_the_server(self):
+        with (
+            patch.dict(os.environ, self.ENABLED, clear=False),
+            patch("urllib.request.urlopen") as request,
+            self.assertRaises(UnicodeEncodeError),
+        ):
+            self.manager.check("de-DE", "ein \ud83c Brief", [])
+        request.assert_not_called()
+
     def test_one_failed_section_fails_the_whole_check(self):
         text = ("Satz. " * 3_000 + "\n\n") * 3
         calls = []

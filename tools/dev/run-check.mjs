@@ -18,10 +18,11 @@ import { pathToFileURL } from "node:url";
  * be run by hand. LINKS is the only place that lists them; run-check.test.mjs compares it
  * with the chain `check` used to be.
  *
- * Why they may run side by side: no link writes into the tree. The format links only
+ * Why they may run side by side: no link writes into the sources. The format links only
  * check (`biome format`, `ruff format --check`, `prettier --check`, `cargo fmt --check`),
  * ruff and biome do not fix, and the node --test links write nothing. The tools that keep
- * a cache (eslint, pyright, knip) each use their own directory. What is shared is the CPU,
+ * a cache (eslint, pyright, knip, tsc) each use their own files; `tsc -b` emits nothing but
+ * its ignored *.tsbuildinfo. What is shared is the CPU,
  * which is why the number of simultaneous links is capped (QUILTOR_CHECK_JOBS overrides).
  *
  * One thing has to happen before they start: when rust-toolchain.toml names components the
@@ -40,6 +41,7 @@ export const LINKS = [
   "check:i18n",
   "check:readme-screenshots",
   "check:platform",
+  "check:types",
   "check:icons",
   "lint:biome",
   "lint:eslint",

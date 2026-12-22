@@ -13,7 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.bootstrap import build_identity, build_web_application
+from quiltor.bootstrap import build_identity
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
@@ -25,7 +25,6 @@ from quiltor.infrastructure.identity.runtime import (
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.assistant.jobs import AssistantJobRunner
 from quiltor.modules.assistant.ports import ClientJobRunning
 from quiltor.modules.identity.auth import MAX_ROLES, extract_roles
@@ -39,23 +38,13 @@ from tests.python.test_assistant_jobs import (
     SilentLogger,
     TestMetrics,
 )
+from tests.python.web_support import build_test_application, make_directories
 
 
 def _cookie_name_value(set_cookie_header: str) -> tuple[str, str]:
     first = set_cookie_header.split(";", 1)[0]
     name, value = first.split("=", 1)
     return name, value
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
 
 
 # The suite builds the real adapters, and reaches past the ports to reset and expire them.
@@ -65,19 +54,6 @@ def _render_tokens(application) -> InMemoryRenderTokenStore:
 
 def _sessions(application) -> StdlibIdentityGateway:
     return cast(StdlibIdentityGateway, application.identity.auth)
-
-
-def _build_test_application(selected_identity, directories: AppDirectories):
-    assistant_services = AssistantServices(MagicMock(), MagicMock())
-    with patch(
-        "quiltor.bootstrap.web.build_assistant_services",
-        return_value=assistant_services,
-    ):
-        return build_web_application(
-            identity=selected_identity,
-            ensure_assistant_installed=False,
-            app_directories=directories,
-        )
 
 
 def _assert_icons_served(test: unittest.TestCase, port: int, headers: dict | None = None) -> None:
@@ -131,7 +107,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
             },
         )
         self.environment_patch.start()
-        self.directories = _directories(root)
+        self.directories = make_directories(root)
 
         selected_identity = build_identity(
             True,
@@ -139,7 +115,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
             client_id="quiltor-demo",
             client_secret="s3cret",
         )
-        self.application = _build_test_application(selected_identity, self.directories)
+        self.application = build_test_application(selected_identity, self.directories)
         self.assertEqual(self.application.data_directory, root.resolve())
         self.application.prepare()
         self.auth = _sessions(self.application)
@@ -193,6 +169,16 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         set_cookies = [v for k, v in response_headers if k.lower() == "set-cookie"]
         conn.close()
         return resp.status, dict(response_headers), raw, set_cookies
+
+    def _create_world(self, session: str, title: str = "Welt") -> str:
+        status, _, body, _ = self._request(
+            "POST",
+            "/api/worlds/create",
+            body={"title": title, "backupUrl": ""},
+            cookies={"quiltor_session": session},
+        )
+        self.assertEqual(status, 200, body)
+        return json.loads(body)["world"]["id"]
 
     def _login(
         self,
@@ -543,16 +529,6 @@ class ClientEngineJobTests(_LiveAuthServerTestCase):
         )
         self.application.assistant_services = AssistantServices(runtime, runner)
 
-    def _create_world(self, session: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
-
     def _post(self, session: str, world_id: str, engine: dict[str, Any], key: str):
         status, _, body, _ = self._request(
             "POST",
@@ -615,16 +591,6 @@ class PremiumGateTests(_LiveAuthServerTestCase):
     def setUp(self):
         super().setUp()
         self.application.assistant_services = _assistant_fakes()
-
-    def _create_world(self, session: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
 
     def _post_job(self, session: str, world_id: str):
         status, _, body, _ = self._request(
@@ -897,8 +863,8 @@ class RenderTokenTests(unittest.TestCase):
             os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
         )
         self.environment_patch.start()
-        self.application = _build_test_application(
-            build_identity(False), _directories(Path(self.temp.name))
+        self.application = build_test_application(
+            build_identity(False), make_directories(Path(self.temp.name))
         )
         _render_tokens(self.application).clear()
 
@@ -928,14 +894,14 @@ class RenderTokenTests(unittest.TestCase):
 
 class RenderTokenHttpTests(_LiveAuthServerTestCase):
     def test_web_application_instances_do_not_share_security_state(self):
-        other = _build_test_application(
+        other = build_test_application(
             build_identity(
                 True,
                 issuer="https://kc.example.com/realms/quiltor",
                 client_id="quiltor-demo",
                 client_secret="s3cret",
             ),
-            _directories(Path(self.temp.name) / "other"),
+            make_directories(Path(self.temp.name) / "other"),
         )
         try:
             token = self.application.issue_render_token("user-alice")
@@ -980,9 +946,9 @@ class LocalIdentityServerTest(unittest.TestCase):
             os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
         )
         self.environment_patch.start()
-        self.directories = _directories(root)
+        self.directories = make_directories(root)
 
-        self.application = _build_test_application(build_identity(False), self.directories)
+        self.application = build_test_application(build_identity(False), self.directories)
         self.application.prepare()
         self.token = cast(LocalIdentity, self.application.identity).token
 
@@ -1304,16 +1270,6 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         jobs.submit.side_effect = lambda **kwargs: self.store.submit(**kwargs)
         self.application.assistant_services = AssistantServices(runtime, jobs)
 
-    def _world(self, session: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
-
     def _job(self, session: str, world_id: str, key: str):
         status, _, body, _ = self._request(
             "POST",
@@ -1334,7 +1290,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
 
     def test_the_fourth_open_job_gets_429_with_the_limit(self):
         session = self._login("user-paid")
-        world_id = self._world(session)
+        world_id = self._create_world(session)
         for index in range(3):
             status, body = self._job(session, world_id, f"key-{index}")
             self.assertEqual(status, 202, body)
@@ -1346,7 +1302,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
 
     def test_a_retry_of_an_accepted_job_is_no_429_at_the_limit(self):
         session = self._login("user-paid")
-        world_id = self._world(session)
+        world_id = self._create_world(session)
         for index in range(3):
             self._job(session, world_id, f"key-{index}")
         status, body = self._job(session, world_id, "key-0")
@@ -1357,8 +1313,8 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         self.application.assistant_max_open_jobs = 1
         first = self._login("user-one")
         second = self._login("user-two")
-        first_world = self._world(first)
-        second_world = self._world(second)
+        first_world = self._create_world(first)
+        second_world = self._create_world(second)
         self.assertEqual(self._job(first, first_world, "key-a")[0], 202)
         status, body = self._job(first, first_world, "key-b")
         self.assertEqual(status, 429, body)
@@ -1367,7 +1323,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
 
     def test_status_without_the_role_is_exactly_the_hint_payload(self):
         session = self._login("user-free", roles=())
-        world_id = self._world(session)
+        world_id = self._create_world(session)
         status, body = self._status(session, world_id)
         self.assertEqual(status, 200, body)
         self.assertEqual(
@@ -1384,7 +1340,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
 
     def test_status_with_the_role_has_the_runtime_fields_and_premium(self):
         session = self._login("user-paid")
-        world_id = self._world(session)
+        world_id = self._create_world(session)
         status, body = self._status(session, world_id)
         self.assertEqual(status, 200, body)
         self.assertIs(body["premium"], True)

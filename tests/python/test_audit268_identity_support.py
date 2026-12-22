@@ -45,9 +45,9 @@ from quiltor.infrastructure.identity.runtime import (
     StdlibIdentityGateway,
     TokenEndpointRejected,
 )
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.auth import IdentityConfiguration
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.web_support import make_directories
 
 ISSUER = "https://kc.audit.test/realms/quiltor"
 CLIENT_ID = "quiltor-audit"
@@ -272,17 +272,6 @@ class LogCapture(logging.Handler):
 
     def text(self) -> str:
         return json.dumps(self.records, default=str)
-
-
-def make_directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
 
 
 def assistant_fakes() -> AssistantServices:

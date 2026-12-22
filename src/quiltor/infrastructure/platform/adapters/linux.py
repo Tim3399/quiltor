@@ -69,10 +69,11 @@ def process_start(pid: int) -> str | None:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
         # Field 22 of stat (start time in clock ticks) is the 20th after `comm`.
         return stat.rsplit(")", 1)[-1].split()[19]
-    return _ps_start(pid)
+    return ps_start(pid)
 
 
-def _ps_start(pid: int) -> str | None:
+def ps_start(pid: int) -> str | None:
+    """The start `ps` reports, on every POSIX system; None when the process is gone."""
     started = subprocess.run(
         ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
     ).stdout.strip()

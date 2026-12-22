@@ -1,7 +1,7 @@
 # Quiltor backup endpoint.
 #
-# A plain Python base, unlike the app image: this server is standard library
-# only (see server.py's module docstring), so there is nothing to install and
+# A plain Python base, unlike the app image: this server needs no third-party
+# package (see server.py's module docstring), so there is nothing to install and
 # nothing to build. If this file ever grows a `pip install`, the server has
 # gained a dependency it was not supposed to have.
 ARG BACKUP_BASE_IMAGE=python:3.12.13-slim-trixie@sha256:646fb0bca3dd3ea1bcc6feb72c17ed16eed6e10cffc732fcc1478bd3e7f02d7b
@@ -25,10 +25,11 @@ RUN useradd --create-home --shell /usr/sbin/nologin quiltor
 WORKDIR /app
 COPY services/backup-server/server.py ./
 # The service and application restore path execute this exact shared manifest
-# contract.  Copy only the stdlib-only contract module and the one stdlib-only
-# module it imports; namespace packages keep the backup image independent of the
-# rest of the application runtime. test_distribution imports this payload in
-# isolation, so a new import here fails there before it fails in a container.
+# contract.  Copy only the two app modules server.py imports, both stdlib-only:
+# the contract module and json_values, which the contract module imports too.
+# Namespace packages keep the backup image independent of the rest of the
+# application runtime. test_distribution imports this payload in isolation, so a
+# new import here fails there before it fails in a container.
 COPY src/quiltor/application/backup_manifest.py ./quiltor/application/backup_manifest.py
 COPY src/quiltor/domain/json_values.py ./quiltor/domain/json_values.py
 COPY services/backup-server/artifact-contract.json ./quiltor-backup-service.json
