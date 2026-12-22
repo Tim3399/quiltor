@@ -24,7 +24,7 @@ from quiltor.modules.assistant.ports import ClientJobRunning
 from quiltor.modules.assistant.usage_meter import UsageMeter
 
 
-@get("/api/assistant/status", world=True)
+@get("/api/assistant/status", world=True, passive=True)
 def status(handler, request: Request, app) -> None:
     if app.identity.multi_user and not app.identity.is_premium(request.session):
         # Without the role there is no assistant to describe, so nothing of the
