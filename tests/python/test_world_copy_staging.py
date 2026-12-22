@@ -141,6 +141,19 @@ class WorldCopyStagingTests(unittest.TestCase):
             self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
             self.assertTrue((folder / MARKER).is_file())
 
+    def test_an_old_copy_folder_without_a_valid_marker_stays(self):
+        # No version left one unmarked, so it may be a copy a person made (F-600-1).
+        for name, marker in (("unmarked", None), ("damaged", "not json")):
+            folder = self.temp / f"{COPY_PREFIX}{name}"
+            folder.mkdir()
+            (folder / "world.sqlite3").write_bytes(b"precious")
+            if marker is not None:
+                (folder / MARKER).write_text(marker, encoding="utf-8")
+            self.age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
+        swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
+        self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
+        self.assertEqual(len(list(self.temp.rglob("world.sqlite3"))), 2)
+
     def test_a_folder_without_the_quiltor_prefix_stays(self):
         names = ("tmpabc12345", "copy-quiltor-copy-x", "quiltor-copyx", COPY_PREFIX.upper() + "x")
         for name in names:
