@@ -494,5 +494,40 @@ class BackupProtocolTest(unittest.TestCase):
             self.reference.discover()
 
 
+class ResponseIntegerLimitTests(unittest.TestCase):
+    """The largest integer JSON readers hold exactly is the last one a server may answer with."""
+
+    LARGEST = 9_007_199_254_740_991
+
+    def test_an_account_beyond_the_safe_integers_is_refused(self):
+        def read_account(**changes):
+            answer = {
+                "accountId": ACCOUNT,
+                "access": "read-write",
+                "usedBytes": 0,
+                "limitBytes": None,
+                "deleteAfter": None,
+            }
+            with patch.object(remote, "_sync_json_request", return_value=answer | changes):
+                return remote.account("https://backup.example.test", MagicMock())
+
+        for key in ("usedBytes", "limitBytes"):
+            with self.subTest(key=key):
+                self.assertEqual(read_account(**{key: self.LARGEST})[key], self.LARGEST)
+                with self.assertRaises(SyncGatewayFailure):
+                    read_account(**{key: self.LARGEST + 1})
+
+    def test_a_generation_beyond_the_safe_integers_is_refused(self):
+        def read_generation(generation):
+            answer = {"generation": generation, "snapshotId": "a" * 64}
+            context = MagicMock(endpoint_url="https://backup.example.test")
+            with patch.object(remote, "_sync_json_request", return_value=answer):
+                return remote.sync_head(context, MagicMock())["generation"]
+
+        self.assertEqual(read_generation(self.LARGEST), self.LARGEST)
+        with self.assertRaises(SyncGatewayFailure):
+            read_generation(self.LARGEST + 1)
+
+
 if __name__ == "__main__":
     unittest.main()

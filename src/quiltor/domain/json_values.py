@@ -20,6 +20,9 @@ from typing import cast
 
 type JsonObject = dict[str, object]
 
+# The largest integer JavaScript, the other reader of these documents, holds exactly (2^53 - 1).
+MAX_SAFE_INTEGER = 9_007_199_254_740_991
+
 
 def as_object(value: object) -> JsonObject | None:
     """The value itself as a `JsonObject`, or None if it is not a dict with only str keys."""
@@ -55,4 +58,25 @@ def as_array(value: object) -> list[object] | None:
     return cast("list[object]", value)
 
 
-__all__ = ["JsonObject", "as_array", "as_mapping", "as_object"]
+def object_rows(value: object) -> list[JsonObject]:
+    """The objects of a decoded JSON list; other items are skipped, anything else is empty."""
+
+    return [row for item in as_array(value) or [] if (row := as_object(item)) is not None]
+
+
+def text_field(row: JsonObject, key: str) -> str:
+    """The string under `key`, or "" if it is missing or not a string."""
+
+    value = row.get(key)
+    return value if isinstance(value, str) else ""
+
+
+__all__ = [
+    "MAX_SAFE_INTEGER",
+    "JsonObject",
+    "as_array",
+    "as_mapping",
+    "as_object",
+    "object_rows",
+    "text_field",
+]

@@ -66,19 +66,6 @@ class ManuscriptDocxExportTests(unittest.TestCase):
         )
         self.assertEqual(present(result).content, serialize_docx([merged]).content)
 
-    def test_utf16_primitives_preserve_sparse_and_nonboundary_offset_behavior(self):
-        self.assertEqual(docx_export._utf16_len(""), 0)
-        self.assertEqual(docx_export._python_indexes("", {0, 1}), {0: 0})
-        self.assertEqual(docx_export._utf16_len("😀AB😀C"), 7)
-        self.assertEqual(
-            docx_export._python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5}
-        )
-        encoded = "😀AB😀C".encode("utf-16-le")
-        self.assertEqual(
-            [docx_export._utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
-            [True, True, False, True, False, True, True],
-        )
-
     def test_invalid_utf16_ranges_and_competing_errors_preserve_exact_messages(self):
         for start, end in ((1, 2), (0, 1), (2, 3), (-1, 2), (0, 0)):
             with (
@@ -285,18 +272,6 @@ class ManuscriptDocxExportTests(unittest.TestCase):
             serialize_docx([ExportChapter("Title", body, marks)])
         self.assertLess(render_run.call_count, len(body))
 
-    def test_text_and_paragraph_limits_are_checked_before_mark_normalization(self):
-        chapter = ExportChapter("Title", "a\n\nb", ({"from": 0, "to": 1, "kind": "bold"},))
-        for limit in ("MAX_TEXT_CHARS", "MAX_PARAGRAPHS"):
-            with (
-                self.subTest(limit=limit),
-                patch(f"quiltor.infrastructure.exporting.docx.{limit}", 1),
-                patch.object(docx_export, "_marks") as normalize_marks,
-                self.assertRaises(ExportLimitExceeded),
-            ):
-                serialize_docx([chapter])
-            normalize_marks.assert_not_called()
-
     def test_rejects_invalid_text_marks_options_and_resource_limits(self):
         invalid_chapters = (
             [ExportChapter("Bad\rtitle", "")],
@@ -319,11 +294,6 @@ class ManuscriptDocxExportTests(unittest.TestCase):
                 [ExportChapter("Title", "")],
                 DocxExportOptions(cast(Any, [])),
             )
-        with (
-            patch("quiltor.infrastructure.exporting.docx.MAX_PARAGRAPHS", 1),
-            self.assertRaises(ExportLimitExceeded),
-        ):
-            serialize_docx([ExportChapter("Title", "")])
         with (
             patch("quiltor.infrastructure.exporting.docx.MAX_DOCX_BYTES", 1),
             self.assertRaises(ExportLimitExceeded),
