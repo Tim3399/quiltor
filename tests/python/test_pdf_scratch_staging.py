@@ -15,7 +15,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from types import ModuleType
+from types import SimpleNamespace
 from typing import Any, NoReturn
 from unittest.mock import MagicMock, patch
 
@@ -66,16 +66,13 @@ def _end_in_wkwebview() -> None:
         def alloc(cls) -> NSObject:
             return cls()
 
-    appkit, foundation, webkit, objc = (
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        ModuleType("objc"),
-    )
+    appkit, foundation, webkit = MagicMock(), MagicMock(), MagicMock()
     appkit.NSObject = NSObject
-    objc.super = super  # type: ignore[attr-defined]
-    objc.python_method = lambda function: function  # type: ignore[attr-defined]
-    objc.selector = lambda function, **_options: function  # type: ignore[attr-defined]
+    objc = SimpleNamespace(
+        super=super,
+        python_method=lambda function: function,
+        selector=lambda function, **_options: function,
+    )
     saved: dict[str, str] = {}
     view = webkit.WKWebView.alloc.return_value.initWithFrame_configuration_.return_value
     operation = view.printOperationWithPrintInfo_.return_value
