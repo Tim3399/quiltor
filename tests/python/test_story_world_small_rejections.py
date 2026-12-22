@@ -17,6 +17,7 @@ from quiltor.domain.story_world.time_system import (
     time_to_calendar_date,
 )
 from quiltor.domain.story_world.world_state import WorldStateError, state_at
+from tests.python.narrowing import present
 
 FIXTURE = json.loads(
     (Path(__file__).parents[2] / "contracts/fixtures/story-world/world-state.v1.json").read_text(
@@ -224,6 +225,35 @@ class TimeSystemRejectionTests(unittest.TestCase):
                 self.assertRaisesMessage(
                     ValueError, message, time_to_calendar_date, 0, _custom(months=months)
                 )
+
+    def test_a_custom_epoch_outside_the_calendar_is_refused(self) -> None:
+        for epoch, message in (
+            ({"epochMonth": 0}, "Month is outside the custom calendar."),
+            ({"epochMonth": 3}, "Month is outside the custom calendar."),
+            ({"epochDay": 0}, "Day is outside the custom month."),
+            ({"epochDay": 11}, "Day is outside the custom month."),
+        ):
+            with self.subTest(epoch=epoch):
+                self.assertRaisesMessage(
+                    ValueError, message, time_to_calendar_date, 0, _custom(**epoch)
+                )
+
+    def test_a_custom_epoch_in_a_later_month_counts_the_months_before_it(self) -> None:
+        projected = present(time_to_calendar_date(0, _custom(epochMonth=2, epochDay=3)))
+        self.assertEqual(
+            (projected.year, projected.month, projected.day, projected.weekday), (1, 2, 3, None)
+        )
+
+    def test_the_weekday_advances_from_the_epoch_weekday(self) -> None:
+        system = _custom(
+            epochWeekday=1,
+            weekdays=[{"name": "Erst"}, {"name": "Zweit"}, {"name": "Dritt", "shortName": "Dr"}],
+        )
+        projected = present(time_to_calendar_date(1, system))
+        self.assertEqual(
+            (projected.weekday, projected.weekday_name, projected.weekday_short_name),
+            (2, "Dritt", "Dr"),
+        )
 
 
 if __name__ == "__main__":
