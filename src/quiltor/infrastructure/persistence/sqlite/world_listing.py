@@ -2,8 +2,8 @@
 
 Listing opens every world, the damaged ones among them. A connection that may write folds a
 pending log into the file when it closes and removes the log, which changes the evidence of a
-damaged world before anyone has set it aside. Where there is a pending log this read is
-read-only: it still sees what the log holds, and leaves the file and the log as they are.
+damaged world before anyone has set it aside. Where there is a pending log or journal this
+read is read-only: it still sees what the log holds, and leaves the file and the log as they are.
 """
 
 from __future__ import annotations

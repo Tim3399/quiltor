@@ -2,14 +2,14 @@
 
 A backup, its staged copy and a world copied from another machine are such files. SQLite
 3.54.0 (Apple's build) cannot open one with mode=ro. On an older SQLite these tests pass with
-and without the fix, except the one that guards a pending log.
+and without the fix, except those that guard a pending log or journal.
 """
 
 import shutil
 import sqlite3
 import tempfile
 import unittest
-from contextlib import closing
+from contextlib import closing, suppress
 from pathlib import Path
 
 import _isolation  # noqa: F401
@@ -93,6 +93,19 @@ class ReadingWithoutALogTest(unittest.TestCase):
         self.assertFalse(schema.initialize(world))
 
         self.assertEqual((world.read_bytes(), log.read_bytes()), before)
+
+    def test_listing_leaves_a_journal_beside_a_world_where_it_is(self):
+        self._fold_the_log()
+        world = self._alone(self.database, "journal")
+        journal = world.with_name(f"{world.name}-journal")
+        journal.write_bytes(b"J: an open rollback journal. " * 40)
+        before = world.read_bytes(), journal.read_bytes()
+
+        # Whether a read-only connection can read such a world depends on the SQLite version.
+        with suppress(sqlite3.Error):
+            listed_meta(world, ("schema_version",))
+
+        self.assertEqual((world.read_bytes(), journal.read_bytes()), before)
 
 
 if __name__ == "__main__":
