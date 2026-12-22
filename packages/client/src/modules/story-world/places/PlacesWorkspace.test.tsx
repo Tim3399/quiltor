@@ -1009,17 +1009,17 @@ describe("active expanded map chrome", () => {
     expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({ padding: 0.12, maxZoom: 1 });
   });
 
-  it("keeps a fitted level without a map clear of the minimap on a desktop-wide canvas (T-379)", async () => {
+  it("keeps the root level, which holds a map but has none of its own, clear of the minimap (T-379)", async () => {
     flowInstance.fitView.mockClear();
-    const burg = { id: "burg", type: "ort" as const, name: "Burg", x: 0, y: 0 };
-    const turm = { ...burg, id: "turm", name: "Turm", parentPlaceId: "burg" };
     render(
-      <ControlledPlaces initialState={{ nodes: [burg, turm], edges: [] }} onChange={vi.fn()} />,
+      <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Burg öffnen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Weltkarte öffnen" }));
     await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Welt" }));
+    await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledTimes(2));
     // The minimap's 150px, its 14px inset and the 10px gap stay below what is framed.
-    expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({
+    expect(flowInstance.fitView.mock.calls[1][0]).toMatchObject({
       padding: { x: 0.12, top: 0.12, bottom: "174px" },
     });
   });
