@@ -7,9 +7,9 @@ import {
   useInstanceCapabilities,
   useUserCapabilities,
 } from "../../shared/capabilities";
+import { formatMoment } from "../../shared/formatMoment";
 import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels } from "./engines/useEngineLabels";
-import { formatResetTime } from "./engineErrors";
 import { installPercent, installStepLabel } from "./installPhase";
 import type { AssistantUsage } from "./model";
 import type { AssistantAvailability, AssistantInstallState } from "./useAssistantAvailability";
@@ -137,7 +137,7 @@ export function AssistantStatusPanel({
           <p>
             {t(nearer === "day" ? "assistantUsageNoticeDay" : "assistantUsageNoticeMonth", {
               percent: nearShare.percent,
-              time: formatResetTime(nearShare.resetAt, locale),
+              time: formatMoment(nearShare.resetAt, locale),
             })}
           </p>
         </Alert>
