@@ -10,25 +10,14 @@ from quiltor.bootstrap import build_identity
 from quiltor.bootstrap.web import build_web_application
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.platform.ports import AppDirectories
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root / "data",
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
+from tests.python.web_support import make_directories
 
 
 class WebApplicationInstanceIsolationTests(unittest.TestCase):
     def test_composed_instances_keep_persistence_and_install_state_separate(self):
         with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
-            first_dirs = _directories(Path(first))
-            second_dirs = _directories(Path(second))
+            first_dirs = make_directories(Path(first), "data")
+            second_dirs = make_directories(Path(second), "data")
             first_app = build_web_application(
                 identity=build_identity(oidc_enabled=False, master_token="a" * 64),
                 ensure_assistant_installed=False,

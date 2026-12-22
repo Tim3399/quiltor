@@ -24,20 +24,9 @@ from quiltor.hosts.web import server
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.platform import system
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python.request_timeout import REQUEST_TIMEOUT
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
+from tests.python.web_support import make_directories
 
 
 def _application(root: Path, *, hosted: bool = False):
@@ -61,7 +50,7 @@ def _application(root: Path, *, hosted: bool = False):
         identity=identity,
         ensure_assistant_installed=False,
         inference=inference,
-        app_directories=_directories(root),
+        app_directories=make_directories(root),
     )
 
 

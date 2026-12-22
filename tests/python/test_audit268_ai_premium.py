@@ -51,16 +51,6 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
             runtime, cast(AssistantJobRunner, self.jobs)
         )
 
-    def _world(self, session: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
-
     def _submit(self, session: str, world: str, engine=None):
         body = {"worldId": world, "question": "Wer ist Tarek?", "mode": "chat"}
         if engine is not None:
@@ -76,7 +66,7 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
 
     def test_account_without_role_gets_403_and_nothing_is_stored(self):
         session = self._login("user-free", roles=())
-        world = self._world(session)
+        world = self._create_world(session)
         for engine in (None, {"kind": "server"}):
             status, body = self._submit(session, world, engine)
             self.assertEqual(status, 403, body)
@@ -87,7 +77,7 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
 
     def test_spellings_of_the_engine_never_fall_back_to_the_server(self):
         session = self._login("user-free", roles=())
-        world = self._world(session)
+        world = self._create_world(session)
         for engine in ("server", "Server", {"kind": "Server"}, {"kind": "server", "x": 1}, []):
             status, body = self._submit(session, world, engine)
             self.assertIn(status, {400, 403}, (engine, body))
