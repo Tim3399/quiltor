@@ -6,7 +6,9 @@ that package file. ``test_isolation.py`` fails when a module leaves the import o
 
 The process, and every process a test starts from it, gets a home folder of its own. In it
 QUILTOR_HOME is set and QUILTOR_DATA_DIR and QUILTOR_MODELS_DIR are not, so data, models,
-settings and sign-ins all lie below that one folder, in the layout most users have.
+settings and sign-ins all lie below that one folder, in the layout most users have. So does the
+temp folder: a test that ends a restore hard leaves the staging folder behind, and in the system
+temp it would stay there (T-571).
 """
 
 from __future__ import annotations
@@ -54,6 +56,8 @@ def isolated(environment: dict[str, str], root: Path) -> dict[str, str]:
     result = {name: value for name, value in environment.items() if name not in MACHINE_PATHS}
     _keep_tools_working(result, Path.home())
     home = root / "home"
+    # Short: a socket path below it may not be longer than about a hundred characters.
+    temp = str(root / "t")
     result.update(
         {
             ROOT_VARIABLE: str(root),
@@ -67,6 +71,9 @@ def isolated(environment: dict[str, str], root: Path) -> dict[str, str]:
             "XDG_CACHE_HOME": str(home / ".cache"),
             "XDG_DATA_HOME": str(home / ".local" / "share"),
             "XDG_STATE_HOME": str(home / ".local" / "state"),
+            "TMPDIR": temp,
+            "TEMP": temp,
+            "TMP": temp,
         }
     )
     return result
@@ -94,10 +101,11 @@ def _isolate() -> None:
         raise RuntimeError("Import _isolation before anything of quiltor's.")
     root = Path(tempfile.mkdtemp(prefix="quiltor-tests-")).resolve()
     environment = isolated(dict(os.environ), root)
-    for name in ("QUILTOR_HOME", "HOME", "APPDATA", "LOCALAPPDATA"):
+    for name in ("QUILTOR_HOME", "HOME", "APPDATA", "LOCALAPPDATA", "TMPDIR"):
         Path(environment[name]).mkdir(parents=True, exist_ok=True)
     os.environ.clear()
     os.environ.update(environment)
+    tempfile.tempdir = None  # mkdtemp above cached the system temp
     atexit.register(_remove, root, os.getpid())
 
 
