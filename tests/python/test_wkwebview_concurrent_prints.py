@@ -4,6 +4,9 @@ The engine is the real WKWebView and its print operation, so this runs on macOS 
 Every run is a process of its own: the failure is a segmentation fault.
 """
 
+# Optional platform imports cannot resolve where the type check runs: macOS only (pyobjc).
+# pyright: reportMissingImports=false
+
 from __future__ import annotations
 
 import contextlib
@@ -55,7 +58,7 @@ class _Page(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(_document(int(self.path.rsplit("/", 1)[1])))
 
-    def log_message(self, *_args: object) -> None:
+    def log_message(self, format: str, *args: object) -> None:
         pass
 
 
