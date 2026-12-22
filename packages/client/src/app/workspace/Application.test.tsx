@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import { capabilitiesStub, renderApp, themeStub } from "./applicationTestSupport";
+import { capabilitiesStub, renderApp, themeStub } from "./Application.testSupport";
 
 const actions = vi.hoisted(() => ({ close: vi.fn(), logout: vi.fn(async () => ({})) }));
 const capabilities = vi.hoisted(() => ({ signOut: true }));

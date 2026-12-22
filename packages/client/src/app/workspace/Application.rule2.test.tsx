@@ -5,7 +5,7 @@ import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import { documents, renderApp, themeStub, useOpenedWorld } from "./applicationTestSupport";
+import { documents, renderApp, themeStub, useOpenedWorld } from "./Application.testSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 // A world session that the test can make load again, with a selection that really moves.

@@ -16,7 +16,7 @@ import {
   type TypingSurfaceProps,
   themeStub,
   useOpenedWorld,
-} from "./applicationTestSupport";
+} from "./Application.testSupport";
 import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
 import { SAVE_SLOW_HINT_MS } from "./useSlowSave";
 

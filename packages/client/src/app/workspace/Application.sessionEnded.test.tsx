@@ -13,7 +13,7 @@ import {
   type TypingSurfaceProps,
   themeStub,
   useOpenedWorld,
-} from "./applicationTestSupport";
+} from "./Application.testSupport";
 import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
 
 // T-58 P7b: the session ends while the author types. Nothing typed may be lost.

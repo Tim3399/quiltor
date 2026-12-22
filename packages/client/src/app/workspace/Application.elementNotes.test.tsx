@@ -6,7 +6,7 @@ import type { ElementNoteTarget } from "../../modules/notes";
 import type { FigureState } from "../../modules/story-world";
 import { quiltorClient } from "../../platform";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import { renderApp, themeStub } from "./applicationTestSupport";
+import { renderApp, themeStub } from "./Application.testSupport";
 
 // T-177: a Storyboard reference card writes the one note of its element into the element's own
 // document. The surface is a stand-in that calls the same callback the Storyboard does.

@@ -5,7 +5,7 @@ import type { Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import { quiltorClient } from "../../platform";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import { renderApp, themeStub } from "./applicationTestSupport";
+import { renderApp, themeStub } from "./Application.testSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 // T-454: renaming a figure rewrites chapter texts. The surface is a stand-in that types and

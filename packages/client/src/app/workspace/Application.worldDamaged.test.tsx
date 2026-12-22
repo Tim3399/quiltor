@@ -11,7 +11,7 @@ import {
   type TypingSurfaceProps,
   themeStub,
   useOpenedWorld,
-} from "./applicationTestSupport";
+} from "./Application.testSupport";
 
 // T-439: the file of the open world is damaged. The author is told, and gets the text of this window.
 

@@ -3,7 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { loadVersionsDialog } from "../../modules/history";
 import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
-import { capabilitiesStub, renderApp, themeStub } from "./applicationTestSupport";
+import { capabilitiesStub, renderApp, themeStub } from "./Application.testSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 const shell = vi.hoisted(() => ({ syncAvailable: true as boolean | null }));

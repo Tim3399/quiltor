@@ -16,7 +16,7 @@ import {
   type TypingSurfaceProps,
   themeStub,
   useOpenedWorld,
-} from "./applicationTestSupport";
+} from "./Application.testSupport";
 import {
   DRAFT_LIFETIME_MS,
   type DraftHolder,
