@@ -9,6 +9,8 @@ const NO_WEBGPU =
   "Die KI im Browser braucht WebGPU, und dieser Browser bietet es nicht an. Ein aktueller Browser mit WebGPU auf einem Gerät mit Grafikchip kann es.";
 const TOO_LITTLE_MEMORY =
   "Der KI im Browser steht auf diesem Gerät nicht genug Speicher zur Verfügung. Auf einem Computer mit mehr Speicher kann sie laufen.";
+const GPU_TOO_LIMITED =
+  "Die KI im Browser braucht mehr Grafikfähigkeiten, als dieser Browser bereitstellt. In einem anderen aktuellen Browser auf diesem Gerät kann sie laufen.";
 const INTERRUPTED_REQUEST =
   "Die Seite wurde unerwartet beendet, während die KI im Browser an dieser Anfrage gearbeitet hat.";
 const INTERRUPTED_MODEL =
@@ -100,7 +102,7 @@ for (const { name, limits, notice } of [
   {
     name: "too few storage buffers per shader stage",
     limits: { ...ENOUGH, maxStorageBuffersPerShaderStage: 9 },
-    notice: NO_WEBGPU,
+    notice: GPU_TOO_LIMITED,
   },
 ]) {
   test(`${name}: the panel says so, offers no download and creates no job`, async ({

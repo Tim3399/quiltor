@@ -52,12 +52,17 @@ export function engineStarts(limits: GpuLimits | undefined): boolean {
   return (limits?.maxStorageBuffersPerShaderStage ?? MIN_STORAGE_BUFFERS) >= MIN_STORAGE_BUFFERS;
 }
 
-export type PlatformVerdict = "ok" | "no-webgpu" | "too-little-memory" | "unknown";
+export type PlatformVerdict =
+  | "ok"
+  | "no-webgpu"
+  | "too-little-memory"
+  | "gpu-too-limited"
+  | "unknown";
 
 /** What the GPU's state means for the browser engine. `unknown` holds nothing back. */
 export function platformVerdict(gpu: GpuState): PlatformVerdict {
   if (gpu === "ready") return "ok";
   if (gpu === "silent") return "unknown";
-  // `unsupported` reads as no WebGPU: the panel's note about this browser fits both.
+  if (gpu === "unsupported") return "gpu-too-limited";
   return gpu === "small" ? "too-little-memory" : "no-webgpu";
 }

@@ -11,6 +11,8 @@ export const assistantClientAi = {
     "The AI in the browser needs WebGPU, which this browser does not offer. A current browser with WebGPU on a device with a graphics chip can run it.",
   assistantEngineBrowserTooLittleMemory:
     "The AI in the browser does not have enough memory on this device. It can run on a computer with more memory.",
+  assistantEngineBrowserGpuTooLimited:
+    "The AI in the browser needs more graphics capabilities than this browser provides. It can run in another current browser on this device.",
   assistantEngineOwnKey: "Own key",
   errorAssistantClientJobRunning:
     "A job on your own AI is already running, perhaps in another tab or browser. If that is closed, the job ends by itself after a few minutes.",

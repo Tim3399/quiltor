@@ -62,7 +62,7 @@ describe("whether this device can run the shipped model (T-585)", () => {
       "one storage buffer per stage too few (Firefox on macOS)",
       offering({ ...FULL, maxStorageBuffersPerShaderStage: 9 }),
       MAC,
-      "no-webgpu",
+      "gpu-too-limited",
     ],
     [
       "just enough storage buffers per stage",
