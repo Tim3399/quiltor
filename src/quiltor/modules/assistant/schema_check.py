@@ -37,9 +37,14 @@ KEYWORDS = frozenset(
     }
 )
 
+# A temporary id. A grammar engine turns the pattern into the whole content of the JSON string,
+# so it must not match a quote, a backslash or a control character: with ``.*`` the string never
+# had to end, and everything behind the first tempId was generated unconstrained (T-585).
+TEMP_ID_PATTERN = r'^new:[^"\\\x00-\x1f]*$'
+
 # The only patterns the assistant schemas contain. A new one must be added here on purpose,
 # so that nobody hands an untrusted or catastrophic expression to `re` by accident.
-PATTERNS: dict[str, re.Pattern[str]] = {source: re.compile(source) for source in ("^new:.*$",)}
+PATTERNS: dict[str, re.Pattern[str]] = {TEMP_ID_PATTERN: re.compile(TEMP_ID_PATTERN)}
 
 MAX_DEPTH = 64
 
