@@ -125,8 +125,8 @@ after frontend source changes. CI compares tracked output; detecting newly gener
 assets remains pending. `/api/version` identifies the backend product version, not the loaded
 frontend. Deterministic frontend source-content metadata is not implemented yet.
 
-A version change reaching `main` triggers release building; an eligible successful build can
-trigger automatic publication. Release publication verifies the exact revision and artifact
+A push to `main` whose `VERSION` has no tag `v<VERSION>` triggers release building, with or
+without a version change; an eligible successful build can trigger automatic publication. Release publication verifies the exact revision and artifact
 digests and promotes existing artifacts without rebuilding. See
 [the release workflow boundary](../.github/workflows/README.md).
 
