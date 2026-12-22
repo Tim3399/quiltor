@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { extname, relative, resolve, sep } from "node:path";
+import { extname, relative, resolve } from "node:path";
 import { analyzeCssDesignDebtSource } from "./css_design_debt.mjs";
+import { isHexDigit, normalizedPath } from "./lib/source.mjs";
 
 export const scrollbarOwner = "packages/client/src/design/components/ScrollArea/ScrollArea.css";
 
@@ -8,10 +9,6 @@ const clientCssRoot = "packages/client/src";
 const scrollbarColorDeclaration = /(?:^|[;{}])\s*(scrollbar-color)\s*:/giu;
 const scrollbarWidthDeclaration = /(?:^|[;{}])\s*(scrollbar-width)\s*:/giu;
 const webkitScrollbarSelector = /::-webkit-scrollbar(?:-[\w-]+)?/giu;
-
-function normalizedPath(path) {
-  return path.split(sep).join("/");
-}
 
 function isRepositoryPath(file, repositoryPath) {
   const normalized = normalizedPath(file);
@@ -24,10 +21,6 @@ function sourceLine(source, index) {
     if (source[cursor] === "\n") line += 1;
   }
   return line;
-}
-
-function isHexDigit(character) {
-  return character !== undefined && /[\dA-Fa-f]/u.test(character);
 }
 
 function decodeEscape(source, index) {

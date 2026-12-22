@@ -1,5 +1,3 @@
-import { resolve } from "node:path";
-import { API } from "typescript/unstable/sync";
 import {
   isArrayLiteralExpression,
   isAsExpression,
@@ -12,16 +10,14 @@ import {
   isStringLiteral,
   isVariableStatement,
 } from "typescript/unstable/ast/is";
+import { createSourceParser } from "./lib/ts_source.mjs";
 
-const compiler = new API({ cwd: process.cwd() });
-let compilerSnapshot;
-const openFiles = new Set();
+const parser = createSourceParser({
+  notParsed: "TypeScript did not parse the current locale registry",
+  syntaxErrors: "TypeScript reported syntax errors in locale registry",
+});
 
-export function closeLocaleRegistryParser() {
-  compilerSnapshot?.dispose();
-  compilerSnapshot = undefined;
-  compiler.close();
-}
+export const closeLocaleRegistryParser = parser.close;
 
 function unwrapExpression(node) {
   let current = node;
@@ -34,25 +30,6 @@ function unwrapExpression(node) {
     current = current.expression;
   }
   return current;
-}
-
-function parseCurrentSource(file, source) {
-  const absolute = resolve(file);
-  const nextSnapshot = compiler.updateSnapshot(
-    openFiles.has(absolute) ? { fileChanges: { invalidateAll: true } } : { openFiles: [absolute] },
-  );
-  compilerSnapshot?.dispose();
-  compilerSnapshot = nextSnapshot;
-  openFiles.add(absolute);
-  const project = compilerSnapshot.getDefaultProjectForFile(absolute);
-  const sourceFile = project?.program.getSourceFile(absolute);
-  if (!project || !sourceFile || sourceFile.text !== source) {
-    throw new Error(`TypeScript did not parse the current locale registry ${absolute}`);
-  }
-  if (project.program.getSyntacticDiagnostics(absolute).length) {
-    throw new Error(`TypeScript reported syntax errors in locale registry ${absolute}`);
-  }
-  return sourceFile;
 }
 
 function propertyName(property) {
@@ -68,7 +45,7 @@ export function analyzeLocaleRegistry({ file, source, expectedLocales }) {
   const violations = [];
   let sourceFile;
   try {
-    sourceFile = parseCurrentSource(file, source);
+    sourceFile = parser.parse(file, source);
   } catch (error) {
     return { locales: [], violations: [String(error)] };
   }
