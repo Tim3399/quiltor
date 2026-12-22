@@ -41,7 +41,15 @@ Ledger API (fixed by D-584-a; parts b, c and g build on it):
 * `fold(before_period_start, keep_totals_months, now, period_start_of)`: detail rows that
   started before `before_period_start` are added to `usage_periods` and deleted; totals of
   periods before the one that holds `now` minus `keep_totals_months` months are deleted.
+  Rows are folded in batches of `FOLD_BATCH_ROWS`, each in a transaction of its own, so
+  other calls write between them and no more than one batch is held in memory.
 * `connect_read_only(path)`: a `mode=ro` connection for the operator report.
+
+A ledger that cannot be used. A newer schema version or a damaged file raises at the open.
+With `on_unavailable` it does not: the ledger reports the reason once and then refuses
+`reserve`, `totals` and `user_totals` with `UsageRefused(USAGE_UNAVAILABLE)`, records
+nothing and leaves the file alone. A database error of those three calls after a good open
+is refused and reported the same way.
 """
 
 from __future__ import annotations
@@ -56,6 +64,7 @@ from pathlib import Path
 
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 from quiltor.modules.assistant.usage_cost import UsageTokens
+from quiltor.modules.assistant.usage_meter import USAGE_UNAVAILABLE, UsageRefused
 
 FILE_NAME = "assistant-usage.sqlite3"
 
@@ -67,12 +76,23 @@ BASELINE_SCHEMA_VERSION = 1
 OPEN = "open"
 SETTLED = "settled"
 ABANDONED = "abandoned"
-OUTCOMES = frozenset({"ok", "incomplete", "timeout", "error", "refused_limit"})
+OUTCOMES = frozenset({"ok", "incomplete", "timeout", "error"})
+
+#: Detail rows one transaction of `fold` moves into the period totals.
+FOLD_BATCH_ROWS = 1000
+#: The longest keep of period totals `fold` computes with: a longer one keeps them all, and
+#: a boundary far enough back would fall before the first year of the calendar.
+MAX_KEEP_TOTALS_MONTHS = 1200
+
+#: Why a ledger is unusable, as given to `on_unavailable`.
+NEWER_VERSION = "newer_version"
+UNREADABLE = "unreadable"
 
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 
-#: What a row counts in a sum: its hold while it is open, then its cost.
-_COST = "CASE WHEN state='open' THEN held_micro ELSE cost_micro END"
+#: What a row counts in a sum. `cost_micro` is the hold while the row is open (see above); the
+#: operator report sums the same column.
+_COST = "cost_micro"
 
 
 def ledger_path(data_dir: Path) -> Path:
@@ -95,6 +115,10 @@ def _months_before(moment: datetime, months: int) -> datetime:
     year, month = divmod(index, 12)
     day = min(moment.day, calendar.monthrange(year, month + 1)[1])
     return moment.replace(year=year, month=month + 1, day=day)
+
+
+class NewerLedgerError(RuntimeError):
+    """The ledger was written by a later version of Quiltor."""
 
 
 def _table_exists(conn: sqlite3.Connection, name: str) -> bool:
@@ -126,7 +150,7 @@ def _step_2(conn: sqlite3.Connection) -> None:
               price_version TEXT NOT NULL,
               outcome TEXT CHECK (
                 outcome IS NULL
-                OR outcome IN ('ok','incomplete','timeout','error','refused_limit')
+                OR outcome IN ('ok','incomplete','timeout','error')
               ),
               runner TEXT NOT NULL DEFAULT ''
             )
@@ -204,21 +228,57 @@ def connect_read_only(path: Path) -> sqlite3.Connection:
 class AssistantUsageLedger:
     """SQLite persistence of the usage ledger, with atomic reserve and settle."""
 
-    def __init__(self, path: Path, *, clock: Callable[[], datetime] | None = None):
+    def __init__(
+        self,
+        path: Path,
+        *,
+        clock: Callable[[], datetime] | None = None,
+        on_unavailable: Callable[[str], None] | None = None,
+    ):
         self.path = path
+        self._on_unavailable = on_unavailable
+        self._reported = False
+        #: None while the ledger can be used; else `NEWER_VERSION` or `UNREADABLE`.
+        self.problem: str | None = None
         self._clock = clock or (lambda: datetime.now(UTC))
         #: Runs between the sum and the insert of `reserve`, inside its transaction. Tests only.
         self.before_insert: Callable[[], None] | None = None
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        retry_colliding_start(self._migrate)
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            retry_colliding_start(self._migrate)
+        except (NewerLedgerError, sqlite3.Error, OSError, ValueError) as exc:
+            if on_unavailable is None:
+                raise
+            self.problem = NEWER_VERSION if isinstance(exc, NewerLedgerError) else UNREADABLE
+            self._report(self.problem)
+
+    def _report(self, reason: str) -> None:
+        if self._on_unavailable is not None and not self._reported:
+            self._reported = True
+            self._on_unavailable(reason)
+
+    @contextmanager
+    def _refusing(self) -> Iterator[None]:
+        """Turn an unusable ledger into the refusal of the server engine."""
+        if self.problem is not None:
+            raise UsageRefused(USAGE_UNAVAILABLE)
+        try:
+            yield
+        except sqlite3.Error as exc:
+            self._report(UNREADABLE)
+            raise UsageRefused(USAGE_UNAVAILABLE) from exc
 
     # -- connection and schema ------------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.path, timeout=15)
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = FULL")
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.execute("PRAGMA synchronous = FULL")
+        except sqlite3.Error:
+            conn.close()
+            raise
         return conn
 
     @contextmanager
@@ -239,7 +299,7 @@ class AssistantUsageLedger:
             row = conn.execute("SELECT value FROM meta WHERE key='schema_version'").fetchone()
             version = int(row["value"]) if row is not None else BASELINE_SCHEMA_VERSION
             if version > SCHEMA_VERSION:
-                raise RuntimeError(
+                raise NewerLedgerError(
                     f"{self.path.name} has schema version {version}; this version of Quiltor "
                     f"knows {SCHEMA_VERSION}."
                 )
@@ -299,14 +359,14 @@ class AssistantUsageLedger:
 
     def totals(self, owner_sub: str, host: str, windows: UsageWindows) -> UsageTotals:
         """The cost of the user's day, the user's period and the host's period."""
-        with self._connection() as conn:
+        with self._refusing(), self._connection() as conn:
             return self._totals(conn, owner_sub, host, windows)
 
     def user_totals(
         self, owner_sub: str, day_start: datetime, period_start: datetime
     ) -> tuple[int, int]:
         """The cost of one account's day and period, from its own rows only."""
-        with self._connection() as conn:
+        with self._refusing(), self._connection() as conn:
             row = conn.execute(
                 f"""
                 SELECT
@@ -348,7 +408,7 @@ class AssistantUsageLedger:
         """
         if held_micro < 0:
             raise ValueError("held_micro must not be negative.")
-        with self._connection() as conn:
+        with self._refusing(), self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             totals = None
             if windows is not None:
@@ -405,6 +465,8 @@ class AssistantUsageLedger:
                 tokens.cache_write_tokens,
             )
         )
+        if self.problem is not None:
+            return False
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(
@@ -424,6 +486,8 @@ class AssistantUsageLedger:
     )
 
     def _abandon(self, condition: str, runner: str) -> int:
+        if self.problem is not None:
+            return 0
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             cursor = conn.execute(self._ABANDON + condition, (_stamp(self._clock()), runner))
@@ -459,7 +523,27 @@ class AssistantUsageLedger:
         """
         if keep_totals_months < 1:
             raise ValueError("keep_totals_months must be at least 1.")
+        if self.problem is not None:
+            return FoldResult(folded_calls=0, deleted_totals=0)
         cutoff = _stamp(before_period_start)
+        folded = 0
+        while True:
+            moved = self._fold_batch(cutoff, period_start_of)
+            folded += moved
+            if moved < FOLD_BATCH_ROWS:
+                break
+        months = min(keep_totals_months, MAX_KEEP_TOTALS_MONTHS)
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            deleted = conn.execute(
+                "DELETE FROM usage_periods WHERE period_start < ?",
+                (_stamp(period_start_of(_months_before(now, months))),),
+            ).rowcount
+        return FoldResult(folded_calls=folded, deleted_totals=deleted)
+
+    def _fold_batch(self, cutoff: str, period_start_of: Callable[[datetime], datetime]) -> int:
+        """Move the oldest `FOLD_BATCH_ROWS` rows before `cutoff` into the totals, in one
+        transaction: a row is either still a detail row or counted in its total."""
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
@@ -468,8 +552,10 @@ class AssistantUsageLedger:
                        output_tokens, cache_read_tokens, cache_write_tokens
                 FROM usage_calls
                 WHERE started_at < ? AND state != 'open'
+                ORDER BY started_at
+                LIMIT ?
                 """,
-                (cutoff,),
+                (cutoff, FOLD_BATCH_ROWS),
             ).fetchall()
             sums: dict[tuple[str, str, str, str], list[int]] = {}
             for row in rows:
@@ -499,24 +585,25 @@ class AssistantUsageLedger:
                 [(*key, *total) for key, total in sums.items()],
             )
             conn.executemany("DELETE FROM usage_calls WHERE id=?", [(row["id"],) for row in rows])
-            deleted = conn.execute(
-                "DELETE FROM usage_periods WHERE period_start < ?",
-                (_stamp(period_start_of(_months_before(now, keep_totals_months))),),
-            ).rowcount
-        return FoldResult(folded_calls=len(rows), deleted_totals=deleted)
+        return len(rows)
 
 
 __all__ = [
     "ABANDONED",
     "BASELINE_SCHEMA_VERSION",
     "FILE_NAME",
+    "FOLD_BATCH_ROWS",
+    "MAX_KEEP_TOTALS_MONTHS",
     "MIGRATIONS",
+    "NEWER_VERSION",
     "OPEN",
     "OUTCOMES",
     "SCHEMA_VERSION",
     "SETTLED",
+    "UNREADABLE",
     "AssistantUsageLedger",
     "FoldResult",
+    "NewerLedgerError",
     "Reservation",
     "UsageTotals",
     "UsageWindows",
