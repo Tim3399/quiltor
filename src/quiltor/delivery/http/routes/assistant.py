@@ -23,7 +23,6 @@ from quiltor.modules.assistant.planning_context import build_storyboard_knowledg
 from quiltor.modules.assistant.ports import ClientJobRunning
 from quiltor.modules.assistant.usage_meter import UsageMeter
 
-
 # What a poll answers when the roles it needs are too old to say anything (D-722). The polls
 # refresh no token, so the next request the author causes brings the roles up to date.
 ROLES_UNKNOWN = {"ok": True, "state": "unknown"}
