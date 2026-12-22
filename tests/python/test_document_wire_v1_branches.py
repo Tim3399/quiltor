@@ -22,8 +22,6 @@ from quiltor.application.document_wire_v1 import (
     DocumentKind,
     DocumentWireV1,
     InvalidDocumentWireV1,
-    _acyclic_place_levels,
-    _manuscript_wire_failure,
     _story_world_wire_failure,
     _valid_book_layout,
     _valid_import_source,
@@ -1107,6 +1105,40 @@ class EncodeTests(unittest.TestCase):
         )
 
 
+class DomainRulesOnTheWireTests(unittest.TestCase):
+    """Rules only the domain validators state; the codec refuses with the whole payload."""
+
+    def assertPayloadRefused(self, kind: DocumentKind, payload: Payload) -> None:
+        with self.assertRaises(InvalidDocumentWireV1) as caught:
+            encode_document_v1(kind, payload)
+        self.assertEqual(
+            (caught.exception.reason, caught.exception.field), ("payload_invalid", "/payload")
+        )
+
+    def test_place_levels_must_reach_a_root_through_places(self) -> None:
+        def places(*parents: tuple[str, str, str | None]) -> Payload:
+            nodes: list[Payload] = [
+                {"id": node_id, "type": kind, "name": node_id, "x": 0, "y": 0}
+                | ({"parentPlaceId": parent} if parent else {})
+                for node_id, kind, parent in parents
+            ]
+            return {"nodes": nodes, "edges": []}
+
+        encode_document_v1("figures", places(("a", "ort", "b"), ("b", "ort", None)))
+        for refused in (
+            places(("a", "ort", "b"), ("b", "ort", "a")),
+            places(("a", "person", "b"), ("b", "ort", None)),
+        ):
+            with self.subTest(nodes=refused["nodes"]):
+                self.assertPayloadRefused("figures", refused)
+
+    def test_words_are_texts_or_word_objects(self) -> None:
+        encode_document_v1("manuscript", {"chapters": [], "words": ["a", {"w": "b", "d": "c"}]})
+        for words in ("Kai", [1], [{"d": "x"}], [{"w": "a", "d": 1}]):
+            with self.subTest(words=words):
+                self.assertPayloadRefused("manuscript", {"chapters": [], "words": words})
+
+
 class ShadowedWireRuleTests(unittest.TestCase):
     """Wire rules that an earlier check always decides first; reached by a direct call."""
 
@@ -1120,22 +1152,6 @@ class ShadowedWireRuleTests(unittest.TestCase):
         ):
             with self.subTest(node=node):
                 self.assertFalse(_valid_place_level(node))
-
-    def test_place_level_cycles_already_refused_by_the_domain(self) -> None:
-        places = [
-            {"id": "a", "type": "ort", "parentPlaceId": "b"},
-            {"id": "b", "type": "ort", "parentPlaceId": "a"},
-        ]
-        self.assertFalse(_acyclic_place_levels(places))
-        self.assertFalse(
-            _acyclic_place_levels([{"id": "a", "parentPlaceId": "b"}, {"id": "b", "type": "ort"}])
-        )
-        self.assertTrue(
-            _acyclic_place_levels(
-                [{"id": "a", "type": "ort", "parentPlaceId": "b"}, {"id": "b", "type": "ort"}]
-            )
-        )
-        self.assertEqual(_story_world_wire_failure({"nodes": places, "edges": []}), "nodes")
 
     def test_profile_rules_already_enforced_by_the_domain(self) -> None:
         for profile in (
@@ -1179,12 +1195,6 @@ class ShadowedWireRuleTests(unittest.TestCase):
                 payload = {"nodes": [], "edges": [], "timeline": [{"position": position}]}
                 self.assertEqual(_story_world_wire_failure(payload), "timeline")
         self.assertIsNone(_story_world_wire_failure({"nodes": [], "edges": [], "timeline": [{}]}))
-
-    def test_words_rule_already_enforced_by_the_domain(self) -> None:
-        for words in ("Kai", [1], [{"d": "x"}], [{"w": "a", "d": 1}]):
-            with self.subTest(words=words):
-                self.assertEqual(_manuscript_wire_failure({"words": words}), "words")
-        self.assertIsNone(_manuscript_wire_failure({"words": ["a", {"w": "b"}]}))
 
     def test_book_layout_integers_already_enforced_by_canonicalisation(self) -> None:
         for key, value in (

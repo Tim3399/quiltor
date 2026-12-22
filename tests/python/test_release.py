@@ -809,6 +809,49 @@ class PreflightContractTests(unittest.TestCase):
         pinned_tools.assert_called_once_with()
 
 
+class RegenerateDependencyLocksTests(unittest.TestCase):
+    def test_writing_records_the_digest_of_each_written_lock(self):
+        content = b"example==1.0.0\n"
+        record = {
+            "name": "example",
+            "path": "distribution/example.lock",
+            "sha256": "stale",
+            "pythonEnvironment": {"version": "3.12.10"},
+            "pythonPlatform": "platform-independent",
+            "sources": ["pyproject.toml"],
+            "extras": [],
+        }
+        generator = {"tool": "uv", "version": "1.2.3", "excludeNewer": "2026-01-01T00:00:00Z"}
+
+        def resolve(command, **_options):
+            Path(command[command.index("--output-file") + 1]).write_bytes(content)
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            contract_path = root / "dependency-locks.json"
+            contract_path.write_text(
+                json.dumps({"schemaVersion": 2, "generator": generator, "locks": [record]}),
+                encoding="utf-8",
+            )
+            toolchain_path = root / "toolchains.json"
+            toolchain_path.write_text(
+                json.dumps({"schemaVersion": 2, "dependencyLockGenerator": {"uv": "1.2.3"}}),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(regenerate_dependency_locks, "REPO_ROOT", root),
+                patch.object(regenerate_dependency_locks, "CONTRACT_PATH", contract_path),
+                patch.object(regenerate_dependency_locks, "TOOLCHAIN_PATH", toolchain_path),
+                patch.object(regenerate_dependency_locks, "_uv_executable", return_value="uv"),
+                patch.object(regenerate_dependency_locks.subprocess, "run", side_effect=resolve),
+            ):
+                regenerate_dependency_locks.regenerate(check=False)
+            written = json.loads(contract_path.read_text(encoding="utf-8"))
+            self.assertEqual((root / record["path"]).read_bytes(), content)
+            self.assertEqual(written["locks"][0]["sha256"], hashlib.sha256(content).hexdigest())
+
+
 class ReleaseManifestTests(unittest.TestCase):
     MARKERS: ClassVar[dict[str, str]] = {
         "macos_direct": "distribution/release-targets/macos-direct.enabled",
@@ -1106,6 +1149,17 @@ class ReleaseManifestTests(unittest.TestCase):
             (artifact_root / f"quiltor-{version}.tar.gz").write_bytes(b"tampered")
             with self.assertRaisesRegex(release_manifest.ManifestError, "digest"):
                 release_manifest.verify(manifest_path, artifact_root, revision, repo_root)
+
+    def test_unreadable_artifact_is_refused_as_a_manifest_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # a missing file, and a directory where a file is expected
+            for path in (Path(directory) / "absent.whl", Path(directory)):
+                with self.subTest(path=path.name):
+                    with self.assertRaises(Exception) as caught:
+                        release_manifest._sha256(path)
+                    self.assertIsInstance(caught.exception, release_manifest.ManifestError)
+                    self.assertIn(f"cannot hash release artifact {path}: ", str(caught.exception))
+                    self.assertIsInstance(caught.exception.__cause__, OSError)
 
     def test_wheel_digest_is_verified_before_publication(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3852,6 +3906,77 @@ def run_step_script(workflow, job, step_name, preamble, cwd=None):
     )
 
 
+class ReleasePlanDecisionTests(unittest.TestCase):
+    """T-574: a push releases exactly when no tag v<VERSION> exists."""
+
+    def decide(self, tagged, *, released=(), event="push", second_commit=False):
+        """
+        Run release-plan's real step in a throwaway repository with VERSION 1.2.3, tag v1.2.2
+        and the tags in `tagged` on HEAD. `released` are tags on the commit that set 1.2.3;
+        `second_commit` adds a commit after it that leaves VERSION alone. Returns the value of the `release` output.
+        """
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            (repo / "VERSION").write_bytes(b"1.2.2\n")
+            git("add", "VERSION")
+            git("commit", "--quiet", "-m", "previous")
+            git("tag", "v1.2.2")
+            before = git("rev-parse", "HEAD")
+            (repo / "VERSION").write_bytes(b"1.2.3\n")
+            git("commit", "--quiet", "-am", "version")
+            for tag in released:
+                git("tag", tag)
+            if second_commit:
+                before = git("rev-parse", "HEAD")
+                git("commit", "--quiet", "--allow-empty", "-m", "fix")
+            for tag in tagged:
+                git("tag", tag)
+            preamble = (
+                f"EVENT={event}\nDRY_RUN=false\nBEFORE={before}\n"
+                f"GITHUB_SHA={git('rev-parse', 'HEAD')}\nGITHUB_OUTPUT=outputs\n"
+            )
+            code, output = run_step_script(
+                BUILD_WORKFLOW.read_text(encoding="utf-8"),
+                "release-plan",
+                "Decide release and dry run",
+                preamble,
+                cwd=directory,
+            )
+            self.assertEqual(code, 0, output)
+            outputs = dict(
+                line.split("=", 1)
+                for line in (repo / "outputs").read_text(encoding="utf-8").splitlines()
+            )
+            return outputs["release"]
+
+    def test_a_push_with_a_new_version_releases(self):
+        self.assertEqual(self.decide([]), "true")
+
+    def test_a_push_whose_version_is_tagged_only_tests(self):
+        self.assertEqual(self.decide(["v1.2.3"]), "false")
+
+    def test_a_push_after_a_release_only_tests_although_the_tag_is_behind_head(self):
+        self.assertEqual(self.decide([], released=["v1.2.3"], second_commit=True), "false")
+
+    def test_a_neighbouring_tag_does_not_count_as_this_version(self):
+        self.assertEqual(self.decide(["v1.2.30"]), "true")
+
+    def test_a_fix_pushed_after_a_red_release_releases_without_a_dispatch(self):
+        self.assertEqual(self.decide([], second_commit=True), "true")
+
+    def test_a_dispatch_releases_whatever_the_tags_say(self):
+        self.assertEqual(self.decide(["v1.2.3"], event="workflow_dispatch"), "true")
+
+
 class ReleaseSingleEntryContractTests(unittest.TestCase):
     """T-35 P2-c: release.yml is the single entry, and builds only on full-success."""
 
@@ -3981,11 +4106,19 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "every push to main",
             ),
             (
-                "the null SHA is no longer a release candidate",
+                "release decided by the push's diff again",
                 w.validate_single_entry,
                 BUILD_WORKFLOW,
-                '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n',
-                "",
+                'git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then',
+                'git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then',
+                "release-plan is missing its decision",
+            ),
+            (
+                "the plan's checkout without tags",
+                w.validate_single_entry,
+                BUILD_WORKFLOW,
+                "          fetch-tags: true\n      - id: plan\n",
+                "      - id: plan\n",
                 "release-plan is missing its decision",
             ),
             # C-8

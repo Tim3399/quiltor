@@ -37,8 +37,7 @@ BOUNDARY = (*sorted((SOURCE / "delivery" / "http").rglob("*.py")), SOURCE / "hos
 # that a route answers as one. The key is (file below src/quiltor, function), the value the
 # number of bare sites that function may hold and why: one more needs its own reason here.
 ALLOWED = {
-    ("delivery/http/world_quota.py", "_env_int"): (1, "an environment variable, with a default"),
-    ("delivery/http/routes/writing_assistance.py", "_env_int"): (
+    ("delivery/http/world_quota.py", "positive_env_int"): (
         1,
         "an environment variable, with a default",
     ),

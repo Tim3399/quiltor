@@ -319,23 +319,6 @@ def restore_world(
     return WorldRestore(True, interrupted)
 
 
-def purge_world(
-    world_id: str,
-    owner_sub: str | None = None,
-    *,
-    paths: config.SQLitePaths,
-    wait: float | None = None,
-    deleted_at: str | None = None,
-) -> bool:
-    """Permanently remove a trashed world and all of its local resources; see `world_purge`."""
-
-    from quiltor.infrastructure.persistence.sqlite import world_purge
-
-    return world_purge.purge_world(
-        world_id, owner_sub, paths=paths, wait=wait, deleted_at=deleted_at
-    )
-
-
 def _remove_database_files(path: Path) -> None:
     """The log and the shared-memory file, then the database itself: last, because it is what
     keeps a removal that stopped before here finishable and the world's text whole."""
@@ -572,7 +555,6 @@ __all__ = [
     "list_worlds",
     "normalize_backup_url",
     "normalize_create_arguments",
-    "purge_world",
     "require_owner",
     "restore_world",
     "set_backup_url",

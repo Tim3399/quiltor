@@ -12,6 +12,8 @@ from pathlib import Path
 
 import _isolation  # noqa: F401
 
+from quiltor.application.story_world.queries import StoryWorldQueries
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -372,14 +374,23 @@ class ArchitectureContractTests(unittest.TestCase):
         ) as handle:
             rows = list(csv.DictReader(handle, delimiter="\t"))
 
-        ordered = sorted(
-            rows,
-            key=lambda row: (int(row["time"]), int(row["position"]), row["id"]),
-        )
+        # In the fixture the ids sort like the positions, so the tie-break by id would hide a
+        # missing position key. These two moments at one time sort the other way round by id.
+        rows += [
+            {"id": "tie-z", "time": "5", "position": "0", "expected_index": "5"},
+            {"id": "tie-a", "time": "5", "position": "1", "expected_index": "6"},
+        ]
+
+        # Reversed, so that the input order cannot stand in for the tie-break by id.
+        timeline = [
+            {"id": row["id"], "time": int(row["time"]), "position": int(row["position"])}
+            for row in reversed(rows)
+        ]
+        ordered = StoryWorldQueries.find_timeline_events({"timeline": timeline}, limit=len(rows))
         expected = sorted(rows, key=lambda row: int(row["expected_index"]))
 
         self.assertEqual(
-            [row["id"] for row in ordered],
+            [moment["id"] for moment in ordered],
             [row["id"] for row in expected],
         )
 
@@ -453,6 +464,28 @@ class ArchitectureContractTests(unittest.TestCase):
             self.assertEqual(set(descriptor), set(fixtures[-1]["files"][logical_path]))
             self.assertIsInstance(descriptor["sha256"], str)
             self.assertIsInstance(descriptor["size"], int)
+
+    def test_the_migration_step_table_follows_the_chain_contract(self) -> None:
+        from quiltor.infrastructure.persistence.sqlite import migrations
+
+        fixture = json.loads(
+            (ROOT / "contracts/fixtures/persistence/sqlite-migration-chain.v1.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        targets = [step["to"] for step in fixture["steps"]]
+        self.assertEqual([target for target, _ in migrations._STEPS], targets)
+        # A step's name carries its version, which ties the function to its place in the table.
+        # Step 5 is the one exception: ``ensure_primary`` belongs to ``time_system``, which also
+        # calls it outside the ladder, so no version belongs in its name.
+        prefix = len("_step_00_")
+        self.assertEqual(
+            [
+                step.__name__[:prefix] if step.__name__.startswith("_step_") else step.__name__
+                for _, step in migrations._STEPS
+            ],
+            ["ensure_primary" if target == 5 else f"_step_{target:02d}_" for target in targets],
+        )
 
     def test_migration_contract_tip_is_the_runtime_schema_version(self) -> None:
         from quiltor.infrastructure.persistence.sqlite import config, migrations, schema

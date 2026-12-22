@@ -168,12 +168,21 @@ class ProjectTransferTests(unittest.TestCase):
 
     def test_an_archive_from_325_moves_reference_card_text_onto_the_element_note(self):
         _title, archive = self.transfer.export(self.created.id, "alice")
+        to_archive = {
+            "id": "card-reference-archive",
+            "target": {"kind": "place", "id": "archive"},
+            "from": 15,
+            "to": 21,
+            "surface": "Archiv",
+        }
 
         def as_325(manifest: dict) -> None:
             nodes = manifest["documents"]["storyboards"]["payload"]["nodes"]
             card = next(node for node in nodes if node["id"] == "reference-mara")
             card.update(
-                text="Mara hütet das Archiv.", noteMarks=[{"from": 0, "to": 4, "kind": "bold"}]
+                text="Mara hütet das Archiv.",
+                noteReferences=[to_archive],
+                noteMarks=[{"from": 0, "to": 4, "kind": "bold"}],
             )
 
         imported = self.transfer.import_archive(rewrite_manifest(archive, as_325), "alice")
@@ -187,6 +196,11 @@ class ProjectTransferTests(unittest.TestCase):
         offset = len("Kennt das Archiv.\n\n— Aus Storyboard „Main Storyboard“ —\n")
         self.assertIn(
             {"from": offset, "to": offset + 4, "kind": "bold"}, mara["profile"]["noteMarks"]
+        )
+        own_reference = self.figures["nodes"][0]["profile"]["noteReferences"][0]
+        self.assertEqual(
+            mara["profile"]["noteReferences"],
+            [own_reference, {**to_archive, "from": offset + 15, "to": offset + 21}],
         )
         card = next(
             node for node in storyboards.load(database)["nodes"] if node["id"] == "reference-mara"
@@ -298,7 +312,7 @@ class ProjectTransferTests(unittest.TestCase):
         target = io.BytesIO()
         with zipfile.ZipFile(target, "w") as output:
             output.writestr("../manifest.json", b"{}")
-        with self.assertRaises(InvalidProjectArchive):
+        with self.assertRaisesRegex(InvalidProjectArchive, "unsafe member name"):
             self.transfer.preview(target.getvalue())
 
     def test_duplicate_unexpected_and_nonfinite_content_are_rejected(self):

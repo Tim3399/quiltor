@@ -586,13 +586,13 @@ class ResumeRouteTests(RelayRouteTestCase):
     def test_another_account_and_a_server_job_look_like_no_job(self):
         job = self._job()
         bob = self._login("bob", roles=())
-        bob_world = self._world(bob)
+        bob_world = self._create_world(bob)
         status, body = self._resume({"job": job, "runner": "b"}, session=bob, world=bob_world)
         self.assertEqual((status, body["error"]["code"]), (404, "assistant.job_not_found"))
         status, _ = self._resume({"job": job, "runner": "b"}, session=bob)
         self.assertIn(status, {403, 404})
         paid = self._login("paid")
-        world = self._world(paid)
+        world = self._create_world(paid)
         status, _, raw, _ = self._request(
             "POST",
             "/api/assistant/jobs",

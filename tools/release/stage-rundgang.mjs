@@ -15,6 +15,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { revisionOf } from "./stage-revision.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -40,15 +41,6 @@ const token = process.env.QUILTOR_STAGE_TOKEN ?? "";
 const auth = token ? { Authorization: `Bearer ${token}` } : {};
 const results = [];
 let counter = 0;
-
-// A compressing proxy weakens or extends the tag ("0" -> W/"0", "0-zstd"); the client accepts both.
-function revisionOf(response) {
-  const match = /^(?:W\/)?"(\d+)(?:-(?:gzip|zstd|br))?"$/.exec(
-    response.headers.get("etag") ?? '"0"',
-  );
-  if (!match) throw new Error(`unexpected ETag ${response.headers.get("etag")}`);
-  return Number(match[1]);
-}
 
 async function api(method, path, body, headers = {}) {
   const response = await fetch(`${base}${path}`, {

@@ -88,19 +88,9 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
             MagicMock(), self.runner, self.tickets
         )
         self.alice = self._login("alice", roles=())
-        self.world = self._world(self.alice)
+        self.world = self._create_world(self.alice)
 
     # ---------- helpers ----------
-
-    def _world(self, session: str) -> str:
-        status, _, raw, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            {"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, raw)
-        return json.loads(raw)["world"]["id"]
 
     def _job(self, session: str | None = None, world: str | None = None, engine=None) -> str:
         session, world = session or self.alice, world or self.world
@@ -176,7 +166,7 @@ class RelayRouteTests(RelayRouteTestCase):
     def test_someone_else_and_another_session_get_nothing(self):
         job = self._job()
         bob = self._login("bob", roles=())
-        bob_world = self._world(bob)
+        bob_world = self._create_world(bob)
         status, body = self._next(job, session=bob, world=bob_world)
         self.assertEqual((status, body["error"]["code"]), (404, "assistant.job_not_found"))
         second = self._login("alice", roles=())
@@ -187,7 +177,7 @@ class RelayRouteTests(RelayRouteTestCase):
 
     def test_a_server_job_is_no_relay_job(self):
         paid = self._login("paid")
-        world = self._world(paid)
+        world = self._create_world(paid)
         status, _, raw, _ = self._request(
             "POST",
             "/api/assistant/jobs",
@@ -487,7 +477,7 @@ class RelayJobEndedElsewhereTests(RelayRouteTestCase):
                 {"ticket": request["ticket"], "output": {"content": "{}"}}, session=stranger
             )
             self.assertEqual(status, expected)
-        other = self._world(self.alice)
+        other = self._create_world(self.alice)
         status, _ = self._answer(
             {"ticket": request["ticket"], "output": {"content": "{}"}}, world=other
         )
