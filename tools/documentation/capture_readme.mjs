@@ -38,7 +38,6 @@ const INTERFACE = {
     timeline: "Timeline", // shared.timeline
     places: "Orte", // shell.places
     placesCanvas: "Orte verwalten", // places.placesLabel
-    mapEdgeReached: "Kartenrand erreicht", // places.mapEdgeReached
     measure: "Distanz messen", // places.measureDistance
     placesInspector: "Orte-Inspector", // places.placesInspectorLabel
     storyboard: "Storyboard", // storyboard.storyboard
@@ -73,7 +72,6 @@ const INTERFACE = {
     timeline: "Timeline",
     places: "Places",
     placesCanvas: "Manage places",
-    mapEdgeReached: "Map edge reached", // places.mapEdgeReached
     measure: "Measure distance",
     placesInspector: "Place inspector",
     storyboard: "Storyboard",
@@ -345,12 +343,6 @@ try {
     .first()
     .click();
   await page.locator(".react-flow__controls-fitview").click();
-  // The fit lands on the map's zoom floor and shows the edge hint for a few seconds (T-359);
-  // a picture of the map should not carry it.
-  // The hint arrives a moment after the fit, so wait for it to show before waiting for it to go.
-  const edgeHint = page.getByText(ui.mapEdgeReached, { exact: true });
-  await edgeHint.waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
-  await edgeHint.waitFor({ state: "hidden", timeout: 15_000 });
   await capture("places-map");
 
   await page.getByRole("button", { name: ui.storyboard, exact: true }).click();
