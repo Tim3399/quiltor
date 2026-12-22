@@ -7,6 +7,7 @@ refused. The single local owner and the client engines are never metered.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import secrets
@@ -27,6 +28,7 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.bootstrap.web import build_usage_meter
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.inference.endpoint import resolve_endpoint
+from quiltor.infrastructure.inference.shared import contract
 from quiltor.infrastructure.inference.shared.contract import InferenceHTTPError
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
@@ -307,6 +309,19 @@ class SettleRuleTests(_Folder):
 
     def test_any_other_failure_costs_the_hold(self):
         _, row = self.call(raising(InferenceValidationError("not json")))
+        self.assertEqual((row["state"], row["outcome"]), ("settled", "error"))
+        self.assertEqual(row["cost_micro"], self.held())
+
+    def test_an_error_inside_a_successful_answer_costs_the_hold(self):
+        # Through the real reader of the answer: the server said 200 and then named an error,
+        # so it had accepted the request and may have processed the prompt.
+        answer = io.BytesIO(b'{"error": {"message": "failed", "type": "api_error"}}')
+
+        def failed_after_200(payload: dict[str, Any]) -> dict[str, Any]:
+            with patch.object(contract, "_authorized_open", return_value=answer):
+                return contract.invoke_chat("http://model.test", payload)
+
+        _, row = self.call(failed_after_200)
         self.assertEqual((row["state"], row["outcome"]), ("settled", "error"))
         self.assertEqual(row["cost_micro"], self.held())
 

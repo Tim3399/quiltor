@@ -7,7 +7,8 @@ On a hosted deployment the job runner wraps the server engine of each server-eng
    model refuses, `unmetered` records at cost 0);
 2. computes the hold: the engine's `count_tokens` of the prompt times the price's safety
    factor at the input price, plus the payload's `max_tokens` at the output price;
-3. reserves the hold in the ledger through the policy, which may refuse;
+3. reserves the hold in the ledger through the policy, which may refuse (`unmetered`: only
+   records the call);
 4. calls the engine and settles the row by the rules of T-584 p2:
 
    * a reply with usage: the reported tokens at the price, outcome `ok`;
@@ -16,7 +17,8 @@ On a hosted deployment the job runner wraps the server engine of each server-eng
    * a timeout: the hold, outcome `timeout`;
    * an error that proves the request was not served (the engine is unreachable, or the
      server answered with an HTTP error status): 0, outcome `error`;
-   * any other failure: the hold, outcome `error` (tokens may have been processed).
+   * any other failure, also an error object inside an HTTP 200 answer: the hold, outcome
+     `error` (tokens may have been processed).
 
 A single local owner and client engines are never wrapped: the composition root passes no
 meter for them, and the runner wraps server-engine jobs only.
@@ -131,6 +133,10 @@ class UsageLedger(Protocol):
 
     def totals(self, owner_sub: str, host: str, windows: Any) -> Any: ...
 
+    def user_totals(
+        self, owner_sub: str, day_start: datetime, period_start: datetime
+    ) -> tuple[int, int]: ...
+
     def fold(
         self,
         before_period_start: datetime,
@@ -233,17 +239,17 @@ class UsageMeter:
         if account.blocked:
             raise UsageRefused(ACCOUNT_BLOCKED)
         now = self.now()
-        totals = self.ledger.totals(owner_sub, state.host, self.policy.windows(now))
-        _, day_end = day_bounds(now)
-        _, period_end = period_bounds(now, state.anchor_day)
+        day_start, day_end = day_bounds(now)
+        period_start, period_end = period_bounds(now, state.anchor_day)
+        day_micro, period_micro = self.ledger.user_totals(owner_sub, day_start, period_start)
         return {
             "metered": True,
             "day": {
-                "percent": _percent(totals.user_day_micro, account.day_micro),
+                "percent": _percent(day_micro, account.day_micro),
                 "resetAt": reset_text(day_end),
             },
             "month": {
-                "percent": _percent(totals.user_period_micro, account.month_micro),
+                "percent": _percent(period_micro, account.month_micro),
                 "resetAt": reset_text(period_end),
             },
         }
@@ -336,9 +342,13 @@ def _not_served(exc: Exception) -> bool:
 
     The engine was unreachable, or the server answered with an HTTP error status: the
     contract's InferenceHTTPError carries it as `status`, and a context-window refusal is a 400.
+    An error object inside an HTTP 200 answer proves nothing: its status is made up, and the
+    server had accepted the request.
     """
     if isinstance(exc, (InferenceUnavailableError, InferenceContextTooLargeError)):
         return True
+    if getattr(exc, "inside_success", False):
+        return False
     status = getattr(exc, "status", None)
     return isinstance(status, int) and not isinstance(status, bool) and status >= 400
 
@@ -382,7 +392,8 @@ class MeteredInference:
             held_micro=held,
             price_version=version,
             runner=self._runner,
-            windows=meter.policy.windows(meter.now()),
+            # Without limits the call is recorded only: no sum, and `admit` is not asked.
+            windows=None if price is None else meter.policy.windows(meter.now()),
             admit=lambda totals: meter.policy.admit(self._owner_sub, totals, state, True),
         )
         if reservation.call_id is None:

@@ -292,11 +292,12 @@ class AdmissionTests(_Folder):
         self.assertEqual(month.params["scope"], "month")
 
     def test_without_a_limits_file_nothing_is_limited(self):
-        unset = UsageLimitsSource(None, SilentLogger())
-        policy = self.policy(unset)
-        self.assertIsNone(
-            policy.admit("alice", UsageTotals(10**12, 10**12, 10**12), unset.current(), False)
-        )
+        meter = self.meter(UsageLimitsSource(None, SilentLogger()))
+        metered = meter.wrap(MeterEngine(), owner_sub="alice", job_id="j", runner="r")
+        with patch.object(meter.policy, "admit", side_effect=AssertionError("asked")):
+            self.assertIsNone(meter.check_admission("alice"))
+            metered.invoke(question_payload())
+        self.assertEqual([row["outcome"] for row in rows(self.data)], ["ok"])
 
 
 class _AnnouncingPolicy(LimitsPolicy):

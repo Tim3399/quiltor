@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -255,6 +255,13 @@ class UsageRouteTests(_UsageServer):
         )
         self.assertLessEqual(keys_of(body), SHARE_KEYS)
         self.assertNotIn("210000", json.dumps(body))
+
+    def test_the_share_is_read_from_the_accounts_own_rows(self):
+        self.spend(210_000)
+        self.spend(400_000, owner="bob")
+        with patch.object(self.meter.ledger, "totals", side_effect=AssertionError("all summed")):
+            status, body, _ = self.usage()
+        self.assertEqual((status, body["day"]["percent"]), (200, 42))
 
     def test_percent_is_rounded_down_and_capped(self):
         self.spend(499_999)
