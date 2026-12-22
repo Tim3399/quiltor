@@ -28,7 +28,6 @@ from quiltor.modules.assistant.usage_meter import (
     UsageRefused,
 )
 from quiltor.modules.assistant.usage_period import (
-    DEFAULT_ANCHOR_DAY,
     day_bounds,
     period_bounds,
     reset_text,
@@ -47,7 +46,8 @@ class LimitsPolicy:
     """The admission point of a hosted deployment, with the limits of the limits file.
 
     `windows` and `admit` are the `UsagePolicy` protocol of `usage_meter`; the anchor day is
-    read from the limits source on every call, so a changed file takes effect at once.
+    read from the limits source on every call, so a changed file takes effect at once. Without
+    a limits file the meter does not ask `admit`: there is nothing to compare.
     """
 
     def __init__(
@@ -62,24 +62,18 @@ class LimitsPolicy:
         self._windows = windows
         self._clock = clock or (lambda: datetime.now(UTC))
 
-    def _anchor_day(self) -> int:
-        anchor = getattr(self._limits.current(), "anchor_day", None)
-        return anchor if isinstance(anchor, int) else DEFAULT_ANCHOR_DAY
-
     def _window(self, now: datetime, anchor_day: int) -> _Window:
         day_start, day_end = day_bounds(now)
         period_start, period_end = period_bounds(now, anchor_day)
         return _Window(day_start, day_end, period_start, period_end)
 
     def windows(self, now: datetime) -> Any:
-        window = self._window(now, self._anchor_day())
+        window = self._window(now, self._limits.current().anchor_day)
         return self._windows(window.day_start, window.period_start, window.period_start)
 
     def admit(self, owner_sub: str, totals: Any, limits: Any, in_job: bool) -> UsageRefused | None:
         account = limits.limits_for(owner_sub)
         host = limits.host_limits()
-        if account is None or host is None:
-            return None  # no limits file: recorded, not limited
         if account.blocked:
             return UsageRefused(ACCOUNT_BLOCKED)
         window = self._window(self._clock(), limits.anchor_day)

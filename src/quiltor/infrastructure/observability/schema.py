@@ -247,6 +247,9 @@ EVENTS: dict[str, frozenset[str]] = {
     # modules/assistant/jobs.py, when folding old usage ledger rows fails at the runner's start
     # or at a claim: the exception's type only; the next claim tries again (T-584).
     "assistant.usage_fold_failed": frozenset({"error_type"}),
+    # bootstrap/web.py, once, when the usage ledger cannot be used: the operator's path and the
+    # reason (newer_version, unreadable). The server engine is refused, the server runs (T-584).
+    "assistant.usage_ledger_unavailable": frozenset({"file", "reason"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -192,6 +192,29 @@ class SubmitRefusalTests(_UsageServer):
             },
         )
 
+    def test_the_spending_of_other_accounts_uses_up_the_host_budget(self):
+        self.write_limits(hostLimits={"admissionMicro": 100, "hardMicro": 1000})
+        world = self.world()
+        status, body = self.submit(world, "before")
+        self.assertEqual(status, 202, body)
+        self.spend(200, owner="bob")
+        status, body = self.submit(world, "after")
+        self.assertEqual((status, body["error"]["code"]), (429, "assistant.budget_exhausted"))
+        self.assertEqual(self.stored_jobs(), 1)
+
+    def test_a_model_without_a_price_is_503(self):
+        self.write_limits(prices={})
+        status, body = self.submit(self.world(), "k")
+        self.assert_refused(status, body, {"status": 503, "code": "assistant.usage_unavailable"})
+
+    def test_a_ledger_that_cannot_be_used_is_503_also_without_a_limits_file(self):
+        damaged = self.root / "damaged.sqlite3"
+        damaged.write_bytes(b"this is not a database " * 100)
+        self.meter.ledger = AssistantUsageLedger(damaged, on_unavailable=lambda reason: None)
+        self.meter.limits = UsageLimitsSource(None, SilentLogger())
+        status, body = self.submit(self.world(), "k")
+        self.assert_refused(status, body, {"status": 503, "code": "assistant.usage_unavailable"})
+
     def test_a_blocked_account_is_403(self):
         self.write_limits(accounts={"alice": {"blocked": True}})
         status, body = self.submit(self.world(), "k")
@@ -240,6 +263,13 @@ class UsageRouteTests(_UsageServer):
         )
         self.assertLessEqual(keys_of(body), SHARE_KEYS)
         self.assertNotIn("210000", json.dumps(body))
+
+    def test_the_share_is_read_from_the_accounts_own_rows(self):
+        self.spend(210_000)
+        self.spend(400_000, owner="bob")
+        with patch.object(self.meter.ledger, "totals", side_effect=AssertionError("all summed")):
+            status, body, _ = self.usage()
+        self.assertEqual((status, body["day"]["percent"]), (200, 42))
 
     def test_percent_is_rounded_down_and_capped(self):
         self.spend(499_999)

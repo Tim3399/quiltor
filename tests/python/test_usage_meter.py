@@ -7,7 +7,9 @@ refused. The single local owner and the client engines are never metered.
 
 from __future__ import annotations
 
+import io
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -23,9 +25,11 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.bootstrap import build_identity, build_web_application
-from quiltor.bootstrap.web import _release_runner, build_usage_meter
+from quiltor.bootstrap.application import AssistantServices
+from quiltor.bootstrap.web import build_usage_meter
 from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.inference.endpoint import resolve_endpoint
+from quiltor.infrastructure.inference.shared import contract
 from quiltor.infrastructure.inference.shared.contract import InferenceHTTPError
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
@@ -36,6 +40,7 @@ from quiltor.infrastructure.persistence.assistant_usage import (
 )
 from quiltor.modules.assistant.engines import WEBLLM
 from quiltor.modules.assistant.jobs import (
+    SERVER_JOB_SECONDS,
     AssistantJobRunner,
     assistant_error_status,
     classify_assistant_error,
@@ -60,6 +65,7 @@ from quiltor.modules.assistant.usage_meter import (
 )
 from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from quiltor.modules.identity.auth import IdentityConfiguration
+from quiltor.modules.identity.service import DEFAULT_PREMIUM_ROLE
 from tests.python.narrowing import present
 from tests.python.test_assistant_jobs import (
     WORLD_ID,
@@ -77,6 +83,8 @@ from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     FakeClock,
     FakeProvider,
+    HostedHarness,
+    LogCapture,
     assistant_fakes,
     make_directories,
 )
@@ -97,8 +105,8 @@ PRICE = {
 }
 
 
-def limits_document(prices: dict[str, Any]) -> dict[str, Any]:
-    return {
+def limits_document(prices: dict[str, Any], **changes: Any) -> dict[str, Any]:
+    document = {
         "version": 1,
         "host": "quiltor-test",
         "periodAnchorDay": 1,
@@ -106,11 +114,12 @@ def limits_document(prices: dict[str, Any]) -> dict[str, Any]:
         "hostLimits": {"admissionMicro": 170000000, "hardMicro": 180000000},
         "prices": prices,
     }
+    return {**document, **changes}
 
 
-def write_limits(folder: Path, prices: dict[str, Any]) -> Path:
+def write_limits(folder: Path, prices: dict[str, Any], **changes: Any) -> Path:
     path = folder / "assistant-limits.json"
-    path.write_text(json.dumps(limits_document(prices)), encoding="utf-8")
+    path.write_text(json.dumps(limits_document(prices, **changes)), encoding="utf-8")
     return path
 
 
@@ -259,6 +268,16 @@ class SettleRuleTests(_Folder):
         )
         self.assertEqual(row["price_version"], PRICE["version"])
 
+    def test_the_hold_counts_every_message_of_the_prompt(self):
+        engine = MeterEngine()
+        metered = self.priced().wrap(engine, owner_sub="alice", job_id="j", runner="run-a")
+        messages = [
+            {"role": "system", "content": "Du hilfst beim Schreiben."},
+            {"role": "user", "content": "Wer ist Mara?"},
+        ]
+        metered.invoke({"messages": messages, "max_tokens": MAX_TOKENS})
+        self.assertEqual(engine.counted, ["Du hilfst beim Schreiben.\nWer ist Mara?"])
+
     def test_a_reply_cut_off_at_its_limit_costs_the_hold(self):
         _, row = self.call(raising(IncompleteInferenceResponse("{", "length")))
         self.assertEqual((row["state"], row["outcome"]), ("settled", "incomplete"))
@@ -297,6 +316,19 @@ class SettleRuleTests(_Folder):
         self.assertEqual((row["state"], row["outcome"]), ("settled", "error"))
         self.assertEqual(row["cost_micro"], self.held())
 
+    def test_an_error_inside_a_successful_answer_costs_the_hold(self):
+        # Through the real reader of the answer: the server said 200 and then named an error,
+        # so it had accepted the request and may have processed the prompt.
+        answer = io.BytesIO(b'{"error": {"message": "failed", "type": "api_error"}}')
+
+        def failed_after_200(payload: dict[str, Any]) -> dict[str, Any]:
+            with patch.object(contract, "_authorized_open", return_value=answer):
+                return contract.invoke_chat("http://model.test", payload)
+
+        _, row = self.call(failed_after_200)
+        self.assertEqual((row["state"], row["outcome"]), ("settled", "error"))
+        self.assertEqual(row["cost_micro"], self.held())
+
     def test_the_failure_reaches_the_caller(self):
         engine = MeterEngine(raising(InferenceTimeoutError(5.0)))
         metered = self.priced().wrap(engine, owner_sub="alice", job_id="j", runner="run-a")
@@ -329,6 +361,11 @@ class LimitsStateTests(_Folder):
         self.assertEqual(row["price_version"], UNMETERED_PRICE_VERSION)
         self.assertEqual((row["input_tokens"], row["output_tokens"]), (1200, 300))
         self.assertEqual(row["host"], "default")
+
+    def test_an_unmetered_check_does_not_sum_the_ledger(self):
+        meter = self.meter(None)
+        with patch.object(meter.ledger, "totals", side_effect=AssertionError("summed")):
+            self.assertIsNone(meter.check_admission("alice"))
 
     def test_unavailable_limits_refuse_the_call_before_the_engine(self):
         engine = MeterEngine()
@@ -483,6 +520,35 @@ class RunnerTests(_RunnerFolder):
         self.assertEqual(len(engine.payloads), 2)
         self.assertEqual(rows(self.data), [])
 
+    def test_a_client_engine_job_of_a_refused_account_runs(self):
+        # The refusal says that the browser engine still works, so the claim must not ask.
+        limits = write_limits(self.data, {MODEL: PRICE}, accounts={"alice": {"blocked": True}})
+        meter = self.meter(limits)
+        self.assertEqual(present(meter.check_admission("alice")).code, ACCOUNT_BLOCKED)
+        engine = MeterEngine()
+        runner = self.runner(
+            QuestionAssistant(MeterEngine()),
+            meter,
+            client_runtime_factory=lambda job, request: QuestionAssistant(engine),
+        )
+        terminal = self.run_job(runner, engine_kind=WEBLLM)
+        self.assertEqual((terminal["status"], terminal["errorType"]), ("completed", ""))
+        self.assertEqual(len(engine.payloads), 1)
+
+    def test_a_call_the_job_deadline_refuses_holds_nothing(self):
+        engine = MeterEngine()
+        # The first look sets the deadline, every later one is past it.
+        looks = iter([0.0])
+        runner = self.runner(
+            QuestionAssistant(engine),
+            self.priced(),
+            clock=lambda: next(looks, SERVER_JOB_SECONDS),
+        )
+        terminal = self.run_job(runner)
+        self.assertEqual((terminal["status"], terminal["errorType"]), ("failed", "timeout"))
+        self.assertEqual(engine.payloads, [])
+        self.assertEqual(rows(self.data), [])
+
     def test_no_ledger_row_carries_the_question(self):
         engine = MeterEngine()
         question = f"Wer ist {CANARY}?"
@@ -521,14 +587,27 @@ class AbandonTests(_RunnerFolder):
         neighbour = AssistantUsageLedger(ledger_path(self.data))
         self.hold(meter.ledger, "ended-run", 700)
         alive = self.hold(neighbour, "alive-run", 900)
-        jobs = SimpleNamespace(store=MagicMock(), usage_meter=meter)
-        _release_runner(jobs, "ended-run")
-        jobs.store.release_runner.assert_called_once_with("ended-run")
+        jobs = self.runner(QuestionAssistant(MeterEngine()), meter)
+        with patch.object(jobs.store, "release_runner") as released:
+            jobs.release_runner("ended-run")
+        released.assert_called_once_with("ended-run")
         self.assertEqual(
             self.states(), {"ended-run": ("abandoned", 700), "alive-run": ("open", 900)}
         )
         # The neighbour still settles its own call.
         self.assertTrue(neighbour.settle(alive, None, 900, "ok"))
+
+    def test_a_failing_queue_does_not_keep_the_calls_of_an_ended_run_open(self):
+        meter = self.priced()
+        self.hold(meter.ledger, "ended-run", 700)
+        jobs = self.runner(QuestionAssistant(MeterEngine()), meter)
+        failing = patch.object(
+            jobs.store, "release_runner", side_effect=sqlite3.OperationalError("locked")
+        )
+        # The failure reaches the caller, so the ended run's file stays for the next start.
+        with failing, self.assertRaises(sqlite3.OperationalError):
+            jobs.release_runner("ended-run")
+        self.assertEqual(self.states(), {"ended-run": ("abandoned", 700)})
 
     def test_a_run_alone_on_the_folder_abandons_every_earlier_open_call(self):
         meter = self.priced()
@@ -555,7 +634,7 @@ class AbandonTests(_RunnerFolder):
         self.assertEqual(self.states(), {"run-a": ("abandoned", 700), "alive-run": ("open", 900)})
 
 
-class CompositionTests(_Folder):
+class CompositionTests(_RunnerFolder):
     """The composition root meters hosted deployments only (p2 F-584-1, p3 F-584-11)."""
 
     def build(self, identity) -> Any:
@@ -576,7 +655,7 @@ class CompositionTests(_Folder):
         self.assertNotIsInstance(app.assistant_jobs.usage_meter, UsageMeter)
         self.assertFalse(ledger_path(self.data).exists())
 
-    def test_a_hosted_deployment_meters_with_the_ledger_in_its_data_folder(self):
+    def hosted(self) -> Any:
         env = {"QUILTOR_HOST": "0.0.0.0", "QUILTOR_PUBLIC_URL": PUBLIC_URL}
         with patch.dict(os.environ, env):
             os.environ.pop("QUILTOR_ASSISTANT_LIMITS_FILE", None)
@@ -586,8 +665,47 @@ class CompositionTests(_Folder):
                 clock=FakeClock(),
                 sleep=lambda _seconds: None,
             )
-            app = self.build(build_identity(True, gateway=gateway))
+            return self.build(build_identity(True, gateway=gateway))
+
+    def test_a_hosted_start_abandons_the_open_calls_of_an_ended_neighbour(self):
+        app = self.hosted()
         meter = app.assistant_jobs.usage_meter
+        jobs = self.runner(QuestionAssistant(MeterEngine()), meter)
+        app.assistant_services = AssistantServices(MagicMock(), jobs)
+        ended = "e" * 32
+
+        def hold(runner: str) -> None:
+            meter.ledger.reserve(
+                owner_sub="alice",
+                host="default",
+                job_id=runner,
+                call_no=1,
+                model=MODEL,
+                held_micro=700,
+                price_version="v",
+                runner=runner,
+                windows=UsageWindows(*[datetime(2000, 1, 1, tzinfo=UTC)] * 3),
+                admit=lambda totals: None,
+            )
+
+        hold(ended)
+        hold("alive-run")
+        # The sweep would run over the real system temp.
+        with patch("quiltor.bootstrap.web.start_restore_sweep"), app.starting():
+            pass
+        # A neighbour that crashed leaves its file behind, unlocked.
+        own = present(app.presence).name
+        folder = next(self.data.rglob(f"{own}.lock")).parent
+        (folder / f"{ended}.lock").touch()
+        present(jobs.release_ended)()
+        self.assertEqual(
+            {row["runner"]: row["state"] for row in rows(self.data)},
+            {ended: "abandoned", "alive-run": "open"},
+        )
+        self.assertFalse((folder / f"{ended}.lock").exists())
+
+    def test_a_hosted_deployment_meters_with_the_ledger_in_its_data_folder(self):
+        meter = self.hosted().assistant_jobs.usage_meter
         self.assertIsInstance(meter, UsageMeter)
         self.assertEqual(meter.ledger.path.resolve(), ledger_path(self.data).resolve())
         self.assertEqual(meter.model, "local")
@@ -618,6 +736,73 @@ class CompositionTests(_Folder):
             }
         )
         self.assertEqual((row["model"], row["cost_micro"], row["state"]), (MODEL, 0, "settled"))
+
+
+class _LevelCapture(LogCapture):
+    def emit(self, record: logging.LogRecord) -> None:
+        super().emit(record)
+        self.records[-1]["level"] = record.levelname
+
+
+class _UnusableLedgerServer(HostedHarness):
+    """A hosted server started on a data folder whose usage ledger cannot be used."""
+
+    def setUp(self) -> None:
+        self.start_log = _LevelCapture()
+        logger = logging.getLogger("quiltor")
+        logger.addHandler(self.start_log)
+        self.addCleanup(logger.removeHandler, self.start_log)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        limits = write_limits(Path(folder.name), {"local": PRICE})
+
+        def directories(root: Path) -> Any:
+            self.spoil(ledger_path(root))
+            return make_directories(root)
+
+        with (
+            patch.dict(os.environ, {"QUILTOR_ASSISTANT_LIMITS_FILE": str(limits)}),
+            patch("tests.python.test_audit268_identity_support.make_directories", directories),
+        ):
+            super().setUp()
+
+    def spoil(self, path: Path) -> None:
+        raise NotImplementedError
+
+    def assert_runs_without_the_server_engine(self, reason: str) -> None:
+        [line] = [
+            record
+            for record in self.start_log.records
+            if record["event"] == "assistant.usage_ledger_unavailable"
+        ]
+        self.assertEqual((line["level"], line["reason"]), ("ERROR", reason))
+        self.assertEqual(Path(line["file"]).resolve(), ledger_path(self.root).resolve())
+        # Signing in and writing go on.
+        session = self.login("alice", roles=(DEFAULT_PREMIUM_ROLE,))
+        self.create_world(session)
+        status, body, _, _ = self.json_request(
+            "GET", "/api/assistant/usage", cookies={"quiltor_session": session}
+        )
+        self.assertEqual((status, body["error"]["code"]), (503, USAGE_UNAVAILABLE))
+
+
+class DamagedLedgerStartTests(_UnusableLedgerServer):
+    def spoil(self, path: Path) -> None:
+        path.write_bytes(b"this is not a database " * 100)
+
+    def test_a_damaged_ledger_refuses_only_the_server_engine(self):
+        self.assert_runs_without_the_server_engine("unreadable")
+
+
+class NewerLedgerStartTests(_UnusableLedgerServer):
+    def spoil(self, path: Path) -> None:
+        AssistantUsageLedger(path)
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("UPDATE meta SET value='99' WHERE key='schema_version'")
+            conn.commit()
+
+    def test_a_newer_ledger_refuses_only_the_server_engine(self):
+        self.assert_runs_without_the_server_engine("newer_version")
 
 
 if __name__ == "__main__":

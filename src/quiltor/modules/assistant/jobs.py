@@ -28,13 +28,7 @@ from quiltor.modules.assistant.ports import (
     TooManyOpenJobs,
     WorldTooLargeError,
 )
-from quiltor.modules.assistant.usage_meter import (
-    ACCOUNT_BLOCKED,
-    BUDGET_EXHAUSTED,
-    QUOTA_EXCEEDED,
-    UsageMeter,
-    UsageRefused,
-)
+from quiltor.modules.assistant.usage_meter import UsageMeter, UsageRefused
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
@@ -200,15 +194,7 @@ def _stale_context_result(
 
 def classify_assistant_error(exc: Exception) -> str:
     if isinstance(exc, UsageRefused):
-        # The usage code itself (T-584), each spelled out: the client words every code this
-        # function can return (test_assistant_error_words reads the literals).
-        if exc.code == QUOTA_EXCEEDED:
-            return "assistant.quota_exceeded"
-        if exc.code == BUDGET_EXHAUSTED:
-            return "assistant.budget_exhausted"
-        if exc.code == ACCOUNT_BLOCKED:
-            return "assistant.account_blocked"
-        return "assistant.usage_unavailable"
+        return exc.code  # one of USAGE_CODES (T-584)
     if isinstance(exc, PremiumRequiredError):
         return "premium_required"
     if isinstance(exc, InferenceTimeoutError):
@@ -406,10 +392,16 @@ class AssistantJobRunner:
         if not self.runner or self._store is None:
             return
         with suppress(Exception):
-            self.store.release_runner(self.runner)
-        if self.usage_meter is not None:
-            with suppress(Exception):
-                self.usage_meter.ledger.abandon_runner(self.runner)
+            self.release_runner(self.runner)
+
+    def release_runner(self, runner: str) -> None:
+        """Give back what an ended process held: its queue jobs and its open ledger calls
+        (T-453, T-584). Both are tried; a failure of either reaches the caller."""
+        try:
+            self.store.release_runner(runner)
+        finally:
+            if self.usage_meter is not None:
+                self.usage_meter.ledger.abandon_runner(runner)
 
     def _release_unstarted(self) -> None:
         """Fail the client jobs taken in here and never started (T-437).

@@ -493,9 +493,7 @@ class WebApplication:
             presence = self.presence
             jobs = self.assistant_jobs
             jobs.runner = presence.name
-            jobs.release_ended = lambda: presence.release_ended(
-                lambda runner: _release_runner(jobs, runner)
-            )
+            jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
             )
@@ -751,13 +749,6 @@ def _validated_public_url(identity: Identity) -> str:
     return public_url
 
 
-def _release_runner(jobs: Any, runner: str) -> None:
-    """An ended process's queue jobs and open ledger calls (T-453, T-584)."""
-    jobs.store.release_runner(runner)
-    if jobs.usage_meter is not None:
-        jobs.usage_meter.ledger.abandon_runner(runner)
-
-
 def build_usage_meter(
     data: Path, inference: Any, observability: ObservabilityServices
 ) -> UsageMeter:
@@ -770,8 +761,15 @@ def build_usage_meter(
     endpoint = getattr(inference, "endpoint", None)
     model = getattr(endpoint, "model_name", None)
     limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
+    path = ledger_path(data)
+    ledger = AssistantUsageLedger(
+        path,
+        on_unavailable=lambda reason: observability.logger.event(
+            "error", "assistant.usage_ledger_unavailable", file=str(path), reason=reason
+        ),
+    )
     return UsageMeter(
-        ledger=AssistantUsageLedger(ledger_path(data)),
+        ledger=ledger,
         limits=limits,
         policy=LimitsPolicy(limits, UsageWindows),
         model=model if isinstance(model, str) and model else DEFAULT_MODEL_NAME,
