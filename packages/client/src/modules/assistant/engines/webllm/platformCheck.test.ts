@@ -1,0 +1,77 @@
+import { describe, expect, it } from "vitest";
+import {
+  type Device,
+  MIN_BINDING_BYTES,
+  MIN_BUFFER_BYTES,
+  type PlatformVerdict,
+  platformVerdict,
+} from "./platformCheck";
+import { type GpuLimits, gpuState } from "./webgpu";
+
+const GB = 1 << 30;
+const PC: Device = {
+  userAgent: "Mozilla/5.0 (Windows NT 10.0)",
+  maxTouchPoints: 0,
+  shortSide: 1080,
+};
+const TOUCH_PC: Device = { ...PC, maxTouchPoints: 10 };
+const MAC: Device = { userAgent: "Mozilla/5.0 (Macintosh)", maxTouchPoints: 0, shortSide: 600 };
+const IPHONE: Device = { userAgent: "Mozilla/5.0 (iPhone)", maxTouchPoints: 5, shortSide: 393 };
+const DESKTOP_IPHONE: Device = { ...IPHONE, userAgent: MAC.userAgent };
+const IPAD: Device = { userAgent: MAC.userAgent, maxTouchPoints: 5, shortSide: 744 };
+const FULL: GpuLimits = { maxBufferSize: GB, maxStorageBufferBindingSize: GB };
+
+const offering = (limits?: GpuLimits, info = { vendor: "apple" }) => ({
+  requestAdapter: async () => ({ info, limits }),
+});
+
+describe("whether this device can run the shipped model (T-585)", () => {
+  it.each<[string, Parameters<typeof gpuState>[0], Device, PlatformVerdict]>([
+    ["no navigator.gpu", undefined, PC, "no-webgpu"],
+    ["no adapter", { requestAdapter: async () => null }, PC, "no-webgpu"],
+    [
+      "a refused question",
+      { requestAdapter: () => Promise.reject(new Error("x")) },
+      PC,
+      "no-webgpu",
+    ],
+    ["a software adapter", offering(FULL, { vendor: "swiftshader" }), PC, "no-webgpu"],
+    ["enough of both limits", offering(FULL), PC, "ok"],
+    ["a touch screen on a PC", offering(FULL), TOUCH_PC, "ok"],
+    ["a Mac with a small window screen", offering(FULL), MAC, "ok"],
+    [
+      "the smallest limits that do",
+      offering({ maxBufferSize: MIN_BUFFER_BYTES, maxStorageBufferBindingSize: MIN_BINDING_BYTES }),
+      PC,
+      "ok",
+    ],
+    [
+      "a buffer one byte too small",
+      offering({ ...FULL, maxBufferSize: MIN_BUFFER_BYTES - 1 }),
+      PC,
+      "too-little-memory",
+    ],
+    [
+      "a binding one byte too small",
+      offering({ ...FULL, maxStorageBufferBindingSize: MIN_BINDING_BYTES - 1 }),
+      PC,
+      "too-little-memory",
+    ],
+    ["an adapter that names no limits", offering(undefined), PC, "ok"],
+    ["an iPhone with enough limits", offering(FULL), IPHONE, "too-little-memory"],
+    ["an iPhone asking for desktop pages", offering(FULL), DESKTOP_IPHONE, "too-little-memory"],
+    ["an iPad with enough limits", offering(FULL), IPAD, "ok"],
+    [
+      "an iPad with too little",
+      offering({ ...FULL, maxStorageBufferBindingSize: GB / 2 }),
+      IPAD,
+      "too-little-memory",
+    ],
+  ])("%s", async (_name, gpu, device, verdict) => {
+    expect(platformVerdict(await gpuState(gpu, device))).toBe(verdict);
+  });
+
+  it("holds nothing back while the browser has not answered", () => {
+    expect(platformVerdict("silent")).toBe("unknown");
+  });
+});

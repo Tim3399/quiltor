@@ -71,6 +71,10 @@ Wird die Seite neu geladen, setzt sie einen offenen Auftrag fort (`POST
 Aufruf dann neu aus, höchstens zehnmal je Auftrag und nie über die Zeit des Teils oder des
 Auftrags hinaus. Nur die Sitzung, die den Auftrag gestartet hat, darf ihn fortsetzen.
 
+Stürzt die Seite dagegen ab, während die KI im Browser lädt oder rechnet, etwa weil das Gerät zu
+wenig Speicher hat, lädt die nächste Seite das Modell nicht von selbst wieder. Sie beendet den
+offenen Auftrag, sagt den Grund und bietet einen neuen Versuch an.
+
 ## Content-Security-Policy und der Modell-Download
 
 Die KI im Browser lädt ihr Modell beim ersten Mal direkt von Hugging Face und die
