@@ -95,12 +95,14 @@ class ManuscriptExportCoreTests(unittest.TestCase):
                 InvalidExportContent,
                 "{a_name} mark range is invalid.",
             )
-        for start, end in ((1, 2), (0, 1)):
-            self.assert_refused(
-                chapter_with(mark(start, end), body="😀"),
-                InvalidExportContent,
-                "{a_name} mark range is invalid.",
-            )
+        # The second unit of the rat is DC00, that of the skin tone DFFF: the ends of the range.
+        for body in ("😀", "\U0001f400", "\U0001f3ff"):
+            for start, end in ((1, 2), (0, 1)):
+                self.assert_refused(
+                    chapter_with(mark(start, end), body=body),
+                    InvalidExportContent,
+                    "{a_name} mark range is invalid.",
+                )
 
     def test_limits_hold_across_chapters_and_are_reached_exactly(self):
         # Two chapters: 2 chapters, 10 characters, 6 paragraphs and 2 marks in all.
@@ -253,6 +255,7 @@ class ManuscriptExportCoreTests(unittest.TestCase):
     def test_utf16_primitives_preserve_sparse_and_nonboundary_offset_behavior(self):
         self.assertEqual(core._python_indexes("", {0, 1}), {0: 0})
         self.assertEqual(core._python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5})
+        self.assertEqual(core._python_indexes("\uff21b", {0, 1, 2}), {0: 0, 1: 1, 2: 2})
         encoded = "😀AB😀C".encode("utf-16-le")
         self.assertEqual(
             [core._utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
