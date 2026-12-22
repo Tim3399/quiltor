@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -14,7 +16,10 @@ import _isolation  # noqa: F401
 from quiltor.delivery.http.world_quota import positive_env_int
 from quiltor.infrastructure.importing.archive_members import safe_member
 from quiltor.infrastructure.persistence.sqlite import temporal
-from quiltor.infrastructure.persistence.writing_assistance import file_sha256
+from quiltor.infrastructure.persistence.writing_assistance import (
+    file_sha256,
+    migrate_legacy_directory,
+)
 from quiltor.infrastructure.platform.adapters import linux, macos
 
 
@@ -49,6 +54,61 @@ class SharedHelperTests(unittest.TestCase):
             '{"__quiltor_temporal_fields__": []}',
         )
 
+    def test_a_presence_without_a_moment_is_told_from_one_that_names_none(self):
+        with contextlib.closing(sqlite3.connect(":memory:")) as database:
+            database.execute(
+                "CREATE TABLE presence_states"
+                "(id TEXT PRIMARY KEY, element_id, place_id, moment_id, extra_json)"
+            )
+            temporal.upsert_presence_states(
+                database,
+                [
+                    {"id": "a", "elementId": "ada", "placeId": "hafen"},
+                    {"id": "b", "elementId": "ben", "placeId": "hafen", "momentId": None},
+                ],
+                {"ada", "ben"},
+                {"hafen"},
+                set(),
+            )
+            rows = database.execute("SELECT id, extra_json FROM presence_states ORDER BY id")
+            self.assertEqual(
+                [(row[0], temporal.decode(row[1])) for row in rows],
+                [("a", ({}, set())), ("b", ({}, {"momentId"}))],
+            )
+
+    def test_the_legacy_folder_merges_equal_files_and_keeps_different_ones(self):
+        with tempfile.TemporaryDirectory() as folder:
+            legacy, target = Path(folder) / "language", Path(folder) / "writing-assistance"
+            for root, name, content in (
+                (legacy, "same.txt", b"same"),
+                (target, "same.txt", b"same"),
+                (legacy, "changed.txt", b"old"),
+                (target, "changed.txt", b"new"),
+                (legacy, "mixed/part.txt", b"part"),
+                (target, "mixed", b"a file"),
+            ):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(content)
+            migrate_legacy_directory(Path(folder))
+            old = hashlib.sha256(b"old").hexdigest()
+            part = hashlib.sha256(b"part").hexdigest().encode()
+            mixed = hashlib.sha256(b"part.txt\0" + part + b"\0").hexdigest()
+            self.assertEqual(
+                {
+                    path.relative_to(target).as_posix(): path.read_bytes()
+                    for path in target.rglob("*")
+                    if path.is_file()
+                },
+                {
+                    "same.txt": b"same",
+                    "changed.txt": b"new",
+                    "mixed": b"a file",
+                    f".legacy-import-conflicts/changed.txt.legacy-{old[:16]}": b"old",
+                    f".legacy-import-conflicts/mixed.legacy-{mixed[:16]}/part.txt": b"part",
+                },
+            )
+
     def test_a_file_digest_covers_every_chunk(self):
         content = b"quiltor" * 200_000  # more than one chunk of 1 MiB
         with tempfile.TemporaryDirectory() as folder:
@@ -75,6 +135,14 @@ class SharedHelperTests(unittest.TestCase):
                     run.assert_called_once_with(
                         command, capture_output=True, text=True, check=False
                     )
+
+    def test_a_linux_without_proc_asks_ps(self):
+        with (
+            patch.object(Path, "exists", return_value=False),
+            patch.object(linux, "ps_start", return_value="then") as asked,
+        ):
+            self.assertEqual(linux.process_start(4242), "then")
+        asked.assert_called_once_with(4242)
 
 
 if __name__ == "__main__":
