@@ -218,7 +218,9 @@ class RestoreStagingTests(unittest.TestCase):
         for folder in (bad, good):
             self.age(folder)
         swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
-        self.assertEqual((swept.removed, swept.unmarked, swept.failed), ([good.name], [bad.name], 0))
+        self.assertEqual(
+            (swept.removed, swept.unmarked, swept.failed), ([good.name], [bad.name], 0)
+        )
 
     def test_a_deeply_nested_marker_does_not_end_the_sweep(self):
         self.nested_marker_beside_a_leftover()
