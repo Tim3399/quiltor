@@ -1,4 +1,4 @@
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { dirname, relative, resolve, sep } from "node:path";
 import { version as typescriptVersion } from "typescript";
 // TypeScript 7 intentionally exports only version metadata at its package root.
 // Its compiler Program/AST client is currently exposed by this explicit package
