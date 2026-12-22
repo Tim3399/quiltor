@@ -39,7 +39,6 @@ class DomainIndependenceTests(unittest.TestCase):
         expected = {
             "entity_resolution.py",
             "knowledge.py",
-            "time_system.py",
             "validation.py",
             "world_state.py",
         }
