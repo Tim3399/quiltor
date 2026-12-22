@@ -8,7 +8,11 @@ lifts a limit. Reading the file, noticing that it changed and the three start st
 Money is whole micro-dollars and must be a JSON integer: `500000.0` and `5e5` are refused,
 so no amount is ever rounded. `inputSafetyFactor` is read exactly (`1.2` is 6/5).
 
-The file (contract `assistant.usage-limits`, `contracts/assistant/usage-limits/v1.schema.json`):
+A key written twice in one object refuses the file: JSON readers keep the last value, so a
+second entry for an account would silently lift its block.
+
+The file (contract `operations.assistant-limits`,
+`contracts/operations/assistant-limits/v1.schema.json`):
 
     {
       "version": 1,
@@ -40,23 +44,29 @@ Lookups (fixed by D-584-d; parts b, c, e and g read the limits only through thes
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from types import MappingProxyType
 from typing import Any
 
 from quiltor.modules.assistant.usage_cost import PriceEntry, PriceRates, PriceTier
+from quiltor.modules.assistant.usage_period import MAX_ANCHOR_DAY
 
 FILE_FORMAT_VERSION = 1
 #: Detail rows are kept for the running and the previous period (T-584 p2, F-584-6).
 DEFAULT_DETAIL_PERIODS = 2
 #: Period totals are kept this many months (T-584 p2, F-584-6).
 DEFAULT_KEEP_TOTALS_MONTHS = 13
-#: Without a limits file the period starts on the first of the month (T-584 p3).
-DEFAULT_ANCHOR_DAY = 1
-MAX_ANCHOR_DAY = 28
+#: The most periods or months `retention` may name: a hundred years. Far larger values leave
+#: the calendar, and then no fold would ever succeed.
+MAX_RETENTION = 1200
+#: The bounds of `inputSafetyFactor`. They also bound the work of reading it: an exponent such
+#: as 1e3000000 is refused before it is turned into an exact fraction.
+MAX_SAFETY_FACTOR = 100
+MAX_SAFETY_FACTOR_DECIMALS = 6
 
 _TOP_LEVEL = frozenset(
     {
@@ -156,6 +166,15 @@ class UsageLimits:
         return self.hosts
 
 
+class _Object(dict[str, Any]):
+    """A JSON object that remembers the keys written more than once."""
+
+    def __init__(self, pairs: list[tuple[str, Any]]) -> None:
+        super().__init__(pairs)
+        counts = Counter(key for key, _value in pairs)
+        self.repeated = sorted(key for key, count in counts.items() if count > 1)
+
+
 class _Reader:
     """Collects every error of one file instead of stopping at the first."""
 
@@ -173,9 +192,11 @@ class _Reader:
         required: frozenset[str] = frozenset(),
         allowed: frozenset[str] | None = None,
     ) -> dict[str, Any] | None:
-        if not isinstance(value, dict):
+        if not isinstance(value, _Object):
             self.error(pointer, "must be an object")
             return None
+        for key in value.repeated:
+            self.error(f"{pointer}/{key}", "is written more than once")
         for key in sorted(required - value.keys()):
             self.error(f"{pointer}/{key}", "is required")
         if allowed is not None:
@@ -183,12 +204,17 @@ class _Reader:
                 self.error(f"{pointer}/{key}", "is not a known field")
         return value
 
-    def integer(self, value: Any, pointer: str, *, minimum: int = 0) -> int | None:
+    def integer(
+        self, value: Any, pointer: str, *, minimum: int = 0, maximum: int | None = None
+    ) -> int | None:
         if isinstance(value, bool) or not isinstance(value, int):
             self.error(pointer, "must be a whole number, without a decimal point")
             return None
         if value < minimum:
             self.error(pointer, f"must be at least {minimum}")
+            return None
+        if maximum is not None and value > maximum:
+            self.error(pointer, f"must be at most {maximum}")
             return None
         return value
 
@@ -256,6 +282,24 @@ def _tier(reader: _Reader, value: Any, pointer: str) -> PriceTier | None:
     )
 
 
+def _safety_factor(reader: _Reader, raw: Any, pointer: str) -> Fraction | None:
+    if isinstance(raw, bool) or not isinstance(raw, int | Decimal):
+        reader.error(pointer, "must be a number")
+        return None
+    if raw < 1:
+        reader.error(pointer, "must be at least 1")
+        return None
+    if raw > MAX_SAFETY_FACTOR:
+        reader.error(pointer, f"must be at most {MAX_SAFETY_FACTOR}")
+        return None
+    if isinstance(raw, Decimal):
+        exponent = raw.as_tuple().exponent
+        if isinstance(exponent, int) and exponent < -MAX_SAFETY_FACTOR_DECIMALS:
+            reader.error(pointer, f"must have at most {MAX_SAFETY_FACTOR_DECIMALS} decimal places")
+            return None
+    return Fraction(raw)
+
+
 def _price(reader: _Reader, value: Any, pointer: str) -> PriceEntry | None:
     rate_names = frozenset(name for name, _ in _RATES)
     before = len(reader.errors)
@@ -269,15 +313,11 @@ def _price(reader: _Reader, value: Any, pointer: str) -> PriceEntry | None:
         return None
     version = reader.text(entry["version"], f"{pointer}/version") if "version" in entry else None
     rates = _rates(reader, entry, pointer)
-    factor: Fraction | None = None
-    if "inputSafetyFactor" in entry:
-        raw = entry["inputSafetyFactor"]
-        if isinstance(raw, bool) or not isinstance(raw, int | Decimal):
-            reader.error(f"{pointer}/inputSafetyFactor", "must be a number")
-        elif raw < 1:
-            reader.error(f"{pointer}/inputSafetyFactor", "must be at least 1")
-        else:
-            factor = Fraction(raw)
+    factor = (
+        _safety_factor(reader, entry["inputSafetyFactor"], f"{pointer}/inputSafetyFactor")
+        if "inputSafetyFactor" in entry
+        else None
+    )
     tiers: list[PriceTier] = []
     raw_tiers = entry.get("tiers", [])
     if not isinstance(raw_tiers, list):
@@ -344,10 +384,9 @@ def _parse(document: Any, reader: _Reader) -> UsageLimits | None:
     host = reader.text(root["host"], "/host") if "host" in root else None
     anchor: int | None = None
     if "periodAnchorDay" in root:
-        anchor = reader.integer(root["periodAnchorDay"], "/periodAnchorDay", minimum=1)
-        if anchor is not None and anchor > MAX_ANCHOR_DAY:
-            reader.error("/periodAnchorDay", f"must be at most {MAX_ANCHOR_DAY}")
-            anchor = None
+        anchor = reader.integer(
+            root["periodAnchorDay"], "/periodAnchorDay", minimum=1, maximum=MAX_ANCHOR_DAY
+        )
 
     detail_periods: int | None = DEFAULT_DETAIL_PERIODS
     keep_months: int | None = DEFAULT_KEEP_TOTALS_MONTHS
@@ -363,10 +402,14 @@ def _parse(document: Any, reader: _Reader) -> UsageLimits | None:
                     retention["detailPeriods"],
                     "/retention/detailPeriods",
                     minimum=DEFAULT_DETAIL_PERIODS,
+                    maximum=MAX_RETENTION,
                 )
             if "keepTotalsMonths" in retention:
                 keep_months = reader.integer(
-                    retention["keepTotalsMonths"], "/retention/keepTotalsMonths", minimum=1
+                    retention["keepTotalsMonths"],
+                    "/retention/keepTotalsMonths",
+                    minimum=1,
+                    maximum=MAX_RETENTION,
                 )
 
     user_names = ("dayMicro", "monthMicro", "overrunAllowanceMicro")
@@ -456,7 +499,14 @@ def _parse(document: Any, reader: _Reader) -> UsageLimits | None:
 def parse_usage_limits(text: str) -> UsageLimits | LimitsInvalid:
     """The limits of a file's text, or every reason it is refused."""
     try:
-        document = json.loads(text, parse_float=Decimal, parse_constant=_refuse_constant)
+        document = json.loads(
+            text,
+            object_pairs_hook=_Object,
+            parse_float=_decimal,
+            parse_constant=_refuse_constant,
+        )
+    except RecursionError:
+        return LimitsInvalid((LimitError("/", "is nested too deeply"),))
     except ValueError as error:
         return LimitsInvalid((LimitError("/", f"is not valid JSON: {error}"),))
     reader = _Reader()
@@ -468,16 +518,24 @@ def parse_usage_limits(text: str) -> UsageLimits | LimitsInvalid:
     return limits
 
 
+def _decimal(literal: str) -> Decimal:
+    try:
+        return Decimal(literal)
+    except InvalidOperation:  # an exponent outside what Decimal can hold; not a ValueError
+        raise ValueError("a number is out of range") from None
+
+
 def _refuse_constant(name: str) -> Any:
     raise ValueError(f"{name} is not a number")
 
 
 __all__ = [
-    "DEFAULT_ANCHOR_DAY",
     "DEFAULT_DETAIL_PERIODS",
     "DEFAULT_KEEP_TOTALS_MONTHS",
     "FILE_FORMAT_VERSION",
-    "MAX_ANCHOR_DAY",
+    "MAX_RETENTION",
+    "MAX_SAFETY_FACTOR",
+    "MAX_SAFETY_FACTOR_DECIMALS",
     "AccountLimits",
     "AccountOverride",
     "HostLimits",

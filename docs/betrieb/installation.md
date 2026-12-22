@@ -281,7 +281,9 @@ mitgelieferte lokale Modell kostet 0. Das Format beschreibt
 `contracts/operations/assistant-limits/v1.md`.
 
 - Quiltor sieht vor jeder Prüfung auf die Änderungszeit der Datei und liest sie neu, wenn sie
-  sich geändert hat: Eine neue Grenze, Sperre oder ein neuer Preis gilt ohne Neustart.
+  sich geändert hat: Eine neue Grenze, Sperre oder ein neuer Preis gilt ohne Neustart. Ein
+  fehlgeschlagenes Lesen, zum Beispiel wegen einer fehlenden Berechtigung, wird bei jeder
+  Prüfung wiederholt.
 - **Nicht gesetzt:** Nichts wird begrenzt. Aufrufe der Server-Engine werden mit Kosten 0
   erfasst, und das Log meldet beim Start einmal `assistant.limits_unset`.
 - **Gesetzt, aber beim Start fehlend oder ungültig:** Die Server-Engine wird für jedes
@@ -291,6 +293,12 @@ mitgelieferte lokale Modell kostet 0. Das Format beschreibt
 - **Ungültig oder fehlend nach einem gültigen Lesen:** Die bisherigen Grenzen, Sperren und
   Preise bleiben. Das Log meldet `assistant.limits_invalid` einmal je Änderung der Datei. Eine
   Datei mit einem Fehler wird ganz abgelehnt, ein Tippfehler hebt also nie eine Grenze auf.
+  Auch ein doppelt geschriebener Schlüssel, etwa ein zweiter Eintrag für dasselbe Konto, ist
+  ein Fehler.
+- `host` nur zum Beginn eines Zeitraums ändern: Die Grenzen des Hosts zählen nur Aufrufe
+  unter der aktuellen Bezeichnung, eine neue lässt das Budget des Hosts also wieder bei 0
+  beginnen. Der Verbrauchsbericht warnt, wenn Kosten des laufenden Zeitraums unter einer
+  anderen Bezeichnung stehen.
 - Ein Modell ohne Preiseintrag wird abgelehnt. Beträge stehen ohne Dezimalpunkt.
 - Unter Docker den Ordner der Datei einhängen (zum Beispiel `./config:/config:ro`), nicht die
   Datei selbst: Ein Editor, der die Datei ersetzt, ließe eine einzeln eingehängte Datei auf
@@ -309,14 +317,15 @@ docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
 ```
 
 Ohne Docker ist es `quiltor usage report`. Optionen: `--top N` (Standard 10), `--data ORDNER`
-(Standard: `QUILTOR_DATA_DIR`) und `--limits DATEI` (Standard:
+(Standard: der Datenordner des Servers in derselben Umgebung) und `--limits DATEI` (Standard:
 `QUILTOR_ASSISTANT_LIMITS_FILE`). Beträge stehen in Dollar; offene Aufrufe zählen mit ihrer
 Reservierung.
 
 - Exit-Code 0: der Bericht. Ohne Grenzdatei sagt er, dass keine Monatsgrenze gilt.
 - Exit-Code 1, `No usage ledger at …`: Es wurde noch kein Aufruf der Server-Engine erfasst.
-- Exit-Code 2, `Limits file … is missing` oder `… is not valid: <Feld>: …`: zuerst die Datei
-  reparieren; der Server lehnt die Server-Engine in diesem Zustand ebenfalls ab.
+- Exit-Code 2, `Limits file … is missing`, `… cannot be read: …`, `… is larger than …` oder
+  `… is not valid: <Feld>: …`: zuerst die Datei reparieren; ein Server, der damit startet,
+  lehnt die Server-Engine ab.
 
 **Wiederherstellung.** Das Verbrauchsbuch gehört zum Datenordner. Wer den Datenordner aus
 einer älteren Sicherung wiederherstellt, setzt es auf den Stand dieser Sicherung zurück:

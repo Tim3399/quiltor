@@ -6,9 +6,11 @@ import unittest
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import _isolation  # noqa: F401
 
+from quiltor.modules.assistant import usage_limits
 from quiltor.modules.assistant.usage_cost import UsageTokens, call_cost_micro
 from quiltor.modules.assistant.usage_limits import (
     AccountLimits,
@@ -17,9 +19,12 @@ from quiltor.modules.assistant.usage_limits import (
     UsageLimits,
     parse_usage_limits,
 )
+from quiltor.modules.assistant.usage_period import MAX_ANCHOR_DAY
+from tests.python.narrowing import present
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "assistant-limits.example.json"
+SCHEMA = ROOT / "contracts/operations/assistant-limits/v1.schema.json"
 FIXTURE = ROOT / "contracts/fixtures/operations/assistant-limits.v1.json"
 
 VALID: dict[str, Any] = {
@@ -231,6 +236,78 @@ class InvalidFileTests(unittest.TestCase):
             "/prices/local/inputSafetyFactor",
         )
         self.assert_refused(without("userDefaults"), "/userDefaults")
+
+    def test_a_repeated_key_is_refused_wherever_it_stands(self) -> None:
+        """JSON readers keep the last value, which would lift the block (F-584s1-2)."""
+        source = text(VALID)
+        for before, after, pointer in (
+            (
+                '"accounts": {',
+                '"accounts": {"sub-blocked": {"dayMicro": 9}, ',
+                "/accounts/sub-blocked",
+            ),
+            ('"prices": {', '"accounts": {}, "prices": {', "/accounts"),
+            ('"prices": {', '"prices": {"local": {}, ', "/prices/local"),
+            ('"dayMicro": 500000', '"dayMicro": 1, "dayMicro": 500000', "/userDefaults/dayMicro"),
+            ('"hardMicro"', '"hardMicro": 180000001, "hardMicro"', "/hostLimits/hardMicro"),
+            ('"detailPeriods"', '"detailPeriods": 3, "detailPeriods"', "/retention/detailPeriods"),
+        ):
+            with self.subTest(pointer=pointer):
+                self.assertEqual(source.count(before), 1)
+                result = self.assert_refused(source.replace(before, after), pointer)
+                self.assertEqual(
+                    [(error.pointer, error.message) for error in result.errors],
+                    [(pointer, "is written more than once")],
+                )
+
+    def test_deep_nesting_is_refused(self) -> None:
+        for source in ("[" * 100_000, '{"host":' * 100_000):
+            result = self.assert_refused(source, "/")
+            self.assertEqual(result.errors[0].message, "is nested too deeply")
+
+    def test_the_safety_factor_is_bounded_before_it_is_computed(self) -> None:
+        """An exponent such as 1e3000000 took seconds and was accepted (F-584s2-6)."""
+        pointer = "/prices/claude-x/inputSafetyFactor"
+        source = text(VALID)
+        for literal in ("1e3000000", "100.1", "101", "1.0000001", "1e-3000000"):
+            with (
+                self.subTest(literal=literal),
+                mock.patch.object(usage_limits, "Fraction", side_effect=AssertionError("computed")),
+            ):
+                # The local model's factor 1 is an int, and stays out of this file.
+                document = json.loads(source)
+                del document["prices"]["local"]
+                raw = text(document).replace(
+                    '"inputSafetyFactor": 1.2', f'"inputSafetyFactor": {literal}'
+                )
+                self.assert_refused(raw, pointer)
+        self.assert_refused(
+            source.replace('"inputSafetyFactor": 1.2', f'"inputSafetyFactor": 1e{"9" * 30}'), "/"
+        )
+        for literal, factor in (("100", Fraction(100)), ("1.000001", Fraction(1000001, 1000000))):
+            limits = parse_usage_limits(
+                source.replace('"inputSafetyFactor": 1.2', f'"inputSafetyFactor": {literal}')
+            )
+            assert isinstance(limits, UsageLimits), limits
+            self.assertEqual(present(limits.price_for("claude-x")).input_safety_factor, factor)
+
+    def test_retention_is_bounded(self) -> None:
+        """A value outside the calendar made every fold fail (F-584s2-5)."""
+        for name in ("detailPeriods", "keepTotalsMonths"):
+            with self.subTest(name=name):
+                self.assert_refused(changed(("retention", name), 1201), f"/retention/{name}")
+                self.assertIsInstance(
+                    parse_usage_limits(changed(("retention", name), 1200)), UsageLimits
+                )
+
+    def test_the_contract_schema_names_the_same_bounds(self) -> None:
+        schema = json.loads(SCHEMA.read_text(encoding="utf-8"))["properties"]
+        retention = schema["retention"]["properties"]
+        self.assertEqual(retention["detailPeriods"]["maximum"], usage_limits.MAX_RETENTION)
+        self.assertEqual(retention["keepTotalsMonths"]["maximum"], usage_limits.MAX_RETENTION)
+        self.assertEqual(schema["periodAnchorDay"]["maximum"], MAX_ANCHOR_DAY)
+        price = schema["prices"]["additionalProperties"]["properties"]
+        self.assertEqual(price["inputSafetyFactor"]["maximum"], usage_limits.MAX_SAFETY_FACTOR)
 
 
 if __name__ == "__main__":
