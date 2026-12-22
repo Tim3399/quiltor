@@ -22,41 +22,16 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.bootstrap import build_identity, build_web_application
-from quiltor.bootstrap.application import AssistantServices
+from quiltor.bootstrap import build_identity
 from quiltor.hosts.web import server
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python import late_body
 from tests.python.request_timeout import REQUEST_TIMEOUT
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
-
-
-def _build_test_application(selected_identity, directories: AppDirectories):
-    assistant_services = AssistantServices(MagicMock(), MagicMock())
-    with patch(
-        "quiltor.bootstrap.web.build_assistant_services",
-        return_value=assistant_services,
-    ):
-        return build_web_application(
-            identity=selected_identity,
-            ensure_assistant_installed=False,
-            app_directories=directories,
-        )
+from tests.python.web_support import build_test_application, make_directories
 
 
 class _LiveLocalServerTestCase(unittest.TestCase):
@@ -71,7 +46,7 @@ class _LiveLocalServerTestCase(unittest.TestCase):
         )
         self.environment_patch.start()
 
-        self.application = _build_test_application(build_identity(False), _directories(root))
+        self.application = build_test_application(build_identity(False), make_directories(root))
         self.application.prepare()
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
