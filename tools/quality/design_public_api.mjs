@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
-import { version as typescriptVersion } from "typescript";
 import { SyntaxKind } from "typescript/unstable/ast";
 import {
   isArrayBindingPattern,
@@ -30,14 +29,10 @@ import {
   isVariableStatement,
 } from "typescript/unstable/ast/is";
 import { isWithin, normalizedPath } from "./lib/source.mjs";
-import { createSourceParser } from "./lib/ts_source.mjs";
+import { createSourceParser, sourceParserContract } from "./lib/ts_source.mjs";
 
 export const designPublicLayers = Object.freeze(["primitives", "components", "patterns"]);
-export const designPublicApiParserContract = Object.freeze({
-  package: "typescript",
-  version: typescriptVersion,
-  api: "typescript/unstable/sync",
-});
+export const designPublicApiParserContract = sourceParserContract;
 
 const productExtensions = Object.freeze([".ts", ".tsx"]);
 const parser = createSourceParser({

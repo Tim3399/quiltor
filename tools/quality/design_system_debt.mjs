@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import { extname, relative } from "node:path";
-import { version as typescriptVersion } from "typescript";
 import {
   isIdentifier,
   isJsxAttribute,
@@ -16,7 +15,7 @@ import {
 } from "typescript/unstable/ast/is";
 import { createDebtRatchet } from "./lib/debt.mjs";
 import { normalizedPath } from "./lib/source.mjs";
-import { createSourceParser } from "./lib/ts_source.mjs";
+import { createSourceParser, sourceParserContract } from "./lib/ts_source.mjs";
 
 export const designSystemDebtControls = Object.freeze(["button", "input", "select", "textarea"]);
 export const designSystemDebtLegacyClasses = Object.freeze([
@@ -50,11 +49,7 @@ export const designSystemDebtLegacyClasses = Object.freeze([
 ]);
 export const designSystemDebtBaselineUpdateCommand =
   "node tools/quality/check_design_system_debt.mjs --write-baseline";
-export const designSystemDebtParserContract = Object.freeze({
-  package: "typescript",
-  version: typescriptVersion,
-  api: "typescript/unstable/sync",
-});
+export const designSystemDebtParserContract = sourceParserContract;
 
 const scope = Object.freeze({
   roots: Object.freeze([

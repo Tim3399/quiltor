@@ -1,9 +1,5 @@
 import { dirname, relative, resolve, sep } from "node:path";
-import { version as typescriptVersion } from "typescript";
-// TypeScript 7 intentionally exports only version metadata at its package root.
-// Its compiler Program/AST client is currently exposed by this explicit package
-// export; frontend_boundaries.test.mjs pins that dependency until TS publishes a
-// stable replacement. The visitor itself uses the compiler AST, not text matching.
+// The visitor uses the compiler AST, not text matching.
 import { SyntaxKind } from "typescript/unstable/ast";
 import {
   isCallExpression,
@@ -20,7 +16,7 @@ import {
   isStringLiteral,
 } from "typescript/unstable/ast/is";
 import { isWithin } from "./lib/source.mjs";
-import { createSourceParser } from "./lib/ts_source.mjs";
+import { createSourceParser, sourceParserContract } from "./lib/ts_source.mjs";
 
 const parser = createSourceParser({
   notParsed: "TypeScript did not parse the current source for",
@@ -38,11 +34,7 @@ export const frontendSourceExtensions = Object.freeze([
   ".cjs",
 ]);
 
-export const frontendBoundaryParserContract = Object.freeze({
-  package: "typescript",
-  version: typescriptVersion,
-  api: "typescript/unstable/sync",
-});
+export const frontendBoundaryParserContract = sourceParserContract;
 
 /** Parse all `paths` from one snapshot until endFrontendBoundaryRun(); see createSourceParser. */
 export const beginFrontendBoundaryRun = parser.begin;

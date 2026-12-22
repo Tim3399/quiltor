@@ -1,6 +1,18 @@
 /** One TypeScript parser per checker, fed from snapshots of the current files. */
 import { resolve } from "node:path";
+import { version as typescriptVersion } from "typescript";
+// TypeScript 7 intentionally exports only version metadata at its package root.
+// Its compiler Program/AST client is currently exposed by this explicit package
+// export; ts_source.test.mjs pins that dependency until TS publishes a stable
+// replacement.
 import { API } from "typescript/unstable/sync";
+
+/** The parser every checker is built on. */
+export const sourceParserContract = Object.freeze({
+  package: "typescript",
+  version: typescriptVersion,
+  api: "typescript/unstable/sync",
+});
 
 /**
  * `notParsed` and `syntaxErrors` start the two error messages; the absolute path follows them.

@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { extname, relative } from "node:path";
 import { createDebtRatchet } from "./lib/debt.mjs";
-import { isHexDigit, normalizedPath } from "./lib/source.mjs";
+import { decodeCssEscape, normalizedPath } from "./lib/source.mjs";
 
 export const cssDesignDebtNativeTypes = Object.freeze(["button", "input", "select", "textarea"]);
 export const cssDesignOwnerClassesByComponent = Object.freeze({
@@ -228,20 +228,7 @@ function consumeEscape(state, index) {
   if (next === undefined || next === "\n" || next === "\r" || next === "\f") {
     scannerError(state, "invalid CSS escape", index);
   }
-  if (!isHexDigit(next)) return { value: next, end: index + 2 };
-
-  let end = index + 1;
-  while (end < state.source.length && end < index + 7 && isHexDigit(state.source[end])) {
-    end += 1;
-  }
-  const codePoint = Number.parseInt(state.source.slice(index + 1, end), 16);
-  if (state.source[end] === "\r" && state.source[end + 1] === "\n") end += 2;
-  else if (isWhitespace(state.source[end])) end += 1;
-  const value =
-    codePoint === 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)
-      ? "�"
-      : String.fromCodePoint(codePoint);
-  return { value, end };
+  return decodeCssEscape(state.source, index);
 }
 
 function wouldStartIdentifier(state, index) {
