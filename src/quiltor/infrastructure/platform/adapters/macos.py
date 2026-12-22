@@ -85,8 +85,13 @@ def in_os_app_package() -> bool:
 
 def process_start(pid: int) -> str | None:
     """macOS has no /proc: the start `ps` reports."""
+    # `lstart` is local time in the locale's words: pin both, so every process reads the same.
     started = subprocess.run(
-        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
+        ["ps", "-o", "lstart=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "LC_ALL": "C", "TZ": "UTC"},
     ).stdout.strip()
     return started or None
 
