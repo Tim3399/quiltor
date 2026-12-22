@@ -4595,46 +4595,79 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn(f"checkout {'b' * 40} is not the verified build {build_sha}", output)
 
-    def test_a_second_run_cannot_release_a_published_version_again(self):
-        """F-35-15: the draft step refuses a published release and a draft on another revision."""
-        publish = self.sources[PUBLISH_WORKFLOW]
-        build_sha = "a" * 40
+    def draft_step(self, *, view=0, is_draft="true", target="", tag=None):
+        """
+        Run the publisher's real draft step for version 1.2.3 with a stubbed gh and real git.
+        The repository has two commits; the second is the build revision. `target` is the
+        draft's targetCommitish and `tag` the commit that v1.2.3 is on ("build", "other" or,
+        for the tag, None for no tag at all, as GitHub leaves a draft).
+        """
 
-        def draft(view, is_draft, tag_sha):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            git("commit", "--quiet", "--allow-empty", "-m", "other")
+            revisions = {"other": git("rev-parse", "HEAD")}
+            git("commit", "--quiet", "--allow-empty", "-m", "build")
+            revisions["build"] = git("rev-parse", "HEAD")
+            if tag is not None:
+                git("tag", "v1.2.3", revisions[tag])
+            (repo / "release-assets").mkdir()
+            (repo / "release-assets" / "pkg.whl").write_bytes(b"")
             stubs = (
-                f"BUILD_SHA={build_sha}\nGH_TOKEN=x\n"
+                f"BUILD_SHA={revisions['build']}\nGH_TOKEN=x\n"
                 f'python() {{ case "$*" in -c*) echo 1.2.3;; *files*) echo pkg.whl;; esac; }}\n'
                 f'gh() {{ case "$1 $2" in\n'
-                f'  "api "*) echo {build_sha};;\n'
-                f'  "release view") case "$*" in *isDraft*) echo {is_draft};; '
-                f"*) return {view};; esac;;\n"
+                f'  "api "*) echo {revisions["build"]};;\n'
+                f'  "release view") case "$*" in\n'
+                f"    *isDraft*) echo {is_draft};;\n"
+                f"    *targetCommitish*) echo {revisions.get(target, target)};;\n"
+                f"    *) return {view};;\n"
+                f"  esac;;\n"
                 f'  "release "*) echo "gh $*";;\n'
                 f"esac; }}\n"
-                f"git() {{ echo {tag_sha}; }}\n"
             )
-            with tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / "release-assets").mkdir()
-                (Path(directory) / "release-assets" / "pkg.whl").write_bytes(b"")
-                return run_step_script(
-                    publish,
-                    "publish",
-                    "Create a draft release from the verified build",
-                    stubs,
-                    cwd=directory,
-                )
+            return run_step_script(
+                self.sources[PUBLISH_WORKFLOW],
+                "publish",
+                "Create a draft release from the verified build",
+                stubs,
+                cwd=directory,
+            )
 
-        code, output = draft(view=0, is_draft="false", tag_sha=build_sha)
+    def test_a_second_run_cannot_release_a_published_version_again(self):
+        """F-35-15: the draft step refuses a published release and a draft on another revision."""
+        code, output = self.draft_step(is_draft="false", target="build", tag="build")
         self.assertEqual(code, 1, output)
         self.assertIn("v1.2.3 is already published", output)
-        code, output = draft(view=0, is_draft="true", tag_sha="b" * 40)
-        self.assertEqual(code, 1, output)
-        self.assertIn("existing draft points at another revision", output)
-        code, output = draft(view=0, is_draft="true", tag_sha=build_sha)
-        self.assertEqual(code, 0, output)
-        self.assertIn("gh release upload v1.2.3 --clobber", output)
-        code, output = draft(view=1, is_draft="false", tag_sha=build_sha)
+        for target, tag in (("other", None), ("main", None), ("build", "other")):
+            with self.subTest(target=target, tag=tag):
+                code, output = self.draft_step(target=target, tag=tag)
+                self.assertEqual(code, 1, output)
+                self.assertIn("existing draft points at another revision", output)
+                self.assertNotIn("gh release", output)
+        code, output = self.draft_step(view=1)
         self.assertEqual(code, 0, output)
         self.assertIn("gh release create v1.2.3", output)
+
+    def test_the_publisher_resumes_its_own_draft(self):
+        """
+        T-599: GitHub tags a draft only on publication, so without a tag the draft's own
+        target names its revision. An existing tag wins over the target, as on publication.
+        """
+        for target, tag in (("build", None), ("build", "build"), ("main", "build")):
+            with self.subTest(target=target, tag=tag):
+                code, output = self.draft_step(target=target, tag=tag)
+                self.assertEqual(code, 0, output)
+                self.assertIn("gh release upload v1.2.3 --clobber", output)
+                self.assertNotIn("gh release create", output)
 
 
 class ThirdPartyNoticeContractTests(unittest.TestCase):
