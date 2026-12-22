@@ -21,8 +21,6 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DISTRIBUTION_ROOT = REPO_ROOT / "distribution"
 PROFILE_ROOT = DISTRIBUTION_ROOT / "profiles"
-CONTRACT_ROOT = DISTRIBUTION_ROOT / "contracts"
-BUILD_ROOT = DISTRIBUTION_ROOT / ".build"
 
 EXPECTED_PROFILES = {
     "android-play",
