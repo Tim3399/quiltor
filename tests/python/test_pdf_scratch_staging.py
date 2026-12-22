@@ -1,7 +1,7 @@
-"""A PDF export that ends hard leaves no manuscript text behind (T-606).
+"""A PDF export leaves no manuscript text behind, however it ends (T-606).
 
-Each renderer runs in a process of its own with its print engine replaced: the engine writes the
-text into the file it was given and the process ends the way a killed one does.
+Each renderer runs with its print engine replaced: the engine writes the text into the file it was
+given and then returns, fails, or ends the process the way a killed one does.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -23,6 +24,7 @@ import _isolation  # noqa: F401
 
 from quiltor.infrastructure.pdf import node_chromium, webkitgtk, webview2, wkwebview
 from quiltor.infrastructure.platform.restore_staging import (
+    MARKER,
     MIN_AGE_SECONDS,
     PDF_PREFIX,
     UNMARKED_MIN_AGE_SECONDS,
@@ -35,28 +37,51 @@ TEXT = b"private manuscript text"
 PAPER = (148.0, 210.0)
 
 
-def _write_and_end(target: object) -> NoReturn:
-    Path(str(target)).write_bytes(TEXT)
+class _EngineFailed(Exception):
+    pass
+
+
+Finish = Callable[[], None]
+
+
+def _hard_end() -> NoReturn:
     os._exit(9)
 
 
-def _end_in_node() -> None:
-    with patch.object(node_chromium, "_run", lambda argv, **_options: _write_and_end(argv[2])):
-        node_chromium.renderer(Path("render.mjs"), Path())("http://127.0.0.1:1/")
+def _succeed() -> None:
+    return None
 
 
-def _end_in_a_hidden_window(module: Any) -> None:
+def _fail() -> NoReturn:
+    raise _EngineFailed("the engine failed")
+
+
+def _write(target: object, finish: Finish) -> None:
+    Path(str(target)).write_bytes(TEXT)
+    finish()
+
+
+def _through_node(finish: Finish) -> bytes:
+    def run(argv: list[str], **_options: object) -> subprocess.CompletedProcess[str]:
+        _write(argv[2], finish)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    with patch.object(node_chromium, "_run", run):
+        return node_chromium.renderer(Path("render.mjs"), Path())("http://127.0.0.1:1/")
+
+
+def _through_a_hidden_window(module: Any, finish: Finish) -> bytes:
     window = contextlib.nullcontext(MagicMock())
     with (
         patch.object(module, "printable_window", lambda _url, _timeout: window),
         patch.object(module, "validate_paper_mm", lambda _value: PAPER),
-        patch.object(module, "_print", lambda _window, target, *_rest: _write_and_end(target)),
+        patch.object(module, "_print", lambda _window, target, *_rest: _write(target, finish)),
     ):
-        module.render("http://127.0.0.1:1/")
+        return module.render("http://127.0.0.1:1/")
 
 
-def _end_in_wkwebview() -> None:
-    """The real delegate prints, against stand-ins for the macOS frameworks."""
+def _through_wkwebview(finish: Finish) -> bytes:
+    """The real delegates print, against stand-ins for the macOS frameworks."""
 
     class NSObject:
         def init(self) -> NSObject:
@@ -84,26 +109,35 @@ def _end_in_wkwebview() -> None:
         saved["target"] = path
         return path
 
-    def print_and_end(*_args: object) -> NoReturn:
-        _write_and_end(saved["target"])
+    def print_operation(_window: object, sink: Any, *_rest: object) -> None:
+        _write(saved["target"], finish)
+        sink.printOperationDidRun_success_contextInfo_(operation, True, None)
 
     def load(_request: object) -> None:
         view.setNavigationDelegate_.call_args.args[0].print_(view, PAPER)
 
     foundation.NSOperationQueue.mainQueue.return_value.addOperationWithBlock_ = on_main_queue
     foundation.NSURL.fileURLWithPath_ = save_to
-    operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_ = print_and_end
+    operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_ = print_operation
     view.loadRequest_ = load
     fakes = {"AppKit": appkit, "Foundation": foundation, "WebKit": webkit, "objc": objc}
-    with patch.dict(sys.modules, fakes):
-        wkwebview.render("http://127.0.0.1:1/", timeout=5)
+    # The delegate classes are built once per process: none may outlive these stand-ins.
+    factories = (wkwebview._navigation_delegate, wkwebview._print_sink)
+    for factory in factories:
+        factory.cache_clear()
+    try:
+        with patch.dict(sys.modules, fakes):
+            return wkwebview.render("http://127.0.0.1:1/", timeout=5)
+    finally:
+        for factory in factories:
+            factory.cache_clear()
 
 
-ENGINES = {
-    "node": _end_in_node,
-    "webkitgtk": lambda: _end_in_a_hidden_window(webkitgtk),
-    "webview2": lambda: _end_in_a_hidden_window(webview2),
-    "wkwebview": _end_in_wkwebview,
+ENGINES: dict[str, Callable[[Finish], bytes]] = {
+    "node": _through_node,
+    "webkitgtk": lambda finish: _through_a_hidden_window(webkitgtk, finish),
+    "webview2": lambda finish: _through_a_hidden_window(webview2, finish),
+    "wkwebview": _through_wkwebview,
 }
 
 
@@ -144,6 +178,39 @@ class PdfScratchStagingTests(unittest.TestCase):
         sweep_restore_staging(self.temp)
         self.assertEqual(self.files_with_text(), [])
 
+    def test_a_finished_export_returns_the_bytes_and_leaves_nothing(self):
+        for name, engine in ENGINES.items():
+            with self.subTest(renderer=name), patch.object(tempfile, "tempdir", str(self.temp)):
+                self.assertEqual(engine(_succeed), TEXT)
+                self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_a_failed_export_leaves_nothing(self):
+        for name, engine in ENGINES.items():
+            with self.subTest(renderer=name), patch.object(tempfile, "tempdir", str(self.temp)):
+                # wkwebview hands the engine's error on as a RuntimeError with its text.
+                with self.assertRaisesRegex((_EngineFailed, RuntimeError), "the engine failed"):
+                    engine(_fail)
+                self.assertEqual(list(self.temp.iterdir()), [])
+
+    def folder_without_a_start(self, seconds: float) -> Path:
+        # What a sandboxed macOS build writes: it may not start `ps` (F-606s1-1).
+        folder = self.temp / f"{PDF_PREFIX}nostart"
+        folder.mkdir()
+        (folder / MARKER).write_text('{"pid": 1, "started": null}', encoding="utf-8")
+        (folder / "book.pdf").write_bytes(TEXT)
+        self.age(folder, seconds)
+        return folder
+
+    def test_a_pdf_folder_whose_marker_names_no_start_goes_after_a_week(self):
+        folder = self.folder_without_a_start(UNMARKED_MIN_AGE_SECONDS + 60)
+        sweep_restore_staging(self.temp)
+        self.assertFalse(folder.exists())
+
+    def test_a_pdf_folder_whose_marker_names_no_start_stays_for_a_week(self):
+        folder = self.folder_without_a_start(UNMARKED_MIN_AGE_SECONDS - 600)
+        sweep_restore_staging(self.temp)
+        self.assertEqual(self.files_with_text(), [folder / "book.pdf"])
+
     def test_the_node_renderer(self):
         self.assert_gone_after_a_hard_end("node")
 
@@ -175,4 +242,4 @@ class PdfScratchStagingTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    ENGINES[sys.argv[1]]()
+    ENGINES[sys.argv[1]](_hard_end)
