@@ -740,7 +740,7 @@ class InterruptedAcceptTests(unittest.TestCase):
             sys._getframe().f_trace_opcodes = True
             sys.settrace(trace)
             try:
-                httpd._handle_request_noblock()  # type: ignore[attr-defined]
+                httpd._handle_request_noblock()  # pyright: ignore[reportAttributeAccessIssue]
             finally:
                 sys.settrace(None)
             httpd.service_actions()
