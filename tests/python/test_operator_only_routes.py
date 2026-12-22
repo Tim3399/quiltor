@@ -20,7 +20,8 @@ from quiltor.bootstrap.web import build_web_application
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from tests.python import late_body
-from tests.python.test_server_logging import _directories, _LiveServer
+from tests.python.test_server_logging import _LiveServer
+from tests.python.web_support import make_directories
 
 # The install endpoints, each with the call on the application that does the work.
 INSTALL_ENDPOINTS = {
@@ -177,7 +178,7 @@ class ProfileWiringTest(unittest.TestCase):
             application = build_web_application(
                 identity=identity,
                 ensure_assistant_installed=False,
-                app_directories=_directories(Path(tmp)),
+                app_directories=make_directories(Path(tmp)),
             )
             try:
                 return application.operation_profile, application.installable
