@@ -13,6 +13,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application.document_wire_v1 import encode_document_v1
+from quiltor.application.documents.types import DocumentWriter
 from quiltor.bootstrap import (
     build_application_services,
     build_feature_availability,
@@ -69,6 +70,47 @@ class DocumentSaveStatusTests(unittest.TestCase):
         saved = self.services.documents.save_with_status("manuscript", document, 1, self.location)
         self.assertEqual(saved.revision, 2)
         self.assertEqual(saved.warnings, ())
+
+    def _save_with_damaged_copy(self, **options):
+        """Save while the safety copy made before the write finds the world damaged."""
+        document = {"chapters": [{"id": "c", "title": "Anfang", "body": "Neu.", "note": ""}]}
+        with patch.object(
+            self.services.documents._local_backups, "backup_if_due", return_value="damaged"
+        ):
+            return self.services.documents.save_with_status(
+                "manuscript", document, 0, self.location, **options
+            )
+
+    def test_a_repeated_save_still_says_the_health_of_its_copy(self):
+        writer = DocumentWriter("page", 1)
+        self._save_with_damaged_copy(writer=writer)
+
+        repeated = self._save_with_damaged_copy(writer=writer)
+
+        self.assertEqual(repeated.outcome, "repeated")
+        self.assertEqual(repeated.health, "damaged")
+
+    def test_a_failed_mirror_still_says_the_health_of_the_copy(self):
+        with patch.object(
+            self.services.documents._local_backups,
+            "mirror_manuscript",
+            side_effect=OSError(errno.ENOSPC, "mirror volume full"),
+        ):
+            saved = self._save_with_damaged_copy()
+
+        self.assertEqual(saved.warnings, ("backup.mirror_failed",))
+        self.assertEqual(saved.health, "damaged")
+
+    def test_unadopted_mirrors_still_say_the_health_of_the_copy(self):
+        with patch.object(
+            self.services.documents._local_backups,
+            "adopt_mirrors",
+            side_effect=OSError(errno.ENOSPC, "mirror volume full"),
+        ):
+            saved = self._save_with_damaged_copy()
+
+        self.assertEqual(saved.warnings, ("backup.mirror_failed",))
+        self.assertEqual(saved.health, "damaged")
 
     def test_failed_prewrite_safety_copy_keeps_current_document_and_revision(self):
         before = self.services.documents.load("manuscript", self.location.database)
