@@ -4595,7 +4595,7 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn(f"checkout {'b' * 40} is not the verified build {build_sha}", output)
 
-    def draft_step(self, *, view=0, is_draft="true", target=None, tag=None):
+    def draft_step(self, *, view=0, is_draft="true", target="", tag=None):
         """
         Run the publisher's real draft step for version 1.2.3 with a stubbed gh and real git.
         The repository has two commits; the second is the build revision. `target` is the
