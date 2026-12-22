@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import time
-from unittest.mock import patch
+from typing import cast
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -20,8 +21,9 @@ from tests.python.test_usage_routes import _UsageServer
 class PassivePollTests(_UsageServer):
     def setUp(self) -> None:
         super().setUp()
-        status = self.application.assistant.status
-        status.return_value = {"available": True, "reason": ""}
+        # The fixture's assistant is a mock; the status route sends what it answers.
+        runtime = cast(MagicMock, self.application.assistant)
+        runtime.status.return_value = {"available": True, "reason": ""}
         self.world_id = self.world()
         self.polls = ("/api/assistant/usage", f"/api/assistant/status?world={self.world_id}")
 
