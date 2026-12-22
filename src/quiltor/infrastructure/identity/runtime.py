@@ -640,12 +640,12 @@ class StdlibIdentityGateway:
 
         The stored session keeps its roles, so the next confirmation restores them.
         """
-        if not session.roles:
-            return session
         confirmed = self._roles_confirmed.get(session.session_id)
         if confirmed is not None and self._clock() - confirmed <= ROLE_FRESH_SECONDS:
             return session
-        return replace(session, roles=())
+        if session.refresh_token:
+            return replace(session, roles=(), roles_stale=True)
+        return replace(session, roles=()) if session.roles else session
 
     def premium_confirmed(self, sub: str, role: str) -> bool:
         """Whether a session of `sub` holds `role`, confirmed recently enough.

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import type { InstanceCapabilitiesV1 } from "../../platform/contracts/v1/capabilities";
 import type { InstanceCapabilities, UserCapabilities } from "../../shared/capabilities";
-import { useStatusTick } from "../../shared/hooks/useStatusTick";
 
 function fromServer(instance: InstanceCapabilitiesV1): InstanceCapabilities {
   return {
@@ -24,36 +23,44 @@ async function fromWhoami(): Promise<InstanceCapabilities> {
   }
 }
 
-type Loaded = { instance: InstanceCapabilities; user: UserCapabilities; confirmed: boolean };
+type Loaded = { instance: InstanceCapabilities; user: UserCapabilities; unreached: boolean };
+
+/** No server answered: only then does asking again refresh nothing and keep no session alive. */
+function isUnreached(error: unknown): boolean {
+  if (error instanceof TypeError) return true;
+  return error instanceof ApplicationGatewayError && [502, 503, 504].includes(error.status ?? 0);
+}
 
 async function load(): Promise<Loaded> {
+  let unreached = false;
   try {
     const answer = await quiltorClient.application.capabilities.current();
     if (answer) {
-      return { instance: fromServer(answer.instance), user: answer.user, confirmed: true };
+      return { instance: fromServer(answer.instance), user: answer.user, unreached };
     }
-  } catch {
+  } catch (error) {
     // 404 from an older server, or no network: fall back below.
+    unreached = isUnreached(error);
   }
-  return { instance: await fromWhoami(), user: {}, confirmed: false };
+  return { instance: await fromWhoami(), user: {}, unreached };
 }
 
-// The capabilities are asked again while only the whoami fallback stands in for them: it says
-// nothing about the browser engine, and a stored choice of it must not be dropped because one
-// request failed (D-T-275-F5).
+// The capabilities are asked again while the server could not be reached and only the whoami
+// fallback stands in for them: it says nothing about the browser engine, and a stored choice of
+// it must not be dropped because one request failed (D-T-275-F5).
 export const CAPABILITIES_RETRY_MS = 5000;
 
 /**
  * `instance` is read once at start and is null until it is known. `user` is read
  * again so a premium role granted or withdrawn shows without a reload (T-102 D,
- * F-102-2): on every status tick while `polling` (the assistant drawer is open),
- * and once when the window gains focus or becomes visible. A permanent tick would
- * keep the OIDC session alive past its idle limit, because every request may
- * refresh the token (D-T-102-F1, F-102-8). Only a multi-user server has a session
- * and roles to re-read. A 401 or 404 ends re-reading for good; any other failure
- * keeps what was known.
+ * F-102-2), and only on an action of the author: when the assistant drawer is
+ * opened, and when the window gains focus or becomes visible. No timer asks:
+ * every request may refresh the token, so it would keep the OIDC session alive
+ * past its idle limit (D-T-102-F1, F-102-8, D-722). Only a multi-user server has
+ * a session and roles to re-read. A 401 or 404 ends re-reading for good; any
+ * other failure keeps what was known.
  */
-export function useCapabilities(polling = false): {
+export function useCapabilities(drawerOpen = false): {
   instance: InstanceCapabilities | null;
   user: UserCapabilities;
 } {
@@ -71,7 +78,7 @@ export function useCapabilities(polling = false): {
         if (!mounted.current) return;
         setInstance(next.instance);
         setUser(next.user);
-        if (!next.confirmed) timer = setTimeout(attempt, CAPABILITIES_RETRY_MS);
+        if (next.unreached) timer = setTimeout(attempt, CAPABILITIES_RETRY_MS);
       });
     };
     attempt();
@@ -102,7 +109,13 @@ export function useCapabilities(polling = false): {
   }, []);
 
   const rereading = instance?.multiUser === true && !stopped;
-  useStatusTick(refreshUser, rereading && polling);
+  // Opening the drawer is a click; the answer is not asked for again while it stays open.
+  const wasOpenRef = useRef(drawerOpen);
+  useEffect(() => {
+    const opened = drawerOpen && !wasOpenRef.current;
+    wasOpenRef.current = drawerOpen;
+    if (opened && rereading) refreshUser();
+  }, [drawerOpen, rereading, refreshUser]);
 
   useEffect(() => {
     if (!rereading) return;

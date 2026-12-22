@@ -267,7 +267,7 @@ LEGACY_EVENTS: frozenset[str] = frozenset(
 
 # Routes a client polls. Their successful access lines are DEBUG, so the INFO log is
 # not a list of polls; their errors are logged like any other. /api/capabilities is
-# re-read while the assistant drawer is open (T-102, F-102-7).
+# re-read on every focus of the window (T-102, F-102-7; D-722).
 QUIET_ROUTES: frozenset[str] = frozenset(
     {
         "/api/assistant/progress",

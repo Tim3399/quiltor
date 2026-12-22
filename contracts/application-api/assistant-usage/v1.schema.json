@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://quiltor.app/contracts/application-api/assistant-usage/v1.schema.json",
   "title": "Quiltor assistant usage v1",
-  "description": "The answer of GET /api/assistant/usage: the share of the account's day and month limit of the server assistant that is used, and when each resets. Never an amount (T-584, A-10 3.4). metered is false for the single local owner, an account without the premium role and a hosted deployment without a limits file. A blocked account gets 403 assistant.account_blocked and unreadable limits 503 assistant.usage_unavailable, in the structured-error shape.",
+  "description": "The answer of GET /api/assistant/usage: the share of the account's day and month limit of the server assistant that is used, and when each resets. Never an amount (T-584, A-10 3.4). metered is false for the single local owner, an account without the premium role and a hosted deployment without a limits file. state unknown says nothing: the account's roles are too old to say whether it has the premium role, and a poll refreshes no token; the client keeps what it shows. A blocked account gets 403 assistant.account_blocked and unreadable limits 503 assistant.usage_unavailable, in the structured-error shape.",
   "oneOf": [
     {
       "type": "object",
@@ -11,6 +11,15 @@
       "properties": {
         "ok": { "const": true },
         "metered": { "const": false }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "state"],
+      "properties": {
+        "ok": { "const": true },
+        "state": { "const": "unknown" }
       }
     },
     {

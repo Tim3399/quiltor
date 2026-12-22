@@ -64,6 +64,9 @@ class SessionData:
     roles: tuple[str, ...] = ()
     # Gateway-clock time before which no token refresh is attempted again.
     refresh_retry_at: float = 0.0
+    # The provider has not confirmed the roles lately and can still be asked: `roles` is empty
+    # because nothing is known, not because the account has none (T-584, D-722).
+    roles_stale: bool = False
 
 
 MAX_ROLES = 256

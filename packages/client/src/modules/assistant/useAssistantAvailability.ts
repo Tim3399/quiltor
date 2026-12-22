@@ -47,7 +47,8 @@ export function useAssistantAvailability(open: boolean) {
     quiltorClient.application.assistant
       .status()
       .then((nextStatus) => {
-        if (mountedRef.current) setStatus(nextStatus);
+        // Null: the server cannot say just now (D-722).
+        if (mountedRef.current && nextStatus) setStatus(nextStatus);
       })
       .catch((error) => {
         if (!mountedRef.current) return;

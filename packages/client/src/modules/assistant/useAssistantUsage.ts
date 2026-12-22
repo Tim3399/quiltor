@@ -24,7 +24,8 @@ export function useAssistantUsage(open: boolean, sending: boolean) {
     quiltorClient.application.assistant
       .usage()
       .then((next) => {
-        if (mountedRef.current) setUsage(next);
+        // Null: the server cannot say just now (D-722).
+        if (mountedRef.current && next) setUsage(next);
       })
       .catch((error) => {
         const category = error instanceof ApplicationGatewayError ? error.category : undefined;

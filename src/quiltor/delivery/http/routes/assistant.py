@@ -24,9 +24,16 @@ from quiltor.modules.assistant.ports import ClientJobRunning
 from quiltor.modules.assistant.usage_meter import UsageMeter
 
 
+# What a poll answers when the roles it needs are too old to say anything (D-722). The polls
+# refresh no token, so the next request the author causes brings the roles up to date.
+ROLES_UNKNOWN = {"ok": True, "state": "unknown"}
+
+
 @get("/api/assistant/status", world=True, passive=True)
 def status(handler, request: Request, app) -> None:
     if app.identity.multi_user and not app.identity.is_premium(request.session):
+        if request.session.roles_stale:
+            return handler.send_json(ROLES_UNKNOWN)
         # Without the role there is no assistant to describe, so nothing of the
         # runtime is reported: the client shows a hint instead of "offline" (F4).
         return handler.send_json(
@@ -81,12 +88,16 @@ def usage(handler, request: Request, app) -> None:
     """The share of the day and month limit used, never an amount (T-584, A-10 3.4).
 
     `{metered: false}` for the local owner, an account without the premium role (the server
-    engine is not theirs to use) and a deployment without a limits file. A blocked account
+    engine is not theirs to use) and a deployment without a limits file; `ROLES_UNKNOWN` while
+    nobody can say whether the account has that role. A blocked account
     gets 403 `assistant.account_blocked`, unreadable limits 503 `assistant.usage_unavailable`.
     """
     meter = _usage_meter(app)
-    if meter is None or not app.identity.is_premium(request.session):
+    if meter is None:
         return handler.send_json({"ok": True, "metered": False})
+    if not app.identity.is_premium(request.session):
+        unknown = request.session.roles_stale
+        return handler.send_json(ROLES_UNKNOWN if unknown else {"ok": True, "metered": False})
     try:
         share = meter.usage(request.session.sub)
     except Exception as exc:

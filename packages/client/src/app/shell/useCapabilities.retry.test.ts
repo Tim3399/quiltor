@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import hostedFixture from "../../../../../contracts/fixtures/application-api/capabilities/hosted.v1.json";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { CAPABILITIES_RETRY_MS, useCapabilities } from "./useCapabilities";
 
 afterEach(() => {
@@ -40,6 +40,25 @@ describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
       await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 3);
     });
     expect(current).toHaveBeenCalledTimes(calls);
+    unmount();
+  });
+
+  // An answered request may have refreshed the token: asking again on a timer would keep the
+  // session alive (D-722).
+  it.each([
+    ["an answer that is not v1", () => Promise.resolve(null)],
+    ["a server error", () => Promise.reject(new ApplicationGatewayError("boom", "internal"))],
+  ])("does not ask again on a timer after %s", async (_, answer) => {
+    vi.useFakeTimers();
+    const current = vi
+      .spyOn(quiltorClient.application.capabilities, "current")
+      .mockImplementation(answer);
+    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
+    const { unmount } = renderHook(() => useCapabilities());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 3);
+    });
+    expect(current).toHaveBeenCalledTimes(1);
     unmount();
   });
 });

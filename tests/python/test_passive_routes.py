@@ -13,6 +13,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.infrastructure.identity import runtime
 from quiltor.infrastructure.identity.runtime import TokenEndpointRejected
 from tests.python.narrowing import present
 from tests.python.test_usage_routes import _UsageServer
@@ -63,10 +64,33 @@ class PassivePollTests(_UsageServer):
         with patch.object(self.auth, "refresh_tokens", side_effect=ended):
             # A poll cannot notice: it does not ask the provider.
             self.assertEqual(self.get(self.polls[1])[0], 200)
-            self.assertEqual(self.get("/api/worlds")[0], 401)
+            self.assertEqual(self.get("/api/capabilities")[0], 401)
         for path in self.polls:
             with self.subTest(path=path):
                 self.assertEqual(self.get(path)[0], 401)
+
+    def stale_roles(self):
+        """As after a pause longer than the bound: nobody has confirmed the roles lately."""
+        return patch.object(runtime, "ROLE_FRESH_SECONDS", -1)
+
+    def test_stale_roles_answer_unknown_until_another_request_confirms_them(self):
+        self.auth.store_session_tokens(
+            self.session, {"access_token": "a", "refresh_token": "r", "expires_in": 3600}
+        )
+        with self.stale_roles(), patch.object(self.auth, "refresh_tokens") as refresh:
+            for path in self.polls:
+                with self.subTest(path=path):
+                    self.assertEqual(self.get(path)[:2], (200, {"ok": True, "state": "unknown"}))
+            self.assertEqual(refresh.call_count, 0)
+
+    def test_an_account_without_the_role_is_still_told_so(self):
+        free = self._login("user-free", roles=())
+        self.assertEqual(self.get(self.polls[0], free)[1], {"ok": True, "metered": False})
+
+    def test_roles_nobody_can_confirm_any_more_are_not_unknown(self):
+        # Without a refresh token no later request brings them back.
+        session = self.auth.create_session("alice", "", "")
+        self.assertEqual(self.get(self.polls[0], session)[1], {"ok": True, "metered": False})
 
     def test_the_polls_refuse_an_unknown_and_an_expired_session(self):
         expired = self.auth.create_session("alice", "", "", ttl=0.01)

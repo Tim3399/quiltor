@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import meteredFixture from "../../../../../../contracts/fixtures/application-api/assistant-usage/metered.v1.json";
+import unknownFixture from "../../../../../../contracts/fixtures/application-api/assistant-usage/unknown.v1.json";
 import unmeteredFixture from "../../../../../../contracts/fixtures/application-api/assistant-usage/unmetered.v1.json";
 import {
   type AssistantJobWireV1,
@@ -133,6 +134,7 @@ describe("usage limits on the wire (T-584)", () => {
       month: { percent: 7, resetAt: "2027-01-04T00:00:00Z" },
     });
     expect(decodeAssistantUsageV1(unmeteredFixture)).toEqual({ metered: false });
+    expect(decodeAssistantUsageV1(unknownFixture)).toBeNull();
   });
 
   it("drops a field the contract does not have", () => {

@@ -1,8 +1,7 @@
 import { useEffect } from "react";
 import { useLatest } from "./useLatest";
 
-/** How often the client re-reads server status: the assistant today, the per-user
- * capabilities from T-102 Teil D. */
+/** How often the client re-reads server status: the assistant's passive polls (D-722). */
 export const STATUS_POLL_MS = 15000;
 
 const subscribers = new Set<() => void>();
@@ -16,7 +15,7 @@ function tick() {
  * Calls `onTick` every STATUS_POLL_MS on one interval shared by every subscriber,
  * so a second status reader adds no second timer (T-102, F-102-5). The interval
  * runs while at least one component is subscribed. It lives in shared/ because
- * product modules (the assistant) and the shell (capabilities) both subscribe.
+ * any product module may subscribe. A request on this tick must refresh no token (D-722).
  * With `enabled` false the component is not subscribed (D-T-102-F1).
  */
 export function useStatusTick(onTick: () => void, enabled = true): void {

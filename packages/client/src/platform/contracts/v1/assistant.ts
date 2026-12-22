@@ -177,10 +177,24 @@ function decodeShare(value: unknown): AssistantUsageShare | null {
   return isResetTime(resetAt) ? { percent, resetAt } : null;
 }
 
-/** The usage answer; throws on anything that is not a v1 answer, so no number is made up. */
-export function decodeAssistantUsageV1(value: unknown): AssistantUsage {
+/**
+ * The poll's answer while the server cannot say whether the account may use its assistant: the
+ * roles are too old and a poll refreshes nothing (D-722). What is shown stays.
+ */
+export function isRolesUnknown(value: unknown): boolean {
+  return value !== null && typeof value === "object" && "state" in value
+    ? value.state === "unknown"
+    : false;
+}
+
+/**
+ * The usage answer, null while it is unknown; throws on anything that is not a v1 answer, so no
+ * number is made up.
+ */
+export function decodeAssistantUsageV1(value: unknown): AssistantUsage | null {
   if (value !== null && typeof value === "object" && !Array.isArray(value)) {
     const wire = value as Record<string, unknown>;
+    if (wire.ok === true && isRolesUnknown(wire)) return null;
     if (wire.ok === true && wire.metered === false) return { metered: false };
     if (wire.ok === true && wire.metered === true) {
       const day = decodeShare(wire.day);
