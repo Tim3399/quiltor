@@ -16,7 +16,7 @@ MAX_TEXT_CHARS = 10_000_000
 MAX_MARKS = 500_000
 
 ExportFormat = Literal["DOCX", "EPUB"]
-_KINDS = ("bold", "italic")
+_KINDS: tuple[str, ...] = ("bold", "italic")
 _ARTICLES: dict[ExportFormat, str] = {"DOCX": "A", "EPUB": "An"}
 
 
