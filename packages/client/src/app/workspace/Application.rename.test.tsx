@@ -1,12 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import { quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import { renderApp, themeStub } from "./applicationTestSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 // T-454: renaming a figure rewrites chapter texts. The surface is a stand-in that types and
@@ -59,14 +58,7 @@ vi.mock("../world/useWorldSession", () => ({
 vi.mock("../shell/useShellStatus", () => ({
   useShellStatus: () => ({ account: { email: "author@example.org" }, logout: vi.fn() }),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
@@ -124,11 +116,7 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("renaming a figure in the chapters", () => {
   it("keeps a text typed in the same moment and tells the editor that it is replaced", async () => {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByText("rename"));
     const confirm = await screen.findByRole("button", { name: "Vorkommen ersetzen" });
     expect(screen.getByLabelText("text")).toHaveAttribute("data-epoch", "1");

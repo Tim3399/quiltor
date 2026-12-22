@@ -1,13 +1,20 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
-import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import {
+  capabilitiesStub,
+  DRAFT,
+  ended,
+  mockServerAhead,
+  renderApp,
+  saved,
+  TypingSurface,
+  type TypingSurfaceProps,
+  themeStub,
+  useOpenedWorld,
+} from "./applicationTestSupport";
 import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
-import type { useHistoryState } from "./useHistoryState";
 
 // T-58 P7b: the session ends while the author types. Nothing typed may be lost.
 
@@ -26,9 +33,7 @@ vi.mock("../world/useWorldSession", () => ({
     hasUnsavedChanges: () => boolean,
   ) => {
     leaving.hasUnsavedChanges = hasUnsavedChanges;
-    useEffect(() => {
-      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
-    }, [load]);
+    useOpenedWorld(load);
     return {
       worlds: [],
       world: { id: "world-a", title: "Welt" },
@@ -48,94 +53,21 @@ vi.mock("../shell/useShellStatus", () => ({
   }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance: { multiUser: true, signOut: true, deviceSync: true },
-  }),
+  useCapabilities: () => capabilitiesStub(),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
-  WorkspaceSurface: ({
-    manuscript,
-    manuscriptHistory,
-    documentsReady,
-  }: {
-    manuscript: Manuscript;
-    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
-    documentsReady: boolean;
-  }) =>
-    documentsReady ? (
-      <button
-        type="button"
-        data-epoch={manuscriptHistory.epoch}
-        onClick={() =>
-          manuscriptHistory.change({
-            ...manuscript,
-            chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
-          })
-        }
-      >
-        {manuscript.chapters[0].body}
-      </button>
-    ) : (
-      <p role="status" data-epoch={manuscriptHistory.epoch}>
-        Kapitel lädt …
-      </p>
-    ),
+  WorkspaceSurface: (props: TypingSurfaceProps) => <TypingSurface {...props} />,
 }));
-
-function documents(body: string): LoadedWorldDocuments {
-  return {
-    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
-    figures: { nodes: [], edges: [] },
-    storyboards: { boards: [], nodes: [], edges: [] },
-    orphanedMentions: 0,
-  };
-}
 
 const ADA = { sub: "ada", worldId: "world-a" };
-const DRAFT = { chapters: [{ id: "chapter-1", title: "Eins", body: "Entwurf", note: "" }] };
-const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
-const ended = () =>
-  new ApplicationGatewayError("Bitte melde dich an, um fortzufahren.", "auth.unauthenticated", {
-    category: "unauthorized",
-  });
-
-function renderApp() {
-  return render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
-}
 
 beforeEach(() => {
   localStorage.clear();
   shell.account = { sub: "ada", email: "ada@example.org" };
   shell.holder = { kind: "user", sub: "ada" };
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const application = quiltorClient.application;
-  vi.spyOn(application.storyWorld, "save").mockResolvedValue(saved);
-  vi.spyOn(application.storyboards, "save").mockResolvedValue(saved);
-  vi.spyOn(application.manuscript, "revision").mockReturnValue(4);
-  vi.spyOn(application.manuscript, "peek").mockResolvedValue({
-    document: documents("Serverstand").manuscript,
-    revision: 5,
-  });
-  vi.spyOn(application.storyWorld, "peek").mockResolvedValue({
-    document: { nodes: [], edges: [] },
-    revision: 1,
-  });
-  vi.spyOn(application.storyboards, "peek").mockResolvedValue({
-    document: { boards: [], nodes: [], edges: [] },
-    revision: 1,
-  });
+  mockServerAhead();
 });
 
 afterEach(() => {

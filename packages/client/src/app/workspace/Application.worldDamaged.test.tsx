@@ -1,12 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
-import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
-import type { useHistoryState } from "./useHistoryState";
+import {
+  capabilitiesStub,
+  mockServerAhead,
+  renderApp,
+  saved,
+  TypingSurface,
+  type TypingSurfaceProps,
+  themeStub,
+  useOpenedWorld,
+} from "./applicationTestSupport";
 
 // T-439: the file of the open world is damaged. The author is told, and gets the text of this window.
 
@@ -17,9 +22,7 @@ const shell = vi.hoisted(() => ({
 
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
-    useEffect(() => {
-      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
-    }, [load]);
+    useOpenedWorld(load);
     return {
       worlds: [],
       world: { id: "world-a", title: "Welt" },
@@ -32,84 +35,18 @@ vi.mock("../shell/useShellStatus", () => ({
   useShellStatus: () => ({ account: shell.account, logout: shell.logout }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance: { multiUser: true, signOut: true, deviceSync: true },
-  }),
+  useCapabilities: () => capabilitiesStub(),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
-  WorkspaceSurface: ({
-    manuscript,
-    manuscriptHistory,
-    documentsReady,
-  }: {
-    manuscript: Manuscript;
-    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
-    documentsReady: boolean;
-  }) =>
-    documentsReady ? (
-      <button
-        type="button"
-        onClick={() =>
-          manuscriptHistory.change({
-            ...manuscript,
-            chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
-          })
-        }
-      >
-        {manuscript.chapters[0].body}
-      </button>
-    ) : (
-      <p role="status">Kapitel lädt …</p>
-    ),
+  WorkspaceSurface: (props: TypingSurfaceProps) => <TypingSurface {...props} />,
 }));
-
-function documents(body: string): LoadedWorldDocuments {
-  return {
-    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
-    figures: { nodes: [], edges: [] },
-    storyboards: { boards: [], nodes: [], edges: [] },
-    orphanedMentions: 0,
-  };
-}
-
-const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
-
-function renderApp() {
-  render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
-}
 
 beforeEach(() => {
   localStorage.clear();
   shell.account = { sub: "ada", email: "ada@example.org" };
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const application = quiltorClient.application;
-  vi.spyOn(application.storyWorld, "save").mockResolvedValue(saved);
-  vi.spyOn(application.storyboards, "save").mockResolvedValue(saved);
-  vi.spyOn(application.manuscript, "revision").mockReturnValue(4);
-  vi.spyOn(application.manuscript, "peek").mockResolvedValue({
-    document: documents("Serverstand").manuscript,
-    revision: 5,
-  });
-  vi.spyOn(application.storyWorld, "peek").mockResolvedValue({
-    document: { nodes: [], edges: [] },
-    revision: 1,
-  });
-  vi.spyOn(application.storyboards, "peek").mockResolvedValue({
-    document: { boards: [], nodes: [], edges: [] },
-    revision: 1,
-  });
+  mockServerAhead();
 });
 
 afterEach(() => {

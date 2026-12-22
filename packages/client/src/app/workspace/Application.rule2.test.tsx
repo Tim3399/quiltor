@@ -1,13 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import { documents, renderApp, themeStub, useOpenedWorld } from "./applicationTestSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 // A world session that the test can make load again, with a selection that really moves.
@@ -19,9 +17,7 @@ const session = vi.hoisted(() => ({
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
     session.load = load;
-    useEffect(() => {
-      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
-    }, [load]);
+    useOpenedWorld(load);
     return {
       worlds: [],
       world: { id: session.selected.worldId, title: "Welt" },
@@ -39,14 +35,7 @@ vi.mock("../shell/useShellStatus", () => ({
     logout: vi.fn(),
   }),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
     manuscript,
@@ -132,15 +121,6 @@ vi.mock("./WorkspaceSurface", () => ({
   ),
 }));
 
-function documents(body: string): LoadedWorldDocuments {
-  return {
-    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
-    figures: { nodes: [], edges: [] },
-    storyboards: { boards: [], nodes: [], edges: [] },
-    orphanedMentions: 0,
-  };
-}
-
 const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
 const refused = (warn: { mock: { calls: unknown[][] } }) =>
   warn.mock.calls.some((call) => String(call[0]).startsWith("[quiltor] save refused"));
@@ -183,11 +163,7 @@ afterEach(() => {
 });
 
 async function editThenLoadAgain() {
-  render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
+  renderApp();
   fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
   expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
   // The same world loads again with a new generation before the draft is saved.
@@ -210,11 +186,7 @@ describe("a save tried again on its own while a newer version waits (T-427, plan
     vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(
       new NetworkFailure("Text", new TypeError("Failed to fetch")),
     );
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
     await wait(1000);
     expect(save).toHaveBeenCalledOnce();
@@ -264,11 +236,7 @@ describe("a load over unsaved manuscript changes (rule 2)", () => {
   });
 
   it("loads another world's documents without asking, even over unsaved changes (b″)", async () => {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
     session.selected = { worldId: "world-b", generation: 2 };
     act(() => session.load?.(documents("Anfang in B"), { ...session.selected, source: "open" }));
@@ -311,11 +279,7 @@ describe("a load over unsaved figure or storyboard changes (rule 2, T-73)", () =
   });
 
   async function editThen(button: string) {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     await screen.findByRole("button", { name: "Anfang" });
     fireEvent.click(screen.getByRole("button", { name: button }));
     session.selected = { worldId: "world-a", generation: 2 };
@@ -389,11 +353,7 @@ describe("a load over unsaved figure or storyboard changes (rule 2, T-73)", () =
   });
 
   it("asks once per family when manuscript and figures are both unsaved", async () => {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
     fireEvent.click(screen.getByRole("button", { name: "add figure" }));
     session.selected = { worldId: "world-a", generation: 2 };
@@ -420,11 +380,7 @@ describe("a load over unsaved figure or storyboard changes (rule 2, T-73)", () =
 
 describe("the same chapter note edited on a Storyboard card and elsewhere (T-177, plan test 18)", () => {
   it("holds the card's draft against another tab's version and asks", async () => {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "card note" }));
     expect(screen.getByLabelText("chapter note")).toHaveTextContent("Von der Karte");
     // Another tab saved the chapter meanwhile; this one loads it before its draft is saved.
@@ -444,11 +400,7 @@ describe("the same chapter note edited on a Storyboard card and elsewhere (T-177
         category: "conflict",
       }),
     );
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "card note" }));
     await wait(1000);
 
