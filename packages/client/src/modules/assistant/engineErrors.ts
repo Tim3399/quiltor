@@ -1,6 +1,7 @@
 import { type MessageKey, readUiLocale, type Translate, translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, applicationErrorMessage, NetworkFailure } from "../../platform";
 import { GPU_NOT_BACK } from "./engines/webllm/gpuReturn";
+import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
 import type { AssistantEngineError } from "./model";
 
 // The codes a job on the user's own engine fails with (CLIENT_FAILURE_CODES on the server).
@@ -76,6 +77,12 @@ export function assistantErrorMessage(error: unknown, t: Translate): string {
   }
   if (engineError.code === "engine_unavailable" && engineError.detail === GPU_NOT_BACK) {
     return t("assistantEngineErrorGpuNotBack");
+  }
+  if (engineError.code === "engine_unavailable" && engineError.detail === RUN_INTERRUPTED) {
+    return t("assistantEngineErrorInterrupted");
+  }
+  if (engineError.code === "engine_unavailable" && engineError.detail === TOO_LITTLE_MEMORY) {
+    return t("assistantEngineBrowserTooLittleMemory");
   }
   return t(MESSAGES[engineError.code] ?? "assistantEngineErrorUnknown");
 }

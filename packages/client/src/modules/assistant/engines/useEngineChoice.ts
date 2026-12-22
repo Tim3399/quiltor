@@ -5,6 +5,7 @@ import { availableEngines, effectiveEngine, readEngineChoice, writeEngineChoice 
 import { type ClientEngineSlot, type ClientEngineSlots, clientEngineSlots } from "./registry";
 import type { AssistantEngineKind } from "./types";
 import { gpuSnapshot, subscribeGpu, watchGpu } from "./webllm/gpuPage";
+import { platformVerdict } from "./webllm/platformCheck";
 
 export type EngineChoice = {
   /** The engines this user can pick, in display order. */
@@ -18,14 +19,21 @@ export type EngineChoice = {
    * it (Safari, Firefox, an older device). False while the probe has not answered yet.
    */
   browserUnsupported: boolean;
+  /** The reason for `browserUnsupported`: WebGPU is there, but the model does not fit (T-585). */
+  tooLittleMemory: boolean;
   /**
    * She chose the browser engine, this browser cannot run it, and the choice stays: nothing is
    * sent, and only she can switch to the server AI.
    */
   blocked: boolean;
+  /**
+   * Nothing can be sent: the browser engine cannot run here, or has not been checked yet, and
+   * she has no other engine or chose this one.
+   */
+  unsendable: boolean;
   choose(kind: AssistantEngineKind): void;
   /** The engine and slot as stored right now; for code that runs outside a render. */
-  current(): { engine: AssistantEngineKind; slot: ClientEngineSlot | null };
+  current(): { engine: AssistantEngineKind; slot: ClientEngineSlot | null; unsendable: boolean };
 };
 
 /**
@@ -48,7 +56,8 @@ export function useEngineChoice(
   // page, asked only where the browser engine could be offered, and again while it is missing
   // (T-448). null until it answers, so no note about a missing WebGPU flashes up meanwhile.
   const gpu = useSyncExternalStore(subscribeGpu, gpuSnapshot, gpuSnapshot);
-  const webgpu = gpu === null ? null : gpu === "ready";
+  const verdict = gpu === null ? null : platformVerdict(gpu);
+  const webgpu = verdict === null ? null : verdict === "ok" || verdict === "unknown";
   const offerable = !ownComputer && clientAi && Boolean(slots.webllm);
   useEffect(() => (offerable ? watchGpu() : undefined), [offerable]);
   const available = useMemo(
@@ -76,10 +85,27 @@ export function useEngineChoice(
     [preferences],
   );
   const slot = engine === "server" ? null : (slots[engine] ?? null);
+  const blocked = kept !== null && engine === kept;
+  const nothingOffered = offerable && webgpu !== true && available.length === 0;
+  const unsendable = blocked || nothingOffered;
   const current = useCallback(() => {
     const now = effectiveEngine(readEngineChoice(preferences), available, kept);
-    return { engine: now, slot: now === "server" ? null : (slots[now] ?? null) };
-  }, [available, kept, preferences, slots]);
-  const blocked = kept !== null && engine === kept;
-  return { available, engine, slot, browserUnsupported, blocked, choose, current };
+    return {
+      engine: now,
+      slot: now === "server" ? null : (slots[now] ?? null),
+      // Read from the choice of this moment, like the engine: the drawer may just have changed it.
+      unsendable: now === kept || nothingOffered,
+    };
+  }, [available, kept, nothingOffered, preferences, slots]);
+  return {
+    available,
+    engine,
+    slot,
+    browserUnsupported,
+    tooLittleMemory: verdict === "too-little-memory",
+    blocked,
+    unsendable,
+    choose,
+    current,
+  };
 }

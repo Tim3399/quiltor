@@ -9,6 +9,8 @@ export const assistantClientAi = {
   assistantEngineNone: "No AI available",
   assistantEngineBrowserUnsupported:
     "The AI in the browser needs WebGPU, which this browser does not offer. A current browser with WebGPU on a device with a graphics chip can run it.",
+  assistantEngineBrowserTooLittleMemory:
+    "The AI in the browser needs about 4 GB of graphics memory, and this device does not give it that much. It can run on a computer with more memory.",
   assistantEngineOwnKey: "Own key",
   errorAssistantClientJobRunning:
     "A job on your own AI is already running, perhaps in another tab or browser. If that is closed, the job ends by itself after a few minutes.",
@@ -23,6 +25,8 @@ export const assistantClientAi = {
     "The AI in the browser could not answer. Try again or reload the page.",
   assistantEngineErrorGpuNotBack:
     "The graphics card did not come back in time, so your request was not answered. Wait a moment and send it again. If that does not help, reload the page.",
+  assistantEngineErrorInterrupted:
+    "The page was ended while the AI in the browser was working on this request. Quiltor did not restart it by itself. You can try again. If the page ends again, this device probably does not have enough memory.",
   assistantEngineErrorClientUnavailable:
     "This browser did not take the request. Keep the assistant's tab open and try again.",
   assistantEngineErrorProvider: "The provider refused the request. Check your key and try again.",
@@ -51,5 +55,7 @@ export const assistantClientAi = {
   webllmWaiting:
     "The graphics card is not available right now. Quiltor is waiting and goes on by itself; this can take a little over two minutes. You can cancel the request.",
   webllmWaitingShort: "Waiting for the graphics card …",
+  webllmInterrupted:
+    "The page was ended while the model was loading or answering. That is why Quiltor does not load it again by itself.",
   webllmError: "The model could not be loaded: {error}",
 };

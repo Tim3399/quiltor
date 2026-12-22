@@ -1,23 +1,36 @@
-import { Cpu, Download, Ellipsis, Trash2 } from "lucide-react";
+import { Cpu, Download, Ellipsis, RotateCw, Trash2 } from "lucide-react";
 import { type ComponentType, useEffect, useId, useSyncExternalStore } from "react";
 import { Alert, Button, DropdownMenu, IconButton, MenuItem, ProgressBar } from "../../../../design";
 import { useI18n } from "../../../../i18n";
 import type { ModelStore } from "./modelStore";
+import type { RunGuard } from "./runGuard";
 import "./WebllmPanel.css";
+
+type PanelGuard = Pick<RunGuard, "check" | "interrupted" | "subscribe">;
+const NO_GUARD: PanelGuard = {
+  check: async () => false,
+  interrupted: () => false,
+  subscribe: () => () => {},
+};
 
 /**
  * The panel of the in-browser engine in the assistant's status view (T-61 part 7): whether the
  * model is on this device, its download with progress, and the button that removes it again.
  * A loaded model asks nothing of the author, so it is only a quiet status line with its removal
  * in an overflow menu (T-275-F6); only states that need action keep the alert.
+ *
+ * `guard` knows whether an earlier page ended while the model loaded or answered (T-585): the
+ * panel then says so and offers the load, which does not start by itself.
  */
-export function createWebllmPanel(store: ModelStore): ComponentType {
+export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUARD): ComponentType {
   return function WebllmPanel() {
     const { t } = useI18n();
     const progressId = useId();
     const state = useSyncExternalStore(store.subscribe, store.getState);
+    const interrupted = useSyncExternalStore(guard.subscribe, guard.interrupted);
     useEffect(() => {
       void store.refresh();
+      void guard.check();
     }, []);
     const loaded = state.phase === "downloading" ? Math.round(state.progress * 100) : 0;
     const percent = loaded > 0 && loaded < 100 ? loaded : undefined;
@@ -74,6 +87,7 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         {state.phase === "unknown" && <p>{t("webllmChecking")}</p>}
         {state.phase === "absent" && (
           <>
+            {interrupted && <p>{t("webllmInterrupted")}</p>}
             <p>{t("webllmAbsent")}</p>
             <div className="webllm-panel-actions">
               <Button size="compact" icon={<Download />} onClick={download}>
@@ -95,8 +109,15 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         )}
         {state.phase === "cached" && (
           <>
-            <p>{t("webllmCached")}</p>
-            <div className="webllm-panel-actions">{removeButton}</div>
+            <p>{t(interrupted ? "webllmInterrupted" : "webllmCached")}</p>
+            <div className="webllm-panel-actions">
+              {interrupted && (
+                <Button size="compact" icon={<RotateCw />} onClick={download}>
+                  {t("retry")}
+                </Button>
+              )}
+              {removeButton}
+            </div>
           </>
         )}
         {state.phase === "error" && (

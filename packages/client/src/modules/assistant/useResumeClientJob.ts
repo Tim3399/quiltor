@@ -97,7 +97,8 @@ export function useResumeClientJob({
           jobId,
           (engine) => {
             const slots = clientEngineSlots(latestInstanceRef.current);
-            return slots[engine.kind as keyof typeof slots]?.executor ?? NO_ENGINE;
+            const slot = slots[engine.kind as keyof typeof slots];
+            return slot?.resumeExecutor ?? slot?.executor ?? NO_ENGINE;
           },
           (status) => {
             refusedJobs.add(jobId);

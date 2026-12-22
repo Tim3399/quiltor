@@ -91,7 +91,11 @@ export function AssistantStatusPanel({
           )}
           {choice.browserUnsupported && (
             <small id={browserNote} className="assistant-engine-note">
-              {t("assistantEngineBrowserUnsupported")}
+              {t(
+                choice.tooLittleMemory
+                  ? "assistantEngineBrowserTooLittleMemory"
+                  : "assistantEngineBrowserUnsupported",
+              )}
             </small>
           )}
         </div>

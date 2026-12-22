@@ -17,6 +17,7 @@ const engines = vi.hoisted(() => ({
   webllm: vi.fn<(payload: unknown, signal: AbortSignal) => Promise<ClientEngineResult>>(),
   cloud: vi.fn<(payload: unknown, signal: AbortSignal) => Promise<ClientEngineResult>>(),
   available: ["webllm", "cloud"] as ("webllm" | "cloud")[],
+  resumeWebllm: null as null | (() => Promise<ClientEngineResult>),
 }));
 
 vi.mock("./engines/registry", () => ({
@@ -24,7 +25,13 @@ vi.mock("./engines/registry", () => ({
     Object.fromEntries(
       engines.available.map((kind) => [
         kind,
-        { executor: { execute: engines[kind] }, wire: () => ({ kind }) },
+        {
+          executor: { execute: engines[kind] },
+          ...(kind === "webllm" && engines.resumeWebllm
+            ? { resumeExecutor: { execute: engines.resumeWebllm } }
+            : {}),
+          wire: () => ({ kind }),
+        },
       ]),
     ),
 }));
@@ -54,6 +61,7 @@ beforeEach(() => {
   count += 1;
   jobId = `job-${count}`;
   engines.available = ["webllm", "cloud"];
+  engines.resumeWebllm = null;
   engines.webllm.mockReset().mockResolvedValue({ content: "webllm", finishReason: "stop" });
   engines.cloud.mockReset().mockResolvedValue({ content: "cloud", finishReason: "stop" });
   // The stored choice is the cloud; the job under test runs on webllm.
@@ -163,6 +171,20 @@ describe("taking up an open client job", () => {
     expect(
       vi.mocked(assistant.relayNext).mock.calls.every((call) => call[1] === runners()[0]),
     ).toBe(true);
+  });
+
+  it("leaves the job to the engine's own executor for taken-up jobs, if it has one (T-585)", async () => {
+    engines.resumeWebllm = async () => ({
+      error: { code: "engine_unavailable", detail: "page ended at work" },
+    });
+    polls = [request];
+    mount();
+    await waitFor(() => expect(assistant.relayAnswer).toHaveBeenCalled());
+    expect(vi.mocked(assistant.relayAnswer).mock.calls[0][0]).toMatchObject({
+      ticket: "t1",
+      error: { code: "engine_unavailable", detail: "page ended at work" },
+    });
+    expect(engines.webllm).not.toHaveBeenCalled();
   });
 
   it("asks the server nothing while another tab holds the job, then takes it up once", async () => {

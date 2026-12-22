@@ -225,6 +225,8 @@ export function useAssistantConversation({
       // a job without a wire would run on the server: nothing is sent then (D-T-275-F5).
       const target = currentEngine();
       if (target.engine !== "server" && !target.slot) return;
+      // Nor where the browser engine cannot run (T-585); the panel says why.
+      if (target.unsendable) return;
 
       sendLockRef.current = true;
       const id = retryId ?? crypto.randomUUID();
