@@ -331,7 +331,9 @@ def _canonical_field_rows(fields: object) -> list[tuple[str, str, object, str]]:
         ):
             raise ValueError("invalid canonical profile field during migration")
         seen_ids.add(field["id"])
-        extensions = {key: value for key, value in field.items() if key not in {"id", "key", "value"}}
+        extensions = {
+            key: value for key, value in field.items() if key not in {"id", "key", "value"}
+        }
         rows.append(
             (
                 field["id"],
