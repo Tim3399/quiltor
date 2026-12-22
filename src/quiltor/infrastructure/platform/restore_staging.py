@@ -1,7 +1,8 @@
-"""Restore staging folders in the system temp, and their removal after a hard end (T-473).
+"""Staging folders for world copies in the system temp, and their removal after a hard end (T-473).
 
 A restore copies a whole world database into a `quiltor-restore-*` or `quiltor-local-restore-*`
-folder in the system temp. `TemporaryDirectory` removes it on the way out, but a killed process
+folder in the system temp; a pull, a new version and reading a chapter of a version copy it into a
+`quiltor-copy-*` one (T-600). `TemporaryDirectory` removes it on the way out, but a killed process
 never gets there. The folder is shared with every other program, so the sweep is narrow: a
 folder goes only if it carries our marker, is older than a day, and the process named in the
 marker is gone. A folder without a marker (Quiltor 3.26.2 and 3.26.3 made those) goes only after
@@ -26,7 +27,9 @@ from pathlib import Path
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
 
-PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
+#: A pull, a new version, a chapter read from a version.
+COPY_PREFIX = "quiltor-copy-"
+PREFIXES = ("quiltor-restore-", "quiltor-local-restore-", COPY_PREFIX)
 MARKER = "quiltor-owner.json"
 #: A restore takes minutes; a day leaves room for a machine that slept.
 MIN_AGE_SECONDS = 24 * 60 * 60
@@ -92,7 +95,7 @@ def sweep_restore_staging(
     now: Callable[[], float] = time.time,
     alive: Callable[[dict[str, object]], bool] = _owner_alive,
 ) -> Swept:
-    """Remove marked restore folders older than a day whose process is gone, unmarked ones after a week."""
+    """Remove marked staging folders older than a day whose process is gone, unmarked ones after a week."""
     root = Path(temp if temp is not None else tempfile.gettempdir())
     result = Swept()
     with os.scandir(root) as entries:
@@ -154,6 +157,7 @@ def start_restore_sweep(log: Callable[[str, str, dict[str, object]], None]) -> t
 
 
 __all__ = [
+    "COPY_PREFIX",
     "MARKER",
     "MIN_AGE_SECONDS",
     "PREFIXES",
