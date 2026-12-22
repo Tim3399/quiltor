@@ -1,4 +1,5 @@
 import { normalizeNoteReferenceSurface } from "../../shared";
+import { isUtf16Boundary } from "../../shared/utf16";
 import type { NoteReference, WorldReferenceCandidate } from "../world-references";
 
 export interface ActiveNoteReferenceQuery {
@@ -25,17 +26,8 @@ const queryCharacters = /^[\p{L}\p{M}\p{N}_'’.-]*$/u;
 const wordCharacter = /[\p{L}\p{M}\p{N}_]/u;
 const targetKinds = new Set(["entity", "place", "timeline", "chapter", "storyboard"]);
 
-function isHighSurrogate(value: number) {
-  return value >= 0xd800 && value <= 0xdbff;
-}
-
 function isLowSurrogate(value: number) {
   return value >= 0xdc00 && value <= 0xdfff;
-}
-
-function isUtf16Boundary(text: string, offset: number) {
-  if (offset <= 0 || offset >= text.length) return true;
-  return !(isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset)));
 }
 
 function codePointBefore(text: string, offset: number) {

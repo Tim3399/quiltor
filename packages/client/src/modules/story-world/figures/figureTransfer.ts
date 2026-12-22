@@ -5,15 +5,12 @@ import {
   saveTextFile,
   validateNoteMarks,
 } from "../../../platform";
+import { isRecord } from "../../../shared/isRecord";
 import { noteMarkdown } from "../../notes";
 import type { FigureState } from "../model";
 import { normalizeProfile, normalizeProfileFields } from "../profile";
 import { authoredFigureLabel } from "./figureLabel";
 import { PROFILE_FIELD_TEMPLATES } from "./profileFields";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function canonicalizeImportedNoteMarks(
   owner: Record<string, unknown>,

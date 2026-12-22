@@ -227,6 +227,27 @@ function withRetryAfter(
   return { ...params, retryAfter: seconds };
 }
 
+export function invalidResponse(): never {
+  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
+    category: "invalid_response",
+  });
+}
+
+export function safeCount(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidResponse();
+  return Number(value);
+}
+
+/** Chunked: spreading a multi-megabyte array into one call overflows the call stack. */
+export async function base64(content: Blob): Promise<string> {
+  const bytes = new Uint8Array(await content.arrayBuffer());
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return globalThis.btoa(binary);
+}
+
 export function httpResponseError(response: Response, data: unknown): ApplicationGatewayError {
   const category = applicationCodeForHttpStatus(response.status);
   const structured = structuredApplicationError(data);

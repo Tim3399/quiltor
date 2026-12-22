@@ -8,6 +8,7 @@ import {
   quiltorClient,
   saveTextFile,
 } from "../../platform";
+import { shortcut } from "../../shared";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
 import { BookLayoutInspector } from "./BookLayoutInspector";
@@ -35,7 +36,6 @@ import { markdownBody } from "./marks";
 import type { Chapter, Manuscript, ManuscriptStructure } from "./model";
 import { PrintPreviewWorkspace } from "./PrintPreviewWorkspace";
 import { SelectionActions } from "./SelectionActions";
-import { manuscriptShortcut } from "./shortcuts";
 import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
 import { useChapterHistory } from "./useChapterHistory";
@@ -667,7 +667,7 @@ ${markdownBody(current.body, current.marks)}
             current.title || t("untitled"),
           )}
           confirmLabel={t("deleteChapter")}
-          supportingText={t("undoHint", { shortcut: manuscriptShortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           onConfirm={removeChapter}

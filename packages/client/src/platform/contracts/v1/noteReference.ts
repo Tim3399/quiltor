@@ -1,4 +1,5 @@
 import type { NoteReference, WorldReferenceTarget } from "../../../shared";
+import { isUtf16Boundary } from "../../../shared/utf16";
 import {
   WireContractError,
   wireArray,
@@ -11,13 +12,6 @@ import {
 const REFERENCE_KINDS = ["entity", "place", "timeline", "chapter", "storyboard"] as const;
 
 export type NoteReferenceWireV1 = NoteReference;
-
-function isUtf16Boundary(text: string, offset: number): boolean {
-  if (offset <= 0 || offset >= text.length) return true;
-  const before = text.charCodeAt(offset - 1);
-  const after = text.charCodeAt(offset);
-  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
-}
 
 /** Validate stable reference IDs and exact, non-overlapping UTF-16 note ranges. */
 export function validateNoteReferences(

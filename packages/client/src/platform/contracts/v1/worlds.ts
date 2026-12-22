@@ -1,4 +1,5 @@
 import type { DamagedWorldSources, WorldInfo } from "../../../modules/story-world";
+import { isRecord } from "../../../shared/isRecord";
 
 export interface WorldInfoWireV1 {
   id: string;
@@ -67,10 +68,6 @@ function requireWorldInfo(value: unknown): WorldInfoWireV1 {
     throw new TypeError("Invalid world wire value");
   }
   return wire as WorldInfoWireV1;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function strings<K extends string>(value: unknown, keys: readonly K[]): Record<K, string> {

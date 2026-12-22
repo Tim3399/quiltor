@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { ConfirmDialog } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { shortcut } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import { type Chapter, type Manuscript, orderedChapters } from "../../manuscript";
 import type { FigureState, TimelineMoment, TimeSystem, TimeSystemKind } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { MomentBoard } from "./MomentBoard";
 import { MomentEditor } from "./MomentEditor";
 import type { TimelineChapterReference } from "./MomentHeader";
@@ -358,7 +358,7 @@ export function TimelineWorkspace({
             title: deleteMoment.title,
             count: countMomentChanges(state, deleteMoment.id),
           })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteMoment")}

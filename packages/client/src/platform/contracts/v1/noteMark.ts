@@ -1,15 +1,9 @@
 import type { NoteMark } from "../../../shared";
 import { cloneNoteMarks } from "../../../shared";
+import { isUtf16Boundary } from "../../../shared/utf16";
 import { WireContractError, wireArray, wireEnum, wireInteger, wireRecord } from "./validation";
 
 export type NoteMarkWireV1 = NoteMark & { [key: string]: unknown };
-
-function isUtf16Boundary(text: string, offset: number) {
-  if (offset <= 0 || offset >= text.length) return true;
-  const before = text.charCodeAt(offset - 1);
-  const after = text.charCodeAt(offset);
-  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
-}
 
 export function validateNoteMarks(value: unknown, text: string, path: string): NoteMarkWireV1[] {
   const values = wireArray(value, path);

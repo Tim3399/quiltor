@@ -6,6 +6,7 @@ import type { FigureEdge, FigureNode, FigureState } from "../model";
 import {
   patchRelationship,
   relationshipConflicts,
+  relationshipInspectorLabels,
   relationshipLabelEditor,
   resolveRelationship,
 } from "./relationships";
@@ -78,27 +79,10 @@ export function FigureRelationshipsPanel({
                 lineStyle={graphEdgeLineStyle(resolved)}
                 color={resolved.color ?? (resolved.style === "gold" ? "gold" : "auto")}
                 labels={{
-                  title: t("relationship"),
+                  ...relationshipInspectorLabels(t),
                   label: t("relationToName").replace("{name}", other?.name || ""),
                   labelPlaceholder: t("nameRelationship"),
-                  directed: t("directed"),
                   reverse: directionLabel,
-                  conflict: t("relationConflict"),
-                  lineStyle: t("edgeLineStyle"),
-                  lineStyleOptions: {
-                    solid: t("edgeLineSolid"),
-                    dashed: t("edgeLineDashed"),
-                    dotted: t("edgeLineDotted"),
-                  },
-                  color: t("edgeColor"),
-                  colorOptions: {
-                    auto: t("edgeColorAuto"),
-                    ink: t("edgeColorInk"),
-                    gold: t("edgeColorGold"),
-                    rose: t("edgeColorRose"),
-                    moss: t("edgeColorMoss"),
-                    blue: t("edgeColorBlue"),
-                  },
                 }}
                 labelPlaceholder={labelEditor.inherited || t("nameRelationship")}
                 disabled={!resolved.active}

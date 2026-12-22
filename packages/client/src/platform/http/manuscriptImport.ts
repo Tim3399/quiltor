@@ -1,3 +1,4 @@
+import { isUtf16Boundary } from "../../shared/utf16";
 import type {
   ManuscriptImportChapter,
   ManuscriptImportFormat,
@@ -12,7 +13,14 @@ import { ApplicationGatewayError, MANUSCRIPT_IMPORT_MAX_BYTES } from "../applica
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
-import { fetchOrFail, httpResponseError, readJson } from "./request";
+import {
+  base64,
+  fetchOrFail,
+  httpResponseError,
+  invalidResponse,
+  readJson,
+  safeCount,
+} from "./request";
 
 const WARNING_CODES = new Set<ManuscriptImportWarningCode>([
   "images",
@@ -26,17 +34,6 @@ const WARNING_CODES = new Set<ManuscriptImportWarningCode>([
 ]);
 const FORMATS = new Set<ManuscriptImportFormat>(["docx", "markdown", "txt"]);
 
-function invalidResponse(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
-    category: "invalid_response",
-  });
-}
-
-function safeCount(value: unknown): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidResponse();
-  return Number(value);
-}
-
 function boundedTitle(value: unknown, max: number): string {
   if (
     typeof value !== "string" ||
@@ -47,13 +44,6 @@ function boundedTitle(value: unknown, max: number): string {
     invalidResponse();
   }
   return value;
-}
-
-function isUtf16Boundary(text: string, offset: number): boolean {
-  if (offset <= 0 || offset >= text.length) return true;
-  const before = text.charCodeAt(offset - 1);
-  const after = text.charCodeAt(offset);
-  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
 }
 
 function sourceIndexes(value: unknown): number[] {
@@ -207,15 +197,6 @@ function defaultRequestId(): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-async function base64(content: Blob): Promise<string> {
-  const bytes = new Uint8Array(await content.arrayBuffer());
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return globalThis.btoa(binary);
 }
 
 function selectionBody(selection: ManuscriptImportSelection | undefined) {
