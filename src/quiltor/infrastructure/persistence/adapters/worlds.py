@@ -19,8 +19,8 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.worlds import OpenedWorld, WorldPaths, WorldRestore, WorldSummary
 from quiltor.domain.manuscript import chapters_in_tree_order
 from quiltor.infrastructure.persistence import mirror, world_request
+from quiltor.infrastructure.persistence.adapters.mirror_adoption import adopt_mirrors
 from quiltor.infrastructure.persistence.installing import restore_failed
-from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
 from quiltor.infrastructure.persistence.sqlite import (
     config,
     damaged_worlds,
@@ -30,6 +30,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     schema,
     story_world,
     world_catalog,
+    world_purge,
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -447,7 +448,7 @@ class SQLiteWorldRepository:
         return restored
 
     def purge(self, world_id: str, owner_sub: str, deleted_at: str | None = None) -> bool:
-        removed = world_catalog.purge_world(
+        removed = world_purge.purge_world(
             world_id, owner_sub=owner_sub, paths=self.paths, deleted_at=deleted_at
         )
         self._remember(world_id)

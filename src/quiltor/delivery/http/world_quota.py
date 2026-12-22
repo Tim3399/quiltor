@@ -37,7 +37,8 @@ _room_until: dict[tuple[str, str], float] = {}
 _room_lock = threading.Lock()
 
 
-def _env_int(name: str, default: int) -> int:
+def positive_env_int(name: str, default: int) -> int:
+    """A limit the operator may set in the environment; anything but a positive number is not one."""
     try:
         value = int(os.environ.get(name, "") or default)
     except ValueError:
@@ -79,7 +80,7 @@ def _world_bytes(app, world_id: str) -> int:
 
 
 def _over_bytes(app, owned: list) -> bool:
-    limit = _env_int(MAX_BYTES_ENV, DEFAULT_MAX_BYTES)
+    limit = positive_env_int(MAX_BYTES_ENV, DEFAULT_MAX_BYTES)
     return sum(_world_bytes(app, world["id"]) for world in owned) >= limit
 
 
@@ -88,7 +89,7 @@ def over_quota(app, owner: str) -> bool:
     if app.syncable:  # not hosted (the one place that rule lives): one user, their own disk
         return False
     owned = [*app.worlds.list(owner), *app.worlds.list_trash(owner)]
-    if len(owned) >= _env_int(MAX_WORLDS_ENV, DEFAULT_MAX_WORLDS):
+    if len(owned) >= positive_env_int(MAX_WORLDS_ENV, DEFAULT_MAX_WORLDS):
         return True
     return _over_bytes(app, owned)
 
@@ -151,4 +152,10 @@ def refuse_growth_over_quota(handler, request) -> bool:
     return True
 
 
-__all__ = ["over_bytes", "over_quota", "refuse_growth_over_quota", "refuse_over_quota"]
+__all__ = [
+    "over_bytes",
+    "over_quota",
+    "positive_env_int",
+    "refuse_growth_over_quota",
+    "refuse_over_quota",
+]

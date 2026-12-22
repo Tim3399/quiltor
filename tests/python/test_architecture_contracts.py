@@ -219,7 +219,7 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertFalse((persistence_root / "repositories.py").exists())
         self.assertTrue(expected <= present, expected - present)
         self.assertEqual(
-            {"backups.py", "documents.py", "place_maps.py", "worlds.py"},
+            {"backups.py", "documents.py", "mirror_adoption.py", "place_maps.py", "worlds.py"},
             {path.name for path in adapter_root.glob("*.py") if path.name != "__init__.py"},
         )
         self.assertGreaterEqual(len(parsed), len(expected))
