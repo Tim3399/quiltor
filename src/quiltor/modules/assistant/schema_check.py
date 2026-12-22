@@ -111,9 +111,10 @@ def drop_repeated_strings(value: Any, schema: dict[str, Any], depth: int = 0) ->
 def drop_unknown_fields(value: Any, schema: dict[str, Any], depth: int = 0) -> Any:
     """``value`` without the fields an ``additionalProperties: false`` object does not name.
 
-    WebLLM's grammar let a model add ``tempId`` to every create_relationship of a part, and the
-    whole job was lost to one extra key (T-414). A field the schema does not know carries
-    nothing the server reads, so it is dropped before the check. Branches of an ``anyOf`` are
+    A model in WebLLM added ``tempId`` to every create_relationship of a part (behind an earlier
+    tempId its grammar held nothing, T-585), and the whole job was lost to one extra key (T-414).
+    A field the schema does not know carries nothing the server reads, so it is dropped before
+    the check. Branches of an ``anyOf`` are
     only entered through their discriminator; a value that names none stays as it is.
     """
 
@@ -340,9 +341,10 @@ _PROPOSALS_OPEN = re.compile(r'^\s*\{\s*"proposals"\s*:\s*\[')
 def leading_proposals(text: str) -> list[dict[str, Any]]:
     """The complete proposal objects at the start of a reply cut off by its output limit.
 
-    An extraction reply writes ``proposals`` first (T-369). When an engine's grammar does not
-    hold ``maxItems`` the list runs on until the limit (WebLLM); the items before the cut are
-    whole and are read here, the cut one and everything after it are not (F-369-1).
+    An extraction reply writes ``proposals`` first (T-369). When an engine does not hold
+    ``maxItems`` the list runs on until the limit (WebLLM did, through the open tempId string of
+    T-585); the items before the cut are whole and are read here, the cut one and everything
+    after it are not (F-369-1).
     """
 
     opened = _PROPOSALS_OPEN.match(text)
