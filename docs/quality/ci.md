@@ -512,16 +512,16 @@ the `plan` job and `workflow_contract.py` checks it.
 
 ### Groups
 
-| Group     | What it runs                                                                                         |
-| --------- | ---------------------------------------------------------------------------------------------------- |
-| `checks`  | the `frontend` job up to `npm run check`: contracts, architecture, design, i18n, formatting, linters |
-| `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                      |
-| `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                   |
-| `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison  |
-| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)       |
-| `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                          |
-| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, Linux only   |
-| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                   |
+| Group     | What it runs                                                                                                |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `checks`  | the `frontend` job up to `npm run check`: contracts, architecture, design, i18n, types, formatting, linters |
+| `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                             |
+| `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                          |
+| `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison         |
+| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)              |
+| `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                                 |
+| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, Linux only          |
+| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                          |
 
 Why these eight and not one per directory: a group is a set of jobs or steps that can be left out
 together. `server`, `workflows` and `docker` are rules, not groups -- they select existing groups:

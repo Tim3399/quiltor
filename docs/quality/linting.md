@@ -7,7 +7,7 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs 22 links, once a single
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 23 links, once a single
 `&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
@@ -17,9 +17,10 @@ overrides). Each link is still an npm script of its own, so one can be run alone
   the fixed order of `LINKS`: a header with status and duration for every link, the output of
   the red ones, and a summary naming all red links. The exit code is 1 when any
   link is red; a red link no longer hides the ones behind it.
-- **Why parallel is safe.** No link writes into the tree: the format links only check, ruff
-  and biome do not fix, and the `node --test` links write nothing. eslint, pyright and knip
-  keep their caches in separate places. The shared resource is the CPU, hence the cap.
+- **Why parallel is safe.** No link writes into the sources: the format links only check, ruff
+  and biome do not fix, and the `node --test` links write nothing. eslint, pyright, knip and
+  tsc keep their caches in separate places (`tsc -b` emits nothing but its ignored
+  `*.tsbuildinfo`). The shared resource is the CPU, hence the cap.
 - **Tests.** `tools/dev/run-check.test.mjs` (fake links: all green, one red, several red, the
   cap) and a contract that `LINKS` equals the former chain, each link once, and that every
   link is an npm script. It runs with `test:tools`, which gained `tools/dev/*.test.mjs`:
