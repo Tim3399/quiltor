@@ -33,6 +33,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from image_bytes import png_bytes
 from PIL import Image
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -122,19 +123,13 @@ def _opaque(image: Image.Image) -> Image.Image:
     return flat
 
 
-def _png(image: Image.Image) -> bytes:
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
-    return buffer.getvalue()
-
-
 def web_icons() -> dict[str, bytes]:
     """The web icons, taken from the brand's pictures (name -> file bytes)."""
 
     return {
         "favicon.ico": _ico([16, 32, 48]),
         "favicon-32.png": brand_png(32).read_bytes(),
-        "apple-touch-icon.png": _png(_opaque(_brand(180))),
+        "apple-touch-icon.png": png_bytes(_opaque(_brand(180))),
         "email-logo.png": brand_png(192).read_bytes(),
     }
 
