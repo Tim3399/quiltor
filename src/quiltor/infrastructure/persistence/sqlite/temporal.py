@@ -6,24 +6,17 @@ import json
 import sqlite3
 from typing import Any
 
-from quiltor.infrastructure.persistence.sqlite.codec import decode_extra
+from quiltor.infrastructure.persistence.sqlite.codec import decode_extra, encode_extra
 
 FIELDS_KEY = "__quiltor_temporal_fields__"
 COLLECTIONS_KEY = "__quiltor_temporal_collections__"
 
 
-def encode_extra(
-    source: dict[str, Any],
-    known: set[str],
-    optional_fields: tuple[str, ...] = (),
-) -> str:
+def encode(source: dict[str, Any], known: set[str], optional_fields: tuple[str, ...]) -> str:
     """Encode extension data and which optional legacy fields were present."""
 
-    extra = {key: value for key, value in source.items() if key not in known}
     present = [field for field in optional_fields if field in source]
-    if optional_fields:
-        extra[FIELDS_KEY] = present
-    return json.dumps(extra, ensure_ascii=False)
+    return encode_extra({**source, FIELDS_KEY: present}, known)
 
 
 def decode(value: str) -> tuple[dict[str, Any], set[str] | None]:
@@ -108,7 +101,7 @@ def upsert_timeline_moments(
                 moment.get("title", ""),
                 moment.get("date", ""),
                 moment.get("note", ""),
-                encode_extra(
+                encode(
                     moment,
                     {"id", "title", "date", "note", "time", "position"},
                     ("title", "date", "note"),
@@ -154,7 +147,7 @@ def upsert_relationship_states(
                     version.get("label", ""),
                     int(bool(version.get("directed"))),
                     version.get("style", "solid"),
-                    encode_extra(
+                    encode(
                         version,
                         {
                             "momentId",
@@ -234,7 +227,7 @@ def upsert_presence_states(
                 entry["elementId"],
                 entry["placeId"],
                 entry.get("momentId"),
-                encode_extra(
+                encode(
                     entry,
                     {"id", "elementId", "placeId", "momentId"},
                     ("momentId",),
@@ -315,7 +308,7 @@ __all__ = [
     "COLLECTIONS_KEY",
     "decode",
     "delete_missing_relationship_states",
-    "encode_extra",
+    "encode",
     "migrate_legacy_state",
     "upsert_presence_states",
     "upsert_relationship_states",

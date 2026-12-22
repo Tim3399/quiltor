@@ -30,6 +30,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     schema,
     story_world,
     world_catalog,
+    world_purge,
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -447,7 +448,7 @@ class SQLiteWorldRepository:
         return restored
 
     def purge(self, world_id: str, owner_sub: str, deleted_at: str | None = None) -> bool:
-        removed = world_catalog.purge_world(
+        removed = world_purge.purge_world(
             world_id, owner_sub=owner_sub, paths=self.paths, deleted_at=deleted_at
         )
         self._remember(world_id)

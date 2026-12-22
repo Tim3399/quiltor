@@ -18,7 +18,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.delivery.http.errors import from_exception
-from quiltor.infrastructure.persistence.sqlite import world_catalog
+from quiltor.infrastructure.persistence.sqlite import world_catalog, world_purge
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 
 _REAL_UNLINK = Path.unlink
@@ -85,7 +85,7 @@ class WorldRemovalTests(unittest.TestCase):
         trashed = world_catalog.create_world("Nord", "", owner_sub=self.owner, paths=self.paths)
         world_catalog.delete_world(trashed["id"], self.owner, paths=self.paths)
         with self._held(1), patch("time.sleep"):
-            world_catalog.purge_world(trashed["id"], self.owner, paths=self.paths)
+            world_purge.purge_world(trashed["id"], self.owner, paths=self.paths)
         self.assertEqual(self._files(trashed["id"]), [])
 
     def test_a_preview_discarded_meanwhile_is_already_gone_for_delete_and_purge(self):
@@ -93,7 +93,7 @@ class WorldRemovalTests(unittest.TestCase):
         world_catalog.discard_preview_world(world_id, self.owner, paths=self.paths)
         # Delete and purge name a goal state: a world that is gone is already where they wanted
         # it, so they answer "nothing changed" (T-431). Discarding a preview stays not found.
-        for action in (world_catalog.delete_world, world_catalog.purge_world):
+        for action in (world_catalog.delete_world, world_purge.purge_world):
             with self.subTest(action=action.__name__):
                 self.assertFalse(action(world_id, self.owner, paths=self.paths))
         with self.assertRaises(FileNotFoundError):
@@ -110,7 +110,7 @@ class WorldRemovalTests(unittest.TestCase):
             self.assertIsNone(world_catalog.get_world_owner(world_id, paths=self.paths))
             for action in (
                 world_catalog.delete_world,
-                world_catalog.purge_world,
+                world_purge.purge_world,
                 world_catalog.discard_preview_world,
             ):
                 with self.subTest(action=action.__name__):

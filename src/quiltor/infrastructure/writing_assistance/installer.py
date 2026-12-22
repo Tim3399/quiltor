@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import contextlib
 import gzip
-import hashlib
 import http.client
 import os
 import shutil
@@ -17,6 +16,7 @@ from typing import Any
 
 from quiltor.infrastructure.persistence.writing_assistance import (
     content_sha256,
+    file_sha256,
     initialize,
     insert,
 )
@@ -134,14 +134,6 @@ def _require_space(data: DataRelease, path: Path) -> None:
         raise InsufficientSpace(params={"needed": needed, "free": free})
 
 
-def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(_CHUNK), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
-
-
 def _own_file(directory: Path, suffix: str) -> Path:
     handle, name = tempfile.mkstemp(dir=directory, prefix="writing.", suffix=suffix)
     os.close(handle)
@@ -218,7 +210,7 @@ def install_release_asset(
             download = _own_file(path.parent, ".download")
             own.append(download)
             _download(data["url"], download, data["bytes"], opener, timeout)
-            if _sha256(download) != data["sha256"]:
+            if file_sha256(download) != data["sha256"]:
                 raise ChecksumMismatch()
             installing = _own_file(path.parent, ".installing")
             own.append(installing)
