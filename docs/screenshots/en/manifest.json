@@ -5,7 +5,7 @@
     "width": 1440,
     "height": 900
   },
-  "inputs": "bbb4414b40767e03bd9349506a438c5ac01da798389ee0796c59b9ddedeb8630",
+  "inputs": "126cb9686f5f57dfaaa13af5f7a06bc60967f81b7ccf35940e963fd968236de8",
   "images": {
     "manuscript.png": "e5b9690705ab1be02c157c753cacd203a9e459f3202161072aec10d53489381a",
     "world-graph.png": "b7a22d4774660142f52b9d925c27069e8f3afabd7185b74d3810c68628e62644",
@@ -13,7 +13,7 @@
     "timeline-manager.png": "ccad84815c62f8a19332f58048c1ba2628aa22d444504e45de6c8a29a6a073b7",
     "timeline-calendar.png": "60dc239dce4360816356643dfdd3c5a536e88e67d6b7792564b338f0ecaeea14",
     "places.png": "69e1a27bad3f42607b5860a238ea5b23afa6ebd41b9ac23dd6238d912b280f2c",
-    "places-map.png": "38e15ae7ea2e2645eba6793a80a4bd90960705553eb7326f83148799eebb5fbd",
+    "places-map.png": "9bb2ce2bdf7495d1db205cf96d34db74cbe394f6213e86b3c35adf30701f13a3",
     "storyboard.png": "54c81620381be2a6527b182ca163e7ab5b3404dc39674325efce57c2d5d7d2c6",
     "shared-notes.png": "8c297836f9fa62d2c14ace205212dc6a485992771320f228db50810db6099222",
     "search.png": "03320e61c41e03166aa44a409b59dfd0ae1b7d2351717da9b40656d6886cfb4c",
