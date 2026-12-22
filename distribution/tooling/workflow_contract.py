@@ -2576,7 +2576,7 @@ def validate_publish_selection(sources: dict[Path, str]) -> None:
         '[ "$CONCLUSION" = success ]',
         "is already published",
         "existing draft points at another revision",
-        '--json isDraft --jq .isDraft)" = true ]',
+        '[ "$DRAFT" = true ]',
         "  group: release-publish\n  cancel-in-progress: false\n",
     ):
         if evidence not in publish:
