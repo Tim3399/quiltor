@@ -234,6 +234,23 @@ class AdmissionTests(_Folder):
             self.admit((0, MONTH + ALLOWANCE, 0), in_job=True), QUOTA_EXCEEDED, period_end
         )
 
+    def test_a_spent_month_names_its_reset_even_when_the_day_is_spent_too(self):
+        # Tomorrow the month is still spent: the day's reset would promise too much.
+        for in_job in (False, True):
+            self.assert_refused(
+                self.admit((2 * MONTH, 2 * MONTH, 0), in_job=in_job),
+                QUOTA_EXCEEDED,
+                {"scope": "month", "resetAt": "2027-01-04T00:00:00Z"},
+            )
+
+    def test_a_spent_host_budget_names_its_reset_even_when_the_day_is_spent_too(self):
+        for in_job in (False, True):
+            self.assert_refused(
+                self.admit((2 * DAY, 2 * DAY, HARD), in_job=in_job),
+                BUDGET_EXHAUSTED,
+                {"resetAt": "2027-01-04T00:00:00Z"},
+            )
+
     def test_the_host_admission_limit_refuses_a_new_job(self):
         self.assertIsNone(self.admit((0, 0, ADMISSION - 1), in_job=False))
         self.assert_refused(

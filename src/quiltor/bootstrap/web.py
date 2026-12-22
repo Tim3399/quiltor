@@ -493,9 +493,7 @@ class WebApplication:
             presence = self.presence
             jobs = self.assistant_jobs
             jobs.runner = presence.name
-            jobs.release_ended = lambda: presence.release_ended(
-                lambda runner: _release_runner(jobs, runner)
-            )
+            jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
             )
@@ -749,13 +747,6 @@ def _validated_public_url(identity: Identity) -> str:
     if parts.scheme == "https" and os.environ.get("QUILTOR_COOKIE_SECURE", "auto") == "0":
         raise RuntimeError("Secure session cookies cannot be disabled for an HTTPS public URL.")
     return public_url
-
-
-def _release_runner(jobs: Any, runner: str) -> None:
-    """An ended process's queue jobs and open ledger calls (T-453, T-584)."""
-    jobs.store.release_runner(runner)
-    if jobs.usage_meter is not None:
-        jobs.usage_meter.ledger.abandon_runner(runner)
 
 
 def build_usage_meter(

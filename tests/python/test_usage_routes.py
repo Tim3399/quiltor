@@ -192,6 +192,21 @@ class SubmitRefusalTests(_UsageServer):
             },
         )
 
+    def test_the_spending_of_other_accounts_uses_up_the_host_budget(self):
+        self.write_limits(hostLimits={"admissionMicro": 100, "hardMicro": 1000})
+        world = self.world()
+        status, body = self.submit(world, "before")
+        self.assertEqual(status, 202, body)
+        self.spend(200, owner="bob")
+        status, body = self.submit(world, "after")
+        self.assertEqual((status, body["error"]["code"]), (429, "assistant.budget_exhausted"))
+        self.assertEqual(self.stored_jobs(), 1)
+
+    def test_a_model_without_a_price_is_503(self):
+        self.write_limits(prices={})
+        status, body = self.submit(self.world(), "k")
+        self.assert_refused(status, body, {"status": 503, "code": "assistant.usage_unavailable"})
+
     def test_a_blocked_account_is_403(self):
         self.write_limits(accounts={"alice": {"blocked": True}})
         status, body = self.submit(self.world(), "k")

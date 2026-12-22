@@ -87,18 +87,13 @@ class UsageRefused(Exception):
     engine and go on without it, and a refusal must end the job instead.
     """
 
-    def __init__(
-        self,
-        code: str,
-        params: Mapping[str, Any] | None = None,
-        http_status: int | None = None,
-    ) -> None:
+    def __init__(self, code: str, params: Mapping[str, Any] | None = None) -> None:
         if code not in USAGE_CODES:
             raise ValueError(f"Unknown usage code {code!r}.")
         super().__init__(code)
         self.code = code
         self.params: Mapping[str, Any] = dict(params or {})
-        self.http_status = http_status if http_status is not None else _STATUS[code]
+        self.http_status = _STATUS[code]
 
 
 class _Reservation(Protocol):
@@ -207,13 +202,16 @@ class UsageMeter:
         """Whether a new server-engine job of `owner_sub` may start now (`in_job` False).
 
         Used at claim, next to the premium re-check, and at submit (part e). Limits that
-        cannot be read, or no price for the model, refuse as a call would.
+        cannot be read, or no price for the model, refuse as a call would. Without a limits
+        file there is nothing to compare, so the ledger is not summed.
         """
         state = self.limits.current()
         try:
-            _price_of(state, self.model)
+            price = _price_of(state, self.model)
         except UsageRefused as refused:
             return refused
+        if price is None:
+            return None
         totals = self.ledger.totals(owner_sub, state.host, self.policy.windows(self.now()))
         return self.policy.admit(owner_sub, totals, state, False)
 

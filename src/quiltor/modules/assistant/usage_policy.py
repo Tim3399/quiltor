@@ -28,7 +28,6 @@ from quiltor.modules.assistant.usage_meter import (
     UsageRefused,
 )
 from quiltor.modules.assistant.usage_period import (
-    DEFAULT_ANCHOR_DAY,
     day_bounds,
     period_bounds,
     reset_text,
@@ -62,17 +61,13 @@ class LimitsPolicy:
         self._windows = windows
         self._clock = clock or (lambda: datetime.now(UTC))
 
-    def _anchor_day(self) -> int:
-        anchor = getattr(self._limits.current(), "anchor_day", None)
-        return anchor if isinstance(anchor, int) else DEFAULT_ANCHOR_DAY
-
     def _window(self, now: datetime, anchor_day: int) -> _Window:
         day_start, day_end = day_bounds(now)
         period_start, period_end = period_bounds(now, anchor_day)
         return _Window(day_start, day_end, period_start, period_end)
 
     def windows(self, now: datetime) -> Any:
-        window = self._window(now, self._anchor_day())
+        window = self._window(now, self._limits.current().anchor_day)
         return self._windows(window.day_start, window.period_start, window.period_start)
 
     def admit(self, owner_sub: str, totals: Any, limits: Any, in_job: bool) -> UsageRefused | None:
