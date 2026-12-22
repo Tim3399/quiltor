@@ -8,9 +8,7 @@ import {
   Disclosure,
   EmptyState,
   IRREVERSIBLE_HOLD_MS,
-  Sheet,
   SheetBody,
-  SheetHeader,
 } from "../../design";
 import { useI18n } from "../../i18n";
 import {
@@ -37,18 +35,13 @@ function excerpt(body: string): string {
 }
 
 export function BackupDialog({
-  onClose,
   flush,
   onDocumentsReplaced,
-  embedded = false,
   onBusyChange,
   restoreKeys: hostKeys,
   outcome,
 }: {
-  onClose: () => void;
   flush: () => Promise<void>;
-  /** Body only, without the sheet and its header: the versions dialog hosts it as a tab. */
-  embedded?: boolean;
   /** Reports a running or just finished restore, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
@@ -184,14 +177,7 @@ export function BackupDialog({
     manuscript?.chapters.filter((chapter) => !isChapterInBook(chapter)).length ?? 0;
 
   const content = (
-    <div className={embedded ? undefined : "utility-sheet"}>
-      {!embedded && (
-        <SheetHeader
-          title={t("backups")}
-          closeLabel={t("closeDialog")}
-          onClose={restoring || restoreWarning ? () => undefined : onClose}
-        />
-      )}
+    <div>
       <SheetBody className="utility-sheet-content">
         {storage?.intervalSeconds !== undefined && storage.keep !== undefined && (
           <p className="muted">
@@ -355,19 +341,8 @@ export function BackupDialog({
   );
   return (
     <>
-      {embedded ? (
-        content
-      ) : (
-        <Sheet
-          open
-          label={t("backups")}
-          onClose={restoring || restoreWarning ? () => undefined : onClose}
-          wide
-        >
-          {content}
-        </Sheet>
-      )}
-      {embedded && confirm ? createPortal(confirm, document.body) : confirm}
+      {content}
+      {confirm && createPortal(confirm, document.body)}
     </>
   );
 }

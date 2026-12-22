@@ -1,11 +1,11 @@
 import { Cloud, LogIn, LogOut, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Button, ConfirmDialog, Dialog, Disclosure, TextField } from "../../design";
+import { Alert, Button, ConfirmDialog, Disclosure, TextField } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import {
-  applicationErrorMessage,
   ApplicationGatewayError,
+  applicationErrorMessage,
   type BackupLoginStatus,
   type CloudSyncAction,
   type CloudSyncPreview,
@@ -29,21 +29,16 @@ const stateLabels: Record<CloudSyncState, MessageKey> = {
 };
 
 export function CloudDialog({
-  onClose,
   flush,
   manuscript,
   onDocumentsReplaced,
-  embedded = false,
   onBusyChange,
   outcome,
 }: {
-  onClose: () => void;
   flush: () => Promise<void>;
   manuscript: Manuscript;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
-  /** Body and actions without the dialog frame: the versions dialog hosts it as a tab. */
-  embedded?: boolean;
   /** Reports a running sync or a pending reload, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
   /** What is known after a restore or sync without a confirmation (T-447). */
@@ -460,25 +455,9 @@ export function CloudDialog({
   );
   return (
     <>
-      {embedded ? (
-        <>
-          {body}
-          <div className="cloud-sync__footer">{footer}</div>
-        </>
-      ) : (
-        <Dialog
-          title={t("versionsTabSync")}
-          closeLabel={t("close")}
-          onClose={() => {
-            if (!hostBusy) onClose();
-          }}
-          size="wide"
-          footer={footer}
-        >
-          {body}
-        </Dialog>
-      )}
-      {embedded && confirm ? createPortal(confirm, document.body) : confirm}
+      {body}
+      <div className="cloud-sync__footer">{footer}</div>
+      {confirm && createPortal(confirm, document.body)}
     </>
   );
 }

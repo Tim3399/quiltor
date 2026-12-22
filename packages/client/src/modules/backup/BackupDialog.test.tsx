@@ -75,17 +75,17 @@ const outcomeStub: OutcomeTracking = {
 
 function renderDialog({
   flush = vi.fn().mockResolvedValue(undefined),
-  onClose = vi.fn(),
+  onBusyChange = vi.fn(),
 }: {
   flush?: () => Promise<void>;
-  onClose?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 } = {}) {
   return {
     flush,
-    onClose,
+    onBusyChange,
     ...render(
       <I18nProvider>
-        <BackupDialog onDocumentsReplaced={vi.fn()} flush={flush} onClose={onClose} />
+        <BackupDialog onDocumentsReplaced={vi.fn()} flush={flush} onBusyChange={onBusyChange} />
       </I18nProvider>,
     ),
   };
@@ -119,7 +119,6 @@ describe("BackupDialog", () => {
         <BackupDialog
           onDocumentsReplaced={vi.fn()}
           flush={flush}
-          onClose={vi.fn()}
           outcome={{ ...outcomeStub, loads }}
         />
       </I18nProvider>
@@ -320,7 +319,7 @@ describe("BackupDialog", () => {
       warnings: ["backup.mirror_failed"],
     });
     const flush = vi.fn().mockResolvedValue(undefined);
-    const { onClose } = renderDialog({ flush });
+    const { onBusyChange } = renderDialog({ flush });
     fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
     await screen.findByText("Warnung");
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
@@ -344,8 +343,7 @@ describe("BackupDialog", () => {
     expect(screen.getByRole("button", { name: "Quiltor neu laden" })).toBeVisible();
     expect(flush).toHaveBeenCalledTimes(3);
     expect(restore).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
   });
 
   it.each(RESTORE_CONFLICTS)(
@@ -401,7 +399,6 @@ describe("BackupDialog", () => {
         <BackupDialog
           onDocumentsReplaced={onDocumentsReplaced}
           flush={vi.fn().mockResolvedValue(undefined)}
-          onClose={vi.fn()}
           outcome={{ ...outcomeStub, failed, notice: unclear && <p>Ausgang unklar</p> }}
         />
       </I18nProvider>,
@@ -462,11 +459,9 @@ describe("BackupDialog", () => {
     expect(third).not.toBe(first);
   });
 
-  it("keeps the close action accessible and reports list failures", async () => {
+  it("reports list failures", async () => {
     vi.spyOn(quiltorClient.application.backup, "list").mockRejectedValue(new Error("offline"));
-    const { onClose } = renderDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
-    expect(onClose).toHaveBeenCalledOnce();
+    renderDialog();
     expect(await screen.findByRole("alert")).toHaveTextContent("offline");
   });
 });
