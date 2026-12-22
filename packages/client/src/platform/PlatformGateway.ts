@@ -23,10 +23,11 @@ export interface ExternalNavigationGateway {
 
 export interface SessionGateway {
   /**
-   * Signs the window in again where the host can, without leaving the page. False where the
-   * host has no way (a browser tab signs in on the provider's page instead) or it failed.
+   * A one-time open code from the host, for signing the window in again without leaving the
+   * page. Null where the host has none (a browser tab signs in on the provider's page instead)
+   * or it failed.
    */
-  reopen(): Promise<boolean>;
+  openCode(): Promise<string | null>;
 }
 
 export interface FileGateway {

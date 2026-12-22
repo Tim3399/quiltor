@@ -1242,10 +1242,19 @@ export function App() {
               onSignIn={() => {
                 // The desktop window signs itself in again and goes on writing; anywhere else
                 // the provider's page opens in a new tab (T-460).
-                void quiltorClient.platform.session.reopen().then((reopened) => {
-                  if (reopened) activeSave.retry();
-                  else quiltorClient.platform.externalNavigation.open(loginUrl(locale));
-                });
+                void (async () => {
+                  const code = await quiltorClient.platform.session.openCode();
+                  if (code) {
+                    try {
+                      await quiltorClient.application.identity.reopen(code);
+                      activeSave.retry();
+                      return;
+                    } catch {
+                      // The code was not accepted: the page below is the way left.
+                    }
+                  }
+                  quiltorClient.platform.externalNavigation.open(loginUrl(locale));
+                })();
               }}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}
               theme={theme}

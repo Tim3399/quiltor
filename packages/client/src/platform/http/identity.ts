@@ -38,6 +38,10 @@ export function createIdentityHttpGateway(): IdentityGateway {
         /** False on a hosted server, which offers no device sync (D-61). */
         syncAvailable?: boolean;
       }>("/api/whoami"),
+    // Any route resolves `?code=`: the server sets the cookie and bounces to the same path.
+    reopen: async (code) => {
+      await requestJson<unknown>(`/api/whoami?code=${encodeURIComponent(code)}`);
+    },
     logout: async () =>
       decodeLogoutResponse(await requestJson<unknown>("/logout", { method: "POST" })),
   };

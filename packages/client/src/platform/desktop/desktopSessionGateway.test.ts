@@ -8,8 +8,6 @@ function installBridge(invoke: ReturnType<typeof vi.fn>) {
   window.pywebview = { api: { invoke: invoke as NativeBridgeV1["invoke"] } };
 }
 
-const ok = () => Promise.resolve(new Response("", { status: 200 }));
-
 afterEach(() => {
   delete window.pywebview;
   vi.restoreAllMocks();
@@ -20,47 +18,37 @@ describe("desktop session gateway (T-460)", () => {
     expect(desktopSessionGateway()).toBeNull();
   });
 
-  it("asks the bridge for an open code and spends it on the window's own origin", async () => {
+  it("asks the bridge for an open code with the registered request", async () => {
     const invoke = vi.fn().mockResolvedValue(successFixture);
     installBridge(invoke);
-    const request = vi.fn().mockImplementation(ok);
 
-    await expect(desktopSessionGateway(() => requestFixture.id, request)?.reopen()).resolves.toBe(
-      true,
+    await expect(desktopSessionGateway(() => requestFixture.id)?.openCode()).resolves.toBe(
+      successFixture.result.code,
     );
-
     expect(invoke).toHaveBeenCalledWith(requestFixture);
-    expect(request).toHaveBeenCalledWith(
-      `/?code=${successFixture.result.code}`,
-      expect.objectContaining({ credentials: "same-origin" }),
-    );
   });
 
-  it("says no, and spends nothing, when the bridge refuses", async () => {
-    installBridge(
-      vi.fn().mockResolvedValue({
+  it.each([
+    [
+      "the bridge refuses",
+      {
         version: 1,
         id: requestFixture.id,
         ok: false,
         error: { code: "native_bridge.capability_unavailable", retryable: false },
-      }),
-    );
-    const request = vi.fn().mockImplementation(ok);
+      },
+    ],
+    ["the answer is for another request", { ...successFixture, id: "other" }],
+    ["the answer carries more than the code", { ...successFixture, result: { code: "x", y: 1 } }],
+  ])("has no code when %s", async (_name, answer) => {
+    installBridge(vi.fn().mockResolvedValue(answer));
 
-    await expect(desktopSessionGateway(() => requestFixture.id, request)?.reopen()).resolves.toBe(
-      false,
-    );
-    expect(request).not.toHaveBeenCalled();
+    await expect(desktopSessionGateway(() => requestFixture.id)?.openCode()).resolves.toBeNull();
   });
 
-  it.each([
-    ["the server refuses the code", () => Promise.resolve(new Response("", { status: 401 }))],
-    ["the request fails", () => Promise.reject(new Error("offline"))],
-  ])("says no when %s", async (_name, answer) => {
-    installBridge(vi.fn().mockResolvedValue(successFixture));
+  it("has no code when the bridge call throws", async () => {
+    installBridge(vi.fn().mockRejectedValue(new Error("gone")));
 
-    await expect(
-      desktopSessionGateway(() => requestFixture.id, vi.fn().mockImplementation(answer))?.reopen(),
-    ).resolves.toBe(false);
+    await expect(desktopSessionGateway(() => requestFixture.id)?.openCode()).resolves.toBeNull();
   });
 });

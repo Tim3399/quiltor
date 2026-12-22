@@ -278,7 +278,9 @@ class NativeBridgeTests(unittest.TestCase):
         first = self._reopen(bridge)
         second = self._reopen(bridge)
 
-        self.assertEqual(first, _fixture("session-reopen-success.v1.json") | {"result": {"code": "first-code"}})
+        self.assertEqual(
+            first, _fixture("session-reopen-success.v1.json") | {"result": {"code": "first-code"}}
+        )
         self.assertEqual(second["result"], {"code": "second-code"})
 
     def test_session_reopen_refuses_a_payload_and_a_host_without_codes(self):

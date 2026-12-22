@@ -16,8 +16,8 @@ const hostFiles: FileGateway = {
 };
 
 const hostSession: SessionGateway = {
-  async reopen() {
-    return (await desktopSessionGateway()?.reopen()) ?? false;
+  async openCode() {
+    return (await desktopSessionGateway()?.openCode()) ?? null;
   },
 };
 
