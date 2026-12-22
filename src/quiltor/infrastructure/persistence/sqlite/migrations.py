@@ -96,7 +96,7 @@ def _bump_revision(database: sqlite3.Connection, kind: str) -> None:
     )
 
 
-def _move_reference_card_notes(database: sqlite3.Connection) -> None:
+def _step_15_reference_card_notes(database: sqlite3.Connection) -> None:
     """Schema 15: a reference card's text joins the one note of its element (T-177).
 
     See domain/storyboard/element_notes.py for the format and the rules. Every reference
@@ -248,7 +248,7 @@ def _step_03_owner(database: sqlite3.Connection) -> None:
     )
 
 
-def _step_04_death_moment(database: sqlite3.Connection) -> None:
+def _step_04_temporal_state(database: sqlite3.Connection) -> None:
     columns = {row[1] for row in database.execute("PRAGMA table_info(figures)")}
     if "death_moment_id" not in columns:
         database.execute(
@@ -474,9 +474,9 @@ def _step_13_hidden_elements(database: sqlite3.Connection) -> None:
     # once, here, so that nothing downstream has to know two spellings. Both keys are
     # cleared out afterwards; a document that still carries one is refused by the wire
     # validator, and rightly so.
-    # Like every step: ask whether the table is there before reading it. The ladder also
-    # runs against databases that carry only `meta` -- the contract test does exactly
-    # that -- and a step that assumes a full schema breaks the whole chain for them.
+    # Ask whether the table is there before reading it: the ladder also runs against
+    # databases that carry only `meta`. That holds from version 6 on; steps 4, 5 and 6
+    # do not ask, and `initialize` creates the whole schema before it migrates.
     if not _table_exists(database, "manuscript_settings"):
         return
     settings = database.execute("SELECT extra_json FROM manuscript_settings WHERE id=1").fetchone()
@@ -546,7 +546,7 @@ def _step_16_answer_engine(database: sqlite3.Connection) -> None:
 _STEPS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
     (2, _step_02_last_restore),
     (3, _step_03_owner),
-    (4, _step_04_death_moment),
+    (4, _step_04_temporal_state),
     (5, ensure_primary),
     (6, _step_06_alias_index),
     (7, _step_07_owner_backfill),
@@ -559,7 +559,7 @@ _STEPS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
     (14, _step_14_english_history_keys),
     # A reference card stops carrying a note of its own: its text is appended to the one
     # note of the chapter, figure, place or moment it shows (T-177, D-97, D-100).
-    (15, _move_reference_card_notes),
+    (15, _step_15_reference_card_notes),
     (16, _step_16_answer_engine),
 )
 
