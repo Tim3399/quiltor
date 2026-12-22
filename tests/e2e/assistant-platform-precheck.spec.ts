@@ -8,10 +8,11 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 const NO_WEBGPU =
   "Die KI im Browser braucht WebGPU, und dieser Browser bietet es nicht an. Ein aktueller Browser mit WebGPU auf einem Gerät mit Grafikchip kann es.";
 const TOO_LITTLE_MEMORY =
-  "Die KI im Browser braucht rund 4 GB Grafikspeicher, und so viel steht ihr auf diesem Gerät nicht zur Verfügung. Auf einem Computer mit mehr Speicher kann sie laufen.";
+  "Der KI im Browser steht auf diesem Gerät nicht genug Speicher zur Verfügung. Auf einem Computer mit mehr Speicher kann sie laufen.";
 const INTERRUPTED_REQUEST =
-  "Die Seite wurde beendet, während die KI im Browser an dieser Anfrage gearbeitet hat.";
-const INTERRUPTED_MODEL = "Die Seite wurde beendet, während das Modell geladen oder gerechnet hat.";
+  "Die Seite wurde unerwartet beendet, während die KI im Browser an dieser Anfrage gearbeitet hat.";
+const INTERRUPTED_MODEL =
+  "Die Seite wurde unerwartet beendet, während das Modell geladen oder gerechnet hat.";
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
 const GB = 1 << 30;
 
@@ -131,78 +132,80 @@ test("enough of everything: the download is offered and nothing is held back", a
   await expect(drawer.getByText(TOO_LITTLE_MEMORY)).toHaveCount(0);
 });
 
-test("a page ended while the model loaded: the next one says so and waits for a click", async ({
-  page,
-  context,
-}, testInfo) => {
-  await adapter(page, ENOUGH);
-  await hosted(page, false);
-  // The load hangs on its first request, so the page is left in the middle of it.
-  const fetched: string[] = [];
-  await context.route(/huggingface\.co|hf\.co|githubusercontent\.com/, (route) => {
-    fetched.push(route.request().url());
-  });
-  const world = await createTestWorld(page, "Beendete Seite");
-  await page.goto(`/?world=${world.id}`);
-  let drawer = await openAssistant(page);
-  await drawer.getByRole("button", { name: "Modell herunterladen" }).click();
-  await expect.poll(() => fetched.length).toBeGreaterThan(0);
-
-  // The job that page would have worked on, open on the server.
+/** The open job an earlier page left; returns what this page answers to its call. */
+async function openJob(page: Page, worldId: string) {
   const answers: { error?: { code: string; detail?: string } }[] = [];
-  let failed = false;
+  const job = () => ({
+    id: "job-585",
+    engine: "webllm",
+    ...(answers.length
+      ? { status: "failed", error: "engine_unavailable", engineError: answers[0].error }
+      : { status: "running" }),
+  });
   await page.route("**/api/assistant/job?*", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        id: "job-585",
-        job: {
-          id: "job-585",
-          engine: "webllm",
-          ...(failed
-            ? {
-                status: "failed",
-                error: "engine_unavailable",
-                engineError: { code: "engine_unavailable", detail: "page ended at work" },
-              }
-            : { status: "running" }),
-        },
-      },
-    }),
+    route.fulfill({ json: { ok: true, job: job() } }),
   );
   await page.route("**/api/assistant/relay/resume?*", (route) =>
     route.fulfill({ json: { ok: true, engine: { kind: "webllm" } } }),
   );
+  const request = {
+    ticket: "t1",
+    seq: 1,
+    engine: { kind: "webllm" },
+    payload: { messages: [] },
+    limits: { maxOutputBytes: 262_144, answerBySeconds: 300 },
+  };
   await page.route("**/api/assistant/relay/next?*", (route) =>
-    failed
+    answers.length
       ? route.fulfill({ status: 410, json: { ok: false } })
-      : route.fulfill({
-          json: {
-            ok: true,
-            request: {
-              ticket: "t1",
-              seq: 1,
-              engine: { kind: "webllm" },
-              payload: { messages: [] },
-              limits: { maxOutputBytes: 262_144, answerBySeconds: 300 },
-            },
-          },
-        }),
+      : route.fulfill({ json: { ok: true, request } }),
   );
   await page.route("**/api/assistant/relay/answer?*", async (route) => {
     answers.push(route.request().postDataJSON());
-    failed = true;
     await route.fulfill({ json: { ok: true } });
   });
-  await seedHistory(page, world.id, {
+  await seedHistory(page, worldId, {
     id: "e1",
     question: "Wer ist Ada?",
     applied: [],
     jobId: "job-585",
   });
+  return answers;
+}
+
+/** Opens the assistant and leaves the page in the middle of the model's load, which hangs. */
+async function startLoading(page: Page, worldId: string): Promise<string[]> {
+  const fetched: string[] = [];
+  await page.context().route(/huggingface\.co|hf\.co|githubusercontent\.com/, (route) => {
+    fetched.push(route.request().url());
+  });
+  await adapter(page, ENOUGH);
+  await hosted(page, false);
+  await page.goto(`/?world=${worldId}`);
+  const drawer = await openAssistant(page);
+  await drawer.getByRole("button", { name: "Modell herunterladen" }).click();
+  await expect.poll(() => fetched.length).toBeGreaterThan(0);
+  return fetched;
+}
+
+test("a page killed while the model loaded: the next one says so and waits for a click", async ({
+  page,
+  context,
+}, testInfo) => {
+  const world = await createTestWorld(page, "Abgestürzte Seite");
+  const fetched = await startLoading(page, world.id);
+  // The renderer dies as it does when the system takes its memory: without a pagehide.
+  const crashed = page.waitForEvent("crash");
+  await page.goto("chrome://crash").catch(() => {});
+  await crashed;
+
+  const next = await context.newPage();
+  await adapter(next, ENOUGH);
+  await hosted(next, false);
+  const answers = await openJob(next, world.id);
   const before = fetched.length;
-  await page.reload();
-  drawer = await openAssistant(page);
+  await next.goto(`/?world=${world.id}`);
+  const drawer = await openAssistant(next);
   await expect(drawer.getByText(INTERRUPTED_MODEL)).toBeVisible();
   await expect(drawer.getByText(INTERRUPTED_REQUEST)).toBeVisible();
   await expect(drawer.getByRole("button", { name: "Erneut versuchen" })).toBeEnabled();
@@ -214,5 +217,20 @@ test("a page ended while the model loaded: the next one says so and waits for a 
   // Her own click loads it again, and the notice goes.
   await drawer.getByRole("button", { name: "Modell herunterladen" }).click();
   await expect.poll(() => fetched.length).toBeGreaterThan(before);
+  await expect(drawer.getByText(INTERRUPTED_MODEL)).toHaveCount(0);
+});
+
+test("an ordinary reload while the model loaded: the open job goes on (T-421)", async ({
+  page,
+}) => {
+  const world = await createTestWorld(page, "Neu geladene Seite");
+  await startLoading(page, world.id);
+  const answers = await openJob(page, world.id);
+  await page.reload();
+  const drawer = await openAssistant(page);
+  // The engine itself was asked: it finds no model on disk, for the load never finished.
+  await expect.poll(() => answers.length).toBe(1);
+  expect(answers[0].error).toEqual({ code: "engine_unavailable", detail: "model not loaded" });
+  await expect(drawer.getByRole("button", { name: "Modell herunterladen" })).toBeVisible();
   await expect(drawer.getByText(INTERRUPTED_MODEL)).toHaveCount(0);
 });

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createResumeExecutor, RUN_INTERRUPTED } from "./resumeExecutor";
 import { createRunGuard, guardedRuntime } from "./runGuard";
 import type { WebllmEngine } from "./webllmTypes";
 
@@ -31,20 +32,16 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-describe("a page that ended while the model worked (T-585)", () => {
-  it("is found by the next page when it was left at work", async () => {
+/** What a killed page leaves: no event, and the browser lets go of its locks. */
+const kill = () => held.clear();
+
+describe("a page that was killed while the model worked (T-585)", () => {
+  it("is found by the next page", async () => {
     void createRunGuard(preferences, "a").run(never);
-    leave();
-    await settle();
+    kill();
     const next = createRunGuard(preferences, "b");
     expect(await next.check()).toBe(true);
     expect(next.interrupted()).toBe(true);
-  });
-
-  it("is found when it crashed, which fires no event and only frees the lock", async () => {
-    void createRunGuard(preferences, "a").run(never);
-    held.clear();
-    expect(await createRunGuard(preferences, "b").check()).toBe(true);
   });
 
   it("is not found while it still works in another tab", async () => {
@@ -52,47 +49,46 @@ describe("a page that ended while the model worked (T-585)", () => {
     expect(await createRunGuard(preferences, "b").check()).toBe(false);
   });
 
-  it.each([
-    ["finished", async () => "done"],
-    ["failed", () => Promise.reject(new Error("load"))],
-  ])("leaves nothing when the work %s before the page was left", async (_, work) => {
-    await createRunGuard(preferences, "a")
-      .run<unknown>(work)
-      .catch(() => {});
+  it("is not found when it was left in the ordinary way, by a reload or a closed tab", async () => {
+    void createRunGuard(preferences, "a").run(never);
     leave();
     await settle();
     expect(stored.size).toBe(0);
     expect(await createRunGuard(preferences, "b").check()).toBe(false);
   });
 
-  it("keeps the mark when leaving itself ends the work", async () => {
-    let stop: (reason: Error) => void = () => {};
-    const work = createRunGuard(preferences, "a")
-      .run(() => new Promise((_, reject) => (stop = reject)))
-      .catch(() => {});
+  it("marks nothing that starts while the page is being left", async () => {
+    const guard = createRunGuard(preferences, "a");
     leave();
-    stop(new Error("aborted"));
-    await work;
-    await settle();
-    expect(await createRunGuard(preferences, "b").check()).toBe(true);
+    void guard.run(never);
+    expect(stored.size).toBe(0);
   });
 
-  it("does not count a page that was shown again and finished", async () => {
-    let finish: () => void = () => {};
-    const work = createRunGuard(preferences, "a").run(
-      () => new Promise<void>((resolve) => (finish = resolve)),
-    );
+  it.each([
+    ["finished", async () => "done"],
+    ["failed", () => Promise.reject(new Error("load"))],
+  ])("leaves nothing when the work %s before", async (_, work) => {
+    await createRunGuard(preferences, "a")
+      .run<unknown>(work)
+      .catch(() => {});
+    kill();
+    expect(stored.size).toBe(0);
+    expect(await createRunGuard(preferences, "b").check()).toBe(false);
+  });
+
+  it("is found when it was shown again and killed only then", async () => {
+    void createRunGuard(preferences, "a").run(never);
     leave(true);
-    finish();
-    await work;
+    await settle();
     showAgain();
     expect(await createRunGuard(preferences, "b").check()).toBe(false);
+    kill();
+    expect(await createRunGuard(preferences, "b").check()).toBe(true);
   });
 
   it("is forgotten once the author starts the model again", async () => {
     void createRunGuard(preferences, "a").run(never);
-    leave();
-    await settle();
+    kill();
     const next = createRunGuard(preferences, "b");
     await next.check();
     const told = vi.fn();
@@ -140,5 +136,54 @@ describe("a page that ended while the model worked (T-585)", () => {
     void loaded.chat.completions.create({ messages: [], stream: false });
     expect(create).toHaveBeenCalledTimes(1);
     expect(stored.size).toBe(1);
+  });
+});
+
+describe("the open job after the page is there again (T-585, T-421)", () => {
+  const DONE = { content: "{}", finishReason: "stop" as const };
+  const engine = {
+    chat: { completions: { create: vi.fn(never) } },
+    interruptGenerate: vi.fn(),
+    unload: vi.fn(async () => {}),
+  } as unknown as WebllmEngine;
+
+  /** A page at work, up to the point where it goes. */
+  async function pageDuring(work: "load" | "generation") {
+    const runtime = guardedRuntime(
+      {
+        load: work === "load" ? never : async () => engine,
+        isCached: async () => true,
+        remove: async () => {},
+      },
+      createRunGuard(preferences, "a"),
+    );
+    const loading = runtime.load(() => {});
+    if (work === "load") return;
+    const { chat } = await loading;
+    void chat.completions.create({ messages: [], stream: false });
+  }
+
+  async function resumed() {
+    const execute = vi.fn(async () => DONE);
+    const guard = createRunGuard(preferences, "b");
+    const executor = createResumeExecutor({ execute }, guard, async () => "ready");
+    return { execute, answer: await executor.execute({}, new AbortController().signal) };
+  }
+
+  it.each(["load", "generation"] as const)("goes on after a reload during the %s", async (work) => {
+    await pageDuring(work);
+    leave();
+    await settle();
+    const { execute, answer } = await resumed();
+    expect(answer).toEqual(DONE);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["load", "generation"] as const)("ends after a kill during the %s", async (work) => {
+    await pageDuring(work);
+    kill();
+    const { execute, answer } = await resumed();
+    expect(answer).toEqual({ error: { code: "engine_unavailable", detail: RUN_INTERRUPTED } });
+    expect(execute).not.toHaveBeenCalled();
   });
 });

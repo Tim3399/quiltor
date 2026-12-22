@@ -1,9 +1,11 @@
 import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 
-// Which loads and generations a page did not live to finish (T-585). On a device with too little
+// Which loads and generations a page was killed in (T-585). On a device with too little
 // memory the browser ends the tab while the model loads; the next page would take its open job up,
 // load the model again and be ended again. So a page leaves a mark while it works, and the next one
-// finds it and starts nothing by itself.
+// finds it and starts nothing by itself. A page that is left in the ordinary way, by a reload or a
+// closed tab, is told so with `pagehide` and takes its mark along: its job goes on as ever (T-421).
+// A killed one is told nothing.
 //
 // The mark lies in the browser's storage, which all tabs share. Whether its page still works is
 // told by a lock of the same name, which the browser lets go of however the page ended.
@@ -18,9 +20,9 @@ type Preferences = {
 };
 
 export interface RunGuard {
-  /** Works while the mark stands; a page that ends meanwhile leaves it behind. */
+  /** Works while the mark stands; a page killed meanwhile leaves it behind. */
   run<T>(work: () => Promise<T>): Promise<T>;
-  /** Asks whether an earlier page ended at work, and nothing was started here since. */
+  /** Asks whether an earlier page was killed at work, and nothing was started here since. */
   check(): Promise<boolean>;
   /** What `check` found last, as a store for the panel. */
   interrupted(): boolean;
@@ -76,26 +78,32 @@ export function createRunGuard(preferences: Preferences, page: string): RunGuard
     globalThis.navigator?.locks?.request(PREFIX + page, () => done).catch(() => undefined);
   };
 
-  // A page on its way out keeps its mark whatever still ends in it: that end is the leaving's. Its
-  // lock goes at once, because a browser may keep a left page's lock for a while.
+  const mark = () => {
+    hold();
+    write([...read().filter((entry) => entry !== page), page]);
+  };
+  const unmark = () => {
+    write(read().filter((entry) => entry !== page));
+    release();
+  };
+
+  // Left in the ordinary way: nothing went wrong, whatever is still at work.
   globalThis.addEventListener?.("pagehide", () => {
     leaving = true;
-    release();
+    unmark();
   });
-  // Shown again as it was, the page works on or is done: nothing of it was lost.
+  // Shown again as it was, the page works on.
   globalThis.addEventListener?.("pageshow", (event) => {
     if (!event.persisted) return;
     leaving = false;
-    if (running > 0) hold();
-    else write(read().filter((entry) => entry !== page));
+    if (running > 0) mark();
   });
 
   return {
     async run(work) {
       running += 1;
       if (running === 1) {
-        hold();
-        write([...read().filter((entry) => entry !== page), page]);
+        if (!leaving) mark();
         // The author, or a job that was not at work when its page ended, started this one: the
         // marks of pages that are gone have said what they had to.
         void ended().then((gone) => {
@@ -107,10 +115,7 @@ export function createRunGuard(preferences: Preferences, page: string): RunGuard
         return await work();
       } finally {
         running -= 1;
-        if (running === 0 && !leaving) {
-          write(read().filter((entry) => entry !== page));
-          release();
-        }
+        if (running === 0) unmark();
       }
     },
     async check() {
