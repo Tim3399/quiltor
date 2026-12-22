@@ -115,6 +115,7 @@ describe("the map edge hint", () => {
       mapV: 0.5,
     };
     const held: FigureState = { nodes: [sheet, pin], edges: [] };
+    const onLevel = [pin];
     const wrapper = ({ children }: { children: ReactNode }) => (
       <I18nProvider>{children}</I18nProvider>
     );
@@ -122,7 +123,7 @@ describe("the map edge hint", () => {
       ({ levelId }: { levelId: string | undefined }) =>
         usePlaceCanvas({
           state: held,
-          places: NONE,
+          places: onLevel,
           levelId,
           measuring: false,
           measureSelection: NONE,
