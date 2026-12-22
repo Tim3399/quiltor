@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, as_array, as_object, object_rows
 from quiltor.domain.story_world.knowledge import PublicKnowledgeChunk, build_knowledge, retrieve
 from quiltor.domain.story_world.world_state import (
     WorldState,
@@ -13,12 +13,6 @@ from quiltor.domain.story_world.world_state import (
     state_at,
     state_before,
 )
-
-
-def _objects(value: object) -> list[JsonObject]:
-    """The objects of a decoded JSON list; a missing list is empty, other items are skipped."""
-
-    return [entry for item in as_array(value) or [] if (entry := as_object(item)) is not None]
 
 
 class StoryWorldQueries:
@@ -29,7 +23,7 @@ class StoryWorldQueries:
         return next(
             (
                 deepcopy(node)
-                for node in _objects(story_world.get("nodes"))
+                for node in object_rows(story_world.get("nodes"))
                 if node.get("id") == element_id
             ),
             None,
@@ -47,7 +41,7 @@ class StoryWorldQueries:
 
         matches = [
             deepcopy(edge)
-            for edge in _objects(story_world.get("edges"))
+            for edge in object_rows(story_world.get("edges"))
             if element_id in (edge.get("from"), edge.get("to"))
             and (other_element_id is None or other_element_id in (edge.get("from"), edge.get("to")))
         ]
@@ -67,21 +61,21 @@ class StoryWorldQueries:
         if entity_id is not None:
             related_moments = {
                 died
-                for node in _objects(story_world.get("nodes"))
+                for node in object_rows(story_world.get("nodes"))
                 if node.get("id") == entity_id and isinstance(died := node.get("diedMomentId"), str)
             }
             related_moments.update(
                 moment
-                for entry in _objects(story_world.get("presence"))
+                for entry in object_rows(story_world.get("presence"))
                 if entry.get("elementId") == entity_id
                 and isinstance(moment := entry.get("momentId"), str)
             )
-            for edge in _objects(story_world.get("edges")):
+            for edge in object_rows(story_world.get("edges")):
                 if entity_id not in (edge.get("from"), edge.get("to")):
                     continue
                 related_moments.update(
                     moment
-                    for version in _objects(edge.get("versions"))
+                    for version in object_rows(edge.get("versions"))
                     if isinstance(moment := version.get("momentId"), str)
                 )
 
@@ -139,7 +133,7 @@ class StoryWorldQueries:
         allowed = set(chapter_ids)
         chapters = [
             deepcopy(chapter)
-            for chapter in _objects(manuscript.get("chapters"))
+            for chapter in object_rows(manuscript.get("chapters"))
             if not allowed or chapter.get("id") in allowed
         ]
         chunks = [

@@ -4,14 +4,14 @@ from collections.abc import Mapping
 from datetime import date, datetime
 from typing import TypeGuard
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import MAX_SAFE_INTEGER, JsonObject, as_array, as_object
 from quiltor.domain.manuscript.story_time import valid_story_time_reference
 from quiltor.domain.manuscript.tree import ManuscriptTreeError, structure_or_flat
 from quiltor.domain.notes import valid_note_marks
 from quiltor.domain.story_world.entity_resolution import normalize_entity_name
+from quiltor.domain.storyboard.element_notes import MAX_NOTE_REFERENCES
 from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
-MAX_SAFE_INTEGER = 9_007_199_254_740_991
 NOTE_REFERENCE_KINDS = {"entity", "place", "timeline", "chapter", "storyboard"}
 LEGACY_PROFILE_KEYS = ("alter", "rolle", "aussehen", "herkunft", "stimme")
 
@@ -26,7 +26,7 @@ def _valid_note_references(owner: Mapping[str, object], note_key: str) -> bool:
     """Validate stable targets over exact, non-overlapping UTF-16 note ranges."""
     references = as_array(owner.get("noteReferences", []))
     note = owner.get(note_key, "")
-    if not isinstance(note, str) or references is None or len(references) > 10_000:
+    if not isinstance(note, str) or references is None or len(references) > MAX_NOTE_REFERENCES:
         return False
     rows: list[tuple[int, int, JsonObject]] = []
     offsets: list[int] = []
