@@ -184,11 +184,9 @@ def formatted_runs(
 
 
 def _utf16_boundary(encoded: bytes, offset: int) -> bool:
-    if offset <= 0 or offset >= len(encoded) // 2:
-        return True
-    previous = int.from_bytes(encoded[(offset - 1) * 2 : offset * 2], "little")
-    current = int.from_bytes(encoded[offset * 2 : (offset + 1) * 2], "little")
-    return not (0xD800 <= previous <= 0xDBFF and 0xDC00 <= current <= 0xDFFF)
+    """Whether the offset is not inside a surrogate pair: no low surrogate follows it."""
+    following = int.from_bytes(encoded[offset * 2 : (offset + 1) * 2], "little")
+    return not 0xDC00 <= following <= 0xDFFF
 
 
 def _python_indexes(value: str, wanted: Set[int]) -> dict[int, int]:

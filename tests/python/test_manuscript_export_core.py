@@ -201,14 +201,14 @@ class ManuscriptExportCoreTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            [paragraph for paragraph in core.marked_paragraphs(chapter) if paragraph[0]],
+            list(core.marked_paragraphs(chapter)),
             [
                 ("😀ab", (mark(0, 2), mark(3, 4))),
+                ("", (mark(0, 0),)),
                 ("def", (mark(0, 1), mark(2, 3), mark(0, 3, "italic"))),
                 ("gh", (mark(0, 1),)),
             ],
         )
-        self.assertEqual([text for text, _marks in core.marked_paragraphs(chapter)][1], "")
 
     def test_the_search_for_marks_continues_where_the_last_paragraph_ended(self):
         # Otherwise a long chapter is searched from its start for every paragraph.
