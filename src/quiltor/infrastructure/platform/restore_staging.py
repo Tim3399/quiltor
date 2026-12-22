@@ -35,7 +35,7 @@ RESTORE_PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
 COPY_PREFIX = "quiltor-copy-"
 PREFIXES = (*RESTORE_PREFIXES, COPY_PREFIX)
 MARKER = "quiltor-owner.json"
-#: Ours is under 100 bytes; more is not read.
+#: Ours is under 100 bytes; a longer one is cut off here and so is not valid.
 MAX_MARKER_BYTES = 4096
 #: A restore takes minutes; a day leaves room for a machine that slept.
 MIN_AGE_SECONDS = 24 * 60 * 60
@@ -59,9 +59,7 @@ def process_start(pid: int) -> str | None:
 def _owner(marker: Path) -> dict[str, object] | None:
     """The marker's owner, or None when it names no pid and start to check (F-473-4)."""
     with marker.open("rb") as stream:
-        content = stream.read(MAX_MARKER_BYTES + 1)
-    if len(content) > MAX_MARKER_BYTES:
-        return None
+        content = stream.read(MAX_MARKER_BYTES)
     try:
         owner = json.loads(content.decode("utf-8"))
     except (ValueError, RecursionError):  # deeply nested JSON raises the latter
