@@ -11,11 +11,16 @@ import http.client
 import io
 import json
 import os
+import random
+import re
+import signal
 import socket
 import socketserver
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -30,6 +35,27 @@ from quiltor.hosts.web import server
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity import service as identity
+
+ROOT = Path(__file__).resolve().parents[2]
+# A web server that takes a free port itself and reports it once it listens. It installs
+# the handler for Ctrl+C: a test run started as a background job hands down an ignored SIGINT.
+SERVE = """
+import signal
+from quiltor.hosts.web import server
+
+listen = server.Server.server_activate
+
+
+def listen_and_report(httpd):
+    listen(httpd)
+    print(f"test-port {httpd.server_address[1]}", flush=True)
+
+
+server.Server.server_activate = listen_and_report
+signal.signal(signal.SIGINT, signal.default_int_handler)
+server.run(port=0, no_open=True)
+"""
+INTERRUPTED_RUNS = 20
 
 # Construction-only tests pass no application; the server never routes a request.
 _NO_APPLICATION = cast(WebApplication, None)
@@ -408,6 +434,161 @@ class ServerConnectionTests(unittest.TestCase):
         while chunk := client.recv(65536):
             chunks.append(chunk)
         return b"".join(chunks)
+
+
+class InterruptedAcceptTests(unittest.TestCase):
+    """Ctrl+C that lands while the accepting thread starts a handler thread (T-602)."""
+
+    def interrupted_accept(self, started, raised: BaseException) -> tuple[server.Server, int]:
+        """Accept one request whose thread start ends in `raised`; `started` runs the start."""
+        application = SimpleNamespace(public_assets=Path.cwd())
+        httpd = server.Server(("127.0.0.1", 0), ProbeHandler, cast(WebApplication, application))
+        self.addCleanup(httpd.server_close)
+        # One slot is in use elsewhere: a second release would not raise, it would free it.
+        self.assertTrue(httpd._thread_slots.acquire(blocking=False))
+        before = httpd._thread_slots._value  # type: ignore[attr-defined]
+        request, client = socket.socketpair()
+        self.addCleanup(request.close)
+        client.close()
+        start = threading.Thread.start
+
+        def interrupted(thread: threading.Thread) -> None:
+            started(start, thread)
+            raise raised
+
+        with patch.object(threading.Thread, "start", interrupted):
+            with self.assertRaises(KeyboardInterrupt):
+                httpd.process_request(request, ("127.0.0.1", 1))
+        return httpd, before
+
+    @staticmethod
+    def finished(start, thread: threading.Thread) -> None:
+        start(thread)
+        thread.join(timeout=10)
+
+    def assert_slots(self, httpd: server.Server, expected: int) -> None:
+        self.assertEqual(httpd._thread_slots._value, expected)  # type: ignore[attr-defined]
+
+    def test_an_interrupt_after_the_handler_thread_finished_releases_the_slot_once(self):
+        self.assert_slots(*self.interrupted_accept(self.finished, KeyboardInterrupt()))
+
+    def test_an_interrupt_before_the_handler_thread_started_releases_the_slot(self):
+        self.assert_slots(*self.interrupted_accept(lambda *_: None, KeyboardInterrupt()))
+
+    def test_an_interrupt_that_became_a_lock_error_still_ends_the_server(self):
+        error = RuntimeError("release unlocked lock")
+        error.__context__ = KeyboardInterrupt()
+        self.assert_slots(*self.interrupted_accept(self.finished, error))
+
+    def test_a_thread_that_cannot_be_started_is_logged_and_the_server_serves_on(self):
+        log = io.StringIO()
+        application = SimpleNamespace(
+            public_assets=Path.cwd(),
+            observability=SimpleNamespace(
+                logger=StdlibStructuredLogger("quiltor.test.connections", log)
+            ),
+        )
+        httpd = server.Server(("127.0.0.1", 0), ProbeHandler, cast(WebApplication, application))
+        self.addCleanup(httpd.server_close)
+        httpd.timeout = 10
+        before = httpd._thread_slots._value  # type: ignore[attr-defined]
+
+        def out_of_threads(thread: threading.Thread) -> None:
+            raise RuntimeError("can't start new thread")
+
+        with socket.create_connection(_address(httpd), timeout=10):
+            with patch.object(threading.Thread, "start", out_of_threads):
+                try:
+                    httpd.handle_request()
+                except KeyboardInterrupt:
+                    self.fail("an ordinary start failure ends the server")
+        self.assertIn("http.unhandled", log.getvalue())
+        self.assertIn("RuntimeError", log.getvalue())
+        self.assert_slots(httpd, before)
+
+        connection = http.client.HTTPConnection(*_address(httpd), timeout=10)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/probe")
+        httpd.handle_request()
+        self.assertEqual(connection.getresponse().read(), b"ok")
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGINT for another process")
+    def test_ctrl_c_ends_a_server_that_is_busy_accepting_requests(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        for run in range(INTERRUPTED_RUNS):
+            with self.subTest(run=run):
+                self.interrupt_a_busy_server(Path(temporary.name))
+
+    def reported_port(self, process: subprocess.Popen, log: Path) -> int:
+        """The port this server listens on, as it says so itself."""
+        deadline = time.monotonic() + 60
+        while True:
+            ended = process.poll() is not None
+            text = log.read_text(errors="replace")
+            if found := re.search(r"test-port (\d+)\n", text):
+                return int(found[1])
+            if ended or time.monotonic() > deadline:
+                self.fail("The server never listened:\n" + text[-4000:])
+            time.sleep(0.01)
+
+    def interrupt_a_busy_server(self, root: Path) -> None:
+        environment = {
+            **os.environ,
+            "QUILTOR_HOME": str(root),
+            "QUILTOR_HOST": "127.0.0.1",
+            "PYTHONPATH": str(ROOT / "src"),
+            "PYTHONUNBUFFERED": "1",
+        }
+        log = root / "server.log"
+        with log.open("wb") as output:
+            process = subprocess.Popen(
+                [sys.executable, "-c", SERVE],
+                cwd=ROOT,
+                env=environment,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        # Cleaned up even when the server never says that it listens.
+        self.addCleanup(process.wait, 20)
+        self.addCleanup(process.kill)
+        port = self.reported_port(process, log)
+        stop = threading.Event()
+        answered = threading.Semaphore(0)
+
+        def busy_client() -> None:
+            while not stop.is_set():
+                try:
+                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    try:
+                        connection.request("GET", "/api/version")
+                        connection.getresponse().read()
+                        answered.release()
+                    finally:
+                        connection.close()
+                except (OSError, http.client.HTTPException):
+                    time.sleep(0.01)
+
+        clients = [threading.Thread(target=busy_client, daemon=True) for _ in range(2)]
+        try:
+            for client in clients:
+                client.start()
+            self.assertTrue(answered.acquire(timeout=60), log.read_text(errors="replace"))
+            time.sleep(random.uniform(0.05, 0.25))
+            process.send_signal(signal.SIGINT)
+            try:
+                code = process.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                self.fail("Ctrl+C was swallowed:\n" + log.read_text(errors="replace")[-4000:])
+            text = log.read_text(errors="replace")
+            self.assertEqual(code, 0, text[-4000:])
+            self.assertIn("Stopped. Your work is stored in data/", text)
+        finally:
+            stop.set()
+            process.kill()
+            process.wait(timeout=20)
+            for client in clients:
+                client.join(timeout=10)
 
 
 if __name__ == "__main__":
