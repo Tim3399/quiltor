@@ -63,11 +63,67 @@ describe("relay loop", () => {
       ticket(1).payload,
       expect.any(AbortSignal),
       ticket(1).limits,
+      expect.any(Function),
     );
     expect(sent).toEqual([
       { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
     ]);
     expect(relay.relayNext).toHaveBeenCalledWith("job", "run-1", expect.any(AbortSignal));
+  });
+
+  // T-585: what keeps a slow model's ticket open at the server.
+  it("passes the engine's progress on, one report at a time, and still answers", async () => {
+    const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const engine: ClientEngineExecutor = {
+      async execute(_payload, _signal, _limits, onProgress) {
+        onProgress?.();
+        onProgress?.();
+        await settle();
+        onProgress?.();
+        await settle();
+        return stop("{}");
+      },
+    };
+    await runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: engine,
+      relay,
+      signal: new AbortController().signal,
+    });
+    expect(sent).toEqual([
+      { ticket: "t1", seq: 1, progress: true },
+      { ticket: "t1", seq: 1, progress: true },
+      { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
+    ]);
+  });
+
+  it("reports no more progress on a ticket the server refused, but tries again after a lost one", async () => {
+    const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    vi.mocked(relay.relayAnswer)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ kind: "ended", status: 410 });
+    const engine: ClientEngineExecutor = {
+      async execute(_payload, _signal, _limits, onProgress) {
+        for (let look = 0; look < 5; look += 1) {
+          onProgress?.();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        return stop("{}");
+      },
+    };
+    await runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: engine,
+      relay,
+      signal: new AbortController().signal,
+    });
+    expect(relay.relayAnswer).toHaveBeenCalledTimes(3);
+    expect(sent).toEqual([
+      { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
+    ]);
   });
 
   it("echoes each ticket's seq over two rounds and waits through an idle poll", async () => {

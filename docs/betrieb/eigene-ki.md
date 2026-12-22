@@ -44,11 +44,15 @@ Der Server reicht jeden Modellaufruf an den Browser weiter und wartet auf dessen
 Fristen dafür lassen sich einstellen. Ein Wert außerhalb der Grenzen bricht den Start ab, mit
 einer Meldung, die Namen und Grenzen nennt.
 
-| Variable                                        | Bedeutung                                           | Standard | Grenzen     |
-| ----------------------------------------------- | --------------------------------------------------- | -------- | ----------- |
-| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM` | Sekunden für eine Antwort der KI im Browser         | 300      | 30 bis 3600 |
-| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD`  | Sekunden für eine Antwort eines Cloud-Anbieters     | 120      | 10 bis 600  |
-| `QUILTOR_ASSISTANT_RELAY_JOB_MINUTES`           | Minuten für einen ganzen Auftrag, über alle Aufrufe | 20       | 1 bis 120   |
+| Variable                                        | Bedeutung                                           | Standard                | Grenzen     |
+| ----------------------------------------------- | --------------------------------------------------- | ----------------------- | ----------- |
+| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM` | Sekunden für eine Antwort der KI im Browser         | 300                     | 30 bis 3600 |
+| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD`  | Sekunden für eine Antwort eines Cloud-Anbieters     | 120                     | 10 bis 600  |
+| `QUILTOR_ASSISTANT_RELAY_JOB_MINUTES`           | Minuten für einen ganzen Auftrag, über alle Aufrufe | 40 im Browser, 20 Cloud | 1 bis 120   |
+
+Solange die KI im Browser noch schreibt, meldet die Seite das. Ihr Aufruf darf dann über seine Frist
+hinaus laufen, insgesamt bis zu neun Minuten. Bleiben die Meldungen aus, endet er 150 Sekunden später,
+aber nicht vor seiner Frist.
 
 Ein langsamer Rechner braucht für ein großes Modell mehr Zeit pro Antwort. Erhöhe dann die
 Frist für WebLLM, statt den ganzen Auftrag länger laufen zu lassen.

@@ -141,6 +141,7 @@ export function guardedRuntime(runtime: WebllmRuntime, guard: RunGuard): WebllmR
         guard.run(() => engine.chat.completions.create(request));
       return {
         chat: { completions: { create } },
+        getMessage: () => engine.getMessage(),
         interruptGenerate: () => engine.interruptGenerate(),
         unload: () => engine.unload(),
       };

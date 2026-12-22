@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGpuWatch } from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
 import { type GpuState, probeWebGpu } from "./webgpu";
@@ -34,6 +34,7 @@ function engineAnswering(
         create: vi.fn(typeof answer === "function" ? answer : async () => answer),
       },
     },
+    getMessage: vi.fn(async () => ""),
     interruptGenerate: vi.fn(),
     unload: vi.fn(async () => {}),
   };
@@ -1273,6 +1274,99 @@ describe("webllm executor", () => {
       finishReason: "stop",
     });
     expect(first.unload).toHaveBeenCalledTimes(1);
+  });
+});
+
+// T-585: a slow model keeps its ticket as long as it really writes.
+describe("webllm progress", () => {
+  const LOOK = 15_000;
+
+  /** A generation that ends when told, over an engine whose text the test writes. */
+  function writing() {
+    let finish: () => void = () => {};
+    const engine = engineAnswering(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ choices: [{ message: { content: "{}" } }] });
+        }),
+    );
+    const text = { now: "the reply before" };
+    engine.getMessage = vi.fn(async () => text.now);
+    const onProgress = vi.fn();
+    const reply = executorFor(engine).execute(
+      PAYLOAD,
+      new AbortController().signal,
+      undefined,
+      onProgress,
+    );
+    return { engine, text, onProgress, reply, finish: () => finish() };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is reported whenever the text has grown, and not while it stands still", async () => {
+    const { text, onProgress, reply, finish } = writing();
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).not.toHaveBeenCalled();
+    text.now = '{"a';
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(20 * LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    text.now = '{"a":1';
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+  });
+
+  it("is not asked for any more once the reply is there", async () => {
+    const { engine, text, onProgress, reply, finish } = writing();
+    await vi.advanceTimersByTimeAsync(LOOK);
+    finish();
+    await reply;
+    text.now = "the next one";
+    await vi.advanceTimersByTimeAsync(5 * LOOK);
+    expect(engine.getMessage).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it("costs the reply nothing when the engine cannot tell", async () => {
+    const { engine, onProgress, reply, finish } = writing();
+    engine.getMessage = vi.fn(() => Promise.reject(new Error("no message")));
+    await vi.advanceTimersByTimeAsync(3 * LOOK);
+    expect(engine.getMessage).toHaveBeenCalledTimes(3);
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it("asks one question at a time", async () => {
+    const { engine, reply, finish } = writing();
+    engine.getMessage = vi.fn(() => new Promise<string>(() => {}));
+    await vi.advanceTimersByTimeAsync(5 * LOOK);
+    expect(engine.getMessage).toHaveBeenCalledTimes(1);
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+  });
+
+  it("is read from the engine in the worker", async () => {
+    const engine = engineAnswering({});
+    engine.getMessage = vi.fn(async () => "so far");
+    const webllm = {
+      prebuiltAppConfig: { model_list: [] },
+      CreateWebWorkerMLCEngine: vi.fn(async () => engine),
+      hasModelInCache: vi.fn(async () => true),
+      deleteModelAllInfoInCache: vi.fn(async () => {}),
+    } satisfies WebllmPackage;
+    const worker = { terminate: vi.fn() } as unknown as Worker;
+    const loaded = await createWebllmRuntime(webllm, () => worker).load(() => {});
+    await expect(loaded.getMessage()).resolves.toBe("so far");
   });
 });
 

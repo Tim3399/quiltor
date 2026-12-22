@@ -43,11 +43,15 @@ The server hands every model call to the browser and waits for its answer. The d
 that can be set. A value outside the bounds stops the start, with a message naming the
 variable and its bounds.
 
-| Variable                                        | Meaning                                       | Default | Bounds     |
-| ----------------------------------------------- | --------------------------------------------- | ------- | ---------- |
-| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM` | seconds for one answer of the in-browser AI   | 300     | 30 to 3600 |
-| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD`  | seconds for one answer of a cloud provider    | 120     | 10 to 600  |
-| `QUILTOR_ASSISTANT_RELAY_JOB_MINUTES`           | minutes for a whole job, across all its calls | 20      | 1 to 120   |
+| Variable                                        | Meaning                                       | Default                     | Bounds     |
+| ----------------------------------------------- | --------------------------------------------- | --------------------------- | ---------- |
+| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM` | seconds for one answer of the in-browser AI   | 300                         | 30 to 3600 |
+| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD`  | seconds for one answer of a cloud provider    | 120                         | 10 to 600  |
+| `QUILTOR_ASSISTANT_RELAY_JOB_MINUTES`           | minutes for a whole job, across all its calls | 40 in the browser, 20 cloud | 1 to 120   |
+
+While the in-browser AI is still writing, the page says so, and its call may then run past its
+deadline, up to nine minutes in all. When these signs stop, the call ends 150 seconds later, but not
+before its deadline.
 
 A slow machine needs more time per answer for a large model. Raise the WebLLM deadline then,
 rather than letting the whole job run longer.

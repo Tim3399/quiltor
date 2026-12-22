@@ -467,7 +467,8 @@ class RelayDeadlines:
     """How long a browser may take, per answer and per job (T-61 part 9)."""
 
     answer_seconds: dict[str, float]
-    job_seconds: float
+    #: None leaves each engine its own default (JOB_SECONDS).
+    job_seconds: float | None
 
 
 #: How long the progress of a job stays readable after its last report. One part reports once,
@@ -501,12 +502,13 @@ def relay_deadlines(environment: Mapping[str, str]) -> RelayDeadlines:
     def read(name: str) -> float:
         return _relay_deadline(name, environment.get(name, ""))
 
+    job_minutes = "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"
     return RelayDeadlines(
         answer_seconds={
             "webllm": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM"),
             "cloud": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD"),
         },
-        job_seconds=read("QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"),
+        job_seconds=read(job_minutes) if environment.get(job_minutes, "").strip() else None,
     )
 
 

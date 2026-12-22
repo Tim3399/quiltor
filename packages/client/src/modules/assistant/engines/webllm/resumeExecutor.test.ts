@@ -31,6 +31,20 @@ describe("a job an earlier page left open (T-585)", () => {
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it("hands the limits and the progress on (T-585)", async () => {
+    const execute = vi.fn(async () => DONE);
+    const executor = createResumeExecutor(
+      { execute },
+      { check: async () => false },
+      async () => "ready",
+    );
+    const { signal } = new AbortController();
+    const limits = { answerBySeconds: 300 };
+    const onProgress = vi.fn();
+    await executor.execute({}, signal, limits, onProgress);
+    expect(execute).toHaveBeenCalledWith({}, signal, limits, onProgress);
+  });
+
   // A GPU that is away after a driver reset is waited for by the executor itself (T-433).
   it.each(["ready", "missing", "silent"] as const)(
     "works on with a GPU that is %s",

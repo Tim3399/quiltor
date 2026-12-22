@@ -41,5 +41,7 @@ export interface ClientEngineExecutor {
     signal: AbortSignal,
     /** What the server granted this ticket, also after a resume shortened it (T-421). */
     limits?: { answerBySeconds: number },
+    /** Called now and then while the model really writes; the ticket then stays open longer. */
+    onProgress?: () => void,
   ): Promise<ClientEngineResult>;
 }

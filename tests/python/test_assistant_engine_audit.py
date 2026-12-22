@@ -161,7 +161,9 @@ class RelayDeadlineTests(unittest.TestCase):
     def test_unset_means_the_defaults(self):
         deadlines = relay_deadlines({})
         self.assertEqual(deadlines.answer_seconds, {"webllm": 300.0, "cloud": 120.0})
-        self.assertEqual(deadlines.job_seconds, 20 * 60.0)
+        # Each engine then keeps its own (JOB_SECONDS).
+        self.assertIsNone(deadlines.job_seconds)
+        self.assertIsNone(relay_deadlines({"QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": " "}).job_seconds)
 
     def test_values_inside_the_bounds_are_taken(self):
         deadlines = relay_deadlines(

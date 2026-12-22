@@ -27,6 +27,8 @@ export type RelayAnswerV1 = {
       };
     }
   | { error: { code: string; status?: number; detail?: string } }
+  // No answer yet: the model wrote on, and the ticket stays open a while longer (T-585).
+  | { progress: true }
 );
 
 function isRecord(value: unknown): value is Record<string, unknown> {
