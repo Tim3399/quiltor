@@ -102,7 +102,7 @@ describe("the map edge hint", () => {
     expect(view.result.current.mapEdgeReached).toBe(false);
   });
 
-  it("stays silent when the fit that frames an entered level lands on the edge (T-572)", () => {
+  it("stays silent when the fit that frames an entered level lands on the edge (T-572)", async () => {
     vi.useFakeTimers();
     const pin: FigureNode = {
       id: "pin",
@@ -146,7 +146,10 @@ describe("the map edge hint", () => {
     act(() => view.result.current.onInit({ getZoom: () => 2, fitView } as never));
 
     view.rerender({ levelId: "sheet" });
-    act(() => vi.advanceTimersByTime(200));
+    // Async, so the fit's promise settles before the next move, as it does in the browser.
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
 
     expect(fitView).toHaveBeenCalledOnce();
     expect(view.result.current.mapEdgeReached).toBe(false);
