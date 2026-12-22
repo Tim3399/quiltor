@@ -1420,6 +1420,9 @@ class Server(socketserver.ThreadingTCPServer):
     # four tests, a dead port, and a server with nothing wrong with it.
     request_queue_size = 128
 
+    # Set by request_stop, read by the serving loop.
+    stop_requested = False
+
     def __init__(self, server_address, handler_class, application: WebApplication):
         self.application = application
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
@@ -1434,6 +1437,16 @@ class Server(socketserver.ThreadingTCPServer):
             # Nobody else binds this port either, an older Quiltor with SO_REUSEADDR included.
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         super().server_bind()
+
+    def request_stop(self, *_signal: object) -> None:
+        """Ask the serving loop to end. Safe as a signal handler: it only sets a flag."""
+        self.stop_requested = True
+
+    def service_actions(self) -> None:
+        # serve_forever calls this every round, between two requests and outside the
+        # handling that logs an exception and serves on (T-451).
+        if self.stop_requested:
+            raise KeyboardInterrupt
 
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
@@ -1507,31 +1520,19 @@ class PortUnavailable(SystemExit):
 
 
 @contextmanager
-def _sigterm_like_ctrl_c() -> Iterator[Callable[[], None]]:
+def _stop_on_sigterm(server: Server) -> Iterator[None]:
     """SIGTERM (`docker stop`) ends the server the way Ctrl+C does (T-451).
 
-    Yields the call that says the server is already ending: from then on, as after a first
-    SIGTERM, another one does not cut the cleanup short. Only the main thread may handle
-    signals; the desktop runs its server in another one.
+    The handler raises nothing: an exception would land wherever the main thread is, in the
+    start of a handler thread or in the cleanup. Only the main thread may handle signals;
+    the desktop runs its server in another one.
     """
     if threading.current_thread() is not threading.main_thread():
-        yield lambda: None
+        yield
         return
-    ending = False
-
-    def interrupt(_signum: int, _frame: object) -> None:
-        nonlocal ending
-        if not ending:
-            ending = True
-            raise KeyboardInterrupt
-
-    def already_ending() -> None:
-        nonlocal ending
-        ending = True
-
-    previous = signal.signal(signal.SIGTERM, interrupt)
+    previous = signal.signal(signal.SIGTERM, server.request_stop)
     try:
-        yield already_ending
+        yield
     finally:
         # None stands for a handler installed outside Python, which cannot be put back.
         signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
@@ -1613,7 +1614,7 @@ def run(
     except BaseException:
         app.close()
         raise
-    with _sigterm_like_ctrl_c() as already_ending:
+    with _stop_on_sigterm(httpd):
         try:
             with httpd as listening:
                 # Only a process that has its port touches jobs an earlier one left (T-437).
@@ -1628,7 +1629,6 @@ def run(
         except KeyboardInterrupt:
             print("\n  Stopped. Your work is stored in data/\n")
         finally:
-            already_ending()
             app.close()
 
 

@@ -14,6 +14,7 @@ import threading
 import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -323,6 +324,8 @@ class StartOrderTests(_TempTestCase):
         application.close.side_effect = close or (lambda: steps.append("close"))
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
+        # The real SIGTERM handler, so a test can send the signal.
+        httpd.request_stop = partial(server.Server.request_stop, httpd)
 
         def bound(*_args):
             steps.append("bind")

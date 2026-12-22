@@ -42,6 +42,24 @@ from quiltor.hosts.web import server
 server.run(port=int(sys.argv[1]), no_open=True)
 """
 INTERRUPTED_RUNS = 20
+# The review's probe: the signal arrives in Thread.start() of the first request, after the
+# handler thread has already finished.
+SIGTERM_IN_THREAD_START = (
+    """
+import signal, threading
+start = threading.Thread.start
+def interrupted(thread):
+    start(thread)
+    if "process_request_thread" in thread.name:
+        thread.join(10)
+        threading.Thread.start = start
+        print("SIGTERM in Thread.start", flush=True)
+        signal.raise_signal(signal.SIGTERM)
+        print("Thread.start went on", flush=True)
+threading.Thread.start = interrupted
+"""
+    + SERVE
+)
 
 # Construction-only tests pass no application; the server never routes a request.
 _NO_APPLICATION = cast(WebApplication, None)
@@ -468,13 +486,45 @@ class InterruptedAcceptTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows has no SIGINT for another process")
     def test_ctrl_c_ends_a_server_that_is_busy_accepting_requests(self):
+        self.stop_busy_servers(signal.SIGINT)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+    def test_sigterm_ends_a_server_that_is_busy_accepting_requests(self):
+        self.stop_busy_servers(signal.SIGTERM)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+    def test_sigterm_during_the_start_of_a_handler_thread_ends_the_server(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        process, log, port = self.start_server(Path(temporary.name), SIGTERM_IN_THREAD_START)
+        try:
+            deadline = time.monotonic() + 60
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    try:
+                        connection.request("GET", "/api/version")
+                        connection.getresponse().read()
+                    finally:
+                        connection.close()
+                    break
+                except (OSError, http.client.HTTPException):
+                    time.sleep(0.05)
+            self.assert_stopped_orderly(Path(temporary.name), process, log)
+            # The handler raised nothing into the start it arrived in.
+            self.assertIn("Thread.start went on", log.read_text(errors="replace"))
+        finally:
+            process.kill()
+            process.wait(timeout=20)
+
+    def stop_busy_servers(self, stop_signal: signal.Signals) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         for run in range(INTERRUPTED_RUNS):
             with self.subTest(run=run):
-                self.interrupt_a_busy_server(Path(temporary.name))
+                self.stop_a_busy_server(Path(temporary.name), stop_signal)
 
-    def interrupt_a_busy_server(self, root: Path) -> None:
+    def start_server(self, root: Path, code: str) -> tuple[subprocess.Popen[bytes], Path, int]:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
@@ -488,12 +538,29 @@ class InterruptedAcceptTests(unittest.TestCase):
         log = root / "server.log"
         with log.open("wb") as output:
             process = subprocess.Popen(
-                [sys.executable, "-c", SERVE, str(port)],
+                [sys.executable, "-c", code, str(port)],
                 cwd=ROOT,
                 env=environment,
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
+        return process, log, port
+
+    def assert_stopped_orderly(
+        self, root: Path, process: subprocess.Popen[bytes], log: Path
+    ) -> None:
+        try:
+            code = process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("The stop signal was swallowed:\n" + log.read_text(errors="replace")[-4000:])
+        text = log.read_text(errors="replace")
+        self.assertEqual(code, 0, text[-4000:])
+        self.assertIn("Stopped. Your work is stored in data/", text)
+        presence = root / "data" / ".quiltor-processes"
+        self.assertEqual([p.name for p in presence.iterdir() if p.name != "start.lock"], [])
+
+    def stop_a_busy_server(self, root: Path, stop_signal: signal.Signals) -> None:
+        process, log, port = self.start_server(root, SERVE)
         stop = threading.Event()
         answered = threading.Semaphore(0)
 
@@ -516,14 +583,8 @@ class InterruptedAcceptTests(unittest.TestCase):
                 client.start()
             self.assertTrue(answered.acquire(timeout=60), log.read_text(errors="replace"))
             time.sleep(random.uniform(0.05, 0.25))
-            process.send_signal(signal.SIGINT)
-            try:
-                code = process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                self.fail("Ctrl+C was swallowed:\n" + log.read_text(errors="replace")[-4000:])
-            text = log.read_text(errors="replace")
-            self.assertEqual(code, 0, text[-4000:])
-            self.assertIn("Stopped. Your work is stored in data/", text)
+            process.send_signal(stop_signal)
+            self.assert_stopped_orderly(root, process, log)
         finally:
             stop.set()
             process.kill()
