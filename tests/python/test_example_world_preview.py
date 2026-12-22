@@ -31,22 +31,11 @@ from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
-from quiltor.infrastructure.platform.ports import AppDirectories
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.web_support import make_directories
 
 TITLE_DE = "Der gläserne Atlas"
 TITLE_EN = "The Glass Atlas"
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
 
 
 class _Server:
@@ -60,7 +49,7 @@ class _Server:
             self.application = build_web_application(
                 identity=build_identity(False),
                 ensure_assistant_installed=False,
-                app_directories=_directories(root),
+                app_directories=make_directories(root),
             )
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)

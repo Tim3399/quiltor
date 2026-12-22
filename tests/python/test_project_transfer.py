@@ -312,7 +312,7 @@ class ProjectTransferTests(unittest.TestCase):
         target = io.BytesIO()
         with zipfile.ZipFile(target, "w") as output:
             output.writestr("../manifest.json", b"{}")
-        with self.assertRaises(InvalidProjectArchive):
+        with self.assertRaisesRegex(InvalidProjectArchive, "unsafe member name"):
             self.transfer.preview(target.getvalue())
 
     def test_duplicate_unexpected_and_nonfinite_content_are_rejected(self):

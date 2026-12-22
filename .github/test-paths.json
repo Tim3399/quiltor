@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "$comment": "Which job groups of .github/workflows/test.yml a pull request needs, by changed path. Evaluated by distribution/tooling/path_filter.py in the plan job and checked by workflow_contract.py. A file takes the union of every rule it matches; a file no rule and no untested entry matches runs everything. Main, workflow_dispatch and workflow_call (release mode) never read this file. See \"Path filter\" in docs/quality/ci.md.",
   "groups": {
-    "checks": "frontend job, npm run check: contracts, architecture, design, i18n, formatting, every linter",
+    "checks": "frontend job, npm run check: contracts, architecture, design, i18n, types, formatting, every linter",
     "python": "backend job, and the backend suite in cross-platform-native",
     "rust": "portable-core, and cargo test in cross-platform-native",
     "client": "frontend job after npm run check: unit tests, type check, build, dist/ comparison",

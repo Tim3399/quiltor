@@ -32,21 +32,10 @@ from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_polic
 from quiltor.hosts.desktop import app as desktop_app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge
 from quiltor.hosts.web import server
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.service import LocalIdentity
 from tests.python import test_backup_routes as backup_routes
 from tests.python.request_timeout import REQUEST_TIMEOUT
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
+from tests.python.web_support import make_directories
 
 
 class _LocalServer(unittest.TestCase):
@@ -73,7 +62,7 @@ class _LocalServer(unittest.TestCase):
             self.application = build_web_application(
                 identity=build_identity(False),
                 ensure_assistant_installed=False,
-                app_directories=_directories(Path(self.temp.name)),
+                app_directories=make_directories(Path(self.temp.name)),
             )
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
@@ -335,7 +324,7 @@ class OwnerRoleTests(unittest.TestCase):
             application = build_web_application(
                 identity=build_identity(False),
                 ensure_assistant_installed=False,
-                app_directories=_directories(Path(temp)),
+                app_directories=make_directories(Path(temp)),
             )
             application.close()
             return cast(LocalIdentity, application.identity)

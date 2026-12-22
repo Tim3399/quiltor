@@ -20,7 +20,7 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.delivery.http import routes as api_routes
 from tests.python.test_operator_only_routes import _InstallStubs
 from tests.python.test_server_auth import _LiveAuthServerTestCase
-from tests.python.test_server_logging import _directories
+from tests.python.web_support import make_directories
 
 FIXTURES = (
     Path(__file__).resolve().parents[2]
@@ -175,7 +175,7 @@ class TestHooksWiringTest(unittest.TestCase):
             application = build_web_application(
                 identity=build_identity(False),
                 ensure_assistant_installed=False,
-                app_directories=_directories(Path(tmp)),
+                app_directories=make_directories(Path(tmp)),
             )
             application.close()
             return application
