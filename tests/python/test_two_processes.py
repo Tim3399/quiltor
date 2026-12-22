@@ -110,6 +110,11 @@ class Running:
         self.process.stdin.flush()
         self.process.wait(timeout=30)
 
+    def terminate(self) -> None:
+        """What `docker stop` sends."""
+        self.process.terminate()
+        self.process.wait(timeout=30)
+
     def text(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
 
@@ -244,6 +249,18 @@ class OneProcessTests(TwoProcessTestCase):
         self.assertEqual(self.presence_files(), [])
         server = self.started()
         # The closed runtime ended it, as before: not the restart.
+        self.assertEqual(server.state(world, job), ("failed", "runtime_unavailable"))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+    def test_sigterm_ends_as_orderly_as_ctrl_c(self):
+        server = self.started()
+        world = server.world()
+        job, _ = server.running_job(world)
+        server.terminate()
+        self.assertEqual(server.process.returncode, 0, server.text())
+        self.assertIn("Stopped.", server.text())
+        self.assertEqual(self.presence_files(), [])
+        server = self.started()
         self.assertEqual(server.state(world, job), ("failed", "runtime_unavailable"))
 
 
