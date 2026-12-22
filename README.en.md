@@ -4,12 +4,12 @@
 
 > ## You write the story. Quiltor holds the world together.
 
-[![Open Quiltor in the browser](https://img.shields.io/badge/Quiltor-open_in_the_browser-8a5a1e)](https://quiltor.app)
+[![Open Quiltor in the browser](https://img.shields.io/badge/Quiltor-open_in_the_browser-8a5a1e)](https://app.quiltor.app)
 [![Download](https://img.shields.io/github/v/release/Tim3399/quiltor?label=Download)](https://github.com/Tim3399/quiltor/releases)
 [![CI](https://github.com/Tim3399/quiltor/actions/workflows/test.yml/badge.svg)](https://github.com/Tim3399/quiltor/actions/workflows/test.yml)
 [![License: source-available](https://img.shields.io/badge/License-source--available-555)](#status-and-license)
 
-**[Open Quiltor in the browser → quiltor.app](https://quiltor.app)** · [Download](https://github.com/Tim3399/quiltor/releases) · [Quick start](#quick-start) · [Further reading](#further-reading)
+**[Open Quiltor in the browser → app.quiltor.app](https://app.quiltor.app)** · [Download](https://github.com/Tim3399/quiltor/releases) · [Quick start](#quick-start) · [Further reading](#further-reading)
 
 ![Quiltor manuscript workspace](docs/screenshots/en/manuscript.png)
 
@@ -87,9 +87,9 @@ You save versions with a short note and compare them word by word with the curre
 ## Quick start
 
 > [!TIP]
-> The fastest way to try it: open **[quiltor.app](https://quiltor.app)** in the browser.
+> The fastest way to try it: open **[app.quiltor.app](https://app.quiltor.app)** in the browser.
 
-- **In the browser:** open [quiltor.app](https://quiltor.app) and create a new world. The project data then lives on that server.
+- **In the browser:** open [app.quiltor.app](https://app.quiltor.app) and create a new world. The project data then lives on that server.
 - **Desktop app:** download the package for macOS (Apple Silicon) or Windows from the [releases](https://github.com/Tim3399/quiltor/releases). The [first steps](https://github.com/Tim3399/quiltor/blob/main/docs/GETTING-STARTED.md) walk through installation and the first tasks.
 - **Run it yourself:** with Python 3.12+ from source or with Docker. Details are in [installation and operation](https://github.com/Tim3399/quiltor/blob/main/docs/operations/installation.md).
 

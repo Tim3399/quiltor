@@ -4,12 +4,12 @@
 
 > ## Du schreibst die Geschichte. Quiltor hält die Welt zusammen.
 
-[![Quiltor im Browser öffnen](https://img.shields.io/badge/Quiltor-im_Browser_%C3%B6ffnen-8a5a1e)](https://quiltor.app)
+[![Quiltor im Browser öffnen](https://img.shields.io/badge/Quiltor-im_Browser_%C3%B6ffnen-8a5a1e)](https://app.quiltor.app)
 [![Download](https://img.shields.io/github/v/release/Tim3399/quiltor?label=Download)](https://github.com/Tim3399/quiltor/releases)
 [![CI](https://github.com/Tim3399/quiltor/actions/workflows/test.yml/badge.svg)](https://github.com/Tim3399/quiltor/actions/workflows/test.yml)
 [![Lizenz: source-available](https://img.shields.io/badge/Lizenz-source--available-555)](#status-und-lizenz)
 
-**[Quiltor im Browser öffnen → quiltor.app](https://quiltor.app)** · [Download](https://github.com/Tim3399/quiltor/releases) · [Schnellstart](#schnellstart) · [Weiterlesen](#weiterlesen)
+**[Quiltor im Browser öffnen → app.quiltor.app](https://app.quiltor.app)** · [Download](https://github.com/Tim3399/quiltor/releases) · [Schnellstart](#schnellstart) · [Weiterlesen](#weiterlesen)
 
 ![Quiltor Manuskriptansicht](docs/screenshots/de/manuscript.png)
 
@@ -87,9 +87,9 @@ Du hältst Versionen mit einer kurzen Notiz fest und vergleichst sie wortweise m
 ## Schnellstart
 
 > [!TIP]
-> Am schnellsten ausprobiert: **[quiltor.app](https://quiltor.app)** im Browser öffnen.
+> Am schnellsten ausprobiert: **[app.quiltor.app](https://app.quiltor.app)** im Browser öffnen.
 
-- **Im Browser:** [quiltor.app](https://quiltor.app) öffnen und eine neue Welt anlegen. Die Projektdaten liegen dann auf diesem Server.
+- **Im Browser:** [app.quiltor.app](https://app.quiltor.app) öffnen und eine neue Welt anlegen. Die Projektdaten liegen dann auf diesem Server.
 - **Desktop-App:** Das Paket für macOS (Apple Silicon) oder Windows aus den [Releases](https://github.com/Tim3399/quiltor/releases) laden. Die [ersten Schritte](https://github.com/Tim3399/quiltor/blob/main/docs/ERSTE-SCHRITTE.md) führen durch Installation und erste Aufgaben.
 - **Selbst betreiben:** mit Python 3.12+ aus dem Quellcode oder mit Docker. Details stehen unter [Installation und Betrieb](https://github.com/Tim3399/quiltor/blob/main/docs/betrieb/installation.md).
 
