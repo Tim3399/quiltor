@@ -15,6 +15,8 @@ from quiltor.modules.assistant.jobs import classify_assistant_error
 from quiltor.modules.assistant.ports import InferenceValidationError
 from quiltor.modules.assistant.schema_check import (
     KEYWORDS,
+    PATTERNS,
+    TEMP_ID_PATTERN,
     UnsupportedSchemaKeyword,
     check,
     drop_repeated_strings,
@@ -48,7 +50,7 @@ CASES = {
         {"a": 1, "b": 2},
     ),
     "enum": ({"enum": ["thematic", "grid"]}, "grid", "spiral"),
-    "pattern": ({"type": "string", "pattern": "^new:.*$"}, "new:a", "old:a"),
+    "pattern": ({"type": "string", "pattern": TEMP_ID_PATTERN}, "new:a", "old:a"),
     "anyOf": (
         {"anyOf": [{"type": "string"}, {"type": "integer"}]},
         "x",
@@ -104,6 +106,15 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(keywords((3, schema)), [])
         self.assertEqual(keywords((2.5, schema)), [])
         self.assertEqual(keywords(("3", schema)), ["anyOf"])
+
+    def test_no_listed_pattern_allows_what_would_end_or_break_a_json_string(self):
+        # T-585: a grammar engine writes the pattern as the string's content. One that allows a
+        # quote leaves the grammar inside that string while the reply reads on as JSON.
+        for source, pattern in PATTERNS.items():
+            with self.subTest(pattern=source):
+                for text in ('new:a", "x', "new:a\\", "new:a\nb", "new:a\tb"):
+                    self.assertIsNone(pattern.search(text), repr(text))
+        self.assertIsNotNone(PATTERNS[TEMP_ID_PATTERN].search("new:der Zeitreisende-ü_2"))
 
     def test_violations_carry_the_path(self):
         violations = check(reply(proposals=[{"kind": "x"}]), reply_schema())
