@@ -12,7 +12,7 @@ import time
 import unittest
 from contextlib import closing
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
@@ -33,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[2]
 ENDPOINT = "https://cloud.test"
 
 
-def _end() -> None:
+def _end() -> NoReturn:
     os._exit(9)  # the way a killed process ends: no cleanup runs
 
 
@@ -72,7 +72,9 @@ def hard_end(operation: str, home: Path) -> None:
     remote.account.return_value = {"accountId": "a", "access": "read-write"}
     remote.sync_head.return_value = {"generation": 1, "snapshotId": entry["id"]}
     remote.snapshots.return_value = [entry]
-    remote.fetch_blob.side_effect = lambda _context, digest, _auth: store._read_blob(context, digest)
+    remote.fetch_blob.side_effect = lambda _context, digest, _auth: store._read_blob(
+        context, digest
+    )
     worlds = MagicMock()
     worlds.open.return_value.summary.backup_url = ENDPOINT
     service = SynchronizationUseCases(worlds, documents, store, remote, MagicMock())
