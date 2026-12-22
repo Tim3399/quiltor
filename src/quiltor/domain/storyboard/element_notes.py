@@ -26,10 +26,12 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, Literal, TypedDict, cast
 
+from quiltor.domain.json_values import object_rows, text_field
 from quiltor.domain.notes.marks import MAX_NOTE_MARKS
 from quiltor.domain.text_offsets import utf16_length
 
-# Limits of the note validators (domain/story_world/validation.py, domain/notes/marks.py).
+# Limits of one note, defined here and read by the note validators as well
+# (domain/story_world/validation.py, storyboard/model.py). The mark limit is in notes/marks.py.
 MAX_CHAPTER_NOTE_LENGTH = 100_000
 MAX_NOTE_REFERENCES = 10_000
 MAX_NOTE_REFERENCE_ID_LENGTH = 500
@@ -198,19 +200,11 @@ def append_reference_notes(
     )
 
 
-def _objects(value: object) -> list[Row]:
-    if not isinstance(value, list):
-        return []
-    items = cast(list[object], value)
-    return [cast(Row, item) for item in items if isinstance(item, dict)]
-
-
 def _note_of(owner: Row, text_key: str) -> ElementNote:
-    text = owner.get(text_key)
     return ElementNote(
-        text if isinstance(text, str) else "",
-        tuple(_objects(owner.get("noteReferences"))),
-        tuple(_objects(owner.get("noteMarks"))),
+        text_field(owner, text_key),
+        tuple(object_rows(owner.get("noteReferences"))),
+        tuple(object_rows(owner.get("noteMarks"))),
     )
 
 
@@ -236,11 +230,11 @@ def move_reference_notes(
     storyboards = deepcopy(storyboards)
     boards = {
         board["id"]: (position, str(board.get("title", "")))
-        for position, board in enumerate(_objects(storyboards.get("boards")))
+        for position, board in enumerate(object_rows(storyboards.get("boards")))
         if isinstance(board.get("id"), str)
     }
     cards: list[ReferenceCardNote] = []
-    for position, node in enumerate(_objects(storyboards.get("nodes"))):
+    for position, node in enumerate(object_rows(storyboards.get("nodes"))):
         raw_target = node.get("target")
         if node.get("kind") != "reference" or not isinstance(raw_target, dict):
             continue
@@ -268,16 +262,16 @@ def move_reference_notes(
 
     owners: dict[ElementKey, tuple[Row, str]] = {}
     created: list[Row] = []
-    for chapter in _objects(manuscript.get("chapters")):
+    for chapter in object_rows(manuscript.get("chapters")):
         owners[("chapter", str(chapter.get("id")))] = (chapter, "note")
-    for node in _objects(figures.get("nodes")):
+    for node in object_rows(figures.get("nodes")):
         profile = node.get("profile")
         if not isinstance(profile, dict):
             profile = {}
             node["profile"] = profile
             created.append(node)
         owners[("figure", str(node.get("id")))] = (profile, "notes")
-    for moment in _objects(figures.get("timeline")):
+    for moment in object_rows(figures.get("timeline")):
         owners[("moment", str(moment.get("id")))] = (moment, "note")
 
     result = append_reference_notes(
@@ -322,6 +316,7 @@ def discarded_protocol(discarded: tuple[DiscardedCards, ...]) -> list[DiscardedP
 __all__ = [
     "MAX_CHAPTER_NOTE_LENGTH",
     "MAX_NOTE_REFERENCES",
+    "MAX_NOTE_REFERENCE_ID_LENGTH",
     "AppendedNotes",
     "DiscardedCards",
     "DiscardedProtocolEntry",

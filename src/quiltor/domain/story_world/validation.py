@@ -9,7 +9,11 @@ from quiltor.domain.manuscript.story_time import valid_story_time_reference
 from quiltor.domain.manuscript.tree import ManuscriptTreeError, structure_or_flat
 from quiltor.domain.notes import valid_note_marks
 from quiltor.domain.story_world.entity_resolution import normalize_entity_name
-from quiltor.domain.storyboard.element_notes import MAX_NOTE_REFERENCES
+from quiltor.domain.storyboard.element_notes import (
+    MAX_CHAPTER_NOTE_LENGTH,
+    MAX_NOTE_REFERENCE_ID_LENGTH,
+    MAX_NOTE_REFERENCES,
+)
 from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
 NOTE_REFERENCE_KINDS = {"entity", "place", "timeline", "chapter", "storyboard"}
@@ -53,7 +57,7 @@ def _valid_note_references(owner: Mapping[str, object], note_key: str) -> bool:
         if (
             not isinstance(reference_id, str)
             or not reference_id
-            or utf16_length(reference_id) > 500
+            or utf16_length(reference_id) > MAX_NOTE_REFERENCE_ID_LENGTH
             or reference_id in ids
             or not isinstance(kind, str)
             or kind not in NOTE_REFERENCE_KINDS
@@ -537,7 +541,7 @@ def _valid_chapter(chapter: JsonObject) -> bool:
         not isinstance(chapter_id, str)
         or len(chapter_id) > 200
         or len(title) > 1000
-        or len(note) > 100_000
+        or len(note) > MAX_CHAPTER_NOTE_LENGTH
         or len(body) > 10_000_000
     ):
         return False
