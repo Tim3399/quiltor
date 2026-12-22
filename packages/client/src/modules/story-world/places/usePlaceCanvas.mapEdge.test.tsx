@@ -63,7 +63,10 @@ function mount() {
   return view;
 }
 
-const moveTo = (view: ReturnType<typeof mount>, zoom: number) =>
+const moveTo = (
+  view: { result: { current: { onMove: (viewport: { x: number; y: number; zoom: number }) => void } } },
+  zoom: number,
+) =>
   act(() => view.result.current.onMove({ x: 0, y: 0, zoom }));
 
 describe("the map edge hint", () => {
