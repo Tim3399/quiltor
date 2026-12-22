@@ -2,9 +2,9 @@
 
 A backup, its staged copy and a world copied from another machine are such files. SQLite
 3.54.0 (Apple's build) cannot open one with mode=ro. An older SQLite can, so there the tests
-that read such a file pass without the fix too; the test of the chosen mode and the tests of a
-linked world are the ones that fail on either. The others that guard a pending log or journal
-fail only on a wrong fix.
+that read such a file pass without the fix too, and only the test of the chosen mode fails
+without it. The tests that guard a pending log or journal, those of a linked world among them,
+fail on a wrong fix, not on a missing one.
 """
 
 import hashlib
