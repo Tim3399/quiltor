@@ -10,7 +10,7 @@ from quiltor.application.backups.types import CopyCheck, RestoreLookup, RestoreR
 from quiltor.application.observability import StructuredLogger
 from quiltor.domain.manuscript import chapters_in_tree_order
 from quiltor.infrastructure.persistence import mirror
-from quiltor.infrastructure.persistence.adapters.mirror_adoption import adopt_mirrors
+from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
 from quiltor.infrastructure.persistence.sqlite import restore, restore_receipts
 
 

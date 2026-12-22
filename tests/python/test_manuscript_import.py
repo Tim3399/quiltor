@@ -649,6 +649,7 @@ class ManuscriptImportRepositoryTests(unittest.TestCase):
                 {"sourceIndexes": [0], "title": "Text", "folderPath": []},
             ),
         ):
+            before = sorted(self.paths.worlds.glob("*.sqlite3"))
             for source_sha256, request, acknowledged, refusal, message, params in cases:
                 with (
                     self.subTest(publish=publish.__name__, message=message, params=params),
@@ -666,6 +667,7 @@ class ManuscriptImportRepositoryTests(unittest.TestCase):
                     )
                 self.assertEqual(str(raised.exception), message)
                 self.assertEqual(raised.exception.params, params)
+                self.assertEqual(sorted(self.paths.worlds.glob("*.sqlite3")), before)
             # The order of the acknowledgments is no difference: the retry finds its world. The id
             # of the request is the same however it is written.
             repeated = uuid.uuid4()
