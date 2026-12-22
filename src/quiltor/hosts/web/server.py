@@ -50,6 +50,7 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import socket
 import socketserver
 import sqlite3
@@ -58,7 +59,8 @@ import threading
 import time
 import traceback
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -1488,6 +1490,37 @@ class PortUnavailable(SystemExit):
     """The port could not be bound; the desktop tries another one."""
 
 
+@contextmanager
+def _sigterm_like_ctrl_c() -> Iterator[Callable[[], None]]:
+    """SIGTERM (`docker stop`) ends the server the way Ctrl+C does (T-451).
+
+    Yields the call that says the server is already ending: from then on, as after a first
+    SIGTERM, another one does not cut the cleanup short. Only the main thread may handle
+    signals; the desktop runs its server in another one.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield lambda: None
+        return
+    ending = False
+
+    def interrupt(_signum: int, _frame: object) -> None:
+        nonlocal ending
+        if not ending:
+            ending = True
+            raise KeyboardInterrupt
+
+    def already_ending() -> None:
+        nonlocal ending
+        ending = True
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        yield already_ending
+    finally:
+        # None stands for a handler installed outside Python, which cannot be put back.
+        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+
+
 def run(
     port: int = 8000,
     no_open: bool = False,
@@ -1564,21 +1597,23 @@ def run(
     except BaseException:
         app.close()
         raise
-    try:
-        with httpd as listening:
-            # Only a process that has its port touches jobs an earlier one left (T-437).
-            try:
-                app.assistant_jobs.start()
-            except (OSError, sqlite3.Error) as exc:
-                print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
-                sys.exit(1)
-            app.sweep_staging()
-            on_listening()
-            listening.serve_forever()
-    except KeyboardInterrupt:
-        print("\n  Stopped. Your work is stored in data/\n")
-    finally:
-        app.close()
+    with _sigterm_like_ctrl_c() as already_ending:
+        try:
+            with httpd as listening:
+                # Only a process that has its port touches jobs an earlier one left (T-437).
+                try:
+                    app.assistant_jobs.start()
+                except (OSError, sqlite3.Error) as exc:
+                    print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
+                    sys.exit(1)
+                app.sweep_staging()
+                on_listening()
+                listening.serve_forever()
+        except KeyboardInterrupt:
+            print("\n  Stopped. Your work is stored in data/\n")
+        finally:
+            already_ending()
+            app.close()
 
 
 def main(*, application: WebApplication | None = None) -> None:
