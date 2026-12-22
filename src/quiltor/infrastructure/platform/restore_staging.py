@@ -60,6 +60,14 @@ def process_start(pid: int) -> str | None:
         return None
 
 
+def process_start_unpinned(pid: int) -> str | None:
+    """The token as 3.26.3 wrote it, which followed time zone and locale (T-607)."""
+    try:
+        return system.process_start_unpinned(pid)
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def _owner(marker: Path) -> dict[str, object] | None:
     """The marker's owner, or None when the marker is not ours: no object with an int pid."""
     with marker.open("rb") as stream:
@@ -80,7 +88,10 @@ def _owner_alive(owner: dict[str, object]) -> bool:
     pid = owner["pid"]
     if not isinstance(pid, int):
         return True  # `_owner` lets only an int through; keep it if that ever changes
-    return process_start(pid) in (UNREADABLE, owner["started"])
+    if process_start(pid) in (UNREADABLE, owner["started"]):
+        return True
+    # A 3.26.3 process still running beside this one wrote its own form.
+    return process_start_unpinned(pid) == owner["started"]
 
 
 @contextmanager
@@ -189,6 +200,7 @@ __all__ = [
     "Swept",
     "pdf_scratch",
     "process_start",
+    "process_start_unpinned",
     "restore_staging",
     "start_restore_sweep",
     "sweep_restore_staging",

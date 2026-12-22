@@ -7,6 +7,7 @@ import shutil
 import struct
 import tarfile
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -365,6 +366,10 @@ class PublishedFolderTests(_Home):
         foreign = [self.runtime / name for name in (".llamacpp-mine", "mlx-venv", ".llamacpp")]
         for folder in (ended, reused_pid, *foreign):
             fill(folder, {"file": b""})
+        # Older than the day in which no workspace is removed.
+        then = time.time() - installer.MIN_AGE_SECONDS - 60
+        for folder in (running, ended, reused_pid, *foreign):
+            os.utime(folder, (then, then))
         real = installer.process_start
         with patch.object(
             installer, "process_start", side_effect=lambda pid: None if pid == 4242 else real(pid)
