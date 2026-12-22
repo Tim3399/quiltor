@@ -374,6 +374,13 @@ class ArchitectureContractTests(unittest.TestCase):
         ) as handle:
             rows = list(csv.DictReader(handle, delimiter="\t"))
 
+        # In the fixture the ids sort like the positions, so the tie-break by id would hide a
+        # missing position key. These two moments at one time sort the other way round by id.
+        rows += [
+            {"id": "tie-z", "time": "5", "position": "0", "expected_index": "5"},
+            {"id": "tie-a", "time": "5", "position": "1", "expected_index": "6"},
+        ]
+
         # Reversed, so that the input order cannot stand in for the tie-break by id.
         timeline = [
             {"id": row["id"], "time": int(row["time"]), "position": int(row["position"])}
