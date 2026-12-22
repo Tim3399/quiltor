@@ -84,5 +84,8 @@ test("refuses a registry with a syntax error, even beside a complete registratio
     `,
     ["de"],
   );
-  assert.match(result.violations.join("\n"), /TypeScript reported syntax errors in locale registry/);
+  assert.match(
+    result.violations.join("\n"),
+    /TypeScript reported syntax errors in locale registry/,
+  );
 });
