@@ -147,7 +147,7 @@ def list_worlds(
         # empty file nor take the other worlds down with it (T-234: opening a world looks it up
         # here, and a neighbour vanishing mid-list made the open answer 404).
         try:
-            # Read-only: listing must not fold a damaged world's log into it (D-587).
+            # Listing must not fold a damaged world's pending log into it (D-587).
             meta = listed_meta(path, (*_LISTED_KEYS, config.PREVIEW_KEY))
             updated = wire_timestamp(path.stat().st_mtime)
         except (OSError, sqlite3.Error):
