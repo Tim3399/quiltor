@@ -246,6 +246,8 @@ class ManuscriptExportCoreTests(unittest.TestCase):
             [core._utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
             [True, True, False, True, False, True, True],
         )
+        # A full-width letter lies above the surrogates and is one unit.
+        self.assertTrue(core._utf16_boundary("ＡＢ".encode("utf-16-le"), 1))
 
 
 if __name__ == "__main__":
