@@ -21,6 +21,8 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar, cast
@@ -42,6 +44,7 @@ from quiltor.hosts.web import server
 server.run(port=int(sys.argv[1]), no_open=True)
 """
 INTERRUPTED_RUNS = 20
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # The review's probe: the signal arrives in Thread.start() of the first request, after the
 # handler thread has already finished.
 SIGTERM_IN_THREAD_START = (
@@ -591,6 +594,105 @@ class InterruptedAcceptTests(unittest.TestCase):
             process.wait(timeout=20)
             for client in clients:
                 client.join(timeout=10)
+
+    def test_a_stop_signal_before_any_opcode_of_an_accept_ends_the_server(self):
+        """The handler raises nothing, wherever it arrives, and the loop ends itself."""
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name), self.traced_server(number) as httpd:
+                opcode = 0
+                while self.accept_with_signal(
+                    httpd, number, lambda _frame, seen, at=opcode: seen == at
+                ):
+                    opcode += 1
+                self.assertGreater(opcode, 100, "the accept path was not traced")
+
+    def test_a_stop_signal_in_a_weak_reference_callback_ends_the_server(self):
+        """Python drops an exception raised in the callback that forgets a finished thread
+        (F-602s1-1)."""
+
+        def in_the_callback(frame, _seen) -> bool:
+            code = frame.f_code
+            return code.co_name == "_remove" and code.co_filename.endswith("_weakrefset.py")
+
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name), self.traced_server(number) as httpd:
+                self.assertTrue(
+                    self.accept_with_signal(httpd, number, in_the_callback, let_it_raise=True),
+                    "the callback was not reached",
+                )
+
+    @contextmanager
+    def traced_server(self, number: signal.Signals) -> Iterator[server.Server]:
+        """A server that handles `number`, whose handler threads end as they start."""
+        application = SimpleNamespace(public_assets=Path.cwd())
+        httpd = server.Server(("127.0.0.1", 0), ProbeHandler, cast(WebApplication, application))
+        self.addCleanup(httpd.server_close)
+        start = threading.Thread.start
+
+        def start_and_finish(thread: threading.Thread) -> None:
+            start(thread)
+            thread.join(timeout=10)
+
+        # Whatever the calling shell left: Python's own handler, or none for SIGTERM.
+        default = signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL
+        previous = signal.signal(number, default)
+        try:
+            with (
+                patch.object(threading.Thread, "start", start_and_finish),
+                server._stop_on_signals(httpd),
+            ):
+                yield httpd
+        finally:
+            signal.signal(number, previous)
+
+    def accept_with_signal(
+        self, httpd: server.Server, number: int, here, *, let_it_raise: bool = False
+    ) -> bool:
+        """Accept one request and raise `number` before the first opcode `here` chooses.
+
+        Says whether there was such an opcode.
+        """
+        client = socket.create_connection(_address(httpd), timeout=10)
+        self.addCleanup(client.close)
+        client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        seen = 0
+        raised = False
+        handler_raised = False
+
+        def trace(frame, event, _argument):
+            nonlocal seen, raised, handler_raised
+            frame.f_trace_opcodes = True
+            if event == "opcode" and not raised:
+                if here(frame, seen):
+                    raised = True
+                    try:
+                        signal.raise_signal(number)
+                    except KeyboardInterrupt:
+                        handler_raised = True
+                        # Let into a lock region, it can leave the lock taken for good.
+                        if let_it_raise:
+                            raise
+                seen += 1
+            return trace
+
+        httpd.stop_requested = False
+        ended = False
+        try:
+            # CPython 3.12 sends opcode events only if a frame asked for them already.
+            sys._getframe().f_trace_opcodes = True
+            sys.settrace(trace)
+            try:
+                httpd._handle_request_noblock()  # type: ignore[attr-defined]
+            finally:
+                sys.settrace(None)
+            httpd.service_actions()
+        except KeyboardInterrupt:
+            ended = True
+        client.close()
+        if not let_it_raise:
+            self.assertFalse(handler_raised, f"the handler raised before opcode {seen - 1}")
+        self.assertEqual(ended, raised, f"the signal before opcode {seen - 1} was lost")
+        return raised
 
 
 if __name__ == "__main__":

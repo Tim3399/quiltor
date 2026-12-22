@@ -367,6 +367,15 @@ class StartOrderTests(_TempTestCase):
         self.assertEqual(closed, [True])
         self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
+    def test_a_ctrl_c_the_shell_ignores_stays_ignored(self):
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        while_closing: list[object] = []
+
+        _, _, error = self._run(close=lambda: while_closing.append(signal.getsignal(signal.SIGINT)))
+        self.assertIsNone(error)
+        self.assertEqual(while_closing, [signal.SIG_IGN])
+
     def test_a_server_in_a_thread_leaves_sigterm_alone(self):
         before = signal.getsignal(signal.SIGTERM)
         results: list[tuple[list[str], BaseException | None]] = []

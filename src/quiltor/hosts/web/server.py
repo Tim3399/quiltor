@@ -1520,22 +1520,28 @@ class PortUnavailable(SystemExit):
 
 
 @contextmanager
-def _stop_on_sigterm(server: Server) -> Iterator[None]:
-    """SIGTERM (`docker stop`) ends the server the way Ctrl+C does (T-451).
+def _stop_on_signals(server: Server) -> Iterator[None]:
+    """Ctrl+C and SIGTERM (`docker stop`) ask the serving loop to end (T-451).
 
     The handler raises nothing: an exception would land wherever the main thread is, in the
-    start of a handler thread or in the cleanup. Only the main thread may handle signals;
-    the desktop runs its server in another one.
+    start of a handler thread, in a weak reference callback that drops it or in the cleanup.
+    A further signal therefore does not cut the cleanup short either. Only the main thread
+    may handle signals; the desktop runs its server in another one.
     """
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    previous = signal.signal(signal.SIGTERM, server.request_stop)
+    numbers = [signal.SIGINT, signal.SIGTERM]
+    # A shell starts a background job with SIGINT ignored; that stays so.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        numbers.remove(signal.SIGINT)
+    previous = {number: signal.signal(number, server.request_stop) for number in numbers}
     try:
         yield
     finally:
-        # None stands for a handler installed outside Python, which cannot be put back.
-        signal.signal(signal.SIGTERM, signal.SIG_DFL if previous is None else previous)
+        for number, handler in previous.items():
+            # None stands for a handler installed outside Python, which cannot be put back.
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 def run(
@@ -1614,7 +1620,7 @@ def run(
     except BaseException:
         app.close()
         raise
-    with _stop_on_sigterm(httpd):
+    with _stop_on_signals(httpd):
         try:
             with httpd as listening:
                 # Only a process that has its port touches jobs an earlier one left (T-437).
