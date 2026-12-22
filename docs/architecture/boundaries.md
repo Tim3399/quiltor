@@ -71,7 +71,10 @@ derive it.
 
 ## Imports enforced by checks
 
-- Product domain modules must not import transport, platform or distribution
+- The story-world domain (`src/quiltor/domain/story_world`) must import nothing
+  from `quiltor` outside `quiltor.domain`; no check covers the other domain
+  packages.
+- Python product modules (`src/quiltor/modules`) must not import infrastructure
   implementations.
 - Platform adapters must not import UI modules.
 - Frontend modules must not import another module's private UI.

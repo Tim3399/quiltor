@@ -35,8 +35,10 @@ authentication -- an endpoint holding whole manuscripts has no sensible one.
 this server trusts, so a client that knows only the backup URL can find its way
 to the login without being configured a second time.
 
-This standalone reference service uses only the standard library. It is
-deliberately not a dependency of the app -- nothing in the application package
+This standalone reference service needs no third-party package: beyond the
+standard library it imports only the app's protocol validator
+(quiltor.application.backup_manifest, which uses quiltor.domain.json_values). It
+is deliberately not a dependency of the app -- nothing in the application package
 imports this service.
 """
 
