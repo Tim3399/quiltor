@@ -1,3 +1,4 @@
+import ast
 import copy
 import importlib.util
 import json
@@ -204,6 +205,37 @@ class SelfTest(unittest.TestCase):
     def test_an_unlisted_pattern_raises(self):
         with self.assertRaises(UnsupportedSchemaKeyword):
             check("a", {"type": "string", "pattern": "(a+)+$"})
+
+
+def patterns_in(value):
+    if isinstance(value, dict):
+        if "pattern" in value:
+            yield value["pattern"]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from patterns_in(item)
+
+
+class EvaluationCopyTests(unittest.TestCase):
+    """The T-54 measurement copies the temp id pattern; it must be the one the server sends."""
+
+    def test_the_exported_schemas_carry_the_servers_pattern(self):
+        found = [
+            pattern
+            for path in ORACLE_SCHEMAS.glob("*.json")
+            for pattern in patterns_in(json.loads(path.read_text(encoding="utf-8")))
+        ]
+        self.assertEqual(set(found), {TEMP_ID_PATTERN})
+
+    def test_the_fidelity_script_carries_the_servers_pattern(self):
+        script = ORACLE_SCHEMAS.parent / "schema_fidelity.py"
+        copies = [
+            ast.literal_eval(node.value)
+            for node in ast.parse(script.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "TEMP_ID_PATTERN"
+        ]
+        self.assertEqual(copies, [TEMP_ID_PATTERN])
 
 
 @unittest.skipUnless(HAS_JSONSCHEMA, "jsonschema is not installed")
