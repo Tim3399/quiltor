@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import NotRequired, TypedDict
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, as_object, object_rows
 from quiltor.domain.story_world.profile import normalize_profile
 
 
@@ -60,12 +60,6 @@ def _clean(value: object) -> str:
     return " ".join(str(value or "").split())
 
 
-def _objects(value: object) -> list[JsonObject]:
-    """The objects of a decoded JSON list; a missing list is empty, other items are skipped."""
-
-    return [entry for item in as_array(value) or [] if (entry := as_object(item)) is not None]
-
-
 def moment_order(timeline: Sequence[Mapping[str, object]], moment_id: object) -> int:
     """Mirrors packages/client/src/modules/story-world/figures/presence.ts's momentIndex: -1 for "no moment" (base
     state, sorts first), the timeline position for a real moment, -2 for a dangling
@@ -113,7 +107,7 @@ def scoped_chapters(
     selected = set(chapter_ids or [])
     return [
         chapter
-        for chapter in _objects(manuscript.get("chapters"))
+        for chapter in object_rows(manuscript.get("chapters"))
         if (chapter.get("id") in selected if selected else chapter_in_book(chapter))
     ]
 
@@ -124,7 +118,7 @@ def build_knowledge(
     chapter_ids: Sequence[str] | None = None,
 ) -> list[KnowledgeChunk]:
     chunks: list[KnowledgeChunk] = []
-    nodes = _objects(figures.get("nodes"))
+    nodes = object_rows(figures.get("nodes"))
     names = {node.get("id"): node.get("name", "Unbekannt") for node in nodes}
     for chapter_index, chapter in enumerate(scoped_chapters(manuscript, chapter_ids)):
         title = _clean(chapter.get("title")) or f"Kapitel {chapter_index + 1}"
@@ -164,7 +158,7 @@ def build_knowledge(
         ]
         profile_lines.extend(
             f"{_clean(field.get('key'))}: {_clean(field.get('value'))}"
-            for field in _objects(profile.get("fields"))
+            for field in object_rows(profile.get("fields"))
         )
         text = "\n".join(line for line in profile_lines if not line.endswith(": "))
         chunks.append(
@@ -177,7 +171,7 @@ def build_knowledge(
                 context_class=KnowledgeContextClass.CANON,
             )
         )
-    timeline = _objects(figures.get("timeline"))
+    timeline = object_rows(figures.get("timeline"))
     moments = {moment.get("id"): moment for moment in timeline}
     for moment in timeline:
         text = "\n".join(
@@ -195,14 +189,14 @@ def build_knowledge(
                 context_class=KnowledgeContextClass.CANON,
             )
         )
-    for edge in _objects(figures.get("edges")):
+    for edge in object_rows(figures.get("edges")):
         direction = "gerichtet" if edge.get("directed") else "ungerichtet"
         lines = [
             f"{names.get(edge.get('from'))} → {names.get(edge.get('to'))}",
             f"Beziehung: {_clean(edge.get('label'))}",
             f"Art: {direction}",
         ]
-        for version in _objects(edge.get("versions")):
+        for version in object_rows(edge.get("versions")):
             moment = moments.get(version.get("momentId"), {})
             lines.append(
                 f"Ab {_clean(moment.get('title')) or version.get('momentId')}: {_clean(version.get('label')) or 'ohne Bezeichnung'} ({'aktiv' if version.get('active') else 'beendet'})"
@@ -223,7 +217,7 @@ def build_knowledge(
             )
         )
     by_element: dict[object, list[JsonObject]] = {}
-    for entry in _objects(figures.get("presence")):
+    for entry in object_rows(figures.get("presence")):
         by_element.setdefault(entry.get("elementId"), []).append(entry)
     for element_id, entries in by_element.items():
         ordered = sorted(entries, key=lambda entry: moment_order(timeline, entry.get("momentId")))

@@ -25,6 +25,7 @@ from quiltor.application.manuscript_import import (
 from quiltor.application.worlds import WorldSummary
 from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.domain.manuscript.tree import flatten_tree, validate_tree
+from quiltor.domain.text_offsets import utf16_length
 from quiltor.infrastructure.importing.docx import parse_docx, parse_docx_units
 from quiltor.infrastructure.importing.text_formats import parse_markdown_units, parse_text_units
 from quiltor.infrastructure.persistence.sqlite import (
@@ -428,7 +429,7 @@ def _merge_group(parsed: ParsedManuscript, indexes: list[int], title: str) -> di
                         "kind": mark["kind"],
                     }
                 )
-            offset += _utf16_len(text)
+            offset += utf16_length(text)
     body = "".join(body_parts)
     return {
         "sourceIndexes": list(indexes),
@@ -584,7 +585,7 @@ def _merge_units(parsed, indexes, title, folder_path):
             }
             for mark in unit.marks
         )
-        offset += _utf16_len(unit.text)
+        offset += utf16_length(unit.text)
     return {
         "sourceIndexes": list(indexes),
         "title": title,
@@ -734,10 +735,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
 def _fingerprint(value: dict) -> str:
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _utf16_len(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
 
 
 def _word_count(value: str) -> int:

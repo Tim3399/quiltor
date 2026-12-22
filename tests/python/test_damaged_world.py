@@ -429,6 +429,18 @@ class DamagedWorldRouteTests(unittest.TestCase):
         self.assertEqual(self._evidence(), {"first.sqlite3"})
         self.assertEqual(self._get("manuscript")["payload"]["chapters"][0]["body"], TEXT)
 
+    def test_the_safety_copy_before_a_restore_logs_the_damage(self) -> None:
+        good = self._fill_rotation()
+        _damage_text(self.database)
+        seen = self._events("world.damaged")
+        status, answer, _ = self.server.json(
+            "POST", "/api/backups/restore", {"worldId": self.world, "name": sorted(good)[-1]}
+        )
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(
+            [(line["world_id"], line["reason"]) for line in seen], [(self.world, "quick_check")]
+        )
+
     def test_reading_leaves_an_empty_file_as_it_is(self) -> None:
         self.database.write_bytes(b"")
         for suffix in ("-wal", "-shm"):

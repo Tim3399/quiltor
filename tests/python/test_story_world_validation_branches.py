@@ -481,6 +481,7 @@ FIGURE_REJECTIONS: dict[str, Case] = {
 }
 
 FIGURE_ACCEPTANCES: dict[str, Case] = {
+    "note reference id at the limit": _set((*REFERENCE, "id"), "r" * 500),
     "the full example": lambda payload: None,
     "minimal": lambda payload: (payload.clear(), payload.update(nodes=[], edges=[])),
     "without presence": _drop(("presence",)),

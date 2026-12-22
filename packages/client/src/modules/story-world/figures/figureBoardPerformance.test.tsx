@@ -33,6 +33,40 @@ function labelled(id: string, source: string, target: string): Edge {
   return { id, source, target, type: GRAPH_RELATIONSHIP_EDGE_TYPE, label: "kennt" };
 }
 
+/** The canvas hook over a board with one figure. */
+function renderFigureCanvas() {
+  const state: FigureState = {
+    nodes: [{ id: "a", x: 0, y: 0, name: "Ada", type: "person" }],
+    edges: [],
+  };
+  return renderHook(
+    () =>
+      useFigureCanvas({
+        state,
+        onChange: vi.fn(),
+        selected: null,
+        timeline: EMPTY,
+        presence: EMPTY,
+        activeMomentId: null,
+        journeyOverlayOpen: false,
+        relationshipsVisible: true,
+        selectedEdgeId: null,
+        onSelectNode: vi.fn(),
+        onSelectEdge: vi.fn(),
+        onStopConnecting: vi.fn(),
+        onEnsureRelationshipsVisible: vi.fn(),
+        onConnectionError: vi.fn(),
+      }),
+    {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <I18nProvider>
+          <ReactFlowProvider>{children}</ReactFlowProvider>
+        </I18nProvider>
+      ),
+    },
+  );
+}
+
 describe("figure board performance", () => {
   it("keeps the labels of edges away from the moved nodes and places only the others", () => {
     const nodes = [flowNode("a", 0), flowNode("b", 520), flowNode("c", 1040), flowNode("d", 1560)];
@@ -83,36 +117,7 @@ describe("figure board performance", () => {
   });
 
   it("does not rebuild the cards for a zoom step inside the detail tier", () => {
-    const state: FigureState = {
-      nodes: [{ id: "a", x: 0, y: 0, name: "Ada", type: "person" }],
-      edges: [],
-    };
-    const { result } = renderHook(
-      () =>
-        useFigureCanvas({
-          state,
-          onChange: vi.fn(),
-          selected: null,
-          timeline: EMPTY,
-          presence: EMPTY,
-          activeMomentId: null,
-          journeyOverlayOpen: false,
-          relationshipsVisible: true,
-          selectedEdgeId: null,
-          onSelectNode: vi.fn(),
-          onSelectEdge: vi.fn(),
-          onStopConnecting: vi.fn(),
-          onEnsureRelationshipsVisible: vi.fn(),
-          onConnectionError: vi.fn(),
-        }),
-      {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <I18nProvider>
-            <ReactFlowProvider>{children}</ReactFlowProvider>
-          </I18nProvider>
-        ),
-      },
-    );
+    const { result } = renderFigureCanvas();
     const before = result.current.nodes;
 
     act(() => result.current.onMove({ x: 0, y: 0, zoom: 1.25 }));
@@ -121,36 +126,7 @@ describe("figure board performance", () => {
   });
 
   it("does not rebuild the cards for a zoom step inside the overview tier", () => {
-    const state: FigureState = {
-      nodes: [{ id: "a", x: 0, y: 0, name: "Ada", type: "person" }],
-      edges: [],
-    };
-    const { result } = renderHook(
-      () =>
-        useFigureCanvas({
-          state,
-          onChange: vi.fn(),
-          selected: null,
-          timeline: EMPTY,
-          presence: EMPTY,
-          activeMomentId: null,
-          journeyOverlayOpen: false,
-          relationshipsVisible: true,
-          selectedEdgeId: null,
-          onSelectNode: vi.fn(),
-          onSelectEdge: vi.fn(),
-          onStopConnecting: vi.fn(),
-          onEnsureRelationshipsVisible: vi.fn(),
-          onConnectionError: vi.fn(),
-        }),
-      {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <I18nProvider>
-            <ReactFlowProvider>{children}</ReactFlowProvider>
-          </I18nProvider>
-        ),
-      },
-    );
+    const { result } = renderFigureCanvas();
     act(() => result.current.onMove({ x: 0, y: 0, zoom: 0.19 }));
     const before = result.current;
 
@@ -162,36 +138,7 @@ describe("figure board performance", () => {
   });
 
   it("sizes the cards by the tier they show when the view opens just under a tier boundary", () => {
-    const state: FigureState = {
-      nodes: [{ id: "a", x: 0, y: 0, name: "Ada", type: "person" }],
-      edges: [],
-    };
-    const { result } = renderHook(
-      () =>
-        useFigureCanvas({
-          state,
-          onChange: vi.fn(),
-          selected: null,
-          timeline: EMPTY,
-          presence: EMPTY,
-          activeMomentId: null,
-          journeyOverlayOpen: false,
-          relationshipsVisible: true,
-          selectedEdgeId: null,
-          onSelectNode: vi.fn(),
-          onSelectEdge: vi.fn(),
-          onStopConnecting: vi.fn(),
-          onEnsureRelationshipsVisible: vi.fn(),
-          onConnectionError: vi.fn(),
-        }),
-      {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <I18nProvider>
-            <ReactFlowProvider>{children}</ReactFlowProvider>
-          </I18nProvider>
-        ),
-      },
-    );
+    const { result } = renderFigureCanvas();
 
     // 0.337 rounds to 0.34, the compact tier; the fitted view itself is still the overview.
     act(() =>

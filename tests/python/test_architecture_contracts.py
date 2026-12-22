@@ -465,6 +465,28 @@ class ArchitectureContractTests(unittest.TestCase):
             self.assertIsInstance(descriptor["sha256"], str)
             self.assertIsInstance(descriptor["size"], int)
 
+    def test_the_migration_step_table_follows_the_chain_contract(self) -> None:
+        from quiltor.infrastructure.persistence.sqlite import migrations
+
+        fixture = json.loads(
+            (ROOT / "contracts/fixtures/persistence/sqlite-migration-chain.v1.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        targets = [step["to"] for step in fixture["steps"]]
+        self.assertEqual([target for target, _ in migrations._STEPS], targets)
+        # A step's name carries its version, which ties the function to its place in the table.
+        # Step 5 is the one exception: ``ensure_primary`` belongs to ``time_system``, which also
+        # calls it outside the ladder, so no version belongs in its name.
+        prefix = len("_step_00_")
+        self.assertEqual(
+            [
+                step.__name__[:prefix] if step.__name__.startswith("_step_") else step.__name__
+                for _, step in migrations._STEPS
+            ],
+            ["ensure_primary" if target == 5 else f"_step_{target:02d}_" for target in targets],
+        )
+
     def test_migration_contract_tip_is_the_runtime_schema_version(self) -> None:
         from quiltor.infrastructure.persistence.sqlite import config, migrations, schema
 
