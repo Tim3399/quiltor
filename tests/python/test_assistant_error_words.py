@@ -21,7 +21,9 @@ SOURCE = (
 def worded(table: str) -> set[str]:
     match = re.search(rf"const {table}\b[^{{]*\{{(.*?)\n\}};", SOURCE, re.DOTALL)
     assert match is not None, table
-    return set(re.findall(r"^  (\w+):", match[1], re.MULTILINE))
+    # A dotted code (`assistant.quota_exceeded`, T-584) needs a quoted key.
+    keys = re.findall(r'^  (\w+|"[\w.]+"):', match[1], re.MULTILINE)
+    return {key.strip('"') for key in keys}
 
 
 def classified_codes() -> set[str]:

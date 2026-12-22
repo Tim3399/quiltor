@@ -1,5 +1,6 @@
 import type { MessageKey } from "../../i18n";
 import type { AssistantGateway } from "../application";
+import { decodeAssistantUsageV1 } from "../contracts/v1/assistant";
 import { createAssistantJobsHttpGateway } from "./assistantJobs";
 import { createAssistantRelayHttpGateway } from "./assistantRelay";
 import { createProviderCallGateway } from "./providerCall";
@@ -19,6 +20,7 @@ export function createAssistantHttpGateway(state: HttpApplicationState): Assista
         contextTokens?: number;
         model?: string;
       }>(withWorldQuery(state, "/api/assistant/status")),
+    usage: async () => decodeAssistantUsageV1(await requestJson<unknown>("/api/assistant/usage")),
     install: () =>
       requestJson<{ ok: boolean; started: boolean }>("/api/assistant/install", {
         method: "POST",
