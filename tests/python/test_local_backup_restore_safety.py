@@ -168,6 +168,15 @@ class LocalBackupRestoreSafetyTest(unittest.TestCase):
         ):
             self._back_up()
 
+    def test_the_safety_copy_before_a_restore_is_reported(self):
+        self._back_up()
+        [backup] = self.backups.glob("backup-*.sqlite3")
+        checks = []
+        restore.restore_backup(
+            backup.name, db_path=self.database, backups_dir=self.backups, report=checks.append
+        )
+        self.assertEqual([check.health for check in checks], ["ok"])
+
     def test_restoring_the_oldest_backup_at_the_retention_limit_preserves_its_contents(self):
         for _ in range(restore.MAX_BACKUPS):
             restore.backup_if_due(force=True, db_path=self.database, backups_dir=self.backups)

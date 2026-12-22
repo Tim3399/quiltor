@@ -2457,11 +2457,10 @@ def validate_artifact_edges(sources: dict[Path, str]) -> None:
 
 
 RELEASE_PLAN_EVIDENCE = (
-    '          if [[ ! "$BEFORE" =~ ^[0-9a-f]{40}$ ]] \\\n'
-    '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n'
-    '            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then\n'
-    '            echo "release=true" >> "$GITHUB_OUTPUT"\n',
-    '          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then\n'
+    # Without the tags every push would look unreleased.
+    "          fetch-depth: 0\n          fetch-tags: true\n",
+    """          VERSION="$(tr -d '[:space:]' < VERSION)"\n"""
+    '          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then\n'
     '            echo "release=false" >> "$GITHUB_OUTPUT"\n'
     "          else\n"
     '            echo "release=true" >> "$GITHUB_OUTPUT"\n',
@@ -2472,8 +2471,8 @@ def validate_single_entry(sources: dict[Path, str]) -> None:
     """
     C-7, release half: every push to main enters release.yml, and only release-plan decides.
 
-    Unknown history counts as a release candidate; doubt never costs tests, which hang on
-    nothing.
+    A push releases exactly when VERSION has no tag yet (T-574); doubt never costs tests,
+    which hang on nothing.
     """
 
     build = sources[WORKFLOW_ROOT / "release.yml"]

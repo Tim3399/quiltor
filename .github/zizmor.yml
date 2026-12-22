@@ -17,19 +17,20 @@ rules:
       # and the re-checks above it moved it down by 127 lines.
       # Re-justified for T-35-fix: still unchanged; the gate's rust-toolchain step grew
       # by its components line and a comment, moving it down by 2.
+      # Re-justified for T-574: still unchanged; the shorter release-plan decision moved it up by 5.
+      - release.yml:618
+      - release.yml:620
+      - release.yml:621
+      - release.yml:622
       - release.yml:623
-      - release.yml:625
       - release.yml:626
-      - release.yml:627
-      - release.yml:628
-      - release.yml:631
-      - release.yml:634
+      - release.yml:629
   self-repository:
     ignore:
       # Release Build calls test.yml as ./.github/workflows/test.yml (T-35). The `$/` form zizmor
       # suggests is unknown to the pinned actionlint (distribution/toolchains.json), and
       # workflow_contract.py (C-4) holds the call to exactly this path.
-      - release.yml:72
+      - release.yml:67
       # Test calls llama-conformance.yml the same way, on request only (T-179, D-167); the
       # same reason applies, and workflow_contract.py (OPTIONAL_JOBS) holds the job to exactly
       # this path.
