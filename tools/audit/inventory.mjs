@@ -8,8 +8,9 @@
 // The scanner is a small lexer, not a parser: it blanks comments, string literals and template
 // text so that a word inside them can never match, then matches patterns on the remaining code.
 import { readdirSync, readFileSync } from "node:fs";
-import { extname, join, relative, resolve, sep } from "node:path";
+import { extname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { normalizedPath } from "../quality/lib/source.mjs";
 
 /** @typedef {{ component: string, file: string, patterns: string[] }} InventoryItem */
 
@@ -219,10 +220,6 @@ export function scanSource(source) {
   });
 }
 
-function normalized(path) {
-  return path.split(sep).join("/");
-}
-
 function discoverFiles(directory) {
   const files = [];
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
@@ -259,7 +256,7 @@ export function buildInventory(rootDir = process.cwd()) {
       throw error;
     }
     for (const path of files) {
-      const file = normalized(relative(root, path));
+      const file = normalizedPath(relative(root, path));
       for (const { component, pattern } of scanSource(readFileSync(path, "utf8"))) {
         const key = `${file}\0${component}`;
         if (!items.has(key)) items.set(key, { component, file, patterns: new Set() });

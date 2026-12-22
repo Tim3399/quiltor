@@ -73,3 +73,19 @@ test("ignores registration-looking comments and rejects duplicate or mismatched 
   assert.match(failures, /must pair default imports/);
   assert.match(failures, /missing runtime locale registrations: es/);
 });
+
+test("refuses a registry with a syntax error, even beside a complete registration", () => {
+  const result = analyze(
+    `
+      import de from "./de";
+      import deManifest from "./de/manifest.json";
+      export const localePackages = [{ manifest: deManifest, catalog: de }] as const;
+      const = <;
+    `,
+    ["de"],
+  );
+  assert.match(
+    result.violations.join("\n"),
+    /TypeScript reported syntax errors in locale registry/,
+  );
+});

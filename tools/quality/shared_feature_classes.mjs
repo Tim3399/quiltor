@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { resolve } from "node:path";
+import { normalizedPath } from "./lib/source.mjs";
 
 const NEWLINE = String.fromCharCode(10);
 
@@ -54,10 +55,6 @@ export const SHARED_FEATURE_CLASSES = Object.freeze({
   active: "Likewise a general state word with several definitions -- the same open flank.",
 });
 
-function normalized(path) {
-  return path.split(sep).join("/");
-}
-
 function files(repositoryRoot) {
   const found = [];
   const visit = (directory) => {
@@ -74,8 +71,8 @@ function files(repositoryRoot) {
 
 /** `story-world/figures` rather than the file: features are folders, not modules. */
 export function featureOf(path, repositoryRoot) {
-  const relativePath = normalized(path).replace(
-    `${normalized(resolve(repositoryRoot, MODULES))}/`,
+  const relativePath = normalizedPath(path).replace(
+    `${normalizedPath(resolve(repositoryRoot, MODULES))}/`,
     "",
   );
   const parts = relativePath.split("/");
@@ -193,7 +190,7 @@ export function scanSharedFeatureClasses(repositoryRoot) {
     for (const file of stylesheets) {
       for (const line of missingGeometryNotes(readFileSync(file, "utf8"), name)) {
         violations.push(
-          `${normalized(file).split("/modules/")[1]}: .${name} sets shared geometry, but ` +
+          `${normalizedPath(file).split("/modules/")[1]}: .${name} sets shared geometry, but ` +
             `above line ${line} there is no note saying which other views carry it. Put a ` +
             "sentence above it.",
         );
