@@ -233,6 +233,9 @@ export function usePlaceCanvas({
   // a view that opens on it, or rests there, has nothing new to say.
   const [edgeArrival, setMapEdgeReached] = useState(false);
   const wasAtMapEdge = useRef(false);
+  // True while the fit that frames an entered level moves the view: landing on the edge that way
+  // is where the view opens, not an arrival the user made (T-572).
+  const fitting = useRef(false);
   // Without a bound there is no edge: the hint is derived away rather than reset
   // from an effect, and the arrival memory starts over.
   const edgeExists = boundToGround && minZoom !== undefined;
@@ -621,7 +624,10 @@ export function usePlaceCanvas({
     if (!pendingFit || (nodes.length === 0 && maps.length === 0)) return;
     const settle = window.setTimeout(() => {
       setPendingFit(false);
-      flow.current?.fitView(latestFitOptionsRef.current);
+      fitting.current = true;
+      Promise.resolve(flow.current?.fitView(latestFitOptionsRef.current)).finally(() => {
+        fitting.current = false;
+      });
     }, 60);
     return () => window.clearTimeout(settle);
   }, [nodes, maps.length]);
@@ -794,7 +800,7 @@ export function usePlaceCanvas({
     onMove: (viewport) => {
       const zoom = Math.round(viewport.zoom * 10_000) / 10_000;
       const atEdge = atMapEdge(zoom, minZoom);
-      if (atEdge && !wasAtMapEdge.current) setMapEdgeReached(true);
+      if (atEdge && !wasAtMapEdge.current && !fitting.current) setMapEdgeReached(true);
       if (!atEdge) setMapEdgeReached(false);
       wasAtMapEdge.current = atEdge;
       setViewportZoom((current) => (current === zoom ? current : zoom));
