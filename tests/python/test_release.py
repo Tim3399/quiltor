@@ -4741,17 +4741,26 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         T-599: GitHub tags a draft only on publication, so without a tag the draft's own
         target names its revision. An existing tag wins over the target, as on publication.
         """
-        for target, tag in (("build", None), ("build", "build"), ("main", "build")):
-            with self.subTest(target=target, tag=tag):
-                code, output, _ = self.draft_step(target=target, tag=tag, extra=("pkg.whl",))
+        for target, tag, extra in (
+            ("build", None, ("pkg.whl",)),
+            # A publisher that stopped right after creating the draft: it holds nothing yet.
+            ("build", None, ()),
+            ("build", "build", ("pkg.whl",)),
+            ("main", "build", ("pkg.whl",)),
+        ):
+            with self.subTest(target=target, tag=tag, extra=extra):
+                code, output, _ = self.draft_step(target=target, tag=tag, extra=extra)
                 self.assertEqual(code, 0, output)
                 self.assertIn("gh release upload v1.2.3 --clobber", output)
                 self.assertNotIn("gh release create", output)
 
     def test_a_resumed_draft_may_hold_only_manifest_files(self):
-        code, output, _ = self.draft_step(target="build", extra=("Quiltor-1.2.3.dmg",))
-        self.assertEqual(code, 1, output)
-        self.assertIn("the draft holds a file outside the manifest: Quiltor-1.2.3.dmg", output)
+        """T-599: whole names, so a part of a manifest name, a pattern or another case is extra."""
+        for name in ("Quiltor-1.2.3.dmg", "pkg", "pkg.w.l", "PKG.WHL"):
+            with self.subTest(name=name):
+                code, output, _ = self.draft_step(target="build", extra=(name,))
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"the draft holds a file outside the manifest: {name}", output)
 
     def test_an_unclear_release_listing_stops_the_publisher(self):
         """T-599: a lookup that failed is not "no release", and two drafts are not one."""
@@ -4760,35 +4769,47 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         code, output, _ = self.draft_step(drafts=("true", "true"), target="build")
         self.assert_refused(code, output, "more than one release is named v1.2.3")
 
-    def publish_step(self, refs, *, peeled="", refs_fail=False):
+    def publish_step(self, refs, *, peeled="", refs_fail=False, peel_fail=False, late_refs=None):
         """
-        Run the publisher's real publication step with stubs. `refs` are the rows the tag
-        query returns, `peeled` the commit behind an annotated tag object "t".
+        Run the publisher's real publication step with stubs and one image to promote. `refs` are
+        the rows the tag query returns and `late_refs` those it returns after the promotion,
+        `peeled` the commit behind an annotated tag object "t".
         """
 
         build_sha = "a" * 40
-        answer = "return 1" if refs_fail else f"printf '%b' {shlex.quote(refs)}"
+        late = refs if late_refs is None else late_refs
+        answer = (
+            "return 1"
+            if refs_fail
+            else f"if [ -f promoted ]; then printf '%b' {shlex.quote(late)}; "
+            f"else printf '%b' {shlex.quote(refs)}; fi"
+        )
+        peel = "return 1" if peel_fail else f"echo {peeled}"
         stubs = (
             f"BUILD_SHA={build_sha}\nGH_TOKEN=x\n"
-            f'python() {{ case "$*" in -c*) echo 1.2.3;; esac; }}\n'
+            f'python() {{ case "$*" in -c*) echo 1.2.3;;\n'
+            f"  *images*) printf 'app\\tweb\\trepo@sha256:d\\tsha256:d\\n';; esac; }}\n"
+            f'docker() {{ : >promoted; echo "docker $*"; }}\n'
             f'gh() {{ case "$*" in\n'
             f'  "api repos/owner/repo/commits/main --jq .sha") echo {build_sha};;\n'
             f"  {shlex.quote(self.TAG_CALL)}) {answer};;\n"
-            f'  "api repos/owner/repo/git/tags/t --jq .object.sha") echo {peeled};;\n'
-            f'  "release edit v1.2.3 --draft=false --latest") echo "gh $*";;\n'
+            f'  "api repos/owner/repo/git/tags/t --jq .object.sha") {peel};;\n'
+            f'  "release edit v1.2.3 --draft=false --latest --target {build_sha}") echo "gh $*";;\n'
             f'  *) echo "unexpected gh $*" >&2; return 64;;\n'
             f"esac; }}\n"
         )
-        return run_step_script(
-            self.sources[PUBLISH_WORKFLOW],
-            "publish",
-            "Promote immutable images and publish the draft",
-            stubs,
-        )
+        with tempfile.TemporaryDirectory() as directory:
+            return run_step_script(
+                self.sources[PUBLISH_WORKFLOW],
+                "publish",
+                "Promote immutable images and publish the draft",
+                stubs,
+                cwd=directory,
+            )
 
-    def test_the_publisher_refuses_a_tag_on_another_revision(self):
-        """T-599: a tag pushed after the checkout is read through the API before publication."""
-        build_sha, other = "a" * 40, "b" * 40
+    def test_the_publisher_publishes_on_the_build_revision(self):
+        """T-599: no tag, or a tag on the build, promotes and names the build as the target."""
+        build_sha = "a" * 40
         for refs, peeled in (
             ("", ""),
             (f"commit\t{build_sha}\n", ""),
@@ -4797,14 +4818,36 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
             with self.subTest(refs=refs, peeled=peeled):
                 code, output = self.publish_step(refs, peeled=peeled)
                 self.assertEqual(code, 0, output)
-                self.assertIn("gh release edit v1.2.3 --draft=false --latest", output)
+                self.assertIn("docker buildx imagetools create", output)
+                self.assertIn(
+                    f"gh release edit v1.2.3 --draft=false --latest --target {build_sha}", output
+                )
+
+    def test_the_publisher_refuses_a_tag_on_another_revision(self):
+        """
+        T-599: a tag pushed after the checkout is read through the API, and a refusal or a
+        failed query promotes and publishes nothing.
+        """
+        build_sha, other = "a" * 40, "b" * 40
         for refs, peeled in ((f"commit\t{other}\n", ""), ("tag\tt\n", other), ("tree\tc\n", "")):
             with self.subTest(refs=refs, peeled=peeled):
                 code, output = self.publish_step(refs, peeled=peeled)
                 self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
-        code, output = self.publish_step("", refs_fail=True)
-        self.assertNotEqual(code, 0, output)
-        self.assertNotIn("gh release", output)
+                self.assertNotIn("docker ", output)
+        for case, failing in (
+            ("query", {"refs_fail": True}),
+            ("peel", {"peel_fail": True, "peeled": build_sha}),
+        ):
+            with self.subTest(failing=case):
+                code, output = self.publish_step("tag\tt\n", **failing)
+                self.assertNotEqual(code, 0, output)
+                self.assertNotIn("docker ", output)
+                self.assertNotIn("gh release", output)
+
+    def test_a_tag_pushed_during_the_promotion_stops_publication(self):
+        code, output = self.publish_step("", late_refs=f"commit\t{'b' * 40}\n")
+        self.assertIn("docker buildx imagetools create", output)
+        self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
 
     @unittest.skipUnless(shutil.which("jq"), "needs jq")
     def test_the_publisher_queries_pick_the_exact_release_and_tag(self):

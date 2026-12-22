@@ -82,13 +82,15 @@ Without a new commit, "Re-run failed jobs" continues a red run at the same
 commit. On a red Release Publish run keep the draft: only the publisher runs
 again, resumes the draft and uploads the assets once more. It stops if the draft
 holds a file that the manifest does not name, or if several releases are named
-`v<VERSION>`; delete what is too much first. On a red Release Build run the called
-test matrix, the artifact jobs that waited for it and `release-manifest` run
-again, and `release-manifest` re-checks the `main` head and the version tag first.
-The publisher re-checks both once more. A re-run uses the privileges of the actor
-who first triggered the run; for a release that is the person who pushed or
-dispatched, which is no problem here, but it is the reason a re-run cannot widen
-what a job may do. Re-runs end after 30 days and after 50 attempts.
+`v<VERSION>`; delete what is too much first. On a red Release Build run the
+called test matrix, the artifact jobs that waited for it and `release-manifest`
+run again, and `release-manifest` re-checks the `main` head and the version tag
+first. The publisher re-checks both once more. If it stops because `v<VERSION>`
+is tagged on another revision, delete the wrong tag, then re-run. A re-run uses
+the privileges of the actor who first triggered the run; for a release that is
+the person who pushed or dispatched, which is no problem here, but it is the
+reason a re-run cannot widen what a job may do. Re-runs end after 30 days and
+after 50 attempts.
 
 ### Orphaned hand-off images
 

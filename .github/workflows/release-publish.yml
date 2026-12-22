@@ -230,6 +230,21 @@ jobs:
             || { echo "::error::main moved to $MAIN_SHA before publication"; exit 1; }
           python distribution/tooling/previous_release.py \
             --check-not-older --current-version "$VERSION"
+          # Publication keeps an existing tag and ignores the draft's target, and the checkout
+          # does not know a tag that was pushed after it. Read it before anything is promoted,
+          # and again before publication, because the promotion takes a while.
+          require_tag_on_build() {
+            TAG="$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/v$VERSION" \
+              --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object | [.type, .sha] | @tsv")"
+            if [ -n "$TAG" ]; then
+              IFS=$'\t' read -r TYPE TAG_SHA <<<"$TAG"
+              [ "$TYPE" != tag ] \
+                || TAG_SHA="$(gh api "repos/${{ github.repository }}/git/tags/$TAG_SHA" --jq .object.sha)"
+              [ "$TAG_SHA" = "$BUILD_SHA" ] \
+                || { echo "::error::v$VERSION is tagged on another revision"; exit 1; }
+            fi
+          }
+          require_tag_on_build
           while IFS=$'\t' read -r NAME ROLE IMAGE DIGEST; do
             REPOSITORY="${IMAGE%@sha256:*}"
             [ "$REPOSITORY" != "$IMAGE" ] \
@@ -242,15 +257,5 @@ jobs:
               -t "$REPOSITORY:latest" \
               "$IMAGE"
           done < <(python distribution/tooling/release_manifest.py images --manifest release-assets/release-manifest.json)
-          # Publication keeps an existing tag and ignores the draft's target, and the checkout
-          # does not know a tag that was pushed after it.
-          TAG="$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/v$VERSION" \
-            --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object | [.type, .sha] | @tsv")"
-          if [ -n "$TAG" ]; then
-            IFS=$'\t' read -r TYPE TAG_SHA <<<"$TAG"
-            [ "$TYPE" != tag ] \
-              || TAG_SHA="$(gh api "repos/${{ github.repository }}/git/tags/$TAG_SHA" --jq .object.sha)"
-            [ "$TAG_SHA" = "$BUILD_SHA" ] \
-              || { echo "::error::v$VERSION is tagged on another revision"; exit 1; }
-          fi
-          gh release edit "v$VERSION" --draft=false --latest
+          require_tag_on_build
+          gh release edit "v$VERSION" --draft=false --latest --target "$BUILD_SHA"
