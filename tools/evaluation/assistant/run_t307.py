@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -31,6 +30,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
+from run_local_stack import free_port  # noqa: E402
 from run_scenarios import request  # noqa: E402
 
 FALLBACK = "Der sichere Leseschritt konnte nicht abgeschlossen werden."
@@ -88,12 +88,6 @@ def assistant_request(base: str, world_id: str, payload: dict, seconds: float) -
             )
         time.sleep(0.5)
         job = request(base, path).get("job") or {}
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
 
 
 def example_world(checkout: Path, generated: int) -> dict[str, Any]:
