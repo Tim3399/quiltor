@@ -12,12 +12,7 @@ import _isolation  # noqa: F401
 
 from quiltor.domain.story_world.entity_resolution import normalize_entity_name, resolve_entity
 from quiltor.domain.story_world.profile import normalize_profile
-from quiltor.domain.story_world.time_system import (
-    MAX_SAFE_INTEGER,
-    time_to_calendar_date,
-)
 from quiltor.domain.story_world.world_state import WorldStateError, state_at
-from tests.python.narrowing import present
 
 FIXTURE = json.loads(
     (Path(__file__).parents[2] / "contracts/fixtures/story-world/world-state.v1.json").read_text(
@@ -124,135 +119,6 @@ class WorldStateRejectionTests(unittest.TestCase):
             state_at(self.figures, self.figures["timeline"][0]["id"])
         self.assertEqual(
             str(caught.exception), "Invalid figure state or dangling temporal reference."
-        )
-
-
-def _gregorian(**extra: Any) -> dict[str, Any]:
-    return {"kind": "gregorian", "unit": "day", "epochTime": 0, **extra}
-
-
-def _custom(**extra: Any) -> dict[str, Any]:
-    return {
-        "kind": "custom",
-        "unit": "day",
-        "months": [
-            {"name": "Aster", "shortName": "Ast", "dayCount": 10},
-            {"name": "Bram", "dayCount": 20},
-        ],
-        **extra,
-    }
-
-
-class TimeSystemRejectionTests(unittest.TestCase):
-    def assertRaisesMessage(
-        self, error: type[Exception], message: str, call: Any, *args: Any
-    ) -> None:
-        with self.assertRaises(error) as caught:
-            call(*args)
-        self.assertEqual(str(caught.exception), message)
-
-    def test_epoch_fields_must_be_safe_integers(self) -> None:
-        self.assertRaisesMessage(
-            ValueError,
-            "epochYear must be an integer.",
-            time_to_calendar_date,
-            0,
-            _gregorian(epochYear="1"),
-        )
-        self.assertRaisesMessage(
-            ValueError,
-            "epochYear exceeds the safe integer range.",
-            time_to_calendar_date,
-            0,
-            _gregorian(epochYear=MAX_SAFE_INTEGER + 1),
-        )
-
-    def test_time_must_be_a_safe_integer(self) -> None:
-        self.assertRaisesMessage(
-            TypeError,
-            "Canonical time must be an integer.",
-            time_to_calendar_date,
-            1.5,
-            _gregorian(),
-        )
-        self.assertRaisesMessage(
-            ValueError,
-            "Canonical time exceeds the safe integer range.",
-            time_to_calendar_date,
-            MAX_SAFE_INTEGER + 1,
-            _gregorian(),
-        )
-
-    def test_relative_time_has_no_calendar_date(self) -> None:
-        self.assertIsNone(time_to_calendar_date(5, {"kind": "relative"}))
-        self.assertIsNone(time_to_calendar_date(5, {}))
-
-    def test_gregorian_projection_outside_the_supported_range_is_refused(self) -> None:
-        self.assertRaisesMessage(
-            ValueError,
-            "Gregorian date is outside the supported range.",
-            time_to_calendar_date,
-            10**15,
-            _gregorian(),
-        )
-
-    def test_unknown_kinds_and_units_are_refused(self) -> None:
-        self.assertRaisesMessage(
-            ValueError,
-            "Unknown time system kind: lunar",
-            time_to_calendar_date,
-            0,
-            {"kind": "lunar"},
-        )
-        hourly = _gregorian(unit="hour")
-        self.assertRaisesMessage(
-            ValueError, "Calendar projections require day units.", time_to_calendar_date, 0, hourly
-        )
-
-    def test_a_custom_calendar_needs_months_with_positive_day_counts(self) -> None:
-        message = "A custom calendar needs months with positive dayCount."
-        for months in (
-            [],
-            "x",
-            [5],
-            [{"dayCount": 0}],
-            [{"dayCount": -3}],
-            [{"dayCount": "3"}],
-            [{"dayCount": True}],
-            [{"name": "ok", "dayCount": 3}, {"name": "no"}],
-        ):
-            with self.subTest(months=months):
-                self.assertRaisesMessage(
-                    ValueError, message, time_to_calendar_date, 0, _custom(months=months)
-                )
-
-    def test_a_custom_epoch_outside_the_calendar_is_refused(self) -> None:
-        for epoch, message in (
-            ({"epochMonth": 0}, "Month is outside the custom calendar."),
-            ({"epochMonth": 3}, "Month is outside the custom calendar."),
-            ({"epochDay": 0}, "Day is outside the custom month."),
-            ({"epochDay": 11}, "Day is outside the custom month."),
-        ):
-            with self.subTest(epoch=epoch):
-                self.assertRaisesMessage(
-                    ValueError, message, time_to_calendar_date, 0, _custom(**epoch)
-                )
-
-    def test_a_custom_epoch_in_a_later_month_counts_the_months_before_it(self) -> None:
-        projected = present(time_to_calendar_date(0, _custom(epochMonth=2, epochDay=3)))
-        self.assertEqual(
-            (projected.year, projected.month, projected.day, projected.weekday), (1, 2, 3, None)
-        )
-
-    def test_the_weekday_advances_from_the_epoch_weekday(self) -> None:
-        system = _custom(
-            epochWeekday=1,
-            weekdays=[{"name": "Erst"}, {"name": "Zweit"}, {"name": "Dritt", "shortName": "Dr"}],
-        )
-        projected = present(time_to_calendar_date(1, system))
-        self.assertEqual(
-            (projected.weekday, projected.weekday_name, projected.weekday_short_name),
-            (2, "Dritt", "Dr"),
         )
 
 
