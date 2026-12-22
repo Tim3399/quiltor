@@ -21,15 +21,6 @@ const MESSAGES: Readonly<Record<string, MessageKey>> = {
   client_error: "assistantEngineErrorUnknown",
 };
 
-// A usage limit of a hosted server (T-584): refused at submit, or the job stopped on it. Their
-// words go on with the reset time and, where one is offered, the browser engine.
-const USAGE_MESSAGES: Readonly<Record<string, MessageKey>> = {
-  "assistant.quota_exceeded": "assistantUsageQuota",
-  "assistant.budget_exhausted": "assistantUsageBudget",
-  "assistant.account_blocked": "assistantUsageBlocked",
-  "assistant.usage_unavailable": "assistantUsageUnavailable",
-};
-
 // The codes every other job fails with (classify_assistant_error on the server), on the
 // server engine or after a browser's answer was late, cut off or unusable (T-420).
 const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
@@ -45,8 +36,20 @@ const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
   chapter_too_long: "assistantErrorChapterTooLong",
   extraction_incomplete: "assistantErrorExtractionIncomplete",
   extraction_part_failed: "assistantErrorExtractionPartFailed",
-  ...USAGE_MESSAGES,
+  // A usage limit of a hosted server (T-584): refused at submit, or the job stopped on it.
+  "assistant.quota_exceeded": "assistantUsageQuota",
+  "assistant.budget_exhausted": "assistantUsageBudget",
+  "assistant.account_blocked": "assistantUsageBlocked",
+  "assistant.usage_unavailable": "assistantUsageUnavailable",
 };
+
+/**
+ * A usage refusal is a dotted `assistant.` code with words above: its words go on with the reset
+ * time and, where one is offered, the browser engine (T-584).
+ */
+function isUsageRefusal(code: string): boolean {
+  return code.startsWith("assistant.") && Object.hasOwn(JOB_MESSAGES, code);
+}
 
 // What the in-browser executor answers when no model is loaded (webllmExecutor.ts).
 const MODEL_NOT_LOADED = "model not loaded";
@@ -80,7 +83,7 @@ function usageRefusalMessage(
   t: Translate,
   browserOffered: boolean,
 ): string {
-  const parts = [t(USAGE_MESSAGES[code])];
+  const parts = [t(JOB_MESSAGES[code])];
   if (typeof resetAt === "string" && !Number.isNaN(Date.parse(resetAt))) {
     parts.push(t("assistantUsageResetAt", { time: formatMoment(resetAt, readUiLocale()) }));
   }
@@ -100,7 +103,7 @@ export function assistantErrorMessage(
   // The connection dropped (T-423): the browser's own wording is no use to the author.
   if (error instanceof NetworkFailure) return t("assistantErrorUnreachable");
   // Refused at submit: the code and its resetAt are the answer's own (T-584).
-  if (error instanceof ApplicationGatewayError && Object.hasOwn(USAGE_MESSAGES, error.code)) {
+  if (error instanceof ApplicationGatewayError && isUsageRefusal(error.code)) {
     return usageRefusalMessage(error.code, error.params.resetAt, t, browserOffered);
   }
   const engineError = codedError(error, "engineError");
@@ -108,7 +111,7 @@ export function assistantErrorMessage(
     const jobError = codedError(error, "jobError");
     if (!jobError) return applicationErrorMessage(error);
     if (jobError.detail) console.warn("assistant job:", jobError.code, jobError.detail);
-    if (Object.hasOwn(USAGE_MESSAGES, jobError.code)) {
+    if (isUsageRefusal(jobError.code)) {
       return usageRefusalMessage(jobError.code, jobError.resetAt, t, browserOffered);
     }
     return t(JOB_MESSAGES[jobError.code] ?? "assistantJobErrorUnknown");

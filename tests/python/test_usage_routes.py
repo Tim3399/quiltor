@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import time
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -301,7 +302,8 @@ class UsageRouteTests(_UsageServer):
 
     def test_the_poll_refuses_an_unknown_and_an_ended_session(self):
         self.assertEqual(self.usage("no-such-session")[0], 401)
-        ended = self.auth.create_session("alice", "", "", ttl=-1)
+        ended = self.auth.create_session("alice", "", "", ttl=0.01)
+        time.sleep(0.05)
         self.assertEqual(self.usage(ended)[0], 401)
 
     def test_the_local_owner_is_not_metered(self):
