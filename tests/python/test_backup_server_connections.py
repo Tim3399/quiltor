@@ -7,6 +7,7 @@ second release of the slot raised a ValueError in place of the KeyboardInterrupt
 from __future__ import annotations
 
 import os
+import re
 import socket
 import socketserver
 import subprocess
@@ -26,7 +27,8 @@ from tests.python.test_audit268_backupserver_support import PUBLIC_URL, REFERENC
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 # The real server and its main(), with one interrupt where the accept thread starts the first
-# handler thread, after that thread has finished.
+# handler thread, after that thread has finished. It takes a free port itself and reports it
+# once it listens.
 INTERRUPTED_SERVER = """
 import sys, threading
 from pathlib import Path
@@ -34,6 +36,11 @@ sys.path.insert(0, str(Path.cwd()))
 from tests.python.module_loader import load_module_from_path
 server = load_module_from_path("quiltor_backup_interrupted", Path(sys.argv[1]))
 start = threading.Thread.start
+listen = server.Server.server_activate
+
+def listen_and_report(httpd):
+    listen(httpd)
+    print(f"test-port {httpd.server_address[1]}", flush=True)
 
 def interrupted(thread):
     start(thread)
@@ -42,8 +49,9 @@ def interrupted(thread):
         threading.Thread.start = start
         raise KeyboardInterrupt
 
+server.Server.server_activate = listen_and_report
 threading.Thread.start = interrupted
-sys.argv = ["server.py", "--port", sys.argv[2]]
+sys.argv = ["server.py", "--port", "0"]
 server.main()
 """
 
@@ -73,9 +81,14 @@ class InterruptedAcceptTests(unittest.TestCase):
             started(start, thread)
             raise raised
 
+        # Caught whole: unittest lets a KeyboardInterrupt end the run instead of the test.
+        outcome = None
         with patch.object(threading.Thread, "start", interrupted):
-            with self.assertRaises(expected):
+            try:
                 httpd.process_request(request, ("127.0.0.1", 1))
+            except BaseException as error:
+                outcome = type(error)
+        self.assertIs(outcome, expected)
         self.assertEqual(httpd._thread_slots._value, before)
 
     @staticmethod
@@ -107,9 +120,6 @@ class InterruptedServerTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
         kept = {k: v for k, v in os.environ.items() if not k.startswith("QUILTOR_")}
         environment = {
             **kept,
@@ -126,14 +136,14 @@ class InterruptedServerTests(unittest.TestCase):
         log = root / "server.log"
         with log.open("wb") as output:
             process = subprocess.Popen(
-                [sys.executable, "-c", INTERRUPTED_SERVER, str(REFERENCE_SERVER), str(port)],
+                [sys.executable, "-c", INTERRUPTED_SERVER, str(REFERENCE_SERVER)],
                 cwd=REPO_ROOT,
                 env=environment,
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
         try:
-            self.send_one_request(process, port, log)
+            self.send_one_request(self.reported_port(process, log))
             try:
                 code = process.wait(timeout=20)
             except subprocess.TimeoutExpired:
@@ -145,17 +155,22 @@ class InterruptedServerTests(unittest.TestCase):
             process.kill()
             process.wait(timeout=20)
 
-    def send_one_request(self, process: subprocess.Popen, port: int, log: Path) -> None:
+    def reported_port(self, process: subprocess.Popen, log: Path) -> int:
+        """The port this server listens on, as it says so itself."""
         deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and process.poll() is None:
-            try:
-                with socket.create_connection(("127.0.0.1", port), timeout=5) as client:
-                    client.sendall(b"GET /v1/account HTTP/1.0\r\n\r\n")
-                    client.recv(200)
-                return
-            except OSError:
-                time.sleep(0.05)
-        self.fail("the server did not start: " + log.read_text(errors="replace"))
+        while True:
+            ended = process.poll() is not None
+            text = log.read_text(errors="replace")
+            if found := re.search(r"test-port (\d+)\n", text):
+                return int(found[1])
+            if ended or time.monotonic() > deadline:
+                self.fail("the server never listened: " + text)
+            time.sleep(0.01)
+
+    def send_one_request(self, port: int) -> None:
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+            client.sendall(b"GET /v1/account HTTP/1.0\r\n\r\n")
+            client.recv(200)
 
 
 if __name__ == "__main__":
