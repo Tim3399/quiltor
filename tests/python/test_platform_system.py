@@ -174,6 +174,36 @@ class ContractCompletenessTests(unittest.TestCase):
         self.assertEqual(spawned.call_args.args[0], ["open", str(folder)])
 
 
+class WindowsProcessStartTests(unittest.TestCase):
+    """The Windows start token is what tells a reused PID from its earlier owner (T-494).
+
+    kernel32 is faked so that the claim holds on whatever system runs the suite."""
+
+    def _start_of(self, high: int, low: int) -> str | None:
+        def times(_handle, created, *_others):
+            created._obj.dwHighDateTime, created._obj.dwLowDateTime = high, low
+            return 1
+
+        def still_running(_handle, exit_code):
+            exit_code._obj.value = 259
+            return 1
+
+        with (
+            patch("sys.platform", "win32"),
+            patch("ctypes.WinDLL", create=True) as dll,
+        ):
+            dll.return_value.GetProcessTimes.side_effect = times
+            dll.return_value.GetExitCodeProcess.side_effect = still_running
+            return windows.process_start(12345)
+
+    def test_processes_created_at_different_times_have_different_starts(self):
+        first = self._start_of(1, 5)
+        self.assertIsNotNone(first)
+        self.assertEqual(self._start_of(1, 5), first)
+        later_low, later_high = self._start_of(1, 6), self._start_of(2, 5)
+        self.assertEqual(len({first, later_low, later_high}), 3, (first, later_low, later_high))
+
+
 class NoOsBranchingOutsideThePlatformPackageTests(unittest.TestCase):
     """The rule that makes the platform boundary worth having.
 
