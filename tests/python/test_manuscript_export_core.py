@@ -11,6 +11,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application.manuscript_export import ExportLimitExceeded, InvalidExportContent
+from quiltor.domain.text_offsets import utf16_length
 from quiltor.infrastructure.exporting import _manuscript as core
 from quiltor.infrastructure.exporting._manuscript import ExportChapter
 from quiltor.infrastructure.exporting.docx import serialize_docx
@@ -238,6 +239,17 @@ class ManuscriptExportCoreTests(unittest.TestCase):
         )
         self.assertEqual(list(core.formatted_runs("", ())), [])
 
+    def test_utf16_length_counts_as_javascript_does(self):
+        for text, length in (
+            ("", 0),
+            ("aß中", 3),
+            ("😀a", 3),
+            ("\ud800", 1),
+            ("\ude00😀\ud83d", 4),
+        ):
+            with self.subTest(text=ascii(text)):
+                self.assertEqual(utf16_length(text), length)
+
     def test_utf16_primitives_preserve_sparse_and_nonboundary_offset_behavior(self):
         self.assertEqual(core._python_indexes("", {0, 1}), {0: 0})
         self.assertEqual(core._python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5})
@@ -247,7 +259,7 @@ class ManuscriptExportCoreTests(unittest.TestCase):
             [True, True, False, True, False, True, True],
         )
         # A full-width letter lies above the surrogates and is one unit.
-        self.assertTrue(core._utf16_boundary("ＡＢ".encode("utf-16-le"), 1))
+        self.assertTrue(core._utf16_boundary("\uff21\uff22".encode("utf-16-le"), 1))
 
 
 if __name__ == "__main__":
