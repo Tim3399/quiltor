@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.infrastructure.persistence.sqlite import config, schema, world_catalog
+from quiltor.infrastructure.persistence.sqlite import config, schema, world_catalog, world_purge
 
 _REAL_UNLINK = Path.unlink
 STAMP = "pre-migration-v14-20260101-120000-000001"
@@ -98,13 +98,13 @@ class WorldPurgeOrderTests(unittest.TestCase):
         database = world_catalog.world_db_path(world_id, paths=self.paths)
         with self._held(copies[0]), patch("time.sleep"):
             with self.assertRaises(OSError) as raised:
-                world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+                world_purge.purge_world(world_id, self.owner, paths=self.paths)
             self.assertEqual(raised.exception.errno, errno.EBUSY)
             # The database is still there, and the world is still in the trash.
             self.assertTrue(database.exists())
             self.assertEqual(self._trash(), [world_id])
         # Released: the same call removes everything.
-        self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+        self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         self.assertEqual(self._left(world_id), [])
         self.assertEqual(self._trash(), [])
 
@@ -124,7 +124,7 @@ class WorldPurgeOrderTests(unittest.TestCase):
             _REAL_UNLINK(path, missing_ok=missing_ok)
 
         with patch.object(Path, "unlink", unlink), self.assertRaises(Stopped):
-            world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+            world_purge.purge_world(world_id, self.owner, paths=self.paths)
         # The copies are gone, the world and its content are not.
         self.assertEqual([n for n in self._left(world_id) if ".pre-migration-" in n], [])
         self.assertEqual(self._trash(), [world_id])
@@ -134,7 +134,7 @@ class WorldPurgeOrderTests(unittest.TestCase):
         self.assertEqual([(w["id"], w["title"]) for w in listed], [(world_id, "Der Hafen")])
         # ... or purged after another trip to the trash.
         world_catalog.delete_world(world_id, self.owner, paths=self.paths)
-        self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+        self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         self.assertEqual(self._left(world_id), [])
 
     def test_the_purge_finishes_after_a_stop_without_restoring(self) -> None:
@@ -148,15 +148,15 @@ class WorldPurgeOrderTests(unittest.TestCase):
             _REAL_UNLINK(path, missing_ok=missing_ok)
 
         with patch.object(Path, "unlink", unlink), self.assertRaises(RuntimeError):
-            world_catalog.purge_world(world_id, self.owner, paths=self.paths)
-        self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+            world_purge.purge_world(world_id, self.owner, paths=self.paths)
+        self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         self.assertEqual(self._left(world_id), [])
 
     # ------------------------------------------------------------------ what goes, what stays
     def test_the_interrupted_temporary_copy_and_its_journals_go_too(self) -> None:
         world_id = self._trashed_world()
         self._copy_files(world_id)
-        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+        world_purge.purge_world(world_id, self.owner, paths=self.paths)
         self.assertEqual(self._left(world_id), [])
 
     def test_the_copy_of_another_world_stays(self) -> None:
@@ -165,7 +165,7 @@ class WorldPurgeOrderTests(unittest.TestCase):
         # An id that shares its first 31 characters with the purged one.
         near = world_id[:-1] + ("0" if world_id[-1] != "0" else "1")
         stays = self._copy_files(other) + self._copy_files(near)
-        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+        world_purge.purge_world(world_id, self.owner, paths=self.paths)
         self.assertTrue(all(path.exists() for path in stays))
         self.assertEqual(self._trash(), [other])
 
@@ -180,7 +180,7 @@ class WorldPurgeOrderTests(unittest.TestCase):
             path = self.paths.worlds / name
             path.write_bytes(b"x")
             stays.append(path)
-        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+        world_purge.purge_world(world_id, self.owner, paths=self.paths)
         self.assertTrue(all(path.exists() for path in stays))
 
     # ------------------------------------------------------------------ the names the migration gives
@@ -219,7 +219,7 @@ class WorldPurgeOrderTests(unittest.TestCase):
                 path.write_bytes(b"the old text of the world")
                 files.append(path)
         self.assertEqual(len({path.name for path in files}), 8)
-        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+        world_purge.purge_world(world_id, self.owner, paths=self.paths)
         self.assertEqual([path.name for path in files if path.exists()], [])
         self.assertTrue(all(path.exists() for path in stays))
 

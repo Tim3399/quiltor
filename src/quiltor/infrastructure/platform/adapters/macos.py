@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from quiltor.infrastructure.platform.adapters.linux import ps_start
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
@@ -85,10 +86,7 @@ def in_os_app_package() -> bool:
 
 def process_start(pid: int) -> str | None:
     """macOS has no /proc: the start `ps` reports."""
-    started = subprocess.run(
-        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
-    ).stdout.strip()
-    return started or None
+    return ps_start(pid)
 
 
 def os_name() -> str:

@@ -19,6 +19,7 @@ from quiltor.application.manuscript_import import (
     UnsupportedManuscriptContent,
 )
 from quiltor.domain.text_offsets import utf16_length
+from quiltor.infrastructure.importing.archive_members import safe_member
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -80,7 +81,7 @@ def _docx_parts(payload: bytes):
         for member in members:
             if member.flag_bits & 1:
                 raise InvalidManuscriptFile("Encrypted DOCX files are not supported.")
-            if not _safe_member(member.filename):
+            if not safe_member(member.filename):
                 raise InvalidManuscriptFile("The DOCX contains an unsafe archive member.")
             expanded += member.file_size
             if expanded > MAX_EXPANDED_BYTES:
@@ -95,13 +96,6 @@ def _docx_parts(payload: bytes):
                 warnings["footnotes_endnotes"] += _real_notes(_read_xml(archive, part), tag)
         package_title = _core_title(archive) if "docProps/core.xml" in names else ""
         return document, styles, warnings, package_title
-
-
-def _safe_member(name: str) -> bool:
-    if not name or "\\" in name or name.startswith("/"):
-        return False
-    path = PurePosixPath(name)
-    return not path.is_absolute() and all(part not in {"", ".", ".."} for part in path.parts)
 
 
 def _read_xml(archive: zipfile.ZipFile, name: str) -> ET.Element:

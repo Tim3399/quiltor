@@ -809,6 +809,49 @@ class PreflightContractTests(unittest.TestCase):
         pinned_tools.assert_called_once_with()
 
 
+class RegenerateDependencyLocksTests(unittest.TestCase):
+    def test_writing_records_the_digest_of_each_written_lock(self):
+        content = b"example==1.0.0\n"
+        record = {
+            "name": "example",
+            "path": "distribution/example.lock",
+            "sha256": "stale",
+            "pythonEnvironment": {"version": "3.12.10"},
+            "pythonPlatform": "platform-independent",
+            "sources": ["pyproject.toml"],
+            "extras": [],
+        }
+        generator = {"tool": "uv", "version": "1.2.3", "excludeNewer": "2026-01-01T00:00:00Z"}
+
+        def resolve(command, **_options):
+            Path(command[command.index("--output-file") + 1]).write_bytes(content)
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            contract_path = root / "dependency-locks.json"
+            contract_path.write_text(
+                json.dumps({"schemaVersion": 2, "generator": generator, "locks": [record]}),
+                encoding="utf-8",
+            )
+            toolchain_path = root / "toolchains.json"
+            toolchain_path.write_text(
+                json.dumps({"schemaVersion": 2, "dependencyLockGenerator": {"uv": "1.2.3"}}),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(regenerate_dependency_locks, "REPO_ROOT", root),
+                patch.object(regenerate_dependency_locks, "CONTRACT_PATH", contract_path),
+                patch.object(regenerate_dependency_locks, "TOOLCHAIN_PATH", toolchain_path),
+                patch.object(regenerate_dependency_locks, "_uv_executable", return_value="uv"),
+                patch.object(regenerate_dependency_locks.subprocess, "run", side_effect=resolve),
+            ):
+                regenerate_dependency_locks.regenerate(check=False)
+            written = json.loads(contract_path.read_text(encoding="utf-8"))
+            self.assertEqual((root / record["path"]).read_bytes(), content)
+            self.assertEqual(written["locks"][0]["sha256"], hashlib.sha256(content).hexdigest())
+
+
 class ReleaseManifestTests(unittest.TestCase):
     MARKERS: ClassVar[dict[str, str]] = {
         "macos_direct": "distribution/release-targets/macos-direct.enabled",
@@ -1106,6 +1149,17 @@ class ReleaseManifestTests(unittest.TestCase):
             (artifact_root / f"quiltor-{version}.tar.gz").write_bytes(b"tampered")
             with self.assertRaisesRegex(release_manifest.ManifestError, "digest"):
                 release_manifest.verify(manifest_path, artifact_root, revision, repo_root)
+
+    def test_unreadable_artifact_is_refused_as_a_manifest_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # a missing file, and a directory where a file is expected
+            for path in (Path(directory) / "absent.whl", Path(directory)):
+                with self.subTest(path=path.name):
+                    with self.assertRaises(Exception) as caught:
+                        release_manifest._sha256(path)
+                    self.assertIsInstance(caught.exception, release_manifest.ManifestError)
+                    self.assertIn(f"cannot hash release artifact {path}: ", str(caught.exception))
+                    self.assertIsInstance(caught.exception.__cause__, OSError)
 
     def test_wheel_digest_is_verified_before_publication(self):
         with tempfile.TemporaryDirectory() as directory:
