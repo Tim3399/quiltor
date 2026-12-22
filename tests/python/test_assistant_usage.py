@@ -10,6 +10,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -269,6 +270,38 @@ class ReserveAndSettleTests(LedgerTestCase):
         self.assertEqual(totals.user_day_micro, 30 + 9)
         self.assertEqual(totals.user_period_micro, 700 + 30 + 9)
         self.assertEqual(totals.host_period_micro, 700 + 30 + 200)
+
+    def test_a_call_without_windows_is_recorded_and_nothing_is_summed(self) -> None:
+        with patch.object(self.ledger, "_totals", side_effect=AssertionError("summed")):
+            reservation = self.ledger.reserve(
+                owner_sub=ALICE,
+                host=HOST,
+                job_id="job-1",
+                call_no=1,
+                model="model-x",
+                held_micro=0,
+                price_version="unmetered",
+                runner="runner-a",
+                windows=None,
+                admit=lambda totals: "refused",
+            )
+        self.assertIsNone(reservation.refusal)
+        self.assertIsNone(reservation.totals)
+        self.assertEqual(self.row(present(reservation.call_id))["state"], "open")
+
+    def test_the_totals_of_one_account_read_only_its_own_rows(self) -> None:
+        self.clock.moment = at("2026-11-30T23:00:00")
+        self.ledger.settle(self.held(held=1), None, 1, "ok")
+        self.clock.moment = at("2026-12-20T10:00:00")
+        self.ledger.settle(self.held(held=50), None, 20, "ok")
+        self.clock.moment = at("2026-12-21T10:00:00")
+        self.held(held=300)
+        self.held(held=5_000, owner="bob")
+        windows = windows_at(self.clock.moment)
+        starts = (windows.user_day_start, windows.user_period_start)
+        self.assertEqual(self.ledger.user_totals(ALICE, *starts), (300, 320))
+        totals = self.ledger.totals(ALICE, HOST, windows)
+        self.assertEqual((totals.user_day_micro, totals.user_period_micro), (300, 320))
 
     def test_settle_records_tokens_cost_and_outcome(self) -> None:
         call_id = self.held(held=900)

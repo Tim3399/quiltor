@@ -28,13 +28,16 @@ Ledger API (fixed by D-584-a; parts b, c and g build on it):
   hold), calls `admit(totals)`, and either returns the refusal without inserting a row or
   inserts an `open` row and returns its id. `before_insert`, when set, runs between the sum
   and the insert inside the transaction (a test hook for the race test of part c).
+  `windows=None` records a call without limits: no sum, `admit` is not called.
 * `settle(call_id, tokens, cost_micro, outcome)`: an open row becomes `settled`.
 * `abandon_runner(runner)`: open rows of a runner that has ended become `abandoned`
   (used with the queue's `release_ended`, which knows which runners ended).
   `abandon_open(alive_runner)`: open rows of every other runner become `abandoned`; only
   for a process that runs alone on the data folder (the queue's `recover_on_start`).
   Neither touches a row of a runner that is alive.
-* `totals(owner_sub, host, windows)`: the read `reserve` uses, and the usage route.
+* `totals(owner_sub, host, windows)`: the read `reserve` uses.
+* `user_totals(owner_sub, day_start, period_start)`: one account's day and period, for the
+  usage route; reads no other account's rows.
 * `fold(before_period_start, keep_totals_months, now, period_start_of)`: detail rows that
   started before `before_period_start` are added to `usage_periods` and deleted; totals of
   periods before the one that holds `now` minus `keep_totals_months` months are deleted.
@@ -67,6 +70,9 @@ ABANDONED = "abandoned"
 OUTCOMES = frozenset({"ok", "incomplete", "timeout", "error", "refused_limit"})
 
 _TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
+
+#: What a row counts in a sum: its hold while it is open, then its cost.
+_COST = "CASE WHEN state='open' THEN held_micro ELSE cost_micro END"
 
 
 def ledger_path(data_dir: Path) -> Path:
@@ -178,7 +184,8 @@ class Reservation[R]:
 
     call_id: int | None
     refusal: R | None
-    totals: UsageTotals
+    #: None when the call was recorded without limits.
+    totals: UsageTotals | None
 
 
 @dataclass(frozen=True)
@@ -256,15 +263,14 @@ class AssistantUsageLedger:
     def _totals(
         conn: sqlite3.Connection, owner_sub: str, host: str, windows: UsageWindows
     ) -> UsageTotals:
-        cost = "CASE WHEN state='open' THEN held_micro ELSE cost_micro END"
         row = conn.execute(
             f"""
             SELECT
-              COALESCE(SUM(CASE WHEN owner_sub=? AND started_at>=? THEN {cost} END), 0)
+              COALESCE(SUM(CASE WHEN owner_sub=? AND started_at>=? THEN {_COST} END), 0)
                 AS user_day,
-              COALESCE(SUM(CASE WHEN owner_sub=? AND started_at>=? THEN {cost} END), 0)
+              COALESCE(SUM(CASE WHEN owner_sub=? AND started_at>=? THEN {_COST} END), 0)
                 AS user_period,
-              COALESCE(SUM(CASE WHEN host=? AND started_at>=? THEN {cost} END), 0)
+              COALESCE(SUM(CASE WHEN host=? AND started_at>=? THEN {_COST} END), 0)
                 AS host_period
             FROM usage_calls
             WHERE started_at >= ?
@@ -296,6 +302,28 @@ class AssistantUsageLedger:
         with self._connection() as conn:
             return self._totals(conn, owner_sub, host, windows)
 
+    def user_totals(
+        self, owner_sub: str, day_start: datetime, period_start: datetime
+    ) -> tuple[int, int]:
+        """The cost of one account's day and period, from its own rows only."""
+        with self._connection() as conn:
+            row = conn.execute(
+                f"""
+                SELECT
+                  COALESCE(SUM(CASE WHEN started_at>=? THEN {_COST} END), 0) AS user_day,
+                  COALESCE(SUM(CASE WHEN started_at>=? THEN {_COST} END), 0) AS user_period
+                FROM usage_calls INDEXED BY usage_calls_owner_started
+                WHERE owner_sub=? AND started_at>=?
+                """,  # noqa: S608 - the interpolated text is a constant expression
+                (
+                    _stamp(day_start),
+                    _stamp(period_start),
+                    owner_sub,
+                    _stamp(min(day_start, period_start)),
+                ),
+            ).fetchone()
+        return int(row["user_day"]), int(row["user_period"])
+
     # -- writes ----------------------------------------------------------------------------
 
     def reserve[R](
@@ -309,23 +337,26 @@ class AssistantUsageLedger:
         held_micro: int,
         price_version: str,
         runner: str,
-        windows: UsageWindows,
+        windows: UsageWindows | None,
         admit: Callable[[UsageTotals], R | None],
     ) -> Reservation[R]:
         """Hold `held_micro` for one call, if `admit` lets the totals through.
 
         The sum, the decision and the insert are one `BEGIN IMMEDIATE` transaction: a second
-        reservation waits for this one and then sees its hold.
+        reservation waits for this one and then sees its hold. Without `windows` the call is
+        only recorded: nothing is summed and `admit` is not asked.
         """
         if held_micro < 0:
             raise ValueError("held_micro must not be negative.")
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            totals = self._totals(conn, owner_sub, host, windows)
-            refusal = admit(totals)
-            if refusal is not None:
-                conn.rollback()
-                return Reservation(call_id=None, refusal=refusal, totals=totals)
+            totals = None
+            if windows is not None:
+                totals = self._totals(conn, owner_sub, host, windows)
+                refusal = admit(totals)
+                if refusal is not None:
+                    conn.rollback()
+                    return Reservation(call_id=None, refusal=refusal, totals=totals)
             if self.before_insert is not None:
                 self.before_insert()
             cursor = conn.execute(
