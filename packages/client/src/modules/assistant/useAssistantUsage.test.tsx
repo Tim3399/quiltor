@@ -1,6 +1,7 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { STATUS_POLL_MS } from "../../shared/hooks/useStatusTick";
 import { useAssistantUsage } from "./useAssistantUsage";
 
 const METERED = {
@@ -9,7 +10,18 @@ const METERED = {
   month: { percent: 4, resetAt: "2027-01-04T00:00:00Z" },
 };
 
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+/** Lets the answer of a read arrive, then runs the status tick `times` times. */
+async function ticks(times: number) {
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  for (let tick = 0; tick < times; tick += 1) {
+    await act(() => vi.advanceTimersByTimeAsync(STATUS_POLL_MS));
+  }
+}
 
 describe("useAssistantUsage (T-584)", () => {
   it("shows nothing when the server does not meter", async () => {
@@ -51,4 +63,45 @@ describe("useAssistantUsage (T-584)", () => {
     rerender({ sending: false });
     await waitFor(() => expect(result.current).toBeNull());
   });
+
+  it("re-reads with the status tick while the server meters", async () => {
+    vi.useFakeTimers();
+    const usage = vi.spyOn(quiltorClient.application.assistant, "usage").mockResolvedValue(METERED);
+    renderHook(() => useAssistantUsage(true, false));
+    await ticks(2);
+    expect(usage).toHaveBeenCalledTimes(3);
+  });
+
+  it("stops polling an unmetered server, and reads again when a request ends", async () => {
+    vi.useFakeTimers();
+    const usage = vi
+      .spyOn(quiltorClient.application.assistant, "usage")
+      .mockResolvedValue({ metered: false });
+    const { rerender } = renderHook(({ sending }) => useAssistantUsage(true, sending), {
+      initialProps: { sending: false },
+    });
+    await ticks(2);
+    expect(usage).toHaveBeenCalledTimes(1);
+    rerender({ sending: true });
+    rerender({ sending: false });
+    expect(usage).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(["unauthorized", "not_found"] as const)(
+    "ends reading for good on %s",
+    async (category) => {
+      vi.useFakeTimers();
+      const usage = vi
+        .spyOn(quiltorClient.application.assistant, "usage")
+        .mockRejectedValue(new ApplicationGatewayError("Refused", "refused", { category }));
+      const { rerender } = renderHook(({ sending }) => useAssistantUsage(true, sending), {
+        initialProps: { sending: false },
+      });
+      await ticks(2);
+      rerender({ sending: true });
+      rerender({ sending: false });
+      await ticks(1);
+      expect(usage).toHaveBeenCalledTimes(1);
+    },
+  );
 });

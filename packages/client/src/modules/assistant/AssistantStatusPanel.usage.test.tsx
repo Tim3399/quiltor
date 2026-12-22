@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { CapabilitiesProvider } from "../../shared/capabilities";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
+import type { EngineChoice } from "./engines/useEngineChoice";
 import type { AssistantUsage } from "./model";
 
 const READY = { available: true, reason: "", installed: true, chunks: 3 };
@@ -21,7 +22,7 @@ function metered(day: number, month: number): AssistantUsage {
   };
 }
 
-function renderPanel(usage: AssistantUsage | null) {
+function renderPanel(usage: AssistantUsage | null, choice?: EngineChoice) {
   const { container } = render(
     <I18nProvider>
       <CapabilitiesProvider
@@ -34,6 +35,7 @@ function renderPanel(usage: AssistantUsage | null) {
           onRetry={vi.fn()}
           onInstall={vi.fn()}
           usage={usage}
+          choice={choice}
         />
       </CapabilitiesProvider>
     </I18nProvider>,
@@ -80,5 +82,20 @@ describe("the server engine's usage on a hosted server (T-584)", () => {
     const container = renderPanel(usage);
     expect(container.querySelector(".assistant-usage")).toBeNull();
     expect(screen.queryByText(/Kontingent/)).not.toBeInTheDocument();
+  });
+
+  // The share and the notice speak of the server engine only (F-584s3-8).
+  it("shows nothing while the browser engine is chosen", () => {
+    const container = renderPanel(metered(100, 100), {
+      available: ["server", "webllm"],
+      engine: "webllm",
+      slot: null,
+      browserUnsupported: false,
+      blocked: false,
+      choose: vi.fn(),
+      current: () => ({ engine: "webllm", slot: null }),
+    });
+    expect(container.querySelector(".assistant-usage")).toBeNull();
+    expect(container.querySelector(".assistant-usage-notice")).toBeNull();
   });
 });

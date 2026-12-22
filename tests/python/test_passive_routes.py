@@ -1,0 +1,77 @@
+"""The polls of an open assistant drawer keep no login alive (T-584, F-584s3-3).
+
+Routes registered `passive` answer with the session as it stands: no token refresh, no new
+session. Every other request still refreshes a due token and ends a login the provider ended.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from typing import cast
+from unittest.mock import MagicMock, patch
+
+import _isolation  # noqa: F401
+
+from quiltor.infrastructure.identity.runtime import TokenEndpointRejected
+from tests.python.narrowing import present
+from tests.python.test_usage_routes import _UsageServer
+
+
+class PassivePollTests(_UsageServer):
+    def setUp(self) -> None:
+        super().setUp()
+        # The fixture's assistant is a mock; the status route sends what it answers.
+        runtime = cast(MagicMock, self.application.assistant)
+        runtime.status.return_value = {"available": True, "reason": ""}
+        self.world_id = self.world()
+        self.polls = ("/api/assistant/usage", f"/api/assistant/status?world={self.world_id}")
+
+    def get(self, path: str, session: str | None = None):
+        status, _, raw, cookies = self._request(
+            "GET", path, cookies={"quiltor_session": session or self.session}
+        )
+        return status, json.loads(raw), cookies
+
+    def expire_access_token(self) -> None:
+        self.auth.store_session_tokens(
+            self.session, {"access_token": "a", "refresh_token": "r", "expires_in": 1}
+        )
+
+    def test_the_polls_neither_refresh_the_tokens_nor_extend_the_session(self):
+        self.expire_access_token()
+        before = present(self.auth.get_session(self.session))
+        with patch.object(
+            self.auth, "refresh_tokens", return_value={"access_token": "b", "expires_in": 3600}
+        ) as refresh:
+            for path in self.polls:
+                with self.subTest(path=path):
+                    status, body, cookies = self.get(path)
+                    self.assertEqual((status, body["ok"]), (200, True))
+                    self.assertEqual(refresh.call_count, 0)
+                    self.assertEqual(cookies, [])
+                    after = present(self.auth.get_session(self.session))
+                    self.assertEqual(after.expires_at, before.expires_at)
+                    self.assertEqual(after.access_expires_at, before.access_expires_at)
+            # The same session on any other request is refreshed: the token was due.
+            self.get("/api/worlds")
+            self.assertEqual(refresh.call_count, 1)
+
+    def test_an_ended_login_meets_the_sign_in_on_the_next_real_request(self):
+        self.expire_access_token()
+        ended = TokenEndpointRejected("invalid_grant")
+        with patch.object(self.auth, "refresh_tokens", side_effect=ended):
+            # A poll cannot notice: it does not ask the provider.
+            self.assertEqual(self.get(self.polls[1])[0], 200)
+            self.assertEqual(self.get("/api/worlds")[0], 401)
+        for path in self.polls:
+            with self.subTest(path=path):
+                self.assertEqual(self.get(path)[0], 401)
+
+    def test_the_polls_refuse_an_unknown_and_an_expired_session(self):
+        expired = self.auth.create_session("alice", "", "", ttl=0.01)
+        time.sleep(0.05)
+        for path in self.polls:
+            for session in ("no-such-session", expired):
+                with self.subTest(path=path, session=session):
+                    self.assertEqual(self.get(path, session)[0], 401)

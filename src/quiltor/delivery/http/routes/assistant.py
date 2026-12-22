@@ -24,7 +24,7 @@ from quiltor.modules.assistant.ports import ClientJobRunning
 from quiltor.modules.assistant.usage_meter import UsageMeter
 
 
-@get("/api/assistant/status", world=True)
+@get("/api/assistant/status", world=True, passive=True)
 def status(handler, request: Request, app) -> None:
     if app.identity.multi_user and not app.identity.is_premium(request.session):
         # Without the role there is no assistant to describe, so nothing of the
@@ -71,12 +71,12 @@ def status(handler, request: Request, app) -> None:
 
 
 def _usage_meter(app) -> UsageMeter | None:
-    """The meter of a hosted deployment; None for the local owner (T-584, F-584-1)."""
+    """The meter of a hosted deployment; None where none was composed (T-584, F-584-1)."""
     meter = getattr(app.assistant_jobs, "usage_meter", None)
-    return meter if app.identity.multi_user and isinstance(meter, UsageMeter) else None
+    return meter if isinstance(meter, UsageMeter) else None
 
 
-@get("/api/assistant/usage")
+@get("/api/assistant/usage", passive=True)
 def usage(handler, request: Request, app) -> None:
     """The share of the day and month limit used, never an amount (T-584, A-10 3.4).
 

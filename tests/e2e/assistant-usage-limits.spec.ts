@@ -1,6 +1,12 @@
 import type { Locator, Page } from "@playwright/test";
 import { seedExampleWorld } from "./support/example-world";
-import { type HostedUsage, NEARLY_SPENT, SPENT, startHostedUsage } from "./support/hosted-usage";
+import {
+  DAY_RESET,
+  type HostedUsage,
+  NEARLY_SPENT,
+  SPENT,
+  startHostedUsage,
+} from "./support/hosted-usage";
 import { expect, test as base } from "./support/world-fixture";
 
 /**
@@ -25,13 +31,11 @@ const test = base.extend<object, { hosted: HostedUsage }>({
   baseURL: async ({ hosted }, use) => use(hosted.quiltorUrl),
 });
 
-/** The next midnight UTC, when the day of the ledger ends, as the page writes it. */
-async function tomorrow(page: Page): Promise<string> {
-  const now = new Date();
-  const reset = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+/** The reset of the meter's day, as the page writes it. */
+async function dayReset(page: Page): Promise<string> {
   return page.evaluate(
     (iso) => new Date(iso).toLocaleString("de", { dateStyle: "medium", timeStyle: "short" }),
-    reset.toISOString(),
+    DAY_RESET,
   );
 }
 
@@ -58,7 +62,7 @@ test("An account near its day limit sees its share and the notice", async ({ pag
   await expect(drawer.getByText("Heute 85 % · diesen Monat 8 % genutzt")).toBeVisible();
   await expect(
     drawer.getByText(
-      `Du hast heute schon 85 % deines Kontingents für die Server-KI genutzt. Es beginnt am ${await tomorrow(page)} neu.`,
+      `Du hast heute schon 85 % deines Kontingents für die Server-KI genutzt. Es beginnt am ${await dayReset(page)} neu.`,
     ),
   ).toBeVisible();
 });
@@ -84,9 +88,10 @@ test("A spent account is refused with its reset time", async ({ page, hosted }) 
     params: { scope: "day" },
   });
 
+  // No browser engine is on offer here, so the refusal does not speak of one (F-584-12).
   await expect(
     drawer.getByText(
-      `Dein Kontingent für die Server-KI ist aufgebraucht. Am ${await tomorrow(page)} steht sie dir wieder zur Verfügung. Die KI im Browser ist davon nicht betroffen.`,
+      `Dein Kontingent für die Server-KI ist aufgebraucht. Am ${await dayReset(page)} steht sie dir wieder zur Verfügung.`,
     ),
   ).toBeVisible();
 });

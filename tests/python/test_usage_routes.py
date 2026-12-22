@@ -310,20 +310,13 @@ class UsageRouteTests(_UsageServer):
         self.meter.limits = UsageLimitsSource(None, SilentLogger())
         self.assertEqual(self.usage()[:2], (200, {"ok": True, "metered": False}))
 
-    def test_the_poll_does_not_extend_the_session(self):
-        before = present(self.auth.get_session(self.session))
-        status, _, cookies = self.usage()
-        self.assertEqual(status, 200)
-        self.assertEqual(cookies, [])
-        after = present(self.auth.get_session(self.session))
-        self.assertEqual(after.expires_at, before.expires_at)
-
     def test_the_local_owner_is_not_metered(self):
         sent: list[Any] = []
         handler = SimpleNamespace(send_json=lambda payload, *args: sent.append(payload))
         local = SimpleNamespace(
             identity=SimpleNamespace(multi_user=False, is_premium=lambda session: True),
-            assistant_jobs=self.runner,
+            # No meter is composed for a single local owner (test_usage_meter).
+            assistant_jobs=SimpleNamespace(usage_meter=None),
         )
         assistant_routes.usage(handler, cast(Any, SimpleNamespace(session=None)), local)
         self.assertEqual(sent, [{"ok": True, "metered": False}])

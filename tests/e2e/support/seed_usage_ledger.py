@@ -1,15 +1,15 @@
 """Write settled calls into a data folder's usage ledger before its server starts (T-584).
 
-    PYTHONPATH=<repository root>/src python seed_usage_ledger.py <data dir> <host> <sub>=<micro> ...
+    PYTHONPATH=<repository root>/src python seed_usage_ledger.py <data dir> <host> <ISO time> <sub>=<micro> ...
 
-One settled call per account, dated now, at the given cost in micro-dollars: the ledger the server
+One settled call per account, dated at the given time, at the given cost in micro-dollars: the ledger the server
 then reads is a real one, filled the way a metered call fills it.
 """
 
 from __future__ import annotations
 
 import sys
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from quiltor.infrastructure.persistence.assistant_usage import (
@@ -20,9 +20,9 @@ from quiltor.infrastructure.persistence.assistant_usage import (
 from quiltor.modules.assistant.usage_cost import UsageTokens
 
 if __name__ == "__main__":
-    data, host, *spends = sys.argv[1:]
-    ledger = AssistantUsageLedger(ledger_path(Path(data)))
-    now = datetime.now(UTC)
+    data, host, at, *spends = sys.argv[1:]
+    now = datetime.fromisoformat(at)
+    ledger = AssistantUsageLedger(ledger_path(Path(data)), clock=lambda: now)
     for number, spend in enumerate(spends, start=1):
         sub, micro = spend.split("=")
         reservation = ledger.reserve(

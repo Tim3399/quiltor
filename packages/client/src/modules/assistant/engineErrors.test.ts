@@ -42,7 +42,7 @@ describe("usage refusals (T-584)", () => {
     "words a %s refused at submit with its reset time and the browser engine",
     (code, status, params, words_) => {
       const error = new ApplicationGatewayError("Too many requests", code, { params, status });
-      expect(assistantErrorMessage(error, words as never)).toBe(
+      expect(assistantErrorMessage(error, words as never, true)).toBe(
         `${words_} assistantUsageResetAt(${time}) assistantUsageBrowserUnaffected`,
       );
     },
@@ -53,7 +53,7 @@ describe("usage refusals (T-584)", () => {
     ["assistant.usage_unavailable", "assistantUsageUnavailable"],
   ])("words %s without a reset time, the server sends none", (code, words_) => {
     const error = new ApplicationGatewayError("Refused", code, { params: {} });
-    expect(assistantErrorMessage(error, words as never)).toBe(
+    expect(assistantErrorMessage(error, words as never, true)).toBe(
       `${words_} assistantUsageBrowserUnaffected`,
     );
   });
@@ -62,8 +62,21 @@ describe("usage refusals (T-584)", () => {
     const error = new ApplicationGatewayError("Assistant request failed.", "rate_limited", {
       params: { jobError: { code: "assistant.quota_exceeded", resetAt: RESET } },
     });
-    expect(assistantErrorMessage(error, words as never)).toBe(
+    expect(assistantErrorMessage(error, words as never, true)).toBe(
       `assistantUsageQuota assistantUsageResetAt(${time}) assistantUsageBrowserUnaffected`,
+    );
+  });
+
+  it("leaves the browser engine out where none is offered", () => {
+    const submit = new ApplicationGatewayError("Refused", "assistant.account_blocked", {
+      params: {},
+    });
+    const job = new ApplicationGatewayError("Assistant request failed.", "rate_limited", {
+      params: { jobError: { code: "assistant.quota_exceeded", resetAt: RESET } },
+    });
+    expect(assistantErrorMessage(submit, words as never)).toBe("assistantUsageBlocked");
+    expect(assistantErrorMessage(job, words as never)).toBe(
+      `assistantUsageQuota assistantUsageResetAt(${time})`,
     );
   });
 
@@ -73,7 +86,7 @@ describe("usage refusals (T-584)", () => {
     });
     const german = (name: string, params?: Record<string, string | number>) =>
       translateUiMessage("de", name as never, params);
-    expect(assistantErrorMessage(error, german)).toBe(
+    expect(assistantErrorMessage(error, german, true)).toBe(
       `Dein Kontingent für die Server-KI ist aufgebraucht. Am ${time} steht sie dir wieder zur Verfügung. Die KI im Browser ist davon nicht betroffen.`,
     );
   });

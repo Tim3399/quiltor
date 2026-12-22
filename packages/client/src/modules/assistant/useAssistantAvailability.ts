@@ -26,7 +26,8 @@ export type AssistantInstallState = {
 /**
  * `open` is whether the drawer is open. The 15 s status tick runs only then, plus one
  * re-read when the window gains focus or becomes visible: a tick that outlives the
- * drawer would keep the OIDC session alive past its idle limit (D-T-217-1). A 401 or
+ * drawer would keep the OIDC session alive past its idle limit (D-T-217-1; the status route
+ * itself refreshes no token, T-584). A 401 or
  * 404 ends re-reading for good. The install poll below is exempt: it runs only while
  * an installation is running, which ends on its own.
  */
