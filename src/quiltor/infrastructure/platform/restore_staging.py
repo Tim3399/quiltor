@@ -9,7 +9,8 @@ marker is gone. A restore folder without a marker (Quiltor 3.26.2 and 3.26.3 mad
 only after a week: nobody else uses these two prefixes, no restore runs that long, and leaving it
 would leave a whole world database readable in the shared temp for everyone the old versions hit.
 No version left a `quiltor-copy-*` folder unmarked, so one without a valid marker is never removed:
-it may be a copy a person made.
+it may be a copy a person made. The same holds for `quiltor-pdf-*`, the folder a PDF export prints
+into (T-606).
 """
 
 from __future__ import annotations
@@ -33,7 +34,9 @@ from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
 RESTORE_PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
 #: A pull, a new version, a chapter read from a version.
 COPY_PREFIX = "quiltor-copy-"
-PREFIXES = (*RESTORE_PREFIXES, COPY_PREFIX)
+#: The file a PDF export prints into.
+PDF_PREFIX = "quiltor-pdf-"
+PREFIXES = (*RESTORE_PREFIXES, COPY_PREFIX, PDF_PREFIX)
 MARKER = "quiltor-owner.json"
 #: Ours is under 100 bytes; a longer one is cut off here and so is not valid.
 MAX_MARKER_BYTES = 4096
@@ -87,6 +90,15 @@ def restore_staging(prefix: str) -> Iterator[str]:
         owner = {"pid": os.getpid(), "started": None if started == UNREADABLE else started}
         (Path(directory) / MARKER).write_text(json.dumps(owner), encoding="utf-8")
         yield directory
+
+
+@contextmanager
+def pdf_scratch() -> Iterator[Path]:
+    """The empty file a renderer prints into; the sweep removes one a hard end left."""
+    with restore_staging(PDF_PREFIX) as directory:
+        target = Path(directory) / "book.pdf"
+        target.touch(mode=0o600)
+        yield target
 
 
 @dataclass
@@ -169,10 +181,12 @@ __all__ = [
     "COPY_PREFIX",
     "MARKER",
     "MIN_AGE_SECONDS",
+    "PDF_PREFIX",
     "PREFIXES",
     "UNMARKED_MIN_AGE_SECONDS",
     "UNREADABLE",
     "Swept",
+    "pdf_scratch",
     "process_start",
     "restore_staging",
     "start_restore_sweep",

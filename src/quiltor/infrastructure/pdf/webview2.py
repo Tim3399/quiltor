@@ -32,6 +32,7 @@ from pathlib import Path
 
 from quiltor.infrastructure.pdf.book_document import PAPER_GEOMETRY_JS, validate_paper_mm
 from quiltor.infrastructure.pdf.hidden_window import printable_window
+from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 MM_PER_INCH = 25.4
 
@@ -39,25 +40,12 @@ MM_PER_INCH = 25.4
 def render(url: str, timeout: int = 90) -> bytes:
     with printable_window(url, timeout) as window:
         paper_mm = validate_paper_mm(window.evaluate_js(PAPER_GEOMETRY_JS))
-        target = Path(_temporary_pdf())
-        try:
+        with pdf_scratch() as target:
             _print(window, target, timeout, paper_mm)
             data = target.read_bytes()
-        finally:
-            target.unlink(missing_ok=True)
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
     return data
-
-
-def _temporary_pdf() -> str:
-    import tempfile
-
-    handle, name = tempfile.mkstemp(suffix=".pdf")
-    import os
-
-    os.close(handle)
-    return name
 
 
 def _print(window, target: Path, timeout: int, paper_mm: tuple[float, float]) -> None:
