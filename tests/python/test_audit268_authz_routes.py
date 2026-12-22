@@ -94,9 +94,7 @@ class RouteTableTests(unittest.TestCase):
         )
 
     def test_only_the_usage_poll_leaves_the_tokens_unrefreshed(self) -> None:
-        passive = {
-            p for t in (api_routes.GET, api_routes.SAVE) for p, r in t.items() if r.passive
-        }
+        passive = {p for t in (api_routes.GET, api_routes.SAVE) for p, r in t.items() if r.passive}
         self.assertEqual(passive, {"/api/assistant/usage"})
 
     def test_installing_and_device_sync_are_flagged_where_they_happen(self) -> None:
