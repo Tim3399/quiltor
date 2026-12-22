@@ -46,6 +46,7 @@ from fontTools.pens.boundsPen import BoundsPen  # pyright: ignore[reportMissingI
 from fontTools.pens.svgPathPen import SVGPathPen  # pyright: ignore[reportMissingImports]
 from fontTools.pens.transformPen import TransformPen  # pyright: ignore[reportMissingImports]
 from fontTools.ttLib import TTFont  # pyright: ignore[reportMissingImports]
+from image_bytes import png_bytes
 from PIL import Image, ImageDraw
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -428,12 +429,6 @@ def _to_image(premultiplied: np.ndarray) -> Image.Image:
     return Image.fromarray(np.round(np.clip(out, 0, 1) * 255).astype(np.uint8))
 
 
-def _png(image: Image.Image) -> bytes:
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
-    return buffer.getvalue()
-
-
 # ------------------------------------------------------------------- files ---
 
 
@@ -467,7 +462,7 @@ def _brand_files(font: _Font) -> dict[str, bytes]:
         small = logo_master(font, variant, small=True)
         for size in PNG_SIZES:
             picture = _downsample(small if size in SMALL_SIZES else master, size)
-            files[f"png/quiltor-logo-{variant}-{size}.png"] = _png(picture)
+            files[f"png/quiltor-logo-{variant}-{size}.png"] = png_bytes(picture)
     files["quiltor-wordmark-light.svg"] = wordmark_svg(font, dark=False).encode()
     files["quiltor-wordmark-dark.svg"] = wordmark_svg(font, dark=True).encode()
     return files
