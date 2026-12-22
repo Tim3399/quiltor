@@ -102,6 +102,59 @@ describe("the map edge hint", () => {
     expect(view.result.current.mapEdgeReached).toBe(false);
   });
 
+  it("stays silent when the fit that frames an entered level lands on the edge (T-572)", () => {
+    vi.useFakeTimers();
+    const pin: FigureNode = {
+      id: "pin",
+      name: "Kai",
+      type: "ort",
+      x: 0,
+      y: 0,
+      parentPlaceId: "sheet",
+      mapU: 0.5,
+      mapV: 0.5,
+    };
+    const held: FigureState = { nodes: [sheet, pin], edges: [] };
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <I18nProvider>{children}</I18nProvider>
+    );
+    const view = renderHook(
+      ({ levelId }: { levelId: string | undefined }) =>
+        usePlaceCanvas({
+          state: held,
+          places: NONE,
+          levelId,
+          measuring: false,
+          measureSelection: NONE,
+          measurePoints: NONE,
+          onOpenLevel: noop,
+          mapImageUrl: imageUrl,
+          onExpandMap: noop,
+          onPlaceDisplayChange: noop,
+          onResizeMap: noop,
+          onCropMap: noop,
+          adjustingId: undefined,
+          levelScale: undefined,
+          onChange: noop,
+        }),
+      { wrapper, initialProps: { levelId: undefined as string | undefined } },
+    );
+    act(() => view.result.current.onSurfaceResize({ width: 1000, height: 500 }));
+    // Like React Flow, the fit moves the view at once, onto the zoom floor.
+    const fitView = vi.fn(() => view.result.current.onMove({ x: 0, y: 0, zoom: 1 }));
+    act(() => view.result.current.onInit({ getZoom: () => 2, fitView } as never));
+
+    view.rerender({ levelId: "sheet" });
+    act(() => vi.advanceTimersByTime(200));
+
+    expect(fitView).toHaveBeenCalledOnce();
+    expect(view.result.current.mapEdgeReached).toBe(false);
+    // Moving away and against the edge again is an arrival like any other.
+    moveTo(view, 1.5);
+    moveTo(view, 1);
+    expect(view.result.current.mapEdgeReached).toBe(true);
+  });
+
   it("goes as soon as the view leaves the edge", () => {
     const view = mount();
     moveTo(view, 1);
