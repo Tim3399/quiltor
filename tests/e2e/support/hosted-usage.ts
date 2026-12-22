@@ -19,7 +19,8 @@ import {
  *   OpenAI-compatible endpoint that only says it is there, so the server engine is on offer;
  * - a limits file with a price above zero and two accounts' worth of the default limits;
  * - `seed_usage_ledger.py`: the ledger, filled before the server starts;
- * - Quiltor itself, hosted (OIDC), on its own data folder.
+ * - Quiltor itself, hosted (OIDC), on its own data folder, started by `usage_server.py` so that
+ *   the meter's clock stands at METER_TIME.
  *
  * The suite's server on :8010 is a single local owner and stays untouched.
  */
@@ -32,6 +33,10 @@ export const NEARLY_SPENT = "e2e-nearly-spent";
 export const SPENT = "e2e-spent";
 
 const HOST = "quiltor-e2e";
+/** What the time is for the meter, for as long as the server runs. */
+const METER_TIME = "2026-12-21T15:00:00+00:00";
+/** When the day of METER_TIME ends, as the server words it. */
+export const DAY_RESET = "2026-12-22T00:00:00Z";
 
 export interface HostedUsage {
   quiltorUrl: string;
@@ -103,6 +108,7 @@ export async function startHostedUsage(): Promise<HostedUsage> {
         "tests/e2e/support/seed_usage_ledger.py",
         data,
         HOST,
+        METER_TIME,
         `${NEARLY_SPENT}=${(DAY_MICRO * 85) / 100}`,
         `${SPENT}=${DAY_MICRO}`,
       ],
@@ -118,7 +124,8 @@ export async function startHostedUsage(): Promise<HostedUsage> {
     await waitFor(`${issuerUrl}/.well-known/openid-configuration`, stack, output);
     await waitFor(`${aiUrl}/v1/models`, stack, output);
 
-    const quiltor = launch("quiltor", ["apps/web/server.py", String(quiltorPort), "--no-open"], {
+    const server = ["tests/e2e/support/usage_server.py", METER_TIME];
+    const quiltor = launch("quiltor", [...server, String(quiltorPort), "--no-open"], {
       QUILTOR_DATA_DIR: data,
       QUILTOR_OIDC_ISSUER: issuerUrl,
       QUILTOR_OIDC_CLIENT_ID: "quiltor-desktop",
