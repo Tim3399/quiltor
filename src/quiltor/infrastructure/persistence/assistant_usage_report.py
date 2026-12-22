@@ -10,7 +10,9 @@ What it shows, for the period that holds `now` (anchor day of the limits file, e
 * the top users of the period by cost;
 * today's total (the UTC day);
 * the period's total per model, with the token classes;
-* each account's share of its month limit, accounts above 50 percent marked (D-711).
+* each account's share of its month limit, accounts above 50 percent marked (D-711);
+* a warning when cost of the period stands under another `host` label than the limits file
+  names: the host limits count only the rows of the current label (F-584s1-4).
 
 Money is the operator's: dollars with two decimals. Owner subs are printed as stored; the
 ledger holds no prompt content.
@@ -25,12 +27,10 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
-from quiltor.infrastructure.persistence.assistant_usage import connect_read_only
+from quiltor.infrastructure.persistence.assistant_usage import _stamp, connect_read_only
 from quiltor.modules.assistant.usage_limits import UsageLimits
 from quiltor.modules.assistant.usage_period import DEFAULT_ANCHOR_DAY, day_bounds, period_bounds
 
-#: The stored form of a ledger time (fixed width, so text order is time order).
-_STORED = "%Y-%m-%dT%H:%M:%S.%fZ"
 #: The month share above which an account is marked (D-711: "above 50 percent").
 MARK_ABOVE = Decimal("0.5")
 
@@ -81,10 +81,8 @@ class UsageReport:
     top_users: tuple[UserUsage, ...]
     models: tuple[ModelUsage, ...]
     shares: tuple[AccountShare, ...] | None  # None: no limits file
-
-
-def _stored(moment: datetime) -> str:
-    return moment.astimezone(UTC).strftime(_STORED)
+    #: Cost of the period under other host labels than the limits file's: label, micro-dollars.
+    other_hosts: tuple[tuple[str, int], ...] = ()
 
 
 def build_report(
@@ -94,11 +92,11 @@ def build_report(
     anchor_day = limits.period_anchor_day if limits is not None else DEFAULT_ANCHOR_DAY
     period_start, period_end = period_bounds(now, anchor_day)
     day_start, _ = day_bounds(now)
-    since = _stored(period_start)
+    since = _stamp(period_start)
     with closing(connect_read_only(ledger)) as conn:
         today = conn.execute(
             "SELECT COUNT(*), COALESCE(SUM(cost_micro), 0) FROM usage_calls WHERE started_at >= ?",
-            (_stored(day_start),),
+            (_stamp(day_start),),
         ).fetchone()
         users = [
             UserUsage(row["owner_sub"], row["calls"], row["cost"])
@@ -137,8 +135,21 @@ def build_report(
                 since,
             )
         )
+        hosts = _rows(
+            conn,
+            """
+            SELECT host, SUM(cost_micro) AS cost
+            FROM usage_calls WHERE started_at >= ?
+            GROUP BY host HAVING cost > 0 ORDER BY host
+            """,
+            since,
+        )
     shares = None
+    other_hosts: tuple[tuple[str, int], ...] = ()
     if limits is not None:
+        other_hosts = tuple(
+            (row["host"], row["cost"]) for row in hosts if row["host"] != limits.host
+        )
         shares = tuple(
             sorted(
                 (
@@ -165,6 +176,7 @@ def build_report(
         top_users=tuple(users[: max(top, 0)]),
         models=models,
         shares=shares,
+        other_hosts=other_hosts,
     )
 
 
@@ -213,6 +225,11 @@ def format_report(report: UsageReport) -> str:
         + (f"   Host: {report.host}" if report.host is not None else ""),
         f"Period: {_day(report.period_start)} to {_day(report.period_end)} "
         f"(00:00 UTC, anchor day {report.anchor_day}). Open calls count with their hold.",
+        *(
+            f"Warning: {dollars(cost)} of this period is recorded under the host label "
+            f"{label!r} and does not count towards the limits of host {report.host!r}."
+            for label, cost in report.other_hosts
+        ),
         "",
         f"Today ({_day(report.now)} UTC): {dollars(report.today_cost_micro)} "
         f"in {report.today_calls} calls",

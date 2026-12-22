@@ -11,6 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 #: The anchor day without a limits file (T-584 p3, F-584-11).
 DEFAULT_ANCHOR_DAY = 1
+#: The last anchor day every month has.
+MAX_ANCHOR_DAY = 28
 
 
 def day_bounds(moment: datetime) -> tuple[datetime, datetime]:
@@ -26,8 +28,8 @@ def _shift_month(year: int, month: int, by: int) -> tuple[int, int]:
 
 def period_bounds(moment: datetime, anchor_day: int) -> tuple[datetime, datetime]:
     """The period that holds `moment`: its start and its end (the next period's start), UTC."""
-    if not 1 <= anchor_day <= 28:
-        raise ValueError("anchor_day must be between 1 and 28.")
+    if not 1 <= anchor_day <= MAX_ANCHOR_DAY:
+        raise ValueError(f"anchor_day must be between 1 and {MAX_ANCHOR_DAY}.")
     utc = moment.astimezone(UTC)
     year, month = (
         (utc.year, utc.month) if utc.day >= anchor_day else _shift_month(utc.year, utc.month, -1)
@@ -42,4 +44,4 @@ def reset_text(moment: datetime) -> str:
     return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-__all__ = ["DEFAULT_ANCHOR_DAY", "day_bounds", "period_bounds", "reset_text"]
+__all__ = ["DEFAULT_ANCHOR_DAY", "MAX_ANCHOR_DAY", "day_bounds", "period_bounds", "reset_text"]

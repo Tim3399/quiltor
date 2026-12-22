@@ -29,6 +29,7 @@ MACHINE_PATHS = (
     "QUILTOR_AI_BINARY",
     "QUILTOR_AI_MODEL",
     "QUILTOR_AI_KEY_FILE",
+    "QUILTOR_ASSISTANT_LIMITS_FILE",
 )
 # Read once, at import: too late to redirect afterwards.
 _READS_AT_IMPORT = "quiltor.infrastructure.persistence.sqlite.config"

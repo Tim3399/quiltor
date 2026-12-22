@@ -297,7 +297,8 @@ period starting on the 4th (UTC), and the bundled local model at price 0. The fo
 described in `contracts/operations/assistant-limits/v1.md`.
 
 - Quiltor checks the file's modification time before each check and reads it again when it
-  changed: a new limit, block or price applies without a restart.
+  changed: a new limit, block or price applies without a restart. A read that failed, for
+  example for a missing permission, is tried again at every check.
 - **Unset:** nothing is limited. Calls of the server engine are recorded at cost 0, and the
   log says `assistant.limits_unset` once at start.
 - **Set, but missing or invalid at start:** the server engine is refused for every hosted
@@ -306,7 +307,11 @@ described in `contracts/operations/assistant-limits/v1.md`.
   errors.
 - **Invalid or missing after a valid read:** the previous limits, blocks and prices stay.
   The log says `assistant.limits_invalid` once per change of the file. A file with one
-  error is refused whole, so a typo never lifts a limit.
+  error is refused whole, so a typo never lifts a limit. A key written twice, such as a
+  second entry for the same account, is an error too.
+- Change `host` only when a period starts: the host limits count only the calls recorded
+  under the current label, so a new one starts the host budget at 0 again. The usage report
+  warns when cost of the running period stands under another label.
 - A model without a price entry is refused. Money is written without a decimal point.
 - In Docker, mount the folder of the file (for example `./config:/config:ro`), not the file
   itself: an editor that replaces the file would leave a single-file mount on the old one.
@@ -324,13 +329,14 @@ docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
 ```
 
 Outside Docker the same report is `quiltor usage report`. Options: `--top N` (default 10),
-`--data DIR` (default: `QUILTOR_DATA_DIR`) and `--limits FILE` (default:
+`--data DIR` (default: the data folder of the server in the same environment) and `--limits FILE` (default:
 `QUILTOR_ASSISTANT_LIMITS_FILE`). Amounts are dollars; open calls count with their hold.
 
 - Exit 0: the report. Without a limits file it says that no month limit applies.
 - Exit 1, `No usage ledger at …`: no call of the server engine has been recorded yet.
-- Exit 2, `Limits file … is missing` or `… is not valid: <field>: …`: fix the file first; the
-  server refuses the server engine in that state too.
+- Exit 2, `Limits file … is missing`, `… cannot be read: …`, `… is larger than …` or
+  `… is not valid: <field>: …`: fix the file first; a server that starts with it refuses the
+  server engine.
 
 **Restore.** The ledger is part of the data folder. Restoring the data folder from an older
 backup winds the ledger back to that backup: every call since then is forgotten, and each

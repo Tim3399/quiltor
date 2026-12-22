@@ -2,8 +2,13 @@
 
 `QUILTOR_ASSISTANT_LIMITS_FILE` names the file. `UsageLimitsSource.current()` looks at the
 file's modification time and size on every call and reads it again only when they changed,
-so an operator's edit applies at the next check without a restart. What the file holds is
-parsed by `quiltor.modules.assistant.usage_limits`.
+so an operator's edit applies at the next check without a restart. A read that failed at the
+operating system (no permission, for example) is tried again at every check: `chmod` changes
+neither time nor size. What the file holds is parsed by
+`quiltor.modules.assistant.usage_limits`.
+
+`load_usage_limits(path)` is the one reader of the file: the server and the operator report
+both use it, so they accept and refuse the same files.
 
 Three states (T-584 p3, F-584-11):
 
@@ -15,10 +20,11 @@ Three states (T-584 p3, F-584-11):
   names the path.
 * `active`: a valid file. When it later goes missing or becomes invalid, the previous
   limits, blocks and prices stay, and one ERROR event `assistant.limits_invalid` is written
-  per change of the file, not per read. A valid change writes `assistant.limits_loaded`.
+  per change of the file or of the reason, not per read. A valid change writes `assistant.limits_loaded`.
 
 Interface (fixed by D-584-d):
 
+    load_usage_limits(path: Path) -> UsageLimits | LimitsRefusal
     UsageLimitsSource(path: Path | None, logger: StructuredLogger)
     UsageLimitsSource.from_environment(environ: Mapping[str, str], logger) -> UsageLimitsSource
     UsageLimitsSource.current() -> LimitsState
@@ -41,15 +47,16 @@ from typing import Literal
 from quiltor.application.observability import StructuredLogger
 from quiltor.modules.assistant.usage_cost import PriceEntry
 from quiltor.modules.assistant.usage_limits import (
-    DEFAULT_ANCHOR_DAY,
     DEFAULT_DETAIL_PERIODS,
     DEFAULT_KEEP_TOTALS_MONTHS,
     AccountLimits,
     HostLimits,
+    LimitError,
     LimitsInvalid,
     UsageLimits,
     parse_usage_limits,
 )
+from quiltor.modules.assistant.usage_period import DEFAULT_ANCHOR_DAY
 
 LIMITS_FILE_VARIABLE = "QUILTOR_ASSISTANT_LIMITS_FILE"
 #: The host label of the ledger when no limits file names one.
@@ -100,11 +107,45 @@ class LimitsState:
 _Stamp = tuple[int, int] | None
 
 
+Reason = Literal["missing", "unreadable", "too_large", "invalid"]
+
+
 @dataclass(frozen=True)
-class _Refusal:
-    reason: str  # missing | unreadable | too_large | invalid
-    field: str | None = None
-    errors: int = 1
+class LimitsRefusal:
+    """Why a limits file gives no limits."""
+
+    reason: Reason
+    #: What is wrong, for a person; it never quotes a value of the file.
+    detail: str
+    #: The errors of the content; only with `invalid`.
+    errors: tuple[LimitError, ...] = ()
+    #: The read itself failed, so the same file may be readable at the next look.
+    retry: bool = False
+
+
+def load_usage_limits(path: Path) -> UsageLimits | LimitsRefusal:
+    """Read and parse the limits file: its limits, or why it is refused."""
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(MAX_FILE_BYTES + 1)
+    except FileNotFoundError:
+        return LimitsRefusal("missing", "is missing", retry=True)
+    except OSError as error:
+        detail = f"cannot be read: {error.strerror or type(error).__name__}"
+        return LimitsRefusal("unreadable", detail, retry=True)
+    if len(data) > MAX_FILE_BYTES:
+        return LimitsRefusal("too_large", f"is larger than {MAX_FILE_BYTES} bytes")
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return LimitsRefusal("unreadable", "cannot be read: it is not UTF-8 text")
+    parsed = parse_usage_limits(text)
+    if isinstance(parsed, LimitsInvalid):
+        first = parsed.errors[0]
+        return LimitsRefusal(
+            "invalid", f"is not valid: {first.pointer}: {first.message}", parsed.errors
+        )
+    return parsed
 
 
 class UsageLimitsSource:
@@ -115,18 +156,15 @@ class UsageLimitsSource:
         self._logger = logger
         self._lock = threading.Lock()
         self._stamp: _Stamp = None
+        self._retry = False
+        # The refusal the log names already: the file's stamp and the reason.
+        self._reported: tuple[_Stamp, Reason] | None = None
         self._state = LimitsState(UNMETERED)
         if path is None:
             logger.event("warning", "assistant.limits_unset", variable=LIMITS_FILE_VARIABLE)
             return
-        self._stamp = self._look()
-        loaded = self._load()
-        if isinstance(loaded, UsageLimits):
-            self._state = LimitsState(ACTIVE, loaded)
-            logger.event("info", "assistant.limits_loaded", file=str(path))
-        else:
-            self._state = LimitsState(UNAVAILABLE)
-            self._refused("assistant.limits_unavailable", loaded)
+        self._state = LimitsState(UNAVAILABLE)
+        self._read(path, self._look(path), refused="assistant.limits_unavailable")
 
     @classmethod
     def from_environment(
@@ -136,60 +174,45 @@ class UsageLimitsSource:
         return cls(Path(raw) if raw else None, logger)
 
     def current(self) -> LimitsState:
-        """The state now; the file is read again only when it changed since the last look."""
+        """The state now; the file is read again when it changed or its last read failed."""
         if self.path is None:
             return self._state
         with self._lock:
-            stamp = self._look()
-            if stamp == self._stamp:
-                return self._state
-            self._stamp = stamp
-            loaded = self._load()
-            if isinstance(loaded, UsageLimits):
-                self._state = LimitsState(ACTIVE, loaded)
-                self._logger.event("info", "assistant.limits_loaded", file=str(self.path))
-            else:
-                # Active keeps its previous limits; unavailable stays unavailable.
-                self._refused("assistant.limits_invalid", loaded)
+            stamp = self._look(self.path)
+            if stamp != self._stamp or self._retry:
+                self._read(self.path, stamp, refused="assistant.limits_invalid")
             return self._state
 
-    def _look(self) -> _Stamp:
-        assert self.path is not None  # noqa: S101 - type narrowing, not a runtime check
+    @staticmethod
+    def _look(path: Path) -> _Stamp:
         try:
-            info = self.path.stat()
+            info = path.stat()
         except OSError:
             return None
         return (info.st_mtime_ns, info.st_size)
 
-    def _load(self) -> UsageLimits | _Refusal:
-        assert self.path is not None  # noqa: S101 - type narrowing, not a runtime check
-        try:
-            with self.path.open("rb") as handle:
-                data = handle.read(MAX_FILE_BYTES + 1)
-        except FileNotFoundError:
-            return _Refusal("missing")
-        except OSError:
-            return _Refusal("unreadable")
-        if len(data) > MAX_FILE_BYTES:
-            return _Refusal("too_large")
-        try:
-            text = data.decode("utf-8")
-        except UnicodeDecodeError:
-            return _Refusal("unreadable")
-        parsed = parse_usage_limits(text)
-        if isinstance(parsed, LimitsInvalid):
-            return _Refusal("invalid", parsed.errors[0].pointer, len(parsed.errors))
-        return parsed
-
-    def _refused(self, name: str, refusal: _Refusal) -> None:
+    def _read(self, path: Path, stamp: _Stamp, *, refused: str) -> None:
+        loaded = load_usage_limits(path)
+        self._stamp = stamp
+        if isinstance(loaded, UsageLimits):
+            self._retry = False
+            self._reported = None
+            self._state = LimitsState(ACTIVE, loaded)
+            self._logger.event("info", "assistant.limits_loaded", file=str(path))
+            return
+        # Active keeps its previous limits; unavailable stays unavailable.
+        self._retry = loaded.retry
+        if self._reported == (stamp, loaded.reason):
+            return
+        self._reported = (stamp, loaded.reason)
         # The path and a JSON pointer only: never a value of the file.
         self._logger.event(
             "error",
-            name,
-            file=str(self.path),
-            reason=refusal.reason,
-            field=refusal.field,
-            failed=refusal.errors,
+            refused,
+            file=str(path),
+            reason=loaded.reason,
+            field=loaded.errors[0].pointer if loaded.errors else None,
+            failed=max(1, len(loaded.errors)),
         )
 
 
@@ -200,6 +223,8 @@ __all__ = [
     "MAX_FILE_BYTES",
     "UNAVAILABLE",
     "UNMETERED",
+    "LimitsRefusal",
     "LimitsState",
     "UsageLimitsSource",
+    "load_usage_limits",
 ]

@@ -6,12 +6,16 @@ import json
 import os
 import tempfile
 import unittest
+from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import _isolation  # noqa: F401
 from test_usage_limits import VALID
 
+from quiltor.infrastructure.inference import usage_limits_file
 from quiltor.infrastructure.inference.usage_limits_file import (
     ACTIVE,
     LIMITS_FILE_VARIABLE,
@@ -20,7 +24,15 @@ from quiltor.infrastructure.inference.usage_limits_file import (
     UsageLimitsSource,
 )
 from quiltor.infrastructure.observability import StdlibStructuredLogger
+from quiltor.infrastructure.persistence.assistant_usage import (
+    AssistantUsageLedger,
+    UsageWindows,
+    connect_read_only,
+    ledger_path,
+)
 from quiltor.modules.assistant.usage_limits import AccountLimits
+from quiltor.modules.assistant.usage_meter import UsageMeter
+from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from tests.python.narrowing import present
 
 
@@ -33,6 +45,11 @@ class RecordingLogger:
 
     def names(self) -> list[str]:
         return [name for _level, name, _fields in self.events]
+
+
+def unreadable() -> Any:
+    """Every open of a file is refused, as after a too tight umask; its stat still works."""
+    return mock.patch.object(Path, "open", side_effect=PermissionError(13, "Permission denied"))
 
 
 class SourceTestCase(unittest.TestCase):
@@ -176,6 +193,130 @@ class ReloadTests(SourceTestCase):
         source = UsageLimitsSource(self.path, self.logger)
         self.assertEqual(source.current().status, UNAVAILABLE)
         self.assertEqual(self.logger.events[0][2]["reason"], "too_large")
+
+    def test_a_failed_read_is_tried_again_although_the_file_did_not_change(self) -> None:
+        """chmod changes neither time nor size (F-584s1-3)."""
+        self.write(VALID)
+        with unreadable():
+            source = UsageLimitsSource(self.path, self.logger)
+            for _ in range(3):
+                self.assertEqual(source.current().status, UNAVAILABLE)
+        self.assertEqual(self.logger.names(), ["assistant.limits_unavailable"])
+        self.assertEqual(self.logger.events[0][2]["reason"], "unreadable")
+
+        self.assertEqual(source.current().status, ACTIVE)
+        source.current()
+        self.assertEqual(
+            self.logger.names(), ["assistant.limits_unavailable", "assistant.limits_loaded"]
+        )
+
+    def test_a_change_first_read_in_vain_applies_once_it_can_be_read(self) -> None:
+        self.write(VALID)
+        source = UsageLimitsSource(self.path, self.logger)
+        document = self.with_day_limit(7)
+        document["accounts"]["sub-a"] = {"blocked": True}
+        self.write(document)
+        with unreadable():
+            for _ in range(3):
+                self.assertFalse(present(source.current().limits_for("sub-a")).blocked)
+        self.assertTrue(present(source.current().limits_for("sub-a")).blocked)
+        self.assertEqual(
+            self.logger.names(),
+            ["assistant.limits_loaded", "assistant.limits_invalid", "assistant.limits_loaded"],
+        )
+
+    @unittest.skipIf(
+        os.name == "nt" or getattr(os, "geteuid", lambda: 1)() == 0,
+        "file modes do not keep this user out",
+    )
+    def test_chmod_alone_makes_the_file_apply(self) -> None:
+        self.write(VALID)
+        self.path.chmod(0)
+        source = UsageLimitsSource(self.path, self.logger)
+        self.assertEqual(source.current().status, UNAVAILABLE)
+        self.path.chmod(0o600)
+        self.assertEqual(source.current().status, ACTIVE)
+
+    def test_refused_content_is_not_read_again_until_it_changes(self) -> None:
+        self.write("{ not json")
+        source = UsageLimitsSource(self.path, self.logger)
+        with mock.patch.object(usage_limits_file, "load_usage_limits") as load:
+            source.current()
+        load.assert_not_called()
+
+
+class RepeatedKeyTests(SourceTestCase):
+    """A repeated key makes the file invalid, in each of the three states (F-584s1-2)."""
+
+    def repeated(self) -> str:
+        source = json.dumps(VALID)
+        return source.replace('"accounts": {', '"accounts": {"sub-blocked": {"dayMicro": 9}, ')
+
+    def test_at_start_the_server_engine_is_unavailable(self) -> None:
+        self.write(self.repeated())
+        self.assertEqual(UsageLimitsSource(self.path, self.logger).current().status, UNAVAILABLE)
+        self.assertEqual(self.logger.events[0][2]["field"], "/accounts/sub-blocked")
+
+    def test_after_a_valid_read_the_block_stays(self) -> None:
+        self.write(VALID)
+        source = UsageLimitsSource(self.path, self.logger)
+        self.write(self.repeated().replace("500000", "400000"))
+        state = source.current()
+        self.assertEqual(state.status, ACTIVE)
+        self.assertTrue(present(state.limits_for("sub-blocked")).blocked)
+        self.assertEqual(present(state.limits_for("sub-a")).day_micro, 500000)
+        self.assertEqual(
+            self.logger.names(), ["assistant.limits_loaded", "assistant.limits_invalid"]
+        )
+
+    def test_without_the_variable_no_file_is_read(self) -> None:
+        self.write(self.repeated())
+        self.assertEqual(
+            UsageLimitsSource.from_environment({}, self.logger).current().status, UNMETERED
+        )
+
+
+class RetentionTests(SourceTestCase):
+    def test_the_fold_keeps_what_the_file_says(self) -> None:
+        """Three periods of detail rows and one month of totals (F-584s3-10)."""
+        document = copy.deepcopy(VALID)
+        document["retention"] = {"detailPeriods": 3, "keepTotalsMonths": 1}
+        self.write(document)
+        source = UsageLimitsSource(self.path, self.logger)
+        now = [datetime(2026, 12, 21, tzinfo=UTC)]
+        path = ledger_path(self.path.parent)
+        ledger = AssistantUsageLedger(path, clock=lambda: now[0])
+        for month in (8, 9, 10, 11, 12):
+            now[0] = datetime(2026, month, 10, tzinfo=UTC)
+            call = ledger.reserve(
+                owner_sub="sub-a",
+                host="host-a",
+                job_id=f"month-{month}",
+                call_no=1,
+                model="local",
+                held_micro=1,
+                price_version="1",
+                runner="r",
+                windows=UsageWindows(now[0], now[0], now[0]),
+                admit=lambda _totals: None,
+            )
+            ledger.settle(present(call.call_id), None, 1, "ok")
+        now[0] = datetime(2026, 12, 21, tzinfo=UTC)
+        meter = UsageMeter(
+            ledger=ledger,
+            limits=source,
+            policy=LimitsPolicy(source, UsageWindows, clock=lambda: now[0]),
+            model="local",
+            clock=lambda: now[0],
+        )
+
+        self.assertTrue(meter.fold_due())
+
+        with closing(connect_read_only(path)) as conn:
+            kept = [row["job_id"] for row in conn.execute("SELECT job_id FROM usage_calls")]
+            totals = conn.execute("SELECT COUNT(*) FROM usage_periods").fetchone()[0]
+        self.assertEqual(kept, ["month-10", "month-11", "month-12"])
+        self.assertEqual(totals, 0)
 
 
 class LogLineTests(SourceTestCase):

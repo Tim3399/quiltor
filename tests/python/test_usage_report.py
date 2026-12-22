@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -13,15 +14,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-import _isolation  # noqa: F401
+import _isolation
 
 from quiltor.hosts.cli import usage_report as cli
+from quiltor.infrastructure.inference.usage_limits_file import MAX_FILE_BYTES
 from quiltor.infrastructure.persistence import assistant_usage_report as report
 from quiltor.infrastructure.persistence.assistant_usage import (
     AssistantUsageLedger,
     UsageWindows,
     ledger_path,
 )
+from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_limits import UsageLimits, parse_usage_limits
 from tests.python.narrowing import present
@@ -154,13 +157,8 @@ class UsageReportTests(unittest.TestCase):
 
     def run_cli(self, *argv: str, environ: dict[str, str] | None = None) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
-        code = cli.run(
-            ["--data", str(self.data), *argv],
-            environ=environ if environ is not None else {},
-            now=lambda: NOW,
-            out=out,
-            err=err,
-        )
+        with mock.patch.dict(os.environ, environ or {}):
+            code = cli.run(["--data", str(self.data), *argv], now=lambda: NOW, out=out, err=err)
         return code, out.getvalue(), err.getvalue()
 
     def test_the_report_of_a_seeded_ledger(self) -> None:
@@ -262,6 +260,61 @@ class UsageReportTests(unittest.TestCase):
         code, out, err = self.run_cli("--limits", str(self.limits_file))
         self.assertEqual((cli.BAD_LIMITS, ""), (code, out))
         self.assertTrue(err.startswith(f"Limits file {self.limits_file} is not valid: /"), err)
+
+    def test_a_file_the_server_refuses_exits_2_with_one_line(self) -> None:
+        """Not UTF-8 gave a traceback, and too large a report (F-584s4-1)."""
+        seed(self.ledger)
+        source = json.dumps(LIMITS)
+        for data, reason in (
+            (
+                source.replace(HOST, "b\u00fcro").encode("latin-1"),
+                "cannot be read: it is not UTF-8",
+            ),
+            (b" " * MAX_FILE_BYTES + source.encode(), f"is larger than {MAX_FILE_BYTES} bytes."),
+            (
+                source.replace('"version"', '"version": 1, "version"').encode(),
+                "is not valid: /version",
+            ),
+        ):
+            with self.subTest(reason=reason):
+                self.limits_file.write_bytes(data)
+                code, out, err = self.run_cli("--limits", str(self.limits_file))
+                self.assertEqual((cli.BAD_LIMITS, ""), (code, out))
+                self.assertTrue(err.startswith(f"Limits file {self.limits_file} {reason}"), err)
+                self.assertEqual(1, err.count("\n"))
+
+    def test_without_data_it_reads_the_ledger_of_the_server(self) -> None:
+        seed(self.ledger)
+        for environ in (
+            {"QUILTOR_DATA_DIR": str(self.data)},
+            {"QUILTOR_HOME": str(self.data.parent)},
+        ):
+            with self.subTest(environ=environ), mock.patch.dict(os.environ, environ):
+                out = io.StringIO()
+                self.assertEqual(0, cli.run([], now=lambda: NOW, out=out))
+                self.assertEqual(
+                    ledger_path(SQLitePaths.from_environment().data), self.ledger.resolve()
+                )
+        with mock.patch.dict(os.environ):
+            for name in ("QUILTOR_DATA_DIR", "QUILTOR_HOME"):
+                os.environ.pop(name, None)
+            self.assertEqual(cli._data_dir(None), SQLitePaths.from_environment().data)
+
+    def test_cost_under_another_host_label_is_named(self) -> None:
+        """The host limits count only the rows of the current label (F-584s1-4)."""
+        seed(self.ledger)
+        self.limits_file.write_text(json.dumps({**LIMITS, "host": "host-new"}), encoding="utf-8")
+        code, out, _err = self.run_cli("--limits", str(self.limits_file))
+        self.assertEqual(0, code)
+        self.assertIn(
+            "Warning: $6.75 of this period is recorded under the host label 'host-a' and does "
+            "not count towards the limits of host 'host-new'.\n",
+            out,
+        )
+
+    def test_the_test_run_does_not_see_a_limits_file_of_the_machine(self) -> None:
+        isolated = _isolation.isolated({cli.LIMITS_FILE_VARIABLE: "/x.json"}, self.data)
+        self.assertNotIn(cli.LIMITS_FILE_VARIABLE, isolated)
 
     def test_an_empty_ledger_reports_no_calls(self) -> None:
         AssistantUsageLedger(self.ledger)
