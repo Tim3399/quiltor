@@ -23,7 +23,7 @@ const pkg = JSON.parse(
 
 // The chain `check` was before it became a runner: v3.22.1, 17 links; check:readme-screenshots joined
 // in v3.25.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens in v3.26.0 (T-175),
-// check:local-paths in v3.27.0 (T-573).
+// check:local-paths in v3.27.0 (T-573), check:types in v3.27.0 (T-375).
 const FORMER_CHAIN = [
   "check:contracts",
   "check:architecture",
@@ -33,6 +33,7 @@ const FORMER_CHAIN = [
   "check:i18n",
   "check:readme-screenshots",
   "check:platform",
+  "check:types",
   "check:icons",
   "lint:biome",
   "lint:eslint",
@@ -165,6 +166,12 @@ test("QUILTOR_CHECK_JOBS overrides the default job count", () => {
 test("LINKS are the former chain, each exactly once", () => {
   assert.deepEqual(LINKS, FORMER_CHAIN);
   assert.equal(new Set(LINKS).size, LINKS.length);
+});
+
+test("check type-checks every TypeScript project, as the build does (T-375)", () => {
+  assert.ok(LINKS.includes("check:types"), "check:types is not a link of check");
+  assert.equal(pkg.scripts["check:types"], "tsc -b");
+  assert.match(pkg.scripts.build, /&& tsc -b &&/);
 });
 
 test("package.json: `check` is the runner and every link is an npm script", () => {
