@@ -3855,11 +3855,11 @@ def run_step_script(workflow, job, step_name, preamble, cwd=None):
 class ReleasePlanDecisionTests(unittest.TestCase):
     """T-574: a push releases exactly when no tag v<VERSION> exists."""
 
-    def decide(self, tagged, *, event="push", second_commit=False):
+    def decide(self, tagged, *, released=(), event="push", second_commit=False):
         """
         Run release-plan's real step in a throwaway repository with VERSION 1.2.3, tag v1.2.2
-        and the tags in `tagged`. `second_commit` adds a commit that leaves VERSION alone.
-        Returns the value of the `release` output.
+        and the tags in `tagged` on HEAD. `released` are tags on the commit that set 1.2.3;
+        `second_commit` adds a commit after it that leaves VERSION alone. Returns the value of the `release` output.
         """
 
         with tempfile.TemporaryDirectory() as directory:
@@ -3879,6 +3879,8 @@ class ReleasePlanDecisionTests(unittest.TestCase):
             before = git("rev-parse", "HEAD")
             (repo / "VERSION").write_bytes(b"1.2.3\n")
             git("commit", "--quiet", "-am", "version")
+            for tag in released:
+                git("tag", tag)
             if second_commit:
                 before = git("rev-parse", "HEAD")
                 git("commit", "--quiet", "--allow-empty", "-m", "fix")
@@ -3907,6 +3909,12 @@ class ReleasePlanDecisionTests(unittest.TestCase):
 
     def test_a_push_whose_version_is_tagged_only_tests(self):
         self.assertEqual(self.decide(["v1.2.3"]), "false")
+
+    def test_a_push_after_a_release_only_tests_although_the_tag_is_behind_head(self):
+        self.assertEqual(self.decide([], released=["v1.2.3"], second_commit=True), "false")
+
+    def test_a_neighbouring_tag_does_not_count_as_this_version(self):
+        self.assertEqual(self.decide(["v1.2.30"]), "true")
 
     def test_a_fix_pushed_after_a_red_release_releases_without_a_dispatch(self):
         self.assertEqual(self.decide([], second_commit=True), "true")

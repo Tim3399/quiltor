@@ -64,10 +64,19 @@ still lacks images, fill them in on a branch off `main` and bring that branch
 back; that push releases on its own, without a dispatch, as long as the tag
 `v<VERSION>` does not exist.
 
+### An untagged `VERSION` stays armed
+
+As long as `VERSION` on `main` has no tag `v<VERSION>`, the next push to `main`,
+a docs-only one included, builds a release, and it is published once the full
+test matrix and the release gate are green. To hold a release back, return
+`VERSION` on `main` to a tagged version.
+
 ### Re-running a red release
 
 A fix pushed to `main` after a red release releases again without a dispatch,
-because the tag `v<VERSION>` does not exist yet. Without a new commit:
+because the tag `v<VERSION>` does not exist yet. If the stopped publisher left a
+draft release behind, delete that draft first: it blocks the next release until
+it is deleted. Without a new commit:
 
 "Re-run failed jobs" continues the same run at the same commit: the called test
 matrix, the artifact jobs that waited for it and `release-manifest` run again,
@@ -108,7 +117,9 @@ runs every step. The flag refuses to run outside `release.yml` on GitHub Actions
 
 `release-publish.yml` starts with a read-only `select` job. Only a successful
 `main` run of Release Build that built a `release-manifest` artifact is
-published; a push without a version change has none and is skipped. A manual
+published; a push whose `VERSION` is already tagged has none and is skipped,
+while a push that finds no tag `v<VERSION>` builds one, with or without a version
+change. A manual
 dispatch for a run without a manifest is an error. The publish job needs
 `select`, so it cannot run on any other path. A second run for a version that is
 already released stops at the existing checks: a published release, or a draft
