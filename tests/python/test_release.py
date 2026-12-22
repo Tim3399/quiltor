@@ -4834,12 +4834,11 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 code, output = self.publish_step(refs, peeled=peeled)
                 self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
                 self.assertNotIn("docker ", output)
-        for case, failing in (
-            ("query", {"refs_fail": True}),
-            ("peel", {"peel_fail": True, "peeled": build_sha}),
-        ):
-            with self.subTest(failing=case):
-                code, output = self.publish_step("tag\tt\n", **failing)
+        for refs_fail, peel_fail in ((True, False), (False, True)):
+            with self.subTest(refs_fail=refs_fail, peel_fail=peel_fail):
+                code, output = self.publish_step(
+                    "tag\tt\n", peeled=build_sha, refs_fail=refs_fail, peel_fail=peel_fail
+                )
                 self.assertNotEqual(code, 0, output)
                 self.assertNotIn("docker ", output)
                 self.assertNotIn("gh release", output)
