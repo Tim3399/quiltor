@@ -16,7 +16,11 @@ const INTERRUPTED_MODEL =
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
 const GB = 1 << 30;
 
-type Limits = { maxBufferSize: number; maxStorageBufferBindingSize: number };
+type Limits = {
+  maxBufferSize: number;
+  maxStorageBufferBindingSize: number;
+  maxStorageBuffersPerShaderStage?: number;
+};
 const ENOUGH: Limits = { maxBufferSize: GB, maxStorageBufferBindingSize: GB };
 
 /** The adapter the page sees; null is a browser without navigator.gpu. */
@@ -92,6 +96,11 @@ for (const { name, limits, notice } of [
     name: "too small a buffer",
     limits: { ...ENOUGH, maxBufferSize: GB / 8 },
     notice: TOO_LITTLE_MEMORY,
+  },
+  {
+    name: "too few storage buffers per shader stage",
+    limits: { ...ENOUGH, maxStorageBuffersPerShaderStage: 9 },
+    notice: NO_WEBGPU,
   },
 ]) {
   test(`${name}: the panel says so, offers no download and creates no job`, async ({
