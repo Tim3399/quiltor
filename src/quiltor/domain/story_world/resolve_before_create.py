@@ -16,7 +16,13 @@ from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import Any, Literal, cast
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import (
+    MAX_SAFE_INTEGER,
+    JsonObject,
+    as_array,
+    as_object,
+    object_rows,
+)
 from quiltor.domain.story_world.entity_resolution import normalize_entity_name, resolve_entity
 from quiltor.domain.story_world.name_parts import name_part_owners
 
@@ -28,7 +34,6 @@ ENTITY_TYPES = frozenset({"person", "tier", "ort", "organisation", "objekt", "ko
 ALIAS_SOURCES = frozenset({"manual", "manuscript", "assistant", "import"})
 RELATIONSHIP_STYLES = frozenset({"solid", "dashed", "blood", "gold"})
 TIME_PRECISIONS = frozenset({"day", "month", "year"})
-MAX_SAFE_WORLD_REVISION = 9_007_199_254_740_991
 _PROOF_AUTHORITY = object()
 
 
@@ -92,7 +97,7 @@ class WorldResolutionContext:
 
 
 def _require_revision(value: object) -> int:
-    if type(value) is not int or value < 0 or value > MAX_SAFE_WORLD_REVISION:
+    if type(value) is not int or value < 0 or value > MAX_SAFE_INTEGER:
         raise ValueError("world_revision must be a non-negative safe integer")
     return value
 
@@ -103,12 +108,6 @@ def _stable_id(value: Mapping[str, Any]) -> str | None:
         if isinstance(identifier, str) and identifier.strip():
             return identifier.strip()
     return None
-
-
-def _rows(value: object) -> list[JsonObject]:
-    """The object items of a story-world collection; anything else is not an object."""
-
-    return [row for row in map(as_object, as_array(value or []) or []) if row is not None]
 
 
 def _unwrap_staged(value: JsonObject, nested_key: str | None) -> dict[str, Any]:
@@ -316,7 +315,7 @@ def _node(context: WorldResolutionContext, identifier: str) -> dict[str, Any] | 
     return next(
         (
             deepcopy(node)
-            for node in _rows(context.story_world.get("nodes"))
+            for node in object_rows(context.story_world.get("nodes"))
             if node.get("id") == identifier
         ),
         None,
@@ -604,7 +603,7 @@ def ensure_relationship(
     )
     matches = [
         edge
-        for edge in _rows(context.story_world.get("edges"))
+        for edge in object_rows(context.story_world.get("edges"))
         if _same_edge(edge, source_id, target_id, directed)
     ]
     edge_ids = [edge.get("id") for edge in matches]
@@ -661,9 +660,7 @@ def _valid_moment_candidate(value: Mapping[str, Any]) -> bool:
     if "note" in value and not isinstance(value["note"], str):
         return False
     for key in ("time", "endTime"):
-        if key in value and (
-            type(value[key]) is not int or abs(value[key]) > MAX_SAFE_WORLD_REVISION
-        ):
+        if key in value and (type(value[key]) is not int or abs(value[key]) > MAX_SAFE_INTEGER):
             return False
     if "endTime" in value and "time" in value and value["endTime"] < value["time"]:
         return False
@@ -699,7 +696,7 @@ def ensure_timeline_moment(
     mention = title or identifier or ""
     if value is None or not _valid_moment_candidate(value):
         return _decision(context, "timeline_moment", "invalid", mention, status="invalid")
-    moments = _rows(context.story_world.get("timeline"))
+    moments = object_rows(context.story_world.get("timeline"))
     if identifier is not None:
         exact = [item for item in moments if item.get("id") == identifier]
         if exact:
@@ -765,7 +762,8 @@ def ensure_timeline_moment(
 
 def _moment_exists(context: WorldResolutionContext, identifier: str) -> bool:
     return any(
-        moment.get("id") == identifier for moment in _rows(context.story_world.get("timeline"))
+        moment.get("id") == identifier
+        for moment in object_rows(context.story_world.get("timeline"))
     )
 
 
@@ -838,7 +836,7 @@ def ensure_presence(
         canonical["momentId"] = raw_moment
     matches = [
         item
-        for item in _rows(context.story_world.get("presence"))
+        for item in object_rows(context.story_world.get("presence"))
         if item.get("elementId") == element_id and item.get("momentId") == raw_moment
     ]
     presence_ids = [item.get("id") for item in matches]

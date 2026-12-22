@@ -58,12 +58,12 @@ from quiltor.application.backups import (
     BackupServerRefusedSignIn,
 )
 from quiltor.application.synchronization.errors import SyncGatewayFailure
+from quiltor.domain.json_values import MAX_SAFE_INTEGER
 
 TIMEOUT_METADATA = 15
 TIMEOUT_BLOB = 120
 MAX_LIST_BYTES = 32 * 1024 * 1024
 MAX_METADATA_BYTES = 1024 * 1024
-MAX_JSON_SAFE_INTEGER = 9_007_199_254_740_991
 
 #: Where an endpoint publishes which issuer it trusts (RFC 9728).
 METADATA_PATH = "/.well-known/oauth-protected-resource"
@@ -293,13 +293,13 @@ def account(base_url: str, authorization: BackupAuthorization) -> dict[str, Any]
     if (
         type(value.get("usedBytes")) is not int
         or value["usedBytes"] < 0
-        or value["usedBytes"] > MAX_JSON_SAFE_INTEGER
+        or value["usedBytes"] > MAX_SAFE_INTEGER
     ):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
     if value.get("limitBytes") is not None and (
         type(value["limitBytes"]) is not int
         or value["limitBytes"] < 0
-        or value["limitBytes"] > MAX_JSON_SAFE_INTEGER
+        or value["limitBytes"] > MAX_SAFE_INTEGER
     ):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
     if not isinstance(value.get("accountId"), str) or not value["accountId"]:
@@ -345,7 +345,7 @@ def compare_and_set_head(
 def _validated_head(value: dict[str, Any]) -> dict[str, Any]:
     generation = value.get("generation")
     snapshot_id = value.get("snapshotId")
-    if type(generation) is not int or generation < 0 or generation > MAX_JSON_SAFE_INTEGER:
+    if type(generation) is not int or generation < 0 or generation > MAX_SAFE_INTEGER:
         raise SyncGatewayFailure("sync.invalid_response", status=502)
     if snapshot_id is not None and (
         not isinstance(snapshot_id, str) or DIGEST_RE.fullmatch(snapshot_id) is None
