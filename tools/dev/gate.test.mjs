@@ -18,6 +18,7 @@ import {
   ask,
   BELIEVE_MINUTES,
   buildArgs,
+  variantFor,
   CLEAR_STALE_LOCK_SCRIPT,
   commandLabel,
   dockerMissingMessage,
@@ -79,6 +80,7 @@ test("gate parses the command after -- and an optional log", () => {
     log: null,
     maxMinutes: null,
     printBuild: false,
+    amd64: false,
     command: ["npx", "vitest", "run", "a.test.ts"],
   });
   const withLog = parseArgs(["--log", "C:/logs", "check", "--", "npm", "run", "check"]);
@@ -778,8 +780,13 @@ test("gate reads every build version from its source file", () => {
     toolchains: JSON.parse(readFileSync(`${root}/distribution/toolchains.json`, "utf8")),
     rustToolchain: readFileSync(`${root}/rust-toolchain.toml`, "utf8"),
     packageJson: JSON.parse(readFileSync(`${root}/package.json`, "utf8")),
+    baseImages: JSON.parse(
+      readFileSync(`${root}/distribution/containers/base-images.json`, "utf8"),
+    ),
   });
   const line = args.join(" ");
+  assert.match(line, /--build-arg UBUNTU_IMAGE=ubuntu:24\.04@sha256:/);
+  assert.doesNotMatch(line, /--platform/);
   for (const k of [
     "NODE_VERSION",
     "PYTHON_VERSION=3.12.10",
@@ -794,6 +801,34 @@ test("gate reads every build version from its source file", () => {
     () => buildArgs({ toolchains: {}, rustToolchain: "", packageJson: {} }),
     /could not be read/,
   );
+});
+
+test("gate --amd64 builds and runs a separate linux/amd64 image with its own node_modules", () => {
+  assert.equal(parseArgs(["--amd64", "--", "true"]).amd64, true);
+  const read = (f) => readFileSync(`${root}/${f}`, "utf8");
+  const build = buildArgs({
+    toolchains: JSON.parse(read("distribution/toolchains.json")),
+    rustToolchain: read("rust-toolchain.toml"),
+    packageJson: JSON.parse(read("package.json")),
+    baseImages: JSON.parse(read("distribution/containers/base-images.json")),
+    amd64: true,
+  }).join(" ");
+  assert.match(build, /^build --platform linux\/amd64 .*-t quiltor-gates:amd64 /);
+  const plan = planArgs({
+    hostRoot: "/h/repo",
+    workTreeHost: "/h/repo/.claude/worktrees/w1",
+    limits: { cpus: 2, memory: "4g", maxRuns: 2 },
+    hash: variantFor(true).nmKey("abc"),
+    pid: 7,
+    processStart: () => "1",
+    env: {},
+    amd64: true,
+  });
+  for (const args of [plan.run, plan.populate]) {
+    assert.match(args.join(" "), /--platform linux\/amd64 .*quiltor-gates:amd64 sleep infinity$/);
+  }
+  assert.match(plan.run.join(" "), /volume-subpath=abc-amd64\/node_modules/);
+  assert.equal(variantFor(false).nmKey("abc"), "abc");
 });
 
 test("gate writes log lines in the gates.sh format", () => {
