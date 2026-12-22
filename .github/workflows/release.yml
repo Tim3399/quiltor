@@ -1,7 +1,7 @@
 name: Release Build
 
 # The single entry point for every push to main. It always calls test.yml at the same commit
-# with full_matrix: true; its release jobs run only when release-plan finds a changed VERSION,
+# with full_matrix: true; its release jobs run only when release-plan finds no tag for VERSION,
 # or on a manual dispatch. Every job that writes, pushes, reads a secret or creates the
 # manifest needs both the called full test matrix and the release gate directly, and runs only
 # on the verdict full-success (workflow_contract.py, C-17). A dispatch with dry_run rehearses
@@ -36,12 +36,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          fetch-tags: true
       - id: plan
         name: Decide release and dry run
         env:
           EVENT: ${{ github.event_name }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run == true }}
-          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
@@ -49,17 +49,12 @@ jobs:
             echo "release=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # A push to main: the question the old paths filter asked, without its limits.
-          # Unknown history (a new ref, a force push, an unreachable before) counts as a release
-          # candidate; version-check then refuses an existing tag. Doubt never skips tests,
-          # because tests do not depend on this job.
-          if [[ ! "$BEFORE" =~ ^[0-9a-f]{40}$ ]] \
-            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \
-            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
-            echo "release=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then
+          # A push to main releases exactly when VERSION has no tag v<VERSION> yet (T-574). The
+          # tag decides, not the diff of this push: a fix pushed after a red release leaves
+          # VERSION alone and must still release. Doubt counts as a release candidate, and
+          # version-check refuses an existing tag. Tests do not depend on this job.
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "release=false" >> "$GITHUB_OUTPUT"
           else
             echo "release=true" >> "$GITHUB_OUTPUT"
