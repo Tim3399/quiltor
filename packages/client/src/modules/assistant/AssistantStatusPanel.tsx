@@ -94,7 +94,9 @@ export function AssistantStatusPanel({
               {t(
                 choice.tooLittleMemory
                   ? "assistantEngineBrowserTooLittleMemory"
-                  : "assistantEngineBrowserUnsupported",
+                  : choice.gpuTooLimited
+                    ? "assistantEngineBrowserGpuTooLimited"
+                    : "assistantEngineBrowserUnsupported",
               )}
             </small>
           )}

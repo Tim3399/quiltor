@@ -1,4 +1,4 @@
-import { type Device, modelFits } from "./platformCheck";
+import { type Device, engineStarts, modelFits } from "./platformCheck";
 
 // Whether this browser can run the in-browser engine (T-61 part 7), checked the way the T-54
 // measurement page does (tools/evaluation/browser-inference/index.html).
@@ -10,7 +10,11 @@ type AdapterInfo = {
   isFallbackAdapter?: boolean;
 };
 
-export type GpuLimits = { maxBufferSize?: number; maxStorageBufferBindingSize?: number };
+export type GpuLimits = {
+  maxBufferSize?: number;
+  maxStorageBufferBindingSize?: number;
+  maxStorageBuffersPerShaderStage?: number;
+};
 
 type GpuAdapter = {
   info?: AdapterInfo;
@@ -28,9 +32,17 @@ const SOFTWARE = /swiftshader|llvmpipe|lavapipe|warp|basic render|software|\bcpu
 
 /**
  * What the browser offers now: no WebGPU at all, no adapter, a software one, a hardware one the
- * model does not fit on (T-585), or one that can run it. `silent`: it has not answered in time.
+ * model does not fit on (T-585), one the engine does not start on, or one that can run it.
+ * `silent`: it has not answered in time.
  */
-export type GpuState = "none" | "missing" | "software" | "small" | "silent" | "ready";
+export type GpuState =
+  | "none"
+  | "missing"
+  | "software"
+  | "small"
+  | "unsupported"
+  | "silent"
+  | "ready";
 
 export async function gpuState(
   gpu: GpuLike | undefined,
@@ -45,7 +57,8 @@ export async function gpuState(
     if (info.isFallbackAdapter === true || adapter.isFallbackAdapter === true) return "software";
     const named = [info.vendor, info.architecture, info.description].filter(Boolean).join(" ");
     if (SOFTWARE.test(named)) return "software";
-    return modelFits(adapter.limits, device) ? "ready" : "small";
+    if (!modelFits(adapter.limits, device)) return "small";
+    return engineStarts(adapter.limits) ? "ready" : "unsupported";
   } catch {
     return "missing";
   }

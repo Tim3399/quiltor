@@ -11,6 +11,11 @@ import type { GpuLimits, GpuState } from "./webgpu";
  */
 export const MIN_BUFFER_BYTES = 1 << 28;
 export const MIN_BINDING_BYTES = 1 << 30;
+/**
+ * web-llm 0.2.86 refuses to load where a shader stage takes fewer storage buffers
+ * (lib/index.js:4815-4819); WebGPU's default is 8, and Firefox on macOS offers 9 (D-585-1).
+ */
+export const MIN_STORAGE_BUFFERS = 10;
 
 export type Device = {
   userAgent: string;
@@ -42,11 +47,22 @@ export function modelFits(limits: GpuLimits | undefined, device: Device): boolea
   );
 }
 
-export type PlatformVerdict = "ok" | "no-webgpu" | "too-little-memory" | "unknown";
+/** Whether web-llm starts on this adapter at all; an unnamed limit is not held against it. */
+export function engineStarts(limits: GpuLimits | undefined): boolean {
+  return (limits?.maxStorageBuffersPerShaderStage ?? MIN_STORAGE_BUFFERS) >= MIN_STORAGE_BUFFERS;
+}
+
+export type PlatformVerdict =
+  | "ok"
+  | "no-webgpu"
+  | "too-little-memory"
+  | "gpu-too-limited"
+  | "unknown";
 
 /** What the GPU's state means for the browser engine. `unknown` holds nothing back. */
 export function platformVerdict(gpu: GpuState): PlatformVerdict {
   if (gpu === "ready") return "ok";
   if (gpu === "silent") return "unknown";
+  if (gpu === "unsupported") return "gpu-too-limited";
   return gpu === "small" ? "too-little-memory" : "no-webgpu";
 }

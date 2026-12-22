@@ -3,6 +3,7 @@ import {
   type Device,
   MIN_BINDING_BYTES,
   MIN_BUFFER_BYTES,
+  MIN_STORAGE_BUFFERS,
   type PlatformVerdict,
   platformVerdict,
 } from "./platformCheck";
@@ -56,6 +57,18 @@ describe("whether this device can run the shipped model (T-585)", () => {
       offering({ ...FULL, maxStorageBufferBindingSize: MIN_BINDING_BYTES - 1 }),
       PC,
       "too-little-memory",
+    ],
+    [
+      "one storage buffer per stage too few (Firefox on macOS)",
+      offering({ ...FULL, maxStorageBuffersPerShaderStage: 9 }),
+      MAC,
+      "gpu-too-limited",
+    ],
+    [
+      "just enough storage buffers per stage",
+      offering({ ...FULL, maxStorageBuffersPerShaderStage: MIN_STORAGE_BUFFERS }),
+      PC,
+      "ok",
     ],
     ["an adapter that names no limits", offering(undefined), PC, "ok"],
     ["an iPhone with enough limits", offering(FULL), IPHONE, "too-little-memory"],

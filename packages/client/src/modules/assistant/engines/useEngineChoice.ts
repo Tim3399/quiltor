@@ -21,6 +21,8 @@ export type EngineChoice = {
   browserUnsupported: boolean;
   /** The reason for `browserUnsupported`: WebGPU is there, but the model does not fit (T-585). */
   tooLittleMemory: boolean;
+  /** The browser's GPU limits are below what the engine asks for (D-585-5). */
+  gpuTooLimited: boolean;
   /**
    * She chose the browser engine, this browser cannot run it, and the choice stays: nothing is
    * sent, and only she can switch to the server AI.
@@ -103,6 +105,7 @@ export function useEngineChoice(
     slot,
     browserUnsupported,
     tooLittleMemory: verdict === "too-little-memory",
+    gpuTooLimited: verdict === "gpu-too-limited",
     blocked,
     unsendable,
     choose,

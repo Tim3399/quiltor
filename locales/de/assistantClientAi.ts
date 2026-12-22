@@ -14,6 +14,9 @@ export const assistantClientAi = {
   // WebGPU ist da, aber das Modell passt nicht auf das Gerät (T-585).
   assistantEngineBrowserTooLittleMemory:
     "Der KI im Browser steht auf diesem Gerät nicht genug Speicher zur Verfügung. Auf einem Computer mit mehr Speicher kann sie laufen.",
+  // WebGPU ist da, seine Grenzen reichen der Engine aber nicht (D-585-5).
+  assistantEngineBrowserGpuTooLimited:
+    "Die KI im Browser braucht mehr Grafikfähigkeiten, als dieser Browser bereitstellt. In einem anderen aktuellen Browser auf diesem Gerät kann sie laufen.",
   assistantEngineOwnKey: "Eigener Schlüssel",
   errorAssistantClientJobRunning:
     "Es läuft schon ein Auftrag mit deiner eigenen KI, vielleicht in einem anderen Tab oder Browser. Ist der geschlossen, endet der Auftrag nach einigen Minuten von selbst.",
