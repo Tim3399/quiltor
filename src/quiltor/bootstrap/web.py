@@ -761,8 +761,15 @@ def build_usage_meter(
     endpoint = getattr(inference, "endpoint", None)
     model = getattr(endpoint, "model_name", None)
     limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
+    path = ledger_path(data)
+    ledger = AssistantUsageLedger(
+        path,
+        on_unavailable=lambda reason: observability.logger.event(
+            "error", "assistant.usage_ledger_unavailable", file=str(path), reason=reason
+        ),
+    )
     return UsageMeter(
-        ledger=AssistantUsageLedger(ledger_path(data)),
+        ledger=ledger,
         limits=limits,
         policy=LimitsPolicy(limits, UsageWindows),
         model=model if isinstance(model, str) and model else DEFAULT_MODEL_NAME,

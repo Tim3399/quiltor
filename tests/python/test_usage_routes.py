@@ -207,6 +207,14 @@ class SubmitRefusalTests(_UsageServer):
         status, body = self.submit(self.world(), "k")
         self.assert_refused(status, body, {"status": 503, "code": "assistant.usage_unavailable"})
 
+    def test_a_ledger_that_cannot_be_used_is_503_also_without_a_limits_file(self):
+        damaged = self.root / "damaged.sqlite3"
+        damaged.write_bytes(b"this is not a database " * 100)
+        self.meter.ledger = AssistantUsageLedger(damaged, on_unavailable=lambda reason: None)
+        self.meter.limits = UsageLimitsSource(None, SilentLogger())
+        status, body = self.submit(self.world(), "k")
+        self.assert_refused(status, body, {"status": 503, "code": "assistant.usage_unavailable"})
+
     def test_a_blocked_account_is_403(self):
         self.write_limits(accounts={"alice": {"blocked": True}})
         status, body = self.submit(self.world(), "k")

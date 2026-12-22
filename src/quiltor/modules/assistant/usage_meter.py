@@ -108,6 +108,10 @@ class _Reservation(Protocol):
 class UsageLedger(Protocol):
     """The part of `AssistantUsageLedger` (part a) the meter uses."""
 
+    @property
+    def problem(self) -> str | None:
+        """Why the ledger cannot be used; None while it can."""
+
     def reserve(
         self,
         *,
@@ -209,8 +213,11 @@ class UsageMeter:
 
         Used at claim, next to the premium re-check, and at submit (part e). Limits that
         cannot be read, or no price for the model, refuse as a call would. Without a limits
-        file there is nothing to compare, so the ledger is not summed.
+        file there is nothing to compare, so the ledger is not summed; a ledger that cannot be
+        used refuses all the same, because no call could be recorded.
         """
+        if self.ledger.problem is not None:
+            return UsageRefused(USAGE_UNAVAILABLE)
         state = self.limits.current()
         try:
             price = _price_of(state, self.model)

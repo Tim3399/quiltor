@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -64,6 +65,7 @@ from quiltor.modules.assistant.usage_meter import (
 )
 from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from quiltor.modules.identity.auth import IdentityConfiguration
+from quiltor.modules.identity.service import DEFAULT_PREMIUM_ROLE
 from tests.python.narrowing import present
 from tests.python.test_assistant_jobs import (
     WORLD_ID,
@@ -81,6 +83,8 @@ from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     FakeClock,
     FakeProvider,
+    HostedHarness,
+    LogCapture,
     assistant_fakes,
     make_directories,
 )
@@ -528,7 +532,7 @@ class RunnerTests(_RunnerFolder):
             client_runtime_factory=lambda job, request: QuestionAssistant(engine),
         )
         terminal = self.run_job(runner, engine_kind=WEBLLM)
-        self.assertEqual((terminal["status"], terminal.get("errorType")), ("completed", None))
+        self.assertEqual((terminal["status"], terminal["errorType"]), ("completed", ""))
         self.assertEqual(len(engine.payloads), 1)
 
     def test_a_call_the_job_deadline_refuses_holds_nothing(self):
@@ -732,6 +736,73 @@ class CompositionTests(_RunnerFolder):
             }
         )
         self.assertEqual((row["model"], row["cost_micro"], row["state"]), (MODEL, 0, "settled"))
+
+
+class _LevelCapture(LogCapture):
+    def emit(self, record: logging.LogRecord) -> None:
+        super().emit(record)
+        self.records[-1]["level"] = record.levelname
+
+
+class _UnusableLedgerServer(HostedHarness):
+    """A hosted server started on a data folder whose usage ledger cannot be used."""
+
+    def setUp(self) -> None:
+        self.start_log = _LevelCapture()
+        logger = logging.getLogger("quiltor")
+        logger.addHandler(self.start_log)
+        self.addCleanup(logger.removeHandler, self.start_log)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        limits = write_limits(Path(folder.name), {"local": PRICE})
+
+        def directories(root: Path) -> Any:
+            self.spoil(ledger_path(root))
+            return make_directories(root)
+
+        with (
+            patch.dict(os.environ, {"QUILTOR_ASSISTANT_LIMITS_FILE": str(limits)}),
+            patch("tests.python.test_audit268_identity_support.make_directories", directories),
+        ):
+            super().setUp()
+
+    def spoil(self, path: Path) -> None:
+        raise NotImplementedError
+
+    def assert_runs_without_the_server_engine(self, reason: str) -> None:
+        [line] = [
+            record
+            for record in self.start_log.records
+            if record["event"] == "assistant.usage_ledger_unavailable"
+        ]
+        self.assertEqual((line["level"], line["reason"]), ("ERROR", reason))
+        self.assertEqual(Path(line["file"]).resolve(), ledger_path(self.root).resolve())
+        # Signing in and writing go on.
+        session = self.login("alice", roles=(DEFAULT_PREMIUM_ROLE,))
+        self.create_world(session)
+        status, body, _, _ = self.json_request(
+            "GET", "/api/assistant/usage", cookies={"quiltor_session": session}
+        )
+        self.assertEqual((status, body["error"]["code"]), (503, USAGE_UNAVAILABLE))
+
+
+class DamagedLedgerStartTests(_UnusableLedgerServer):
+    def spoil(self, path: Path) -> None:
+        path.write_bytes(b"this is not a database " * 100)
+
+    def test_a_damaged_ledger_refuses_only_the_server_engine(self):
+        self.assert_runs_without_the_server_engine("unreadable")
+
+
+class NewerLedgerStartTests(_UnusableLedgerServer):
+    def spoil(self, path: Path) -> None:
+        AssistantUsageLedger(path)
+        with closing(sqlite3.connect(path)) as conn:
+            conn.execute("UPDATE meta SET value='99' WHERE key='schema_version'")
+            conn.commit()
+
+    def test_a_newer_ledger_refuses_only_the_server_engine(self):
+        self.assert_runs_without_the_server_engine("newer_version")
 
 
 if __name__ == "__main__":

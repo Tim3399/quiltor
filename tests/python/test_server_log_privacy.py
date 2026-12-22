@@ -44,6 +44,7 @@ from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence.assistant_usage import ledger_path
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import (
@@ -689,6 +690,16 @@ class _PrivacyServer(_LiveServer):
         )
         runner._fold(meter)
 
+    def scenario_assistant_usage_ledger(self):
+        # A ledger that is no database (T-584): the line names its path and the reason, never
+        # what stands in the file.
+        from quiltor.bootstrap.web import build_usage_meter
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ledger_path(Path(folder.name)).write_text(f"{CANARIES['prose']} " * 100, encoding="utf-8")
+        build_usage_meter(Path(folder.name), MagicMock(), self.application.observability)
+
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
         # author's text, and the start-up warning of QUILTOR_PDF_SANDBOX=off. Only the
@@ -845,6 +856,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_process_locks",
         "scenario_assistant_limits",
         "scenario_assistant_usage_fold",
+        "scenario_assistant_usage_ledger",
     )
 
 
