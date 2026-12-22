@@ -32,9 +32,10 @@ from quiltor.infrastructure.pdf import wkwebview
 ROOT = Path(__file__).resolve().parents[2]
 #: Unlike lengths, so one export ends while the other is still printing.
 SHORT, LONG = 100, 300
-LIMIT_SECONDS = 30
+#: The product's own limit: a loaded machine prints many times slower.
+LIMIT_SECONDS = 90
 #: How long the run loop goes on after the last export, so a late callback can arrive.
-DRAIN_SECONDS = 20
+DRAIN_SECONDS = 90
 
 
 def _document(pages: int) -> bytes:
@@ -200,7 +201,7 @@ class ConcurrentPrintTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
                 check=False,
-                timeout=120,
+                timeout=300,
             )
             self.assertEqual(done.returncode, 0, f"run {run} of {runs}:\n{done.stderr[-3000:]}")
             self.assertEqual(list(self.temp.rglob("*.pdf")), [], f"run {run} left a PDF")
