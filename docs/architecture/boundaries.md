@@ -78,6 +78,10 @@ derive it.
   `modules`, `infrastructure`, `delivery`) must not import `quiltor.hosts`.
 - Python product modules (`src/quiltor/modules`) must not import infrastructure
   implementations.
+- The backup server (`services/backup-server/server.py`) imports two modules of
+  the app, `quiltor.application.backup_manifest` (the protocol validator) and
+  `quiltor.domain.json_values`; a check imports its image payload alone, so an
+  import of a module the image does not copy fails it.
 - Platform adapters must not import UI modules.
 - Frontend modules must not import another module's private UI.
 - UI localisation must not be imported by domain models.

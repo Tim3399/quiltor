@@ -25,10 +25,11 @@ RUN useradd --create-home --shell /usr/sbin/nologin quiltor
 WORKDIR /app
 COPY services/backup-server/server.py ./
 # The service and application restore path execute this exact shared manifest
-# contract.  Copy only the stdlib-only contract module and the one stdlib-only
-# module it imports; namespace packages keep the backup image independent of the
-# rest of the application runtime. test_distribution imports this payload in
-# isolation, so a new import here fails there before it fails in a container.
+# contract.  Copy only the two app modules server.py imports, both stdlib-only:
+# the contract module and json_values, which the contract module imports too.
+# Namespace packages keep the backup image independent of the rest of the
+# application runtime. test_distribution imports this payload in isolation, so a
+# new import here fails there before it fails in a container.
 COPY src/quiltor/application/backup_manifest.py ./quiltor/application/backup_manifest.py
 COPY src/quiltor/domain/json_values.py ./quiltor/domain/json_values.py
 COPY services/backup-server/artifact-contract.json ./quiltor-backup-service.json
