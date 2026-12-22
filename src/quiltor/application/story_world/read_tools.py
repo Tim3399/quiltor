@@ -14,7 +14,7 @@ from typing import Any, Literal, Protocol, TypedDict, runtime_checkable
 
 from quiltor.application.story_world.queries import StoryWorldQueries
 from quiltor.application.story_world.use_cases import StoryWorldUseCases
-from quiltor.domain.json_values import JsonObject, as_array, as_mapping
+from quiltor.domain.json_values import MAX_SAFE_INTEGER, JsonObject, as_array, as_mapping
 from quiltor.domain.story_world.profile import normalize_profile
 
 ReadToolName = Literal[
@@ -49,7 +49,6 @@ MAX_IDENTIFIER_LENGTH = 200
 MAX_QUERY_LENGTH = 500
 MAX_MENTION_LENGTH = 160
 MAX_VOCABULARY_LENGTH = 80
-MAX_SAFE_REVISION = 9_007_199_254_740_991
 ENTITY_TYPES = ("person", "tier", "ort", "organisation", "objekt", "konzept")
 
 
@@ -257,7 +256,7 @@ def _safe_name(name: object) -> str:
 
 
 def _valid_revision(value: object) -> bool:
-    return type(value) is int and 0 <= value <= MAX_SAFE_REVISION
+    return type(value) is int and 0 <= value <= MAX_SAFE_INTEGER
 
 
 def _error(name: object, revision: int, code: str) -> ReadToolFailure:
