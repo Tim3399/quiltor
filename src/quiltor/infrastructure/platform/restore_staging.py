@@ -1,12 +1,16 @@
-"""Restore staging folders in the system temp, and their removal after a hard end (T-473).
+"""Staging folders for world copies in the system temp, and their removal after a hard end (T-473).
 
 A restore copies a whole world database into a `quiltor-restore-*` or `quiltor-local-restore-*`
-folder in the system temp. `TemporaryDirectory` removes it on the way out, but a killed process
+folder in the system temp; a pull, a new version and reading a chapter of a version copy it into a
+`quiltor-copy-*` one (T-600). `TemporaryDirectory` removes it on the way out, but a killed process
 never gets there. The folder is shared with every other program, so the sweep is narrow: a
 folder goes only if it carries our marker, is older than a day, and the process named in the
-marker is gone. A folder without a marker (Quiltor 3.26.2 and 3.26.3 made those) goes only after
-a week: nobody else uses these prefixes, no restore runs that long, and leaving it would leave
-a whole world database readable in the shared temp for everyone the old versions hit.
+marker is gone. A restore folder without a marker (Quiltor 3.26.2 and 3.26.3 made those) goes
+only after a week: nobody else uses these two prefixes, no restore runs that long, and leaving it
+would leave a whole world database readable in the shared temp for everyone the old versions hit.
+No version left a `quiltor-copy-*` folder unmarked, so one without a marker of ours is never removed:
+it may be a copy a person made. A marker of ours that names no start, written where the own start
+cannot be read, falls under the week rule for every prefix.
 """
 
 from __future__ import annotations
@@ -26,11 +30,17 @@ from pathlib import Path
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
 
-PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
+#: The prefixes 3.26.2 and 3.26.3 used without a marker.
+RESTORE_PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
+#: A pull, a new version, a chapter read from a version.
+COPY_PREFIX = "quiltor-copy-"
+PREFIXES = (*RESTORE_PREFIXES, COPY_PREFIX)
 MARKER = "quiltor-owner.json"
+#: Ours is under 100 bytes; a longer one is cut off here and so is not valid.
+MAX_MARKER_BYTES = 4096
 #: A restore takes minutes; a day leaves room for a machine that slept.
 MIN_AGE_SECONDS = 24 * 60 * 60
-#: Folders from before the marker: a week rules out a restore that is still running.
+#: Restore folders from before the marker: a week rules out a restore that is still running.
 UNMARKED_MIN_AGE_SECONDS = 7 * 24 * 60 * 60
 #: `process_start` of a process that runs but whose start this one may not read.
 UNREADABLE = PROCESS_START_UNREADABLE
@@ -48,15 +58,17 @@ def process_start(pid: int) -> str | None:
 
 
 def _owner(marker: Path) -> dict[str, object] | None:
-    """The marker's owner, or None when it names no pid and start to check (F-473-4)."""
+    """The marker's owner, or None when the marker is not ours: no object with an int pid."""
+    with marker.open("rb") as stream:
+        content = stream.read(MAX_MARKER_BYTES)
     try:
-        owner = json.loads(marker.read_text(encoding="utf-8"))
-    except ValueError:
+        owner = json.loads(content.decode("utf-8"))
+    except (ValueError, RecursionError):  # deeply nested JSON raises the latter
         return None
     if not isinstance(owner, dict):
         return None
-    pid, started = owner.get("pid"), owner.get("started")
-    if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(started, str):
+    pid = owner.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool):
         return None
     return owner
 
@@ -92,7 +104,7 @@ def sweep_restore_staging(
     now: Callable[[], float] = time.time,
     alive: Callable[[dict[str, object]], bool] = _owner_alive,
 ) -> Swept:
-    """Remove marked restore folders older than a day whose process is gone, unmarked ones after a week."""
+    """Remove marked staging folders older than a day whose process is gone, unmarked restore ones after a week."""
     root = Path(temp if temp is not None else tempfile.gettempdir())
     result = Swept()
     with os.scandir(root) as entries:
@@ -109,10 +121,11 @@ def sweep_restore_staging(
             if now() - info.st_mtime < MIN_AGE_SECONDS:
                 continue
             marker = folder / MARKER
-            # A marker without a pid and start to check counts as none: the week rule.
             owner = _owner(marker) if marker.is_file() else None
-            if owner is None:
-                if now() - info.st_mtime < UNMARKED_MIN_AGE_SECONDS:
+            # Without a start to check (F-473-4) only the age can tell that the owner is gone.
+            if owner is None or not isinstance(owner.get("started"), str):
+                young = now() - info.st_mtime < UNMARKED_MIN_AGE_SECONDS
+                if young or (owner is None and not name.startswith(RESTORE_PREFIXES)):
                     result.unmarked.append(name)
                     continue
                 shutil.rmtree(folder)
@@ -154,6 +167,7 @@ def start_restore_sweep(log: Callable[[str, str, dict[str, object]], None]) -> t
 
 
 __all__ = [
+    "COPY_PREFIX",
     "MARKER",
     "MIN_AGE_SECONDS",
     "PREFIXES",
