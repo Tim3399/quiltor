@@ -347,7 +347,10 @@ try {
   await page.locator(".react-flow__controls-fitview").click();
   // The fit lands on the map's zoom floor and shows the edge hint for a few seconds (T-359);
   // a picture of the map should not carry it.
-  await page.getByText(ui.mapEdgeReached, { exact: true }).waitFor({ state: "hidden", timeout: 15_000 });
+  // The hint arrives a moment after the fit, so wait for it to show before waiting for it to go.
+  const edgeHint = page.getByText(ui.mapEdgeReached, { exact: true });
+  await edgeHint.waitFor({ state: "visible", timeout: 3_000 }).catch(() => undefined);
+  await edgeHint.waitFor({ state: "hidden", timeout: 15_000 });
   await capture("places-map");
 
   await page.getByRole("button", { name: ui.storyboard, exact: true }).click();
