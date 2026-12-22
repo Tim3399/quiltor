@@ -12,6 +12,7 @@ import io
 import json
 import os
 import random
+import re
 import signal
 import socket
 import socketserver
@@ -38,10 +39,23 @@ from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity import service as identity
 
 ROOT = Path(__file__).resolve().parents[2]
+# A web server that takes a free port itself and reports it once it listens. It installs
+# the handler for Ctrl+C: a test run started as a background job hands down an ignored SIGINT.
 SERVE = """
-import sys
+import signal
 from quiltor.hosts.web import server
-server.run(port=int(sys.argv[1]), no_open=True)
+
+listen = server.Server.server_activate
+
+
+def listen_and_report(httpd):
+    listen(httpd)
+    print(f"test-port {httpd.server_address[1]}", flush=True)
+
+
+server.Server.server_activate = listen_and_report
+signal.signal(signal.SIGINT, signal.default_int_handler)
+server.run(port=0, no_open=True)
 """
 INTERRUPTED_RUNS = 20
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
@@ -487,6 +501,38 @@ class InterruptedAcceptTests(unittest.TestCase):
         error.__context__ = KeyboardInterrupt()
         self.assert_slots(*self.interrupted_accept(self.finished, error))
 
+    def test_a_thread_that_cannot_be_started_is_logged_and_the_server_serves_on(self):
+        log = io.StringIO()
+        application = SimpleNamespace(
+            public_assets=Path.cwd(),
+            observability=SimpleNamespace(
+                logger=StdlibStructuredLogger("quiltor.test.connections", log)
+            ),
+        )
+        httpd = server.Server(("127.0.0.1", 0), ProbeHandler, cast(WebApplication, application))
+        self.addCleanup(httpd.server_close)
+        httpd.timeout = 10
+        before = httpd._thread_slots._value  # type: ignore[attr-defined]
+
+        def out_of_threads(thread: threading.Thread) -> None:
+            raise RuntimeError("can't start new thread")
+
+        with socket.create_connection(_address(httpd), timeout=10):
+            with patch.object(threading.Thread, "start", out_of_threads):
+                try:
+                    httpd.handle_request()
+                except KeyboardInterrupt:
+                    self.fail("an ordinary start failure ends the server")
+        self.assertIn("http.unhandled", log.getvalue())
+        self.assertIn("RuntimeError", log.getvalue())
+        self.assert_slots(httpd, before)
+
+        connection = http.client.HTTPConnection(*_address(httpd), timeout=10)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/probe")
+        httpd.handle_request()
+        self.assertEqual(connection.getresponse().read(), b"ok")
+
     @unittest.skipIf(os.name == "nt", "Windows has no SIGINT for another process")
     def test_ctrl_c_ends_a_server_that_is_busy_accepting_requests(self):
         self.stop_busy_servers(signal.SIGINT)
@@ -527,10 +573,19 @@ class InterruptedAcceptTests(unittest.TestCase):
             with self.subTest(run=run):
                 self.stop_a_busy_server(Path(temporary.name), stop_signal)
 
+    def reported_port(self, process: subprocess.Popen, log: Path) -> int:
+        """The port this server listens on, as it says so itself."""
+        deadline = time.monotonic() + 60
+        while True:
+            ended = process.poll() is not None
+            text = log.read_text(errors="replace")
+            if found := re.search(r"test-port (\d+)\n", text):
+                return int(found[1])
+            if ended or time.monotonic() > deadline:
+                self.fail("The server never listened:\n" + text[-4000:])
+            time.sleep(0.01)
+
     def start_server(self, root: Path, code: str) -> tuple[subprocess.Popen[bytes], Path, int]:
-        with socket.socket() as probe:
-            probe.bind(("127.0.0.1", 0))
-            port = probe.getsockname()[1]
         environment = {
             **os.environ,
             "QUILTOR_HOME": str(root),
@@ -541,13 +596,16 @@ class InterruptedAcceptTests(unittest.TestCase):
         log = root / "server.log"
         with log.open("wb") as output:
             process = subprocess.Popen(
-                [sys.executable, "-c", code, str(port)],
+                [sys.executable, "-c", code],
                 cwd=ROOT,
                 env=environment,
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
-        return process, log, port
+        # Cleaned up even when the server never says that it listens.
+        self.addCleanup(process.wait, 20)
+        self.addCleanup(process.kill)
+        return process, log, self.reported_port(process, log)
 
     def assert_stopped_orderly(
         self, root: Path, process: subprocess.Popen[bytes], log: Path
