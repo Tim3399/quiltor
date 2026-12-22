@@ -4,7 +4,8 @@ A backup, its staged copy and a world copied from another machine are such files
 3.54.0 (Apple's build) cannot open one with mode=ro. An older SQLite can, so there the tests
 that read such a file pass without the fix too, and only the test of the chosen mode fails
 without it. The tests that guard a pending log or journal, those of a linked world among them,
-fail on a wrong fix, not on a missing one.
+fail on a wrong fix, not on a missing one; only the test of a linked world's pending log also
+fails without the fix, at has_log, which did not follow the link.
 """
 
 import hashlib
@@ -188,6 +189,19 @@ class ReadingWithoutALogTest(unittest.TestCase):
         self._read_every_way(paths, link)
 
         self.assertEqual(_digests(world, journal), before)
+
+    def test_a_log_or_journal_beside_the_link_keeps_the_read_read_only(self):
+        self._fold_the_log()
+        _, link = self._linked(self._alone(self.database, "target"))
+        for suffix in ("-wal", "-journal"):
+            with self.subTest(suffix=suffix):
+                sidecar = Path(f"{link}{suffix}")
+                sidecar.write_bytes(b"left beside the link")
+
+                self.assertEqual(reading_uri(link).rpartition("?")[2], "mode=ro")
+                self.assertEqual(has_log(link), suffix == "-wal")
+
+                sidecar.unlink()
 
     def test_reading_leaves_a_pending_log_out_of_the_file(self):
         world, log = self._stopped_with_a_log()
