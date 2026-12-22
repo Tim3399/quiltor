@@ -1,7 +1,7 @@
 # Quiltor backup endpoint.
 #
-# A plain Python base, unlike the app image: this server is standard library
-# only (see server.py's module docstring), so there is nothing to install and
+# A plain Python base, unlike the app image: this server needs no third-party
+# package (see server.py's module docstring), so there is nothing to install and
 # nothing to build. If this file ever grows a `pip install`, the server has
 # gained a dependency it was not supposed to have.
 ARG BACKUP_BASE_IMAGE=python:3.12.13-slim-trixie@sha256:646fb0bca3dd3ea1bcc6feb72c17ed16eed6e10cffc732fcc1478bd3e7f02d7b
