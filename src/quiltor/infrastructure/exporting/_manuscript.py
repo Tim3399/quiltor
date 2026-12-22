@@ -1,13 +1,14 @@
-"""Validated chapters and mark ranges shared by the DOCX and EPUB exporters."""
+"""Validated chapters, their paragraphs and formatted runs, shared by DOCX and EPUB."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any, Literal
 
 from quiltor.application.manuscript_export import ExportLimitExceeded, InvalidExportContent
-from quiltor.infrastructure.exporting._utf16 import _utf16_boundary
+from quiltor.domain.text_offsets import utf16_length
 
 MAX_CHAPTERS = 10_000
 MAX_PARAGRAPHS = 100_000
@@ -15,6 +16,7 @@ MAX_TEXT_CHARS = 10_000_000
 MAX_MARKS = 500_000
 
 ExportFormat = Literal["DOCX", "EPUB"]
+_KINDS = ("bold", "italic")
 _ARTICLES: dict[ExportFormat, str] = {"DOCX": "A", "EPUB": "An"}
 
 
@@ -81,7 +83,7 @@ def _merged_marks(
 ) -> tuple[dict[str, Any], ...]:
     encoded = text.encode("utf-16-le")
     length = len(encoded) // 2
-    by_kind: dict[str, list[tuple[int, int]]] = {"bold": [], "italic": []}
+    by_kind: dict[str, list[tuple[int, int]]] = {kind: [] for kind in _KINDS}
     for mark in value:
         if not isinstance(mark, Mapping) or set(mark) != {"from", "to", "kind"}:
             raise InvalidExportContent(
@@ -104,7 +106,7 @@ def _merged_marks(
             )
         by_kind[kind].append((start, end))
     result = []
-    for kind in ("bold", "italic"):
+    for kind in _KINDS:
         merged: list[list[int]] = []
         for start, end in sorted(by_kind[kind]):
             if merged and start <= merged[-1][1]:
@@ -115,7 +117,22 @@ def _merged_marks(
     return tuple(result)
 
 
-def marks_in_range(
+def marked_paragraphs(
+    chapter: ExportChapter,
+) -> Iterator[tuple[str, tuple[dict[str, Any], ...]]]:
+    """Yield each paragraph of the body with its marks, relative to the paragraph's start."""
+    marks_by_kind = {
+        kind: [mark for mark in chapter.marks if mark["kind"] == kind] for kind in _KINDS
+    }
+    indexes = dict.fromkeys(_KINDS, 0)
+    start = 0
+    for text in chapter.body.split("\n\n"):
+        end = start + utf16_length(text)
+        yield text, _marks_in_range(marks_by_kind, indexes, start, end)
+        start = end + 2
+
+
+def _marks_in_range(
     marks_by_kind: Mapping[str, Sequence[Mapping[str, Any]]],
     indexes: dict[str, int],
     start: int,
@@ -126,7 +143,7 @@ def marks_in_range(
     ``indexes`` keeps the position per kind between calls: ask for the paragraphs in order.
     """
     result = []
-    for kind in ("bold", "italic"):
+    for kind in _KINDS:
         marks = marks_by_kind[kind]
         at = indexes[kind]
         while at < len(marks) and marks[at]["to"] <= start:
@@ -145,3 +162,42 @@ def marks_in_range(
             at += 1
         indexes[kind] = at
     return tuple(result)
+
+
+def formatted_runs(
+    text: str, marks: Sequence[Mapping[str, Any]]
+) -> Iterator[tuple[str, frozenset[str]]]:
+    """Yield the text in pieces of one format each, with the kinds that are on in the piece.
+
+    The marks of one kind neither overlap nor touch, as ``validated_chapters`` leaves them, so
+    every start and end of a mark switches its kind.
+    """
+    switches: dict[int, set[str]] = {0: set(), utf16_length(text): set()}
+    for mark in marks:
+        for offset in (mark["from"], mark["to"]):
+            switches.setdefault(offset, set()).add(mark["kind"])
+    indexes = _python_indexes(text, switches.keys())
+    active: frozenset[str] = frozenset()
+    for start, end in pairwise(sorted(switches)):
+        active ^= switches[start]
+        yield text[indexes[start] : indexes[end]], active
+
+
+def _utf16_boundary(encoded: bytes, offset: int) -> bool:
+    if offset <= 0 or offset >= len(encoded) // 2:
+        return True
+    previous = int.from_bytes(encoded[(offset - 1) * 2 : offset * 2], "little")
+    current = int.from_bytes(encoded[offset * 2 : (offset + 1) * 2], "little")
+    return not (0xD800 <= previous <= 0xDBFF and 0xDC00 <= current <= 0xDFFF)
+
+
+def _python_indexes(value: str, wanted: Set[int]) -> dict[int, int]:
+    result = {}
+    offset = 0
+    for index, character in enumerate(value):
+        if offset in wanted:
+            result[offset] = index
+        offset += 2 if ord(character) > 0xFFFF else 1
+    if offset in wanted:
+        result[offset] = len(value)
+    return result

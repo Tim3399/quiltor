@@ -11,7 +11,7 @@ from quiltor.application.manuscript_import import (
     ParsedUnitManuscript,
     UnsupportedManuscriptContent,
 )
-from quiltor.infrastructure.exporting._utf16 import _utf16_len
+from quiltor.domain.text_offsets import utf16_length
 
 MAX_PARAGRAPHS = 100_000
 MAX_TEXT_CHARS = 10_000_000
@@ -119,7 +119,7 @@ def _inline(children, warnings: Counter):
         if not value:
             return
         start = offset
-        offset += _utf16_len(value)
+        offset += utf16_length(value)
         parts.append(value)
         if bold:
             marks.append({"from": start, "to": offset, "kind": "bold"})

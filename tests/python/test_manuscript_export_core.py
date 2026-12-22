@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from collections import UserList
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import patch
@@ -12,7 +13,6 @@ import _isolation  # noqa: F401
 from quiltor.application.manuscript_export import ExportLimitExceeded, InvalidExportContent
 from quiltor.infrastructure.exporting import _manuscript as core
 from quiltor.infrastructure.exporting._manuscript import ExportChapter
-from quiltor.infrastructure.exporting._utf16 import _python_indexes, _utf16_boundary, _utf16_len
 from quiltor.infrastructure.exporting.docx import serialize_docx
 from quiltor.infrastructure.exporting.epub import serialize_epub
 
@@ -124,6 +124,33 @@ class ManuscriptExportCoreTests(unittest.TestCase):
                         str(caught.exception), message.format(name=name, a_name=a_name)
                     )
 
+    def test_an_empty_body_counts_as_one_paragraph(self):
+        with patch.object(core, "MAX_PARAGRAPHS", 1):
+            self.assert_refused(
+                [ExportChapter("Title", "")],
+                ExportLimitExceeded,
+                "The {name} export contains too many paragraphs.",
+            )
+
+    def test_the_text_limit_counts_characters_and_comes_before_the_paragraph_limit(self):
+        with patch.object(core, "MAX_TEXT_CHARS", 2):
+            for name, _a_name, serialize in FORMATS:
+                with self.subTest(name=name):
+                    self.assertEqual(serialize([ExportChapter("😀", "😀")]).counts["chapters"], 1)
+        with patch.object(core, "MAX_TEXT_CHARS", 1), patch.object(core, "MAX_PARAGRAPHS", 1):
+            self.assert_refused(
+                [ExportChapter("Title", "")],
+                ExportLimitExceeded,
+                "The {name} export contains too much text.",
+            )
+
+    def test_any_ordered_sequence_of_chapters_and_marks_is_accepted(self):
+        chapter = {"title": "Title", "body": "text", "marks": UserList([mark(0, 1)])}
+        for name, _a_name, _serialize in FORMATS:
+            with self.subTest(name=name):
+                (validated,) = core.validated_chapters(UserList([chapter]), name)
+                self.assertEqual(validated.marks, (mark(0, 1),))
+
     def test_limit_values(self):
         self.assertEqual(
             (core.MAX_CHAPTERS, core.MAX_PARAGRAPHS, core.MAX_TEXT_CHARS, core.MAX_MARKS),
@@ -161,40 +188,64 @@ class ManuscriptExportCoreTests(unittest.TestCase):
                 self.assertEqual((chapter.title, chapter.body), ("Title", "abcdefgh"))
 
     def test_marks_are_cut_to_consecutive_paragraphs(self):
-        # Paragraphs at 0-3, 5-8 and 10-12, as in "abc\n\ndef\n\ngh".
-        marks = {
-            "bold": [mark(0, 1), mark(2, 6), mark(7, 11)],
-            "italic": [mark(3, 5, "italic"), mark(5, 8, "italic")],
-        }
-        indexes = {"bold": 0, "italic": 0}
-        cut = [
-            core.marks_in_range(marks, indexes, start, end)
-            for start, end in ((0, 3), (5, 8), (10, 12))
-        ]
+        # The paragraphs are at 0-4, 6-6, 8-11 and 13-15.
+        chapter = ExportChapter(
+            "Title",
+            "😀ab\n\n\n\ndef\n\ngh",
+            (
+                mark(0, 2),
+                mark(3, 9),
+                mark(10, 14),
+                mark(4, 6, "italic"),
+                mark(8, 11, "italic"),
+            ),
+        )
         self.assertEqual(
-            cut,
+            [paragraph for paragraph in core.marked_paragraphs(chapter) if paragraph[0]],
             [
-                (mark(0, 1), mark(2, 3)),
-                (mark(0, 1), mark(2, 3), mark(0, 3, "italic")),
-                (mark(0, 1),),
+                ("😀ab", (mark(0, 2), mark(3, 4))),
+                ("def", (mark(0, 1), mark(2, 3), mark(0, 3, "italic"))),
+                ("gh", (mark(0, 1),)),
             ],
         )
-        # The position moves on, so a long chapter is not searched from its start each time.
-        self.assertEqual(indexes, {"bold": 2 + 1, "italic": 2})
+        self.assertEqual([text for text, _marks in core.marked_paragraphs(chapter)][1], "")
+
+    def test_the_search_for_marks_continues_where_the_last_paragraph_ended(self):
+        # Otherwise a long chapter is searched from its start for every paragraph.
+        marks = {"bold": [mark(0, 1), mark(2, 6), mark(7, 8)], "italic": []}
+        indexes = {"bold": 0, "italic": 0}
+        core._marks_in_range(marks, indexes, 0, 3)
+        self.assertEqual(indexes, {"bold": 1, "italic": 0})
+        core._marks_in_range(marks, indexes, 5, 8)
+        self.assertEqual(indexes, {"bold": 3, "italic": 0})
+
+    def test_runs_change_where_a_mark_starts_or_ends(self):
+        bold, italic, plain = frozenset({"bold"}), frozenset({"italic"}), frozenset()
+        marks = (mark(2, 4), mark(5, 6), mark(3, 5, "italic"))
+        self.assertEqual(
+            list(core.formatted_runs("😀abcd", marks)),
+            [
+                ("😀", plain),
+                ("a", bold),
+                ("b", bold | italic),
+                ("c", italic),
+                ("d", bold),
+            ],
+        )
+        self.assertEqual(list(core.formatted_runs("ab", ())), [("ab", plain)])
+        self.assertEqual(
+            list(core.formatted_runs("ab", (mark(0, 1),))), [("a", bold), ("b", plain)]
+        )
+        self.assertEqual(list(core.formatted_runs("", ())), [])
 
     def test_utf16_primitives_preserve_sparse_and_nonboundary_offset_behavior(self):
-        self.assertEqual(_utf16_len(""), 0)
-        self.assertEqual(_python_indexes("", {0, 1}), {0: 0})
-        self.assertEqual(_utf16_len("😀AB😀C"), 7)
-        self.assertEqual(_python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5})
+        self.assertEqual(core._python_indexes("", {0, 1}), {0: 0})
+        self.assertEqual(core._python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5})
         encoded = "😀AB😀C".encode("utf-16-le")
         self.assertEqual(
-            [_utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
+            [core._utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
             [True, True, False, True, False, True, True],
         )
-        # Unlike the domain's utf16_length, a lone surrogate is an error here.
-        with self.assertRaises(UnicodeEncodeError):
-            _utf16_len("\ud800")
 
 
 if __name__ == "__main__":

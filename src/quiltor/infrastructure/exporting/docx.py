@@ -3,9 +3,8 @@ from __future__ import annotations
 import io
 import re
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
-from itertools import pairwise
 from typing import Any, Literal
 from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape, quoteattr
@@ -17,10 +16,10 @@ from quiltor.application.manuscript_export import (
 )
 from quiltor.infrastructure.exporting._manuscript import (
     ExportChapter,
-    marks_in_range,
+    formatted_runs,
+    marked_paragraphs,
     validated_chapters,
 )
-from quiltor.infrastructure.exporting._utf16 import _python_indexes, _utf16_len
 
 W = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
@@ -122,19 +121,8 @@ def _document_xml(chapters: tuple[ExportChapter, ...], preset: _Preset, footer: 
     body = [opening]
     for chapter in chapters:
         body.append(_paragraph_xml(chapter.title, (), preset, budget, heading=True))
-        marks_by_kind = {
-            kind: [mark for mark in chapter.marks if mark["kind"] == kind]
-            for kind in ("bold", "italic")
-        }
-        mark_indexes = {"bold": 0, "italic": 0}
-        offset = 0
-        parts = chapter.body.split("\n\n")
-        for index, text in enumerate(parts):
-            start = offset
-            end = start + _utf16_len(text)
-            paragraph_marks = marks_in_range(marks_by_kind, mark_indexes, start, end)
-            body.append(_paragraph_xml(text, paragraph_marks, preset, budget))
-            offset = end + (2 if index < len(parts) - 1 else 0)
+        for text, marks in marked_paragraphs(chapter):
+            body.append(_paragraph_xml(text, marks, preset, budget))
     footer_reference = '<w:footerReference w:type="default" r:id="rId3"/>' if footer else ""
     section = (
         f'<w:sectPr>{footer_reference}<w:pgSz w:w="11906" w:h="16838"/>'
@@ -181,27 +169,8 @@ def _paragraph_xml(
 
 
 def _runs_xml(text: str, marks, preset: _Preset, budget: _XmlBudget) -> str:
-    boundaries = {0, _utf16_len(text)}
-    for mark in marks:
-        boundaries.update((mark["from"], mark["to"]))
     result = []
-    ordered = sorted(boundaries)
-    python_indexes = _python_indexes(text, boundaries)
-    marks_by_kind = {
-        kind: [mark for mark in marks if mark["kind"] == kind] for kind in ("bold", "italic")
-    }
-    mark_indexes = {"bold": 0, "italic": 0}
-    for start, end in pairwise(ordered):
-        value = text[python_indexes[start] : python_indexes[end]]
-        active = set()
-        for kind in ("bold", "italic"):
-            candidates = marks_by_kind[kind]
-            at = mark_indexes[kind]
-            while at < len(candidates) and candidates[at]["to"] <= start:
-                at += 1
-            mark_indexes[kind] = at
-            if at < len(candidates) and candidates[at]["from"] <= start < candidates[at]["to"]:
-                active.add(kind)
+    for value, active in formatted_runs(text, marks):
         run = _run_xml(value, active, preset)
         budget.add(run)
         result.append(run)
@@ -212,7 +181,7 @@ def _runs_xml(text: str, marks, preset: _Preset, budget: _XmlBudget) -> str:
     return "".join(result)
 
 
-def _run_xml(text: str, active: set[str], preset: _Preset) -> str:
+def _run_xml(text: str, active: Set[str], preset: _Preset) -> str:
     properties = [
         (
             f"<w:rFonts w:ascii={quoteattr(preset.font)} w:hAnsi={quoteattr(preset.font)} "

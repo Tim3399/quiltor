@@ -8,7 +8,6 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import pairwise
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -19,11 +18,11 @@ from quiltor.application.manuscript_export import (
 )
 from quiltor.infrastructure.exporting._manuscript import (
     ExportChapter,
-    marks_in_range,
+    formatted_runs,
+    marked_paragraphs,
     validate_text,
     validated_chapters,
 )
-from quiltor.infrastructure.exporting._utf16 import _python_indexes, _utf16_len
 
 MAX_CONTENT_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_EXPANDED_BYTES = 32 * 1024 * 1024
@@ -206,20 +205,10 @@ def _chapter_document(
     )
     budget.add_fragment(opening, 8)
     parts = [opening]
-    marks_by_kind = {
-        kind: [mark for mark in chapter.marks if mark["kind"] == kind]
-        for kind in ("bold", "italic")
-    }
-    mark_indexes = {"bold": 0, "italic": 0}
-    offset = 0
-    paragraphs = chapter.body.split("\n\n")
-    for paragraph_index, paragraph in enumerate(paragraphs):
-        end = offset + _utf16_len(paragraph)
-        paragraph_marks = marks_in_range(marks_by_kind, mark_indexes, offset, end)
-        rendered = "<p>" + _inline_content(paragraph, paragraph_marks, budget) + "</p>"
+    for paragraph, marks in marked_paragraphs(chapter):
+        rendered = "<p>" + _inline_content(paragraph, marks, budget) + "</p>"
         budget.add_fragment("<p></p>", 1)
         parts.append(rendered)
-        offset = end + (2 if paragraph_index < len(paragraphs) - 1 else 0)
     closing = "</section></body></html>"
     budget.add_fragment(closing)
     parts.append(closing)
@@ -229,26 +218,9 @@ def _chapter_document(
 
 
 def _inline_content(text: str, marks: Sequence[Mapping[str, Any]], budget: _PackageBudget) -> str:
-    boundaries = {0, _utf16_len(text)}
-    for mark in marks:
-        boundaries.update((mark["from"], mark["to"]))
-    indexes = _python_indexes(text, boundaries)
-    marks_by_kind = {
-        kind: [mark for mark in marks if mark["kind"] == kind] for kind in ("bold", "italic")
-    }
-    mark_indexes = {"bold": 0, "italic": 0}
     result = []
-    for start, end in pairwise(sorted(boundaries)):
-        active = set()
-        for kind in ("bold", "italic"):
-            candidates = marks_by_kind[kind]
-            at = mark_indexes[kind]
-            while at < len(candidates) and candidates[at]["to"] <= start:
-                at += 1
-            mark_indexes[kind] = at
-            if at < len(candidates) and candidates[at]["from"] <= start < candidates[at]["to"]:
-                active.add(kind)
-        value = _escaped_text(text[indexes[start] : indexes[end]])
+    for piece, active in formatted_runs(text, marks):
+        value = _escaped_text(piece)
         if "italic" in active:
             value = f"<em>{value}</em>"
         if "bold" in active:
