@@ -49,6 +49,20 @@ def read_only_uri(path: Path) -> str:
     return immutable_uri(path).replace("&immutable=1", "")
 
 
+def reading_uri(path: Path) -> str:
+    """The address for reading a database that may have been closed without leaving a log.
+
+    SQLite 3.54.0 (Apple's build) cannot open a WAL database read-only when its -wal and -shm
+    are missing (T-598). Where there is no log content nothing can be folded into the file, so
+    it is opened for writing and only read; `mode=rw` never makes the file. Where a log holds
+    anything it stays read-only, which leaves the file and the log as they are. `immutable=1`
+    would not do: it ignores a log, and other processes write these files.
+    """
+
+    uri = read_only_uri(path)
+    return uri if has_log(path) else uri.replace("?mode=ro", "?mode=rw")
+
+
 def connect(
     path: Path | None = None, *, must_exist: bool = False, timeout: float = 15
 ) -> sqlite3.Connection:

@@ -2,8 +2,8 @@
 
 Listing opens every world, the damaged ones among them. A connection that may write folds a
 pending log into the file when it closes and removes the log, which changes the evidence of a
-damaged world before anyone has set it aside. This read is read-only: it still sees what the
-log holds, and leaves the file and the log as they are.
+damaged world before anyone has set it aside. Where there is a pending log this read is
+read-only: it still sees what the log holds, and leaves the file and the log as they are.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 from quiltor.infrastructure.persistence.sqlite.connection import (
     has_database_header,
     has_log,
-    read_only_uri,
+    reading_uri,
 )
 
 
@@ -28,7 +28,7 @@ def listed_meta(path: Path, keys: tuple[str, ...]) -> dict[str, str]:
     if not has_database_header(path) and not has_log(path):
         raise sqlite3.DatabaseError("file is not a database")
     placeholders = ",".join("?" for _ in keys)
-    database = sqlite3.connect(read_only_uri(path), uri=True, timeout=15)
+    database = sqlite3.connect(reading_uri(path), uri=True, timeout=15)
     try:
         return dict(
             database.execute(
