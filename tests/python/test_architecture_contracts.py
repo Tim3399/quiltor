@@ -12,6 +12,8 @@ from pathlib import Path
 
 import _isolation  # noqa: F401
 
+from quiltor.application.story_world.queries import StoryWorldQueries
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -372,14 +374,16 @@ class ArchitectureContractTests(unittest.TestCase):
         ) as handle:
             rows = list(csv.DictReader(handle, delimiter="\t"))
 
-        ordered = sorted(
-            rows,
-            key=lambda row: (int(row["time"]), int(row["position"]), row["id"]),
-        )
+        # Reversed, so that the input order cannot stand in for the tie-break by id.
+        timeline = [
+            {"id": row["id"], "time": int(row["time"]), "position": int(row["position"])}
+            for row in reversed(rows)
+        ]
+        ordered = StoryWorldQueries.find_timeline_events({"timeline": timeline}, limit=len(rows))
         expected = sorted(rows, key=lambda row: int(row["expected_index"]))
 
         self.assertEqual(
-            [row["id"] for row in ordered],
+            [moment["id"] for moment in ordered],
             [row["id"] for row in expected],
         )
 
