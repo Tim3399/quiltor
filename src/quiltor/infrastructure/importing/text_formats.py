@@ -11,6 +11,7 @@ from quiltor.application.manuscript_import import (
     ParsedUnitManuscript,
     UnsupportedManuscriptContent,
 )
+from quiltor.infrastructure.exporting._utf16 import _utf16_len
 
 MAX_PARAGRAPHS = 100_000
 MAX_TEXT_CHARS = 10_000_000
@@ -214,10 +215,6 @@ def _canonical_marks(marks):
             else:
                 result.append(dict(mark))
     return sorted(result, key=lambda mark: (mark["from"], mark["to"], mark["kind"]))
-
-
-def _utf16_len(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
 
 
 __all__ = ["parse_markdown_units", "parse_text_units"]

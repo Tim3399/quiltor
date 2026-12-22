@@ -1,0 +1,195 @@
+"""The rules the DOCX and EPUB exporters share, checked through both of them."""
+
+from __future__ import annotations
+
+import unittest
+from collections.abc import Callable
+from typing import Any
+from unittest.mock import patch
+
+import _isolation  # noqa: F401
+
+from quiltor.application.manuscript_export import ExportLimitExceeded, InvalidExportContent
+from quiltor.infrastructure.exporting import _manuscript as core
+from quiltor.infrastructure.exporting._manuscript import ExportChapter
+from quiltor.infrastructure.exporting._utf16 import _python_indexes, _utf16_boundary, _utf16_len
+from quiltor.infrastructure.exporting.docx import serialize_docx
+from quiltor.infrastructure.exporting.epub import serialize_epub
+
+FORMATS: tuple[tuple[core.ExportFormat, str, Callable[[Any], Any]], ...] = (
+    ("DOCX", "A DOCX", serialize_docx),
+    ("EPUB", "An EPUB", serialize_epub),
+)
+
+
+def mark(start: Any, end: Any, kind: Any = "bold") -> dict[str, Any]:
+    return {"from": start, "to": end, "kind": kind}
+
+
+def chapter_with(*marks: Any, body: str = "text") -> list[ExportChapter]:
+    return [ExportChapter("Title", body, marks)]
+
+
+class ManuscriptExportCoreTests(unittest.TestCase):
+    def assert_refused(self, chapters: Any, error: type[Exception], message: str) -> None:
+        """Both exporters refuse with exactly this message; {name} and {a_name} differ."""
+        for name, a_name, serialize in FORMATS:
+            with self.subTest(name=name, message=message), self.assertRaises(error) as caught:
+                serialize(chapters)
+            self.assertIs(type(caught.exception), error)
+            self.assertEqual(str(caught.exception), message.format(name=name, a_name=a_name))
+
+    def test_malformed_chapters_are_refused_with_the_format_in_the_message(self):
+        ordered = "{name} chapters must be an ordered sequence."
+        text = "{name} chapter text must be a string."
+        marks = "{name} marks must be an ordered sequence."
+        for chapters, message in (
+            ("chapters", ordered),
+            (b"chapters", ordered),
+            ({"title": "Title", "body": ""}, ordered),
+            ([], "At least one chapter is required for {name} export."),
+            (["chapter"], "{a_name} chapter is invalid."),
+            ([{"title": "Title"}], "{a_name} chapter is invalid."),
+            ([{"title": 1, "body": ""}], text),
+            ([{"title": "Title", "body": None}], text),
+            ([{"title": "Title", "body": "", "marks": "bold"}], marks),
+            ([{"title": "Title", "body": "", "marks": b"bold"}], marks),
+            ([{"title": "Title", "body": "", "marks": {}}], marks),
+        ):
+            self.assert_refused(chapters, InvalidExportContent, message)
+
+    def test_unrepresentable_characters_are_refused_in_title_and_body(self):
+        message = "{name} text contains an unrepresentable character."
+        for character in ("\r", "\x00", "\x1f", "\ud800", "\udfff", "\ufffe", "\uffff"):
+            for chapter in (ExportChapter(character, ""), ExportChapter("", character)):
+                self.assert_refused([chapter], InvalidExportContent, message)
+        allowed = ExportChapter("\t\n \ud7ff\ue000\ufffd", "\t\n \ud7ff\ue000\ufffd")
+        for name, _a_name, serialize in FORMATS:
+            with self.subTest(name=name):
+                self.assertEqual(serialize([allowed]).counts["chapters"], 1)
+
+    def test_malformed_marks_and_ranges_are_refused(self):
+        for malformed in ("bold", {"from": 0, "to": 1}, {**mark(0, 1), "id": "one"}):
+            self.assert_refused(
+                chapter_with(malformed), InvalidExportContent, "{a_name} mark is invalid."
+            )
+        for start, end, kind in (
+            (True, 2, "bold"),
+            (0, True, "bold"),
+            (0, 1, []),
+            (0, 1, "underline"),
+            (-1, 1, "bold"),
+            (1, 1, "bold"),
+            (2, 1, "bold"),
+            (0, 5, "bold"),
+        ):
+            self.assert_refused(
+                chapter_with(mark(start, end, kind)),
+                InvalidExportContent,
+                "{a_name} mark range is invalid.",
+            )
+        for start, end in ((1, 2), (0, 1)):
+            self.assert_refused(
+                chapter_with(mark(start, end), body="😀"),
+                InvalidExportContent,
+                "{a_name} mark range is invalid.",
+            )
+
+    def test_limits_hold_across_chapters_and_are_reached_exactly(self):
+        # Two chapters: 2 chapters, 10 characters, 6 paragraphs and 2 marks in all.
+        chapters = chapter_with(mark(0, 1), body="a\n\nb") * 2
+        chapters = [ExportChapter("T", chapter.body, chapter.marks) for chapter in chapters]
+        for limit, reached, message in (
+            ("MAX_CHAPTERS", 2, "The {name} export contains too many chapters."),
+            ("MAX_TEXT_CHARS", 10, "The {name} export contains too much text."),
+            ("MAX_PARAGRAPHS", 6, "The {name} export contains too many paragraphs."),
+            ("MAX_MARKS", 2, "The {name} export contains too many marks."),
+        ):
+            for name, a_name, serialize in FORMATS:
+                with self.subTest(limit=limit, name=name):
+                    with patch.object(core, limit, reached):
+                        self.assertEqual(serialize(chapters).counts["chapters"], 2)
+                    with (
+                        patch.object(core, limit, reached - 1),
+                        self.assertRaises(ExportLimitExceeded) as caught,
+                    ):
+                        serialize(chapters)
+                    self.assertEqual(
+                        str(caught.exception), message.format(name=name, a_name=a_name)
+                    )
+
+    def test_limit_values(self):
+        self.assertEqual(
+            (core.MAX_CHAPTERS, core.MAX_PARAGRAPHS, core.MAX_TEXT_CHARS, core.MAX_MARKS),
+            (10_000, 100_000, 10_000_000, 500_000),
+        )
+
+    def test_limits_are_checked_before_mark_normalization(self):
+        for limit in ("MAX_TEXT_CHARS", "MAX_PARAGRAPHS", "MAX_MARKS"):
+            for name, _a_name, serialize in FORMATS:
+                with (
+                    self.subTest(limit=limit, name=name),
+                    patch.object(core, limit, 1),
+                    patch.object(core, "_merged_marks") as normalize_marks,
+                    self.assertRaises(ExportLimitExceeded),
+                ):
+                    serialize(chapter_with(mark(0, 1), mark(1, 2), body="a\n\nb"))
+                normalize_marks.assert_not_called()
+
+    def test_overlapping_and_touching_marks_are_merged_per_kind(self):
+        marks = (
+            mark(6, 8),
+            mark(3, 5),
+            mark(0, 3),
+            mark(1, 2),
+            mark(4, 7, "italic"),
+            mark(0, 1, "italic"),
+        )
+        for name, _a_name, _serialize in FORMATS:
+            with self.subTest(name=name):
+                (chapter,) = core.validated_chapters(chapter_with(*marks, body="abcdefgh"), name)
+                self.assertEqual(
+                    chapter.marks,
+                    (mark(0, 5), mark(6, 8), mark(0, 1, "italic"), mark(4, 7, "italic")),
+                )
+                self.assertEqual((chapter.title, chapter.body), ("Title", "abcdefgh"))
+
+    def test_marks_are_cut_to_consecutive_paragraphs(self):
+        # Paragraphs at 0-3, 5-8 and 10-12, as in "abc\n\ndef\n\ngh".
+        marks = {
+            "bold": [mark(0, 1), mark(2, 6), mark(7, 11)],
+            "italic": [mark(3, 5, "italic"), mark(5, 8, "italic")],
+        }
+        indexes = {"bold": 0, "italic": 0}
+        cut = [
+            core.marks_in_range(marks, indexes, start, end)
+            for start, end in ((0, 3), (5, 8), (10, 12))
+        ]
+        self.assertEqual(
+            cut,
+            [
+                (mark(0, 1), mark(2, 3)),
+                (mark(0, 1), mark(2, 3), mark(0, 3, "italic")),
+                (mark(0, 1),),
+            ],
+        )
+        # The position moves on, so a long chapter is not searched from its start each time.
+        self.assertEqual(indexes, {"bold": 2 + 1, "italic": 2})
+
+    def test_utf16_primitives_preserve_sparse_and_nonboundary_offset_behavior(self):
+        self.assertEqual(_utf16_len(""), 0)
+        self.assertEqual(_python_indexes("", {0, 1}), {0: 0})
+        self.assertEqual(_utf16_len("😀AB😀C"), 7)
+        self.assertEqual(_python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5})
+        encoded = "😀AB😀C".encode("utf-16-le")
+        self.assertEqual(
+            [_utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
+            [True, True, False, True, False, True, True],
+        )
+        # Unlike the domain's utf16_length, a lone surrogate is an error here.
+        with self.assertRaises(UnicodeEncodeError):
+            _utf16_len("\ud800")
+
+
+if __name__ == "__main__":
+    unittest.main()

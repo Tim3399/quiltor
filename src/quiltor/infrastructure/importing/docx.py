@@ -18,6 +18,7 @@ from quiltor.application.manuscript_import import (
     TrackedMoveManuscriptContent,
     UnsupportedManuscriptContent,
 )
+from quiltor.infrastructure.exporting._utf16 import _utf16_len
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -625,10 +626,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
             else:
                 merged.append(dict(mark))
     return sorted(merged, key=lambda mark: (mark["from"], mark["to"], mark["kind"]))
-
-
-def _utf16_len(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
 
 
 def _word_count(value: str) -> int:

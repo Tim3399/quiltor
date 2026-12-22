@@ -1,4 +1,4 @@
-"""Pure UTF-16 offset primitives shared by manuscript exporters."""
+"""Pure UTF-16 offset primitives shared by the manuscript exporters and importers."""
 
 from __future__ import annotations
 
