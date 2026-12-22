@@ -14,7 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -280,20 +280,37 @@ class UsageRouteTests(_UsageServer):
         self.meter.limits = UsageLimitsSource(None, SilentLogger())
         self.assertEqual(self.usage()[:2], (200, {"ok": True, "metered": False}))
 
-    def test_the_poll_does_not_extend_the_session(self):
+    def test_the_poll_neither_refreshes_the_tokens_nor_extends_the_session(self):
+        self.auth.store_session_tokens(
+            self.session, {"access_token": "a", "refresh_token": "r", "expires_in": 1}
+        )
         before = present(self.auth.get_session(self.session))
-        status, _, cookies = self.usage()
-        self.assertEqual(status, 200)
-        self.assertEqual(cookies, [])
-        after = present(self.auth.get_session(self.session))
-        self.assertEqual(after.expires_at, before.expires_at)
+        with patch.object(
+            self.auth, "refresh_tokens", return_value={"access_token": "b", "expires_in": 3600}
+        ) as refresh:
+            status, body, cookies = self.usage()
+            self.assertEqual((status, body["metered"]), (200, True))
+            self.assertEqual(refresh.call_count, 0)
+            self.assertEqual(cookies, [])
+            after = present(self.auth.get_session(self.session))
+            self.assertEqual(after.expires_at, before.expires_at)
+            self.assertEqual(after.access_expires_at, before.access_expires_at)
+            # The same session on any other route is refreshed: the token was due.
+            self._request("GET", "/api/worlds", cookies={"quiltor_session": self.session})
+            self.assertEqual(refresh.call_count, 1)
+
+    def test_the_poll_refuses_an_unknown_and_an_ended_session(self):
+        self.assertEqual(self.usage("no-such-session")[0], 401)
+        ended = self.auth.create_session("alice", "", "", ttl=-1)
+        self.assertEqual(self.usage(ended)[0], 401)
 
     def test_the_local_owner_is_not_metered(self):
         sent: list[Any] = []
         handler = SimpleNamespace(send_json=lambda payload, *args: sent.append(payload))
         local = SimpleNamespace(
             identity=SimpleNamespace(multi_user=False, is_premium=lambda session: True),
-            assistant_jobs=self.runner,
+            # No meter is composed for a single local owner (test_usage_meter).
+            assistant_jobs=SimpleNamespace(usage_meter=None),
         )
         assistant_routes.usage(handler, cast(Any, SimpleNamespace(session=None)), local)
         self.assertEqual(sent, [{"ok": True, "metered": False}])

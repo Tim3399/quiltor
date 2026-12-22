@@ -21,6 +21,7 @@ api_routes.load()
 # The route table as audited on int/T-61 7fcf7993. A new route has to be classified here.
 GET_WITHOUT_WORLD = {
     "/api/assistant/install/status",
+    "/api/assistant/usage",  # a session; answers the caller's own shares only (T-584)
     "/api/backup/login",
     "/api/backup/remote",
     "/api/backups/damaged",  # names a damaged world itself (T-439-2)
@@ -91,6 +92,12 @@ class RouteTableTests(unittest.TestCase):
             anonymous,
             {"/api/version", "/login", "/auth/callback", "/logout", "/backup/callback"},
         )
+
+    def test_only_the_usage_poll_leaves_the_tokens_unrefreshed(self) -> None:
+        passive = {
+            p for t in (api_routes.GET, api_routes.SAVE) for p, r in t.items() if r.passive
+        }
+        self.assertEqual(passive, {"/api/assistant/usage"})
 
     def test_installing_and_device_sync_are_flagged_where_they_happen(self) -> None:
         operator = {
