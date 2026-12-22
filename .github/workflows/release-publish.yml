@@ -186,7 +186,11 @@ jobs:
           if gh release view "v$VERSION" >/dev/null 2>&1; then
             [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ] \
               || { echo "::error::v$VERSION is already published"; exit 1; }
-            [ "$(git rev-list -n 1 "v$VERSION")" = "$BUILD_SHA" ] \
+            # A draft has no tag until it is published, so its target names the revision. A
+            # tag that exists already wins over the target, as it does on publication.
+            REVISION="$(git rev-parse -q --verify "refs/tags/v$VERSION^{commit}" \
+              || gh release view "v$VERSION" --json targetCommitish --jq .targetCommitish)"
+            [ "$REVISION" = "$BUILD_SHA" ] \
               || { echo "::error::existing draft points at another revision"; exit 1; }
             gh release upload "v$VERSION" --clobber "${ASSETS[@]}"
           else
