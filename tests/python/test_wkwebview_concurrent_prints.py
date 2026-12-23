@@ -400,16 +400,12 @@ def _content_process_ends_while_printing(url: str) -> None:
     try:
         data = wkwebview.render(f"{url}{LONG}", timeout=LIMIT_SECONDS)
     except RuntimeError as exc:
+        # Every error is a right answer while exactly one process was ended (below): what must
+        # not happen is a success. The line names the one it was: WebKit's notice, blank pages,
+        # a print that says it failed, or the time limit (a print that never finished, seen once
+        # in about 12 runs, cause unknown).
         _diagnosis(f"render raised: {exc}")
-        # Three right answers, an error each: what must not happen is a success. WebKit's notice
-        # of the ended process; the blank pages, where the decision came before the notice; and
-        # the time limit, for a print that never finished (seen once in about 12 runs, cause
-        # unknown).
-        answers = ("web content process ended", "pages without text", "did not respond within")
-        which = [answer for answer in answers if answer in str(exc)]
-        assert which, exc
-        _diagnosis(f"the error of the three: {which[0]}")
-        if which[0] == "did not respond within":
+        if "did not respond within" in str(exc):
             _hung.append(str(exc))
     else:
         raise AssertionError(
@@ -476,6 +472,55 @@ class ChildByNameTests(unittest.TestCase):
         self.assertEqual(done.returncode, 1, done.stderr)
         self.assertIn(END_PROCESS_NEEDS, done.stderr)
         self.assertNotIn("Traceback", done.stderr)
+
+
+class CrashRunJudgementTests(unittest.TestCase):
+    """What the run that ends a content process takes for right. No engine and no process here."""
+
+    def run_child(self, outcome: str | None, *, ends: int = 1) -> list[str]:
+        lines: list[str] = []
+        ended: list[int] = []
+        module = sys.modules[__name__]
+
+        def render(_url: str, timeout: int) -> bytes:
+            if ended or lines:
+                return b"the next export"
+            ended.extend([4711] * ends)
+            lines.append("")
+            if outcome is None:
+                return b"blank"
+            raise RuntimeError(outcome)
+
+        with (
+            patch.object(wkwebview, "render", render),
+            patch.object(module, "_ended", ended),
+            patch.object(module, "_hung", []),
+            patch.object(module, "_end_next_print", threading.Event()),
+            patch.object(module, "_record_the_two_events", lambda: None),
+            patch.object(module, "_diagnosis", lines.append),
+            patch.object(module, "_text_operators", lambda _pdf: LONG),
+            patch.object(faulthandler, "dump_traceback_later"),
+        ):
+            _content_process_ends_while_printing("http://127.0.0.1:1/")
+        return lines
+
+    def test_every_error_is_right_and_is_named(self):
+        for error in (
+            wkwebview.CONTENT_PROCESS_ENDED,
+            wkwebview.WITHOUT_TEXT,
+            "The print operation did not produce a PDF.",
+            "PDF export did not respond within 90s.",
+        ):
+            with self.subTest(error):
+                self.assertIn(f"render raised: {error}", self.run_child(error))
+
+    def test_a_success_is_wrong(self):
+        with self.assertRaisesRegex(AssertionError, "a success of"):
+            self.run_child(None)
+
+    def test_an_error_without_an_ended_process_is_wrong(self):
+        with self.assertRaisesRegex(AssertionError, "no content process was ended"):
+            self.run_child(wkwebview.CONTENT_PROCESS_ENDED, ends=0)
 
 
 @unittest.skipUnless(AVAILABLE, NEEDS)
