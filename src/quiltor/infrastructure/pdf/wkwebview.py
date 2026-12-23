@@ -58,6 +58,7 @@ from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 POINTS_PER_MM = 72 / 25.4
 POLL_INTERVAL_SECONDS = 0.25
+CONTENT_PROCESS_ENDED = "The web content process ended during the PDF export. Export again."
 
 UNAVAILABLE = (
     "PDF export requires this build's macOS system components "
@@ -71,6 +72,7 @@ class _Export:
     def __init__(self) -> None:
         self.printing = False
         self.abandoned = False
+        self.content_process_ended = False
 
     def keep(self, *objects: object) -> None:
         _alive.setdefault(self, []).extend(objects)
@@ -101,7 +103,8 @@ def render(url: str, timeout: int = 90) -> bytes:
         raise RuntimeError(UNAVAILABLE) from exc
 
     with pdf_scratch() as target:
-        results: queue.Queue = queue.Queue(maxsize=1)
+        # The first report counts. Unbounded: a later one must not block the main thread.
+        results: queue.Queue = queue.Queue()
         export = _Export()
         Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
             lambda: _start(url, results, target, export)
@@ -179,6 +182,15 @@ def _navigation_delegate():
         def webView_didFailProvisionalNavigation_withError_(self, view, navigation, error):
             self.results.put(("error", f"Could not load the page: {error}"))
 
+        def webViewWebContentProcessDidTerminate_(self, view):
+            # A running print still ends as a success, with blank pages. WebKit says this
+            # first, and that print's callback reports it: an earlier report would let the
+            # caller remove the scratch file under the print, and AppKit then blocks the
+            # main thread with an alert.
+            self.export.content_process_ended = True
+            if not self.export.printing:
+                self.results.put(("error", CONTENT_PROCESS_ENDED))
+
         @objc.python_method
         def check(self, view):
             def handler(result, error):
@@ -217,7 +229,7 @@ def _navigation_delegate():
         @objc.python_method
         def print_(self, view, paper_mm):
             export = self.export
-            if export.abandoned:
+            if export.abandoned or export.content_process_ended:
                 return
             try:
                 target = self.target
@@ -274,7 +286,9 @@ def _print_sink():
             return self
 
         def printOperationDidRun_success_contextInfo_(self, operation, success, context):
-            if success and self.target.exists() and self.target.stat().st_size:
+            if self.export.content_process_ended:
+                self.results.put(("error", CONTENT_PROCESS_ENDED))
+            elif success and self.target.exists() and self.target.stat().st_size:
                 self.results.put(("ok", str(self.target)))
             else:
                 self.results.put(("error", "The print operation did not produce a PDF."))

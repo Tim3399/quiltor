@@ -1,4 +1,5 @@
-"""One PDF export does not end the process under another, or under itself (T-612).
+"""One PDF export does not end the process under another, or under itself (T-612), and one
+whose web content process ends during the print is no success (T-614).
 
 The engine is the real WKWebView and its print operation, so this runs on macOS with pyobjc only.
 What is kept and released is held everywhere by test_wkwebview_export_bookkeeping.
@@ -11,8 +12,11 @@ Every run is a process of its own: the failure is a segmentation fault.
 from __future__ import annotations
 
 import contextlib
+import faulthandler
 import os
 import queue
+import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -20,6 +24,7 @@ import tempfile
 import threading
 import time
 import unittest
+import zlib
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
@@ -72,7 +77,7 @@ class _Page(BaseHTTPRequestHandler):
         pass
 
 
-def _run_in_app(work: Callable[[str], None]) -> None:
+def _run_in_app(work: Callable[[str], None], on_turn: Callable[[], None] | None = None) -> None:
     """Run `work` off the main thread while the main thread runs AppKit's loop, as the app does."""
     import AppKit
     import Foundation
@@ -95,6 +100,8 @@ def _run_in_app(work: Callable[[str], None]) -> None:
         Foundation.NSRunLoop.currentRunLoop().runUntilDate_(
             Foundation.NSDate.dateWithTimeIntervalSinceNow_(0.05)
         )
+        if on_turn:
+            on_turn()
 
     while worker.is_alive():
         turn()
@@ -180,10 +187,56 @@ def _time_limit_before_printing(url: str) -> None:
         raise AssertionError("the export did not report its time limit")
 
 
+def _text_operators(pdf: bytes) -> int:
+    found = 0
+    for stream in re.findall(rb"stream\r?\n(.*?)endstream", pdf, re.S):
+        with contextlib.suppress(zlib.error):
+            found += len(re.findall(rb"T[jJ]\b", zlib.decompressobj().decompress(stream)))
+    return found
+
+
+#: Content processes of this child's own views it has ended, and whether it still has one to end.
+_ended: list[int] = []
+_end_next_print = threading.Event()
+
+
+def _end_the_content_process_of_a_started_print() -> None:
+    """Main thread, between two turns of the loop: the print has started and not finished."""
+    if not _end_next_print.is_set():
+        return
+    for export, objects in list(wkwebview._alive.items()):
+        if export.printing:
+            _end_next_print.clear()
+            # Private WebKit, for this test only: the process of this view and no other.
+            pid = objects[0]._webProcessIdentifier()
+            os.kill(pid, signal.SIGKILL)
+            _ended.append(pid)
+
+
+def _content_process_ends_while_printing(url: str) -> None:
+    # AppKit answers a print it cannot save with a modal alert: end this process, and the
+    # alert with it, rather than leave it on the desktop.
+    faulthandler.dump_traceback_later(2 * LIMIT_SECONDS, exit=True)
+    _end_next_print.set()
+    try:
+        data = wkwebview.render(f"{url}{LONG}", timeout=LIMIT_SECONDS)
+    except RuntimeError as exc:
+        assert "web content process ended" in str(exc), exc
+    else:
+        raise AssertionError(
+            f"a success of {len(data)} bytes with {_text_operators(data)} text operators,"
+            f" content processes ended: {len(_ended)}"
+        )
+    assert len(_ended) == 1, "no content process was ended during the print"
+    data = wkwebview.render(f"{url}{LONG}", timeout=LIMIT_SECONDS)
+    assert _text_operators(data) >= LONG, "the next export of the same book lacks its text"
+
+
 CHILDREN = {
     "two": _two_at_once,
     "printing": _time_limit_while_printing,
     "before": _time_limit_before_printing,
+    "ended": _content_process_ends_while_printing,
 }
 
 
@@ -221,6 +274,13 @@ class ConcurrentPrintTests(unittest.TestCase):
     def test_an_export_given_up_before_its_print_releases_its_objects(self):
         self.assert_every_run_ends_cleanly("before", 3)
 
+    def test_an_export_whose_content_process_ends_during_the_print_raises(self):
+        # One run: it ends a process on purpose, and it does not depend on timing luck.
+        self.assert_every_run_ends_cleanly("ended", 1)
+
 
 if __name__ == "__main__":
-    _run_in_app(CHILDREN[sys.argv[1]])
+    _run_in_app(
+        CHILDREN[sys.argv[1]],
+        _end_the_content_process_of_a_started_print if sys.argv[1] == "ended" else None,
+    )

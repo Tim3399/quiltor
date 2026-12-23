@@ -1,4 +1,5 @@
-"""Which native objects the WKWebView renderer holds, and for how long (T-612).
+"""Which native objects the WKWebView renderer holds, and for how long (T-612), and what it
+reports when the web content process ends (T-614).
 
 The real delegates against stand-ins for the macOS frameworks, so this runs everywhere. It holds
 the bookkeeping only: that releasing too early ends the process is shown by
@@ -42,6 +43,8 @@ class _Page:
         #: "readiness", "geometry" or "print": the step that does not come back by itself.
         #: "poll": the page is not ready yet, so the next read waits for its timer.
         #: "refused": the print operation raises instead of starting.
+        #: "ends-loading", "ends-reading", "ends-printing": the content process ends there.
+        #: "ends-silently": it ends during a print that does not call back.
         self.holds = holds
         self.state = WAITING if holds == "poll" else READY
         self.window = MagicMock()
@@ -57,8 +60,18 @@ class _Page:
         operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_ = self.print
 
     def load(self, _request: object) -> None:
+        if self.holds == "ends-loading":
+            # The answers under way still arrive.
+            self.end_content_process()
         delegate = self.view.setNavigationDelegate_.call_args.args[0]
         delegate.webView_didFinishNavigation_(self.view, None)
+
+    def end_content_process(self) -> None:
+        delegate = self.view.setNavigationDelegate_.call_args.args[0]
+        # WebKit asks whether the delegate wants to hear of it.
+        told = getattr(delegate, "webViewWebContentProcessDidTerminate_", None)
+        if told:
+            told(self.view)
 
     def evaluate(self, script: str, handler: Any) -> None:
         readiness = script == wkwebview.RENDER_STATE_JS
@@ -66,7 +79,11 @@ class _Page:
             self.reads += 1
         else:
             self.geometry_reads += 1
-        if self.holds == ("readiness" if readiness else "geometry"):
+        if readiness and self.holds == "ends-reading":
+            # The read under way fails as well: one ending, two reports.
+            handler(None, "the web content process terminated")
+            self.end_content_process()
+        elif self.holds == ("readiness" if readiness else "geometry"):
             self.answers.append(handler)
         else:
             handler(self.state if readiness else PAPER, None)
@@ -75,7 +92,10 @@ class _Page:
         self.sinks.append(sink)
         if self.holds == "refused":
             raise RuntimeError("the print operation was refused")
-        if self.holds != "print":
+        if self.holds in ("ends-printing", "ends-silently"):
+            # What the real view does: it tells the delegate, then finishes with blank pages.
+            self.end_content_process()
+        if self.holds not in ("print", "ends-silently"):
             Path(self.saved["target"]).write_bytes(PDF)
             self.call_back(success=True)
 
@@ -122,6 +142,11 @@ class ExportBookkeepingTests(unittest.TestCase):
         drain = self.drain
 
         class WhileTheMainThreadRuns(queue.Queue):
+            def put(self, item: object, block: bool = True, timeout: float | None = None) -> None:
+                if self.full():
+                    raise AssertionError("the main thread would block on a second report")
+                super().put(item, block, timeout)
+
             def get(self, block: bool = True, timeout: float | None = None) -> object:
                 drain()
                 return super().get(block, timeout)
@@ -255,6 +280,33 @@ class ExportBookkeepingTests(unittest.TestCase):
         page.answer(PAPER)
         self.assertEqual(page.sinks, [], "a print started for nobody")
         self.assertEqual(self.alive, {})
+
+
+    def assert_reports_the_end(self, where: str) -> _Page:
+        self.holds = where
+        with self.assertRaisesRegex(RuntimeError, "web content process ended"):
+            wkwebview.render("http://127.0.0.1:1/", timeout=0)
+        self.drain()
+        self.assertEqual(self.alive, {})
+        return self.pages[-1]
+
+    def test_a_print_whose_content_process_ended_is_no_success(self):
+        self.assert_reports_the_end("ends-printing")
+
+    def test_the_end_during_a_print_is_left_to_that_print_to_report(self):
+        # An earlier report would remove the scratch file under the running print.
+        self.holds = "ends-silently"
+        with self.assertRaisesRegex(RuntimeError, "did not respond"):
+            wkwebview.render("http://127.0.0.1:1/", timeout=0)
+
+    def test_a_content_process_that_ends_before_the_print_is_reported_and_starts_none(self):
+        page = self.assert_reports_the_end("ends-loading")
+        self.assertEqual(page.sinks, [], "a print started on an ended content process")
+
+    def test_a_second_report_of_one_ending_does_not_block_the_main_thread(self):
+        self.holds = "ends-reading"
+        with self.assertRaisesRegex(RuntimeError, "Readiness check failed"):
+            wkwebview.render("http://127.0.0.1:1/", timeout=0)
 
 
 if __name__ == "__main__":
