@@ -11,6 +11,7 @@ from __future__ import annotations
 import queue
 import sys
 import unittest
+import zlib
 from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
@@ -21,7 +22,15 @@ import _isolation  # noqa: F401
 
 from quiltor.infrastructure.pdf import wkwebview
 
-PDF = b"%PDF-stand-in"
+
+def _pdf(content: bytes) -> bytes:
+    head = b"%PDF-1.3\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n"
+    return head + zlib.compress(content) + b"\nendstream\nendobj\n%%EOF\n"
+
+
+PDF = _pdf(b"BT /F1 9 Tf (Manuscript) Tj ET")
+#: What a print of an ended content process leaves: a page, and nothing written on it.
+BLANK = _pdf(b"q 0 0 10 10 re f Q")
 READY = {"state": "ready"}
 WAITING = {"state": "waiting"}
 PAPER = {"widthMm": 148.0, "heightMm": 210.0}
@@ -45,6 +54,8 @@ class _Page:
         #: "refused": the print operation raises instead of starting.
         #: "ends-loading", "ends-reading", "ends-printing": the content process ends there.
         #: "ends-silently": it ends during a print that does not call back.
+        #: "ends-told-late": the print calls back first, the delegate hears of the end after.
+        #: "blank": the print finishes with blank pages and nobody tells of an ended process.
         self.holds = holds
         self.state = WAITING if holds == "poll" else READY
         self.window = MagicMock()
@@ -93,11 +104,15 @@ class _Page:
         if self.holds == "refused":
             raise RuntimeError("the print operation was refused")
         if self.holds in ("ends-printing", "ends-silently"):
-            # What the real view does: it tells the delegate, then finishes with blank pages.
+            # What the real view was seen to do: tell the delegate, then finish the print.
             self.end_content_process()
         if self.holds not in ("print", "ends-silently"):
-            Path(self.saved["target"]).write_bytes(PDF)
+            # "ends-told-late" keeps its text: there only the notice can fail the export.
+            blank = self.holds in ("ends-printing", "blank")
+            Path(self.saved["target"]).write_bytes(BLANK if blank else PDF)
             self.call_back(success=True)
+        if self.holds == "ends-told-late":
+            self.end_content_process()
 
     def answer(self, value: object) -> None:
         self.answers.pop(0)(value, None)
@@ -291,6 +306,20 @@ class ExportBookkeepingTests(unittest.TestCase):
 
     def test_a_print_whose_content_process_ended_is_no_success(self):
         self.assert_reports_the_end("ends-printing")
+
+    def test_an_end_told_after_the_print_called_back_is_no_success(self):
+        self.assert_reports_the_end("ends-told-late")
+
+    def test_blank_pages_are_no_success_when_nobody_tells_of_an_end(self):
+        self.holds = "blank"
+        with self.assertRaisesRegex(RuntimeError, "pages without text"):
+            wkwebview.render("http://127.0.0.1:1/", timeout=0)
+        self.drain()
+        self.assertEqual(self.alive, {})
+
+    def test_the_export_after_an_ended_one_returns_its_pdf(self):
+        self.assert_reports_the_end("ends-printing")
+        self.assertEqual(self.export(), PDF)
 
     def test_the_end_during_a_print_is_left_to_that_print_to_report(self):
         # An earlier report would remove the scratch file under the running print.

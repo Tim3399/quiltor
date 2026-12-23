@@ -45,6 +45,8 @@ post-processing.
 from __future__ import annotations
 
 import queue
+import re
+import zlib
 from functools import lru_cache
 from pathlib import Path
 
@@ -59,6 +61,7 @@ from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 POINTS_PER_MM = 72 / 25.4
 POLL_INTERVAL_SECONDS = 0.25
 CONTENT_PROCESS_ENDED = "The web content process ended during the PDF export. Export again."
+WITHOUT_TEXT = "The PDF export produced pages without text. Export again."
 
 UNAVAILABLE = (
     "PDF export requires this build's macOS system components "
@@ -122,7 +125,27 @@ def render(url: str, timeout: int = 90) -> bytes:
         data = Path(payload).read_bytes()
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
+    # A print whose content process ended finishes as a success, with blank pages. Whether or
+    # not WebKit ever said so, those are no book.
+    if not _shows_text(data):
+        raise RuntimeError(WITHOUT_TEXT)
     return data
+
+
+def _shows_text(pdf: bytes) -> bool:
+    """Whether any stream of the PDF draws text."""
+    for chunk in pdf.split(b"endstream"):
+        start = re.search(rb"stream\r?\n", chunk)
+        if not start:
+            continue
+        stream = chunk[start.end() :]
+        try:
+            stream = zlib.decompressobj().decompress(stream)
+        except zlib.error:
+            pass  # Not compressed this way: read as it is.
+        if re.search(rb"T[jJ](?![A-Za-z])", stream):
+            return True
+    return False
 
 
 def _start(url: str, results: queue.Queue, target: Path, export: _Export) -> None:
@@ -183,10 +206,9 @@ def _navigation_delegate():
             self.results.put(("error", f"Could not load the page: {error}"))
 
         def webViewWebContentProcessDidTerminate_(self, view):
-            # A running print still ends as a success, with blank pages. WebKit says this
-            # first, and that print's callback reports it: an earlier report would let the
-            # caller remove the scratch file under the print, and AppKit then blocks the
-            # main thread with an alert.
+            # A running print still ends as a success, with blank pages. That print reports
+            # this when it finishes: an earlier report would let the caller remove the scratch
+            # file under the print, and AppKit then blocks the main thread with an alert.
             self.export.content_process_ended = True
             if not self.export.printing:
                 self.results.put(("error", CONTENT_PROCESS_ENDED))
@@ -286,6 +308,16 @@ def _print_sink():
             return self
 
         def printOperationDidRun_success_contextInfo_(self, operation, success, context):
+            # AppKit calls this on the print's own thread, so it can run before the delegate
+            # has heard that the content process ended. Hence the decision waits for the main
+            # queue, behind what the main thread has under way. That also releases nothing
+            # from inside this callback.
+            Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
+                lambda: self.finish(success)
+            )
+
+        @objc.python_method
+        def finish(self, success):
             if self.export.content_process_ended:
                 self.results.put(("error", CONTENT_PROCESS_ENDED))
             elif success and self.target.exists() and self.target.stat().st_size:
@@ -293,10 +325,7 @@ def _print_sink():
             else:
                 self.results.put(("error", "The print operation did not produce a PDF."))
             self.export.printing = False
-            # Not from inside the operation's own callback.
-            Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
-                self.export.release_if_done
-            )
+            self.export.release_if_done()
 
         printOperationDidRun_success_contextInfo_ = objc.selector(
             printOperationDidRun_success_contextInfo_, signature=b"v@:@Z^v"
