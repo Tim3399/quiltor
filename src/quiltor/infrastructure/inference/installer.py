@@ -382,8 +382,7 @@ def _sweep_workspaces(runtime: Path) -> None:
         if running is None or (
             running != owner[2]
             and not unknown
-            and _token_of(process_start_unpinned(pid))
-            not in (PROCESS_START_UNREADABLE, owner[2])
+            and _token_of(process_start_unpinned(pid)) not in (PROCESS_START_UNREADABLE, owner[2])
         ):
             shutil.rmtree(item, ignore_errors=True)
 
