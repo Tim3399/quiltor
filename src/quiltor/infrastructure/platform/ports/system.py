@@ -51,5 +51,9 @@ class SystemAdapter(Protocol):
         """
         ...
 
+    def process_start_unpinned(self, pid: int) -> str | None:
+        """The token in the form 3.26.3 wrote it where that differs, else None."""
+        ...
+
 
 __all__ = ["Refusal", "SystemAdapter"]

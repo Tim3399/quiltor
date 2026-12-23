@@ -154,6 +154,27 @@ class WorldCopyStagingTests(unittest.TestCase):
         self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
         self.assertEqual(len(list(self.temp.rglob("world.sqlite3"))), 2)
 
+    def copy_folder_without_a_start(self, seconds: float) -> Path:
+        # What `restore_staging` writes where the own process start cannot be read (F-600-3).
+        folder = self.temp / f"{COPY_PREFIX}nostart"
+        folder.mkdir()
+        (folder / MARKER).write_text('{"pid": 1, "started": null}', encoding="utf-8")
+        (folder / "world.sqlite3").write_bytes(b"private")
+        self.age(folder, seconds)
+        return folder
+
+    def test_a_copy_folder_whose_marker_names_no_start_goes_after_a_week(self):
+        folder = self.copy_folder_without_a_start(UNMARKED_MIN_AGE_SECONDS + 60)
+        swept = sweep_restore_staging(self.temp)
+        self.assertEqual(swept.removed_unmarked, [folder.name])
+        self.assertFalse(folder.exists())
+
+    def test_a_copy_folder_whose_marker_names_no_start_stays_for_a_week(self):
+        folder = self.copy_folder_without_a_start(UNMARKED_MIN_AGE_SECONDS - 600)
+        swept = sweep_restore_staging(self.temp)
+        self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
+        self.assertTrue((folder / "world.sqlite3").is_file())
+
     def test_a_folder_without_the_quiltor_prefix_stays(self):
         names = ("tmpabc12345", "copy-quiltor-copy-x", "quiltor-copyx", COPY_PREFIX.upper() + "x")
         for name in names:

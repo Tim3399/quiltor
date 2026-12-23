@@ -8,9 +8,10 @@ folder goes only if it carries our marker, is older than a day, and the process 
 marker is gone. A restore folder without a marker (Quiltor 3.26.2 and 3.26.3 made those) goes
 only after a week: nobody else uses these two prefixes, no restore runs that long, and leaving it
 would leave a whole world database readable in the shared temp for everyone the old versions hit.
-No version left a `quiltor-copy-*` folder unmarked, so one without a valid marker is never removed:
+No version left a `quiltor-copy-*` folder unmarked, so one without a marker of ours is never removed:
 it may be a copy a person made. The same holds for `quiltor-pdf-*`, the folder a PDF export prints
-into (T-606).
+into (T-606). A marker of ours that names no start, written where the own start cannot be read, falls
+under the week rule for every prefix.
 """
 
 from __future__ import annotations
@@ -59,8 +60,16 @@ def process_start(pid: int) -> str | None:
         return None
 
 
+def process_start_unpinned(pid: int) -> str | None:
+    """The token as 3.26.3 wrote it, which followed time zone and locale (T-607)."""
+    try:
+        return system.process_start_unpinned(pid)
+    except (OSError, IndexError, ValueError):
+        return None
+
+
 def _owner(marker: Path) -> dict[str, object] | None:
-    """The marker's owner, or None when it names no pid and start to check (F-473-4)."""
+    """The marker's owner, or None when the marker is not ours: no object with an int pid."""
     with marker.open("rb") as stream:
         content = stream.read(MAX_MARKER_BYTES)
     try:
@@ -69,8 +78,8 @@ def _owner(marker: Path) -> dict[str, object] | None:
         return None
     if not isinstance(owner, dict):
         return None
-    pid, started = owner.get("pid"), owner.get("started")
-    if not isinstance(pid, int) or isinstance(pid, bool) or not isinstance(started, str):
+    pid = owner.get("pid")
+    if not isinstance(pid, int) or isinstance(pid, bool):
         return None
     return owner
 
@@ -79,7 +88,10 @@ def _owner_alive(owner: dict[str, object]) -> bool:
     pid = owner["pid"]
     if not isinstance(pid, int):
         return True  # `_owner` lets only an int through; keep it if that ever changes
-    return process_start(pid) in (UNREADABLE, owner["started"])
+    if process_start(pid) in (UNREADABLE, owner["started"]):
+        return True
+    # A 3.26.3 process still running beside this one wrote its own form.
+    return process_start_unpinned(pid) in (UNREADABLE, owner["started"])
 
 
 @contextmanager
@@ -132,11 +144,11 @@ def sweep_restore_staging(
             if now() - info.st_mtime < MIN_AGE_SECONDS:
                 continue
             marker = folder / MARKER
-            # A marker without a pid and start to check counts as none.
             owner = _owner(marker) if marker.is_file() else None
-            if owner is None:
+            # Without a start to check (F-473-4) only the age can tell that the owner is gone.
+            if owner is None or not isinstance(owner.get("started"), str):
                 young = now() - info.st_mtime < UNMARKED_MIN_AGE_SECONDS
-                if young or not name.startswith(RESTORE_PREFIXES):
+                if young or (owner is None and not name.startswith(RESTORE_PREFIXES)):
                     result.unmarked.append(name)
                     continue
                 shutil.rmtree(folder)
@@ -188,6 +200,7 @@ __all__ = [
     "Swept",
     "pdf_scratch",
     "process_start",
+    "process_start_unpinned",
     "restore_staging",
     "start_restore_sweep",
     "sweep_restore_staging",

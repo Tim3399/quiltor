@@ -73,7 +73,11 @@ from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llama
 from quiltor.infrastructure.inference.transfer import download, read_json, read_json_page
 from quiltor.infrastructure.platform import capabilities, system
 from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
-from quiltor.infrastructure.platform.restore_staging import process_start
+from quiltor.infrastructure.platform.restore_staging import (
+    MIN_AGE_SECONDS,
+    process_start,
+    process_start_unpinned,
+)
 from quiltor.infrastructure.platform.runtime_target import is_store_distribution
 from quiltor.infrastructure.platform.system import force_utf8_streams, is_apple_silicon
 
@@ -337,7 +341,10 @@ def _runtime_failure(what: str, exc: OSError | None = None) -> SystemExit:
 
 
 def _process_token(pid: int) -> str | None:
-    started = process_start(pid)
+    return _token_of(process_start(pid))
+
+
+def _token_of(started: str | None) -> str | None:
     if started is None or started == PROCESS_START_UNREADABLE:
         return started
     return hashlib.sha256(started.encode()).hexdigest()[:12]
@@ -354,14 +361,29 @@ def _create_workspace(runtime: Path) -> Path:
 
 
 def _sweep_workspaces(runtime: Path) -> None:
-    """Remove what a killed installation left; one that still runs keeps its folder."""
+    """Remove what a killed installation left; one that still runs keeps its folder.
+
+    While its pid runs, nothing younger than a day goes: a process of another version may name
+    itself differently.
+    """
     for item in list(runtime.iterdir()):
         owner = WORKSPACE_NAME.fullmatch(item.name)
         if owner is None or item.is_symlink():
             continue
-        running = _process_token(int(owner[1]))
+        try:
+            age = time.time() - item.stat().st_mtime
+        except OSError:
+            continue
+        pid = int(owner[1])
+        running = _process_token(pid)
+        if running is not None and age < MIN_AGE_SECONDS:
+            continue
         unknown = running == PROCESS_START_UNREADABLE or owner[2] == "0" * 12
-        if running is None or (running != owner[2] and not unknown):
+        if running is None or (
+            running != owner[2]
+            and not unknown
+            and _token_of(process_start_unpinned(pid)) not in (PROCESS_START_UNREADABLE, owner[2])
+        ):
             shutil.rmtree(item, ignore_errors=True)
 
 
