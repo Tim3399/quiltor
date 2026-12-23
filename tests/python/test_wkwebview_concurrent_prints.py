@@ -5,8 +5,18 @@ The engine is the real WKWebView and its print operation, so this runs on macOS 
 What is kept and released is held everywhere by test_wkwebview_export_bookkeeping.
 Every run is a process of its own: the failure is a segmentation fault.
 
-The T-614 run ends a web content process on purpose and can raise a system alert, so it runs only
-with QUILTOR_TEST_CONTENT_PROCESS_END=1, after the yes of whoever sits at that Mac.
+Two tests can raise a system alert: the T-614 run, which ends a web content process on purpose,
+and the T-612 run that reaches its time limit under a print. Both run only with
+QUILTOR_TEST_CONTENT_PROCESS_END=1, after the yes of whoever sits at that Mac.
+
+A manual step, not a test (T-620), with the same yes: the time limit is reached while the print
+has written nothing yet. From the repository root:
+
+    QUILTOR_TEST_CONTENT_PROCESS_END=1 PYTHONPATH=src:tests/python \
+        python -m tests.python.test_wkwebview_concurrent_prints unwritten
+
+Expected lines: the export reports its time limit with the print running, the quiltor-pdf-* folder
+is still there at that moment and gone once the print has ended, and no alert is closed.
 """
 
 # Optional platform imports cannot resolve where the type check runs: macOS only (pyobjc).
@@ -49,11 +59,14 @@ SHORT, LONG = 100, 300
 LIMIT_SECONDS = 90
 #: How long the run loop goes on after the last export, so a late callback can arrive.
 DRAIN_SECONDS = 90
-#: Opt-in of the run that ends a content process.
+#: Opt-in of the runs that can raise a system alert.
 END_PROCESS = "QUILTOR_TEST_CONTENT_PROCESS_END"
 #: A file to keep the product page's PDF in, to look at it.
 KEEP_PDF = "QUILTOR_TEST_KEEP_PDF"
-END_PROCESS_NEEDS = f"set {END_PROCESS}=1: it ends a web content process and can raise an alert"
+END_PROCESS_NEEDS = (
+    f"set {END_PROCESS}=1: it can raise a system alert"
+    " (ends a web content process, or its own time limit under a print)"
+)
 
 
 def _document(pages: int) -> bytes:
@@ -78,7 +91,7 @@ if not AVAILABLE and __name__ != "__main__":
     print(f"SKIPPED_all_real_print_tests ({__name__}) skipped {NEEDS!r}", file=sys.stderr)
 elif os.environ.get(END_PROCESS) != "1" and __name__ != "__main__":
     print(
-        f"SKIPPED_content_process_end_test ({__name__}) skipped {END_PROCESS_NEEDS!r}",
+        f"SKIPPED_opt_in_print_tests ({__name__}) skipped {END_PROCESS_NEEDS!r}",
         file=sys.stderr,
     )
 
@@ -106,6 +119,10 @@ def _texts(view: Any) -> Iterator[str]:
         yield from _texts(child)
 
 
+#: One entry for each alert this child had to close.
+_closed_alerts: list[None] = []
+
+
 def _close_modal_alerts() -> None:
     """Main thread. A print AppKit cannot finish raises a modal alert ("Error while printing"),
     which holds the main thread until someone answers it: close it, so no dialog stays behind."""
@@ -116,6 +133,7 @@ def _close_modal_alerts() -> None:
         alert = AppKit.NSApp().modalWindow()
         if alert is None:
             return
+        _closed_alerts.append(None)
         try:
             _diagnosis(f"modal AppKit alert: {list(_texts(alert.contentView()))}")
         finally:
@@ -237,6 +255,52 @@ def _time_limit_before_printing(url: str) -> None:
         assert "did not respond within 0s" in str(exc), exc
     else:
         raise AssertionError("the export did not report its time limit")
+
+
+def _time_limit_before_the_first_byte(url: str) -> None:
+    """The manual step of T-620: the limit is reached as soon as the print runs."""
+    # A fix that does not hold shows as an alert or a hang: neither is left behind.
+    faulthandler.dump_traceback_later(3 * LIMIT_SECONDS, exit=True)
+    targets: list[Path] = []
+    real_scratch = wkwebview.pdf_scratch
+
+    @contextlib.contextmanager
+    def watched() -> Iterator[Path]:
+        with real_scratch() as target:
+            targets.append(target)
+            yield target
+
+    class LimitOncePrinting(queue.Queue):
+        def get(self, block: bool = True, timeout: float | None = None) -> object:
+            deadline = time.monotonic() + LIMIT_SECONDS
+            while not any(export.printing for export in list(wkwebview._alive)):
+                assert time.monotonic() < deadline, "the print never started"
+                time.sleep(0.001)
+            raise queue.Empty
+
+    with (
+        patch.object(wkwebview, "pdf_scratch", watched),
+        patch.object(wkwebview.queue, "Queue", LimitOncePrinting),
+    ):
+        try:
+            wkwebview.render(f"{url}{LONG}", timeout=1)
+        except RuntimeError as exc:
+            assert "did not respond within 1s" in str(exc), exc
+        else:
+            raise AssertionError("the export did not report its time limit")
+    folder = targets[0].parent
+    printing = any(export.printing for export in list(wkwebview._alive))
+    there = folder.is_dir()
+    written = _written(targets[0])
+    _diagnosis(f"at the time limit: printing {printing}, folder {there}, written {written}")
+    deadline = time.monotonic() + LIMIT_SECONDS
+    while wkwebview._alive and time.monotonic() < deadline:
+        time.sleep(0.05)
+    ended = not wkwebview._alive
+    _diagnosis(f"after the print's end: print ended {ended}, folder {folder.is_dir()}")
+    assert printing and there, "the folder was not there under the running print"
+    assert ended and not folder.is_dir(), "the folder did not go with the print's end"
+    assert not _closed_alerts, "AppKit raised an alert"
 
 
 def _product_with_a_book() -> tuple[Any, Callable[..., tuple[int, bytes]], str]:
@@ -423,7 +487,10 @@ CHILDREN = {
     "before": _time_limit_before_printing,
     "ended": _content_process_ends_while_printing,
     "product": _the_products_own_page,
+    "unwritten": _time_limit_before_the_first_byte,
 }
+#: The children that can raise a system alert: they run only with the opt-in.
+OPT_IN_CHILDREN = ("ended", "printing", "unwritten")
 
 
 class _RealPrints(unittest.TestCase):
@@ -457,11 +524,56 @@ class _RealPrints(unittest.TestCase):
 # Not on a Mac: a child that did not refuse would end a process there.
 @unittest.skipIf(AVAILABLE, "only where the child cannot reach a process")
 class ChildByNameTests(unittest.TestCase):
-    def test_the_child_that_ends_a_process_refuses_without_the_opt_in(self):
+    def test_a_child_that_can_raise_an_alert_refuses_without_the_opt_in(self):
+        for child in ("ended", "printing", "unwritten"):
+            with self.subTest(child):
+                self.assert_refuses(child)
+
+    def test_without_the_opt_in_a_mac_skips_both_tests_that_can_raise_an_alert(self):
+        # The module as a Mac with pyobjc would load it; nothing of it runs.
+        script = (
+            "import importlib, importlib.util, sys\n"
+            "import _isolation\n"
+            # It picks its macOS half by sys.platform, which is about to lie.
+            "import urllib.request\n"
+            "from quiltor.infrastructure.pdf import wkwebview\n"
+            "sys.platform = 'darwin'\n"
+            "importlib.util.find_spec = lambda name, *rest: object()\n"
+            "module = importlib.import_module('test_wkwebview_concurrent_prints')\n"
+            "for case in (module._RealPrints.__subclasses__()):\n"
+            "    for name in unittest.defaultTestLoader.getTestCaseNames(case):\n"
+            "        method = getattr(case, name)\n"
+            "        skipped = any(\n"
+            "            getattr(item, '__unittest_skip__', False) for item in (case, method))\n"
+            "        print(name, skipped)\n"
+        )
         env = {name: value for name, value in os.environ.items() if name != END_PROCESS}
         env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests" / "python")])
         done = subprocess.run(
-            [sys.executable, "-m", "tests.python.test_wkwebview_concurrent_prints", "ended"],
+            [sys.executable, "-c", "import unittest\n" + script],
+            env=env,
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        skipped = {line.split()[0] for line in done.stdout.splitlines() if line.endswith(" True")}
+        self.assertEqual(
+            skipped,
+            {
+                "test_a_time_limit_during_the_print_is_reported_and_the_process_lives",
+                "test_an_export_whose_content_process_ends_during_the_print_raises",
+            },
+        )
+        self.assertEqual(len(done.stdout.splitlines()), 5, done.stdout)
+
+    def assert_refuses(self, child: str) -> None:
+        env = {name: value for name, value in os.environ.items() if name != END_PROCESS}
+        env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests" / "python")])
+        done = subprocess.run(
+            [sys.executable, "-m", "tests.python.test_wkwebview_concurrent_prints", child],
             env=env,
             cwd=ROOT,
             capture_output=True,
@@ -531,11 +643,15 @@ class ConcurrentPrintTests(_RealPrints):
     def test_two_exports_at_once_both_return_a_pdf(self):
         self.assert_every_run_ends_cleanly("two", 20)
 
-    def test_a_time_limit_during_the_print_is_reported_and_the_process_lives(self):
-        self.assert_every_run_ends_cleanly("printing", 50)
-
     def test_an_export_given_up_before_its_print_releases_its_objects(self):
         self.assert_every_run_ends_cleanly("before", 3)
+
+
+@unittest.skipUnless(AVAILABLE, NEEDS)
+@unittest.skipUnless(os.environ.get(END_PROCESS) == "1", END_PROCESS_NEEDS)
+class TimeLimitUnderAPrintTests(_RealPrints):
+    def test_a_time_limit_during_the_print_is_reported_and_the_process_lives(self):
+        self.assert_every_run_ends_cleanly("printing", 50)
 
 
 @unittest.skipUnless(AVAILABLE, NEEDS)
@@ -548,9 +664,11 @@ class EndedContentProcessTests(_RealPrints):
 
 if __name__ == "__main__":
     # Named by hand as well: the opt-in is for the process that gets ended, not for unittest.
-    if sys.argv[1] == "ended" and os.environ.get(END_PROCESS) != "1":
+    if sys.argv[1] in OPT_IN_CHILDREN and os.environ.get(END_PROCESS) != "1":
         sys.exit(END_PROCESS_NEEDS)
-    _run_in_app(
-        CHILDREN[sys.argv[1]],
-        _end_the_content_process_of_a_started_print if sys.argv[1] == "ended" else None,
-    )
+    # A child with a function for each turn of the loop gets the alert closer too.
+    on_turn = {
+        "ended": _end_the_content_process_of_a_started_print,
+        "unwritten": lambda: None,
+    }.get(sys.argv[1])
+    _run_in_app(CHILDREN[sys.argv[1]], on_turn)

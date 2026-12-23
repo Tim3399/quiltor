@@ -47,6 +47,7 @@ from __future__ import annotations
 import contextlib
 import queue
 import re
+import threading
 import zlib
 from functools import lru_cache
 from pathlib import Path
@@ -70,10 +71,38 @@ UNAVAILABLE = (
 )
 
 
+class _Scratch:
+    """The folder one export prints into. The caller holds it, and so does a running print:
+    AppKit answers a print whose folder is gone with a modal alert, and the caller can give up
+    while the print runs. The last to let go removes it."""
+
+    def __init__(self) -> None:
+        self._folder = pdf_scratch()
+        self.target = self._folder.__enter__()
+        self._holders = 1
+        self._lock = threading.Lock()
+
+    def hold(self) -> bool:
+        """False once the folder is gone."""
+        with self._lock:
+            if not self._holders:
+                return False
+            self._holders += 1
+            return True
+
+    def let_go(self) -> None:
+        with self._lock:
+            self._holders -= 1
+            last = not self._holders
+        if last:
+            self._folder.__exit__(None, None, None)
+
+
 class _Export:
     """Where one render stands. Used on the main thread only."""
 
-    def __init__(self) -> None:
+    def __init__(self, scratch: _Scratch) -> None:
+        self.scratch = scratch
         self.printing = False
         self.abandoned = False
         self.content_process_ended = False
@@ -106,12 +135,13 @@ def render(url: str, timeout: int = 90) -> bytes:
     except ImportError as exc:  # pragma: no cover - depends on the desktop extra
         raise RuntimeError(UNAVAILABLE) from exc
 
-    with pdf_scratch() as target:
+    scratch = _Scratch()
+    try:
         # The first report counts. Unbounded: a later one must not block the main thread.
         results: queue.Queue = queue.Queue()
-        export = _Export()
+        export = _Export(scratch)
         Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
-            lambda: _start(url, results, target, export)
+            lambda: _start(url, results, scratch.target, export)
         )
 
         try:
@@ -124,6 +154,8 @@ def render(url: str, timeout: int = 90) -> bytes:
         if kind == "error":
             raise RuntimeError(payload)
         data = Path(payload).read_bytes()
+    finally:
+        scratch.let_go()
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
     # A print whose content process ended finishes as a success, with blank pages. Whether or
@@ -206,9 +238,9 @@ def _navigation_delegate():
             self.results.put(("error", f"Could not load the page: {error}"))
 
         def webViewWebContentProcessDidTerminate_(self, view):
-            # A running print still ends as a success, with blank pages. That print reports
-            # this when it finishes: an earlier report would let the caller remove the scratch
-            # file under the print, and AppKit then blocks the main thread with an alert.
+            # A running print still ends as a success, with blank pages. That print's end
+            # reports this: one answer, once AppKit is done. A caller who leaves earlier at
+            # its time limit is safe too, the folder stays with the print (_Scratch).
             self.export.content_process_ended = True
             if not self.export.printing:
                 self.results.put(("error", CONTENT_PROCESS_ENDED))
@@ -281,12 +313,16 @@ def _navigation_delegate():
                 sink = _print_sink().alloc().initWithTarget_results_(target, self.results)
                 sink.export = export
                 export.keep(sink)  # the operation does not retain its delegate
+                if not export.scratch.hold():
+                    return  # The caller has given up, and the folder to print into is gone.
                 export.printing = True
                 operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_(
                     self.window, sink, b"printOperationDidRun:success:contextInfo:", None
                 )
             except Exception as exc:  # noqa: BLE001
-                export.printing = False
+                if export.printing:
+                    export.printing = False
+                    export.scratch.let_go()
                 self.results.put(("error", repr(exc)))
 
     return RenderDelegate
@@ -319,12 +355,17 @@ def _print_sink():
         @objc.python_method
         def finish(self, success):
             if self.export.content_process_ended:
-                self.results.put(("error", CONTENT_PROCESS_ENDED))
+                outcome = ("error", CONTENT_PROCESS_ENDED)
             elif success and self.target.exists() and self.target.stat().st_size:
-                self.results.put(("ok", str(self.target)))
+                outcome = ("ok", str(self.target))
             else:
-                self.results.put(("error", "The print operation did not produce a PDF."))
+                outcome = ("error", "The print operation did not produce a PDF.")
             self.export.printing = False
+            # Before the report: a caller who still waits then removes the folder itself. A
+            # removal that fails here is left to the sweep at the next start.
+            with contextlib.suppress(OSError):
+                self.export.scratch.let_go()
+            self.results.put(outcome)
             self.export.release_if_done()
 
         printOperationDidRun_success_contextInfo_ = objc.selector(

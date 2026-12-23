@@ -9,7 +9,9 @@ test_wkwebview_concurrent_prints, on a Mac.
 from __future__ import annotations
 
 import queue
+import shutil
 import sys
+import tempfile
 import unittest
 import zlib
 from functools import lru_cache
@@ -166,6 +168,9 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.timers: list[Any] = []
         self.saved: dict[str, str] = {}
         self.holds: str | None = None
+        # The scratch folders of these exports, and of no other.
+        self.temp = Path(tempfile.mkdtemp(prefix="quiltor-test-620-")).resolve()
+        self.addCleanup(shutil.rmtree, self.temp, True)
 
         appkit, foundation, webkit = MagicMock(), MagicMock(), MagicMock()
         appkit.NSObject = _NSObject
@@ -213,6 +218,7 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.alive: dict[Any, list[object]] = {}
         # Delegate classes and a registry of this test's own: the ones of the process stay cached.
         for patcher in (
+            patch.object(tempfile, "tempdir", str(self.temp)),
             patch.dict(sys.modules, fakes),
             patch.object(wkwebview.queue, "Queue", WhileTheMainThreadRuns),
             patch.object(wkwebview, "_alive", self.alive),
@@ -282,6 +288,43 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.assertEqual(self.export(), PDF)
         self.drain()
         self.assertEqual(self.alive, {})
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_the_scratch_folder_stays_until_a_print_given_up_has_ended(self):
+        # AppKit has not opened the file yet: a folder removed now raises its modal alert.
+        page = self.give_up_at("print")
+        self.drain()
+        folder = Path(self.saved["target"]).parent
+        self.assertTrue(folder.is_dir(), "removed under a running print")
+        page.call_back(success=False)
+        self.drain()
+        self.assertFalse(folder.exists(), "left behind after the print ended")
+
+    def test_a_removal_that_fails_at_the_prints_end_still_reports_and_releases(self):
+        page = self.give_up_at("print")
+        self.drain()
+        # Nobody waits any more, so the report is only seen in the queue itself.
+        reports = page.sinks[0].results
+        failing = patch.object(
+            tempfile.TemporaryDirectory, "cleanup", side_effect=PermissionError("in use")
+        )
+        with failing:
+            page.call_back(success=False)
+            self.drain()
+        self.assertEqual(reports.qsize(), 1, "the print's end reported nothing")
+        self.assertEqual(self.alive, {})
+
+    def test_an_export_given_up_without_a_print_removes_its_folder_at_once(self):
+        self.give_up_at("geometry")
+        self.assertEqual(list(self.temp.iterdir()), [])
+
+    def test_no_print_starts_into_a_folder_that_is_gone(self):
+        page = self.give_up_at("geometry")
+        # The answer arrives before the main queue has heard that the caller gave up.
+        page.answer(PAPER)
+        self.assertEqual(page.sinks, [], "a print started into a removed folder")
+        self.drain()
+        self.assertEqual(self.alive, {}, "kept for a print that never started")
 
     def test_a_refused_print_keeps_nothing(self):
         self.holds = "refused"
@@ -289,6 +332,7 @@ class ExportBookkeepingTests(unittest.TestCase):
             wkwebview.render("http://127.0.0.1:1/", timeout=0)
         self.drain()
         self.assertEqual(self.alive, {})
+        self.assertEqual(list(self.temp.iterdir()), [])
 
     def test_an_export_releases_nothing_of_another_one(self):
         running = self.give_up_at("print")
@@ -341,6 +385,7 @@ class ExportBookkeepingTests(unittest.TestCase):
             wkwebview.render("http://127.0.0.1:1/", timeout=0)
         self.drain()
         self.assertEqual(self.alive, {})
+        self.assertEqual(list(self.temp.iterdir()), [])
         return self.pages[-1]
 
     def test_a_print_whose_content_process_ended_is_no_success(self):
@@ -361,7 +406,7 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.assertEqual(self.export(), PDF)
 
     def test_the_end_during_a_print_is_left_to_that_print_to_report(self):
-        # An earlier report would remove the scratch file under the running print.
+        # The print's end reports it, once AppKit is done: no answer while the print runs.
         self.holds = "ends-silently"
         with self.assertRaisesRegex(RuntimeError, "did not respond"):
             wkwebview.render("http://127.0.0.1:1/", timeout=0)
