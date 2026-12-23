@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -11,7 +12,9 @@ import sys
 import tempfile
 import time
 import unittest
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -167,16 +170,51 @@ class MacOwnerTests(_OwnFolders):
                 self.assertEqual(read(os.getpid()), restore_staging.UNREADABLE)
             self.assert_both_sweeps_keep(started)
 
+    def sweep_with_a_second_ps_that_cannot_be_started(self, sweep: Callable[[Path], object]) -> None:
+        # The first `ps` reads the pinned form, the second the form of 3.26.3.
+        real = subprocess.run
+        calls: list[object] = []
+
+        def run(*args: Any, **kwargs: Any) -> Any:
+            calls.append(args)
+            if len(calls) == 2:
+                raise BlockingIOError(errno.EAGAIN, "cannot fork")
+            return real(*args, **kwargs)
+
+        with patch.object(subprocess, "run", run):
+            sweep(self.temp)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_second_ps_that_cannot_be_started_keeps_the_staging_folder(self):
+        folder = self.staging_folder("the start in another form")
+        self.sweep_with_a_second_ps_that_cannot_be_started(restore_staging.sweep_restore_staging)
+        self.assertTrue(folder.is_dir(), "the restore sweep took a live owner's folder")
+
+    def test_a_second_ps_that_cannot_be_started_keeps_the_workspace(self):
+        workspace = self.workspace(os.getpid(), "a" * 12)
+        self.sweep_with_a_second_ps_that_cannot_be_started(installer._sweep_workspaces)
+        self.assertTrue(workspace.is_dir(), "the installer took a live owner's workspace")
+
 
 class WorkspaceAgeTests(_OwnFolders):
     def test_a_workspace_goes_only_when_it_is_a_day_old(self):
         young = self.workspace(4242, "a" * 12, 1)
         self.age(young, restore_staging.MIN_AGE_SECONDS - 600)
         old = self.workspace(4242, "a" * 12, 2)
-        with patch.object(installer, "process_start", return_value=None):
+        with (
+            patch.object(installer, "process_start", return_value="another start"),
+            patch.object(installer, "process_start_unpinned", return_value="another start"),
+        ):
             installer._sweep_workspaces(self.temp)
         self.assertTrue(young.is_dir())
         self.assertFalse(old.exists())
+
+    def test_a_workspace_whose_pid_is_gone_goes_at_once(self):
+        workspace = self.workspace(4242, "a" * 12)
+        self.age(workspace, 0)
+        with patch.object(installer, "process_start", return_value=None):
+            installer._sweep_workspaces(self.temp)
+        self.assertFalse(workspace.exists())
 
 
 if __name__ == "__main__":
