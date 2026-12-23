@@ -920,6 +920,63 @@ class HeldWorldTests(_World, unittest.TestCase):
                 self.assertEqual(self._restore("local", backup)[0], 200)
                 self.assertEqual(self._text(), TEXT)
 
+    def _link_to_nothing(self) -> Path:
+        """A link at the world's place whose target is missing, in a folder that exists."""
+
+        folder = Path(self.paths.data) / f"elsewhere-{self.world}"
+        folder.mkdir()
+        target = folder / "world.sqlite3"
+        try:
+            os.symlink(target, self.database)
+        except OSError:
+            self.skipTest("cannot create a file symlink on this machine")
+        return target
+
+    def test_a_restore_through_a_link_to_nothing_keeps_what_lies_beside_both_places(self) -> None:
+        """T-613: SQLite's Unix code makes the new world at the target and would drop these."""
+        for suffix in ("-wal", "-journal"):
+            with self.subTest(suffix):
+                self._make()
+                backup = self._keep_backup()
+                self._damage("header")
+                damaged_worlds.put_aside(self.world, self.paths)
+                target = self._link_to_nothing()
+                beside_target = b"T: unfinished, beside the missing target. " * 40
+                beside_link = b"L: unfinished, beside the link. " * 40
+                Path(f"{target}{suffix}").write_bytes(beside_target)
+                Path(f"{self.database}{suffix}").write_bytes(beside_link)
+
+                self.assertEqual(self._restore("local", backup)[0], 200)
+
+                for place, content in ((target, beside_target), (self.database, beside_link)):
+                    kept = place.parent.glob(f"{place.name}{suffix}.orphan-*")
+                    self.assertEqual([path.read_bytes() for path in kept], [content])
+                self.assertEqual(self._text(), TEXT)
+
+    def test_a_log_held_beside_a_link_s_target_puts_the_others_back(self) -> None:
+        """All of it or nothing, over both places."""
+        self._damage("header")
+        damaged_worlds.put_aside(self.world, self.paths)
+        target = self._link_to_nothing()
+        logs = [Path(f"{self.database}-journal"), Path(f"{target.resolve()}-journal")]
+        for log in logs:
+            log.write_bytes(b"J" * 100)
+        real = installing.os.rename
+
+        def rename(source: Any, destination: Any) -> None:
+            if Path(source) == logs[1]:
+                raise OSError(errno.EBUSY, "held")
+            real(source, destination)
+
+        with (
+            patch.object(installing, "HELD_RETRY_DELAYS", ()),
+            patch.object(installing.os, "rename", rename),
+            self.assertRaises(OSError),
+        ):
+            installing.set_orphans_aside(self.database)
+        self.assertEqual([log.read_bytes() for log in logs], [b"J" * 100] * 2)
+        self.assertEqual(list(self.paths.data.rglob("*.orphan-*")), [])
+
     # ------------------------------------------------------------------ held logs (T-535)
 
     def _strays_beside_a_world_put_aside(self) -> str:
