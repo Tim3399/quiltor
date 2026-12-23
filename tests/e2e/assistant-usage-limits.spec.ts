@@ -88,10 +88,12 @@ test("A spent account is refused with its reset time", async ({ page, hosted }) 
     params: { scope: "day" },
   });
 
-  // No browser engine is on offer here, so the refusal does not speak of one (F-584-12).
+  // No browser engine is on offer here, so the refusal does not speak of one (F-584-12): the
+  // whole text, as a substring would match with that sentence behind it too (F-584-18).
   await expect(
     drawer.getByText(
       `Dein Kontingent für die Server-KI ist aufgebraucht. Am ${await dayReset(page)} steht sie dir wieder zur Verfügung.`,
+      { exact: true },
     ),
   ).toBeVisible();
 });

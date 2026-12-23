@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import hostedFixture from "../../../../../contracts/fixtures/application-api/capabilities/hosted.v1.json";
 import { I18nProvider, translateUiMessage } from "../../i18n";
 import { loadAssistantDrawer } from "../../modules/assistant";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { CapabilitiesProvider } from "../../shared/capabilities";
 import { useCapabilities } from "./useCapabilities";
 
@@ -30,14 +30,23 @@ const USAGE = {
   month: { percent: 4, resetAt: "2027-01-04T00:00:00Z" },
 };
 
-const server = { rolesKnown: true, capabilitiesAnswers: true, asked: [] as string[] };
+const server = {
+  rolesKnown: true,
+  capabilitiesAnswers: true,
+  capabilitiesFail: false,
+  asked: [] as string[],
+};
 
 // null is what the gateway makes of `state: "unknown"` (platform/http/assistant.test.ts).
 const ANSWERS: Record<string, () => Promise<unknown>> = {
-  "capabilities.current": () =>
-    server.capabilitiesAnswers
-      ? Promise.resolve({ ...hostedFixture, user: { serverAi: true } })
-      : new Promise(() => {}),
+  "capabilities.current": async () => {
+    if (server.capabilitiesFail) {
+      throw new ApplicationGatewayError("boom", "unavailable", { status: 500 });
+    }
+    if (!server.capabilitiesAnswers) return new Promise(() => {});
+    return { ...hostedFixture, user: { serverAi: true } };
+  },
+  "identity.current": async () => ({ ok: true, multiUser: true }),
   "assistant.status": async () => (server.rolesKnown ? STATUS : null),
   "assistant.usage": async () => (server.rolesKnown ? USAGE : null),
   "assistant.installStatus": async () => ({
@@ -62,6 +71,11 @@ function recordGatewayCalls() {
     }
   }
 }
+
+// A hardware GPU for the whole file: the page asks once and remembers the answer (gpuPage.ts).
+Object.defineProperty(navigator, "gpu", {
+  value: { requestAdapter: async () => ({ info: { vendor: "apple" } }) },
+});
 
 let Drawer: Awaited<ReturnType<typeof loadAssistantDrawer>>["default"];
 
@@ -102,7 +116,12 @@ async function openDrawer() {
 const unavailable = () => screen.queryByText(translateUiMessage("de", "localModelUnavailable"));
 
 beforeEach(() => {
-  Object.assign(server, { rolesKnown: true, capabilitiesAnswers: true, asked: [] });
+  Object.assign(server, {
+    rolesKnown: true,
+    capabilitiesAnswers: true,
+    capabilitiesFail: false,
+    asked: [],
+  });
   Element.prototype.scrollIntoView = vi.fn();
   recordGatewayCalls();
 });
@@ -138,5 +157,30 @@ describe("an open assistant drawer without focus or input", () => {
     expect(screen.getByText("3 Quellen indexiert")).toBeInTheDocument();
     expect(screen.getByText("Heute 42 % · diesen Monat 4 % genutzt")).toBeInTheDocument();
     expect(server.asked.filter((call) => call === "assistant.usage")).toHaveLength(4);
+  });
+});
+
+describe("a stored browser engine after a failed capabilities request at start (F-584s8-1)", () => {
+  const preferences = quiltorClient.platform.preferences;
+  const ENGINE = "quiltor-assistant-engine";
+
+  afterEach(() => preferences.remove(ENGINE));
+
+  it("is usable once the window gains focus", async () => {
+    preferences.set(ENGINE, "webllm");
+    server.capabilitiesFail = true;
+    await openDrawer();
+    const composer = screen.getByRole("textbox", {
+      name: translateUiMessage("de", "messageToAssistantLabel"),
+    });
+    expect(composer).toBeDisabled();
+
+    server.capabilitiesFail = false;
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await pass(1_000);
+    expect(composer).toBeEnabled();
+    expect(preferences.get(ENGINE)).toBe("webllm");
   });
 });
