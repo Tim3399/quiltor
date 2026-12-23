@@ -26,7 +26,7 @@ from pathlib import Path
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.worlds.errors import WorldRequestClaimed
-from quiltor.infrastructure.persistence.sqlite.connection import connect
+from quiltor.infrastructure.persistence.sqlite.connection import connect, places_beside
 from quiltor.infrastructure.persistence.sqlite.copying import STALLED_AFTER_SECONDS, copy_database
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.world_state import world_held
@@ -176,8 +176,13 @@ def set_orphans_aside(target: Path) -> None:
     stamp = f"{datetime.now():%Y%m%d-%H%M%S-%f}"
     moved: list[tuple[Path, Path]] = []
     try:
-        for suffix in ("-wal", "-journal"):
-            orphan = Path(f"{target}{suffix}")
+        # Through a link whose target is missing the new database is made at that target, on
+        # Unix with whatever lies beside it (T-613).
+        for orphan in (
+            Path(f"{place}{suffix}")
+            for place in places_beside(target)
+            for suffix in ("-wal", "-journal")
+        ):
             if not orphan.exists() or orphan.stat().st_size == 0:
                 continue
             aside = orphan.with_name(f"{orphan.name}.orphan-{stamp}")
