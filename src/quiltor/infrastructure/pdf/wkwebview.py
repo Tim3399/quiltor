@@ -43,7 +43,6 @@ post-processing.
 from __future__ import annotations
 
 import queue
-import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -53,6 +52,7 @@ from quiltor.infrastructure.pdf.book_document import (
     render_state,
     validate_paper_mm,
 )
+from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 POINTS_PER_MM = 72 / 25.4
 POLL_INTERVAL_SECONDS = 0.25
@@ -74,26 +74,28 @@ def render(url: str, timeout: int = 90) -> bytes:
     except ImportError as exc:  # pragma: no cover - depends on the desktop extra
         raise RuntimeError(UNAVAILABLE) from exc
 
-    results: queue.Queue = queue.Queue(maxsize=1)
-    Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(lambda: _start(url, results))
+    with pdf_scratch() as target:
+        results: queue.Queue = queue.Queue(maxsize=1)
+        Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
+            lambda: _start(url, results, target)
+        )
 
-    try:
-        kind, payload = results.get(timeout=timeout)
-    except queue.Empty:
-        raise RuntimeError(f"PDF export did not respond within {timeout}s.") from None
-    finally:
-        _alive.clear()
+        try:
+            kind, payload = results.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError(f"PDF export did not respond within {timeout}s.") from None
+        finally:
+            _alive.clear()
 
-    if kind == "error":
-        raise RuntimeError(payload)
-    data = Path(payload).read_bytes()
-    Path(payload).unlink(missing_ok=True)
+        if kind == "error":
+            raise RuntimeError(payload)
+        data = Path(payload).read_bytes()
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
     return data
 
 
-def _start(url: str, results: queue.Queue) -> None:
+def _start(url: str, results: queue.Queue, target: Path) -> None:
     """Main thread: build an offscreen web view and start loading."""
     import AppKit
     import Foundation
@@ -111,6 +113,7 @@ def _start(url: str, results: queue.Queue) -> None:
         window.setContentView_(view)
 
         delegate = _navigation_delegate().alloc().initWithWindow_results_(window, results)
+        delegate.target = target
         view.setNavigationDelegate_(delegate)
         _alive.extend((view, window, delegate))
 
@@ -184,7 +187,7 @@ def _navigation_delegate():
         @objc.python_method
         def print_(self, view, paper_mm):
             try:
-                target = Path(tempfile.mkstemp(suffix=".pdf")[1])
+                target = self.target
                 info = AppKit.NSPrintInfo.sharedPrintInfo().copy()
                 info.setPaperSize_(
                     AppKit.NSMakeSize(paper_mm[0] * POINTS_PER_MM, paper_mm[1] * POINTS_PER_MM)

@@ -9,8 +9,9 @@ marker is gone. A restore folder without a marker (Quiltor 3.26.2 and 3.26.3 mad
 only after a week: nobody else uses these two prefixes, no restore runs that long, and leaving it
 would leave a whole world database readable in the shared temp for everyone the old versions hit.
 No version left a `quiltor-copy-*` folder unmarked, so one without a marker of ours is never removed:
-it may be a copy a person made. A marker of ours that names no start, written where the own start
-cannot be read, falls under the week rule for every prefix.
+it may be a copy a person made. The same holds for `quiltor-pdf-*`, the folder a PDF export prints
+into (T-606). A marker of ours that names no start, written where the own start cannot be read, falls
+under the week rule for every prefix.
 """
 
 from __future__ import annotations
@@ -34,7 +35,9 @@ from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
 RESTORE_PREFIXES = ("quiltor-restore-", "quiltor-local-restore-")
 #: A pull, a new version, a chapter read from a version.
 COPY_PREFIX = "quiltor-copy-"
-PREFIXES = (*RESTORE_PREFIXES, COPY_PREFIX)
+#: The file a PDF export prints into.
+PDF_PREFIX = "quiltor-pdf-"
+PREFIXES = (*RESTORE_PREFIXES, COPY_PREFIX, PDF_PREFIX)
 MARKER = "quiltor-owner.json"
 #: Ours is under 100 bytes; a longer one is cut off here and so is not valid.
 MAX_MARKER_BYTES = 4096
@@ -53,6 +56,14 @@ def process_start(pid: int) -> str | None:
     """
     try:
         return system.process_start(pid)
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def process_start_unpinned(pid: int) -> str | None:
+    """The token as 3.26.3 wrote it, which followed time zone and locale (T-607)."""
+    try:
+        return system.process_start_unpinned(pid)
     except (OSError, IndexError, ValueError):
         return None
 
@@ -77,7 +88,10 @@ def _owner_alive(owner: dict[str, object]) -> bool:
     pid = owner["pid"]
     if not isinstance(pid, int):
         return True  # `_owner` lets only an int through; keep it if that ever changes
-    return process_start(pid) in (UNREADABLE, owner["started"])
+    if process_start(pid) in (UNREADABLE, owner["started"]):
+        return True
+    # A 3.26.3 process still running beside this one wrote its own form.
+    return process_start_unpinned(pid) in (UNREADABLE, owner["started"])
 
 
 @contextmanager
@@ -88,6 +102,15 @@ def restore_staging(prefix: str) -> Iterator[str]:
         owner = {"pid": os.getpid(), "started": None if started == UNREADABLE else started}
         (Path(directory) / MARKER).write_text(json.dumps(owner), encoding="utf-8")
         yield directory
+
+
+@contextmanager
+def pdf_scratch() -> Iterator[Path]:
+    """The empty file a renderer prints into; the sweep removes one a hard end left."""
+    with restore_staging(PDF_PREFIX) as directory:
+        target = Path(directory) / "book.pdf"
+        target.touch(mode=0o600)
+        yield target
 
 
 @dataclass
@@ -170,11 +193,14 @@ __all__ = [
     "COPY_PREFIX",
     "MARKER",
     "MIN_AGE_SECONDS",
+    "PDF_PREFIX",
     "PREFIXES",
     "UNMARKED_MIN_AGE_SECONDS",
     "UNREADABLE",
     "Swept",
+    "pdf_scratch",
     "process_start",
+    "process_start_unpinned",
     "restore_staging",
     "start_restore_sweep",
     "sweep_restore_staging",

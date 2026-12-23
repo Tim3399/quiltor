@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import ANY, patch
 
 import _isolation  # noqa: F401
 
@@ -117,8 +117,8 @@ class SharedHelperTests(unittest.TestCase):
             self.assertEqual(file_sha256(path), hashlib.sha256(content).hexdigest())
 
     def test_the_start_of_a_process_is_what_ps_reports(self):
-        command = ["ps", "-o", "lstart=", "-p", "4242"]
-        for start in (linux.ps_start, macos.process_start):
+        for start, program in ((linux.ps_start, "ps"), (macos.process_start, macos.PS)):
+            command = [program, "-o", "lstart=", "-p", "4242"]
             for reported, expected in (
                 ("Tue Dec 22 10:00:00 2026\n", "Tue Dec 22 10:00:00 2026"),
                 ("\n", None),
@@ -132,9 +132,12 @@ class SharedHelperTests(unittest.TestCase):
                     ) as run,
                 ):
                     self.assertEqual(start(4242), expected)
+                    # T-607: one time zone and locale for every asking process.
                     run.assert_called_once_with(
-                        command, capture_output=True, text=True, check=False
+                        command, capture_output=True, text=True, check=False, env=ANY
                     )
+                    self.assertEqual(run.call_args.kwargs["env"]["LC_ALL"], "C")
+                    self.assertEqual(run.call_args.kwargs["env"]["TZ"], "UTC")
 
     def test_a_linux_without_proc_asks_ps(self):
         with (
