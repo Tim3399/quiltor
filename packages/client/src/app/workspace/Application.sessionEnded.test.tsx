@@ -169,6 +169,8 @@ describe("typing after the session ended", () => {
       value: { chapters: [{ body: "Anfang+" }] },
     });
 
+    // The web keeps the tab: only the desktop window signs in again on the spot (T-460).
+    expect(screen.queryByRole("button", { name: "Erneut anmelden" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
 
@@ -186,12 +188,13 @@ describe("typing after the session ended", () => {
       .spyOn(quiltorClient.platform.externalNavigation, "open")
       .mockImplementation(() => undefined);
     vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
     vi.spyOn(quiltorClient.application.identity, "reopen").mockRejectedValue(ended());
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
-    await screen.findByRole("button", { name: "In neuem Tab anmelden" }, { timeout: 3000 });
-    fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
 
     await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
   });
@@ -205,13 +208,14 @@ describe("typing after the session ended", () => {
       .spyOn(quiltorClient.platform.externalNavigation, "open")
       .mockImplementation(() => undefined);
     vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
     const reopen = vi.spyOn(quiltorClient.application.identity, "reopen").mockResolvedValue();
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
-    await screen.findByRole("button", { name: "In neuem Tab anmelden" }, { timeout: 3000 });
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
 
-    fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
 
     await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
     expect(reopen).toHaveBeenCalledWith("code-1");

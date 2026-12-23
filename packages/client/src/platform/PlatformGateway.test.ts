@@ -75,4 +75,13 @@ describe("PlatformGateway", () => {
       }),
     );
   });
+
+  it("signs in again in place only inside the desktop window (T-460)", () => {
+    const platform = createPlatformGateway();
+    expect(platform.session.reopensInPlace()).toBe(false);
+
+    window.pywebview = { api: { invoke: vi.fn() } };
+
+    expect(platform.session.reopensInPlace()).toBe(true);
+  });
 });

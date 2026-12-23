@@ -109,6 +109,7 @@ export const shared = {
   logoutFailed:
     "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
+  saveSignInAgain: "Erneut anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:
     "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",

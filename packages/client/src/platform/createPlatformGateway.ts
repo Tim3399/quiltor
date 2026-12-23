@@ -19,6 +19,9 @@ const hostSession: SessionGateway = {
   async openCode() {
     return (await desktopSessionGateway()?.openCode()) ?? null;
   },
+  reopensInPlace() {
+    return desktopSessionGateway() !== null;
+  },
 };
 
 export function createPlatformGateway(overrides: Partial<PlatformGateway> = {}): PlatformGateway {
