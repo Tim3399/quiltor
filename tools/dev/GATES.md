@@ -111,10 +111,11 @@ The CI compares `visual-baseline.spec.ts` on ubuntu-24.04 x64. In the gate that 
 of the same architecture, `--amd64`: tag `quiltor-gates:amd64`, built with
 `node tools/dev/gate.mjs --print-build --amd64`, with node_modules of its own
 (`<lock hash>-amd64`, a second `npm ci` download). On an arm64 host it runs emulated and slower.
-`dist/` must be current. The gate never writes baselines (D-664):
+`dist/` must be current. The server keeps its data outside the worktree, or its lock files under
+`data/` make the run invalid (dirty). The gate never writes baselines (D-664):
 
 ```bash
-node tools/dev/gate.mjs --amd64 --max-minutes 90 -- bash -c 'python apps/web/server.py 8010 --no-open >/tmp/server.log 2>&1 & for _ in $(seq 60); do curl -fs http://127.0.0.1:8010/ >/dev/null && break; sleep 1; done; npx playwright test tests/e2e/visual-baseline.spec.ts --update-snapshots=none --reporter=line'
+node tools/dev/gate.mjs --amd64 --max-minutes 90 -- bash -c 'QUILTOR_DATA_DIR=/tmp/quiltor-data python apps/web/server.py 8010 --no-open >/tmp/server.log 2>&1 & for _ in $(seq 60); do curl -fs http://127.0.0.1:8010/ >/dev/null && break; sleep 1; done; npx playwright test tests/e2e/visual-baseline.spec.ts --update-snapshots=none --reporter=line'
 ```
 
 ## Change the limits
