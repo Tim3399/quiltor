@@ -76,6 +76,26 @@ describe("PlatformGateway", () => {
     );
   });
 
+  it("hands the page the open code of the desktop bridge, and none without it (T-460)", async () => {
+    const platform = createPlatformGateway();
+    await expect(platform.session.openCode()).resolves.toBeNull();
+
+    const invoke = vi.fn().mockImplementation((request) =>
+      Promise.resolve({
+        version: 1,
+        id: request.id,
+        ok: true,
+        result: { code: "b1Zk0xQ2u9d7" },
+      }),
+    );
+    window.pywebview = { api: { invoke } };
+
+    await expect(platform.session.openCode()).resolves.toBe("b1Zk0xQ2u9d7");
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ version: 1, operation: "session.reopen", payload: {} }),
+    );
+  });
+
   it("signs in again in place only inside the desktop window (T-460)", () => {
     const platform = createPlatformGateway();
     expect(platform.session.reopensInPlace()).toBe(false);

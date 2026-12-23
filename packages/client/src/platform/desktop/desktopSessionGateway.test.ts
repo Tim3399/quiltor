@@ -39,6 +39,11 @@ describe("desktop session gateway (T-460)", () => {
       },
     ],
     ["the answer is for another request", { ...successFixture, id: "other" }],
+    ["the answer is for another version", { ...successFixture, version: 2 }],
+    ["the code is a number", { ...successFixture, result: { code: 42 } }],
+    ["the code is empty", { ...successFixture, result: { code: "" } }],
+    ["the code is longer than the contract allows", { ...successFixture, result: { code: "x".repeat(257) } }],
+    ["the answer is a failure that carries a result", { ...successFixture, ok: false }],
     ["the answer carries more than the code", { ...successFixture, result: { code: "x", y: 1 } }],
   ])("has no code when %s", async (_name, answer) => {
     installBridge(vi.fn().mockResolvedValue(answer));
