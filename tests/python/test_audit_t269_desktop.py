@@ -307,11 +307,12 @@ class LocalProcessTests(_LocalServer):
         # F-460-3: the process still knows the cookie it gave, but its session is gone (the
         # branch of `resolve` that brings the session back); the code is spent there as well.
         identity = cast(LocalIdentity, self.application.identity)
+        auth = cast(Any, identity.auth)  # the runtime behind the gateway, which can forget
         cookie = self._open_with_code()
-        identity.auth.clear()
+        auth.clear()
         status, _, _ = self._get("/api/whoami", {"Cookie": cookie})
         self.assertEqual(status, 200, "the cookie is not revived, so this is not the branch")
-        identity.auth.clear()
+        auth.clear()
         code = identity.issue_open_code()
 
         status, _, _ = self._get(f"/api/whoami?code={code}", {"Cookie": cookie})
