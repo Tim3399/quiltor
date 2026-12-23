@@ -86,6 +86,9 @@ function platformArgs(platform) {
   return platform ? ["--platform", platform] : [];
 }
 
+// The gate's images exist only locally: a missing one is an error, never a question to a registry.
+const NO_PULL = "--pull=never";
+
 export function parseArgs(argv) {
   const sep = argv.indexOf("--");
   const head = sep === -1 ? argv : argv.slice(0, sep);
@@ -255,6 +258,7 @@ export function runArgs({
     "-d",
     "--rm",
     "--init",
+    NO_PULL,
     ...placeArgs({ pid, started, worktree: worktreeLabel(hostRoot, workTreeHost), command }),
     ...limitArgs(limits),
     "--shm-size=1g",
@@ -307,6 +311,7 @@ export function filledArgs(hash, image = IMAGE, platform = null) {
   return [
     "run",
     "--rm",
+    NO_PULL,
     "--network",
     "none",
     ...platformArgs(platform),
@@ -369,6 +374,7 @@ export function populateArgs({
     "-d",
     "--rm",
     "--init",
+    NO_PULL,
     ...placeArgs({
       pid,
       started,
@@ -657,8 +663,8 @@ export function buildArgs({
 }) {
   const rust = /channel\s*=\s*"([^"]+)"/.exec(rustToolchain)?.[1];
   const playwright = packageJson.devDependencies?.["@playwright/test"];
+  const node = toolchains.releaseToolchains?.node;
   const values = {
-    NODE_VERSION: toolchains.releaseToolchains?.node,
     PYTHON_VERSION: pythonVersion ?? toolchains.releaseToolchains?.python,
     RUST_VERSION: rust,
     PLAYWRIGHT_VERSION: playwright,
@@ -669,9 +675,16 @@ export function buildArgs({
     if (!v || !/^[\w.]+$/.test(v))
       throw new Error(`build arg ${k} could not be read from its source (${v})`);
   }
-  const ubuntu = baseImages?.webRuntime?.reference;
-  if (!/^ubuntu:24\.04@sha256:[0-9a-f]{64}$/.test(ubuntu ?? "")) {
-    throw new Error(`build arg UBUNTU_IMAGE could not be read from its source (${ubuntu})`);
+  // Name and tag as expected, pinned by digest. The node tag must carry the version
+  // toolchains.json names, so the two files cannot drift apart unnoticed.
+  const images = {
+    UBUNTU_IMAGE: [baseImages?.webRuntime?.reference, "ubuntu:24.04"],
+    NODE_IMAGE: [baseImages?.nodeBuild?.reference, `node:${node}-bookworm-slim`],
+  };
+  for (const [k, [reference, name]] of Object.entries(images)) {
+    const [tag, digest, ...rest] = String(reference).split("@");
+    if (tag !== name || !/^sha256:[0-9a-f]{64}$/.test(digest ?? "") || rest.length > 0)
+      throw new Error(`build arg ${k} could not be read from its source (${reference})`);
   }
   const { image, platform } = variantFor(amd64);
   return [
@@ -681,8 +694,7 @@ export function buildArgs({
     "tools/dev/gates.Dockerfile",
     "-t",
     image,
-    "--build-arg",
-    `UBUNTU_IMAGE=${ubuntu}`,
+    ...Object.entries(images).flatMap(([k, [v]]) => ["--build-arg", `${k}=${v}`]),
     ...Object.entries(values).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
     ".",
   ];
@@ -751,6 +763,17 @@ export function logLine(kind, { sha, dirty, time, cmd, exit, note }) {
   return kind === "start"
     ? `SHA ${sha} dirty=${dirty} start ${time} cmd: ${cmd}`
     : `SHA ${sha} dirty=${dirty} end ${time} exit ${exit}${note ? ` -- ${note}` : ""}`;
+}
+
+// The log's line on the image a run used, which the command alone does not tell: the tag asked
+// for, then the id and platform of the image behind the run's own container. The tag may have
+// been rebuilt while the run waited for its place, so the container is asked, not the tag.
+//   containerImage   result of `docker inspect -f {{.Image}} <container>`
+//   platformOf(id)   result of `docker image inspect -f {{.Os}}/{{.Architecture}} <id>`
+export function imageLine(tag, containerImage, platformOf) {
+  const said = (r) => (r.status === 0 && String(r.stdout ?? "").trim()) || null;
+  const id = said(containerImage);
+  return `image ${tag} ${id ?? "id unknown"} ${(id && said(platformOf(id))) ?? "platform unknown"}`;
 }
 
 // ---- side effects below ----
@@ -994,6 +1017,7 @@ export function leftBehind(before, after) {
 //   docker(args, options)    one docker call that may take long, a spawnSync result
 //   ask(args)                a question to Docker, a spawnSync result
 //   place(startArgs)         the `docker` of inPlace for a container started with these
+//   image(id, tag)           the log's line on the image of the container `id`
 //   filled(hash, variant)    whether node_modules for this lock file are complete already
 //   out(text), err(text)
 export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io) {
@@ -1076,6 +1100,7 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
     docker: io.place(plan.run),
     work(id, clock) {
       const args = execArgs({ id, containerCwd, command: opts.command, cpus: limits.cpus });
+      if (logFile) appendFileSync(logFile, `${io.image(id, variantFor(opts.amd64).image)}\n`);
       // The log grows while the command runs, so a slow step can be seen in it.
       const out = logFile ? openSync(logFile, "a") : "inherit";
       try {
@@ -1097,6 +1122,10 @@ export const realIo = {
   docker: (args, options) => sh("docker", args, options),
   ask,
   place: realDocker,
+  image: (id, tag) =>
+    imageLine(tag, ask(["inspect", "-f", "{{.Image}}", id]), (image) =>
+      ask(["image", "inspect", "-f", "{{.Os}}/{{.Architecture}}", image]),
+    ),
   filled: (hash, { image, platform }) => ask(filledArgs(hash, image, platform)).status === 0,
   out: (text) => console.log(text),
   err: (text) => console.error(text),

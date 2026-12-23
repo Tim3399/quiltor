@@ -4,7 +4,8 @@
 # Do not build this by hand with made-up versions. `node tools/dev/gate.mjs --print-build`
 # prints the build command with every version read from its source file:
 #   UBUNTU_IMAGE       distribution/containers/base-images.json webRuntime.reference
-#   NODE_VERSION       distribution/toolchains.json releaseToolchains.node
+#   NODE_IMAGE         distribution/containers/base-images.json nodeBuild.reference, whose tag
+#                      must carry distribution/toolchains.json releaseToolchains.node
 #   PYTHON_VERSION     distribution/toolchains.json releaseToolchains.python (3.12.10, D-572)
 #   RUST_VERSION       rust-toolchain.toml [toolchain].channel
 #   PLAYWRIGHT_VERSION package.json devDependencies["@playwright/test"]
@@ -18,17 +19,19 @@
 # node_modules for Linux live in the volume quiltor-gates-nm (see tools/dev/GATES.md).
 
 ARG UBUNTU_IMAGE
-ARG NODE_VERSION
+ARG NODE_IMAGE
 ARG PYTHON_VERSION=3.12.10
 
 # Ubuntu 24.04 as the CI runners (ubuntu-24.04): Debian bookworm laid text out a fraction of a
 # pixel differently, so the linux visual baselines failed here and passed there (D-664, T-542).
 # Node and Python are the official builds, at the versions toolchains.json names; both are made
 # on bookworm, whose older glibc they keep working with here.
+# Python comes by tag: base-images.json pins no image of this version.
 FROM python:${PYTHON_VERSION} AS python
-FROM node:${NODE_VERSION}-bookworm-slim AS node
 
-# The base is pinned by digest in base-images.json and handed in by gate.mjs.
+# Node and the base are pinned by digest in base-images.json and handed in by gate.mjs.
+# hadolint ignore=DL3006
+FROM ${NODE_IMAGE} AS node
 # hadolint ignore=DL3006
 FROM ${UBUNTU_IMAGE}
 

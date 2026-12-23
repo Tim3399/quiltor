@@ -56,10 +56,12 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   container (D-624). Ctrl+C removes the run's own container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
-  A changed commit or a dirty tree makes the run invalid (exit 3). The command's output is
-  written while it runs, so the log shows where a slow run is: `npm run check` prints a line when
-  a link starts and when it ends. The first line holds the full command, as evidence of what ran:
-  no secret belongs in the command line.
+  A changed commit or a dirty tree makes the run invalid (exit 3). The line
+  `image <tag> <id> <platform>` before the command's output names the image the run's container
+  was made from. A plain run and an `--amd64` run on the same commit write to the same file, so
+  give them different names. The command's output is written while it runs, so the log shows where
+  a slow run is: `npm run check` prints a line when a link starts and when it ends. The first line
+  holds the full command, as evidence of what ran: no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
   reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran.
   Neither is a result. There is **no** local fallback.
@@ -94,25 +96,46 @@ Other worktrees, the main working tree and other folders are reachable but read-
 Chromium runs without its own sandbox (Playwright's default, `chromiumSandbox: false`); the
 container is the boundary.
 
+## Two images from one Dockerfile
+
+| Run                     | Tag                   | Architecture  | node_modules in the volume | For                                       |
+| ----------------------- | --------------------- | ------------- | -------------------------- | ----------------------------------------- |
+| `gate.mjs -- …`         | `quiltor-gates`       | the host's    | `<lock hash>`              | every ordinary check                      |
+| `gate.mjs --amd64 -- …` | `quiltor-gates:amd64` | `linux/amd64` | `<lock hash>-amd64`        | the linux visual baselines, as the CI has |
+
+- On an arm64 host (Apple silicon) `--amd64` runs emulated and slower. visual-baseline without
+  `--amd64` is red there by design: the CI's images are x64.
+- On an x64 host the plain image, built from this Dockerfile, already has the CI's architecture.
+  It needs neither `--amd64` nor the second image and the second `npm ci`.
+- A tag is what was last built under it, not what the Dockerfile says now. On 2026-12-23 only
+  `quiltor-gates:amd64` was built on Ubuntu 24.04; `quiltor-gates`, which every plain run uses, was
+  still the image on Debian 12. Until it is rebuilt a plain run is no proof for Ubuntu 24.04. To see
+  what a tag holds: `docker run --rm --pull=never --network none quiltor-gates head -1 /etc/os-release`.
+- gate.mjs never pulls: a missing image ends the run with an error.
+
 ## Build
 
 ```bash
-node tools/dev/gate.mjs --print-build    # prints the docker build command, versions from their source files
+node tools/dev/gate.mjs --print-build            # prints the docker build command, versions from their source files
+node tools/dev/gate.mjs --print-build --amd64    # the same for quiltor-gates:amd64
 ```
 
-Run the printed command from the main checkout. The base is Ubuntu 24.04 as on the CI runners,
-pinned by digest in `distribution/containers/base-images.json`. `QUILTOR_GATES_PYTHON=<x.y.z>` switches the
-Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new
-Playwright, Rust or Node version means a rebuild, which downloads: report it first.
+**A build replaces the tag for every session on this machine.** The plain tag serves all ordinary
+gate runs: rebuild it only when no one depends on its present content, announce it first, and prove
+the new image with `npm run check` at once. The first build of the plain tag on Ubuntu 24.04 is not
+proven yet; only the `--amd64` build is.
+
+Run the printed command from the main checkout. The base is Ubuntu 24.04 as on the CI runners; it
+and the Node image are pinned by digest in `distribution/containers/base-images.json`.
+`QUILTOR_GATES_PYTHON=<x.y.z>` switches the Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new
+Playwright, Rust or Node version means a rebuild of **both** tags, each with its downloads: report it
+first.
 
 ## Visual baselines (linux)
 
-The CI compares `visual-baseline.spec.ts` on ubuntu-24.04 x64. In the gate that needs the image
-of the same architecture, `--amd64`: tag `quiltor-gates:amd64`, built with
-`node tools/dev/gate.mjs --print-build --amd64`, with node_modules of its own
-(`<lock hash>-amd64`, a second `npm ci` download). On an arm64 host it runs emulated and slower.
-`dist/` must be current. The server keeps its data outside the worktree, or its lock files under
-`data/` make the run invalid (dirty). The gate never writes baselines (D-664):
+The CI compares `visual-baseline.spec.ts` on ubuntu-24.04 x64, so on an arm64 host the run needs
+`--amd64` (section "Two images from one Dockerfile"). `dist/` must be current. The server keeps its
+data in the container, not in the worktree. The gate never writes baselines (D-664):
 
 ```bash
 node tools/dev/gate.mjs --amd64 --max-minutes 90 -- bash -c 'QUILTOR_DATA_DIR=/tmp/quiltor-data python apps/web/server.py 8010 --no-open >/tmp/server.log 2>&1 & for _ in $(seq 60); do curl -fs http://127.0.0.1:8010/ >/dev/null && break; sleep 1; done; npx playwright test tests/e2e/visual-baseline.spec.ts --update-snapshots=none --reporter=line'
