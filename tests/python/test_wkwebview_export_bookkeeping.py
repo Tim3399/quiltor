@@ -281,7 +281,6 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.assertEqual(page.sinks, [], "a print started for nobody")
         self.assertEqual(self.alive, {})
 
-
     def assert_reports_the_end(self, where: str) -> _Page:
         self.holds = where
         with self.assertRaisesRegex(RuntimeError, "web content process ended"):
