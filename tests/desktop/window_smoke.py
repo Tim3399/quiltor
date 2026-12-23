@@ -502,10 +502,10 @@ def run(watch_seconds: float) -> int:
         reopened.get("foreignHasBridge") is True,
         "F: that page has the bridge object, so only the bridge's own check stands in its way",
     )
+    refusal = (foreign_answer.get("error") or {}).get("code")
     check(
         failures,
-        foreign_answer.get("ok") is False
-        and (foreign_answer.get("error") or {}).get("code") == "native_bridge.capability_unavailable",
+        foreign_answer.get("ok") is False and refusal == "native_bridge.capability_unavailable",
         f"F: the page of another origin gets no code ({json.dumps(foreign_answer)})",
     )
     pdf_made = exported.get("pdf") == 200
