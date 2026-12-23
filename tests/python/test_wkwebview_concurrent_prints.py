@@ -57,7 +57,8 @@ NEEDS = "needs macOS and pyobjc: the real WKWebView print operation"
 AVAILABLE = bool(sys.platform == "darwin" and find_spec("WebKit") and find_spec("AppKit"))
 if not AVAILABLE and __name__ != "__main__":
     # Without -v a skip is one letter; a run that proved nothing about the crash says so.
-    print(f"SKIPPED {__name__}, all of its real-print tests: {NEEDS}", file=sys.stderr)
+    # Worded as tools/dev/report-skips.mjs reads a skip, so that it finds this line without -v.
+    print(f"SKIPPED_all_real_print_tests ({__name__}) skipped {NEEDS!r}", file=sys.stderr)
 
 
 class _Page(BaseHTTPRequestHandler):
