@@ -9,10 +9,9 @@ remain distinct without interpreting their ids as time.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from copy import deepcopy
 from typing import Literal, NamedTuple, TypedDict
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, as_object, object_rows, text_field
 from quiltor.domain.story_world.validation import valid_figures
 
 UNKNOWN = "unknown"
@@ -48,24 +47,6 @@ class WorldState(TypedDict):
     relationships: dict[str, RelationshipState]
 
 
-FieldChange = TypedDict("FieldChange", {"from": object, "to": object})
-
-
-class StateDiff(TypedDict):
-    fromMomentId: str
-    toMomentId: str
-    # Per object id, per field that differs.
-    entities: dict[str, dict[str, FieldChange]]
-    relationships: dict[str, dict[str, FieldChange]]
-
-
-class HistoryEntry(TypedDict):
-    momentId: str
-    time: int
-    position: int
-    changes: dict[str, FieldChange]
-
-
 class WorldStateError(ValueError):
     """The supplied aggregate cannot be projected without guessing."""
 
@@ -80,24 +61,12 @@ class _Moment(NamedTuple):
         return self.time, self.position
 
 
-def _rows(value: object) -> list[JsonObject]:
-    """The object rows of a list; the aggregate was validated, so nothing is dropped."""
-
-    items = as_array(value or []) or []
-    return [row for row in map(as_object, items) if row is not None]
-
-
-def _text(row: JsonObject, key: str) -> str:
-    value = row.get(key)
-    return value if isinstance(value, str) else ""
-
-
 def _moment_ref(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
 def _timeline(figures: JsonObject) -> list[_Moment]:
-    timeline = _rows(figures.get("timeline"))
+    timeline = object_rows(figures.get("timeline"))
     if any(type(moment.get("time")) is not int for moment in timeline):
         raise WorldStateError("Every timeline moment needs a canonical integer time.")
     if any(type(moment.get("position")) is not int for moment in timeline):
@@ -106,7 +75,7 @@ def _timeline(figures: JsonObject) -> list[_Moment]:
     for row in timeline:
         time, position = row.get("time"), row.get("position")
         if type(time) is int and type(position) is int:
-            moments.append(_Moment(_text(row, "id"), time, position))
+            moments.append(_Moment(text_field(row, "id"), time, position))
     coordinates = [moment.key for moment in moments]
     if len(coordinates) != len(set(coordinates)):
         raise WorldStateError("Timeline moments need unique (time, position) coordinates.")
@@ -148,24 +117,24 @@ def _project(
         return candidate.key <= through if inclusive else candidate.key < through
 
     entities: dict[str, EntityState] = {}
-    for node in _rows(figures.get("nodes")):
+    for node in object_rows(figures.get("nodes")):
         death_id = _moment_ref(node.get("diedMomentId"))
         alive: bool | str = UNKNOWN
         if death_id is not None:
             alive = not applies(death_id)
-        entities[_text(node, "id")] = {"alive": alive, "location": UNKNOWN}
+        entities[text_field(node, "id")] = {"alive": alive, "location": UNKNOWN}
 
     def presence_key(entry: JsonObject) -> tuple[tuple[int, int], str]:
         moment_ref = _moment_ref(entry.get("momentId"))
         coordinate = (-1, -1) if moment_ref is None else moments[moment_ref].key
-        return coordinate, _text(entry, "id")
+        return coordinate, text_field(entry, "id")
 
-    for entry in sorted(_rows(figures.get("presence")), key=presence_key):
+    for entry in sorted(object_rows(figures.get("presence")), key=presence_key):
         if applies(_moment_ref(entry.get("momentId"))):
-            entities[_text(entry, "elementId")]["location"] = entry["placeId"]
+            entities[text_field(entry, "elementId")]["location"] = entry["placeId"]
 
     relationships: dict[str, RelationshipState] = {}
-    for edge in _rows(figures.get("edges")):
+    for edge in object_rows(figures.get("edges")):
         resolved: RelationshipState = {
             "active": edge.get("active", True) is not False,
             "from": edge["from"],
@@ -175,17 +144,17 @@ def _project(
             "style": edge.get("style"),
         }
         versions = sorted(
-            _rows(edge.get("versions")),
-            key=lambda version: moments[_text(version, "momentId")].key,
+            object_rows(edge.get("versions")),
+            key=lambda version: moments[text_field(version, "momentId")].key,
         )
         for version in versions:
-            if not applies(_text(version, "momentId")):
+            if not applies(text_field(version, "momentId")):
                 continue
             resolved["active"] = version["active"]
             for field in ("from", "to", "label", "directed", "style"):
                 if field in version:
                     resolved[field] = version[field]
-        relationships[_text(edge, "id")] = resolved
+        relationships[text_field(edge, "id")] = resolved
 
     return {
         "momentId": moment_id,
@@ -236,67 +205,3 @@ def state_after(figures: Mapping[str, object], moment_id: str) -> WorldState:
         phase="after",
         inclusive=True,
     )
-
-
-def _changes(
-    before: Mapping[str, Mapping[str, object]], after: Mapping[str, Mapping[str, object]]
-) -> dict[str, dict[str, FieldChange]]:
-    """Per object id, the fields whose values differ between two projections."""
-
-    result: dict[str, dict[str, FieldChange]] = {}
-    for object_id in sorted(set(before) | set(after)):
-        left = before.get(object_id, {})
-        right = after.get(object_id, {})
-        changes: dict[str, FieldChange] = {
-            field: {"from": deepcopy(left.get(field)), "to": deepcopy(right.get(field))}
-            for field in sorted(set(left) | set(right))
-            if left.get(field) != right.get(field)
-        }
-        if changes:
-            result[object_id] = changes
-    return result
-
-
-def state_diff(figures: Mapping[str, object], moment_a: str, moment_b: str) -> StateDiff:
-    before = state_at(figures, moment_a)
-    after = state_at(figures, moment_b)
-    return {
-        "fromMomentId": moment_a,
-        "toMomentId": moment_b,
-        "entities": _changes(before["entities"], after["entities"]),
-        "relationships": _changes(before["relationships"], after["relationships"]),
-    }
-
-
-def history_for(
-    figures: Mapping[str, object], entity_id: str, predicate: str | None = None
-) -> list[HistoryEntry]:
-    aggregate, timeline = _validated(figures)
-    if entity_id not in {_text(node, "id") for node in _rows(aggregate.get("nodes"))}:
-        raise WorldStateError(f"Unknown entity: {entity_id!r}.")
-    if predicate not in {None, "alive", "location"}:
-        raise WorldStateError(f"Unsupported entity predicate: {predicate!r}.")
-
-    base = _project(aggregate, timeline, None, moment_id=None, phase="before", inclusive=False)[
-        "entities"
-    ][entity_id]
-    entries: list[HistoryEntry] = []
-    previous = base
-    for moment in timeline:
-        current = state_at(aggregate, moment.id)["entities"][entity_id]
-        changes: dict[str, FieldChange] = {
-            field: {"from": deepcopy(previous[field]), "to": deepcopy(current[field])}
-            for field in ("alive", "location")
-            if previous[field] != current[field] and (predicate is None or predicate == field)
-        }
-        if changes:
-            entries.append(
-                {
-                    "momentId": moment.id,
-                    "time": moment.time,
-                    "position": moment.position,
-                    "changes": changes,
-                }
-            )
-        previous = current
-    return entries

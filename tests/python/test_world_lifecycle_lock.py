@@ -826,7 +826,7 @@ class WorkerLookupTests(unittest.TestCase):
     def test_the_server_hands_its_lifecycle_lock_to_the_assistant(self):
         from quiltor.bootstrap import build_identity, build_web_application
         from quiltor.bootstrap.application import AssistantServices
-        from tests.python.test_example_world_preview import _directories
+        from tests.python.web_support import make_directories
 
         handed: dict = {}
 
@@ -838,7 +838,7 @@ class WorkerLookupTests(unittest.TestCase):
             application = build_web_application(
                 identity=build_identity(False),
                 ensure_assistant_installed=False,
-                app_directories=_directories(self.root / "other"),
+                app_directories=make_directories(self.root / "other"),
             )
         self.addCleanup(application.close)
         self.assertIs(handed["lifecycle"], application.world_lifecycle)
@@ -911,12 +911,12 @@ class _RealServer(_Server):
     def __init__(self, root: Path) -> None:  # the parent patches build_assistant_services
         from quiltor.bootstrap import build_identity, build_web_application
         from quiltor.hosts.web import server
-        from tests.python.test_example_world_preview import _directories
+        from tests.python.web_support import make_directories
 
         self.application = build_web_application(
             identity=build_identity(False),
             ensure_assistant_installed=False,
-            app_directories=_directories(root / "data"),
+            app_directories=make_directories(root / "data"),
         )
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)

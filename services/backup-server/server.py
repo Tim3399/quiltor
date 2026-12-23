@@ -35,9 +35,11 @@ authentication -- an endpoint holding whole manuscripts has no sensible one.
 this server trusts, so a client that knows only the backup URL can find its way
 to the login without being configured a second time.
 
-This standalone reference service uses only the standard library. It is
-deliberately not a dependency of the app -- nothing in the application package
-imports this service.
+This standalone reference service needs no third-party package: beyond the
+standard library it imports only two modules of the app, the protocol validator
+(quiltor.application.backup_manifest) and quiltor.domain.json_values, which the
+validator uses too and which supplies MAX_SAFE_INTEGER. It is deliberately not a
+dependency of the app -- nothing in the application package imports this service.
 """
 
 from __future__ import annotations
@@ -83,12 +85,13 @@ from quiltor.application.backup_manifest import (
     validate_manifest,
     verify_blob,
 )
+from quiltor.domain.json_values import MAX_SAFE_INTEGER
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ACCESS_VALUES = frozenset({"read-write", "read-only"})
 MAX_SYNC_BYTES = 1024
 MAX_PURGE_ENTRIES = 1_000_000
-MAX_GENERATION = 9_007_199_254_740_991
+MAX_GENERATION = MAX_SAFE_INTEGER
 
 ROOT = Path(os.environ.get("QUILTOR_BACKUP_ROOT", "./backup-data")).resolve()
 

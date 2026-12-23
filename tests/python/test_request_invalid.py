@@ -34,33 +34,51 @@ SOURCE = ROOT / "src" / "quiltor"
 BOUNDARY = (*sorted((SOURCE / "delivery" / "http").rglob("*.py")), SOURCE / "hosts/web/server.py")
 
 # A bare ValueError or TypeError at the boundary, each with the reason it is no input error
-# that a route answers as one. The key is (file below src/quiltor, function).
+# that a route answers as one. The key is (file below src/quiltor, function), the value the
+# number of bare sites that function may hold and why: one more needs its own reason here.
 ALLOWED = {
-    ("delivery/http/world_quota.py", "_env_int"): "an environment variable, with a default",
-    ("delivery/http/routes/writing_assistance.py", "_env_int"): (
-        "an environment variable, with a default"
+    ("delivery/http/world_quota.py", "positive_env_int"): (
+        1,
+        "an environment variable, with a default",
     ),
     ("delivery/http/routes/backup.py", "preview_local_backup"): (
-        "a stored version that cannot be read answers backup.preview_failed, its own code"
+        1,
+        "a stored version that cannot be read answers backup.preview_failed, its own code",
     ),
     ("delivery/http/routes/backup.py", "login_callback"): (
-        "every failure of the callback answers the same page; the log keeps the reason"
+        1,
+        "every failure of the callback answers the same page; the log keeps the reason",
     ),
     ("delivery/http/routes/documents.py", "_write"): (
+        2,
         "decoding the client's document is a pure check of its input "
-        "(document.invalid_wire), and an If-Match header parsed with a fallback"
+        "(document.invalid_wire), and an If-Match header parsed with a fallback",
     ),
-    ("delivery/http/routes/manuscript_import.py", "_content"): "one base64 decode of the body",
-    ("delivery/http/routes/place_maps.py", "upload_place_map"): "one base64 decode of the body",
+    ("delivery/http/routes/manuscript_import.py", "_content"): (
+        1,
+        "one base64 decode of the body",
+    ),
+    ("delivery/http/routes/place_maps.py", "upload_place_map"): (
+        1,
+        "one base64 decode of the body",
+    ),
     ("delivery/http/routes/project_transfer.py", "_read_archive"): (
-        "one int() of the Content-Length header"
+        1,
+        "one int() of the Content-Length header",
     ),
-    ("hosts/web/server.py", "_origin_of"): "one urlparse of a configured or sent origin",
-    ("hosts/web/server.py", "send_header"): "one int() of the server's own header",
-    ("hosts/web/server.py", "_read_json_body"): "one int(), raised as RequestBodyRejected",
-    ("hosts/web/server.py", "_discard_unread_body"): "one int() of the Content-Length header",
-    ("hosts/web/server.py", "login_client_address"): "ip_address() of the peer and the proxy",
-    ("hosts/web/server.py", "_log_request"): "one int() of the Content-Length header",
+    ("hosts/web/server.py", "_origin_of"): (1, "one urlparse of a configured or sent origin"),
+    ("hosts/web/server.py", "send_header"): (1, "one int() of the server's own header"),
+    ("hosts/web/server.py", "_read_json_body"): (
+        2,
+        "one int() of the Content-Length header and one json.loads of the body, "
+        "each raised as RequestBodyRejected",
+    ),
+    ("hosts/web/server.py", "_discard_unread_body"): (1, "one int() of the Content-Length header"),
+    ("hosts/web/server.py", "login_client_address"): (
+        2,
+        "ip_address() of the peer and of the proxy's forwarded entry",
+    ),
+    ("hosts/web/server.py", "_log_request"): (1, "one int() of the Content-Length header"),
 }
 
 BARE = {"ValueError", "TypeError"}
@@ -101,23 +119,49 @@ def bare_sites(path: Path) -> list[tuple[str, int, str]]:
     return found
 
 
+def boundary_sites() -> dict[tuple[str, str], list[str]]:
+    """The bare sites of the boundary by (file, function), each one described."""
+
+    found: dict[tuple[str, str], list[str]] = {}
+    for path in BOUNDARY:
+        name = path.relative_to(SOURCE).as_posix()
+        for function, line, kind in bare_sites(path):
+            found.setdefault((name, function), []).append(f"{name}:{line} {kind} in {function}()")
+    return found
+
+
+def over_the_count(
+    sites: dict[tuple[str, str], list[str]], allowed: dict[tuple[str, str], tuple[int, str]]
+) -> list[str]:
+    """Every site of a function that holds more of them than are allowed there."""
+
+    return [
+        site
+        for key, texts in sites.items()
+        if len(texts) > allowed.get(key, (0, ""))[0]
+        for site in texts
+    ]
+
+
 class BoundaryGuardTests(unittest.TestCase):
     def test_the_boundary_raises_and_catches_only_marked_input_errors(self) -> None:
-        unmarked = [
-            f"{path.relative_to(SOURCE).as_posix()}:{line} {kind} in {function}()"
-            for path in BOUNDARY
-            for function, line, kind in bare_sites(path)
-            if (path.relative_to(SOURCE).as_posix(), function) not in ALLOWED
-        ]
+        unmarked = over_the_count(boundary_sites(), ALLOWED)
         self.assertEqual(unmarked, [], "raise or catch RequestInvalid, or name the reason")
 
     def test_every_allowed_site_still_exists(self) -> None:
-        present = {
-            (path.relative_to(SOURCE).as_posix(), function)
-            for path in BOUNDARY
-            for function, _, _ in bare_sites(path)
+        sites = boundary_sites()
+        gone = {
+            key: f"{len(sites.get(key, []))} of {count} left"
+            for key, (count, _) in ALLOWED.items()
+            if len(sites.get(key, [])) < count
         }
-        self.assertEqual(set(ALLOWED) - present, set(), "an allowed site is gone: drop it")
+        self.assertEqual(gone, {}, "an allowed site is gone: lower the count or drop it")
+
+    def test_one_site_more_than_allowed_reports_the_whole_function(self) -> None:
+        key = ("route.py", "route")
+        sites: dict[tuple[str, str], list[str]] = {key: ["first", "second"]}
+        self.assertEqual(over_the_count(sites, {key: (2, "reason")}), [])
+        self.assertEqual(over_the_count(sites, {key: (1, "reason")}), ["first", "second"])
 
     def test_the_guard_sees_a_bare_catch_and_a_bare_raise(self) -> None:
         with tempfile.TemporaryDirectory() as folder:

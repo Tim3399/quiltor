@@ -209,6 +209,42 @@ class RestoreStagingTests(unittest.TestCase):
                 self.assertEqual(late.removed_unmarked, [folder.name])
                 self.assertFalse(folder.exists())
 
+    def nested_marker_beside_a_leftover(self) -> None:
+        # Swept in the order of their names: the damaged one comes first (F-600s1-3).
+        bad = self.temp / "quiltor-copy-0"
+        bad.mkdir()
+        (bad / MARKER).write_text("[" * 200000, encoding="utf-8")
+        good = self.marked("quiltor-restore-", {"pid": 1, "started": "gone"})
+        for folder in (bad, good):
+            self.age(folder)
+        swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
+        self.assertEqual(
+            (swept.removed, swept.unmarked, swept.failed), ([good.name], [bad.name], 0)
+        )
+
+    def test_a_deeply_nested_marker_does_not_end_the_sweep(self):
+        self.nested_marker_beside_a_leftover()
+
+    def test_a_parser_that_runs_out_of_depth_does_not_end_the_sweep(self):
+        # How deep a marker must be for that depends on the interpreter, so it is forced here.
+        real = json.loads
+
+        def loads(text: str) -> object:
+            if text.startswith("["):
+                raise RecursionError
+            return real(text)
+
+        with patch.object(restore_staging.json, "loads", loads):
+            self.nested_marker_beside_a_leftover()
+
+    def test_an_oversized_marker_counts_as_none(self):
+        content = json.dumps({"pid": 1, "started": "gone", "pad": "x" * 5000})
+        folder = self.marked("quiltor-restore-", {})
+        (folder / MARKER).write_text(content, encoding="utf-8")
+        self.age(folder)
+        swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
+        self.assertEqual((swept.removed, swept.unmarked), ([], [folder.name]))
+
     # Windows: a process this one may not open still runs (F-473-3).
 
     @unittest.skipUnless(system.os_name() == "windows", "Windows process access")

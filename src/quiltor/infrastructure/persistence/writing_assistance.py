@@ -85,7 +85,7 @@ def _validate_tree(root: Path) -> None:
                 raise ValueError("writing-assistance data contains an unsupported file type")
 
 
-def _file_digest(path: Path) -> str:
+def file_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
@@ -95,14 +95,14 @@ def _file_digest(path: Path) -> str:
 
 def _tree_digest(path: Path) -> str:
     if path.is_file():
-        return _file_digest(path)
+        return file_sha256(path)
     digest = hashlib.sha256()
     for item in sorted(path.rglob("*"), key=lambda value: value.relative_to(path).as_posix()):
         relative = item.relative_to(path).as_posix()
         digest.update(relative.encode("utf-8"))
         digest.update(b"\0")
         if item.is_file():
-            digest.update(_file_digest(item).encode("ascii"))
+            digest.update(file_sha256(item).encode("ascii"))
         digest.update(b"\0")
     return digest.hexdigest()
 
@@ -140,7 +140,7 @@ def _merge_legacy(source: Path, destination: Path, target_root: Path, relative: 
         os.replace(source, destination)
         return
     if source.is_file() and destination.is_file():
-        if _file_digest(source) == _file_digest(destination):
+        if file_sha256(source) == file_sha256(destination):
             source.unlink()
         else:
             _preserve_conflict(source, target_root, relative)

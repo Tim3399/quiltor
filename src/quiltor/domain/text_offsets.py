@@ -11,8 +11,8 @@ from collections.abc import Iterable
 
 
 def utf16_length(text: str) -> int:
-    """Return the JavaScript ``String.length`` of *text* without encoding it."""
-    return sum(2 if ord(character) > 0xFFFF else 1 for character in text)
+    """Return the JavaScript ``String.length`` of *text*, a lone surrogate being one unit."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def utf16_offsets_to_indices(text: str, offsets: Iterable[int]) -> dict[int, int] | None:

@@ -147,7 +147,7 @@ def list_worlds(
         # empty file nor take the other worlds down with it (T-234: opening a world looks it up
         # here, and a neighbour vanishing mid-list made the open answer 404).
         try:
-            # Read-only: listing must not fold a damaged world's log into it (D-587).
+            # Listing must not fold a damaged world's pending log into it (D-587).
             meta = listed_meta(path, (*_LISTED_KEYS, config.PREVIEW_KEY))
             updated = wire_timestamp(path.stat().st_mtime)
         except (OSError, sqlite3.Error):
@@ -317,23 +317,6 @@ def restore_world(
         database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
         _advance_document_revisions(database)
     return WorldRestore(True, interrupted)
-
-
-def purge_world(
-    world_id: str,
-    owner_sub: str | None = None,
-    *,
-    paths: config.SQLitePaths,
-    wait: float | None = None,
-    deleted_at: str | None = None,
-) -> bool:
-    """Permanently remove a trashed world and all of its local resources; see `world_purge`."""
-
-    from quiltor.infrastructure.persistence.sqlite import world_purge
-
-    return world_purge.purge_world(
-        world_id, owner_sub, paths=paths, wait=wait, deleted_at=deleted_at
-    )
 
 
 def _remove_database_files(path: Path) -> None:
@@ -572,7 +555,6 @@ __all__ = [
     "list_worlds",
     "normalize_backup_url",
     "normalize_create_arguments",
-    "purge_world",
     "require_owner",
     "restore_world",
     "set_backup_url",
