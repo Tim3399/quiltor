@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
-from quiltor.infrastructure.platform.constants import APP_NAME
+from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UNREADABLE
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
@@ -83,11 +83,32 @@ def in_os_app_package() -> bool:
     return bool(os.environ.get("APP_SANDBOX_CONTAINER_ID"))
 
 
+#: By path: a PATH without /bin must not make every process look gone.
+PS = "/bin/ps"
+
+
 def process_start(pid: int) -> str | None:
     """macOS has no /proc: the start `ps` reports."""
-    started = subprocess.run(
-        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
-    ).stdout.strip()
+    # `lstart` is local time in the locale's words: pin both, so every process reads the same.
+    return _ps_start(pid, {**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+
+
+def process_start_unpinned(pid: int) -> str | None:
+    """The start as 3.26.3 read it, in this process's own time zone and locale."""
+    return _ps_start(pid, None)
+
+
+def _ps_start(pid: int, env: dict[str, str] | None) -> str | None:
+    try:
+        started = subprocess.run(
+            [PS, "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        ).stdout.strip()
+    except OSError:  # not startable: nothing is known about the process
+        return PROCESS_START_UNREADABLE
     return started or None
 
 
