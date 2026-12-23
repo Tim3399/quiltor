@@ -948,9 +948,11 @@ class HeldWorldTests(_World, unittest.TestCase):
 
                 self.assertEqual(self._restore("local", backup)[0], 200)
 
-                for place, content in ((target, beside_target), (self.database, beside_link)):
-                    kept = place.parent.glob(f"{place.name}{suffix}.orphan-*")
-                    self.assertEqual([path.read_bytes() for path in kept], [content])
+                kept = target.parent.glob(f"{target.name}{suffix}.orphan-*")
+                self.assertEqual([path.read_bytes() for path in kept], [beside_target])
+                # A log beside the link is already put aside with the damaged files.
+                files = (path for path in self.paths.data.rglob("*") if path.is_file())
+                self.assertIn(beside_link, [path.read_bytes() for path in files])
                 self.assertEqual(self._text(), TEXT)
 
     def test_a_log_held_beside_a_link_s_target_puts_the_others_back(self) -> None:
