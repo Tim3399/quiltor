@@ -7,6 +7,12 @@ Every run is a process of its own: the failure is a segmentation fault.
 
 The T-614 run ends a web content process on purpose and can raise a system alert, so it runs only
 with QUILTOR_TEST_CONTENT_PROCESS_END=1, after the yes of whoever sits at that Mac.
+
+A manual step, not a test (T-620), with the same yes, because a failure raises a modal alert: end
+the time limit while a print runs that has written nothing yet. That is the "printing" child with
+the wait for the first bytes replaced by a wait for the export's `printing` flag. Expected: the
+export reports its time limit, no alert appears, the quiltor-pdf-* folder is still there at that
+moment and gone once the print has ended.
 """
 
 # Optional platform imports cannot resolve where the type check runs: macOS only (pyobjc).
