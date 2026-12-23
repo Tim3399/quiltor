@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from copy import deepcopy
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, as_array, as_object, text_field
 
 type Structure = dict[str, list[JsonObject]]
 
@@ -46,7 +46,7 @@ def structure_or_flat(chapter_ids: Iterable[str], structure: object) -> Structur
         "folders": _objects(deepcopy(raw_folders)),
         "items": _objects(deepcopy(raw_items)),
     }
-    folder_by_id = {_text(folder, "id"): folder for folder in candidate["folders"]}
+    folder_by_id = {text_field(folder, "id"): folder for folder in candidate["folders"]}
     ordered_folders: list[JsonObject] = []
     ordered_items: list[JsonObject] = []
 
@@ -54,7 +54,7 @@ def structure_or_flat(chapter_ids: Iterable[str], structure: object) -> Structur
         for item in _ordered_children(candidate["items"], parent_folder_id):
             ordered_items.append(item)
             if item["kind"] == "folder":
-                folder_id = _text(item, "folderId")
+                folder_id = text_field(item, "folderId")
                 ordered_folders.append(folder_by_id[folder_id])
                 visit(folder_id)
 
@@ -72,11 +72,6 @@ def _objects(values: list[object]) -> list[JsonObject]:
     return rows
 
 
-def _text(row: JsonObject, key: str) -> str:
-    value = row.get(key)
-    return value if isinstance(value, str) else ""
-
-
 def _parent(item: JsonObject) -> str | None:
     value = item.get("parentFolderId")
     return value if isinstance(value, str) and value else None
@@ -86,7 +81,7 @@ def _sort_key(item: JsonObject) -> tuple[int, str]:
     position = item.get("position")
     if type(position) is not int:
         raise ManuscriptTreeError("tree item identity or position is invalid")
-    return (position, _text(item, "id"))
+    return (position, text_field(item, "id"))
 
 
 def _ordered_children(items: list[JsonObject], parent_folder_id: str | None) -> list[JsonObject]:
@@ -163,14 +158,14 @@ def move_item(
 
     chapters = list(chapter_ids)
     candidate = structure_or_flat(chapters, structure)
-    folder_ids = {_text(folder, "id") for folder in candidate["folders"]}
+    folder_ids = {text_field(folder, "id") for folder in candidate["folders"]}
     if target_folder_id is not None and target_folder_id not in folder_ids:
         raise ManuscriptTreeError("target folder does not exist")
     item = next((entry for entry in candidate["items"] if entry["id"] == item_id), None)
     if item is None:
         raise ManuscriptTreeError("tree item does not exist")
     if item["kind"] == "folder":
-        moved_folder_id = _text(item, "folderId")
+        moved_folder_id = text_field(item, "folderId")
         if target_folder_id == moved_folder_id or target_folder_id in descendants(
             moved_folder_id, candidate
         ):
@@ -363,9 +358,9 @@ def flatten_tree(chapter_ids: Iterable[str], structure: object) -> list[str]:
     def visit(parent_folder_id: str | None) -> None:
         for item in _ordered_children(items, parent_folder_id):
             if item["kind"] == "chapter":
-                result.append(_text(item, "chapterId"))
+                result.append(text_field(item, "chapterId"))
             else:
-                visit(_text(item, "folderId"))
+                visit(text_field(item, "folderId"))
 
     visit(None)
     return result
@@ -394,9 +389,11 @@ def breadcrumb_for_chapter(
 
     chapters = list(chapter_ids)
     normalized = structure_or_flat(chapters, structure)
-    folders = {_text(folder, "id"): _text(folder, "title") for folder in normalized["folders"]}
+    folders = {
+        text_field(folder, "id"): text_field(folder, "title") for folder in normalized["folders"]
+    }
     folder_parents = {
-        _text(item, "folderId"): _parent(item)
+        text_field(item, "folderId"): _parent(item)
         for item in normalized["items"]
         if item["kind"] == "folder"
     }

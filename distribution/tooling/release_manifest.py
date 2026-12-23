@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import hashlib
 import json
 import re
 import sys
@@ -15,6 +14,7 @@ from typing import Any
 
 from dependency_lock_contract import for_profile as dependency_locks_for_profile
 from dependency_lock_contract import records as dependency_lock_records
+from dependency_lock_contract import sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASE_PUBLISHED_PROFILES = ("python-package", "web-self-hosted")
@@ -188,14 +188,10 @@ def image_records(references: Mapping[str, str]) -> list[dict[str, object]]:
 
 
 def _sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     try:
-        with path.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
+        return sha256_file(path)
     except OSError as error:
         raise ManifestError(f"cannot hash release artifact {path}: {error}") from error
-    return digest.hexdigest()
 
 
 def expected_artifacts(version: str, repo_root: Path = REPO_ROOT) -> list[tuple[str, str]]:

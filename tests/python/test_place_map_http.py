@@ -16,23 +16,12 @@ from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.persistence.sqlite import place_map_images
-from quiltor.infrastructure.platform.ports import AppDirectories
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.web_support import make_directories
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REAL_PNG = REPO_ROOT / "distribution/assets/icons/icon.iconset/icon_128x128.png"
 REAL_WEBP = REPO_ROOT / "packages/client/src/modules/manuscript/assets/paper-fiber-texture.webp"
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
 
 
 def _jpeg(width: int, height: int) -> bytes:
@@ -71,7 +60,7 @@ class PlaceMapHttpTests(unittest.TestCase):
             self.application = build_web_application(
                 identity=build_identity(False),
                 ensure_assistant_installed=False,
-                app_directories=_directories(Path(self.temp.name)),
+                app_directories=make_directories(Path(self.temp.name)),
             )
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)

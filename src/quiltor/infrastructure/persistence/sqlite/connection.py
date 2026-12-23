@@ -24,8 +24,21 @@ def has_database_header(path: Path) -> bool:
 def has_log(path: Path) -> bool:
     """Whether a write-ahead log with anything in it lies beside a database."""
 
+    return holds_something_beside(path, "-wal")
+
+
+def holds_something_beside(path: Path, suffix: str) -> bool:
+    """Whether a log or journal of a database holds anything. For a link, both places count:
+    SQLite's Unix code keeps them beside the file the link leads to, on Windows they may lie
+    beside the link."""
+
+    places = (path, path.resolve())
+    return any(_holds_something(Path(f"{place}{suffix}")) for place in places)
+
+
+def _holds_something(file: Path) -> bool:
     try:
-        return Path(f"{path}-wal").stat().st_size > 0
+        return file.stat().st_size > 0
     except FileNotFoundError:
         return False
 
@@ -47,6 +60,23 @@ def read_only_uri(path: Path) -> str:
     """Read-only, but not immutable: a pending log is still read."""
 
     return immutable_uri(path).replace("&immutable=1", "")
+
+
+def reading_uri(path: Path) -> str:
+    """The address for reading a database that may have been closed without leaving a log.
+
+    SQLite 3.54.0 (Apple's build) cannot open a WAL database read-only when its -wal and -shm
+    are missing (T-598). Where neither a log nor a rollback journal holds anything, SQLite has
+    nothing to fold into the file or to remove, so it is opened for writing and only read;
+    `mode=rw` never makes the file. Otherwise it stays read-only, which leaves all of them as
+    they are. `immutable=1` would not do: it ignores a log, and other processes write these
+    files.
+    """
+
+    uri = read_only_uri(path)
+    if has_log(path) or holds_something_beside(path, "-journal"):
+        return uri
+    return uri.replace("?mode=ro", "?mode=rw")
 
 
 def connect(

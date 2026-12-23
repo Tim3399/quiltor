@@ -809,6 +809,49 @@ class PreflightContractTests(unittest.TestCase):
         pinned_tools.assert_called_once_with()
 
 
+class RegenerateDependencyLocksTests(unittest.TestCase):
+    def test_writing_records_the_digest_of_each_written_lock(self):
+        content = b"example==1.0.0\n"
+        record = {
+            "name": "example",
+            "path": "distribution/example.lock",
+            "sha256": "stale",
+            "pythonEnvironment": {"version": "3.12.10"},
+            "pythonPlatform": "platform-independent",
+            "sources": ["pyproject.toml"],
+            "extras": [],
+        }
+        generator = {"tool": "uv", "version": "1.2.3", "excludeNewer": "2026-01-01T00:00:00Z"}
+
+        def resolve(command, **_options):
+            Path(command[command.index("--output-file") + 1]).write_bytes(content)
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            contract_path = root / "dependency-locks.json"
+            contract_path.write_text(
+                json.dumps({"schemaVersion": 2, "generator": generator, "locks": [record]}),
+                encoding="utf-8",
+            )
+            toolchain_path = root / "toolchains.json"
+            toolchain_path.write_text(
+                json.dumps({"schemaVersion": 2, "dependencyLockGenerator": {"uv": "1.2.3"}}),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(regenerate_dependency_locks, "REPO_ROOT", root),
+                patch.object(regenerate_dependency_locks, "CONTRACT_PATH", contract_path),
+                patch.object(regenerate_dependency_locks, "TOOLCHAIN_PATH", toolchain_path),
+                patch.object(regenerate_dependency_locks, "_uv_executable", return_value="uv"),
+                patch.object(regenerate_dependency_locks.subprocess, "run", side_effect=resolve),
+            ):
+                regenerate_dependency_locks.regenerate(check=False)
+            written = json.loads(contract_path.read_text(encoding="utf-8"))
+            self.assertEqual((root / record["path"]).read_bytes(), content)
+            self.assertEqual(written["locks"][0]["sha256"], hashlib.sha256(content).hexdigest())
+
+
 class ReleaseManifestTests(unittest.TestCase):
     MARKERS: ClassVar[dict[str, str]] = {
         "macos_direct": "distribution/release-targets/macos-direct.enabled",
@@ -1106,6 +1149,17 @@ class ReleaseManifestTests(unittest.TestCase):
             (artifact_root / f"quiltor-{version}.tar.gz").write_bytes(b"tampered")
             with self.assertRaisesRegex(release_manifest.ManifestError, "digest"):
                 release_manifest.verify(manifest_path, artifact_root, revision, repo_root)
+
+    def test_unreadable_artifact_is_refused_as_a_manifest_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # a missing file, and a directory where a file is expected
+            for path in (Path(directory) / "absent.whl", Path(directory)):
+                with self.subTest(path=path.name):
+                    with self.assertRaises(Exception) as caught:
+                        release_manifest._sha256(path)
+                    self.assertIsInstance(caught.exception, release_manifest.ManifestError)
+                    self.assertIn(f"cannot hash release artifact {path}: ", str(caught.exception))
+                    self.assertIsInstance(caught.exception.__cause__, OSError)
 
     def test_wheel_digest_is_verified_before_publication(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -3852,6 +3906,77 @@ def run_step_script(workflow, job, step_name, preamble, cwd=None):
     )
 
 
+class ReleasePlanDecisionTests(unittest.TestCase):
+    """T-574: a push releases exactly when no tag v<VERSION> exists."""
+
+    def decide(self, tagged, *, released=(), event="push", second_commit=False):
+        """
+        Run release-plan's real step in a throwaway repository with VERSION 1.2.3, tag v1.2.2
+        and the tags in `tagged` on HEAD. `released` are tags on the commit that set 1.2.3;
+        `second_commit` adds a commit after it that leaves VERSION alone. Returns the value of the `release` output.
+        """
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            (repo / "VERSION").write_bytes(b"1.2.2\n")
+            git("add", "VERSION")
+            git("commit", "--quiet", "-m", "previous")
+            git("tag", "v1.2.2")
+            before = git("rev-parse", "HEAD")
+            (repo / "VERSION").write_bytes(b"1.2.3\n")
+            git("commit", "--quiet", "-am", "version")
+            for tag in released:
+                git("tag", tag)
+            if second_commit:
+                before = git("rev-parse", "HEAD")
+                git("commit", "--quiet", "--allow-empty", "-m", "fix")
+            for tag in tagged:
+                git("tag", tag)
+            preamble = (
+                f"EVENT={event}\nDRY_RUN=false\nBEFORE={before}\n"
+                f"GITHUB_SHA={git('rev-parse', 'HEAD')}\nGITHUB_OUTPUT=outputs\n"
+            )
+            code, output = run_step_script(
+                BUILD_WORKFLOW.read_text(encoding="utf-8"),
+                "release-plan",
+                "Decide release and dry run",
+                preamble,
+                cwd=directory,
+            )
+            self.assertEqual(code, 0, output)
+            outputs = dict(
+                line.split("=", 1)
+                for line in (repo / "outputs").read_text(encoding="utf-8").splitlines()
+            )
+            return outputs["release"]
+
+    def test_a_push_with_a_new_version_releases(self):
+        self.assertEqual(self.decide([]), "true")
+
+    def test_a_push_whose_version_is_tagged_only_tests(self):
+        self.assertEqual(self.decide(["v1.2.3"]), "false")
+
+    def test_a_push_after_a_release_only_tests_although_the_tag_is_behind_head(self):
+        self.assertEqual(self.decide([], released=["v1.2.3"], second_commit=True), "false")
+
+    def test_a_neighbouring_tag_does_not_count_as_this_version(self):
+        self.assertEqual(self.decide(["v1.2.30"]), "true")
+
+    def test_a_fix_pushed_after_a_red_release_releases_without_a_dispatch(self):
+        self.assertEqual(self.decide([], second_commit=True), "true")
+
+    def test_a_dispatch_releases_whatever_the_tags_say(self):
+        self.assertEqual(self.decide(["v1.2.3"], event="workflow_dispatch"), "true")
+
+
 class ReleaseSingleEntryContractTests(unittest.TestCase):
     """T-35 P2-c: release.yml is the single entry, and builds only on full-success."""
 
@@ -3981,11 +4106,19 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "every push to main",
             ),
             (
-                "the null SHA is no longer a release candidate",
+                "release decided by the push's diff again",
                 w.validate_single_entry,
                 BUILD_WORKFLOW,
-                '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n',
-                "",
+                'git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then',
+                'git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then',
+                "release-plan is missing its decision",
+            ),
+            (
+                "the plan's checkout without tags",
+                w.validate_single_entry,
+                BUILD_WORKFLOW,
+                "          fetch-tags: true\n      - id: plan\n",
+                "      - id: plan\n",
                 "release-plan is missing its decision",
             ),
             # C-8
@@ -4055,8 +4188,8 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "a published release overwritten",
                 w.validate_publish_selection,
                 PUBLISH_WORKFLOW,
-                '            [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ]'
-                ' \\\n              || { echo "::error::v$VERSION is already published"; exit 1; }\n',
+                '            [ "$DRAFT" = true ] || { echo "::error::v$VERSION is already published";'
+                " exit 1; }\n",
                 "",
                 "run check",
             ),
@@ -4516,46 +4649,227 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn(f"checkout {'b' * 40} is not the verified build {build_sha}", output)
 
+    # The publisher's reads of the GitHub API, word for word: the stubs answer nothing else.
+    LIST_FILTER = '.[] | select(.tag_name == "v1.2.3") | [.id, .draft, .target_commitish] | @tsv'
+    ASSET_FILTER = ".[].name"
+    TAG_FILTER = '.[] | select(.ref == "refs/tags/v1.2.3") | .object | [.type, .sha] | @tsv'
+    LIST_CALL = f"api --paginate repos/owner/repo/releases?per_page=100 --jq {LIST_FILTER}"
+    ASSET_CALL = (
+        f"api --paginate repos/owner/repo/releases/7/assets?per_page=100 --jq {ASSET_FILTER}"
+    )
+    TAG_CALL = f"api repos/owner/repo/git/matching-refs/tags/v1.2.3 --jq {TAG_FILTER}"
+
+    def draft_step(self, *, drafts=("true",), target="", tag=None, extra=(), listing_fails=False):
+        """
+        Run the publisher's real draft step for version 1.2.3 with a stubbed gh and real git.
+        The repository has two commits; the second is the build revision. `drafts` holds the
+        draft flag of each release named v1.2.3 that the listing returns, `target` their target
+        ("build", "other" or a literal) and `tag` the commit that v1.2.3 is on ("build",
+        "other", or None for no tag at all, as GitHub leaves a draft). `extra` are assets the
+        release already holds. Returns (exit code, output, build revision).
+        """
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            git("commit", "--quiet", "--allow-empty", "-m", "other")
+            revisions = {"other": git("rev-parse", "HEAD")}
+            git("commit", "--quiet", "--allow-empty", "-m", "build")
+            revisions["build"] = git("rev-parse", "HEAD")
+            if tag is not None:
+                git("tag", "v1.2.3", revisions[tag])
+            (repo / "release-assets").mkdir()
+            (repo / "release-assets" / "pkg.whl").write_bytes(b"")
+            rows = "".join(f"7\t{draft}\t{revisions.get(target, target)}\n" for draft in drafts)
+            (repo / "listing").write_bytes(rows.encode())
+            (repo / "draft-assets").write_bytes("".join(f"{name}\n" for name in extra).encode())
+            stubs = (
+                f"BUILD_SHA={revisions['build']}\nGH_TOKEN=x\n"
+                f'python() {{ case "$*" in -c*) echo 1.2.3;; *files*) echo pkg.whl;; esac; }}\n'
+                f'gh() {{ case "$*" in\n'
+                f'  "api repos/owner/repo/commits/main --jq .sha") echo {revisions["build"]};;\n'
+                f"  {shlex.quote(self.LIST_CALL)}) "
+                f"{'return 1' if listing_fails else 'cat listing'};;\n"
+                f"  {shlex.quote(self.ASSET_CALL)}) cat draft-assets;;\n"
+                f'  "release upload v1.2.3 --clobber "*)\n'
+                f'    echo "gh $*"\n'
+                f'    for f in "${{@:5}}"; do echo "${{f##*/}}"; done >>draft-assets;;\n'
+                f'  "release create v1.2.3 "*) echo "gh $*";;\n'
+                f'  *) echo "unexpected gh $*" >&2; return 64;;\n'
+                f"esac; }}\n"
+            )
+            code, output = run_step_script(
+                self.sources[PUBLISH_WORKFLOW],
+                "publish",
+                "Create a draft release from the verified build",
+                stubs,
+                cwd=directory,
+            )
+            return code, output, revisions["build"]
+
+    def assert_refused(self, code, output, message):
+        self.assertEqual(code, 1, output)
+        self.assertIn(message, output)
+        self.assertNotIn("gh release", output)
+
     def test_a_second_run_cannot_release_a_published_version_again(self):
         """F-35-15: the draft step refuses a published release and a draft on another revision."""
-        publish = self.sources[PUBLISH_WORKFLOW]
-        build_sha = "a" * 40
+        code, output, _ = self.draft_step(drafts=("false",), target="build", tag="build")
+        self.assert_refused(code, output, "v1.2.3 is already published")
+        for target, tag in (("other", None), ("main", None), ("build", "other")):
+            with self.subTest(target=target, tag=tag):
+                code, output, _ = self.draft_step(target=target, tag=tag)
+                self.assert_refused(code, output, "existing draft points at another revision")
 
-        def draft(view, is_draft, tag_sha):
-            stubs = (
-                f"BUILD_SHA={build_sha}\nGH_TOKEN=x\n"
-                f'python() {{ case "$*" in -c*) echo 1.2.3;; *files*) echo pkg.whl;; esac; }}\n'
-                f'gh() {{ case "$1 $2" in\n'
-                f'  "api "*) echo {build_sha};;\n'
-                f'  "release view") case "$*" in *isDraft*) echo {is_draft};; '
-                f"*) return {view};; esac;;\n"
-                f'  "release "*) echo "gh $*";;\n'
-                f"esac; }}\n"
-                f"git() {{ echo {tag_sha}; }}\n"
+    def test_a_new_draft_names_the_build_revision_as_its_target(self):
+        """T-599: the resume reads that target, so an empty listing creates the draft with it."""
+        code, output, build = self.draft_step(drafts=())
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"gh release create v1.2.3 --target {build} --title v1.2.3 ", output)
+        assets = "release-assets/release-manifest.json release-assets/pkg.whl"
+        self.assertIn(f" --draft {assets}", output)
+
+    def test_the_publisher_resumes_its_own_draft(self):
+        """
+        T-599: GitHub tags a draft only on publication, so without a tag the draft's own
+        target names its revision. An existing tag wins over the target, as on publication.
+        """
+        for target, tag, extra in (
+            ("build", None, ("pkg.whl",)),
+            # A publisher that stopped right after creating the draft: it holds nothing yet.
+            ("build", None, ()),
+            ("build", "build", ("pkg.whl",)),
+            ("main", "build", ("pkg.whl",)),
+        ):
+            with self.subTest(target=target, tag=tag, extra=extra):
+                code, output, _ = self.draft_step(target=target, tag=tag, extra=extra)
+                self.assertEqual(code, 0, output)
+                self.assertIn("gh release upload v1.2.3 --clobber", output)
+                self.assertNotIn("gh release create", output)
+
+    def test_a_resumed_draft_may_hold_only_manifest_files(self):
+        """T-599: whole names, so a part of a manifest name, a pattern or another case is extra."""
+        for name in ("Quiltor-1.2.3.dmg", "pkg", "pkg.w.l", "PKG.WHL"):
+            with self.subTest(name=name):
+                code, output, _ = self.draft_step(target="build", extra=(name,))
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"the draft holds a file outside the manifest: {name}", output)
+
+    def test_an_unclear_release_listing_stops_the_publisher(self):
+        """T-599: a lookup that failed is not "no release", and two drafts are not one."""
+        code, output, _ = self.draft_step(drafts=(), listing_fails=True)
+        self.assert_refused(code, output, "cannot list the releases")
+        code, output, _ = self.draft_step(drafts=("true", "true"), target="build")
+        self.assert_refused(code, output, "more than one release is named v1.2.3")
+
+    def publish_step(self, refs, *, peeled="", refs_fail=False, peel_fail=False, late_refs=None):
+        """
+        Run the publisher's real publication step with stubs and one image to promote. `refs` are
+        the rows the tag query returns and `late_refs` those it returns after the promotion,
+        `peeled` the commit behind an annotated tag object "t".
+        """
+
+        build_sha = "a" * 40
+        late = refs if late_refs is None else late_refs
+        answer = (
+            "return 1"
+            if refs_fail
+            else f"if [ -f promoted ]; then printf '%b' {shlex.quote(late)}; "
+            f"else printf '%b' {shlex.quote(refs)}; fi"
+        )
+        peel = "return 1" if peel_fail else f"echo {peeled}"
+        stubs = (
+            f"BUILD_SHA={build_sha}\nGH_TOKEN=x\n"
+            f'python() {{ case "$*" in -c*) echo 1.2.3;;\n'
+            f"  *images*) printf 'app\\tweb\\trepo@sha256:d\\tsha256:d\\n';; esac; }}\n"
+            f'docker() {{ : >promoted; echo "docker $*"; }}\n'
+            f'gh() {{ case "$*" in\n'
+            f'  "api repos/owner/repo/commits/main --jq .sha") echo {build_sha};;\n'
+            f"  {shlex.quote(self.TAG_CALL)}) {answer};;\n"
+            f'  "api repos/owner/repo/git/tags/t --jq .object.sha") {peel};;\n'
+            f'  "release edit v1.2.3 --draft=false --latest --target {build_sha}") echo "gh $*";;\n'
+            f'  *) echo "unexpected gh $*" >&2; return 64;;\n'
+            f"esac; }}\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            return run_step_script(
+                self.sources[PUBLISH_WORKFLOW],
+                "publish",
+                "Promote immutable images and publish the draft",
+                stubs,
+                cwd=directory,
             )
-            with tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / "release-assets").mkdir()
-                (Path(directory) / "release-assets" / "pkg.whl").write_bytes(b"")
-                return run_step_script(
-                    publish,
-                    "publish",
-                    "Create a draft release from the verified build",
-                    stubs,
-                    cwd=directory,
+
+    def test_the_publisher_publishes_on_the_build_revision(self):
+        """T-599: no tag, or a tag on the build, promotes and names the build as the target."""
+        build_sha = "a" * 40
+        for refs, peeled in (
+            ("", ""),
+            (f"commit\t{build_sha}\n", ""),
+            ("tag\tt\n", build_sha),
+        ):
+            with self.subTest(refs=refs, peeled=peeled):
+                code, output = self.publish_step(refs, peeled=peeled)
+                self.assertEqual(code, 0, output)
+                self.assertIn("docker buildx imagetools create", output)
+                self.assertIn(
+                    f"gh release edit v1.2.3 --draft=false --latest --target {build_sha}", output
                 )
 
-        code, output = draft(view=0, is_draft="false", tag_sha=build_sha)
-        self.assertEqual(code, 1, output)
-        self.assertIn("v1.2.3 is already published", output)
-        code, output = draft(view=0, is_draft="true", tag_sha="b" * 40)
-        self.assertEqual(code, 1, output)
-        self.assertIn("existing draft points at another revision", output)
-        code, output = draft(view=0, is_draft="true", tag_sha=build_sha)
-        self.assertEqual(code, 0, output)
-        self.assertIn("gh release upload v1.2.3 --clobber", output)
-        code, output = draft(view=1, is_draft="false", tag_sha=build_sha)
-        self.assertEqual(code, 0, output)
-        self.assertIn("gh release create v1.2.3", output)
+    def test_the_publisher_refuses_a_tag_on_another_revision(self):
+        """
+        T-599: a tag pushed after the checkout is read through the API, and a refusal or a
+        failed query promotes and publishes nothing.
+        """
+        build_sha, other = "a" * 40, "b" * 40
+        for refs, peeled in ((f"commit\t{other}\n", ""), ("tag\tt\n", other), ("tree\tc\n", "")):
+            with self.subTest(refs=refs, peeled=peeled):
+                code, output = self.publish_step(refs, peeled=peeled)
+                self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
+                self.assertNotIn("docker ", output)
+        for refs_fail, peel_fail in ((True, False), (False, True)):
+            with self.subTest(refs_fail=refs_fail, peel_fail=peel_fail):
+                code, output = self.publish_step(
+                    "tag\tt\n", peeled=build_sha, refs_fail=refs_fail, peel_fail=peel_fail
+                )
+                self.assertNotEqual(code, 0, output)
+                self.assertNotIn("docker ", output)
+                self.assertNotIn("gh release", output)
+
+    def test_a_tag_pushed_during_the_promotion_stops_publication(self):
+        code, output = self.publish_step("", late_refs=f"commit\t{'b' * 40}\n")
+        self.assertIn("docker buildx imagetools create", output)
+        self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_the_publisher_queries_pick_the_exact_release_and_tag(self):
+        def jq(filter_text, data):
+            done = subprocess.run(
+                ["jq", "-r", filter_text],
+                input=json.dumps(data).encode(),
+                capture_output=True,
+                check=True,
+            )
+            return done.stdout.decode().splitlines()
+
+        releases = [
+            {"id": 7, "tag_name": "v1.2.3", "draft": True, "target_commitish": "abc"},
+            {"id": 8, "tag_name": "v1.2.30", "draft": False, "target_commitish": "def"},
+        ]
+        self.assertEqual(jq(self.LIST_FILTER, releases), ["7\ttrue\tabc"])
+        self.assertEqual(jq(self.ASSET_FILTER, [{"name": "pkg.whl"}]), ["pkg.whl"])
+        refs = [
+            {"ref": "refs/tags/v1.2.3", "object": {"type": "commit", "sha": "abc"}},
+            {"ref": "refs/tags/v1.2.30", "object": {"type": "commit", "sha": "def"}},
+        ]
+        self.assertEqual(jq(self.TAG_FILTER, refs), ["commit\tabc"])
 
 
 class ThirdPartyNoticeContractTests(unittest.TestCase):

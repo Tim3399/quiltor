@@ -1274,7 +1274,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
-        session = self.application.identity.resolve(self)
+        resolve = (
+            self.application.identity.resolve_passive
+            if registration is not None and registration.passive
+            else self.application.identity.resolve
+        )
+        session = resolve(self)
         _note_session(session)
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
@@ -1421,6 +1426,8 @@ class Server(socketserver.ThreadingTCPServer):
     def __init__(self, server_address, handler_class, application: WebApplication):
         self.application = application
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
+        # The accepted requests that still hold one of those slots.
+        self._slot_holders: set[object] = set()
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
         super().__init__(server_address, handler_class)
 
@@ -1448,17 +1455,31 @@ class Server(socketserver.ThreadingTCPServer):
                 pass
             self.shutdown_request(request)
             return
+        self._slot_holders.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
-            self._thread_slots.release()
+        except BaseException as exc:
+            # The handler thread may already run, or even have finished (T-602).
+            self._release_slot(request)
+            # Ctrl+C inside Thread.start() can come out as the RuntimeError of a lock that
+            # was not taken back; socketserver would log that and serve on.
+            if isinstance(exc.__context__, KeyboardInterrupt):
+                raise KeyboardInterrupt from exc
             raise
 
     def process_request_thread(self, request, client_address) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._thread_slots.release()
+            self._release_slot(request)
+
+    def _release_slot(self, request) -> None:
+        """Give back the slot of an accepted request once, whichever thread asks first."""
+        try:
+            self._slot_holders.remove(request)
+        except KeyError:
+            return
+        self._thread_slots.release()
 
     def handle_error(self, request, client_address) -> None:
         """Do not report a browser that walked away as a server error.

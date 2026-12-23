@@ -10,7 +10,7 @@ from pathlib import Path
 
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connection, reading_uri
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 
 SCHEMA_VERSION = 16
@@ -282,8 +282,7 @@ def _stored_version(path: Path) -> tuple[int, bool]:
 
     if not path.exists() or path.stat().st_size == 0:
         return 0, False
-    uri = f"{path.resolve().as_uri()}?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as database:
+    with closing(sqlite3.connect(reading_uri(path), uri=True)) as database:
         has_tables = database.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1"
         ).fetchone()

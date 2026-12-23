@@ -33,7 +33,7 @@ import threading
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, cast, get_args
@@ -72,7 +72,7 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
-from quiltor.infrastructure.platform.restore_staging import restore_staging
+from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
 TEXT_DIRS = ("manuscripts", "profiles")
@@ -745,6 +745,10 @@ class SnapshotStore:
             index.flush()
             os.fsync(index.fileno())
 
+    def world_copy_staging(self) -> AbstractContextManager[str]:
+        """A temp folder for a copy of a world; the next start removes one a hard end left."""
+        return restore_staging(COPY_PREFIX)
+
     def _resolve(self, ctx: HistoryContext, ref: str) -> dict[str, Any] | None:
         entries = self.entries(ctx)
         if not entries:
@@ -772,7 +776,7 @@ class SnapshotStore:
         if ctx.database.exists():
             # sqlite3's backup API, not a file copy: the database may have
             # in-flight WAL content that a plain read would miss or tear.
-            with tempfile.TemporaryDirectory() as folder:
+            with self.world_copy_staging() as folder:
                 target = Path(folder) / DATABASE_NAME
                 # A sqlite connection's own context manager controls only the
                 # transaction; ``closing`` also releases both file handles before
@@ -1201,7 +1205,7 @@ class SnapshotStore:
             return {"available": False, "exists": False, "text": "", "marks": []}
         payload = self._read_blob(ctx, digest)
         try:
-            with tempfile.TemporaryDirectory() as folder:
+            with self.world_copy_staging() as folder:
                 database_path = Path(folder) / DATABASE_NAME
                 database_path.write_bytes(payload)
                 database_uri = f"{database_path.resolve().as_uri()}?mode=ro&immutable=1"

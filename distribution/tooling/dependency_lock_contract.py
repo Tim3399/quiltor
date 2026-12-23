@@ -165,7 +165,7 @@ class DependencyLockError(ValueError):
     """A release dependency lock is mutable, incomplete or unreviewed."""
 
 
-def _sha256(path: Path) -> str:
+def sha256_file(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
@@ -306,7 +306,7 @@ def records(repo_root: Path = REPO_ROOT) -> list[dict[str, object]]:
         if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
             raise DependencyLockError(f"dependency-lock {name} has an invalid digest")
         path = repo_root / str(record["path"])
-        if _sha256(path) != digest:
+        if sha256_file(path) != digest:
             raise DependencyLockError(f"dependency-lock {name} digest does not match {path}")
         packages = validate_lock(path)
         exact = expected.get("packages")

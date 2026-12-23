@@ -18,6 +18,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     schema,
     story_world,
     world_catalog,
+    world_purge,
 )
 from quiltor.infrastructure.persistence.sqlite import (
     manuscript as manuscript_store,
@@ -2223,7 +2224,7 @@ class StorageTest(unittest.TestCase):
         self.assertTrue(survivor_database.exists())
         self.assertEqual([world["title"] for world in self.list_worlds()], ["Keep me"])
 
-        world_catalog.purge_world(doomed["id"], paths=self.paths)
+        world_purge.purge_world(doomed["id"], paths=self.paths)
         self.assertFalse(doomed_database.exists())
         self.assertFalse(Path(f"{doomed_database}-wal").exists())
         self.assertFalse(Path(f"{doomed_database}-shm").exists())
@@ -2279,7 +2280,7 @@ class StorageTest(unittest.TestCase):
 
         self.delete_world(world["id"], owner_sub=config.LOCAL_OWNER)
         self.assertTrue(path.exists())
-        world_catalog.purge_world(world["id"], config.LOCAL_OWNER, paths=self.paths)
+        world_purge.purge_world(world["id"], config.LOCAL_OWNER, paths=self.paths)
         self.assertFalse(path.exists())
 
     def test_create_world_stamps_owner_sub(self):
@@ -2300,7 +2301,7 @@ class StorageTest(unittest.TestCase):
         self.assertTrue((config.WORLDS / f"{world['id']}.sqlite3").exists())
         # Already in the trash is where the second call wanted it: it changes nothing (T-431).
         self.assertFalse(self.delete_world(world["id"], owner_sub="alice"))
-        world_catalog.purge_world(world["id"], "alice", paths=self.paths)
+        world_purge.purge_world(world["id"], "alice", paths=self.paths)
         self.assertFalse((config.WORLDS / f"{world['id']}.sqlite3").exists())
 
     def test_explicit_db_paths_are_isolated_without_global_activation(self):

@@ -41,8 +41,10 @@ from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence.assistant_usage import ledger_path
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import (
@@ -534,6 +536,30 @@ class _PrivacyServer(_LiveServer):
             assert app.sweeping is not None
             app.sweeping.join(30)
 
+    def scenario_assistant_limits(self) -> None:
+        """The limits file is unset, read, broken and missing (T-584); the author's words and
+        the file's values sit in it, only its path and field pointers may be written."""
+        logger = self.application.observability.logger
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        path = Path(folder.name) / "limits.json"
+        document = json.loads(
+            (Path(__file__).resolve().parents[2] / "assistant-limits.example.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        document["host"] = CANARIES["world_name"]
+        document["prices"]["local"]["version"] = CANARIES["prose"]
+        path.write_text(json.dumps(document), encoding="utf-8")
+        UsageLimitsSource(None, logger)
+        source = UsageLimitsSource(path, logger)
+        document["userDefaults"]["dayMicro"] = -1
+        document["accounts"] = {"sub-a": {"monthMicro": CANARIES["chapter_title"]}}
+        path.write_text(json.dumps(document), encoding="utf-8")
+        os.utime(path, ns=(1_700_000_000_000_000_000, 1_700_000_000_000_000_000))
+        source.current()
+        UsageLimitsSource(Path(folder.name) / "missing.json", logger)
+
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
         # author's text in the exception (T-165).
@@ -644,6 +670,35 @@ class _PrivacyServer(_LiveServer):
 
         with patch.object(assistant_jobs, "CLAIM_RETRY_SECONDS", 0):
             self.assertIsNone(runner._claim(claim, "client"))
+
+    def scenario_assistant_usage_fold(self):
+        # Folding old usage rows fails at a start (T-584): the line names the exception's type,
+        # never its text, which can carry the ledger's path.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=MagicMock(),
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        meter = MagicMock()
+        meter.fold_due.side_effect = sqlite3.OperationalError(
+            f"{CANARIES['exception']} {CANARIES['file_path']}.sqlite3"
+        )
+        runner._fold(meter)
+
+    def scenario_assistant_usage_ledger(self):
+        # A ledger that is no database (T-584): the line names its path and the reason, never
+        # what stands in the file.
+        from quiltor.bootstrap.web import build_usage_meter
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ledger_path(Path(folder.name)).write_text(f"{CANARIES['prose']} " * 100, encoding="utf-8")
+        build_usage_meter(Path(folder.name), MagicMock(), self.application.observability)
 
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
@@ -799,6 +854,9 @@ class _PrivacyServer(_LiveServer):
         "scenario_start_lock",
         "scenario_staging_sweep",
         "scenario_process_locks",
+        "scenario_assistant_limits",
+        "scenario_assistant_usage_fold",
+        "scenario_assistant_usage_ledger",
     )
 
 

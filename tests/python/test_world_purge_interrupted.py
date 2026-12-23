@@ -185,7 +185,7 @@ class HardStopTests(WorldCase):
         # Deleting it again and removing it for good clears everything.
         world_catalog.delete_world(world_id, self.owner, paths=self.paths)
         self.assertNotIn("purgeStarted", self.trash()[0])
-        self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+        self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         self.assertEqual(self.left(world_id), [])
 
     def test_ended_hard_after_every_step_without_a_log_left_behind(self) -> None:
@@ -206,9 +206,7 @@ class HardStopTests(WorldCase):
                 with self.subTest(newest=newest, stop=stop):
                     world_id = self.trashed_world(newest_only_in_the_log=newest)
                     self.stop_after(world_id, stop)
-                    self.assertTrue(
-                        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
-                    )
+                    self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
                     self.assertEqual(self.left(world_id), [])
                     self.assertEqual(self.trash(), [])
 
@@ -264,7 +262,7 @@ class NotFinishedTests(WorldCase):
         try:
             with patch.object(world_purge, "connect", connect):
                 with self.assertRaises(OSError) as raised:
-                    world_catalog.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
+                    world_purge.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
         finally:
             reader.close()
         self.assertEqual(raised.exception.errno, errno.EBUSY)
@@ -272,7 +270,7 @@ class NotFinishedTests(WorldCase):
         self.assertEqual(waits, [0.2])
         self.assertLessEqual(set(everything), set(self.left(world_id)))
         self.assertNotIn("purgeStarted", self.trash()[0])
-        self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+        self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         self.assertEqual(self.left(world_id), [])
 
     def test_a_writer_in_the_way_ends_it_busy_before_anything_is_removed(self) -> None:
@@ -282,7 +280,7 @@ class NotFinishedTests(WorldCase):
         writer.execute("BEGIN IMMEDIATE")
         try:
             with self.assertRaises(OSError) as raised:
-                world_catalog.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
+                world_purge.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
         finally:
             writer.rollback()
             writer.close()
@@ -303,7 +301,7 @@ class NotFinishedTests(WorldCase):
                     other.execute("BEGIN" if holder == "reader" else "BEGIN IMMEDIATE")
                     other.execute("SELECT * FROM chapters").fetchall()
                     with self.assertRaises(OSError) as raised:
-                        world_catalog.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
+                        world_purge.purge_world(world_id, self.owner, paths=self.paths, wait=0.2)
                 finally:
                     other.close()
                 self.assertEqual(raised.exception.errno, errno.EBUSY)
@@ -326,11 +324,11 @@ class NotFinishedTests(WorldCase):
                 world_id = self.trashed_world()
                 with self.held(target(world_id), posix=posix), patch("time.sleep"):
                     with self.assertRaises(OSError) as raised:
-                        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+                        world_purge.purge_world(world_id, self.owner, paths=self.paths)
                     self.assertEqual(raised.exception.errno, errno.EBUSY)
                     listed = [w for w in self.trash() if w["id"] == world_id]
                     self.assertTrue(listed[0].get("purgeStarted"))
-                self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+                self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
                 self.assertEqual(self.left(world_id), [])
 
     def test_a_held_file_holds_only_itself_not_a_file_of_the_same_name_elsewhere(self) -> None:
@@ -371,7 +369,7 @@ class NotFinishedTests(WorldCase):
             ),
             self.assertRaises(OSError) as raised,
         ):
-            world_catalog.purge_world(world_id, self.owner, paths=self.paths)
+            world_purge.purge_world(world_id, self.owner, paths=self.paths)
         self.assertEqual(raised.exception.errno, errno.EBUSY)
         # The other process was told the removal had begun, and the world is alive with its text.
         self.assertEqual((bool(answers[0]), answers[0].purge_interrupted), (True, True))
@@ -476,7 +474,7 @@ class NotFinishedTests(WorldCase):
             return real(path, **kwargs)
 
         with patch.object(world_purge, "connect", spy):
-            self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+            self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         self.assertEqual(waits, [world_purge._PURGE_WAIT_SECONDS] * 2)
         self.assertLessEqual(world_purge._PURGE_WAIT_SECONDS, 2.0)
 
@@ -492,7 +490,7 @@ class NotFinishedTests(WorldCase):
                     connection.commit()
                 listed = [w for w in self.trash() if w["id"] == world_id]
                 self.assertNotIn("purgeStarted", listed[0])
-                self.assertTrue(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+                self.assertTrue(world_purge.purge_world(world_id, self.owner, paths=self.paths))
                 self.assertEqual(self.left(world_id), [])
 
     def test_a_preview_is_removed_as_before_and_never_marked(self) -> None:
@@ -510,11 +508,11 @@ class NotFinishedTests(WorldCase):
 
     def test_a_world_that_is_gone_or_alive_is_answered_as_before(self) -> None:
         world_id = self.trashed_world()
-        world_catalog.purge_world(world_id, self.owner, paths=self.paths)
-        self.assertFalse(world_catalog.purge_world(world_id, self.owner, paths=self.paths))
+        world_purge.purge_world(world_id, self.owner, paths=self.paths)
+        self.assertFalse(world_purge.purge_world(world_id, self.owner, paths=self.paths))
         alive = world_catalog.create_world("Lebt", "", owner_sub=self.owner, paths=self.paths)["id"]
         with self.assertRaises(ValueError):
-            world_catalog.purge_world(alive, self.owner, paths=self.paths)
+            world_purge.purge_world(alive, self.owner, paths=self.paths)
         self.assertNotIn("purgeStarted", world_catalog.list_worlds(self.owner, paths=self.paths)[0])
 
 

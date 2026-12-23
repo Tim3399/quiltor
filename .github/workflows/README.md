@@ -2,9 +2,10 @@
 
 `release.yml` is the single entry point for every push to `main`. It always
 calls `test.yml` at the same commit with `full_matrix: true`; its release jobs
-run only when `release-plan` finds a changed `VERSION` (or on a manual
-dispatch). It creates immutable, named outputs and a canonical release
-manifest. Every enabled image/package/installer job has the same-workflow
+run only when `release-plan` finds no tag `v<VERSION>` (or on a manual
+dispatch). A push whose `VERSION` is already tagged runs the tests only. It
+creates immutable, named outputs and a canonical release manifest. Every
+enabled image/package/installer job has the same-workflow
 release gate and the called full test matrix as hard dependencies: the matrix's
 `browser-e2e` job reports `full-success` only if every required job, including
 every matrix expansion, succeeded. A skipped required job is a failure. A prior
@@ -60,18 +61,36 @@ fast-forward `main` to that branch head. The bootstrap never runs on `main`: it
 ignores pushes to `main` and refuses a dispatch that targets it, because a
 commit it pushed there would trigger no workflow and so carry no tests. If `main`
 still lacks images, fill them in on a branch off `main` and bring that branch
-back; release with a manual dispatch of `release.yml` if `VERSION` did not change
-in that push.
+back; that push releases on its own, without a dispatch, as long as the tag
+`v<VERSION>` does not exist.
+
+### An untagged `VERSION` stays armed
+
+As long as `VERSION` on `main` has no tag `v<VERSION>`, the next push to `main`,
+a docs-only one included, builds a release, and it is published once the full
+test matrix and the release gate are green. To hold a release back, return
+`VERSION` on `main` to a tagged version.
 
 ### Re-running a red release
 
-"Re-run failed jobs" continues the same run at the same commit: the called test
-matrix, the artifact jobs that waited for it and `release-manifest` run again,
-and `release-manifest` re-checks the `main` head and the version tag first. The
-publisher re-checks both once more. A re-run uses the privileges of the actor who
-first triggered the run; for a release that is the person who pushed or
-dispatched, which is no problem here, but it is the reason a re-run cannot
-widen what a job may do. Re-runs end after 30 days and after 50 attempts.
+A fix pushed to `main` after a red release releases again without a dispatch,
+because the tag `v<VERSION>` does not exist yet. If the stopped publisher left a
+draft release behind, delete that draft before you push the fix: it names the old
+commit and blocks the publisher of the new one.
+
+Without a new commit, "Re-run failed jobs" continues a red run at the same
+commit. On a red Release Publish run keep the draft: only the publisher runs
+again, resumes the draft and uploads the assets once more. It stops if the draft
+holds a file that the manifest does not name, or if several releases are named
+`v<VERSION>`; delete what is too much first. On a red Release Build run the
+called test matrix, the artifact jobs that waited for it and `release-manifest`
+run again, and `release-manifest` re-checks the `main` head and the version tag
+first. The publisher re-checks both once more. If it stops because `v<VERSION>`
+is tagged on another revision, delete the wrong tag, then re-run. A re-run uses
+the privileges of the actor who first triggered the run; for a release that is
+the person who pushed or dispatched, which is no problem here, but it is the
+reason a re-run cannot widen what a job may do. Re-runs end after 30 days and
+after 50 attempts.
 
 ### Orphaned hand-off images
 
@@ -104,7 +123,9 @@ runs every step. The flag refuses to run outside `release.yml` on GitHub Actions
 
 `release-publish.yml` starts with a read-only `select` job. Only a successful
 `main` run of Release Build that built a `release-manifest` artifact is
-published; a push without a version change has none and is skipped. A manual
+published; a push whose `VERSION` is already tagged has none and is skipped,
+while a push that finds no tag `v<VERSION>` builds one, with or without a version
+change. A manual
 dispatch for a run without a manifest is an error. The publish job needs
 `select`, so it cannot run on any other path. A second run for a version that is
 already released stops at the existing checks: a published release, or a draft

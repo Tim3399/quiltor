@@ -15,7 +15,9 @@ than from documentation, because almost every step has a trap:
   - **The print delegate is not retained** by the operation. An inline temporary
     is collected before the callback fires, and AppKit then sends the selector
     to whatever now occupies the address -- "unrecognized selector sent to
-    instance" from a class you have never heard of. Hence `_alive`.
+    instance" from a class you have never heard of. Hence `_alive`. Each export
+    releases only what it created, and not while its print is still running:
+    the operation calls back even after `render()` has given up.
   - **The web view needs a window** for the print operation to lay out through.
     Borderless and never ordered front, so nothing appears on screen.
   - **Poll gently.** Waiting for the app to finish rendering by calling
@@ -43,7 +45,6 @@ post-processing.
 from __future__ import annotations
 
 import queue
-import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -53,6 +54,7 @@ from quiltor.infrastructure.pdf.book_document import (
     render_state,
     validate_paper_mm,
 )
+from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 POINTS_PER_MM = 72 / 25.4
 POLL_INTERVAL_SECONDS = 0.25
@@ -62,8 +64,32 @@ UNAVAILABLE = (
     "(pyobjc). Export the manuscript as Markdown until they are available."
 )
 
-#: Objects AppKit will call back into but does not retain. Cleared per render.
-_alive: list[object] = []
+
+class _Export:
+    """Where one render stands. Used on the main thread only."""
+
+    def __init__(self) -> None:
+        self.printing = False
+        self.abandoned = False
+
+    def keep(self, *objects: object) -> None:
+        _alive.setdefault(self, []).extend(objects)
+
+    def abandon(self) -> None:
+        """The caller has its result or has given up."""
+        self.abandoned = True
+        self.release_if_done()
+
+    def release_if_done(self) -> None:
+        # A running print calls its delegate later: releasing that now ends the process.
+        # So a print that never calls back keeps its entry until the process ends. That is
+        # meant: any time limit for releasing it would be that same crash.
+        if self.abandoned and not self.printing:
+            _alive.pop(self, None)
+
+
+#: Per export, the objects AppKit will call back into but does not retain.
+_alive: dict[_Export, list[object]] = {}
 
 
 def render(url: str, timeout: int = 90) -> bytes:
@@ -74,26 +100,29 @@ def render(url: str, timeout: int = 90) -> bytes:
     except ImportError as exc:  # pragma: no cover - depends on the desktop extra
         raise RuntimeError(UNAVAILABLE) from exc
 
-    results: queue.Queue = queue.Queue(maxsize=1)
-    Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(lambda: _start(url, results))
+    with pdf_scratch() as target:
+        results: queue.Queue = queue.Queue(maxsize=1)
+        export = _Export()
+        Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
+            lambda: _start(url, results, target, export)
+        )
 
-    try:
-        kind, payload = results.get(timeout=timeout)
-    except queue.Empty:
-        raise RuntimeError(f"PDF export did not respond within {timeout}s.") from None
-    finally:
-        _alive.clear()
+        try:
+            kind, payload = results.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError(f"PDF export did not respond within {timeout}s.") from None
+        finally:
+            Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(export.abandon)
 
-    if kind == "error":
-        raise RuntimeError(payload)
-    data = Path(payload).read_bytes()
-    Path(payload).unlink(missing_ok=True)
+        if kind == "error":
+            raise RuntimeError(payload)
+        data = Path(payload).read_bytes()
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
     return data
 
 
-def _start(url: str, results: queue.Queue) -> None:
+def _start(url: str, results: queue.Queue, target: Path, export: _Export) -> None:
     """Main thread: build an offscreen web view and start loading."""
     import AppKit
     import Foundation
@@ -111,8 +140,10 @@ def _start(url: str, results: queue.Queue) -> None:
         window.setContentView_(view)
 
         delegate = _navigation_delegate().alloc().initWithWindow_results_(window, results)
+        delegate.target = target
+        delegate.export = export
         view.setNavigationDelegate_(delegate)
-        _alive.extend((view, window, delegate))
+        export.keep(view, window, delegate)
 
         view.loadRequest_(
             Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(url))
@@ -151,6 +182,8 @@ def _navigation_delegate():
         @objc.python_method
         def check(self, view):
             def handler(result, error):
+                if self.export.abandoned:
+                    return
                 if error is not None:
                     self.results.put(("error", f"Readiness check failed: {error}"))
                 elif render_state(result) == "error":
@@ -183,8 +216,11 @@ def _navigation_delegate():
 
         @objc.python_method
         def print_(self, view, paper_mm):
+            export = self.export
+            if export.abandoned:
+                return
             try:
-                target = Path(tempfile.mkstemp(suffix=".pdf")[1])
+                target = self.target
                 info = AppKit.NSPrintInfo.sharedPrintInfo().copy()
                 info.setPaperSize_(
                     AppKit.NSMakeSize(paper_mm[0] * POINTS_PER_MM, paper_mm[1] * POINTS_PER_MM)
@@ -209,11 +245,14 @@ def _navigation_delegate():
                 operation.setShowsProgressPanel_(False)
 
                 sink = _print_sink().alloc().initWithTarget_results_(target, self.results)
-                _alive.append(sink)  # the operation does not retain its delegate
+                sink.export = export
+                export.keep(sink)  # the operation does not retain its delegate
+                export.printing = True
                 operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_(
                     self.window, sink, b"printOperationDidRun:success:contextInfo:", None
                 )
             except Exception as exc:  # noqa: BLE001
+                export.printing = False
                 self.results.put(("error", repr(exc)))
 
     return RenderDelegate
@@ -224,6 +263,7 @@ def _print_sink():
     """Cached for the same reason as _navigation_delegate(): one PrintSink class
     per process, or the second export of a session raises."""
     import AppKit
+    import Foundation
     import objc
 
     class PrintSink(AppKit.NSObject):
@@ -238,6 +278,11 @@ def _print_sink():
                 self.results.put(("ok", str(self.target)))
             else:
                 self.results.put(("error", "The print operation did not produce a PDF."))
+            self.export.printing = False
+            # Not from inside the operation's own callback.
+            Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
+                self.export.release_if_done
+            )
 
         printOperationDidRun_success_contextInfo_ = objc.selector(
             printOperationDidRun_success_contextInfo_, signature=b"v@:@Z^v"
