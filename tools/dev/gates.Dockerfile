@@ -142,7 +142,7 @@ RUN set -e; \
 # builds. PyGObject is built for this Python, hence the headers; the compiler comes with
 # build-essential above. libgirepository1.0-dev has the girepository-1.0 headers, and PyGObject
 # from 3.51 on needs girepository-2.0, hence the upper bound. pywebview and pystray are the
-# versions of the desktop locks (distribution/desktop/*/requirements.lock).
+# versions of the desktop locks (distribution/desktop/{macos,windows}/direct/requirements.lock).
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \

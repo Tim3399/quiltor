@@ -53,6 +53,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from quiltor.infrastructure.platform import system  # noqa: E402 -- the checkout's own sources
 
 WINDOWS = system.os_name() == "windows"
+LINUX = system.os_name() == "linux"
 USUAL_PORT = 8843
 KEY = "quiltor-window-smoke"
 VALUE = "kept"
@@ -509,15 +510,18 @@ def run(watch_seconds: float) -> int:
         f"F: the page of another origin gets no code ({json.dumps(foreign_answer)})",
     )
     pdf_made = exported.get("pdf") == 200
-    if WINDOWS or pdf_made:
+    # Only Linux has no PDF renderer that works (T-619). Wherever a desktop build ships, the two
+    # checks hold what the file promises: that a PDF, or a failed attempt at one, leaves the
+    # window signed in (T-458).
+    if not LINUX or pdf_made:
         check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
         check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
     else:
-        # What these two lines say is "after a PDF was made": without one they measure only that
-        # a refused request does not end the session, so they are not reported as ok.
+        # Linux, no PDF: what these two lines say is "after a PDF was made"; without one they
+        # measure only that a refused request does not end the session, so they are not ok.
         print(
-            "skipped  E: saving and the session long after the PDF -- no PDF was made on this"
-            f" system (it answered {exported.get('pdf')}; the renderer is T-619); not measured"
+            "skipped  E: saving and the session long after the PDF -- no PDF was made on Linux"
+            f" (it answered {exported.get('pdf')}; the renderer is T-619); not measured"
         )
     pdf = (
         exported.get("pdf") == 200
