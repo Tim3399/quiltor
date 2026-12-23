@@ -28,12 +28,17 @@ def has_log(path: Path) -> bool:
 
 
 def holds_something_beside(path: Path, suffix: str) -> bool:
-    """Whether a log or journal of a database holds anything. For a link, both places count:
+    """Whether a log or journal of a database holds anything, at any of its places."""
+
+    return any(_holds_something(Path(f"{place}{suffix}")) for place in places_beside(path))
+
+
+def places_beside(path: Path) -> tuple[Path, ...]:
+    """The names a database's log and journal may lie beside. For a link, both places count:
     SQLite's Unix code keeps them beside the file the link leads to, on Windows they may lie
     beside the link."""
 
-    places = (path, path.resolve())
-    return any(_holds_something(Path(f"{place}{suffix}")) for place in places)
+    return tuple(dict.fromkeys((path, path.resolve())))
 
 
 def _holds_something(file: Path) -> bool:
