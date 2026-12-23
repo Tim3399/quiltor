@@ -53,7 +53,13 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   own start cannot be read is refused (exit 2), since others could not judge its run.
   A waiting run looks every 10 seconds. It reads the start of a living holder at most every
   5 minutes, since that takes a PowerShell on Windows, but always freshly before it removes a
-  container (D-624). Ctrl+C removes the run's own container.
+  container (D-624).
+- Ctrl+C, SIGTERM and SIGHUP end a run at once, while it waits as well as while its command runs
+  (T-621). gate.mjs removes the run's **own** container, which gives its place in the queue back,
+  and exits with 130 and `NOT a result`. If the command had started, it names the changed files, as
+  at the time limit. A signal while `docker run` is still starting the container waits for its id
+  first. SIGKILL, and on Windows every end but Ctrl+C or a closed console, gives gate.mjs no chance to
+  act: the next caller then removes the container.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
   `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3). The line
@@ -64,7 +70,7 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   holds the full command, as evidence of what ran: no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
   reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran.
-  Neither is a result. There is **no** local fallback.
+  Exit 130 with `NOT a result`: stopped by a signal. None of these is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
   first). Parallel first runs wait on a lock `/nm/<hash>.lock` in the volume, which names the
