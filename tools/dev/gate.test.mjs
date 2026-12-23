@@ -18,6 +18,7 @@ import {
   ask,
   BELIEVE_MINUTES,
   buildArgs,
+  variantFor,
   CLEAR_STALE_LOCK_SCRIPT,
   commandLabel,
   dockerMissingMessage,
@@ -28,6 +29,7 @@ import {
   EXIT_TIME_LIMIT,
   execArgs,
   filledArgs,
+  imageLine,
   holderAlive,
   hostAlive,
   INSPECT_FORMAT,
@@ -79,6 +81,7 @@ test("gate parses the command after -- and an optional log", () => {
     log: null,
     maxMinutes: null,
     printBuild: false,
+    amd64: false,
     command: ["npx", "vitest", "run", "a.test.ts"],
   });
   const withLog = parseArgs(["--log", "C:/logs", "check", "--", "npm", "run", "check"]);
@@ -778,10 +781,16 @@ test("gate reads every build version from its source file", () => {
     toolchains: JSON.parse(readFileSync(`${root}/distribution/toolchains.json`, "utf8")),
     rustToolchain: readFileSync(`${root}/rust-toolchain.toml`, "utf8"),
     packageJson: JSON.parse(readFileSync(`${root}/package.json`, "utf8")),
+    baseImages: JSON.parse(
+      readFileSync(`${root}/distribution/containers/base-images.json`, "utf8"),
+    ),
   });
   const line = args.join(" ");
+  assert.match(line, /^build -f \S+ -t quiltor-gates --build-arg /, "the default tag");
+  assert.match(line, /--build-arg UBUNTU_IMAGE=ubuntu:24\.04@sha256:[0-9a-f]{64} /);
+  assert.match(line, /--build-arg NODE_IMAGE=node:[\d.]+-bookworm-slim@sha256:[0-9a-f]{64} /);
+  assert.doesNotMatch(line, /--platform/);
   for (const k of [
-    "NODE_VERSION",
     "PYTHON_VERSION=3.12.10",
     "RUST_VERSION",
     "PLAYWRIGHT_VERSION",
@@ -796,6 +805,88 @@ test("gate reads every build version from its source file", () => {
   );
 });
 
+test("gate prints no build line with a base image that is not pinned as expected", () => {
+  const read = (f) => readFileSync(`${root}/${f}`, "utf8");
+  const digest = `@sha256:${"a".repeat(64)}`;
+  const build = (baseImages, node = "22.23.2") =>
+    buildArgs({
+      toolchains: {
+        ...JSON.parse(read("distribution/toolchains.json")),
+        releaseToolchains: { node, python: "3.12.10" },
+      },
+      rustToolchain: read("rust-toolchain.toml"),
+      packageJson: JSON.parse(read("package.json")),
+      baseImages,
+    });
+  const ubuntu = `ubuntu:24.04${digest}`;
+  const nodeImage = `node:22.23.2-bookworm-slim${digest}`;
+  const images = (u, n) => ({ webRuntime: { reference: u }, nodeBuild: { reference: n } });
+  assert.ok(build(images(ubuntu, nodeImage)).includes(`NODE_IMAGE=${nodeImage}`));
+  for (const bad of [
+    undefined,
+    "ubuntu:24.04",
+    `ubuntu:22.04${digest}`,
+    `debian:24.04${digest}`,
+    `evil/ubuntu:24.04${digest}`,
+    `ubuntu:24.04@sha256:${"a".repeat(63)}`,
+    `${ubuntu}; id`,
+    `${ubuntu}@x`,
+  ]) {
+    assert.throws(() => build(images(bad, nodeImage)), /UBUNTU_IMAGE could not be read/, bad);
+  }
+  assert.throws(() => build(undefined), /UBUNTU_IMAGE could not be read/);
+  for (const bad of [
+    undefined,
+    "node:22.23.2-bookworm-slim",
+    `node:22.23.2-bookworm${digest}`,
+    `node:22.23.2-alpine${digest}`,
+    `${nodeImage} --push`,
+  ]) {
+    assert.throws(() => build(images(ubuntu, bad)), /NODE_IMAGE could not be read/, bad);
+  }
+  // The pinned image and toolchains.json must name the same Node.
+  assert.throws(
+    () => build(images(ubuntu, nodeImage), "22.23.3"),
+    /base-images\.json pins Node 22\.23\.2, .*toolchains\.json names 22\.23\.3/,
+  );
+  // Both files agree, but on something that is no version: the line is pasted into a shell.
+  for (const odd of ["22.23.2 $(id)", "22.23.2; touch /tmp/x; echo ", undefined, ""]) {
+    assert.throws(
+      () => build(images(ubuntu, `node:${odd}-bookworm-slim${digest}`), odd ?? null),
+      /NODE_IMAGE \(its version\) could not be read/,
+      `version ${odd}`,
+    );
+  }
+});
+
+test("gate --amd64 builds and runs a separate linux/amd64 image with its own node_modules", () => {
+  assert.equal(parseArgs(["--amd64", "--", "true"]).amd64, true);
+  const read = (f) => readFileSync(`${root}/${f}`, "utf8");
+  const build = buildArgs({
+    toolchains: JSON.parse(read("distribution/toolchains.json")),
+    rustToolchain: read("rust-toolchain.toml"),
+    packageJson: JSON.parse(read("package.json")),
+    baseImages: JSON.parse(read("distribution/containers/base-images.json")),
+    amd64: true,
+  }).join(" ");
+  assert.match(build, /^build --platform linux\/amd64 .*-t quiltor-gates:amd64 /);
+  const plan = planArgs({
+    hostRoot: "/h/repo",
+    workTreeHost: "/h/repo/.claude/worktrees/w1",
+    limits: { cpus: 2, memory: "4g", maxRuns: 2 },
+    hash: variantFor(true).nmKey("abc"),
+    pid: 7,
+    processStart: () => "1",
+    env: {},
+    amd64: true,
+  });
+  for (const args of [plan.run, plan.populate]) {
+    assert.match(args.join(" "), /--platform linux\/amd64 .*quiltor-gates:amd64 sleep infinity$/);
+  }
+  assert.match(plan.run.join(" "), /volume-subpath=abc-amd64\/node_modules/);
+  assert.equal(variantFor(false).nmKey("abc"), "abc");
+});
+
 test("gate writes log lines in the gates.sh format", () => {
   assert.equal(
     logLine("start", { sha: "abc", dirty: 0, time: "2026-12-07 10:00:00", cmd: "npm run check" }),
@@ -804,6 +895,28 @@ test("gate writes log lines in the gates.sh format", () => {
   assert.equal(
     logLine("end", { sha: "abc", dirty: 1, time: "t", exit: 2 }),
     "SHA abc dirty=1 end t exit 2",
+  );
+});
+
+test("gate: the image line names the image of the container, and says what it could not learn", () => {
+  const ok = (stdout) => ({ status: 0, stdout });
+  const asked = [];
+  const platformOf = (id) => {
+    asked.push(id);
+    return ok("linux/amd64\n");
+  };
+  assert.equal(
+    imageLine("quiltor-gates:amd64", ok("sha256:abc\n"), platformOf),
+    "image quiltor-gates:amd64 sha256:abc linux/amd64",
+  );
+  assert.deepEqual(asked, ["sha256:abc"], "the platform is that of the id, not of the tag");
+  assert.equal(
+    imageLine("quiltor-gates", { status: 1, stdout: "" }, () => assert.fail("no id to ask for")),
+    "image quiltor-gates id unknown platform unknown",
+  );
+  assert.equal(
+    imageLine("quiltor-gates", ok("sha256:abc"), () => ({ status: null, error: {} })),
+    "image quiltor-gates sha256:abc platform unknown",
   );
 });
 
@@ -1159,6 +1272,7 @@ function gateRun(
       return result;
     },
     ask: () => assert.fail("nothing to ask here"),
+    image: (_id, tag) => `image ${tag}`,
     filled: () => filled,
     place(startArgs) {
       const { state, docker } = fakeDocker({ running: [] });
@@ -1211,6 +1325,7 @@ test("gate: a command's own exit code goes through, and a changed tree makes the
   assert.equal(clean.code, 7);
   assert.match(clean.log.at(-1), /^SHA abcdef0123 dirty=0 end .* exit 7$/);
   assert.equal(clean.log.at(-2), "output without newline");
+  assert.equal(clean.log[1], "image quiltor-gates", "right after the start line");
   assert.deepEqual(clean.err, []);
   const dirty = gateRun(t, { args: ["--log", "DIR", "n"], trees: ["", " M a"] });
   assert.equal(dirty.code, EXIT_INVALID);
@@ -1302,6 +1417,7 @@ test("gate: complete node_modules take no place of their own (N1)", (t) => {
 test("gate asks for complete node_modules read-only, offline and without a place (N1)", () => {
   const a = filledArgs("h1", "img");
   assert.deepEqual(a.slice(0, 2), ["run", "--rm"]);
+  assert.ok(a.includes("--pull=never"));
   assert.ok(!a.includes("-d"), "it answers by its exit code, so it runs in the foreground");
   assert.ok(a.includes("type=volume,source=quiltor-gates-nm,target=/nm,readonly"));
   assert.deepEqual(a.slice(a.indexOf("--network"), a.indexOf("--network") + 2), [
@@ -1415,7 +1531,7 @@ const all = () => fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f)
 const label = (c, k) => { const l = c.args.find((x) => x.startsWith(k + "=")); return l ? l.slice(k.length + 1) : "<no value>"; };
 fs.appendFileSync(path.join(dir, "calls.log"), a.join(" ") + "\\n");
 if (a[0] === "info") { console.log("29.0.0"); process.exit(0); }
-if (a[0] === "run" && a[1] === "--rm") process.exit(0);
+if (a[0] === "run" && a[1] === "--rm") process.exit(process.env.FAKE_FILLED === "no" ? 1 : 0);
 if (a[0] === "run") {
   const id = require("node:crypto").randomBytes(32).toString("hex");
   fs.writeFileSync(file(id), JSON.stringify({ id, args: a, name: "/start", created: new Date().toISOString() }));
@@ -1423,6 +1539,8 @@ if (a[0] === "run") {
   process.exit(0);
 }
 if (a[0] === "ps") { console.log(all().map((c) => c.id).join("\\n")); process.exit(0); }
+if (a[0] === "inspect" && a[2] === "{{.Image}}") { console.log("id-of-" + JSON.parse(fs.readFileSync(file(a[3]), "utf8")).args.at(-3)); process.exit(0); }
+if (a[0] === "image") { console.log("platform-of-" + a.at(-1)); process.exit(0); }
 if (a[0] === "inspect" && a[2] === "{{.State.Running}}") {
   if (process.env.FAKE_DAEMON === "down") { console.error("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?"); process.exit(1); }
   if (!fs.existsSync(file(a[3]))) process.exit(1);
@@ -1506,6 +1624,78 @@ test("gate as a process: the exit code goes out, the limit and the log reach doc
   const log = readFileSync(join(logs, readdirSync(logs)[0]), "utf8");
   assert.match(log, /output of the command/);
   assert.match(log, /exit 97 -- stopped after 0\.02 min, this is NOT a result/);
+});
+
+// The way from the command line to docker, for both images: the builders alone do not show that
+// main() hands them the flag (F-542s3-1).
+test("gate as a process: a plain and an --amd64 run ask, fill, run and log their own image", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, (t) => {
+  for (const { flag, image, key, platform } of [
+    { flag: [], image: "quiltor-gates", key: "[0-9a-f]{16}", platform: "" },
+    {
+      flag: ["--amd64"],
+      image: "quiltor-gates:amd64",
+      key: "[0-9a-f]{16}-amd64",
+      platform: "--platform linux/amd64 ",
+    },
+  ]) {
+    const { base, wt, bin, state, env } = scratchWorktree(t, "gate-image-");
+    const logs = join(base, "repo", "logs");
+    const r = spawnSync(
+      process.execPath,
+      [script, ...flag, "--log", logs, "n", "--", "the-command"],
+      {
+        cwd: wt,
+        encoding: "utf8",
+        timeout: 60_000,
+        env: {
+          ...env,
+          PATH: `${bin}${path.delimiter}${env.PATH}`,
+          FAKE_DOCKER_DIR: state,
+          FAKE_EXEC: "0",
+          FAKE_FILLED: "no",
+        },
+      },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const calls = readFileSync(join(state, "calls.log"), "utf8").split("\n");
+    const runs = calls.filter((c) => c.startsWith("run "));
+    assert.equal(runs.length, 3, "asks, fills, runs");
+    const [asks, fills, runsIt] = runs;
+    for (const c of runs) {
+      assert.match(c, / --pull=never /);
+      assert.equal(c.includes("--platform"), platform !== "", c);
+      assert.ok(c.includes(platform), c);
+    }
+    assert.match(asks, new RegExp(` ${image} test -e /nm/${key}/\\.complete$`));
+    assert.match(fills, new RegExp(`,target=/nm ${image} sleep infinity$`));
+    assert.match(
+      runsIt,
+      new RegExp(`,volume-subpath=${key}/node_modules ${image} sleep infinity$`),
+    );
+    assert.ok(
+      calls.some((c) => new RegExp(`^fi populate ${key}$`).test(c)),
+      "fills the directory it runs with",
+    );
+    const log = readFileSync(join(logs, readdirSync(logs)[0]), "utf8").split("\n");
+    assert.match(log[0], /^SHA .* start .* cmd: the-command$/);
+    assert.equal(log[1], `image ${image} id-of-${image} platform-of-id-of-${image}`);
+    assert.equal(log[2], "output of the command");
+    assert.ok(
+      calls.includes(`image inspect -f {{.Os}}/{{.Architecture}} id-of-${image}`),
+      "asks the platform of the image behind the container",
+    );
+    const printed = spawnSync(process.execPath, [script, "--print-build", ...flag], {
+      encoding: "utf8",
+    });
+    assert.match(
+      printed.stdout,
+      new RegExp(
+        `^docker build ${platform}-f tools/dev/gates\\.Dockerfile -t ${image} --build-arg `,
+      ),
+    );
+  }
 });
 
 test("gate as a process: a daemon that cannot be reached after the command means 98 (F-511-7)", {

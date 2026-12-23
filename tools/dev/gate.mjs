@@ -1,7 +1,7 @@
 // Runs one heavy check in a throwaway gate container (T-496, D-568, D-586).
 //
-//   node tools/dev/gate.mjs [--log <dir> <name>] [--max-minutes <n>] -- <command ...>
-//   node tools/dev/gate.mjs --print-build      prints the docker build command, runs nothing
+//   node tools/dev/gate.mjs [--log <dir> <name>] [--max-minutes <n>] [--amd64] -- <command ...>
+//   node tools/dev/gate.mjs --print-build [--amd64]   prints the docker build command, runs nothing
 //
 // Every run gets its own container from the image "quiltor-gates" (`docker run --rm`). It runs
 // only from a worktree (F-496-4). Only the caller's worktree is writable; the main checkout
@@ -18,6 +18,9 @@
 // node_modules for Linux live in the volume quiltor-gates-nm, one directory per hash of
 // package-lock.json (volume-subpath), mounted over the caller's node_modules. No link (rule
 // 33), no extra capability: Docker's default isolation.
+//
+// --amd64 uses the linux/amd64 build of the image, the architecture of the CI runners, also on an
+// arm64 host (there emulated); it has its own tag and its own node_modules.
 //
 // If Docker is not running the script stops with exit 4. It never falls back to a local run.
 // Documentation: tools/dev/GATES.md.
@@ -39,6 +42,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const IMAGE = "quiltor-gates";
+export const AMD64_PLATFORM = "linux/amd64";
 export const NM_VOLUME = "quiltor-gates-nm";
 export const CONTAINER_ROOT = "/repo";
 export const RUN_LABEL = "quiltor.gates.run";
@@ -70,11 +74,26 @@ export const LOOK_SECONDS = 10;
 export const BELIEVE_MINUTES = 5;
 const MINUTE = 60_000;
 
+// The image and the node_modules directory of a run. Native bindings (esbuild, rollup) differ
+// by architecture, so the amd64 build never shares the directory of the host's own.
+export function variantFor(amd64) {
+  return amd64
+    ? { image: `${IMAGE}:amd64`, platform: AMD64_PLATFORM, nmKey: (hash) => `${hash}-amd64` }
+    : { image: IMAGE, platform: null, nmKey: (hash) => hash };
+}
+
+function platformArgs(platform) {
+  return platform ? ["--platform", platform] : [];
+}
+
+// The gate's images exist only locally: a missing one is an error, never a question to a registry.
+const NO_PULL = "--pull=never";
+
 export function parseArgs(argv) {
   const sep = argv.indexOf("--");
   const head = sep === -1 ? argv : argv.slice(0, sep);
   const command = sep === -1 ? [] : argv.slice(sep + 1);
-  const out = { log: null, maxMinutes: null, printBuild: false, command };
+  const out = { log: null, maxMinutes: null, printBuild: false, amd64: false, command };
   for (let i = 0; i < head.length; i++) {
     const a = head[i];
     if (a === "--log") {
@@ -92,6 +111,8 @@ export function parseArgs(argv) {
       }
       out.maxMinutes = n;
       i += 1;
+    } else if (a === "--amd64") {
+      out.amd64 = true;
     } else if (a === "--print-build") {
       out.printBuild = true;
     } else {
@@ -100,7 +121,7 @@ export function parseArgs(argv) {
   }
   if (!out.printBuild && command.length === 0) {
     throw new Error(
-      "usage: node tools/dev/gate.mjs [--log <dir> <name>] [--max-minutes <n>] -- <command ...>",
+      "usage: node tools/dev/gate.mjs [--log <dir> <name>] [--max-minutes <n>] [--amd64] -- <command ...>",
     );
   }
   return out;
@@ -226,6 +247,7 @@ export function runArgs({
   started,
   command = "",
   image = IMAGE,
+  platform = null,
 }) {
   const root = norm(hostRoot);
   const own = norm(workTreeHost);
@@ -236,9 +258,11 @@ export function runArgs({
     "-d",
     "--rm",
     "--init",
+    NO_PULL,
     ...placeArgs({ pid, started, worktree: worktreeLabel(hostRoot, workTreeHost), command }),
     ...limitArgs(limits),
     "--shm-size=1g",
+    ...platformArgs(platform),
     "--mount",
     `type=bind,source=${root},target=${CONTAINER_ROOT},readonly`,
     "--mount",
@@ -283,12 +307,14 @@ export const POPULATE_SCRIPT = [
 // Asks whether /nm/<hash> is filled, in a container that holds no place: it only reads the
 // volume and ends at once (N1). .complete is written last and a fill never deletes a directory
 // that has it, so a "yes" cannot be overtaken by a refill; anything else means filling as before.
-export function filledArgs(hash, image = IMAGE) {
+export function filledArgs(hash, image = IMAGE, platform = null) {
   return [
     "run",
     "--rm",
+    NO_PULL,
     "--network",
     "none",
+    ...platformArgs(platform),
     "--mount",
     `type=volume,source=${NM_VOLUME},target=/nm,readonly`,
     image,
@@ -341,12 +367,14 @@ export function populateArgs({
   started,
   command = "",
   image = IMAGE,
+  platform = null,
 }) {
   return [
     "run",
     "-d",
     "--rm",
     "--init",
+    NO_PULL,
     ...placeArgs({
       pid,
       started,
@@ -354,6 +382,7 @@ export function populateArgs({
       command: `(fills node_modules for) ${command}`,
     }),
     ...limitArgs(limits),
+    ...platformArgs(platform),
     "--mount",
     `type=bind,source=${norm(hostRoot)},target=${CONTAINER_ROOT},readonly`,
     "--mount",
@@ -604,6 +633,7 @@ export function planArgs({
   processStart: start,
   command = [],
   env = process.env,
+  amd64 = false,
 }) {
   const started = start(pid);
   if (!started || started === START_UNREADABLE) {
@@ -618,31 +648,62 @@ export function planArgs({
     pid,
     started,
     command: commandLabel(command, env),
+    ...variantFor(amd64),
   };
   return { populate: populateArgs(common), run: runArgs({ ...common, hash }) };
 }
 
-export function buildArgs({ toolchains, rustToolchain, packageJson, pythonVersion }) {
+export function buildArgs({
+  toolchains,
+  rustToolchain,
+  packageJson,
+  baseImages,
+  pythonVersion,
+  amd64 = false,
+}) {
   const rust = /channel\s*=\s*"([^"]+)"/.exec(rustToolchain)?.[1];
   const playwright = packageJson.devDependencies?.["@playwright/test"];
+  const node = toolchains.releaseToolchains?.node;
   const values = {
-    NODE_VERSION: toolchains.releaseToolchains?.node,
     PYTHON_VERSION: pythonVersion ?? toolchains.releaseToolchains?.python,
     RUST_VERSION: rust,
     PLAYWRIGHT_VERSION: playwright,
     RUFF_VERSION: toolchains.pythonBuildTools?.ruff,
     HATCHLING_VERSION: toolchains.pythonBuildTools?.hatchling,
   };
-  for (const [k, v] of Object.entries(values)) {
+  // The line is printed to be pasted into a shell: no value may carry anything a shell reads. The
+  // Node version is no build argument, but the expected name of its image is made from it.
+  for (const [k, v] of [["NODE_IMAGE (its version)", node], ...Object.entries(values)]) {
     if (!v || !/^[\w.]+$/.test(v))
       throw new Error(`build arg ${k} could not be read from its source (${v})`);
   }
+  // Name and tag as expected, pinned by digest. The node tag must carry the version
+  // toolchains.json names, so the two files cannot drift apart unnoticed.
+  const pinnedNode = /^node:([\w.]+)-bookworm-slim@/.exec(baseImages?.nodeBuild?.reference)?.[1];
+  if (pinnedNode && pinnedNode !== node) {
+    throw new Error(
+      `build arg NODE_IMAGE: distribution/containers/base-images.json pins Node ${pinnedNode}, ` +
+        `distribution/toolchains.json names ${node}; change both together`,
+    );
+  }
+  const images = {
+    UBUNTU_IMAGE: [baseImages?.webRuntime?.reference, "ubuntu:24.04"],
+    NODE_IMAGE: [baseImages?.nodeBuild?.reference, `node:${node}-bookworm-slim`],
+  };
+  for (const [k, [reference, name]] of Object.entries(images)) {
+    const [tag, digest, ...rest] = String(reference).split("@");
+    if (tag !== name || !/^sha256:[0-9a-f]{64}$/.test(digest ?? "") || rest.length > 0)
+      throw new Error(`build arg ${k} could not be read from its source (${reference})`);
+  }
+  const { image, platform } = variantFor(amd64);
   return [
     "build",
+    ...platformArgs(platform),
     "-f",
     "tools/dev/gates.Dockerfile",
     "-t",
-    IMAGE,
+    image,
+    ...Object.entries(images).flatMap(([k, [v]]) => ["--build-arg", `${k}=${v}`]),
     ...Object.entries(values).flatMap(([k, v]) => ["--build-arg", `${k}=${v}`]),
     ".",
   ];
@@ -711,6 +772,17 @@ export function logLine(kind, { sha, dirty, time, cmd, exit, note }) {
   return kind === "start"
     ? `SHA ${sha} dirty=${dirty} start ${time} cmd: ${cmd}`
     : `SHA ${sha} dirty=${dirty} end ${time} exit ${exit}${note ? ` -- ${note}` : ""}`;
+}
+
+// The log's line on the image a run used, which the command alone does not tell: the tag asked
+// for, then the id and platform of the image behind the run's own container. The tag may have
+// been rebuilt while the run waited for its place, so the container is asked, not the tag.
+//   containerImage   result of `docker inspect -f {{.Image}} <container>`
+//   platformOf(id)   result of `docker image inspect -f {{.Os}}/{{.Architecture}} <id>`
+export function imageLine(tag, containerImage, platformOf) {
+  const said = (r) => (r.status === 0 && String(r.stdout ?? "").trim()) || null;
+  const id = said(containerImage);
+  return `image ${tag} ${id ?? "id unknown"} ${(id && said(platformOf(id))) ?? "platform unknown"}`;
 }
 
 // ---- side effects below ----
@@ -891,7 +963,11 @@ function main() {
       toolchains: JSON.parse(readFileSync(path.join(repo, "distribution/toolchains.json"), "utf8")),
       rustToolchain: readFileSync(path.join(repo, "rust-toolchain.toml"), "utf8"),
       packageJson: JSON.parse(readFileSync(path.join(repo, "package.json"), "utf8")),
+      baseImages: JSON.parse(
+        readFileSync(path.join(repo, "distribution/containers/base-images.json"), "utf8"),
+      ),
       pythonVersion: process.env.QUILTOR_GATES_PYTHON || undefined,
+      amd64: opts.amd64,
     });
     console.log(`docker ${args.join(" ")}`);
     return;
@@ -910,7 +986,9 @@ function main() {
   }
   requireDocker();
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
-  const hash = lockHash(readFileSync(path.join(top, "package-lock.json")));
+  const hash = variantFor(opts.amd64).nmKey(
+    lockHash(readFileSync(path.join(top, "package-lock.json"))),
+  );
   const pid = process.pid;
   let plan;
   try {
@@ -922,6 +1000,7 @@ function main() {
       pid,
       processStart,
       command: opts.command,
+      amd64: opts.amd64,
     });
   } catch (e) {
     console.error(e.message);
@@ -947,7 +1026,8 @@ export function leftBehind(before, after) {
 //   docker(args, options)    one docker call that may take long, a spawnSync result
 //   ask(args)                a question to Docker, a spawnSync result
 //   place(startArgs)         the `docker` of inPlace for a container started with these
-//   filled(hash)             whether node_modules for this lock file are complete already
+//   image(id, tag)           the log's line on the image of the container `id`
+//   filled(hash, variant)    whether node_modules for this lock file are complete already
 //   out(text), err(text)
 export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io) {
   const minutes = opts.maxMinutes ?? limits.maxMinutes;
@@ -984,7 +1064,7 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
     return code;
   };
 
-  const populated = io.filled(hash)
+  const populated = io.filled(hash, variantFor(opts.amd64))
     ? { status: 0 }
     : inPlace({
         max: limits.maxRuns,
@@ -1029,6 +1109,7 @@ export function runGate({ opts, limits, plan, hash, containerCwd, workTree }, io
     docker: io.place(plan.run),
     work(id, clock) {
       const args = execArgs({ id, containerCwd, command: opts.command, cpus: limits.cpus });
+      if (logFile) appendFileSync(logFile, `${io.image(id, variantFor(opts.amd64).image)}\n`);
       // The log grows while the command runs, so a slow step can be seen in it.
       const out = logFile ? openSync(logFile, "a") : "inherit";
       try {
@@ -1050,7 +1131,11 @@ export const realIo = {
   docker: (args, options) => sh("docker", args, options),
   ask,
   place: realDocker,
-  filled: (hash) => ask(filledArgs(hash)).status === 0,
+  image: (id, tag) =>
+    imageLine(tag, ask(["inspect", "-f", "{{.Image}}", id]), (image) =>
+      ask(["image", "inspect", "-f", "{{.Os}}/{{.Architecture}}", image]),
+    ),
+  filled: (hash, { image, platform }) => ask(filledArgs(hash, image, platform)).status === 0,
   out: (text) => console.log(text),
   err: (text) => console.error(text),
 };
