@@ -1,6 +1,7 @@
 """One PDF export does not end the process under another, or under itself (T-612).
 
 The engine is the real WKWebView and its print operation, so this runs on macOS with pyobjc only.
+What is kept and released is held everywhere by test_wkwebview_export_bookkeeping.
 Every run is a process of its own: the failure is a segmentation fault.
 """
 
@@ -50,6 +51,13 @@ def _document(pages: int) -> bytes:
         )
         + "</div>"
     ).encode()
+
+
+NEEDS = "needs macOS and pyobjc: the real WKWebView print operation"
+AVAILABLE = bool(sys.platform == "darwin" and find_spec("WebKit") and find_spec("AppKit"))
+if not AVAILABLE and __name__ != "__main__":
+    # Without -v a skip is one letter; a run that proved nothing about the crash says so.
+    print(f"SKIPPED {__name__}, all of its real-print tests: {NEEDS}", file=sys.stderr)
 
 
 class _Page(BaseHTTPRequestHandler):
@@ -178,10 +186,7 @@ CHILDREN = {
 }
 
 
-@unittest.skipUnless(
-    sys.platform == "darwin" and find_spec("WebKit") and find_spec("AppKit"),
-    "needs macOS and pyobjc: the real WKWebView print operation",
-)
+@unittest.skipUnless(AVAILABLE, NEEDS)
 class ConcurrentPrintTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temp = Path(tempfile.mkdtemp(prefix="quiltor-test-612-")).resolve()

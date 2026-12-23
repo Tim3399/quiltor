@@ -82,6 +82,8 @@ class _Export:
 
     def release_if_done(self) -> None:
         # A running print calls its delegate later: releasing that now ends the process.
+        # So a print that never calls back keeps its entry until the process ends. That is
+        # meant: any time limit for releasing it would be that same crash.
         if self.abandoned and not self.printing:
             _alive.pop(self, None)
 
