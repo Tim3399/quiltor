@@ -25,14 +25,29 @@ import _isolation  # noqa: F401
 from quiltor.infrastructure.pdf import wkwebview
 
 
-def _pdf(content: bytes) -> bytes:
-    head = b"%PDF-1.3\n1 0 obj\n<<>>\nstream\n"
-    return head + zlib.compress(content) + b"\nendstream\nendobj\n%%EOF\n"
+def _pdf(*contents: bytes, packed: bool = True, line_end: bytes = b"\n") -> bytes:
+    """A PDF as far as the renderer reads one: a stream per content."""
+    objects = b"".join(
+        b"%d 0 obj\n<<>>\nstream" % number
+        + line_end
+        + (zlib.compress(content) if packed else content)
+        + line_end
+        + b"endstream\nendobj\n"
+        for number, content in enumerate(contents, start=1)
+    )
+    return b"%PDF-1.3\n" + objects + b"%%EOF\n"
 
 
-PDF = _pdf(b"BT /F1 9 Tf (Manuscript) Tj ET")
-#: What a print of an ended content process leaves: a page, and nothing written on it.
-BLANK = _pdf(b"q 0 0 10 10 re f Q")
+NO_TEXT = b"q 0 0 10 10 re f Q"
+TEXT = b"BT /F1 9 Tf (Manuscript) Tj ET"
+#: A book: its first page is blank, the text comes on the next.
+PDF = _pdf(NO_TEXT, TEXT)
+#: What a print of an ended content process leaves: pages, and nothing written on them.
+BLANK = _pdf(NO_TEXT, NO_TEXT)
+#: Kerned text is written as an array.
+KERNED = _pdf(NO_TEXT, b"BT /F1 9 Tf [(Manu) -20 (script)] TJ ET")
+
+
 READY = {"state": "ready"}
 WAITING = {"state": "waiting"}
 PAPER = {"widthMm": 148.0, "heightMm": 210.0}
@@ -121,6 +136,30 @@ class _Page:
 
     def call_back(self, *, success: bool) -> None:
         self.sinks[-1].printOperationDidRun_success_contextInfo_(None, success, None)
+
+
+class TextInThePdfTests(unittest.TestCase):
+    """What the renderer takes for a PDF that draws text."""
+
+    def test_the_text_is_found_wherever_a_book_has_it(self):
+        for name, pdf in (
+            ("a blank page first", PDF),
+            ("a blank page last", _pdf(TEXT, NO_TEXT)),
+            ("kerned, as an array", KERNED),
+            ("lines ended with CR LF", _pdf(NO_TEXT, TEXT, line_end=b"\r\n")),
+            ("not compressed", _pdf(NO_TEXT, TEXT, packed=False)),
+        ):
+            with self.subTest(name):
+                self.assertTrue(wkwebview._shows_text(pdf))
+
+    def test_pages_without_a_text_operator_draw_none(self):
+        for name, pdf in (
+            ("blank pages", BLANK),
+            ("names that only begin like one", _pdf(b"/Tjx Do /TJq gs")),
+            ("an operator outside every stream", b"%PDF-1.3\n(x) Tj\n%%EOF\n"),
+        ):
+            with self.subTest(name):
+                self.assertFalse(wkwebview._shows_text(pdf))
 
 
 class ExportBookkeepingTests(unittest.TestCase):

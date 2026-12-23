@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import faulthandler
+import json
 import os
 import queue
 import re
@@ -33,6 +34,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
+import urllib.request
 import zlib
 from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -54,6 +57,8 @@ LIMIT_SECONDS = 90
 DRAIN_SECONDS = 90
 #: Opt-in of the run that ends a content process.
 END_PROCESS = "QUILTOR_TEST_CONTENT_PROCESS_END"
+#: A file to keep the product page's PDF in, to look at it.
+KEEP_PDF = "QUILTOR_TEST_KEEP_PDF"
 END_PROCESS_NEEDS = f"set {END_PROCESS}=1: it ends a web content process and can raise an alert"
 
 
@@ -240,6 +245,76 @@ def _time_limit_before_printing(url: str) -> None:
         raise AssertionError("the export did not report its time limit")
 
 
+def _product_with_a_book() -> tuple[Any, Callable[..., tuple[int, bytes]], str]:
+    """The product's server with this renderer and a book in it: a title, two chapters and an empty
+    one. Returns the application, a signed-in request and the book's world."""
+    from quiltor.hosts.desktop.app import _start_server, owner_url
+    from quiltor.hosts.web import server
+
+    application, port = _start_server(
+        server, lambda: server.build_web_application(render_pdf=wkwebview.render)
+    )
+    base = f"http://127.0.0.1:{port}"
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
+    opener.open(owner_url(port, application.identity), timeout=30).close()
+
+    def call(method: str, path: str, body: object = None) -> tuple[int, bytes]:
+        request = urllib.request.Request(
+            base + path,
+            data=None if body is None else json.dumps(body).encode(),
+            headers={"Content-Type": "application/json", "Origin": base},
+            method=method,
+        )
+        try:
+            with opener.open(request, timeout=2 * LIMIT_SECONDS) as answer:
+                return answer.status, answer.read()
+        except urllib.error.HTTPError as error:
+            return error.code, error.read()
+
+    status, raw = call("POST", "/api/worlds/create", {"title": "Die Überfahrt"})
+    assert status == 200, (status, raw)
+    world = json.loads(raw)["world"]["id"]
+    path = f"/api/manuscript?world={world}"
+    status, raw = call("GET", path)
+    assert status == 200, (status, raw)
+    document = json.loads(raw)
+    # The new world's structure names the chapter these replace, so it goes.
+    payload = {name: value for name, value in document["payload"].items() if name != "structure"}
+    chapters = (
+        ("Am Hafen", "Der Morgen lag still über dem Hafen, und die Boote schliefen noch. " * 60),
+        ("Die Fahrt", "Gegen Mittag kam Wind auf, und sie setzten die Segel zur Insel. " * 60),
+        ("Noch leer", ""),
+    )
+    payload["chapters"] = [
+        {"id": f"kapitel-{number}", "title": title, "body": body, "note": ""}
+        for number, (title, body) in enumerate(chapters, start=1)
+    ]
+    document["payload"] = payload
+    status, raw = call("PUT", path, document)
+    assert status == 200, (status, raw)
+    return application, call, world
+
+
+def _the_products_own_page(_url: str) -> None:
+    """The book through the product's route: the built client with its bundled web fonts."""
+    application, call, world = _product_with_a_book()
+    printed: list[bytes] = []
+    real = wkwebview._shows_text
+
+    def looked_at(pdf: bytes) -> bool:
+        printed.append(pdf)
+        return real(pdf)
+
+    with patch.object(wkwebview, "_shows_text", looked_at):
+        status, data = call("POST", "/api/book.pdf", {"worldId": world})
+    if printed and os.environ.get(KEEP_PDF):
+        Path(os.environ[KEEP_PDF]).write_bytes(printed[0])
+    application.close()
+    assert status == 200, (status, data[:500], "printed" if printed else "nothing printed")
+    assert data.startswith(b"%PDF-") and data == printed[0], "not the printed book"
+    assert b"EBGaramond" in data, "printed without the client's bundled font"
+
+
 def _text_operators(pdf: bytes) -> int:
     found = 0
     for stream in re.findall(rb"stream\r?\n(.*?)endstream", pdf, re.S):
@@ -250,6 +325,17 @@ def _text_operators(pdf: bytes) -> int:
 
 #: Set when the export under an ended content process ran into its time limit.
 _hung: list[str] = []
+
+
+def _diagnose_the_printed_file(target: Path) -> None:
+    """What the renderer's check of the PDF makes of this print, also where the notice of the
+    ended process wins and render() never gets to ask."""
+    try:
+        data = target.read_bytes()
+    except OSError as exc:
+        _diagnosis(f"printed file not read: {exc!r}")
+        return
+    _diagnosis(f"printed file: {len(data)} bytes, draws text: {wkwebview._shows_text(data)}")
 
 
 def _record_the_two_events() -> None:
@@ -265,6 +351,8 @@ def _record_the_two_events() -> None:
             main = bool(AppKit.NSThread.isMainThread())
             ended = self.export.content_process_ended
             _diagnosis(f"{name} main thread: {main}, end already noted: {ended}")
+            if name.startswith("printOperationDidRun"):
+                _diagnose_the_printed_file(self.target)
             original(self, *arguments)
 
         selector = name.replace("_", ":").encode()
@@ -319,12 +407,16 @@ def _content_process_ends_while_printing(url: str) -> None:
         data = wkwebview.render(f"{url}{LONG}", timeout=LIMIT_SECONDS)
     except RuntimeError as exc:
         _diagnosis(f"render raised: {exc}")
-        # The second one is a print that never finished, seen once in about 12 runs, cause
-        # unknown. An error all the same: what must not happen is a success.
-        if "did not respond within" in str(exc):
+        # Three right answers, an error each: what must not happen is a success. WebKit's notice
+        # of the ended process; the blank pages, where the decision came before the notice; and
+        # the time limit, for a print that never finished (seen once in about 12 runs, cause
+        # unknown).
+        answers = ("web content process ended", "pages without text", "did not respond within")
+        which = [answer for answer in answers if answer in str(exc)]
+        assert which, exc
+        _diagnosis(f"the error of the three: {which[0]}")
+        if which[0] == "did not respond within":
             _hung.append(str(exc))
-        else:
-            assert "web content process ended" in str(exc), exc
     else:
         raise AssertionError(
             f"a success of {len(data)} bytes with {_text_operators(data)} text operators,"
@@ -340,6 +432,7 @@ CHILDREN = {
     "printing": _time_limit_while_printing,
     "before": _time_limit_before_printing,
     "ended": _content_process_ends_while_printing,
+    "product": _the_products_own_page,
 }
 
 
@@ -371,8 +464,31 @@ class _RealPrints(unittest.TestCase):
             self.assertEqual(list(self.temp.rglob("*.pdf")), [], f"run {run} left a PDF")
 
 
+# Not on a Mac: a child that did not refuse would end a process there.
+@unittest.skipIf(AVAILABLE, "only where the child cannot reach a process")
+class ChildByNameTests(unittest.TestCase):
+    def test_the_child_that_ends_a_process_refuses_without_the_opt_in(self):
+        env = {name: value for name, value in os.environ.items() if name != END_PROCESS}
+        env["PYTHONPATH"] = os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests" / "python")])
+        done = subprocess.run(
+            [sys.executable, "-m", "tests.python.test_wkwebview_concurrent_prints", "ended"],
+            env=env,
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn(END_PROCESS_NEEDS, done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+
 @unittest.skipUnless(AVAILABLE, NEEDS)
 class ConcurrentPrintTests(_RealPrints):
+    def test_the_products_own_print_page_comes_out_as_a_pdf(self):
+        self.assert_every_run_ends_cleanly("product", 1)
+
     def test_two_exports_at_once_both_return_a_pdf(self):
         self.assert_every_run_ends_cleanly("two", 20)
 
@@ -392,6 +508,9 @@ class EndedContentProcessTests(_RealPrints):
 
 
 if __name__ == "__main__":
+    # Named by hand as well: the opt-in is for the process that gets ended, not for unittest.
+    if sys.argv[1] == "ended" and os.environ.get(END_PROCESS) != "1":
+        sys.exit(END_PROCESS_NEEDS)
     _run_in_app(
         CHILDREN[sys.argv[1]],
         _end_the_content_process_of_a_started_print if sys.argv[1] == "ended" else None,
