@@ -44,7 +44,11 @@ post-processing.
 
 from __future__ import annotations
 
+import contextlib
 import queue
+import re
+import threading
+import zlib
 from functools import lru_cache
 from pathlib import Path
 
@@ -58,6 +62,8 @@ from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 POINTS_PER_MM = 72 / 25.4
 POLL_INTERVAL_SECONDS = 0.25
+CONTENT_PROCESS_ENDED = "The web content process ended during the PDF export. Export again."
+WITHOUT_TEXT = "The PDF export produced pages without text. Export again."
 
 UNAVAILABLE = (
     "PDF export requires this build's macOS system components "
@@ -65,12 +71,41 @@ UNAVAILABLE = (
 )
 
 
+class _Scratch:
+    """The folder one export prints into. The caller holds it, and so does a running print:
+    AppKit answers a print whose folder is gone with a modal alert, and the caller can give up
+    while the print runs. The last to let go removes it."""
+
+    def __init__(self) -> None:
+        self._folder = pdf_scratch()
+        self.target = self._folder.__enter__()
+        self._holders = 1
+        self._lock = threading.Lock()
+
+    def hold(self) -> bool:
+        """False once the folder is gone."""
+        with self._lock:
+            if not self._holders:
+                return False
+            self._holders += 1
+            return True
+
+    def let_go(self) -> None:
+        with self._lock:
+            self._holders -= 1
+            last = not self._holders
+        if last:
+            self._folder.__exit__(None, None, None)
+
+
 class _Export:
     """Where one render stands. Used on the main thread only."""
 
-    def __init__(self) -> None:
+    def __init__(self, scratch: _Scratch) -> None:
+        self.scratch = scratch
         self.printing = False
         self.abandoned = False
+        self.content_process_ended = False
 
     def keep(self, *objects: object) -> None:
         _alive.setdefault(self, []).extend(objects)
@@ -100,11 +135,13 @@ def render(url: str, timeout: int = 90) -> bytes:
     except ImportError as exc:  # pragma: no cover - depends on the desktop extra
         raise RuntimeError(UNAVAILABLE) from exc
 
-    with pdf_scratch() as target:
-        results: queue.Queue = queue.Queue(maxsize=1)
-        export = _Export()
+    scratch = _Scratch()
+    try:
+        # The first report counts. Unbounded: a later one must not block the main thread.
+        results: queue.Queue = queue.Queue()
+        export = _Export(scratch)
         Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
-            lambda: _start(url, results, target, export)
+            lambda: _start(url, results, scratch.target, export)
         )
 
         try:
@@ -117,9 +154,30 @@ def render(url: str, timeout: int = 90) -> bytes:
         if kind == "error":
             raise RuntimeError(payload)
         data = Path(payload).read_bytes()
+    finally:
+        scratch.let_go()
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
+    # A print whose content process ended finishes as a success, with blank pages. Whether or
+    # not WebKit ever said so, those are no book.
+    if not _shows_text(data):
+        raise RuntimeError(WITHOUT_TEXT)
     return data
+
+
+def _shows_text(pdf: bytes) -> bool:
+    """Whether any stream of the PDF draws text."""
+    for chunk in pdf.split(b"endstream"):
+        start = re.search(rb"stream\r?\n", chunk)
+        if not start:
+            continue
+        stream = chunk[start.end() :]
+        # A stream that is not compressed this way is read as it is.
+        with contextlib.suppress(zlib.error):
+            stream = zlib.decompressobj().decompress(stream)
+        if re.search(rb"T[jJ](?![A-Za-z])", stream):
+            return True
+    return False
 
 
 def _start(url: str, results: queue.Queue, target: Path, export: _Export) -> None:
@@ -179,6 +237,14 @@ def _navigation_delegate():
         def webView_didFailProvisionalNavigation_withError_(self, view, navigation, error):
             self.results.put(("error", f"Could not load the page: {error}"))
 
+        def webViewWebContentProcessDidTerminate_(self, view):
+            # A running print still ends as a success, with blank pages. That print's end
+            # reports this: one answer, once AppKit is done. A caller who leaves earlier at
+            # its time limit is safe too, the folder stays with the print (_Scratch).
+            self.export.content_process_ended = True
+            if not self.export.printing:
+                self.results.put(("error", CONTENT_PROCESS_ENDED))
+
         @objc.python_method
         def check(self, view):
             def handler(result, error):
@@ -217,7 +283,7 @@ def _navigation_delegate():
         @objc.python_method
         def print_(self, view, paper_mm):
             export = self.export
-            if export.abandoned:
+            if export.abandoned or export.content_process_ended:
                 return
             try:
                 target = self.target
@@ -247,12 +313,16 @@ def _navigation_delegate():
                 sink = _print_sink().alloc().initWithTarget_results_(target, self.results)
                 sink.export = export
                 export.keep(sink)  # the operation does not retain its delegate
+                if not export.scratch.hold():
+                    return  # The caller has given up, and the folder to print into is gone.
                 export.printing = True
                 operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_(
                     self.window, sink, b"printOperationDidRun:success:contextInfo:", None
                 )
             except Exception as exc:  # noqa: BLE001
-                export.printing = False
+                if export.printing:
+                    export.printing = False
+                    export.scratch.let_go()
                 self.results.put(("error", repr(exc)))
 
     return RenderDelegate
@@ -274,15 +344,29 @@ def _print_sink():
             return self
 
         def printOperationDidRun_success_contextInfo_(self, operation, success, context):
-            if success and self.target.exists() and self.target.stat().st_size:
-                self.results.put(("ok", str(self.target)))
-            else:
-                self.results.put(("error", "The print operation did not produce a PDF."))
-            self.export.printing = False
-            # Not from inside the operation's own callback.
+            # AppKit calls this on the print's own thread, so it can run before the delegate
+            # has heard that the content process ended. Hence the decision waits for the main
+            # queue, behind what the main thread has under way. That also releases nothing
+            # from inside this callback.
             Foundation.NSOperationQueue.mainQueue().addOperationWithBlock_(
-                self.export.release_if_done
+                lambda: self.finish(success)
             )
+
+        @objc.python_method
+        def finish(self, success):
+            if self.export.content_process_ended:
+                outcome = ("error", CONTENT_PROCESS_ENDED)
+            elif success and self.target.exists() and self.target.stat().st_size:
+                outcome = ("ok", str(self.target))
+            else:
+                outcome = ("error", "The print operation did not produce a PDF.")
+            self.export.printing = False
+            # Before the report: a caller who still waits then removes the folder itself. A
+            # removal that fails here is left to the sweep at the next start.
+            with contextlib.suppress(OSError):
+                self.export.scratch.let_go()
+            self.results.put(outcome)
+            self.export.release_if_done()
 
         printOperationDidRun_success_contextInfo_ = objc.selector(
             printOperationDidRun_success_contextInfo_, signature=b"v@:@Z^v"
