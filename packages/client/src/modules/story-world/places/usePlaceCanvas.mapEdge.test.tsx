@@ -78,6 +78,24 @@ describe("the map edge hint", () => {
     expect(view.result.current.mapEdgeReached).toBe(false);
   });
 
+  it("keeps the minimap's strip free in a fit only once the view is released from the map (T-572)", () => {
+    const matchMedia = window.matchMedia;
+    // A desktop-wide canvas with a pointer: the minimap is shown.
+    window.matchMedia = (() => ({ matches: false })) as never;
+    try {
+      const view = mount();
+      expect(view.result.current.fitViewOptions.padding).toBe(0.12);
+      act(() => view.result.current.setBoundToGround(false));
+      expect(view.result.current.fitViewOptions.padding).toEqual({
+        x: 0.12,
+        top: 0.12,
+        bottom: "174px",
+      });
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   it("appears when a zoom-out arrives at the edge, and not before", () => {
     const view = mount();
     moveTo(view, 2);
@@ -145,17 +163,28 @@ describe("the map edge hint", () => {
       { wrapper, initialProps: { levelId: undefined as string | undefined } },
     );
     act(() => view.result.current.onSurfaceResize({ width: 1000, height: 500 }));
-    // Like React Flow, the fit moves the view at once, onto the zoom floor.
-    const fitView = vi.fn(() => view.result.current.onMove({ x: 0, y: 0, zoom: 1 }));
+    // Like React Flow 12, the fit is queued: fitView() returns a promise, the view moves later
+    // and the promise settles right after that move. The flag must hold until then.
+    const fitView = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          setTimeout(() => {
+            view.result.current.onMove({ x: 0, y: 0, zoom: 1 });
+            resolve(true);
+          }, 16);
+        }),
+    );
     act(() => view.result.current.onInit({ getZoom: () => 2, fitView } as never));
 
     view.rerender({ levelId: "sheet" });
-    // Async, so the fit's promise settles before the next move, as it does in the browser.
     await act(async () => {
-      vi.advanceTimersByTime(200);
+      await vi.advanceTimersByTimeAsync(200);
     });
 
     expect(fitView).toHaveBeenCalledOnce();
+    expect(view.result.current.mapEdgeReached).toBe(false);
+    // The view rests on the edge it was fitted to: a move there is no arrival either.
+    moveTo(view, 1);
     expect(view.result.current.mapEdgeReached).toBe(false);
     // Moving away and against the edge again is an arrival like any other.
     moveTo(view, 1.5);

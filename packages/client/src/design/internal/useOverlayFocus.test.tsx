@@ -143,4 +143,16 @@ describe("useOverlayFocus closing out of order (T-495)", () => {
       inert: false,
     });
   });
+
+  it("forgets what an element carried once its last overlay is gone (F-495-1)", () => {
+    const { rerender } = render(view(false, false));
+    rerender(view(true, false));
+    rerender(view(false, false));
+    const content = screen.getByTestId("content");
+    // Between two overlays the element gets a state of its own.
+    content.setAttribute("aria-hidden", "true");
+    rerender(view(true, false));
+    rerender(view(false, false));
+    expect(hiddenState(content)).toEqual({ ariaHidden: "true", inert: false });
+  });
 });
