@@ -153,6 +153,12 @@ describe("typing after the session ended", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
     await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    // The desktop window signs in on the spot, so its sentence says "again", not "a new tab".
+    expect(
+      screen.getByText(
+        "Deine Anmeldung ist abgelaufen. Melde dich erneut an, dein Text bleibt hier erhalten.",
+      ),
+    ).toBeVisible();
     expect(save).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
@@ -247,6 +253,33 @@ describe("a manuscript larger than the device's storage", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
     expect(screen.getByRole("button", { name: "In neuem Tab anmelden" })).toBeVisible();
+    expect(keptDraft(ADA, "manuscript")).toBeNull();
+  });
+});
+
+describe("the desktop window whose draft does not fit", () => {
+  it("tells the author to sign in again and keep the window open", async () => {
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key.startsWith("quiltor.draft")) {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      setItem(key, value);
+    });
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(ended());
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+
+    expect(
+      await screen.findByText(
+        "Deine Anmeldung ist abgelaufen. Melde dich erneut an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Erneut anmelden" })).toBeVisible();
     expect(keptDraft(ADA, "manuscript")).toBeNull();
   });
 });

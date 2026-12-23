@@ -54,6 +54,7 @@ import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
 import { useLatest } from "../shared/hooks/useLatest";
 import { AppShell } from "./AppShell";
+import { sessionEndedKey } from "./sessionEndedKey";
 import { useOutcome } from "./outcome/useOutcome";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
@@ -819,7 +820,7 @@ export function App() {
       }
       status({
         error: isSessionEnded(reason)
-          ? t("saveSessionEnded")
+          ? t(sessionEndedKey(true, quiltorClient.platform.session.reopensInPlace()))
           : reason instanceof Error
             ? reason.message
             : t("saveFailed"),
