@@ -46,6 +46,11 @@ BLANK = _pdf(NO_TEXT, NO_TEXT)
 KERNED = _pdf(NO_TEXT, b"BT /F1 9 Tf [(Manu) -20 (script)] TJ ET")
 
 
+READY = {"state": "ready"}
+WAITING = {"state": "waiting"}
+PAPER = {"widthMm": 148.0, "heightMm": 210.0}
+
+
 class _NSObject:
     def init(self) -> _NSObject:
         return self
