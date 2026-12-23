@@ -365,7 +365,6 @@ class _RealPrints(unittest.TestCase):
             self.assertEqual(list(self.temp.rglob("*.pdf")), [], f"run {run} left a PDF")
 
 
-
 @unittest.skipUnless(AVAILABLE, NEEDS)
 class ConcurrentPrintTests(_RealPrints):
     def test_two_exports_at_once_both_return_a_pdf(self):
