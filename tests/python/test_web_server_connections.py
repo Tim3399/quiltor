@@ -826,9 +826,10 @@ from quiltor.hosts.web import server
 server.run(port=0, no_open=True)
 """
 )
-# Seconds from the start of the process to the signal. Before the entry script runs, no
-# Python code can hold a signal; the interpreter alone needs a few hundredths of a second.
-EARLY_SECONDS = (0.1, 0.2, 0.3, 0.4, 0.5)
+# Seconds from the start of the process to the signal. Before the entry script's first lines,
+# no Python code can hold a signal: measured in the gate, 0.02 to 0.07 s after the start on a
+# quiet machine and up to 0.28 s with four busy loops on two cpus. These stay clear of that.
+EARLY_SECONDS = (0.4, 0.5)
 
 
 @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
