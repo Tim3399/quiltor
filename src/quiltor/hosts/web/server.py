@@ -1534,6 +1534,7 @@ def _stop_on_signals(server: Server) -> Iterator[None]:
     A further signal therefore does not cut the cleanup short either. A signal that came
     after the last step boundary of the start is passed on (T-615).
     """
+    stop_signals.end_watch()
     previous = stop_signals.catch(server.request_stop)
     try:
         if start_stop.asked():
@@ -1639,6 +1640,8 @@ def run(
                 browser.cancel()
             stop_signals.report_stopped()
         except KeyboardInterrupt:
+            if browser is not None:
+                browser.cancel()
             stop_signals.report_stopped()
         finally:
             if app is not None:

@@ -408,6 +408,12 @@ class StartOrderTests(_TempTestCase):
             # A signal that comes after the browser was asked for, and before it opens.
             self._run(signal_in="bind", no_open=False)
             timer.return_value.cancel.assert_called_once_with()
+            # One that comes after the last step, and a stop right after the start.
+            for signal_in in ("sweep", ""):
+                with self.subTest(signal_in=signal_in):
+                    timer.reset_mock()
+                    self._run(signal_in=signal_in, no_open=False)
+                    timer.return_value.cancel.assert_called_once_with()
         self.assertEqual(unhandled, [])
 
     def test_a_stopped_start_sweeps_no_restore_folder(self):
