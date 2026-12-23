@@ -355,7 +355,14 @@ class StartOrderTests(_TempTestCase):
         )
 
     def test_a_sigterm_while_closing_does_not_cut_the_cleanup_short(self):
-        before = signal.getsignal(signal.SIGTERM)
+        # Below the server's handler: the default action would end the test runner.
+        unhandled: list[int] = []
+
+        def before(received: int, _frame: object) -> None:
+            unhandled.append(received)
+
+        previous = signal.signal(signal.SIGTERM, before)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
         closed: list[bool] = []
 
         def close() -> None:
@@ -363,6 +370,7 @@ class StartOrderTests(_TempTestCase):
             closed.append(True)
 
         _, _, error = self._run(close=close)
+        self.assertEqual(unhandled, [], "the server installed no handler for SIGTERM")
         self.assertIsNone(error)
         self.assertEqual(closed, [True])
         self.assertIs(signal.getsignal(signal.SIGTERM), before)

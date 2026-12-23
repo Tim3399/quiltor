@@ -58,6 +58,10 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 server.run(port=0, no_open=True)
 """
 INTERRUPTED_RUNS = 20
+# From the stop signal to the exit. `docker stop` kills after 10 s; an idle stop took at
+# most 0.6 s in 84 measured runs, load included. Half the grace period leaves room for a
+# loaded machine and still turns red well before Docker would kill (F-451s3-1).
+STOP_SECONDS = 5
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # The review's probe: the signal arrives in Thread.start() of the first request, after the
 # handler thread has already finished.
@@ -547,7 +551,9 @@ class InterruptedAcceptTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         process, log, port = self.start_server(Path(temporary.name), SIGTERM_IN_THREAD_START)
         try:
-            deadline = time.monotonic() + 60
+            # The first request brings the signal, so the stop takes no longer than from here.
+            asked = time.monotonic()
+            deadline = asked + 60
             while process.poll() is None and time.monotonic() < deadline:
                 try:
                     connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
@@ -559,7 +565,7 @@ class InterruptedAcceptTests(unittest.TestCase):
                     break
                 except (OSError, http.client.HTTPException):
                     time.sleep(0.05)
-            self.assert_stopped_orderly(Path(temporary.name), process, log)
+            self.assert_stopped_orderly(Path(temporary.name), process, log, asked)
             # The handler raised nothing into the start it arrived in.
             self.assertIn("Thread.start went on", log.read_text(errors="replace"))
         finally:
@@ -608,14 +614,16 @@ class InterruptedAcceptTests(unittest.TestCase):
         return process, log, self.reported_port(process, log)
 
     def assert_stopped_orderly(
-        self, root: Path, process: subprocess.Popen[bytes], log: Path
+        self, root: Path, process: subprocess.Popen[bytes], log: Path, signalled: float
     ) -> None:
         try:
             code = process.wait(timeout=20)
         except subprocess.TimeoutExpired:
             self.fail("The stop signal was swallowed:\n" + log.read_text(errors="replace")[-4000:])
+        seconds = time.monotonic() - signalled
         text = log.read_text(errors="replace")
         self.assertEqual(code, 0, text[-4000:])
+        self.assertLess(seconds, STOP_SECONDS, "the stop is too slow for `docker stop`")
         self.assertIn("Stopped. Your work is stored in data/", text)
         presence = root / "data" / ".quiltor-processes"
         self.assertEqual([p.name for p in presence.iterdir() if p.name != "start.lock"], [])
@@ -644,8 +652,9 @@ class InterruptedAcceptTests(unittest.TestCase):
                 client.start()
             self.assertTrue(answered.acquire(timeout=60), log.read_text(errors="replace"))
             time.sleep(random.uniform(0.05, 0.25))
+            signalled = time.monotonic()
             process.send_signal(stop_signal)
-            self.assert_stopped_orderly(root, process, log)
+            self.assert_stopped_orderly(root, process, log, signalled)
         finally:
             stop.set()
             process.kill()
@@ -691,9 +700,15 @@ class InterruptedAcceptTests(unittest.TestCase):
             start(thread)
             thread.join(timeout=10)
 
-        # Whatever the calling shell left: Python's own handler, or none for SIGTERM.
-        default = signal.default_int_handler if number == signal.SIGINT else signal.SIG_DFL
-        previous = signal.signal(number, default)
+        # Below the server's handler. Whatever the calling shell left: Python's own for
+        # SIGINT; for SIGTERM a guard, since the default action would end the test runner.
+        self.unhandled: list[int] = []
+        below = (
+            signal.default_int_handler
+            if number == signal.SIGINT
+            else lambda received, _frame: self.unhandled.append(received)
+        )
+        previous = signal.signal(number, below)
         try:
             with (
                 patch.object(threading.Thread, "start", start_and_finish),
@@ -747,6 +762,7 @@ class InterruptedAcceptTests(unittest.TestCase):
         except KeyboardInterrupt:
             ended = True
         client.close()
+        self.assertEqual(self.unhandled, [], "the server installed no handler for the signal")
         if not let_it_raise:
             self.assertFalse(handler_raised, f"the handler raised before opcode {seen - 1}")
         self.assertEqual(ended, raised, f"the signal before opcode {seen - 1} was lost")

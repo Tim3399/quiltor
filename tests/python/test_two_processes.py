@@ -110,10 +110,12 @@ class Running:
         self.process.stdin.flush()
         self.process.wait(timeout=30)
 
-    def terminate(self) -> None:
-        """What `docker stop` sends."""
+    def terminate(self) -> float:
+        """Send what `docker stop` sends; say how many seconds the exit took."""
+        signalled = time.monotonic()
         self.process.terminate()
         self.process.wait(timeout=30)
+        return time.monotonic() - signalled
 
     def text(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
@@ -256,8 +258,11 @@ class OneProcessTests(TwoProcessTestCase):
         server = self.started()
         world = server.world()
         job, _ = server.running_job(world)
-        server.terminate()
+        seconds = server.terminate()
         self.assertEqual(server.process.returncode, 0, server.text())
+        # `docker stop` kills after 10 s; an idle stop took at most 0.6 s under load. Half
+        # the grace period does not flake and turns red well before Docker would kill.
+        self.assertLess(seconds, 5, "the stop is too slow for `docker stop`")
         self.assertIn("Stopped.", server.text())
         self.assertEqual(self.presence_files(), [])
         server = self.started()
