@@ -24,10 +24,10 @@ def has_database_header(path: Path) -> bool:
 def has_log(path: Path) -> bool:
     """Whether a write-ahead log with anything in it lies beside a database."""
 
-    return _holds_something_beside(path, "-wal")
+    return holds_something_beside(path, "-wal")
 
 
-def _holds_something_beside(path: Path, suffix: str) -> bool:
+def holds_something_beside(path: Path, suffix: str) -> bool:
     """Whether a log or journal of a database holds anything. For a link, both places count:
     SQLite's Unix code keeps them beside the file the link leads to, on Windows they may lie
     beside the link."""
@@ -74,7 +74,7 @@ def reading_uri(path: Path) -> str:
     """
 
     uri = read_only_uri(path)
-    if has_log(path) or _holds_something_beside(path, "-journal"):
+    if has_log(path) or holds_something_beside(path, "-journal"):
         return uri
     return uri.replace("?mode=ro", "?mode=rw")
 
