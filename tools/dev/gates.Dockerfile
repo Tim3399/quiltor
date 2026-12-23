@@ -137,19 +137,21 @@ RUN set -e; \
 # A real window for tests/desktop/window_smoke.py (T-460, D-732): pywebview's GTK backend with
 # WebKitGTK, started under Xvfb (installed by the Playwright system packages above). It lives in
 # a venv of its own, /opt/desktop-venv, and only the smoke uses it
-# (`/opt/desktop-venv/bin/python tests/desktop/window_smoke.py`): in /opt/venv PyGObject and
-# pywebview would let pyright see real types and turn lint:pyright red on code written for the
-# stubs of the Windows and macOS builds. PyGObject is built for this Python, hence the headers
-# and the compiler; the girepository-1.0 headers of bookworm need PyGObject below 3.51.
+# (`tools/dev/window-smoke-container.sh`): in /opt/venv PyGObject and pywebview would let pyright
+# see real types and turn lint:pyright red on code written for the stubs of the Windows and macOS
+# builds. PyGObject is built for this Python, hence the headers; the compiler comes with
+# build-essential above. libgirepository1.0-dev has the girepository-1.0 headers, and PyGObject
+# from 3.51 on needs girepository-2.0, hence the upper bound. pywebview and pystray are the
+# versions of the desktop locks (distribution/desktop/*/requirements.lock).
 # hadolint ignore=DL3008
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-    gir1.2-webkit2-4.1 gir1.2-gtk-3.0 libgirepository1.0-dev libcairo2-dev pkg-config gcc \
+      gir1.2-webkit2-4.1 gir1.2-gtk-3.0 libgirepository1.0-dev libcairo2-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml /tmp/quiltor/pyproject.toml
 RUN python3.12 -m venv /opt/desktop-venv \
  && python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/quiltor/pyproject.toml','rb'))['project']['dependencies']))" > /tmp/quiltor/deps.txt \
- && /opt/desktop-venv/bin/python -m pip install --no-cache-dir -r /tmp/quiltor/deps.txt "pystray>=0.19" "Pillow>=10" "PyGObject<3.51" "pycairo>=1.20" "pywebview>=6.2.1" \
+ && /opt/desktop-venv/bin/python -m pip install --no-cache-dir -r /tmp/quiltor/deps.txt "pystray==0.19.5" "Pillow>=10" "PyGObject<3.51" "pycairo>=1.20" "pywebview==6.2.1" \
  && rm -rf /tmp/quiltor
 
 # git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
