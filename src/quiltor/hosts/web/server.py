@@ -1631,7 +1631,7 @@ def run(
                 start_stop.checkpoint()
                 app.sweep_staging()
                 on_listening()
-                server_signals.enter_context(_stop_on_signals(listening))
+                server_signals.enter_context(_stop_on_signals(httpd))
                 listening.serve_forever()
         except start_stop.StartStopped:
             stop_signals.let_the_stop_run()

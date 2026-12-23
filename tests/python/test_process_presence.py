@@ -392,6 +392,14 @@ class StartOrderTests(_TempTestCase):
                 httpd.__enter__.return_value.serve_forever.assert_not_called()
         self.assertEqual(unhandled, [], "the start held no SIGTERM")
 
+    def test_a_stop_signal_after_the_last_step_reaches_the_server(self):
+        unhandled = self._no_signal_goes_unhandled()
+        steps, httpd, error = self._run(signal_in="sweep")
+        self.assertIsNone(error)
+        self.assertIs(httpd.stop_requested, True, "the server never learned of the signal")
+        self.assertEqual(steps[-2:], ["listening", "close"])
+        self.assertEqual(unhandled, [])
+
     def test_a_stopped_start_opens_no_browser(self):
         unhandled = self._no_signal_goes_unhandled()
         with patch.object(server.threading, "Timer") as timer:
