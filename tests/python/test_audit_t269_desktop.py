@@ -274,6 +274,46 @@ class LocalProcessTests(_LocalServer):
         self.assertIn(status, (401, 403))
         self.assertNotIn("Set-Cookie", headers)
 
+    # T-460: the sign-in button of the window spends a bridge code on GET /api/whoami.
+    def test_t460_a_code_on_whoami_replaces_a_dead_cookie(self):
+        identity = cast(LocalIdentity, self.application.identity)
+        dead = {"Cookie": "quiltor_session=gone"}
+        status, headers, _ = self._get("/api/whoami", dead)
+        self.assertEqual(status, 401)
+
+        status, headers, _ = self._get(f"/api/whoami?code={identity.issue_open_code()}", dead)
+
+        self.assertEqual(status, 302)
+        self.assertEqual(headers.get("Location"), "/api/whoami")
+        cookie = self._cookie_from(headers)
+        status, _, body = self._get("/api/whoami", {"Cookie": cookie})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ok"])
+
+    def test_t460_a_spent_or_made_up_code_on_whoami_is_refused(self):
+        identity = cast(LocalIdentity, self.application.identity)
+        code = identity.issue_open_code()
+        self._get(f"/api/whoami?code={code}")
+
+        for path in (f"/api/whoami?code={code}", "/api/whoami?code=made-up"):
+            with self.subTest(path=path):
+                status, headers, _ = self._get(path)
+                self.assertEqual(status, 401)
+                self.assertNotIn("Set-Cookie", headers)
+
+    def test_t460_a_code_presented_with_a_live_cookie_is_spent_all_the_same(self):
+        # F-460s1-2: the button can be pressed when the cookie is already back.
+        identity = cast(LocalIdentity, self.application.identity)
+        cookie = self._open_with_code()
+        code = identity.issue_open_code()
+
+        status, _, _ = self._get(f"/api/whoami?code={code}", {"Cookie": cookie})
+        self.assertEqual(status, 200)
+
+        status, headers, _ = self._get(f"/api/whoami?code={code}")
+        self.assertEqual(status, 401, "the code stayed redeemable after it was presented")
+        self.assertNotIn("Set-Cookie", headers)
+
     def test_f269_14_the_owner_cookie_survives_a_browser_restart(self):
         """`quiltor run` restarts the browser: only cookies with Max-Age are reloaded."""
         identity = cast(LocalIdentity, self.application.identity)

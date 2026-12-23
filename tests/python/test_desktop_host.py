@@ -22,6 +22,16 @@ from quiltor.hosts.desktop.bridge import (
     SESSION_REOPEN,
     NativeBridge,
 )
+from quiltor.modules.identity.service import LocalIdentity
+
+
+
+def _local_identity() -> LocalIdentity:
+    """The identity the desktop window runs with, minus the database."""
+    return LocalIdentity(
+        cast(Any, SimpleNamespace(local_owner_id="owner")), MagicMock(), MagicMock(), "T0KEN"
+    )
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_SOURCE = REPO_ROOT / "src" / "quiltor" / "hosts" / "desktop" / "app.py"
@@ -262,18 +272,28 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(unsupported["error"]["code"], "native_bridge.unsupported_operation")
         self.assertEqual(malformed["error"]["code"], "file.invalid_payload")
 
-    def _reopen(self, bridge: NativeBridge, payload: Any = None):
+    ORIGIN = "http://127.0.0.1:8843"
+
+    def _reopen(self, bridge: NativeBridge, payload: Any = None, **request: Any):
         return bridge.invoke(
             {
                 **_fixture("session-reopen-request.v1.json"),
                 "payload": {} if payload is None else payload,
+                **request,
             }
         )
+
+    def _home_bridge(self, open_code=lambda: "code", address: Any = ..., **keywords: Any):
+        """A bridge whose window shows `address` (the app's own page unless said otherwise)."""
+        bridge = NativeBridge(self.capabilities, open_code=open_code, origin=self.ORIGIN, **keywords)
+        shown = f"{self.ORIGIN}/" if address is ... else address
+        bridge.attach(SimpleNamespace(get_current_url=lambda: shown))
+        return bridge
 
     def test_a_window_without_a_session_gets_a_fresh_open_code(self):
         # T-460: the sign-in button of a window whose cookie is gone asks for this.
         issued = iter(["first-code", "second-code"])
-        bridge = NativeBridge(self.capabilities, open_code=lambda: next(issued))
+        bridge = self._home_bridge(open_code=lambda: next(issued))
 
         first = self._reopen(bridge)
         second = self._reopen(bridge)
@@ -283,21 +303,96 @@ class NativeBridgeTests(unittest.TestCase):
         )
         self.assertEqual(second["result"], {"code": "second-code"})
 
-    def test_session_reopen_refuses_a_payload_and_a_host_without_codes(self):
-        bridge = NativeBridge(self.capabilities, open_code=lambda: "code")
+    def test_session_reopen_refuses_a_payload_that_is_not_an_empty_object(self):
+        bridge = self._home_bridge()
+
+        for payload in ({"code": "x"}, [], "", 0, False):
+            with self.subTest(payload=payload):
+                response = bridge.invoke(
+                    {**_fixture("session-reopen-request.v1.json"), "payload": payload}
+                )
+                self.assertEqual(response["error"]["code"], "session.invalid_payload")
+        missing = _fixture("session-reopen-request.v1.json")
+        del missing["payload"]
+        self.assertEqual(bridge.invoke(missing)["error"]["code"], "native_bridge.invalid_request")
+        self.assertEqual(
+            bridge.invoke({**missing, "payload": None})["error"]["code"], "session.invalid_payload"
+        )
+
+    def test_session_reopen_has_its_own_version_check(self):
+        response = self._reopen(self._home_bridge(), version=2)
+
+        self.assertEqual(response["error"]["code"], "native_bridge.unsupported_version")
+        self.assertEqual(response["id"], _fixture("session-reopen-request.v1.json")["id"])
+
+    def test_session_reopen_without_a_source_of_codes_is_unavailable(self):
+        window = SimpleNamespace(get_current_url=lambda: f"{self.ORIGIN}/")
+        for bridge in (
+            NativeBridge(self.capabilities, origin=self.ORIGIN),
+            NativeBridge(self.capabilities, open_code=lambda: "", origin=self.ORIGIN),
+            NativeBridge(self.capabilities, open_code=lambda: "code"),
+        ):
+            bridge.attach(window)
+            self.assertEqual(
+                self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
+            )
+
+    def test_session_reopen_waits_for_the_window(self):
+        bridge = NativeBridge(self.capabilities, open_code=lambda: "code", origin=self.ORIGIN)
+
+        response = self._reopen(bridge)
+
+        self.assertEqual(response["error"]["code"], "native_bridge.not_ready")
+        self.assertTrue(response["error"]["retryable"])
+
+    def test_session_reopen_gives_no_code_to_a_foreign_document(self):
+        # F-460s1-3: pywebview injects the bridge into whatever the window loads.
+        issued: list[str] = []
+
+        def issue() -> str:
+            issued.append("code")
+            return "code"
+
+        for address in (
+            "https://example.org/",
+            "http://127.0.0.1:9999/",
+            "http://127.0.0.1:8843.example.org/",
+            "http://127.0.0.1:8843@example.org/",
+            "https://127.0.0.1:8843/",
+            "file:///tmp/dropped.html",
+            "about:blank",
+            "",
+            None,
+        ):
+            with self.subTest(address=address):
+                response = self._reopen(self._home_bridge(open_code=issue, address=address))
+                self.assertEqual(response["error"]["code"], "native_bridge.capability_unavailable")
+        self.assertEqual(issued, [], "a code was issued before the address was checked")
+
+    def test_session_reopen_gives_no_code_when_the_window_cannot_say_where_it_is(self):
+        def broken() -> str:
+            raise RuntimeError("no web view yet")
+
+        bridge = NativeBridge(self.capabilities, open_code=lambda: "code", origin=self.ORIGIN)
+        bridge.attach(SimpleNamespace(get_current_url=broken))
 
         self.assertEqual(
-            self._reopen(bridge, {"code": "x"})["error"]["code"], "session.invalid_payload"
+            self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
         )
+        bridge.attach(SimpleNamespace())
         self.assertEqual(
-            self._reopen(self.bridge)["error"]["code"], "native_bridge.capability_unavailable"
-        )
-        self.assertEqual(
-            self._reopen(NativeBridge(self.capabilities, open_code=lambda: ""))["error"]["code"],
-            "native_bridge.capability_unavailable",
+            self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
         )
 
-    def test_the_window_bridge_is_given_the_identitys_open_codes(self):
+    def test_session_reopen_answers_from_any_page_of_the_app(self):
+        for address in (f"{self.ORIGIN}/", f"{self.ORIGIN}/#/figures", f"{self.ORIGIN}/?x=1"):
+            with self.subTest(address=address):
+                response = self._reopen(self._home_bridge(address=address))
+                self.assertEqual(response["result"], {"code": "code"})
+
+    def test_the_bridge_of_the_window_is_built_from_the_running_identity(self):
+        # F-460-1: what main() passes, pinned by what it calls; the code itself is proven below
+        # with the real identity, and the whole way in the window smoke (tests/desktop).
         create = next(
             node
             for node in ast.walk(_main_function())
@@ -305,7 +400,29 @@ class NativeBridgeTests(unittest.TestCase):
             and isinstance(node.func, ast.Name)
             and node.func.id == "NativeBridge"
         )
-        self.assertIn("open_code", [keyword.arg for keyword in create.keywords])
+        given = {keyword.arg: ast.unparse(keyword.value) for keyword in create.keywords}
+        self.assertEqual(given["open_code"], "bridge_open_code(web_application.identity)")
+        self.assertEqual(given["origin"], "bridge_origin(port)")
+
+    def test_the_open_code_of_the_bridge_is_one_the_identity_will_redeem_once(self):
+        identity = _local_identity()
+        source = app.bridge_open_code(identity)
+
+        assert source is not None
+        code = source()
+
+        self.assertNotEqual(code, identity.token, "the process token must not leave the process")
+        self.assertTrue(code)
+        self.assertTrue(identity._redeem_open_code(code))
+        self.assertFalse(identity._redeem_open_code(code))
+        self.assertNotEqual(source(), code)
+
+    def test_an_identity_without_codes_gives_the_bridge_none(self):
+        self.assertIsNone(app.bridge_open_code(SimpleNamespace()))
+
+    def test_the_origin_is_the_loopback_page_of_the_chosen_port(self):
+        self.assertEqual(app.bridge_origin(8843), self.ORIGIN)
+        self.assertTrue(app.owner_url(8843, SimpleNamespace()).startswith(f"{self.ORIGIN}/"))
 
     def test_the_next_export_starts_where_the_last_one_landed(self):
         folder = self.home / "Manuskripte"
