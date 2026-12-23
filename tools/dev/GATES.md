@@ -107,9 +107,10 @@ container is the boundary.
   `--amd64` is red there by design: the CI's images are x64.
 - On an x64 host the plain image, built from this Dockerfile, already has the CI's architecture.
   It needs neither `--amd64` nor the second image and the second `npm ci`.
-- A tag is what was last built under it, not what the Dockerfile says now. On 2026-12-23 only
-  `quiltor-gates:amd64` was built on Ubuntu 24.04; `quiltor-gates`, which every plain run uses, was
-  still the image on Debian 12. Until it is rebuilt a plain run is no proof for Ubuntu 24.04. To see
+- A tag is what was last built under it, not what the Dockerfile says now. **Rebuild owed**
+  (2026-12-23): `quiltor-gates`, which every plain run uses, is still the image on Debian 12, so a
+  plain run is no proof for Ubuntu 24.04. `quiltor-gates:amd64` is on Ubuntu 24.04 but older than
+  the digest pin of the Node image. No image has been built from the Dockerfile as it stands. To see
   what a tag holds: `docker run --rm --pull=never --network none quiltor-gates head -1 /etc/os-release`.
 - gate.mjs never pulls: a missing image ends the run with an error.
 
@@ -120,12 +121,20 @@ node tools/dev/gate.mjs --print-build            # prints the docker build comma
 node tools/dev/gate.mjs --print-build --amd64    # the same for quiltor-gates:amd64
 ```
 
-**A build replaces the tag for every session on this machine.** The plain tag serves all ordinary
-gate runs: rebuild it only when no one depends on its present content, announce it first, and prove
-the new image with `npm run check` at once. The first build of the plain tag on Ubuntu 24.04 is not
-proven yet; only the `--amd64` build is.
+**A build replaces the tag for every session on this machine**, and the plain tag serves all ordinary
+gate runs. So, one build after another, each announced first:
 
-Run the printed command from the main checkout. The base is Ubuntu 24.04 as on the CI runners; it
+1. Print and run the command in the same checkout, one whose `tools/dev/gates.Dockerfile` holds
+   everything the present image has: a worktree at the head of the release branch.
+2. Before the build, keep the way back: `docker tag quiltor-gates quiltor-gates:previous` (or
+   `docker tag quiltor-gates:amd64 quiltor-gates:amd64-previous`). To go back, tag the other way
+   round. Remove nothing until the new image is proven.
+3. Prove the new image at once. Plain: `npm run check`, the window smoke once the image carries its
+   packages, one backend module and one product spec, which `npm run check` does not run.
+   `--amd64`: the visual baselines below.
+4. Correct the "Rebuild owed" note above in the task that did the build.
+
+The base is Ubuntu 24.04 as on the CI runners; it
 and the Node image are pinned by digest in `distribution/containers/base-images.json`.
 `QUILTOR_GATES_PYTHON=<x.y.z>` switches the Python image (default: `releaseToolchains.python` of toolchains.json, 3.12.10, D-572). A new
 Playwright, Rust or Node version means a rebuild of **both** tags, each with its downloads: report it

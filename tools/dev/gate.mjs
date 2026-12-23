@@ -671,12 +671,21 @@ export function buildArgs({
     RUFF_VERSION: toolchains.pythonBuildTools?.ruff,
     HATCHLING_VERSION: toolchains.pythonBuildTools?.hatchling,
   };
-  for (const [k, v] of Object.entries(values)) {
+  // The line is printed to be pasted into a shell: no value may carry anything a shell reads. The
+  // Node version is no build argument, but the expected name of its image is made from it.
+  for (const [k, v] of [["NODE_IMAGE (its version)", node], ...Object.entries(values)]) {
     if (!v || !/^[\w.]+$/.test(v))
       throw new Error(`build arg ${k} could not be read from its source (${v})`);
   }
   // Name and tag as expected, pinned by digest. The node tag must carry the version
   // toolchains.json names, so the two files cannot drift apart unnoticed.
+  const pinnedNode = /^node:([\w.]+)-bookworm-slim@/.exec(baseImages?.nodeBuild?.reference)?.[1];
+  if (pinnedNode && pinnedNode !== node) {
+    throw new Error(
+      `build arg NODE_IMAGE: distribution/containers/base-images.json pins Node ${pinnedNode}, ` +
+        `distribution/toolchains.json names ${node}; change both together`,
+    );
+  }
   const images = {
     UBUNTU_IMAGE: [baseImages?.webRuntime?.reference, "ubuntu:24.04"],
     NODE_IMAGE: [baseImages?.nodeBuild?.reference, `node:${node}-bookworm-slim`],

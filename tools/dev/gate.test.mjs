@@ -839,13 +839,24 @@ test("gate prints no build line with a base image that is not pinned as expected
     undefined,
     "node:22.23.2-bookworm-slim",
     `node:22.23.2-bookworm${digest}`,
-    `node:22x23.2-bookworm-slim${digest}`,
+    `node:22.23.2-alpine${digest}`,
     `${nodeImage} --push`,
   ]) {
     assert.throws(() => build(images(ubuntu, bad)), /NODE_IMAGE could not be read/, bad);
   }
   // The pinned image and toolchains.json must name the same Node.
-  assert.throws(() => build(images(ubuntu, nodeImage), "22.23.3"), /NODE_IMAGE could not be read/);
+  assert.throws(
+    () => build(images(ubuntu, nodeImage), "22.23.3"),
+    /base-images\.json pins Node 22\.23\.2, .*toolchains\.json names 22\.23\.3/,
+  );
+  // Both files agree, but on something that is no version: the line is pasted into a shell.
+  for (const odd of ["22.23.2 $(id)", "22.23.2; touch /tmp/x; echo ", undefined, ""]) {
+    assert.throws(
+      () => build(images(ubuntu, `node:${odd}-bookworm-slim${digest}`), odd ?? null),
+      /NODE_IMAGE \(its version\) could not be read/,
+      `version ${odd}`,
+    );
+  }
 });
 
 test("gate --amd64 builds and runs a separate linux/amd64 image with its own node_modules", () => {
@@ -1671,6 +1682,10 @@ test("gate as a process: a plain and an --amd64 run ask, fill, run and log their
     assert.match(log[0], /^SHA .* start .* cmd: the-command$/);
     assert.equal(log[1], `image ${image} id-of-${image} platform-of-id-of-${image}`);
     assert.equal(log[2], "output of the command");
+    assert.ok(
+      calls.includes(`image inspect -f {{.Os}}/{{.Architecture}} id-of-${image}`),
+      "asks the platform of the image behind the container",
+    );
     const printed = spawnSync(process.execPath, [script, "--print-build", ...flag], {
       encoding: "utf8",
     });
