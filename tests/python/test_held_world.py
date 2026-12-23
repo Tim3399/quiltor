@@ -30,6 +30,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     damaged_worlds,
     set_aside,
     world_catalog,
+    world_state,
 )
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.platform import system
@@ -861,6 +862,61 @@ class HeldWorldTests(_World, unittest.TestCase):
                     for path in self.paths.worlds.glob(f"{self.database.name}*.orphan-*")
                 }
                 self.assertEqual(kept, content)
+                self.assertEqual(self._restore("local", backup)[0], 200)
+                self.assertEqual(self._text(), TEXT)
+
+    def _linked_empty_database(self, name: str) -> Path:
+        """A link at the world's place to a database elsewhere that holds only its header."""
+
+        target = Path(self.paths.data) / f"elsewhere-{name}-{self.world}.sqlite3"
+        connect(target).close()
+        try:
+            os.symlink(target, self.database)
+        except OSError:
+            self.skipTest("cannot create a file symlink on this machine")
+        return target
+
+    def test_a_linked_world_with_a_log_or_journal_is_not_empty(self) -> None:
+        """T-611: the sidecars of a linked world lie beside its target or beside the link."""
+        for place in ("target", "link"):
+            for suffix in ("-wal", "-journal"):
+                with self.subTest(place=place, suffix=suffix):
+                    self._make()
+                    self.database.unlink()
+                    target = self._linked_empty_database(f"{place}{suffix}")
+                    self.assertTrue(world_state.is_empty_database(self.database))
+                    sidecar = Path(f"{target if place == 'target' else self.database}{suffix}")
+                    sidecar.write_bytes(b"X: something. " * 40)
+                    self.assertFalse(world_state.is_empty_database(self.database))
+
+    def test_a_linked_world_with_an_open_journal_keeps_its_link(self) -> None:
+        """T-611: kept like a plain file (D-641): the link is renamed, never removed."""
+        journal = b"J: an open rollback journal. " * 40
+        for place in ("target", "link"):
+            with self.subTest(place):
+                self._make()
+                backup = self._keep_backup()
+                self._damage("header")
+                damaged_worlds.put_aside(self.world, self.paths)
+                target = self._linked_empty_database(place)
+                Path(f"{target if place == 'target' else self.database}-journal").write_bytes(
+                    journal
+                )
+
+                self.assertIs(self._listed()[self.world].get("damaged"), True)
+
+                orphans = [
+                    path
+                    for path in self.paths.worlds.glob(f"{self.database.name}.orphan-*")
+                    if path.is_symlink()
+                ]
+                self.assertEqual(len(orphans), 1, "the link was removed")
+                self.assertEqual(orphans[0].resolve(), target.resolve())
+                if place == "target":
+                    kept = Path(f"{target}-journal")
+                else:
+                    (kept,) = self.paths.worlds.glob(f"{self.database.name}-journal.orphan-*")
+                self.assertEqual(kept.read_bytes(), journal)
                 self.assertEqual(self._restore("local", backup)[0], 200)
                 self.assertEqual(self._text(), TEXT)
 
