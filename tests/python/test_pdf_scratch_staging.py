@@ -34,7 +34,8 @@ from quiltor.infrastructure.platform.restore_staging import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-TEXT = b"private manuscript text"
+#: Draws text, as a book PDF does: the wkwebview renderer refuses one that does not.
+TEXT = b"stream\n(private manuscript text) Tj\nendstream"
 PAPER = (148.0, 210.0)
 
 
