@@ -78,12 +78,29 @@ class _Page(BaseHTTPRequestHandler):
         pass
 
 
+def _close_modal_alerts() -> None:
+    """Main thread. A print AppKit cannot finish raises a modal alert ("Error while printing"),
+    which holds the main thread until someone answers it: close it, so no dialog stays behind."""
+    import AppKit
+    import Foundation
+
+    def close(_timer: object) -> None:
+        if AppKit.NSApp().modalWindow() is not None:
+            print("closed a modal AppKit alert", file=sys.stderr, flush=True)
+            AppKit.NSApp().abortModal()
+
+    timer = Foundation.NSTimer.timerWithTimeInterval_repeats_block_(0.3, True, close)
+    Foundation.NSRunLoop.currentRunLoop().addTimer_forMode_(timer, AppKit.NSModalPanelRunLoopMode)
+
+
 def _run_in_app(work: Callable[[str], None], on_turn: Callable[[], None] | None = None) -> None:
     """Run `work` off the main thread while the main thread runs AppKit's loop, as the app does."""
     import AppKit
     import Foundation
 
     AppKit.NSApplication.sharedApplication()
+    if on_turn:
+        _close_modal_alerts()
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failures: list[BaseException] = []
