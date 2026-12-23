@@ -75,16 +75,22 @@ test matrix and the release gate are green. To hold a release back, return
 
 A fix pushed to `main` after a red release releases again without a dispatch,
 because the tag `v<VERSION>` does not exist yet. If the stopped publisher left a
-draft release behind, delete that draft first: it blocks the next release until
-it is deleted. Without a new commit:
+draft release behind, delete that draft before you push the fix: it names the old
+commit and blocks the publisher of the new one.
 
-"Re-run failed jobs" continues the same run at the same commit: the called test
-matrix, the artifact jobs that waited for it and `release-manifest` run again,
-and `release-manifest` re-checks the `main` head and the version tag first. The
-publisher re-checks both once more. A re-run uses the privileges of the actor who
-first triggered the run; for a release that is the person who pushed or
-dispatched, which is no problem here, but it is the reason a re-run cannot
-widen what a job may do. Re-runs end after 30 days and after 50 attempts.
+Without a new commit, "Re-run failed jobs" continues a red run at the same
+commit. On a red Release Publish run keep the draft: only the publisher runs
+again, resumes the draft and uploads the assets once more. It stops if the draft
+holds a file that the manifest does not name, or if several releases are named
+`v<VERSION>`; delete what is too much first. On a red Release Build run the
+called test matrix, the artifact jobs that waited for it and `release-manifest`
+run again, and `release-manifest` re-checks the `main` head and the version tag
+first. The publisher re-checks both once more. If it stops because `v<VERSION>`
+is tagged on another revision, delete the wrong tag, then re-run. A re-run uses
+the privileges of the actor who first triggered the run; for a release that is
+the person who pushed or dispatched, which is no problem here, but it is the
+reason a re-run cannot widen what a job may do. Re-runs end after 30 days and
+after 50 attempts.
 
 ### Orphaned hand-off images
 

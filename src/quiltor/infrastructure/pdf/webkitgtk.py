@@ -22,22 +22,19 @@ and pywebview already owns one.
 from __future__ import annotations
 
 import queue
-import tempfile
 from pathlib import Path
 
 from quiltor.infrastructure.pdf.book_document import PAPER_GEOMETRY_JS, validate_paper_mm
 from quiltor.infrastructure.pdf.hidden_window import printable_window
+from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 
 def render(url: str, timeout: int = 90) -> bytes:
     with printable_window(url, timeout) as window:
         paper_mm = validate_paper_mm(window.evaluate_js(PAPER_GEOMETRY_JS))
-        target = Path(tempfile.mkstemp(suffix=".pdf")[1])
-        try:
+        with pdf_scratch() as target:
             _print(window, target, timeout, paper_mm)
             data = target.read_bytes()
-        finally:
-            target.unlink(missing_ok=True)
     if not data:
         raise RuntimeError("PDF export produced an empty file.")
     return data
