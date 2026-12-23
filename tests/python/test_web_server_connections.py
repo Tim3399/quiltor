@@ -777,7 +777,7 @@ class InterruptedAcceptTests(unittest.TestCase):
 
 ENTRY = str(ROOT / "apps" / "web" / "server.py")
 # The entry script as Docker starts it, with a stop signal while it imports the application.
-SIGTERM_DURING_THE_IMPORTS = f"""
+SIGNAL_DURING_THE_IMPORTS = f"""
 import runpy, signal, sys
 
 
@@ -785,8 +785,8 @@ class Signal:
     def find_spec(self, name, path, target=None):
         if name == "quiltor.bootstrap.web":
             sys.meta_path.remove(self)
-            print("SIGTERM in the imports", flush=True)
-            signal.raise_signal(signal.SIGTERM)
+            print("signal in the imports", flush=True)
+            signal.raise_signal(signal.SIGNAL)
 
 
 sys.meta_path.insert(0, Signal())
@@ -803,7 +803,7 @@ prepare = WebApplication.prepare
 
 def slow(application):
     print("preparing", flush=True)
-    time.sleep(1)
+    time.sleep(SECONDS)
     prepare(application)
     print("prepared", flush=True)
 
@@ -826,77 +826,132 @@ from quiltor.hosts.web import server
 server.run(port=0, no_open=True)
 """
 )
-# Seconds from the start of the process to the signal. Before the entry script's first lines,
-# no Python code can hold a signal: measured in the gate, 0.02 to 0.07 s after the start on a
-# quiet machine and up to 0.28 s with four busy loops on two cpus. These stay clear of that.
-EARLY_SECONDS = (0.4, 0.5)
+WAYS = (("entry script", SLOW_ENTRY), ("run", SLOW_RUN))
+# Another process that is starting on the same data folder, and does not get done.
+HOLD_START_LOCK = """
+import sys, time
+from pathlib import Path
+from quiltor.infrastructure.platform.process_presence import start_lock
+
+with start_lock(Path(sys.argv[1])) as held:
+    print(held, flush=True)
+    time.sleep(120)
+"""
 
 
 @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
 class EarlyStopSignalTests(unittest.TestCase):
     """A stop signal while the server is still starting (T-615)."""
 
-    def start(self, arguments: list[str]) -> tuple[subprocess.Popen[bytes], Path]:
+    def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        root = Path(temporary.name)
-        environment = {
+        self.root = Path(temporary.name)
+        self.log = self.root / "server.log"
+        self.environment = {
             **os.environ,
-            "QUILTOR_HOME": str(root),
+            "QUILTOR_HOME": str(self.root),
             "QUILTOR_HOST": "127.0.0.1",
             "PYTHONPATH": str(ROOT / "src"),
             "PYTHONUNBUFFERED": "1",
         }
-        log = root / "server.log"
-        with log.open("wb") as output:
+
+    def start(self, arguments: list[str]) -> subprocess.Popen[bytes]:
+        with self.log.open("wb") as output:
             process = subprocess.Popen(
                 [sys.executable, *arguments],
                 cwd=ROOT,
-                env=environment,
+                env=self.environment,
                 stdout=output,
                 stderr=subprocess.STDOUT,
             )
         self.addCleanup(process.wait, 20)
         self.addCleanup(process.kill)
-        return process, log
+        return process
 
-    def assert_stopped(self, process: subprocess.Popen[bytes], log: Path) -> str:
+    def text(self) -> str:
+        return self.log.read_text(errors="replace")
+
+    def wait_for(self, words: str, process: subprocess.Popen[bytes]) -> None:
+        deadline = time.monotonic() + 60
+        while words not in self.text():
+            self.assertIsNone(process.poll(), self.text())
+            self.assertLess(time.monotonic(), deadline, self.text())
+            time.sleep(0.01)
+
+    def assert_stopped(self, process: subprocess.Popen[bytes]) -> str:
         try:
             code = process.wait(timeout=20)
         except subprocess.TimeoutExpired:
-            self.fail("The stop signal was swallowed:\n" + log.read_text(errors="replace"))
-        text = log.read_text(errors="replace")
+            self.fail("The stop signal was swallowed:\n" + self.text())
+        text = self.text()
         self.assertEqual(code, 0, text[-4000:])
         self.assertIn("Stopped. Your work is stored in data/", text)
         return text
 
-    def test_a_sigterm_shortly_after_the_process_start_ends_orderly(self):
-        for seconds in EARLY_SECONDS:
-            with self.subTest(seconds=seconds):
-                process, log = self.start([ENTRY, "0", "--no-open"])
-                time.sleep(seconds)
-                process.send_signal(signal.SIGTERM)
-                self.assert_stopped(process, log)
+    def test_a_stop_signal_during_the_imports_of_the_entry_script_ends_orderly(self):
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                script = SIGNAL_DURING_THE_IMPORTS.replace("SIGNAL)", number.name + ")")
+                text = self.assert_stopped(self.start(["-c", SIGNAL_DEFAULTS + script]))
+                self.assertIn("signal in the imports", text)
+                # The start ended before the application was built.
+                self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["server.log"])
 
-    def test_a_sigterm_during_the_imports_of_the_entry_script_ends_orderly(self):
-        process, log = self.start(["-c", SIGTERM_DURING_THE_IMPORTS])
-        self.assertIn("SIGTERM in the imports", self.assert_stopped(process, log))
-
-    def test_a_stop_signal_during_a_slow_migration_ends_orderly(self):
-        for way, code in (("entry script", SLOW_ENTRY), ("run", SLOW_RUN)):
+    def test_a_stop_signal_during_a_migration_ends_the_start_after_it(self):
+        for way, code in WAYS:
             for number in STOP_SIGNALS:
                 with self.subTest(way=way, signal=number.name):
-                    process, log = self.start(["-c", SIGNAL_DEFAULTS + code])
-                    deadline = time.monotonic() + 60
-                    while "preparing" not in log.read_text(errors="replace"):
-                        self.assertIsNone(process.poll(), log.read_text(errors="replace"))
-                        self.assertLess(time.monotonic(), deadline)
-                        time.sleep(0.01)
+                    script = code.replace("SECONDS", "1")
+                    process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                    self.wait_for("preparing", process)
                     signalled = time.monotonic()
                     process.send_signal(number)
-                    # The migration is not cut short.
-                    self.assertIn("prepared", self.assert_stopped(process, log))
+                    text = self.assert_stopped(process)
                     self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+                    # The migration is not cut short, and nothing is opened after it.
+                    self.assertIn("prepared", text)
+                    self.assertNotIn("Address", text)
+
+    def test_a_second_stop_signal_ends_a_start_that_hangs_at_once(self):
+        for way, code in WAYS:
+            for first, second in ((signal.SIGTERM, signal.SIGTERM), (signal.SIGINT, signal.SIGINT)):
+                with self.subTest(way=way, signal=second.name):
+                    script = code.replace("SECONDS", "30")
+                    process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                    self.wait_for("preparing", process)
+                    process.send_signal(first)
+                    self.wait_for("A second signal ends it at once.", process)
+                    signalled = time.monotonic()
+                    process.send_signal(second)
+                    self.assertEqual(process.wait(timeout=20), -second, self.text())
+                    self.assertLess(time.monotonic() - signalled, 1)
+                    self.assertNotIn("prepared", self.text())
+
+    def test_a_stop_signal_cuts_the_wait_for_another_start_short(self):
+        holder = subprocess.Popen(
+            [sys.executable, "-c", HOLD_START_LOCK, str(self.root / "data")],
+            cwd=ROOT,
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(holder.communicate, timeout=20)
+        self.addCleanup(holder.kill)
+        assert holder.stdout is not None
+        self.assertEqual(holder.stdout.readline().strip(), "True")
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                # Held up while the application is built: the start lock is taken there first.
+                script = SIGNAL_DURING_THE_IMPORTS.replace("signal.raise_signal(signal.SIGNAL)", "")
+                process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                self.wait_for("signal in the imports", process)
+                time.sleep(1)
+                self.assertIsNone(process.poll(), self.text())
+                signalled = time.monotonic()
+                process.send_signal(number)
+                self.assertNotIn("Address", self.assert_stopped(process))
+                self.assertLess(time.monotonic() - signalled, 1)
 
 
 class StopSignalHoldTests(unittest.TestCase):

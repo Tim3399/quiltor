@@ -59,10 +59,11 @@ import time
 import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+from quiltor import start_stop
 from quiltor.application import (
     ApplicationError,
     PdfRendererError,
@@ -1531,11 +1532,11 @@ def _stop_on_signals(server: Server) -> Iterator[None]:
     The handler raises nothing: an exception would land wherever the main thread is, in the
     start of a handler thread, in a weak reference callback that drops it or in the cleanup.
     A further signal therefore does not cut the cleanup short either. A signal that came
-    during the start, before there was a server to ask, is passed on (T-615).
+    after the last step boundary of the start is passed on (T-615).
     """
     previous = stop_signals.catch(server.request_stop)
     try:
-        if stop_signals.asked():
+        if start_stop.asked():
             server.request_stop()
         yield
     finally:
@@ -1552,89 +1553,96 @@ def run(
     on_listening: Callable[[], None] = lambda: None,
 ) -> None:
     force_utf8_streams()
-    app = application or build_web_application()
-    try:
-        with app.starting():
-            app.prepare()
-            app.assistant_jobs.prepare_store()
-    except BaseException:
-        app.close()
-        raise
-    url = f"http://localhost:{port}/"
-
-    print()
-    print(f"  Quiltor · Writing workspace · v{app.version}")
-    print("  " + "─" * 52)
-    print(f"  Address    {url}")
-    # The worlds directory, not a single database file: there is no process-wide
-    # open world any more, so "the" database is not a thing this process has.
-    print(f"  Worlds      {app.application.worlds.worlds_directory}")
-    print(f"  Backups     {app.backups_directory}")
-    # Always printed: there is always an identity, and which one is in force is
-    # the single most useful thing to know about a running instance. Never the
-    # token -- a secret on a terminal is a secret in a scrollback buffer.
-    if app.identity.multi_user:
-        print(f"  Identity    Keycloak ({app.identity.auth.issuer})")
-    else:
-        print("  Identity    local (one user)")
-        if no_open and not getattr(app.identity, "trust_loopback", True):
-            # Nothing was opened, and the port alone no longer signs anyone in (S269-4).
-            print("  Sign-in     open the address with ?token=<token> (see --print-token)")
-    if print_token:
-        # Only ever on request (--print-token), and only for this process: the
-        # token dies with it, so a copied line is not a lasting credential.
-        token = getattr(app.identity, "token", "")
-        print(
-            f"  Token       {token}"
-            if token
-            else "  Token       — this instance has no local identity"
-        )
-    print("  Stop        Ctrl+C")
-    print("  " + "─" * 52)
-    print()
-
-    if not no_open:
-        # Opened with a one-time open code, never the process token (S269-4, F-269-11):
-        # the launched browser's command line is visible to every account on the
-        # machine, and the code is spent on the first request and short-lived anyway.
-        # --print-token is there for whoever needs the token itself.
-        opened = url
-        if not getattr(app.identity, "trust_loopback", True):
-            issue = getattr(app.identity, "issue_open_code", None)
-            code = str(issue()) if callable(issue) else ""
-            opened = f"{url}?code={quote(code, safe='')}"
-        threading.Timer(0.6, lambda: webbrowser.open(opened)).start()
-
-    try:
-        # Defaults to loopback-only, matching the local single-user tool's security
-        # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
-        # loopback interface isn't reachable through Docker's port forwarding at all
-        # — the reverse proxy in front of it is what actually restricts exposure.
-        httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
-    except OSError as exc:
-        print(f"  ! Port {port} is unavailable ({exc}).")
-        print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
-        app.close()
-        raise PortUnavailable(1) from None
-    except BaseException:
-        app.close()
-        raise
-    with _stop_on_signals(httpd):
+    app = application
+    browser: threading.Timer | None = None
+    # The server's handler stays until the cleanup is through, so it is left last (T-451).
+    with ExitStack() as server_signals:
         try:
+            app = app or build_web_application()
+            with app.starting():
+                app.prepare()
+                start_stop.checkpoint()
+                app.assistant_jobs.prepare_store()
+            start_stop.checkpoint()
+            url = f"http://localhost:{port}/"
+
+            print()
+            print(f"  Quiltor · Writing workspace · v{app.version}")
+            print("  " + "─" * 52)
+            print(f"  Address    {url}")
+            # The worlds directory, not a single database file: there is no process-wide
+            # open world any more, so "the" database is not a thing this process has.
+            print(f"  Worlds      {app.application.worlds.worlds_directory}")
+            print(f"  Backups     {app.backups_directory}")
+            # Always printed: there is always an identity, and which one is in force is
+            # the single most useful thing to know about a running instance. Never the
+            # token -- a secret on a terminal is a secret in a scrollback buffer.
+            if app.identity.multi_user:
+                print(f"  Identity    Keycloak ({app.identity.auth.issuer})")
+            else:
+                print("  Identity    local (one user)")
+                if no_open and not getattr(app.identity, "trust_loopback", True):
+                    # Nothing was opened, and the port alone no longer signs anyone in (S269-4).
+                    print("  Sign-in     open the address with ?token=<token> (see --print-token)")
+            if print_token:
+                # Only ever on request (--print-token), and only for this process: the
+                # token dies with it, so a copied line is not a lasting credential.
+                token = getattr(app.identity, "token", "")
+                print(
+                    f"  Token       {token}"
+                    if token
+                    else "  Token       — this instance has no local identity"
+                )
+            print("  Stop        Ctrl+C")
+            print("  " + "─" * 52)
+            print()
+
+            if not no_open:
+                # Opened with a one-time open code, never the process token (S269-4, F-269-11):
+                # the launched browser's command line is visible to every account on the
+                # machine, and the code is spent on the first request and short-lived anyway.
+                # --print-token is there for whoever needs the token itself.
+                opened = url
+                if not getattr(app.identity, "trust_loopback", True):
+                    issue = getattr(app.identity, "issue_open_code", None)
+                    code = str(issue()) if callable(issue) else ""
+                    opened = f"{url}?code={quote(code, safe='')}"
+                browser = threading.Timer(0.6, lambda: webbrowser.open(opened))
+                browser.start()
+
+            try:
+                # Defaults to loopback-only, matching the local single-user tool's security
+                # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
+                # loopback interface isn't reachable through Docker's port forwarding at all
+                # — the reverse proxy in front of it is what actually restricts exposure.
+                httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
+            except OSError as exc:
+                print(f"  ! Port {port} is unavailable ({exc}).")
+                print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
+                raise PortUnavailable(1) from None
             with httpd as listening:
+                start_stop.checkpoint()
                 # Only a process that has its port touches jobs an earlier one left (T-437).
                 try:
                     app.assistant_jobs.start()
                 except (OSError, sqlite3.Error) as exc:
                     print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
                     sys.exit(1)
+                start_stop.checkpoint()
                 app.sweep_staging()
                 on_listening()
+                server_signals.enter_context(_stop_on_signals(listening))
                 listening.serve_forever()
+        except start_stop.StartStopped:
+            stop_signals.let_the_stop_run()
+            if browser is not None:
+                browser.cancel()
+            stop_signals.report_stopped()
         except KeyboardInterrupt:
-            print("\n  Stopped. Your work is stored in data/\n")
+            stop_signals.report_stopped()
         finally:
-            app.close()
+            if app is not None:
+                app.close()
 
 
 def main(*, application: WebApplication | None = None) -> None:
