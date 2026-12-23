@@ -538,6 +538,8 @@ class ChildByNameTests(unittest.TestCase):
         script = (
             "import importlib, importlib.util, sys\n"
             "import _isolation\n"
+            # It picks its macOS half by sys.platform, which is about to lie.
+            "import urllib.request\n"
             "from quiltor.infrastructure.pdf import wkwebview\n"
             "sys.platform = 'darwin'\n"
             "importlib.util.find_spec = lambda name, *rest: object()\n"
