@@ -110,6 +110,13 @@ class Running:
         self.process.stdin.flush()
         self.process.wait(timeout=30)
 
+    def terminate(self) -> float:
+        """Send what `docker stop` sends; say how many seconds the exit took."""
+        signalled = time.monotonic()
+        self.process.terminate()
+        self.process.wait(timeout=30)
+        return time.monotonic() - signalled
+
     def text(self) -> str:
         return self.log.read_text(encoding="utf-8", errors="replace")
 
@@ -244,6 +251,22 @@ class OneProcessTests(TwoProcessTestCase):
         self.assertEqual(self.presence_files(), [])
         server = self.started()
         # The closed runtime ended it, as before: not the restart.
+        self.assertEqual(server.state(world, job), ("failed", "runtime_unavailable"))
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+    def test_sigterm_ends_as_orderly_as_ctrl_c(self):
+        server = self.started()
+        world = server.world()
+        job, _ = server.running_job(world)
+        seconds = server.terminate()
+        self.assertEqual(server.process.returncode, 0, server.text())
+        # `docker stop` kills after 10 s; this stop, with a running job, was measured at
+        # 0.58 s and at up to 1.89 s under load. Half the grace period does not flake and
+        # turns red well before Docker would kill.
+        self.assertLess(seconds, 5, "the stop is too slow for `docker stop`")
+        self.assertIn("Stopped.", server.text())
+        self.assertEqual(self.presence_files(), [])
+        server = self.started()
         self.assertEqual(server.state(world, job), ("failed", "runtime_unavailable"))
 
 

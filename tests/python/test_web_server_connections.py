@@ -22,6 +22,8 @@ import tempfile
 import threading
 import time
 import unittest
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar, cast
@@ -56,6 +58,29 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 server.run(port=0, no_open=True)
 """
 INTERRUPTED_RUNS = 20
+# From the stop signal to the exit. `docker stop` kills after 10 s; a stop with a running
+# job was measured at 0.58 s and at up to 1.89 s under load. Half the grace period leaves
+# room for a loaded machine and still turns red well before Docker would kill (F-451s3-1).
+STOP_SECONDS = 5
+STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+# The review's probe: the signal arrives in Thread.start() of the first request, after the
+# handler thread has already finished.
+SIGTERM_IN_THREAD_START = (
+    """
+import signal, threading
+start = threading.Thread.start
+def interrupted(thread):
+    start(thread)
+    if "process_request_thread" in thread.name:
+        thread.join(10)
+        threading.Thread.start = start
+        print("SIGTERM in Thread.start", flush=True)
+        signal.raise_signal(signal.SIGTERM)
+        print("Thread.start went on", flush=True)
+threading.Thread.start = interrupted
+"""
+    + SERVE
+)
 
 # Construction-only tests pass no application; the server never routes a request.
 _NO_APPLICATION = cast(WebApplication, None)
@@ -514,11 +539,45 @@ class InterruptedAcceptTests(unittest.TestCase):
 
     @unittest.skipIf(os.name == "nt", "Windows has no SIGINT for another process")
     def test_ctrl_c_ends_a_server_that_is_busy_accepting_requests(self):
+        self.stop_busy_servers(signal.SIGINT)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+    def test_sigterm_ends_a_server_that_is_busy_accepting_requests(self):
+        self.stop_busy_servers(signal.SIGTERM)
+
+    @unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+    def test_sigterm_during_the_start_of_a_handler_thread_ends_the_server(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        process, log, port = self.start_server(Path(temporary.name), SIGTERM_IN_THREAD_START)
+        try:
+            # The first request brings the signal, so the stop takes no longer than from here.
+            asked = time.monotonic()
+            deadline = asked + 60
+            while process.poll() is None and time.monotonic() < deadline:
+                try:
+                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    try:
+                        connection.request("GET", "/api/version")
+                        connection.getresponse().read()
+                    finally:
+                        connection.close()
+                    break
+                except (OSError, http.client.HTTPException):
+                    time.sleep(0.05)
+            self.assert_stopped_orderly(Path(temporary.name), process, log, asked)
+            # The handler raised nothing into the start it arrived in.
+            self.assertIn("Thread.start went on", log.read_text(errors="replace"))
+        finally:
+            process.kill()
+            process.wait(timeout=20)
+
+    def stop_busy_servers(self, stop_signal: signal.Signals) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         for run in range(INTERRUPTED_RUNS):
             with self.subTest(run=run):
-                self.interrupt_a_busy_server(Path(temporary.name))
+                self.stop_a_busy_server(Path(temporary.name), stop_signal)
 
     def reported_port(self, process: subprocess.Popen, log: Path) -> int:
         """The port this server listens on, as it says so itself."""
@@ -532,7 +591,7 @@ class InterruptedAcceptTests(unittest.TestCase):
                 self.fail("The server never listened:\n" + text[-4000:])
             time.sleep(0.01)
 
-    def interrupt_a_busy_server(self, root: Path) -> None:
+    def start_server(self, root: Path, code: str) -> tuple[subprocess.Popen[bytes], Path, int]:
         environment = {
             **os.environ,
             "QUILTOR_HOME": str(root),
@@ -543,7 +602,7 @@ class InterruptedAcceptTests(unittest.TestCase):
         log = root / "server.log"
         with log.open("wb") as output:
             process = subprocess.Popen(
-                [sys.executable, "-c", SERVE],
+                [sys.executable, "-c", code],
                 cwd=ROOT,
                 env=environment,
                 stdout=output,
@@ -552,7 +611,25 @@ class InterruptedAcceptTests(unittest.TestCase):
         # Cleaned up even when the server never says that it listens.
         self.addCleanup(process.wait, 20)
         self.addCleanup(process.kill)
-        port = self.reported_port(process, log)
+        return process, log, self.reported_port(process, log)
+
+    def assert_stopped_orderly(
+        self, root: Path, process: subprocess.Popen[bytes], log: Path, signalled: float
+    ) -> None:
+        try:
+            code = process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("The stop signal was swallowed:\n" + log.read_text(errors="replace")[-4000:])
+        seconds = time.monotonic() - signalled
+        text = log.read_text(errors="replace")
+        self.assertEqual(code, 0, text[-4000:])
+        self.assertLess(seconds, STOP_SECONDS, "the stop is too slow for `docker stop`")
+        self.assertIn("Stopped. Your work is stored in data/", text)
+        presence = root / "data" / ".quiltor-processes"
+        self.assertEqual([p.name for p in presence.iterdir() if p.name != "start.lock"], [])
+
+    def stop_a_busy_server(self, root: Path, stop_signal: signal.Signals) -> None:
+        process, log, port = self.start_server(root, SERVE)
         stop = threading.Event()
         answered = threading.Semaphore(0)
 
@@ -575,20 +652,121 @@ class InterruptedAcceptTests(unittest.TestCase):
                 client.start()
             self.assertTrue(answered.acquire(timeout=60), log.read_text(errors="replace"))
             time.sleep(random.uniform(0.05, 0.25))
-            process.send_signal(signal.SIGINT)
-            try:
-                code = process.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                self.fail("Ctrl+C was swallowed:\n" + log.read_text(errors="replace")[-4000:])
-            text = log.read_text(errors="replace")
-            self.assertEqual(code, 0, text[-4000:])
-            self.assertIn("Stopped. Your work is stored in data/", text)
+            signalled = time.monotonic()
+            process.send_signal(stop_signal)
+            self.assert_stopped_orderly(root, process, log, signalled)
         finally:
             stop.set()
             process.kill()
             process.wait(timeout=20)
             for client in clients:
                 client.join(timeout=10)
+
+    def test_a_stop_signal_before_any_opcode_of_an_accept_ends_the_server(self):
+        """The handler raises nothing, wherever it arrives, and the loop ends itself."""
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name), self.traced_server(number) as httpd:
+                opcode = 0
+                while self.accept_with_signal(
+                    httpd, number, lambda _frame, seen, at=opcode: seen == at
+                ):
+                    opcode += 1
+                self.assertGreater(opcode, 100, "the accept path was not traced")
+
+    def test_a_stop_signal_in_a_weak_reference_callback_ends_the_server(self):
+        """Python drops an exception raised in the callback that forgets a finished thread
+        (F-602s1-1)."""
+
+        def in_the_callback(frame, _seen) -> bool:
+            code = frame.f_code
+            return code.co_name == "_remove" and code.co_filename.endswith("_weakrefset.py")
+
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name), self.traced_server(number) as httpd:
+                self.assertTrue(
+                    self.accept_with_signal(httpd, number, in_the_callback, let_it_raise=True),
+                    "the callback was not reached",
+                )
+
+    @contextmanager
+    def traced_server(self, number: signal.Signals) -> Iterator[server.Server]:
+        """A server that handles `number`, whose handler threads end as they start."""
+        application = SimpleNamespace(public_assets=Path.cwd())
+        httpd = server.Server(("127.0.0.1", 0), ProbeHandler, cast(WebApplication, application))
+        self.addCleanup(httpd.server_close)
+        start = threading.Thread.start
+
+        def start_and_finish(thread: threading.Thread) -> None:
+            start(thread)
+            thread.join(timeout=10)
+
+        # Below the server's handler. Whatever the calling shell left: Python's own for
+        # SIGINT; for SIGTERM a guard, since the default action would end the test runner.
+        self.unhandled: list[int] = []
+        below = (
+            signal.default_int_handler
+            if number == signal.SIGINT
+            else lambda received, _frame: self.unhandled.append(received)
+        )
+        previous = signal.signal(number, below)
+        try:
+            with (
+                patch.object(threading.Thread, "start", start_and_finish),
+                server._stop_on_signals(httpd),
+            ):
+                yield httpd
+        finally:
+            signal.signal(number, previous)
+
+    def accept_with_signal(
+        self, httpd: server.Server, number: int, here, *, let_it_raise: bool = False
+    ) -> bool:
+        """Accept one request and raise `number` before the first opcode `here` chooses.
+
+        Says whether there was such an opcode.
+        """
+        client = socket.create_connection(_address(httpd), timeout=10)
+        self.addCleanup(client.close)
+        client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        seen = 0
+        raised = False
+        handler_raised = False
+
+        def trace(frame, event, _argument):
+            nonlocal seen, raised, handler_raised
+            frame.f_trace_opcodes = True
+            if event == "opcode" and not raised:
+                if here(frame, seen):
+                    raised = True
+                    try:
+                        signal.raise_signal(number)
+                    except KeyboardInterrupt:
+                        handler_raised = True
+                        # Let into a lock region, it can leave the lock taken for good.
+                        if let_it_raise:
+                            raise
+                seen += 1
+            return trace
+
+        httpd.stop_requested = False
+        ended = False
+        try:
+            # CPython 3.12 sends opcode events only if a frame asked for them already.
+            sys._getframe().f_trace_opcodes = True
+            sys.settrace(trace)
+            try:
+                httpd._handle_request_noblock()  # pyright: ignore[reportAttributeAccessIssue]
+            finally:
+                sys.settrace(None)
+            httpd.service_actions()
+        except KeyboardInterrupt:
+            ended = True
+        client.close()
+        self.assertEqual(self.unhandled, [], "the server installed no handler for the signal")
+        if not let_it_raise:
+            self.assertFalse(handler_raised, f"the handler raised before opcode {seen - 1}")
+        self.assertEqual(ended, raised, f"the signal before opcode {seen - 1} was lost")
+        return raised
 
 
 if __name__ == "__main__":
