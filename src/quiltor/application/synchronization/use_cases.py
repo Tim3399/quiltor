@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import tempfile
 import threading
 import uuid
 from contextlib import AbstractContextManager, nullcontext, suppress
@@ -729,7 +728,7 @@ class SynchronizationUseCases:
                 cached_blobs[digest] = self._remote.fetch_blob(context, digest, authorization)
             return cached_blobs[digest]
 
-        with tempfile.TemporaryDirectory() as raw:
+        with self._history.world_copy_staging() as raw:
             # macOS commonly returns temporary paths below /var, which is a symlink to
             # /private/var. Resolve this trusted, freshly created root before handing its
             # descendants to the snapshot store's link/reparse safety boundary.
