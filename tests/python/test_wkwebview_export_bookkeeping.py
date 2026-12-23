@@ -24,7 +24,7 @@ from quiltor.infrastructure.pdf import wkwebview
 
 
 def _pdf(content: bytes) -> bytes:
-    head = b"%PDF-1.3\n1 0 obj\n<< /Filter /FlateDecode >>\nstream\n"
+    head = b"%PDF-1.3\n1 0 obj\n<<>>\nstream\n"
     return head + zlib.compress(content) + b"\nendstream\nendobj\n%%EOF\n"
 
 
