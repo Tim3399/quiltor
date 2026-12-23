@@ -88,7 +88,7 @@ def _owner_alive(owner: dict[str, object]) -> bool:
     if process_start(pid) in (UNREADABLE, owner["started"]):
         return True
     # A 3.26.3 process still running beside this one wrote its own form.
-    return process_start_unpinned(pid) == owner["started"]
+    return process_start_unpinned(pid) in (UNREADABLE, owner["started"])
 
 
 @contextmanager

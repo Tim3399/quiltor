@@ -363,7 +363,8 @@ def _create_workspace(runtime: Path) -> Path:
 def _sweep_workspaces(runtime: Path) -> None:
     """Remove what a killed installation left; one that still runs keeps its folder.
 
-    Nothing younger than a day goes: a process of another version may name itself differently.
+    While its pid runs, nothing younger than a day goes: a process of another version may name
+    itself differently.
     """
     for item in list(runtime.iterdir()):
         owner = WORKSPACE_NAME.fullmatch(item.name)
@@ -373,15 +374,16 @@ def _sweep_workspaces(runtime: Path) -> None:
             age = time.time() - item.stat().st_mtime
         except OSError:
             continue
-        if age < MIN_AGE_SECONDS:
-            continue
         pid = int(owner[1])
         running = _process_token(pid)
+        if running is not None and age < MIN_AGE_SECONDS:
+            continue
         unknown = running == PROCESS_START_UNREADABLE or owner[2] == "0" * 12
         if running is None or (
             running != owner[2]
             and not unknown
-            and _token_of(process_start_unpinned(pid)) != owner[2]
+            and _token_of(process_start_unpinned(pid))
+            not in (PROCESS_START_UNREADABLE, owner[2])
         ):
             shutil.rmtree(item, ignore_errors=True)
 
