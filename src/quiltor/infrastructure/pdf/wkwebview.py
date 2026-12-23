@@ -238,9 +238,9 @@ def _navigation_delegate():
             self.results.put(("error", f"Could not load the page: {error}"))
 
         def webViewWebContentProcessDidTerminate_(self, view):
-            # A running print still ends as a success, with blank pages. That print reports
-            # this when it finishes: an earlier report would let the caller remove the scratch
-            # file under the print, and AppKit then blocks the main thread with an alert.
+            # A running print still ends as a success, with blank pages. That print's end
+            # reports this: one answer, once AppKit is done. A caller who leaves earlier at
+            # its time limit is safe too, the folder stays with the print (_Scratch).
             self.export.content_process_ended = True
             if not self.export.printing:
                 self.results.put(("error", CONTENT_PROCESS_ENDED))

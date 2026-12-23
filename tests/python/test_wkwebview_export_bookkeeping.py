@@ -300,6 +300,20 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.drain()
         self.assertFalse(folder.exists(), "left behind after the print ended")
 
+    def test_a_removal_that_fails_at_the_prints_end_still_reports_and_releases(self):
+        page = self.give_up_at("print")
+        self.drain()
+        # Nobody waits any more, so the report is only seen in the queue itself.
+        reports = page.sinks[0].results
+        failing = patch.object(
+            tempfile.TemporaryDirectory, "cleanup", side_effect=PermissionError("in use")
+        )
+        with failing:
+            page.call_back(success=False)
+            self.drain()
+        self.assertEqual(reports.qsize(), 1, "the print's end reported nothing")
+        self.assertEqual(self.alive, {})
+
     def test_an_export_given_up_without_a_print_removes_its_folder_at_once(self):
         self.give_up_at("geometry")
         self.assertEqual(list(self.temp.iterdir()), [])
@@ -309,6 +323,8 @@ class ExportBookkeepingTests(unittest.TestCase):
         # The answer arrives before the main queue has heard that the caller gave up.
         page.answer(PAPER)
         self.assertEqual(page.sinks, [], "a print started into a removed folder")
+        self.drain()
+        self.assertEqual(self.alive, {}, "kept for a print that never started")
 
     def test_a_refused_print_keeps_nothing(self):
         self.holds = "refused"
@@ -369,6 +385,7 @@ class ExportBookkeepingTests(unittest.TestCase):
             wkwebview.render("http://127.0.0.1:1/", timeout=0)
         self.drain()
         self.assertEqual(self.alive, {})
+        self.assertEqual(list(self.temp.iterdir()), [])
         return self.pages[-1]
 
     def test_a_print_whose_content_process_ended_is_no_success(self):
@@ -389,7 +406,7 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.assertEqual(self.export(), PDF)
 
     def test_the_end_during_a_print_is_left_to_that_print_to_report(self):
-        # An earlier report would remove the scratch file under the running print.
+        # The print's end reports it, once AppKit is done: no answer while the print runs.
         self.holds = "ends-silently"
         with self.assertRaisesRegex(RuntimeError, "did not respond"):
             wkwebview.render("http://127.0.0.1:1/", timeout=0)
