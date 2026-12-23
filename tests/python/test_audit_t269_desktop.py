@@ -303,6 +303,24 @@ class LocalProcessTests(_LocalServer):
         self.assertEqual(status, 401, "the code stayed redeemable after it was presented")
         self.assertNotIn("Set-Cookie", headers)
 
+    def test_t460_a_code_presented_with_a_revived_cookie_is_spent_all_the_same(self):
+        # F-460-3: the process still knows the cookie it gave, but its session is gone (the
+        # branch of `resolve` that brings the session back); the code is spent there as well.
+        identity = cast(LocalIdentity, self.application.identity)
+        cookie = self._open_with_code()
+        identity.auth.clear()
+        status, _, _ = self._get("/api/whoami", {"Cookie": cookie})
+        self.assertEqual(status, 200, "the cookie is not revived, so this is not the branch")
+        identity.auth.clear()
+        code = identity.issue_open_code()
+
+        status, _, _ = self._get(f"/api/whoami?code={code}", {"Cookie": cookie})
+        self.assertEqual(status, 200)
+
+        status, headers, _ = self._get(f"/api/whoami?code={code}")
+        self.assertEqual(status, 401, "the code stayed redeemable after it was presented")
+        self.assertNotIn("Set-Cookie", headers)
+
     def test_f269_14_the_owner_cookie_survives_a_browser_restart(self):
         """`quiltor run` restarts the browser: only cookies with Max-Age are reloaded."""
         identity = cast(LocalIdentity, self.application.identity)

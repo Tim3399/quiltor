@@ -169,12 +169,20 @@ def reopen(page: Page, result: dict[str, Any]) -> None:
         raise NotMeasured(f"no world was made: {created}")
     path = f"/api/manuscript?world={world}"
     document = page.call("GET", path)["json"] or {}
+    # The new world's structure names the chapter these replace, and the server refuses a
+    # document whose structure names a chapter that is gone, so it goes (as in step E).
+    document["payload"] = {
+        **{key: value for key, value in document.get("payload", {}).items() if key != "structure"},
+        "chapters": [{"id": "kapitel-1", "title": "Neu", "body": "Vorher getippt.", "note": ""}],
+    }
+    # One save while the session lives, so the saves after it differ only in the session.
+    before = page.call("PUT", path, document)
+    if before.get("status") != 200:
+        raise NotMeasured(f"saving failed before the session ended: {before}")
+    document["revision"] = before["json"]["revision"]
+    document["payload"]["chapters"][0]["body"] = "Danach getippt."
     end_session()
     result["whoamiEnded"] = page.status("GET", "/api/whoami")
-    document["payload"] = {
-        **document.get("payload", {}),
-        "chapters": [{"id": "kapitel-1", "title": "Neu", "body": "Danach getippt.", "note": ""}],
-    }
     result["saveEnded"] = page.call("PUT", path, document).get("status")
     answer = page.bridge("session.reopen", {})
     code = ((answer.get("result") or {}) if answer.get("ok") else {}).get("code")
