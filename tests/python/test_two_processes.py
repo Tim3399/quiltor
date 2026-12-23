@@ -260,8 +260,9 @@ class OneProcessTests(TwoProcessTestCase):
         job, _ = server.running_job(world)
         seconds = server.terminate()
         self.assertEqual(server.process.returncode, 0, server.text())
-        # `docker stop` kills after 10 s; an idle stop took at most 0.6 s under load. Half
-        # the grace period does not flake and turns red well before Docker would kill.
+        # `docker stop` kills after 10 s; this stop, with a running job, was measured at
+        # 0.58 s and at up to 1.89 s under load. Half the grace period does not flake and
+        # turns red well before Docker would kill.
         self.assertLess(seconds, 5, "the stop is too slow for `docker stop`")
         self.assertIn("Stopped.", server.text())
         self.assertEqual(self.presence_files(), [])

@@ -59,9 +59,9 @@ signal.signal(signal.SIGINT, signal.default_int_handler)
 server.run(port=0, no_open=True)
 """
 INTERRUPTED_RUNS = 20
-# From the stop signal to the exit. `docker stop` kills after 10 s; an idle stop took at
-# most 0.6 s in 84 measured runs, load included. Half the grace period leaves room for a
-# loaded machine and still turns red well before Docker would kill (F-451s3-1).
+# From the stop signal to the exit. `docker stop` kills after 10 s; a stop with a running
+# job was measured at 0.58 s and at up to 1.89 s under load. Half the grace period leaves
+# room for a loaded machine and still turns red well before Docker would kill (F-451s3-1).
 STOP_SECONDS = 5
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # A test run started as a background job hands down an ignored SIGINT.
