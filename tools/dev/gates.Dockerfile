@@ -102,6 +102,18 @@ RUN set -e; \
     actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version; \
     rm -rf /tmp/lint
 
+# A real window for tests/desktop/window_smoke.py (T-460, D-732): pywebview's GTK backend with
+# WebKitGTK, started under Xvfb (installed by the Playwright system packages above) as
+# `xvfb-run -a python tests/desktop/window_smoke.py`. PyGObject is built for the venv's Python,
+# hence the headers and the compiler; the girepository-1.0 headers of bookworm need PyGObject
+# below 3.51.
+# hadolint ignore=DL3008
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+    gir1.2-webkit2-4.1 gir1.2-gtk-3.0 libgirepository1.0-dev libcairo2-dev pkg-config gcc \
+ && rm -rf /var/lib/apt/lists/*
+RUN python -m pip install --no-cache-dir "PyGObject<3.51" "pycairo>=1.20" "pywebview>=6.2.1"
+
 # git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
 # the wrapper finds a worktree's repository from its .git file and passes the paths as
 # arguments. The mounted checkout belongs to another user, hence safe.directory.
