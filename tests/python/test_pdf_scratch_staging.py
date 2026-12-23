@@ -15,6 +15,7 @@ import tempfile
 import time
 import unittest
 from collections.abc import Callable
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, NoReturn
@@ -121,16 +122,16 @@ def _through_wkwebview(finish: Finish) -> bytes:
     operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_ = print_operation
     view.loadRequest_ = load
     fakes = {"AppKit": appkit, "Foundation": foundation, "WebKit": webkit, "objc": objc}
-    # The delegate classes are built once per process: none may outlive these stand-ins.
-    factories = (wkwebview._navigation_delegate, wkwebview._print_sink)
-    for factory in factories:
-        factory.cache_clear()
-    try:
-        with patch.dict(sys.modules, fakes):
-            return wkwebview.render("http://127.0.0.1:1/", timeout=5)
-    finally:
-        for factory in factories:
-            factory.cache_clear()
+    # The run builds delegate classes of its own. The ones of this process stay cached, because an
+    # Objective-C class name can be registered only once.
+    delegate = lru_cache(maxsize=1)(wkwebview._navigation_delegate.__wrapped__)
+    sink = lru_cache(maxsize=1)(wkwebview._print_sink.__wrapped__)
+    with (
+        patch.dict(sys.modules, fakes),
+        patch.object(wkwebview, "_navigation_delegate", delegate),
+        patch.object(wkwebview, "_print_sink", sink),
+    ):
+        return wkwebview.render("http://127.0.0.1:1/", timeout=5)
 
 
 ENGINES: dict[str, Callable[[Finish], bytes]] = {
@@ -178,19 +179,39 @@ class PdfScratchStagingTests(unittest.TestCase):
         sweep_restore_staging(self.temp)
         self.assertEqual(self.files_with_text(), [])
 
+    def temp_of(self, renderer: str) -> Path:
+        # One folder per renderer: what one leaves behind must not turn the next one red.
+        folder = self.temp / renderer
+        folder.mkdir()
+        return folder
+
     def test_a_finished_export_returns_the_bytes_and_leaves_nothing(self):
         for name, engine in ENGINES.items():
-            with self.subTest(renderer=name), patch.object(tempfile, "tempdir", str(self.temp)):
+            temp = self.temp_of(name)
+            with self.subTest(renderer=name), patch.object(tempfile, "tempdir", str(temp)):
                 self.assertEqual(engine(_succeed), TEXT)
-                self.assertEqual(list(self.temp.iterdir()), [])
+                self.assertEqual(list(temp.iterdir()), [])
 
     def test_a_failed_export_leaves_nothing(self):
         for name, engine in ENGINES.items():
-            with self.subTest(renderer=name), patch.object(tempfile, "tempdir", str(self.temp)):
+            temp = self.temp_of(name)
+            with self.subTest(renderer=name), patch.object(tempfile, "tempdir", str(temp)):
                 # wkwebview hands the engine's error on as a RuntimeError with its text.
                 with self.assertRaisesRegex((_EngineFailed, RuntimeError), "the engine failed"):
                     engine(_fail)
-                self.assertEqual(list(self.temp.iterdir()), [])
+                self.assertEqual(list(temp.iterdir()), [])
+
+    def test_the_wkwebview_stand_in_keeps_the_delegate_classes_of_the_process(self):
+        for name in ("_navigation_delegate", "_print_sink"):
+            builder = getattr(wkwebview, name).__wrapped__
+            # A cache as the process holds it once a real export has built its class.
+            process = lru_cache(maxsize=1)(object)
+            built = process()
+            process.__wrapped__ = builder
+            with self.subTest(factory=name), patch.object(wkwebview, name, process):
+                with patch.object(tempfile, "tempdir", str(self.temp)):
+                    self.assertEqual(_through_wkwebview(_succeed), TEXT)
+                self.assertIs(process(), built)
 
     def folder_without_a_start(self, seconds: float) -> Path:
         # What a sandboxed macOS build writes: it may not start `ps` (F-606s1-1).
