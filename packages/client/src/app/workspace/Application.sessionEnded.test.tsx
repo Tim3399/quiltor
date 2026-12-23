@@ -169,6 +169,8 @@ describe("typing after the session ended", () => {
       value: { chapters: [{ body: "Anfang+" }] },
     });
 
+    // The web keeps the tab: only the desktop window signs in again on the spot (T-460).
+    expect(screen.queryByRole("button", { name: "Erneut anmelden" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
     await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
 
@@ -186,17 +188,18 @@ describe("typing after the session ended", () => {
       .spyOn(quiltorClient.platform.externalNavigation, "open")
       .mockImplementation(() => undefined);
     vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
     vi.spyOn(quiltorClient.application.identity, "reopen").mockRejectedValue(ended());
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
-    await screen.findByRole("button", { name: "In neuem Tab anmelden" }, { timeout: 3000 });
-    fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
 
     await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
   });
 
-  it("signs the desktop window in again on the spot and saves what was typed", async () => {
+  it("signs the desktop window in again on the spot, and saves only once the code is spent", async () => {
     const save = vi
       .spyOn(quiltorClient.application.manuscript, "save")
       .mockRejectedValueOnce(ended())
@@ -205,16 +208,33 @@ describe("typing after the session ended", () => {
       .spyOn(quiltorClient.platform.externalNavigation, "open")
       .mockImplementation(() => undefined);
     vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
-    const reopen = vi.spyOn(quiltorClient.application.identity, "reopen").mockResolvedValue();
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    // The cookie is back only when the server has answered: the code is held until released.
+    let spend = (): void => undefined;
+    const reopen = vi.spyOn(quiltorClient.application.identity, "reopen").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          spend = resolve;
+        }),
+    );
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
-    await screen.findByRole("button", { name: "In neuem Tab anmelden" }, { timeout: 3000 });
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    expect(save).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
+    await waitFor(() => expect(reopen).toHaveBeenCalledWith("code-1"));
+    // Time for a retry that did not wait: its save would leave without the cookie and get its
+    // 401 again, and the author would have to press the button twice (F-460s2-3).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(save).toHaveBeenCalledTimes(1);
 
+    spend();
     await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
-    expect(reopen).toHaveBeenCalledWith("code-1");
+    expect(save).toHaveBeenCalledTimes(2);
     expect(open).not.toHaveBeenCalled();
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),

@@ -106,6 +106,7 @@ export const shared = {
   logoutFailed:
     "Logging out didn't work, so you are probably still logged in. Check your connection and try again.",
   saveSignInNewTab: "Sign in in a new tab",
+  saveSignInAgain: "Sign in again",
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:
     "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",

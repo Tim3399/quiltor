@@ -28,6 +28,8 @@ export interface SessionGateway {
    * or it failed.
    */
   openCode(): Promise<string | null>;
+  /** Whether the host signs the window in again itself, so no new tab is involved. */
+  reopensInPlace(): boolean;
 }
 
 export interface FileGateway {

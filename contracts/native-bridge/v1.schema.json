@@ -12,13 +12,18 @@
         "version": { "const": 1 },
         "id": { "$ref": "#/$defs/requestId" },
         "operation": { "enum": ["file.save", "session.reopen"] },
-        "payload": {
-          "oneOf": [
-            { "$ref": "#/$defs/fileSavePayload" },
-            { "$ref": "#/$defs/sessionReopenPayload" }
-          ]
+        "payload": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "operation": { "const": "file.save" } } },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/fileSavePayload" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "session.reopen" } } },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/sessionReopenPayload" } } }
         }
-      }
+      ]
     },
     "response": {
       "type": "object",

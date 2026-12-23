@@ -1238,6 +1238,7 @@ export function App() {
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
               retry={activeSave.retry}
               signInRequired={activeSave.signInRequired}
+              signInInPlace={quiltorClient.platform.session.reopensInPlace()}
               draftKept={draftKept}
               onSignIn={() => {
                 // The desktop window signs itself in again and goes on writing; anywhere else

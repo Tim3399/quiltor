@@ -20,6 +20,7 @@ import socket
 import sys
 import threading
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 
 # Run as a script -- `python src/quiltor/hosts/desktop/app.py` -- Python puts
@@ -110,7 +111,21 @@ def owner_url(port: int, identity) -> str:
     issue = getattr(identity, "issue_open_code", None)
     code = str(issue()) if callable(issue) else ""
     query = f"?code={urllib.parse.quote(code, safe='')}" if code else ""
-    return f"http://127.0.0.1:{port}/{query}"
+    return f"{bridge_origin(port)}/{query}"
+
+
+def bridge_open_code(identity) -> Callable[[], str] | None:
+    """What the bridge calls for a fresh open code, or None for an identity that has none.
+
+    The window's sign-in button spends it on its own origin (T-460). Never the process token.
+    """
+    issue = getattr(identity, "issue_open_code", None)
+    return (lambda: str(issue())) if callable(issue) else None
+
+
+def bridge_origin(port: int) -> str:
+    """The origin of the window's own pages: the only address the bridge hands a code to."""
+    return f"http://127.0.0.1:{port}"
 
 
 def _free_port(preferred: int = DEFAULT_PORT) -> int:
@@ -242,10 +257,10 @@ def main() -> None:
 
     # The page hands its exports to this instead of downloading them itself.
     # `session.reopen` hands the page a fresh open code once its cookie is gone (T-460).
-    issue_open_code = getattr(web_application.identity, "issue_open_code", None)
     native_bridge = NativeBridge(
         web_application.capabilities,
-        open_code=(lambda: str(issue_open_code())) if callable(issue_open_code) else None,
+        open_code=bridge_open_code(web_application.identity),
+        origin=bridge_origin(port),
     )
     # A one-time open code in the first URL (S269-4, F-269-11): the server answers with
     # its cookie and a redirect to the same path without the code. Nothing else on this

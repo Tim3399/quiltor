@@ -99,6 +99,7 @@ export function AppShell({
   signInRequired = false,
   draftKept = false,
   onSignIn,
+  signInInPlace = false,
   onRecover,
   theme,
   onTheme,
@@ -130,6 +131,8 @@ export function AppShell({
   /** Everything unsaved is kept as a draft in this browser. */
   draftKept?: boolean;
   onSignIn?: () => void;
+  /** The host signs in again on the spot (desktop window): no new tab, so the label says so. */
+  signInInPlace?: boolean;
   onRecover?: () => void;
   theme: Theme;
   onTheme: () => void;
@@ -297,7 +300,9 @@ export function AppShell({
             errorIdLabel={errorId ? t("saveErrorId", { id: errorId }) : undefined}
             retryLabel={t("retry")}
             onRetry={retry}
-            signInLabel={signInRequired ? t("saveSignInNewTab") : undefined}
+            signInLabel={
+              signInRequired ? t(signInInPlace ? "saveSignInAgain" : "saveSignInNewTab") : undefined
+            }
             onSignIn={signInRequired ? onSignIn : undefined}
           />
           {phase === "error" && onRecover && (

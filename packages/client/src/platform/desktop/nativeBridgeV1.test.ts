@@ -78,6 +78,18 @@ describe("native bridge v1", () => {
     });
   });
 
+  it("does not take a session.reopen result for the answer to a file save", async () => {
+    installBridge(
+      vi.fn().mockResolvedValue({ ...successFixture, result: { code: "b1Zk0xQ2u9d7" } }),
+    );
+    const gateway = desktopFileGateway(() => successFixture.id);
+
+    await expect(gateway?.save("Kapitel.md", new Blob(["Text"]))).resolves.toEqual({
+      status: "failed",
+      code: "native_bridge.invalid_response",
+    });
+  });
+
   it("pins the request fields and file.save operation to the registered schema", () => {
     const contract = manifest.contracts.find((item) => item.name === "host.native-bridge");
     const request = schema.$defs.request;

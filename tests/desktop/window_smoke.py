@@ -14,6 +14,11 @@ to get a thread that drives the page, and nothing else.
      macOS until a runner has printed), and 95 s later -- longer than a render session lives --
      the page still saves
 
+  F  after the window lost its session (the cookie is gone and the process no longer knows it),
+     the page asks the native bridge for a fresh open code, spends it on its own origin, and the
+     next save goes through (T-460). With `open_code=None`, a wrong attribute name, the process
+     token instead of a code, or a bridge that gives no code, this step is red.
+
 A window that never loads is a failure too: nothing was measured.
 
     python tests/desktop/window_smoke.py [--watch-seconds 95]
@@ -120,6 +125,66 @@ class Page:
         answer = self.call(method, url, body)
         return answer.get("status") or answer.get("error")
 
+    def bridge(self, operation: str, payload: dict, seconds: float = 30) -> dict:
+        """One request of the native bridge's v1 envelope, the way the client sends it."""
+        self.calls += 1
+        name = json.dumps(f"bridge-{self.calls}")
+        request = {
+            "version": 1,
+            "id": f"smoke-{self.calls}",
+            "operation": operation,
+            "payload": payload,
+        }
+        self.evaluate(
+            "(function () { window.__smoke = window.__smoke || {};"
+            f"window.pywebview.api.invoke({json.dumps(request)}).then(function (r) {{"
+            f"window.__smoke[{name}] = r; }}).catch(function (e) {{"
+            f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
+        )
+        return self.wait_for(
+            f"JSON.stringify((window.__smoke || {{}})[{name}] || null)", seconds
+        ) or {"error": f"no answer within {seconds:.0f} s"}
+
+
+#: The identity the window's app runs with, taken from the call that builds the window's address.
+RUNNING: dict[str, Any] = {}
+
+
+def end_session() -> None:
+    """The window loses its session: the process forgets the cookie it gave, and its sessions.
+
+    What a cookie lost to the print window leaves behind (T-458), and what the sign-in button
+    of T-460 is for. The cookie is HttpOnly, so the page cannot drop it itself.
+    """
+    identity = RUNNING["identity"]
+    with identity._lock:
+        identity._owner_cookies.clear()
+    identity.auth.clear()
+
+
+def reopen(page: Page, result: dict[str, Any]) -> None:
+    created = page.call("POST", "/api/worlds/create", {"title": "Fenster"})
+    world = str((((created["json"] or {}).get("world")) or {}).get("id", ""))
+    if not world:
+        raise NotMeasured(f"no world was made: {created}")
+    path = f"/api/manuscript?world={world}"
+    document = page.call("GET", path)["json"] or {}
+    end_session()
+    result["whoamiEnded"] = page.status("GET", "/api/whoami")
+    document["payload"] = {
+        **document.get("payload", {}),
+        "chapters": [{"id": "kapitel-1", "title": "Neu", "body": "Danach getippt.", "note": ""}],
+    }
+    result["saveEnded"] = page.call("PUT", path, document).get("status")
+    answer = page.bridge("session.reopen", {})
+    code = ((answer.get("result") or {}) if answer.get("ok") else {}).get("code")
+    result["bridge"] = "code" if code else answer
+    if code:
+        # The page spends it the way the client does: on its own origin, the cookie follows.
+        result["spent"] = page.status("GET", f"/api/whoami?code={code}")
+    result["whoamiAfter"] = page.status("GET", "/api/whoami")
+    result["saveAfter"] = page.call("PUT", path, document).get("status")
+
 
 def wait_until_loaded(page: Page) -> None:
     ready = page.wait_for(
@@ -195,6 +260,8 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
         look(page, result, store=step == "store")
         if step == "export":
             export(page, result, watch_seconds)
+        if step == "reopen":
+            reopen(page, result)
         result["finished"] = True
     except NotMeasured as error:
         result["notMeasured"] = str(error)
@@ -214,6 +281,15 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
     from quiltor.hosts.desktop import app
+
+    if step == "reopen":
+        make_url = app.owner_url
+
+        def owner_url(port: int, identity: Any) -> str:
+            RUNNING["identity"] = identity
+            return make_url(port, identity)
+
+        app.owner_url = owner_url
 
     start = webview.start
 
@@ -323,6 +399,7 @@ def run(watch_seconds: float) -> int:
             other = start_once(home, "3-other-port", "read", watch_seconds)
         third = start_once(home, "4-read-again", "read", watch_seconds)
         exported = start_once(home, "5-export", "export", watch_seconds)
+        reopened = start_once(home, "6-reopen", "reopen", watch_seconds)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -332,6 +409,7 @@ def run(watch_seconds: float) -> int:
         ("start on another port", other),
         ("start after that", third),
         ("start with the export", exported),
+        ("start that loses its session", reopened),
     ):
         reason = result.get("notMeasured")
         check(failures, not reason, f"{name}: measured{f' -- {reason}' if reason else ''}")
@@ -349,6 +427,16 @@ def run(watch_seconds: float) -> int:
         other.get("kept") is False,
         f"C: the page on another port is told its store is not kept ({other.get('kept')})",
     )
+    check(failures, reopened.get("whoamiEnded") == 401, "F: the window lost its session")
+    check(failures, reopened.get("saveEnded") == 401, "F: so a save is refused")
+    check(
+        failures,
+        reopened.get("bridge") == "code",
+        f"F: the page gets an open code through the bridge ({reopened.get('bridge')})",
+    )
+    check(failures, reopened.get("spent") == 200, "F: spending it signs the window in again")
+    check(failures, reopened.get("whoamiAfter") == 200, "F: the window is signed in again")
+    check(failures, reopened.get("saveAfter") == 200, "F: the text typed meanwhile is saved")
     check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
     check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
     pdf = (
@@ -371,7 +459,9 @@ def run(watch_seconds: float) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--watch-seconds", type=float, default=95)
-    parser.add_argument("--window", choices=["store", "read", "export"], help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--window", choices=["store", "read", "export", "reopen"], help=argparse.SUPPRESS
+    )
     parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.window:
