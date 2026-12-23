@@ -29,6 +29,7 @@ from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib.util import find_spec
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -202,13 +203,14 @@ _end_next_print = threading.Event()
 
 def _end_the_content_process_of_a_started_print() -> None:
     """Main thread, between two turns of the loop: the print has started and not finished."""
-    if not _end_next_print.is_set():
+    if sys.platform == "win32" or not _end_next_print.is_set():
         return
     for export, objects in list(wkwebview._alive.items()):
         if export.printing:
             _end_next_print.clear()
             # Private WebKit, for this test only: the process of this view and no other.
-            pid = objects[0]._webProcessIdentifier()
+            view: Any = objects[0]
+            pid = view._webProcessIdentifier()
             os.kill(pid, signal.SIGKILL)
             _ended.append(pid)
 
