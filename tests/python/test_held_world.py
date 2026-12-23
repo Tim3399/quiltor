@@ -979,6 +979,11 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertEqual([log.read_bytes() for log in logs], [b"J" * 100] * 2)
         self.assertEqual(list(self.paths.data.rglob("*.orphan-*")), [])
 
+        installing.set_orphans_aside(self.database)
+        for log in logs:
+            (kept,) = log.parent.glob(f"{log.name}.orphan-*")
+            self.assertEqual(kept.read_bytes(), b"J" * 100)
+
     # ------------------------------------------------------------------ held logs (T-535)
 
     def _strays_beside_a_world_put_aside(self) -> str:
