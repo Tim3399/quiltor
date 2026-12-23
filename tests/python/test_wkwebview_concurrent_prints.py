@@ -563,9 +563,7 @@ class ChildByNameTests(unittest.TestCase):
             timeout=60,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
-        skipped = {
-            line.split()[0] for line in done.stdout.splitlines() if line.endswith(" True")
-        }
+        skipped = {line.split()[0] for line in done.stdout.splitlines() if line.endswith(" True")}
         self.assertEqual(
             skipped,
             {
