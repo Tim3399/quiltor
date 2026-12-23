@@ -16,8 +16,8 @@ import faulthandler
 import os
 import queue
 import re
-import signal
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
