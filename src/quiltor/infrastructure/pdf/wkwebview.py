@@ -66,12 +66,14 @@ UNAVAILABLE = (
 
 
 class _Export:
-    """The native objects of one render. Used on the main thread only."""
+    """Where one render stands. Used on the main thread only."""
 
     def __init__(self) -> None:
-        self.objects: list[object] = []
         self.printing = False
         self.abandoned = False
+
+    def keep(self, *objects: object) -> None:
+        _alive.setdefault(self, []).extend(objects)
 
     def abandon(self) -> None:
         """The caller has its result or has given up."""
@@ -81,12 +83,11 @@ class _Export:
     def release_if_done(self) -> None:
         # A running print calls its delegate later: releasing that now ends the process.
         if self.abandoned and not self.printing:
-            self.objects.clear()
-            _alive.discard(self)
+            _alive.pop(self, None)
 
 
-#: Exports whose objects AppKit will call back into but does not retain.
-_alive: set[_Export] = set()
+#: Per export, the objects AppKit will call back into but does not retain.
+_alive: dict[_Export, list[object]] = {}
 
 
 def render(url: str, timeout: int = 90) -> bytes:
@@ -140,8 +141,7 @@ def _start(url: str, results: queue.Queue, target: Path, export: _Export) -> Non
         delegate.target = target
         delegate.export = export
         view.setNavigationDelegate_(delegate)
-        export.objects.extend((view, window, delegate))
-        _alive.add(export)
+        export.keep(view, window, delegate)
 
         view.loadRequest_(
             Foundation.NSURLRequest.requestWithURL_(Foundation.NSURL.URLWithString_(url))
@@ -244,7 +244,7 @@ def _navigation_delegate():
 
                 sink = _print_sink().alloc().initWithTarget_results_(target, self.results)
                 sink.export = export
-                export.objects.append(sink)  # the operation does not retain its delegate
+                export.keep(sink)  # the operation does not retain its delegate
                 export.printing = True
                 operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_(
                     self.window, sink, b"printOperationDidRun:success:contextInfo:", None

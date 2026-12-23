@@ -158,8 +158,8 @@ def _time_limit_while_printing(url: str) -> None:
             assert "did not respond within 1s" in str(exc), exc
         else:
             raise AssertionError("the export did not report its time limit")
-    # Otherwise the limit was not reached during the print and the run proved nothing.
-    assert wkwebview._alive, "the print was over already"
+    # Either the running print's objects were released, or the run proved nothing.
+    assert wkwebview._alive, "nothing is kept for the running print"
 
 
 def _time_limit_before_printing(url: str) -> None:
