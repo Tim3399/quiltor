@@ -25,6 +25,7 @@ import {
 } from "../design";
 import { type MessageKey, useI18n } from "../i18n";
 import { relativeTime, type SavePhase, type Theme, type Workspace } from "../shared";
+import { sessionEndedKey } from "./shell/sessionEndedKey";
 import { useShortcut } from "./shell/useShortcut";
 import "./AppShell.css";
 import { WorkspaceSwitcher } from "./shell/WorkspaceSwitcher";
@@ -99,6 +100,7 @@ export function AppShell({
   signInRequired = false,
   draftKept = false,
   onSignIn,
+  signInInPlace = false,
   onRecover,
   theme,
   onTheme,
@@ -130,6 +132,8 @@ export function AppShell({
   /** Everything unsaved is kept as a draft in this browser. */
   draftKept?: boolean;
   onSignIn?: () => void;
+  /** The host signs in again on the spot (desktop window): no new tab, so the label says so. */
+  signInInPlace?: boolean;
   onRecover?: () => void;
   theme: Theme;
   onTheme: () => void;
@@ -288,16 +292,14 @@ export function AppShell({
             className="app-save-status"
             phase={phase}
             label={saveLabel}
-            error={
-              signInRequired
-                ? t(draftKept ? "saveSessionEnded" : "saveSessionEndedNotKept")
-                : error || warning
-            }
+            error={signInRequired ? t(sessionEndedKey(draftKept, signInInPlace)) : error || warning}
             errorId={phase === "error" ? errorId : undefined}
             errorIdLabel={errorId ? t("saveErrorId", { id: errorId }) : undefined}
             retryLabel={t("retry")}
             onRetry={retry}
-            signInLabel={signInRequired ? t("saveSignInNewTab") : undefined}
+            signInLabel={
+              signInRequired ? t(signInInPlace ? "saveSignInAgain" : "saveSignInNewTab") : undefined
+            }
             onSignIn={signInRequired ? onSignIn : undefined}
           />
           {phase === "error" && onRecover && (
