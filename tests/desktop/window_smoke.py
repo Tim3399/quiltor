@@ -125,7 +125,6 @@ class Page:
         answer = self.call(method, url, body)
         return answer.get("status") or answer.get("error")
 
-
     def bridge(self, operation: str, payload: dict, seconds: float = 30) -> dict:
         """One request of the native bridge's v1 envelope, the way the client sends it."""
         self.calls += 1
@@ -460,7 +459,9 @@ def run(watch_seconds: float) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--watch-seconds", type=float, default=95)
-    parser.add_argument("--window", choices=["store", "read", "export", "reopen"], help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--window", choices=["store", "read", "export", "reopen"], help=argparse.SUPPRESS
+    )
     parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
     arguments = parser.parse_args()
     if arguments.window:

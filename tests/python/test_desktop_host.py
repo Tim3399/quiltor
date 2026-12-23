@@ -25,7 +25,6 @@ from quiltor.hosts.desktop.bridge import (
 from quiltor.modules.identity.service import LocalIdentity
 
 
-
 def _local_identity() -> LocalIdentity:
     """The identity the desktop window runs with, minus the database."""
     return LocalIdentity(
@@ -285,7 +284,9 @@ class NativeBridgeTests(unittest.TestCase):
 
     def _home_bridge(self, open_code=lambda: "code", address: Any = ..., **keywords: Any):
         """A bridge whose window shows `address` (the app's own page unless said otherwise)."""
-        bridge = NativeBridge(self.capabilities, open_code=open_code, origin=self.ORIGIN, **keywords)
+        bridge = NativeBridge(
+            self.capabilities, open_code=open_code, origin=self.ORIGIN, **keywords
+        )
         shown = f"{self.ORIGIN}/" if address is ... else address
         bridge.attach(SimpleNamespace(get_current_url=lambda: shown))
         return bridge
