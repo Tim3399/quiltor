@@ -170,7 +170,9 @@ class MacOwnerTests(_OwnFolders):
                 self.assertEqual(read(os.getpid()), restore_staging.UNREADABLE)
             self.assert_both_sweeps_keep(started)
 
-    def sweep_with_a_second_ps_that_cannot_be_started(self, sweep: Callable[[Path], object]) -> None:
+    def sweep_with_a_second_ps_that_cannot_be_started(
+        self, sweep: Callable[[Path], object]
+    ) -> None:
         # The first `ps` reads the pinned form, the second the form of 3.26.3.
         real = subprocess.run
         calls: list[object] = []
