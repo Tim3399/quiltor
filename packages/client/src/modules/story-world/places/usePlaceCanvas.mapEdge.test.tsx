@@ -64,10 +64,11 @@ function mount() {
 }
 
 const moveTo = (
-  view: { result: { current: { onMove: (viewport: { x: number; y: number; zoom: number }) => void } } },
+  view: {
+    result: { current: { onMove: (viewport: { x: number; y: number; zoom: number }) => void } };
+  },
   zoom: number,
-) =>
-  act(() => view.result.current.onMove({ x: 0, y: 0, zoom }));
+) => act(() => view.result.current.onMove({ x: 0, y: 0, zoom }));
 
 describe("the map edge hint", () => {
   it("is held to the map by default, with the floor at the sheet", () => {
