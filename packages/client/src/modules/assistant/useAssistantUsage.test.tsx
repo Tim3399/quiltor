@@ -87,6 +87,39 @@ describe("useAssistantUsage (T-584)", () => {
     expect(usage).toHaveBeenCalledTimes(2);
   });
 
+  // Every such answer is a line in the server's log (F-584s6-2).
+  it.each([
+    ["assistant.account_blocked", "forbidden"],
+    ["assistant.usage_unavailable", "unavailable"],
+  ] as const)("stops polling on %s until a request ends well", async (code, category) => {
+    vi.useFakeTimers();
+    const usage = vi
+      .spyOn(quiltorClient.application.assistant, "usage")
+      .mockRejectedValue(new ApplicationGatewayError("Refused", code, { category }));
+    const { result, rerender } = renderHook(({ sending }) => useAssistantUsage(true, sending), {
+      initialProps: { sending: false },
+    });
+    await ticks(40);
+    expect(usage).toHaveBeenCalledTimes(1);
+
+    usage.mockResolvedValue(METERED);
+    rerender({ sending: true });
+    rerender({ sending: false });
+    await ticks(2);
+    expect(result.current).toEqual(METERED);
+    expect(usage).toHaveBeenCalledTimes(4);
+  });
+
+  it("keeps polling while the server is out of reach", async () => {
+    vi.useFakeTimers();
+    const usage = vi
+      .spyOn(quiltorClient.application.assistant, "usage")
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    renderHook(() => useAssistantUsage(true, false));
+    await ticks(2);
+    expect(usage).toHaveBeenCalledTimes(3);
+  });
+
   it.each(["unauthorized", "not_found"] as const)(
     "ends reading for good on %s",
     async (category) => {
