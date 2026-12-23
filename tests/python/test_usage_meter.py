@@ -760,10 +760,12 @@ class _UnusableLedgerServer(HostedHarness):
             self.spoil(ledger_path(root))
             return make_directories(root)
 
-        with (
-            patch.dict(os.environ, {"QUILTOR_ASSISTANT_LIMITS_FILE": str(limits)}),
-            patch("tests.python.test_audit268_identity_support.make_directories", directories),
-        ):
+        # Around the base's own patch of the environment, not inside it: that one restores what
+        # it found, in tearDown, and cleanups run after tearDown (F-584s6-1).
+        environment = patch.dict(os.environ, {"QUILTOR_ASSISTANT_LIMITS_FILE": str(limits)})
+        environment.start()
+        self.addCleanup(environment.stop)
+        with patch("tests.python.test_audit268_identity_support.make_directories", directories):
             super().setUp()
 
     def spoil(self, path: Path) -> None:

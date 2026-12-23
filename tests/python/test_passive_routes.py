@@ -83,6 +83,28 @@ class PassivePollTests(_UsageServer):
                     self.assertEqual(self.get(path)[:2], (200, {"ok": True, "state": "unknown"}))
             self.assertEqual(refresh.call_count, 0)
 
+    def test_a_submit_with_stale_roles_is_refused_and_stores_no_job(self):
+        """Only a confirmed role opens a route that spends, never an unknown one (D-722)."""
+        self.expire_access_token()
+        # The provider answers the refresh without an ID token, so it confirms no role.
+        no_id_token = {"access_token": "b", "expires_in": 3600}
+        with (
+            self.stale_roles(),
+            patch.object(self.auth, "refresh_tokens", return_value=no_id_token) as refresh,
+        ):
+            status, body = self.submit(self.world_id, "stale")
+            self.assertEqual(refresh.call_count, 1)
+            session = present(self.auth.get_session(self.session))
+            self.assertTrue(session.roles_stale)
+        self.assertEqual(
+            (status, body.get("error", {}).get("code")), (403, "assistant.premium_required")
+        )
+        # The same request with the role confirmed lately: the refusal was about its age. The
+        # job store opens with the first accepted job, so the count is taken after it.
+        status, body = self.submit(self.world_id, "fresh")
+        self.assertEqual(status, 202, body)
+        self.assertEqual(self.stored_jobs(), 1)
+
     def test_an_account_without_the_role_is_still_told_so(self):
         free = self._login("user-free", roles=())
         self.assertEqual(self.get(self.polls[0], free)[1], {"ok": True, "metered": False})
