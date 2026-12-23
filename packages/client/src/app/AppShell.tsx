@@ -25,7 +25,7 @@ import {
 } from "../design";
 import { type MessageKey, useI18n } from "../i18n";
 import { relativeTime, type SavePhase, type Theme, type Workspace } from "../shared";
-import { sessionEndedKey } from "./sessionEndedKey";
+import { sessionEndedKey } from "./shell/sessionEndedKey";
 import { useShortcut } from "./shell/useShortcut";
 import "./AppShell.css";
 import { WorkspaceSwitcher } from "./shell/WorkspaceSwitcher";
@@ -292,11 +292,7 @@ export function AppShell({
             className="app-save-status"
             phase={phase}
             label={saveLabel}
-            error={
-              signInRequired
-                ? t(sessionEndedKey(draftKept, signInInPlace))
-                : error || warning
-            }
+            error={signInRequired ? t(sessionEndedKey(draftKept, signInInPlace)) : error || warning}
             errorId={phase === "error" ? errorId : undefined}
             errorIdLabel={errorId ? t("saveErrorId", { id: errorId }) : undefined}
             retryLabel={t("retry")}

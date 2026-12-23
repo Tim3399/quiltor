@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { shared as de } from "../../../../locales/de/shared";
-import { shared as en } from "../../../../locales/en/shared";
+import { shared as de } from "../../../../../locales/de/shared";
+import { shared as en } from "../../../../../locales/en/shared";
 import { sessionEndedKey } from "./sessionEndedKey";
 
 describe("sessionEndedKey", () => {

@@ -1,4 +1,4 @@
-import type { MessageKey } from "../i18n";
+import type { MessageKey } from "../../i18n";
 
 /**
  * The sentence for a sign-in that ended while the author was typing (T-460). The desktop window
