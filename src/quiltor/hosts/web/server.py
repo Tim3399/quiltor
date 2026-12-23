@@ -50,7 +50,6 @@ import ipaddress
 import json
 import os
 import re
-import signal
 import socket
 import socketserver
 import sqlite3
@@ -74,6 +73,7 @@ from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
+from quiltor.hosts.web import stop_signals
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
@@ -1530,25 +1530,19 @@ def _stop_on_signals(server: Server) -> Iterator[None]:
 
     The handler raises nothing: an exception would land wherever the main thread is, in the
     start of a handler thread, in a weak reference callback that drops it or in the cleanup.
-    A further signal therefore does not cut the cleanup short either. Only the main thread
-    may handle signals; the desktop runs its server in another one.
+    A further signal therefore does not cut the cleanup short either. A signal that came
+    during the start, before there was a server to ask, is passed on (T-615).
     """
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    numbers = [signal.SIGINT, signal.SIGTERM]
-    # A shell starts a background job with SIGINT ignored; that stays so.
-    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
-        numbers.remove(signal.SIGINT)
-    previous = {number: signal.signal(number, server.request_stop) for number in numbers}
+    previous = stop_signals.catch(server.request_stop)
     try:
+        if stop_signals.asked():
+            server.request_stop()
         yield
     finally:
-        for number, handler in previous.items():
-            # None stands for a handler installed outside Python, which cannot be put back.
-            signal.signal(number, signal.SIG_DFL if handler is None else handler)
+        stop_signals.restore(previous)
 
 
+@stop_signals.held()
 def run(
     port: int = 8000,
     no_open: bool = False,

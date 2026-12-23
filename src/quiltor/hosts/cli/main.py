@@ -236,15 +236,19 @@ def main(
 def _start_server(port: int, no_open: bool, print_token: bool) -> None:
     _load_config()
     os.environ.setdefault("QUILTOR_RUNTIME_HOST", "cli")
-    from quiltor.hosts.web import server
-    from quiltor.infrastructure.pdf import python_package_renderer
+    from quiltor.hosts.web import stop_signals
 
-    server.run(
-        port=port,
-        no_open=no_open,
-        print_token=print_token,
-        application=server.build_web_application(render_pdf=python_package_renderer()),
-    )
+    # A stop signal during the imports and the build is kept for the server (T-615).
+    with stop_signals.held():
+        from quiltor.hosts.web import server
+        from quiltor.infrastructure.pdf import python_package_renderer
+
+        server.run(
+            port=port,
+            no_open=no_open,
+            print_token=print_token,
+            application=server.build_web_application(render_pdf=python_package_renderer()),
+        )
 
 
 @app.command()

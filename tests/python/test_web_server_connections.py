@@ -33,7 +33,8 @@ import _isolation  # noqa: F401
 
 from quiltor.bootstrap import WebApplication, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
-from quiltor.hosts.web import server
+from quiltor.hosts.cli import main as cli
+from quiltor.hosts.web import server, stop_signals
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity import service as identity
@@ -63,6 +64,11 @@ INTERRUPTED_RUNS = 20
 # loaded machine and still turns red well before Docker would kill (F-451s3-1).
 STOP_SECONDS = 5
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+# A test run started as a background job hands down an ignored SIGINT.
+SIGNAL_DEFAULTS = """
+import signal
+signal.signal(signal.SIGINT, signal.default_int_handler)
+"""
 # The review's probe: the signal arrives in Thread.start() of the first request, after the
 # handler thread has already finished.
 SIGTERM_IN_THREAD_START = (
@@ -767,6 +773,162 @@ class InterruptedAcceptTests(unittest.TestCase):
             self.assertFalse(handler_raised, f"the handler raised before opcode {seen - 1}")
         self.assertEqual(ended, raised, f"the signal before opcode {seen - 1} was lost")
         return raised
+
+
+ENTRY = str(ROOT / "apps" / "web" / "server.py")
+# The entry script as Docker starts it, with a stop signal while it imports the application.
+SIGTERM_DURING_THE_IMPORTS = f"""
+import runpy, signal, sys
+
+
+class Signal:
+    def find_spec(self, name, path, target=None):
+        if name == "quiltor.bootstrap.web":
+            sys.meta_path.remove(self)
+            print("SIGTERM in the imports", flush=True)
+            signal.raise_signal(signal.SIGTERM)
+
+
+sys.meta_path.insert(0, Signal())
+sys.argv = [{ENTRY!r}, "0", "--no-open"]
+runpy.run_path({ENTRY!r}, run_name="__main__")
+"""
+# A migration that takes its time, under both ways into the server.
+SLOW_PREPARE = """
+import time
+from quiltor.bootstrap.web import WebApplication
+
+prepare = WebApplication.prepare
+
+
+def slow(application):
+    print("preparing", flush=True)
+    time.sleep(1)
+    prepare(application)
+    print("prepared", flush=True)
+
+
+WebApplication.prepare = slow
+"""
+SLOW_ENTRY = (
+    SLOW_PREPARE
+    + f"""
+import runpy, sys
+sys.argv = [{ENTRY!r}, "0", "--no-open"]
+runpy.run_path({ENTRY!r}, run_name="__main__")
+"""
+)
+SLOW_RUN = (
+    SLOW_PREPARE
+    + """
+from quiltor.hosts.web import server
+
+server.run(port=0, no_open=True)
+"""
+)
+# Seconds from the start of the process to the signal. Before the entry script runs, no
+# Python code can hold a signal; the interpreter alone needs a few hundredths of a second.
+EARLY_SECONDS = (0.1, 0.2, 0.3, 0.4, 0.5)
+
+
+@unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+class EarlyStopSignalTests(unittest.TestCase):
+    """A stop signal while the server is still starting (T-615)."""
+
+    def start(self, arguments: list[str]) -> tuple[subprocess.Popen[bytes], Path]:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        environment = {
+            **os.environ,
+            "QUILTOR_HOME": str(root),
+            "QUILTOR_HOST": "127.0.0.1",
+            "PYTHONPATH": str(ROOT / "src"),
+            "PYTHONUNBUFFERED": "1",
+        }
+        log = root / "server.log"
+        with log.open("wb") as output:
+            process = subprocess.Popen(
+                [sys.executable, *arguments],
+                cwd=ROOT,
+                env=environment,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        self.addCleanup(process.wait, 20)
+        self.addCleanup(process.kill)
+        return process, log
+
+    def assert_stopped(self, process: subprocess.Popen[bytes], log: Path) -> str:
+        try:
+            code = process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("The stop signal was swallowed:\n" + log.read_text(errors="replace"))
+        text = log.read_text(errors="replace")
+        self.assertEqual(code, 0, text[-4000:])
+        self.assertIn("Stopped. Your work is stored in data/", text)
+        return text
+
+    def test_a_sigterm_shortly_after_the_process_start_ends_orderly(self):
+        for seconds in EARLY_SECONDS:
+            with self.subTest(seconds=seconds):
+                process, log = self.start([ENTRY, "0", "--no-open"])
+                time.sleep(seconds)
+                process.send_signal(signal.SIGTERM)
+                self.assert_stopped(process, log)
+
+    def test_a_sigterm_during_the_imports_of_the_entry_script_ends_orderly(self):
+        process, log = self.start(["-c", SIGTERM_DURING_THE_IMPORTS])
+        self.assertIn("SIGTERM in the imports", self.assert_stopped(process, log))
+
+    def test_a_stop_signal_during_a_slow_migration_ends_orderly(self):
+        for way, code in (("entry script", SLOW_ENTRY), ("run", SLOW_RUN)):
+            for number in STOP_SIGNALS:
+                with self.subTest(way=way, signal=number.name):
+                    process, log = self.start(["-c", SIGNAL_DEFAULTS + code])
+                    deadline = time.monotonic() + 60
+                    while "preparing" not in log.read_text(errors="replace"):
+                        self.assertIsNone(process.poll(), log.read_text(errors="replace"))
+                        self.assertLess(time.monotonic(), deadline)
+                        time.sleep(0.01)
+                    signalled = time.monotonic()
+                    process.send_signal(number)
+                    # The migration is not cut short.
+                    self.assertIn("prepared", self.assert_stopped(process, log))
+                    self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+
+
+class StopSignalHoldTests(unittest.TestCase):
+    """What the start of a server holds, in this process."""
+
+    def setUp(self):
+        # Below everything: the default actions would end the test runner.
+        self.unhandled: list[int] = []
+        for number in STOP_SIGNALS:
+            previous = signal.signal(number, lambda received, _: self.unhandled.append(received))
+            self.addCleanup(signal.signal, number, previous)
+
+    def test_the_cli_holds_a_signal_that_comes_while_it_builds_the_application(self):
+        held: list[bool] = []
+
+        def build(**_options):
+            signal.raise_signal(signal.SIGTERM)
+
+        with (
+            patch.dict(os.environ),
+            patch.object(server, "build_web_application", build),
+            patch.object(server, "run", lambda **_: held.append(stop_signals.asked())),
+        ):
+            cli._start_server(0, True, False)
+        self.assertEqual(self.unhandled, [], "the CLI held no signal")
+        self.assertEqual(held, [True])
+
+    def test_a_held_signal_is_dropped_with_the_run(self):
+        with stop_signals.held():
+            signal.raise_signal(signal.SIGTERM)
+            self.assertTrue(stop_signals.asked())
+        self.assertFalse(stop_signals.asked(), "the next server would stop at once")
+        self.assertEqual(self.unhandled, [])
 
 
 if __name__ == "__main__":
