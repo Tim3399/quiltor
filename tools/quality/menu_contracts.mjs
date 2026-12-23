@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { extname, relative, resolve, sep } from "node:path";
+import { extname, relative, resolve } from "node:path";
+import { normalizedPath } from "./lib/source.mjs";
 
 const roots = Object.freeze([
   "packages/client/src/app",
@@ -7,12 +8,8 @@ const roots = Object.freeze([
   "packages/client/src/shared",
 ]);
 
-function normalized(path) {
-  return path.split(sep).join("/");
-}
-
 export function isMenuContractProductFile(file) {
-  const path = normalized(file);
+  const path = normalizedPath(file);
   if (![".ts", ".tsx"].includes(extname(path).toLowerCase())) return false;
   const segments = path.split("/");
   if (segments.some((segment) => ["test", "tests", "__tests__"].includes(segment.toLowerCase()))) {
@@ -35,7 +32,7 @@ export function discoverMenuContractFiles(repositoryRoot) {
     if (!existsSync(directory)) throw new Error(`Menu-contract scope is missing: ${root}`);
     visit(directory);
   }
-  return files.sort((left, right) => normalized(left).localeCompare(normalized(right)));
+  return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
 }
 
 function menuItemAttributeBlocks(source) {
@@ -109,7 +106,7 @@ export function scanMenuContracts(repositoryRoot) {
   const violations = [];
   for (const file of discoverMenuContractFiles(repositoryRoot)) {
     for (const message of analyzeMenuContractSource(readFileSync(file, "utf8"))) {
-      violations.push(`${normalized(relative(repositoryRoot, file))}: ${message}`);
+      violations.push(`${normalizedPath(relative(repositoryRoot, file))}: ${message}`);
     }
   }
   return violations;
