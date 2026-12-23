@@ -84,6 +84,8 @@ export function useCapabilities(drawerOpen = false): {
   const mounted = useRef(true);
   const inFlight = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // An action learned the instance, or that asking cannot help: the start retry has no work left.
+  const retryOver = useRef(false);
 
   useEffect(() => {
     mounted.current = true;
@@ -93,7 +95,9 @@ export function useCapabilities(drawerOpen = false): {
         // An action may have brought the real answer while this request was on its way.
         setLoaded((now) => (now?.known ? now : next.loaded));
         if (endsReading(next.error)) setStopped(true);
-        if (isUnreached(next.error)) retry.current = setTimeout(attempt, CAPABILITIES_RETRY_MS);
+        if (isUnreached(next.error) && !retryOver.current) {
+          retry.current = setTimeout(attempt, CAPABILITIES_RETRY_MS);
+        }
       });
     };
     attempt();
@@ -101,6 +105,11 @@ export function useCapabilities(drawerOpen = false): {
       mounted.current = false;
       clearTimeout(retry.current);
     };
+  }, []);
+
+  const endRetry = useCallback(() => {
+    retryOver.current = true;
+    clearTimeout(retry.current);
   }, []);
 
   const refresh = useCallback(() => {
@@ -111,7 +120,7 @@ export function useCapabilities(drawerOpen = false): {
       .current()
       .then((answer) => {
         if (!answer || !mounted.current) return;
-        clearTimeout(retry.current);
+        endRetry();
         setLoaded((now) => ({
           instance: now?.known ? now.instance : fromServer(answer.instance),
           user: answer.user,
@@ -119,12 +128,14 @@ export function useCapabilities(drawerOpen = false): {
         }));
       })
       .catch((error: unknown) => {
-        if (endsReading(error) && mounted.current) setStopped(true);
+        if (!endsReading(error) || !mounted.current) return;
+        endRetry();
+        setStopped(true);
       })
       .finally(() => {
         inFlight.current = false;
       });
-  }, []);
+  }, [endRetry]);
 
   const rereading = loaded !== null && (!loaded.known || loaded.instance.multiUser) && !stopped;
   // Opening the drawer is a click; the answer is not asked for again while it stays open.

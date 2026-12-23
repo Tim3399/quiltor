@@ -134,3 +134,77 @@ describe("useCapabilities after an answered failure at start (F-584s8-1)", () =>
     expect(current).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("useCapabilities when an action overtakes the start retry (F-584s10-1, F-584s11-1)", () => {
+  type Answer = Awaited<ReturnType<typeof quiltorClient.application.capabilities.current>>;
+  const focus = () => window.dispatchEvent(new Event("focus"));
+  const unreached = () => new TypeError("Failed to fetch");
+  const signedOut = () => new ApplicationGatewayError("refused", "unauthorized", { status: 401 });
+  const answer = (serverAi: boolean) =>
+    ({ instance: structuredClone(hostedFixture.instance), user: { serverAi } }) as Answer;
+
+  /** The start request reaches no server; every later request is settled by the test, in order. */
+  async function start() {
+    vi.useFakeTimers();
+    const requests: { resolve: (value: Answer) => void; reject: (error: Error) => void }[] = [];
+    const current = vi
+      .spyOn(quiltorClient.application.capabilities, "current")
+      .mockImplementationOnce(() => Promise.reject(unreached()))
+      .mockImplementation(
+        () => new Promise<Answer>((resolve, reject) => requests.push({ resolve, reject })),
+      );
+    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
+    const hook = renderHook(() => useCapabilities());
+    await act(async () => {});
+    expect(current).toHaveBeenCalledTimes(1);
+    return { current, hook, requests };
+  }
+
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  /** The retry is on its way (request 0) when the window gains focus (request 1). */
+  async function startWithRetryOnItsWay() {
+    const started = await start();
+    await wait(CAPABILITIES_RETRY_MS);
+    await act(async () => focus());
+    expect(started.current).toHaveBeenCalledTimes(3);
+    return started;
+  }
+
+  it("schedules no further retry once an action brought the answer", async () => {
+    const { current, hook, requests } = await startWithRetryOnItsWay();
+    await act(async () => requests[1]?.resolve(answer(true)));
+    await act(async () => requests[0]?.reject(unreached()));
+    await wait(CAPABILITIES_RETRY_MS * 3);
+    expect(current).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.instance).toEqual(hostedFixture.instance);
+  });
+
+  it("drops the waiting retry once an action met a 401", async () => {
+    const { current, requests } = await start();
+    await act(async () => focus());
+    await act(async () => requests[0]?.reject(signedOut()));
+    await wait(CAPABILITIES_RETRY_MS * 3);
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+
+  it("schedules no further retry once an action met a 401", async () => {
+    const { current, requests } = await startWithRetryOnItsWay();
+    await act(async () => requests[1]?.reject(signedOut()));
+    await act(async () => requests[0]?.reject(unreached()));
+    await wait(CAPABILITIES_RETRY_MS * 3);
+    expect(current).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps what an action answered when the older start request answers late", async () => {
+    const { hook, requests } = await startWithRetryOnItsWay();
+    await act(async () => requests[1]?.resolve(answer(true)));
+    const known = hook.result.current.instance;
+    await act(async () => requests[0]?.resolve(answer(false)));
+    expect(hook.result.current.user).toEqual({ serverAi: true });
+    expect(hook.result.current.instance).toBe(known);
+  });
+});
