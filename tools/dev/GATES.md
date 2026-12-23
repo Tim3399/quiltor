@@ -185,8 +185,9 @@ image has it, and starting Xvfb directly works in both), sets `DISPLAY`, `PYTHON
 `PYSTRAY_BACKEND=xorg` (without it `import pystray` raises `ValueError` in this image and the app
 ends), and runs the smoke with the desktop venv's Python. It takes about two to three minutes. The
 PDF of step E answers 500 on Linux (the renderer is T-619): on Linux only, the two lines "long
-after the PDF" then print `skipped` and the exit code stays 0; on Windows and macOS a failed PDF
-is a FAIL and the two session checks run. A mutant of the bridge wiring (for example
+after the PDF" then print `skipped` and the exit code stays 0. Elsewhere the two session checks
+run; a failed PDF alone is a FAIL on Windows only, on macOS it is a note until a runner has
+printed. A mutant of the bridge wiring (for example
 `open_code=None` in `quiltor.hosts.desktop.app`) goes through `tools/dev/mutate.mjs` with the
 same script as its command.
 
@@ -198,11 +199,11 @@ window smoke on it are unproven. This list is the one place; after the build, co
 
 1. **The build** resolves, for both tags: the five apt packages on noble, and PyGObject and
    pycairo compile from source for the copied Python 3.12.10 (under emulation for `--amd64`).
-2. **The versions it took**, in the log: `/opt/desktop-venv/bin/python -m pip list` and
+2. **The versions it took**, in the log, for both tags: `/opt/desktop-venv/bin/python -m pip list` and
    `dpkg-query -W libwebkit2gtk-4.1-0 gir1.2-gtk-3.0 libgirepository1.0-dev`. The new image has
    another WebKitGTK and GTK than the Debian one (2.50.6, 3.24.38), so the smoke's green is a new
    measurement.
-3. **The toolchain Python is still first on the path**: `python3.12 --version` and
+3. **The toolchain Python is still first on the path**, in both tags: `python3.12 --version` and
    `/opt/desktop-venv/bin/python --version` say 3.12.10, and `/opt/venv/bin/python -c "import gi"`
    still fails (pyright keeps the stubs). `libgirepository1.0-dev` brings the distribution's own
    `python3`; `PATH` must keep `/opt/venv/bin` and `/usr/local/bin` ahead of it.
