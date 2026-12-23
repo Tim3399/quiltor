@@ -146,6 +146,7 @@ export function createApplicationGatewayStub(
     },
     assistant: {
       status: () => notStubbed("assistant.status"),
+      usage: () => notStubbed("assistant.usage"),
       install: () => notStubbed("assistant.install"),
       installStatus: () => notStubbed("assistant.installStatus"),
       jobStatus: () => notStubbed("assistant.jobStatus"),

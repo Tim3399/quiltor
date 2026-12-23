@@ -50,6 +50,7 @@ import ipaddress
 import json
 import os
 import re
+import signal
 import socket
 import socketserver
 import sqlite3
@@ -58,7 +59,8 @@ import threading
 import time
 import traceback
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -1274,7 +1276,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
-        session = self.application.identity.resolve(self)
+        resolve = (
+            self.application.identity.resolve_passive
+            if registration is not None and registration.passive
+            else self.application.identity.resolve
+        )
+        session = resolve(self)
         _note_session(session)
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
@@ -1418,6 +1425,9 @@ class Server(socketserver.ThreadingTCPServer):
     # four tests, a dead port, and a server with nothing wrong with it.
     request_queue_size = 128
 
+    # Set by request_stop, read by the serving loop.
+    stop_requested = False
+
     def __init__(self, server_address, handler_class, application: WebApplication):
         self.application = application
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
@@ -1432,6 +1442,16 @@ class Server(socketserver.ThreadingTCPServer):
             # Nobody else binds this port either, an older Quiltor with SO_REUSEADDR included.
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         super().server_bind()
+
+    def request_stop(self, *_signal: object) -> None:
+        """Ask the serving loop to end. Safe as a signal handler: it only sets a flag."""
+        self.stop_requested = True
+
+    def service_actions(self) -> None:
+        # serve_forever calls this every round, between two requests and outside the
+        # handling that logs an exception and serves on (T-451).
+        if self.stop_requested:
+            raise KeyboardInterrupt
 
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
@@ -1502,6 +1522,31 @@ class Server(socketserver.ThreadingTCPServer):
 
 class PortUnavailable(SystemExit):
     """The port could not be bound; the desktop tries another one."""
+
+
+@contextmanager
+def _stop_on_signals(server: Server) -> Iterator[None]:
+    """Ctrl+C and SIGTERM (`docker stop`) ask the serving loop to end (T-451).
+
+    The handler raises nothing: an exception would land wherever the main thread is, in the
+    start of a handler thread, in a weak reference callback that drops it or in the cleanup.
+    A further signal therefore does not cut the cleanup short either. Only the main thread
+    may handle signals; the desktop runs its server in another one.
+    """
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    numbers = [signal.SIGINT, signal.SIGTERM]
+    # A shell starts a background job with SIGINT ignored; that stays so.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        numbers.remove(signal.SIGINT)
+    previous = {number: signal.signal(number, server.request_stop) for number in numbers}
+    try:
+        yield
+    finally:
+        for number, handler in previous.items():
+            # None stands for a handler installed outside Python, which cannot be put back.
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
 
 
 def run(
@@ -1580,21 +1625,22 @@ def run(
     except BaseException:
         app.close()
         raise
-    try:
-        with httpd as listening:
-            # Only a process that has its port touches jobs an earlier one left (T-437).
-            try:
-                app.assistant_jobs.start()
-            except (OSError, sqlite3.Error) as exc:
-                print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
-                sys.exit(1)
-            app.sweep_staging()
-            on_listening()
-            listening.serve_forever()
-    except KeyboardInterrupt:
-        print("\n  Stopped. Your work is stored in data/\n")
-    finally:
-        app.close()
+    with _stop_on_signals(httpd):
+        try:
+            with httpd as listening:
+                # Only a process that has its port touches jobs an earlier one left (T-437).
+                try:
+                    app.assistant_jobs.start()
+                except (OSError, sqlite3.Error) as exc:
+                    print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
+                    sys.exit(1)
+                app.sweep_staging()
+                on_listening()
+                listening.serve_forever()
+        except KeyboardInterrupt:
+            print("\n  Stopped. Your work is stored in data/\n")
+        finally:
+            app.close()
 
 
 def main(*, application: WebApplication | None = None) -> None:

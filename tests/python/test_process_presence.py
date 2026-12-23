@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import io
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -13,6 +14,7 @@ import threading
 import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -303,7 +305,9 @@ class StartOrderTests(_TempTestCase):
             self.assertEqual(len(presence.name), 32)
             self.assertEqual(application.assistant_jobs.runner, presence.name)
 
-    def _run(self, *, bind=None, start=None) -> tuple[list[str], MagicMock, BaseException | None]:
+    def _run(
+        self, *, bind=None, start=None, close=None
+    ) -> tuple[list[str], MagicMock, BaseException | None]:
         steps: list[str] = []
         application = MagicMock()
 
@@ -317,9 +321,11 @@ class StartOrderTests(_TempTestCase):
         application.prepare.side_effect = lambda: steps.append("prepare")
         application.assistant_jobs.prepare_store.side_effect = lambda: steps.append("store")
         application.assistant_jobs.start.side_effect = start or (lambda: steps.append("recover"))
-        application.close.side_effect = lambda: steps.append("close")
+        application.close.side_effect = close or (lambda: steps.append("close"))
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
+        # The real SIGTERM handler, so a test can send the signal.
+        httpd.request_stop = partial(server.Server.request_stop, httpd)
 
         def bound(*_args):
             steps.append("bind")
@@ -347,6 +353,52 @@ class StartOrderTests(_TempTestCase):
             steps,
             ["locked", "prepare", "store", "free", "bind", "recover", "listening", "close"],
         )
+
+    def test_a_sigterm_while_closing_does_not_cut_the_cleanup_short(self):
+        # Below the server's handler: the default action would end the test runner.
+        unhandled: list[int] = []
+
+        def before(received: int, _frame: object) -> None:
+            unhandled.append(received)
+
+        previous = signal.signal(signal.SIGTERM, before)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        closed: list[bool] = []
+
+        def close() -> None:
+            signal.raise_signal(signal.SIGTERM)
+            closed.append(True)
+
+        _, _, error = self._run(close=close)
+        self.assertEqual(unhandled, [], "the server installed no handler for SIGTERM")
+        self.assertIsNone(error)
+        self.assertEqual(closed, [True])
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+    def test_a_ctrl_c_the_shell_ignores_stays_ignored(self):
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        while_closing: list[object] = []
+
+        _, _, error = self._run(close=lambda: while_closing.append(signal.getsignal(signal.SIGINT)))
+        self.assertIsNone(error)
+        self.assertEqual(while_closing, [signal.SIG_IGN])
+
+    def test_a_server_in_a_thread_leaves_sigterm_alone(self):
+        before = signal.getsignal(signal.SIGTERM)
+        results: list[tuple[list[str], BaseException | None]] = []
+
+        def serve() -> None:
+            steps, _, error = self._run()
+            results.append((steps, error))
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        thread.join(timeout=30)
+        steps, error = results[0]
+        self.assertIsNone(error)
+        self.assertEqual(steps[-1], "close")
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
     def test_a_refused_port_touches_no_job(self):
         steps, _, error = self._run(bind=OSError("taken"))

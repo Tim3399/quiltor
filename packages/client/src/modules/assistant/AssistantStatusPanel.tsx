@@ -1,4 +1,4 @@
-import { Bot, Database, Download, RotateCw } from "lucide-react";
+import { Bot, Database, Download, Gauge, RotateCw } from "lucide-react";
 import { useId } from "react";
 import { Alert, Button, ProgressBar, SegmentedControl } from "../../design";
 import { useI18n } from "../../i18n";
@@ -7,11 +7,16 @@ import {
   useInstanceCapabilities,
   useUserCapabilities,
 } from "../../shared/capabilities";
+import { formatMoment } from "../../shared/formatMoment";
 import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels } from "./engines/useEngineLabels";
 import { installPercent, installStepLabel } from "./installPhase";
+import type { AssistantUsage } from "./model";
 import type { AssistantAvailability, AssistantInstallState } from "./useAssistantAvailability";
 import "./AssistantStatusPanel.css";
+
+// From this share of either limit the panel says that the server engine nears its end (D-711).
+const USAGE_NOTICE_PERCENT = 80;
 
 export function AssistantStatusPanel({
   status,
@@ -20,6 +25,7 @@ export function AssistantStatusPanel({
   installProgressId,
   onRetry,
   onInstall,
+  usage = null,
 }: {
   status: AssistantAvailability | null;
   /** The drawer's engine choice; without one the panel keeps its own. */
@@ -28,8 +34,10 @@ export function AssistantStatusPanel({
   installProgressId: string;
   onRetry: () => void;
   onInstall: () => void;
+  /** The server engine's usage on a hosted server; null or unmetered shows nothing (T-584). */
+  usage?: AssistantUsage | null;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const capabilities = useInstanceCapabilities();
   // The capabilities say whether this account may use the server's assistant; the
   // status field is the fallback for an older server, and missing means allowed.
@@ -53,6 +61,11 @@ export function AssistantStatusPanel({
     [serverLocked && lockNote, choice.browserUnsupported && browserNote]
       .filter(Boolean)
       .join(" ") || undefined;
+  // The usage concerns the server engine only. From 80 % of either limit a notice says so; the
+  // fuller window is named, the month on a tie, as it lasts longer (T-584, D-711).
+  const metered = onServer && usage?.metered ? usage : null;
+  const nearer = metered && (metered.day.percent > metered.month.percent ? "day" : "month");
+  const nearShare = metered && nearer ? metered[nearer] : null;
   const options = [
     ...(serverLocked
       ? [
@@ -105,6 +118,30 @@ export function AssistantStatusPanel({
           <small>{t("sourcesScopeDescription")}</small>
         </span>
       </div>
+      {metered && (
+        <div className="assistant-scope assistant-usage">
+          <Gauge />
+          <span>
+            <strong>
+              {t("assistantUsageLine", {
+                day: metered.day.percent,
+                month: metered.month.percent,
+              })}
+            </strong>
+            <small>{t("assistantUsageLineHint")}</small>
+          </span>
+        </div>
+      )}
+      {nearShare && nearShare.percent >= USAGE_NOTICE_PERCENT && (
+        <Alert className="assistant-offline assistant-usage-notice" tone="warning" icon={<Gauge />}>
+          <p>
+            {t(nearer === "day" ? "assistantUsageNoticeDay" : "assistantUsageNoticeMonth", {
+              percent: nearShare.percent,
+              time: formatMoment(nearShare.resetAt, locale),
+            })}
+          </p>
+        </Alert>
+      )}
       {/* Without the premium role nothing here can help: no model to reach, nothing to install
           (the install would answer 403). Only `false` counts -- older servers send no field. */}
       {/* The note at the switch already says it when the switch shows the server greyed out. */}

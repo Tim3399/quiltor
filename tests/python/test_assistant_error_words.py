@@ -12,6 +12,7 @@ import _isolation  # noqa: F401
 
 from quiltor.modules.assistant.engines import CLIENT_FAILURE_CODES, EXTRACTION_FAILURE_CODES
 from quiltor.modules.assistant.jobs import classify_assistant_error
+from quiltor.modules.assistant.usage_meter import USAGE_CODES
 
 SOURCE = (
     Path(__file__).resolve().parents[2] / "packages/client/src/modules/assistant/engineErrors.ts"
@@ -21,7 +22,9 @@ SOURCE = (
 def worded(table: str) -> set[str]:
     match = re.search(rf"const {table}\b[^{{]*\{{(.*?)\n\}};", SOURCE, re.DOTALL)
     assert match is not None, table
-    return set(re.findall(r"^  (\w+):", match[1], re.MULTILINE))
+    # A dotted code (`assistant.quota_exceeded`, T-584) needs a quoted key.
+    keys = re.findall(r'^  (\w+|"[\w.]+"):', match[1], re.MULTILINE)
+    return {key.strip('"') for key in keys}
 
 
 def classified_codes() -> set[str]:
@@ -29,6 +32,10 @@ def classified_codes() -> set[str]:
     codes = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Return):
+            if node.value is not None and ast.unparse(node.value) == "exc.code":
+                # Only UsageRefused carries `code` there, and it accepts no other codes.
+                codes |= USAGE_CODES
+                continue
             # A computed code would escape this test.
             assert isinstance(node.value, ast.Constant), ast.dump(node)
             codes.add(node.value.value)
@@ -39,6 +46,7 @@ class AssistantErrorWordsTest(unittest.TestCase):
     def test_every_classified_code_has_words(self) -> None:
         codes = classified_codes()
         self.assertIn("timeout", codes)
+        self.assertLessEqual(USAGE_CODES, codes)
         self.assertEqual(codes - worded("JOB_MESSAGES"), set())
 
     def test_every_engine_code_has_words(self) -> None:

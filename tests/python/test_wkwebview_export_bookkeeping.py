@@ -1,0 +1,261 @@
+"""Which native objects the WKWebView renderer holds, and for how long (T-612).
+
+The real delegates against stand-ins for the macOS frameworks, so this runs everywhere. It holds
+the bookkeeping only: that releasing too early ends the process is shown by
+test_wkwebview_concurrent_prints, on a Mac.
+"""
+
+from __future__ import annotations
+
+import queue
+import sys
+import unittest
+from functools import lru_cache
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import _isolation  # noqa: F401
+
+from quiltor.infrastructure.pdf import wkwebview
+
+PDF = b"%PDF-stand-in"
+READY = {"state": "ready"}
+WAITING = {"state": "waiting"}
+PAPER = {"widthMm": 148.0, "heightMm": 210.0}
+
+
+class _NSObject:
+    def init(self) -> _NSObject:
+        return self
+
+    @classmethod
+    def alloc(cls) -> _NSObject:
+        return cls()
+
+
+class _Page:
+    """One export's web view and window. What it does not do at once, the test does later."""
+
+    def __init__(self, saved: dict[str, str], *, holds: str | None) -> None:
+        #: "readiness", "geometry" or "print": the step that does not come back by itself.
+        #: "poll": the page is not ready yet, so the next read waits for its timer.
+        #: "refused": the print operation raises instead of starting.
+        self.holds = holds
+        self.state = WAITING if holds == "poll" else READY
+        self.window = MagicMock()
+        self.saved = saved
+        self.answers: list[Any] = []
+        self.reads = 0
+        self.geometry_reads = 0
+        self.sinks: list[Any] = []
+        self.view = MagicMock()
+        self.view.loadRequest_ = self.load
+        self.view.evaluateJavaScript_completionHandler_ = self.evaluate
+        operation = self.view.printOperationWithPrintInfo_.return_value
+        operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo_ = self.print
+
+    def load(self, _request: object) -> None:
+        delegate = self.view.setNavigationDelegate_.call_args.args[0]
+        delegate.webView_didFinishNavigation_(self.view, None)
+
+    def evaluate(self, script: str, handler: Any) -> None:
+        readiness = script == wkwebview.RENDER_STATE_JS
+        if readiness:
+            self.reads += 1
+        else:
+            self.geometry_reads += 1
+        if self.holds == ("readiness" if readiness else "geometry"):
+            self.answers.append(handler)
+        else:
+            handler(self.state if readiness else PAPER, None)
+
+    def print(self, _window: object, sink: Any, *_rest: object) -> None:
+        self.sinks.append(sink)
+        if self.holds == "refused":
+            raise RuntimeError("the print operation was refused")
+        if self.holds != "print":
+            Path(self.saved["target"]).write_bytes(PDF)
+            self.call_back(success=True)
+
+    def answer(self, value: object) -> None:
+        self.answers.pop(0)(value, None)
+
+    def call_back(self, *, success: bool) -> None:
+        self.sinks[-1].printOperationDidRun_success_contextInfo_(None, success, None)
+
+
+class ExportBookkeepingTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.pages: list[_Page] = []
+        self.timers: list[Any] = []
+        self.saved: dict[str, str] = {}
+        self.holds: str | None = None
+
+        appkit, foundation, webkit = MagicMock(), MagicMock(), MagicMock()
+        appkit.NSObject = _NSObject
+        objc = SimpleNamespace(
+            super=super,
+            python_method=lambda function: function,
+            selector=lambda function, **_options: function,
+        )
+
+        def make_view(_frame: object, _configuration: object) -> MagicMock:
+            self.pages.append(_Page(self.saved, holds=self.holds))
+            return self.pages[-1].view
+
+        def make_window(*_args: object) -> MagicMock:
+            return self.pages[-1].window
+
+        def save_to(path: str) -> str:
+            self.saved["target"] = path
+            return path
+
+        webkit.WKWebView.alloc.return_value.initWithFrame_configuration_ = make_view
+        alloc = appkit.NSWindow.alloc.return_value
+        alloc.initWithContentRect_styleMask_backing_defer_ = make_window
+        # The main queue runs a block later: during the caller's wait, or when the test says so.
+        self.blocks: list[Any] = []
+        main_queue = foundation.NSOperationQueue.mainQueue.return_value
+        main_queue.addOperationWithBlock_ = self.blocks.append
+        drain = self.drain
+
+        class WhileTheMainThreadRuns(queue.Queue):
+            def get(self, block: bool = True, timeout: float | None = None) -> object:
+                drain()
+                return super().get(block, timeout)
+
+        foundation.NSTimer.scheduledTimerWithTimeInterval_repeats_block_ = (
+            lambda _interval, _repeats, block: self.timers.append(block)
+        )
+        foundation.NSURL.fileURLWithPath_ = save_to
+        fakes = {"AppKit": appkit, "Foundation": foundation, "WebKit": webkit, "objc": objc}
+        self.alive: dict[Any, list[object]] = {}
+        # Delegate classes and a registry of this test's own: the ones of the process stay cached.
+        for patcher in (
+            patch.dict(sys.modules, fakes),
+            patch.object(wkwebview.queue, "Queue", WhileTheMainThreadRuns),
+            patch.object(wkwebview, "_alive", self.alive),
+            patch.object(
+                wkwebview,
+                "_navigation_delegate",
+                lru_cache(maxsize=1)(wkwebview._navigation_delegate.__wrapped__),
+            ),
+            patch.object(
+                wkwebview,
+                "_print_sink",
+                lru_cache(maxsize=1)(wkwebview._print_sink.__wrapped__),
+            ),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def drain(self) -> None:
+        while self.blocks:
+            self.blocks.pop(0)()
+
+    def export(self) -> bytes:
+        # Everything that happens by itself happens before the wait, so no limit is raced.
+        self.holds = None
+        return wkwebview.render("http://127.0.0.1:1/", timeout=0)
+
+    def give_up_at(self, step: str) -> _Page:
+        self.holds = step
+        with self.assertRaisesRegex(RuntimeError, "did not respond"):
+            wkwebview.render("http://127.0.0.1:1/", timeout=0)
+        return self.pages[-1]
+
+    def assert_kept(self, page: _Page) -> None:
+        delegate = page.view.setNavigationDelegate_.call_args.args[0]
+        needed = {id(item) for item in (page.view, page.window, delegate, page.sinks[0])}
+        self.assertIn(
+            needed,
+            [{id(item) for item in objects} for objects in self.alive.values()],
+            "the view, window, navigation delegate and sink of the print are not all kept",
+        )
+
+    def test_the_time_limit_keeps_the_objects_of_a_running_print(self):
+        page = self.give_up_at("print")
+        self.drain()
+        self.assert_kept(page)
+
+    def test_a_print_that_calls_back_after_the_limit_releases_its_objects(self):
+        page = self.give_up_at("print")
+        self.drain()
+        page.call_back(success=False)
+        self.drain()
+        self.assertEqual(self.alive, {})
+
+    def test_the_print_callback_itself_releases_nothing(self):
+        page = self.give_up_at("print")
+        self.drain()
+        page.call_back(success=False)
+        self.assertEqual(len(self.alive), 1, "released inside the print's own callback")
+
+    def test_the_callers_thread_releases_nothing_itself(self):
+        self.give_up_at("readiness")
+        self.assertEqual(len(self.alive), 1, "released before the main queue ran")
+        self.drain()
+        self.assertEqual(self.alive, {})
+
+    def test_a_finished_export_keeps_nothing(self):
+        self.assertEqual(self.export(), PDF)
+        self.drain()
+        self.assertEqual(self.alive, {})
+
+    def test_a_refused_print_keeps_nothing(self):
+        self.holds = "refused"
+        with self.assertRaisesRegex(RuntimeError, "was refused"):
+            wkwebview.render("http://127.0.0.1:1/", timeout=0)
+        self.drain()
+        self.assertEqual(self.alive, {})
+
+    def test_an_export_releases_nothing_of_another_one(self):
+        running = self.give_up_at("print")
+        self.assertEqual(self.export(), PDF)
+        self.drain()
+        self.assert_kept(running)
+        self.assertEqual(len(self.alive), 1, "the finished export kept its objects")
+        running.call_back(success=False)
+        self.drain()
+        self.assertEqual(self.alive, {})
+
+    def test_an_export_given_up_during_a_readiness_read_schedules_no_further_poll(self):
+        for state in (WAITING, READY):
+            with self.subTest(late_answer=state["state"]):
+                self.timers.clear()
+                self.alive.clear()
+                page = self.give_up_at("readiness")
+                self.drain()
+                page.answer(state)
+                self.assertEqual(self.timers, [], "another poll was scheduled")
+                self.assertEqual((page.reads, page.geometry_reads), (1, 0))
+                self.assertEqual(page.sinks, [])
+                self.assertEqual(self.alive, {})
+
+    def test_a_poll_scheduled_at_the_limit_reads_once_more_and_then_stops(self):
+        for state in (WAITING, READY):
+            with self.subTest(late_answer=state["state"]):
+                self.timers.clear()
+                self.alive.clear()
+                page = self.give_up_at("poll")
+                self.drain()
+                self.assertEqual((page.reads, len(self.timers)), (1, 1), "no poll is scheduled")
+                page.state = state
+                self.timers.pop()(None)
+                self.assertEqual((page.reads, page.geometry_reads), (2, 0))
+                self.assertEqual(self.timers, [], "another poll was scheduled")
+                self.assertEqual(page.sinks, [])
+                self.assertEqual(self.alive, {})
+
+    def test_an_export_given_up_before_its_print_starts_none(self):
+        page = self.give_up_at("geometry")
+        self.drain()
+        page.answer(PAPER)
+        self.assertEqual(page.sinks, [], "a print started for nobody")
+        self.assertEqual(self.alive, {})
+
+
+if __name__ == "__main__":
+    unittest.main()

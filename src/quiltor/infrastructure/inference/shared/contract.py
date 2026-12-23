@@ -36,7 +36,9 @@ class InferenceHTTPError(RuntimeError):
 
     `error_type`, `error_code`, `param` and `upstream_code` are the error as local-ai-contract
     3.3 normalises it (see `normalise_error`); all of them are None when the server sent no
-    envelope. `detail` stays the raw, redacted and cut text.
+    envelope. `detail` stays the raw, redacted and cut text. `inside_success` marks an error
+    object inside an HTTP 200 answer: `status` is then made up, and the server may have
+    processed the request (T-584).
     """
 
     def __init__(
@@ -49,6 +51,7 @@ class InferenceHTTPError(RuntimeError):
         error_code: str | None = None,
         param: str | None = None,
         upstream_code: str | None = None,
+        inside_success: bool = False,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -57,6 +60,7 @@ class InferenceHTTPError(RuntimeError):
         self.error_code = error_code
         self.param = param
         self.upstream_code = upstream_code
+        self.inside_success = inside_success
 
 
 @dataclass(frozen=True)
@@ -268,6 +272,7 @@ def _read_choice(result: Any, *, strict_local: bool) -> tuple[str, str]:
             error_code=error.code,
             param=error.param,
             upstream_code=error.upstream_code,
+            inside_success=True,
         )
     invalid = InferenceValidationError(
         "The local model did not return a valid structured response."

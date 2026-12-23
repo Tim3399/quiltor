@@ -123,6 +123,8 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "job_id": _matching(_REQUEST_ID_RE, 64),
     "removed": _integer,
     "failed": _integer,
+    # The name of an environment variable, never its value (T-584).
+    "variable": _matching(re.compile(r"[A-Z][A-Z0-9_]*"), 64),
 }
 
 _REQUEST = frozenset({"request_id", "method", "route"})
@@ -234,6 +236,20 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, after a start has removed staging files a killed process left, or
     # could not: counts and the exception's type, never a name or a path (T-435).
     "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
+    # The limits file of the server engine (T-584): the variable is unset (once at start); the
+    # file is missing or invalid at start, or after a change (once per change), with the
+    # operator's path, a reason (missing, unreadable, too_large, invalid), the JSON pointer of
+    # the first error and the number of errors; or it was read. Never a value of the file.
+    "assistant.limits_unset": frozenset({"variable"}),
+    "assistant.limits_unavailable": frozenset({"file", "reason", "field", "failed"}),
+    "assistant.limits_invalid": frozenset({"file", "reason", "field", "failed"}),
+    "assistant.limits_loaded": frozenset({"file"}),
+    # modules/assistant/jobs.py, when folding old usage ledger rows fails at the runner's start
+    # or at a claim: the exception's type only; the next claim tries again (T-584).
+    "assistant.usage_fold_failed": frozenset({"error_type"}),
+    # bootstrap/web.py, once, when the usage ledger cannot be used: the operator's path and the
+    # reason (newer_version, unreadable). The server engine is refused, the server runs (T-584).
+    "assistant.usage_ledger_unavailable": frozenset({"file", "reason"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their
@@ -251,9 +267,14 @@ LEGACY_EVENTS: frozenset[str] = frozenset(
 
 # Routes a client polls. Their successful access lines are DEBUG, so the INFO log is
 # not a list of polls; their errors are logged like any other. /api/capabilities is
-# re-read while the assistant drawer is open (T-102, F-102-7).
+# re-read on every focus of the window (T-102, F-102-7; D-722).
 QUIET_ROUTES: frozenset[str] = frozenset(
-    {"/api/assistant/progress", "/api/assistant/status", "/api/capabilities"}
+    {
+        "/api/assistant/progress",
+        "/api/assistant/status",
+        "/api/assistant/usage",
+        "/api/capabilities",
+    }
 )
 
 for _event, _fields in EVENTS.items():

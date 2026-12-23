@@ -6,6 +6,7 @@ import type {
   AssistantJobState,
   AssistantMode,
   AssistantReply,
+  AssistantUsage,
 } from "../../modules/assistant";
 
 export type AssistantBatchRequest = {
@@ -61,6 +62,7 @@ export interface AssistantProviderGateway {
 }
 
 export interface AssistantGateway extends AssistantRelayGateway, AssistantProviderGateway {
+  /** Null while unknown (D-722): keep what is shown. */
   status(): Promise<{
     ok: boolean;
     available: boolean;
@@ -75,7 +77,9 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     backend?: string;
     contextTokens?: number;
     model?: string;
-  }>;
+  } | null>;
+  /** The share of the server engine's day and month limit used (T-584); never an amount. */
+  usage(): Promise<AssistantUsage | null>;
   install(): Promise<{ ok: boolean; started: boolean }>;
   installStatus(): Promise<{
     ok: boolean;

@@ -1,5 +1,6 @@
 import { type MessageKey, readUiLocale, type Translate, translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, applicationErrorMessage, NetworkFailure } from "../../platform";
+import { formatMoment } from "../../shared/formatMoment";
 import { GPU_NOT_BACK } from "./engines/webllm/gpuReturn";
 import type { AssistantEngineError } from "./model";
 
@@ -35,7 +36,20 @@ const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
   chapter_too_long: "assistantErrorChapterTooLong",
   extraction_incomplete: "assistantErrorExtractionIncomplete",
   extraction_part_failed: "assistantErrorExtractionPartFailed",
+  // A usage limit of a hosted server (T-584): refused at submit, or the job stopped on it.
+  "assistant.quota_exceeded": "assistantUsageQuota",
+  "assistant.budget_exhausted": "assistantUsageBudget",
+  "assistant.account_blocked": "assistantUsageBlocked",
+  "assistant.usage_unavailable": "assistantUsageUnavailable",
 };
+
+/**
+ * A usage refusal is a dotted `assistant.` code with words above: its words go on with the reset
+ * time and, where one is offered, the browser engine (T-584).
+ */
+function isUsageRefusal(code: string): boolean {
+  return code.startsWith("assistant.") && Object.hasOwn(JOB_MESSAGES, code);
+}
 
 // What the in-browser executor answers when no model is loaded (webllmExecutor.ts).
 const MODEL_NOT_LOADED = "model not loaded";
@@ -59,15 +73,47 @@ export function assistantCallErrorMessage(error: unknown): string {
     : applicationErrorMessage(error);
 }
 
-/** The message for a failed assistant request, with the failed job's code put in words. */
-export function assistantErrorMessage(error: unknown, t: Translate): string {
+/**
+ * The words for a usage refusal: why, when the server engine is back (when the server says), and
+ * that the browser engine is not affected, where there is one to turn to (T-584, D-711).
+ */
+function usageRefusalMessage(
+  code: string,
+  resetAt: unknown,
+  t: Translate,
+  browserOffered: boolean,
+): string {
+  const parts = [t(JOB_MESSAGES[code])];
+  if (typeof resetAt === "string" && !Number.isNaN(Date.parse(resetAt))) {
+    parts.push(t("assistantUsageResetAt", { time: formatMoment(resetAt, readUiLocale()) }));
+  }
+  if (browserOffered) parts.push(t("assistantUsageBrowserUnaffected"));
+  return parts.join(" ");
+}
+
+/**
+ * The message for a failed assistant request, with the failed job's code put in words.
+ * `browserOffered` says whether the in-browser engine can be picked here.
+ */
+export function assistantErrorMessage(
+  error: unknown,
+  t: Translate,
+  browserOffered = false,
+): string {
   // The connection dropped (T-423): the browser's own wording is no use to the author.
   if (error instanceof NetworkFailure) return t("assistantErrorUnreachable");
+  // Refused at submit: the code and its resetAt are the answer's own (T-584).
+  if (error instanceof ApplicationGatewayError && isUsageRefusal(error.code)) {
+    return usageRefusalMessage(error.code, error.params.resetAt, t, browserOffered);
+  }
   const engineError = codedError(error, "engineError");
   if (!engineError) {
     const jobError = codedError(error, "jobError");
     if (!jobError) return applicationErrorMessage(error);
     if (jobError.detail) console.warn("assistant job:", jobError.code, jobError.detail);
+    if (isUsageRefusal(jobError.code)) {
+      return usageRefusalMessage(jobError.code, jobError.resetAt, t, browserOffered);
+    }
     return t(JOB_MESSAGES[jobError.code] ?? "assistantJobErrorUnknown");
   }
   if (engineError.detail) console.warn("assistant engine:", engineError.code, engineError.detail);

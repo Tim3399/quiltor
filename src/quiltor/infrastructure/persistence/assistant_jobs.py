@@ -27,7 +27,7 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -138,6 +138,8 @@ class AssistantJobStore:
                 ("runner", "TEXT NOT NULL DEFAULT ''"),
                 ("runner_started_at", "TEXT NOT NULL DEFAULT ''"),
                 ("replays", "INTEGER NOT NULL DEFAULT 0"),
+                # When a usage limit refused the job, the moment it resets (T-584).
+                ("reset_at", "TEXT NOT NULL DEFAULT ''"),
             ):
                 if column not in columns:
                     conn.execute(f"ALTER TABLE assistant_jobs ADD COLUMN {column} {definition}")
@@ -194,6 +196,8 @@ class AssistantJobStore:
                 else {}
             ),
             "httpStatus": row["http_status"] or None,
+            # Only on a job a usage limit refused or stopped (T-584): when it resets, UTC.
+            **({"resetAt": row["reset_at"]} if row["reset_at"] else {}),
             "interactionId": row["interaction_id"] or None,
             "cancelRequested": bool(row["cancel_requested"]),
             "engine": row["engine_kind"],
@@ -213,6 +217,7 @@ class AssistantJobStore:
         progress_id: str | None = None,
         max_open: int | None = None,
         engine_kind: str = SERVER,
+        admit: Callable[[], Exception | None] | None = None,
     ) -> tuple[dict[str, Any], bool]:
         """Create or reuse one job atomically.
 
@@ -229,6 +234,9 @@ class AssistantJobStore:
         A job on a client engine is refused with ClientJobRunning while the owner has
         another open one, in the same transaction: one browser computes one job at a
         time, with or without the limit above.
+
+        `admit` runs after the key lookup, so a retry gets its job and never this refusal;
+        an exception it returns is raised and nothing is stored (usage limits, T-584).
         """
 
         key = idempotency_key.strip()
@@ -256,6 +264,12 @@ class AssistantJobStore:
                 public = self._public(existing)
                 assert public is not None  # noqa: S101 - type narrowing, not a runtime check
                 return public, False
+
+            if admit is not None:
+                refused = admit()
+                if refused is not None:
+                    conn.rollback()
+                    raise refused
 
             if engine_kind != SERVER:
                 running = conn.execute(
@@ -507,9 +521,10 @@ class AssistantJobStore:
         interaction_id: str = "",
         *,
         claimed_at: str | None = None,
+        reset_at: str = "",
     ) -> dict[str, Any] | None:
         """Commit failure unless cancellation won the race at the boundary; `claimed_at` as in
-        finish_success."""
+        finish_success. `reset_at`: when the usage limit that refused the job resets."""
 
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -535,10 +550,11 @@ class AssistantJobStore:
                     """
                     UPDATE assistant_jobs
                     SET status='failed', result_json=NULL, error=?, error_type=?,
-                        http_status=?, interaction_id=?, finished_at=?, request_json='{}'
+                        http_status=?, interaction_id=?, finished_at=?, request_json='{}',
+                        reset_at=?
                     WHERE id=?
                     """,
-                    (error, error_type, http_status, interaction_id, _now(), job_id),
+                    (error, error_type, http_status, interaction_id, _now(), reset_at, job_id),
                 )
             updated = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
