@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "metered": true,
+  "day": { "percent": 42, "resetAt": "2026-12-22T00:00:00Z" },
+  "month": { "percent": 7, "resetAt": "2027-01-04T00:00:00Z" }
+}

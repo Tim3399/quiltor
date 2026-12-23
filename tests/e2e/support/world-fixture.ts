@@ -28,6 +28,15 @@ interface WorldCleanupWorkerFixtures {
 
 const registries = new WeakMap<Page, WorldRegistry>();
 
+type Session = Awaited<ReturnType<ReturnType<Page["context"]>["storageState"]>>;
+
+/**
+ * The last test page's cookies per server. A hosted server of a spec's own (OIDC) deletes a world
+ * only for the account that made it; the suite's own server trusts its loopback either way
+ * (T-584). Taken before the page closes, since the browser may be gone by the time of deleting.
+ */
+const sessions = new Map<string, Session>();
+
 /** Register only a world created by this test, including an imported project copy. */
 export function registerTestWorld(page: Page, id: string): void {
   const registry = registries.get(page);
@@ -61,7 +70,10 @@ export async function loseNextCreateAnswer(page: Page): Promise<void> {
 async function deleteRegisteredWorlds(server: string, ids: Iterable<string>): Promise<string[]> {
   const worlds = [...ids];
   if (worlds.length === 0) return [];
-  const request = await playwrightRequest.newContext({ baseURL: server });
+  const request = await playwrightRequest.newContext({
+    baseURL: server,
+    storageState: sessions.get(server),
+  });
   try {
     return await deleteWorlds(request, worlds);
   } finally {
@@ -181,6 +193,11 @@ export const test = base.extend<WorldCleanupFixtures, WorldCleanupWorkerFixtures
         const failures: string[] = [];
         let pageClosed = page.isClosed();
         if (!pageClosed) {
+          try {
+            sessions.set(baseURL, await page.context().storageState());
+          } catch {
+            // No session to keep: the deleting goes on without one, as before.
+          }
           try {
             await page.close();
             pageClosed = true;

@@ -25,8 +25,8 @@ export type AssistantInstallState = {
 
 /**
  * `open` is whether the drawer is open. The 15 s status tick runs only then, plus one
- * re-read when the window gains focus or becomes visible: a tick that outlives the
- * drawer would keep the OIDC session alive past its idle limit (D-T-217-1). A 401 or
+ * re-read when the window gains focus or becomes visible: while the drawer is closed
+ * nothing shows the answer. The status route refreshes no token (D-722). A 401 or
  * 404 ends re-reading for good. The install poll below is exempt: it runs only while
  * an installation is running, which ends on its own.
  */
@@ -46,7 +46,8 @@ export function useAssistantAvailability(open: boolean) {
     quiltorClient.application.assistant
       .status()
       .then((nextStatus) => {
-        if (mountedRef.current) setStatus(nextStatus);
+        // Null: the server cannot say just now (D-722).
+        if (mountedRef.current && nextStatus) setStatus(nextStatus);
       })
       .catch((error) => {
         if (!mountedRef.current) return;

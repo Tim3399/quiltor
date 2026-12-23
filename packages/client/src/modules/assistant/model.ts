@@ -160,7 +160,15 @@ export interface AssistantReply {
 }
 
 /** Why a job on the user's own engine failed: a code to word, never text to show. */
-export type AssistantEngineError = { code: string; detail?: string };
+export type AssistantEngineError = { code: string; detail?: string; resetAt?: string };
+
+/** One window of the server engine's usage limit: the share used and when it resets (T-584). */
+export type AssistantUsageShare = { percent: number; resetAt: string };
+
+/** GET /api/assistant/usage: never an amount. Unmetered for the local owner (T-584 F-584-1). */
+export type AssistantUsage =
+  | { metered: false }
+  | { metered: true; day: AssistantUsageShare; month: AssistantUsageShare };
 
 export type AssistantJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -178,6 +186,8 @@ export interface AssistantJobState {
   cancelRequested: boolean;
   /** The kind of engine the job runs on; an older server does not say. */
   engine?: string;
+  /** When a usage limit that stopped the job resets, UTC (T-584); absent otherwise. */
+  resetAt?: string;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

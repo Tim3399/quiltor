@@ -1274,7 +1274,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
-        session = self.application.identity.resolve(self)
+        resolve = (
+            self.application.identity.resolve_passive
+            if registration is not None and registration.passive
+            else self.application.identity.resolve
+        )
+        session = resolve(self)
         _note_session(session)
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:

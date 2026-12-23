@@ -221,3 +221,20 @@ Storyboard-owned board, node, edge, and note-reference record IDs use the
 document's compact generated-ID limit. A reference target ID instead preserves
 the complete non-empty ID accepted by its source document; it is not truncated,
 trimmed, or otherwise normalized at this boundary.
+
+`GET /api/assistant/usage` (`assistant-usage/v1.schema.json`) tells a hosted account how much
+of its day and month limit of the server assistant is used: `percent` (integer 0 to 100,
+rounded down, capped; a limit of 0 is 100) and `resetAt` (UTC, `…Z`) for each. It never
+carries an amount. `{ ok: true, metered: false }` answers the single local owner, an account
+without the premium role and a hosted deployment without a limits file. A blocked account gets
+403 `assistant.account_blocked`, unreadable limits 503 `assistant.usage_unavailable`. A refused
+job submit answers 429 `assistant.quota_exceeded` (`params.scope` `day` or `month`,
+`params.resetAt`), 429 `assistant.budget_exhausted` (`params.resetAt`), 403
+`assistant.account_blocked` or 503 `assistant.usage_unavailable`, all with `retryable: false`;
+a failed job carries the same `resetAt` as a field of the job.
+
+`GET /api/assistant/usage` and `GET /api/assistant/status` are polled by an open drawer and
+refresh no token. While an account's roles are too old to say whether it has the premium role,
+both answer `{ ok: true, state: "unknown" }` and nothing else: neither `premium: false` nor
+`metered: false`. The client keeps what it shows and keeps polling; the roles are confirmed by
+the next request the author causes.
