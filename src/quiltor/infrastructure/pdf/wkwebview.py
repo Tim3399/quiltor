@@ -44,6 +44,7 @@ post-processing.
 
 from __future__ import annotations
 
+import contextlib
 import queue
 import re
 import zlib
@@ -139,10 +140,9 @@ def _shows_text(pdf: bytes) -> bool:
         if not start:
             continue
         stream = chunk[start.end() :]
-        try:
+        # A stream that is not compressed this way is read as it is.
+        with contextlib.suppress(zlib.error):
             stream = zlib.decompressobj().decompress(stream)
-        except zlib.error:
-            pass  # Not compressed this way: read as it is.
         if re.search(rb"T[jJ](?![A-Za-z])", stream):
             return True
     return False
