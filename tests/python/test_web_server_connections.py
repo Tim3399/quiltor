@@ -31,6 +31,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor import start_stop
 from quiltor.bootstrap import WebApplication, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.cli import main as cli
@@ -973,7 +974,7 @@ class StopSignalHoldTests(unittest.TestCase):
         with (
             patch.dict(os.environ),
             patch.object(server, "build_web_application", build),
-            patch.object(server, "run", lambda **_: held.append(stop_signals.asked())),
+            patch.object(server, "run", lambda **_: held.append(start_stop.asked())),
         ):
             cli._start_server(0, True, False)
         self.assertEqual(self.unhandled, [], "the CLI held no signal")
@@ -982,8 +983,8 @@ class StopSignalHoldTests(unittest.TestCase):
     def test_a_held_signal_is_dropped_with_the_run(self):
         with stop_signals.held():
             signal.raise_signal(signal.SIGTERM)
-            self.assertTrue(stop_signals.asked())
-        self.assertFalse(stop_signals.asked(), "the next server would stop at once")
+            self.assertTrue(start_stop.asked())
+        self.assertFalse(start_stop.asked(), "the next server would stop at once")
         self.assertEqual(self.unhandled, [])
 
 

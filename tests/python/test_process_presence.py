@@ -414,7 +414,7 @@ class StartOrderTests(_TempTestCase):
         with (
             patch.object(ProcessPresence, "join", join),
             patch.object(web, "start_restore_sweep") as sweep,
-            patch.object(application, "prepare") as prepare,
+            patch.object(web.WebApplication, "prepare") as prepare,
             patch.object(server, "Server") as bound,
             redirect_stdout(io.StringIO()),
         ):
