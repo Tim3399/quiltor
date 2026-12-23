@@ -74,10 +74,11 @@
         "tests/fixtures/**",
         "services/**",
         "distribution/**",
-        "contracts/**"
+        "contracts/**",
+        "assistant-limits.example.json"
       ],
       "groups": ["checks", "python"],
-      "reason": "Python outside the web server, its tests, and the contracts and distribution files the backend suite reads."
+      "reason": "Python outside the web server, its tests, and the contracts and distribution files the backend suite reads. test_usage_limits.py parses the example limits file and compares it with its contract fixture; test_server_log_privacy.py reads it too."
     },
     {
       "name": "contracts-read-by-client",

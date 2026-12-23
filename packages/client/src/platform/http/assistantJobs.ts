@@ -139,7 +139,14 @@ function terminalReply(job: AssistantJobState): AssistantReply {
       {
         params: job.engineError
           ? { engineError: { ...job.engineError } }
-          : { jobError: { code: job.errorType, ...(job.error ? { detail: job.error } : {}) } },
+          : {
+              jobError: {
+                code: job.errorType,
+                ...(job.error ? { detail: job.error } : {}),
+                // When a usage limit stopped the job: the words name the reset (T-584).
+                ...(job.resetAt ? { resetAt: job.resetAt } : {}),
+              },
+            },
       },
     );
   }

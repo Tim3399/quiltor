@@ -145,6 +145,10 @@ class Identity:
         queue_session_cookie(handler, session_id, max_age=ttl)
         return self.auth.get_session(session_id)
 
+    def resolve_passive(self, handler) -> auth.SessionData | None:
+        """The session for a route that must not keep a login alive (T-584)."""
+        return self.resolve(handler)
+
     def keep_signed_in(self, handler) -> None:
         """Hand the request's own proof of identity back, where a render may have cost it."""
 
@@ -189,6 +193,12 @@ class OidcIdentity(Identity):
         if session is None:
             return None
         return self.auth.refresh_session(session.session_id)
+
+    def resolve_passive(self, handler) -> auth.SessionData | None:
+        """The base session without the refresh: unknown and ended sessions are refused
+        as in `resolve`, and roles last confirmed too long ago count as gone. A login the
+        provider has ended is only noticed by the next request that does refresh."""
+        return super().resolve(handler)
 
 
 # How long the browser keeps the owner's cookie. Long on purpose: `quiltor run` may restart

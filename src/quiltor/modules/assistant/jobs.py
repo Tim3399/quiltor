@@ -28,6 +28,7 @@ from quiltor.modules.assistant.ports import (
     TooManyOpenJobs,
     WorldTooLargeError,
 )
+from quiltor.modules.assistant.usage_meter import UsageMeter, UsageRefused
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 
@@ -192,6 +193,8 @@ def _stale_context_result(
 
 
 def classify_assistant_error(exc: Exception) -> str:
+    if isinstance(exc, UsageRefused):
+        return exc.code  # one of USAGE_CODES (T-584)
     if isinstance(exc, PremiumRequiredError):
         return "premium_required"
     if isinstance(exc, InferenceTimeoutError):
@@ -240,7 +243,17 @@ def failure_fields(exc: Exception) -> tuple[str, str]:
     return str(exc), classify_assistant_error(exc)
 
 
+def reset_at_of(exc: Exception) -> str:
+    """When the usage limit that refused a job resets; empty for every other failure (T-584)."""
+    if isinstance(exc, UsageRefused):
+        value = exc.params.get("resetAt")
+        return value if isinstance(value, str) else ""
+    return ""
+
+
 def assistant_error_status(exc: Exception) -> int:
+    if isinstance(exc, UsageRefused):
+        return exc.http_status
     if isinstance(exc, PremiumRequiredError):
         return 403
     if isinstance(exc, InferenceTimeoutError):
@@ -271,6 +284,7 @@ class AssistantJobRunner:
         client_slots: int = DEFAULT_CLIENT_JOB_SLOTS,
         server_job_gate: ServerJobGate | None = None,
         extraction_job_seconds: float | None = None,
+        usage_meter: UsageMeter | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if not 1 <= client_slots <= MAX_CLIENT_JOB_SLOTS:
@@ -285,6 +299,9 @@ class AssistantJobRunner:
         self._server_job_gate = server_job_gate
         # None: the extraction has no limit of its own here (only tests construct it so).
         self._extraction_job_seconds = extraction_job_seconds
+        # Hosted deployments only: every server-engine call is held and settled (T-584). None
+        # for a single local owner, whose calls are never metered.
+        self.usage_meter = usage_meter
         self._clock = clock
         self._client_slots = threading.BoundedSemaphore(client_slots)
         self._store: AssistantJobStore | None = None
@@ -328,6 +345,12 @@ class AssistantJobRunner:
             self.store.runner = self.runner
             if self.recover_on_start:
                 self.store.recover_interrupted()
+                if self.usage_meter is not None:
+                    # Alone on the data folder: every open call of an earlier run is over; its
+                    # hold stays its cost (T-584). Beside a neighbour only release_ended does it.
+                    self.usage_meter.ledger.abandon_open(self.runner)
+            if self.usage_meter is not None:
+                self._fold(self.usage_meter)
             if self.release_ended is not None:
                 self.release_ended()
             self._stop.clear()
@@ -369,7 +392,16 @@ class AssistantJobRunner:
         if not self.runner or self._store is None:
             return
         with suppress(Exception):
-            self.store.release_runner(self.runner)
+            self.release_runner(self.runner)
+
+    def release_runner(self, runner: str) -> None:
+        """Give back what an ended process held: its queue jobs and its open ledger calls
+        (T-453, T-584). Both are tried; a failure of either reaches the caller."""
+        try:
+            self.store.release_runner(runner)
+        finally:
+            if self.usage_meter is not None:
+                self.usage_meter.ledger.abandon_runner(runner)
 
     def _release_unstarted(self) -> None:
         """Fail the client jobs taken in here and never started (T-437).
@@ -523,6 +555,14 @@ class AssistantJobRunner:
             if gated and gate is not None and not gate(str(job.get("_ownerSub") or "")):
                 # The role was only checked at submit; it may be gone since (S268-100).
                 raise PremiumRequiredError("The account no longer holds a confirmed premium role.")
+            meter = self.usage_meter
+            if gated and meter is not None:
+                # The limits were only checked at submit; the day or the budget may be spent
+                # since (T-584). The first claim of a new period folds the old detail rows.
+                self._fold(meter)
+                refused = meter.check_admission(str(job.get("_ownerSub") or ""))
+                if refused is not None:
+                    raise refused
             self._execute(job, assistant)
         except Exception as exc:  # noqa: BLE001 - a failed job is recorded, never kills the worker
             self._fail(job, exc)
@@ -537,6 +577,7 @@ class AssistantJobRunner:
                 error_type,
                 assistant_error_status(exc),
                 claimed_at=job.get("startedAt"),
+                reset_at=reset_at_of(exc),
             )
         self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
         self.structured_logger.event(
@@ -550,19 +591,39 @@ class AssistantJobRunner:
         """The job was released while this process computed it; its result is not written."""
         self.structured_logger.event("warning", "assistant.result_discarded", job_id=job_id)
 
+    def _fold(self, meter: UsageMeter) -> None:
+        """Fold old ledger rows; a failure is logged and the next claim tries again (T-584)."""
+        try:
+            meter.fold_due()
+        except Exception as exc:  # noqa: BLE001 - a failed fold must not fail a start or a job
+            self.structured_logger.event(
+                "warning", "assistant.usage_fold_failed", error_type=type(exc).__name__
+            )
+
     @contextmanager
-    def _job_deadline(self, assistant: Any, engine: str, in_parts: bool) -> Iterator[None]:
-        """Hold a server-engine job to its total time (D-T-399-3f); client engines keep the
-        relay's own deadline. The server runtime computes one job at a time, so its engine
-        is wrapped for this job and given back afterwards."""
+    def _job_deadline(
+        self, assistant: Any, engine: str, in_parts: bool, *, owner_sub: str, job_id: str
+    ) -> Iterator[None]:
+        """Hold a server-engine job to its total time (D-T-399-3f) and, on a hosted
+        deployment, meter each of its calls (T-584); client engines keep the relay's own
+        deadline and are never metered. The server runtime computes one job at a time, so its
+        engine is wrapped for this job and given back afterwards. The deadline sits outside
+        the meter: a call the deadline refuses holds nothing."""
         inference = getattr(assistant, "inference", None)
         seconds = self._extraction_job_seconds if in_parts else SERVER_JOB_SECONDS
-        if engine != SERVER or inference is None or seconds is None:
+        if engine != SERVER or inference is None:
             yield
             return
-        assistant.inference = _DeadlineInference(
-            inference, self._clock() + seconds, seconds, self._clock
-        )
+        wrapped = inference
+        meter = self.usage_meter
+        if meter is not None:
+            wrapped = meter.wrap(wrapped, owner_sub=owner_sub, job_id=job_id, runner=self.runner)
+        if seconds is not None:
+            wrapped = _DeadlineInference(wrapped, self._clock() + seconds, seconds, self._clock)
+        if wrapped is inference:
+            yield
+            return
+        assistant.inference = wrapped
         try:
             yield
         finally:
@@ -582,7 +643,9 @@ class AssistantJobRunner:
             if not self.world_access.exists(owner_sub, world_id):
                 raise FileNotFoundError("The world for this assistant job no longer exists.")
             assistant.reload()
-            with self._job_deadline(assistant, engine, runs_in_parts(payload)):
+            with self._job_deadline(
+                assistant, engine, runs_in_parts(payload), owner_sub=owner_sub, job_id=job_id
+            ):
                 result = assistant.complete(
                     question,
                     payload.get("manuscript") or {},
@@ -697,6 +760,7 @@ class AssistantJobRunner:
                 assistant_error_status(exc),
                 interaction_id,
                 claimed_at=job.get("startedAt"),
+                reset_at=reset_at_of(exc),
             )
             if terminal is None:
                 self._discarded(job_id)

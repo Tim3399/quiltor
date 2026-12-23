@@ -91,44 +91,23 @@ describe("useCapabilities user flags (T-102 D, D-T-102-F1)", () => {
     });
   }
 
-  it("re-reads serverAi on the status tick while the drawer is open, so a granted or withdrawn role shows without a reload", async () => {
+  it("re-reads serverAi when the drawer is opened, and never on a timer while it stays open", async () => {
     vi.useFakeTimers();
     const { state, current } = serve();
-    const { result } = renderHook(() => useCapabilities(true));
+    const { result, rerender } = renderHook(({ open }) => useCapabilities(open), {
+      initialProps: { open: false },
+    });
     await act(async () => {});
     expect(result.current.user).toEqual({ serverAi: false });
 
     state.serverAi = true;
-    await tick();
+    await act(async () => rerender({ open: true }));
     expect(result.current.user).toEqual({ serverAi: true });
-
-    state.serverAi = false;
-    await tick();
-    expect(result.current.user).toEqual({ serverAi: false });
-    expect(current).toHaveBeenCalledTimes(3);
-  });
-
-  it("does not poll an open tab without the drawer, so an idle session can expire", async () => {
-    vi.useFakeTimers();
-    const { current } = serve();
-    renderHook(() => useCapabilities(false));
-    await act(async () => {});
-    expect(current).toHaveBeenCalledTimes(1);
-    await tick(60_000);
-    expect(current).toHaveBeenCalledTimes(1);
-  });
-
-  it("stops polling when the drawer closes", async () => {
-    vi.useFakeTimers();
-    const { current } = serve();
-    const { rerender } = renderHook(({ open }) => useCapabilities(open), {
-      initialProps: { open: true },
-    });
-    await act(async () => {});
-    await tick();
     expect(current).toHaveBeenCalledTimes(2);
-    rerender({ open: false });
-    await tick(60_000);
+
+    await tick(10 * 60_000);
+    await act(async () => rerender({ open: false }));
+    await tick(10 * 60_000);
     expect(current).toHaveBeenCalledTimes(2);
   });
 
@@ -179,45 +158,50 @@ describe("useCapabilities user flags (T-102 D, D-T-102-F1)", () => {
     ["401", "unauthorized"],
     ["404", "not_found"],
   ])("ends re-reading on a %s", async (_, code) => {
-    vi.useFakeTimers();
     const current = vi
       .spyOn(quiltorClient.application.capabilities, "current")
       .mockResolvedValueOnce({ instance: hostedFixture.instance, user: { serverAi: true } })
       .mockRejectedValue(new ApplicationGatewayError("refused", code));
-    const { result } = renderHook(() => useCapabilities(true));
+    const { result, rerender } = renderHook(({ open }) => useCapabilities(open), {
+      initialProps: { open: false },
+    });
     await act(async () => {});
-    await tick();
+    await act(async () => rerender({ open: true }));
     expect(current).toHaveBeenCalledTimes(2);
-    await tick(60_000);
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
+      rerender({ open: false });
     });
+    await act(async () => rerender({ open: true }));
     expect(current).toHaveBeenCalledTimes(2);
     expect(result.current.user).toEqual({ serverAi: true });
   });
 
-  it("never re-reads without a session, drawer open or not", async () => {
-    vi.useFakeTimers();
+  it("never re-reads without a session, drawer opened or not", async () => {
     const { current } = serve(local);
-    renderHook(() => useCapabilities(true));
+    const { rerender } = renderHook(({ open }) => useCapabilities(open), {
+      initialProps: { open: false },
+    });
     await act(async () => {});
-    await tick(60_000);
+    await act(async () => rerender({ open: true }));
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
     expect(current).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps the known user flags and keeps polling when a re-read fails otherwise", async () => {
-    vi.useFakeTimers();
+  it("keeps the known user flags when a re-read fails otherwise, and asks again next time", async () => {
     const current = vi
       .spyOn(quiltorClient.application.capabilities, "current")
       .mockResolvedValueOnce({ instance: hostedFixture.instance, user: { serverAi: true } })
       .mockRejectedValue(new TypeError("Failed to fetch"));
-    const { result } = renderHook(() => useCapabilities(true));
+    const { result } = renderHook(() => useCapabilities());
     await act(async () => {});
-    await tick();
-    await tick();
+    for (let focus = 0; focus < 2; focus += 1) {
+      await act(async () => {
+        window.dispatchEvent(new Event("focus"));
+      });
+    }
     expect(current).toHaveBeenCalledTimes(3);
     expect(result.current.user).toEqual({ serverAi: true });
   });

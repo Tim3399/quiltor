@@ -33,6 +33,9 @@ otherwise sit far from the route they govern are stated with it:
     runs. Two routes decide it from their body instead: `POST /api/backup` with
     `push` and `POST /api/worlds/create` with a `backupUrl`.
     tests/python/test_device_sync_routes.py holds the table.
+  - **`passive=True`** means the route answers with the session as it stands: an
+    expired OIDC access token is not refreshed for it, so a poll of this route
+    keeps no login alive (T-584).
   - There is no premium option. The assistant's job route decides from its
     body which engine computes the job, and only the server engine needs the
     role (T-61), so `POST /api/assistant/jobs` checks it itself, before the
@@ -63,6 +66,8 @@ class Registration:
     # lifecycle lock itself, before app.lock: only the body names the world (T-501, T-502).
     # tests/python/test_world_lifecycle_lock.py checks that every marked route does.
     lifecycle: bool = False
+    # Answers with the session as it stands, without a token refresh (identity.resolve_passive).
+    passive: bool = False
 
 
 @dataclass

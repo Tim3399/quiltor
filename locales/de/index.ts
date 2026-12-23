@@ -1,5 +1,6 @@
 import { assistant } from "./assistant";
 import { assistantClientAi } from "./assistantClientAi";
+import { assistantUsage } from "./assistantUsage";
 import { auth } from "./auth";
 import { common } from "./common";
 import { figures } from "./figures";
@@ -29,6 +30,7 @@ const catalog = {
   ...tools,
   ...assistant,
   ...assistantClientAi,
+  ...assistantUsage,
   ...places,
   ...writing,
   ...menus,
