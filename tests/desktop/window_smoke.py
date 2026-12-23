@@ -17,7 +17,10 @@ to get a thread that drives the page, and nothing else.
   F  after the window lost its session (the cookie is gone and the process no longer knows it),
      the page asks the native bridge for a fresh open code, spends it on its own origin, and the
      next save goes through (T-460). With `open_code=None`, a wrong attribute name, the process
-     token instead of a code, or a bridge that gives no code, this step is red.
+     token instead of a code, or a bridge that gives no code, this step is red. Then the window
+     shows a page of another loopback origin and asks again from there: no code. With a check of
+     the window's address that lets any address through, or an address that does not follow the
+     navigation, this step is red as well.
 
 A window that never loads is a failure too: nothing was measured.
 
@@ -30,6 +33,7 @@ port 8843. Not a unittest module: the backend suite must run without any of thes
 from __future__ import annotations
 
 import argparse
+import http.server
 import json
 import os
 import shutil
@@ -192,6 +196,48 @@ def reopen(page: Page, result: dict[str, Any]) -> None:
         result["spent"] = page.status("GET", f"/api/whoami?code={code}")
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
     result["saveAfter"] = page.call("PUT", path, document).get("status")
+    # Last: the window leaves the app's own page for good.
+    foreign(page, result)
+
+
+def foreign(page: Page, result: dict[str, Any]) -> None:
+    """The window shows a page of another loopback origin and asks the bridge from there.
+
+    pywebview hands `window.pywebview.api` to every page the window shows, so the bridge's own
+    check of the window's address (`get_current_url`) is the only guard (T-460). Asked here of
+    the real web view, which may report an address that lags behind a navigation.
+    """
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            body = b"<!doctype html><title>foreign</title><p>another origin</p>"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        origin = f"http://127.0.0.1:{server.server_address[1]}"
+        page.window.load_url(f"{origin}/")
+        result["foreignOrigin"] = page.wait_for(
+            f"location.origin === {json.dumps(origin)} ? location.origin : ''", 30
+        )
+        result["foreignHasBridge"] = bool(
+            page.wait_for(
+                "!!(window.pywebview && window.pywebview.api && window.pywebview.api.invoke)", 30
+            )
+        )
+        if result["foreignHasBridge"]:
+            result["foreignBridge"] = page.bridge("session.reopen", {})
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def wait_until_loaded(page: Page) -> None:
@@ -445,8 +491,34 @@ def run(watch_seconds: float) -> int:
     check(failures, reopened.get("spent") == 200, "F: spending it signs the window in again")
     check(failures, reopened.get("whoamiAfter") == 200, "F: the window is signed in again")
     check(failures, reopened.get("saveAfter") == 200, "F: the text typed meanwhile is saved")
-    check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
-    check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
+    foreign_answer = reopened.get("foreignBridge") or {}
+    check(
+        failures,
+        reopened.get("foreignOrigin") not in (None, "", usual),
+        f"F: the window showed a page of another origin ({reopened.get('foreignOrigin')})",
+    )
+    check(
+        failures,
+        reopened.get("foreignHasBridge") is True,
+        "F: that page has the bridge object, so only the bridge's own check stands in its way",
+    )
+    check(
+        failures,
+        foreign_answer.get("ok") is False
+        and (foreign_answer.get("error") or {}).get("code") == "native_bridge.capability_unavailable",
+        f"F: the page of another origin gets no code ({json.dumps(foreign_answer)})",
+    )
+    pdf_made = exported.get("pdf") == 200
+    if WINDOWS or pdf_made:
+        check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
+        check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
+    else:
+        # What these two lines say is "after a PDF was made": without one they measure only that
+        # a refused request does not end the session, so they are not reported as ok.
+        print(
+            "skipped  E: saving and the session long after the PDF -- no PDF was made on this"
+            f" system (it answered {exported.get('pdf')}; the renderer is T-619); not measured"
+        )
     pdf = (
         exported.get("pdf") == 200
         and exported.get("pdfHead") == "%PDF-"

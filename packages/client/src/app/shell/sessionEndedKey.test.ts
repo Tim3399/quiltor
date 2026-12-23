@@ -23,5 +23,12 @@ describe("sessionEndedKey", () => {
     expect(de.saveSessionEndedNotKept).toContain("in einem neuen Tab");
     expect(de.saveSessionEndedInPlace).not.toContain("Tab");
     expect(de.saveSessionEndedNotKeptInPlace).not.toContain("Tab");
+    // The English sentences by what they say, not only as four strings that differ.
+    expect(en.saveSessionEnded).toContain("in a new tab");
+    expect(en.saveSessionEndedNotKept).toContain("in a new tab");
+    expect(en.saveSessionEndedInPlace).toContain("Sign in again");
+    expect(en.saveSessionEndedNotKeptInPlace).toContain("Sign in again");
+    expect(en.saveSessionEndedInPlace).not.toContain("tab");
+    expect(en.saveSessionEndedNotKeptInPlace).not.toContain("tab");
   });
 });

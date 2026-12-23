@@ -122,11 +122,30 @@ docker volume rm quiltor-gates-nm                                               
 The hash is the first 16 hex digits of the SHA-256 of `package-lock.json`. A lock left by a
 killed `npm ci` is removed by the next run; by hand only if no gate container runs.
 
+## The window smoke in the container
+
+`tests/desktop/window_smoke.py` starts the real desktop app in a web view. In the container that
+is WebKitGTK under a virtual display, with the desktop venv `/opt/desktop-venv` (PyGObject,
+pywebview; `/opt/venv` stays without them so that pyright sees the stubs of the Windows and macOS
+builds). One command runs it as written:
+
+```bash
+node tools/dev/gate.mjs --log ../quiltor-kb/logs window-smoke -- bash tools/dev/window-smoke-container.sh
+```
+
+The script starts `Xvfb` itself, because `xvfb-run` fails without `xauth`, sets `DISPLAY`,
+`PYTHONPATH=src` and `PYSTRAY_BACKEND=xorg` (without it `import pystray` raises `ValueError` in
+this image and the app ends), and runs the smoke with the desktop venv's Python. It takes about
+six minutes. The PDF of step E answers 500 on Linux (the renderer is T-619): the two lines "long
+after the PDF" then print `skipped`, and the exit code stays 0. A mutant of the bridge wiring
+(for example `open_code=None` in `quiltor.hosts.desktop.app`) goes through `tools/dev/mutate.mjs`
+with the same script as its command.
+
 ## Not in the container: Windows-bound checks
 
 These run on GitHub's Windows runner (push to `int/*`, rule 30) or in the final run:
 
-- real windows: `window_smoke`, pywebview, the tray;
+- the real window on Windows and macOS (the Linux window runs in the container, see below);
 - Windows paths: WinError cases, 8.3 short names, drive letters, `\\?\` paths;
 - Windows process access (kernel32, process lists by PID);
 - GPU / WebLLM (step 2c of the final run).
