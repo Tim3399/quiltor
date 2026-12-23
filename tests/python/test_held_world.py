@@ -920,27 +920,35 @@ class HeldWorldTests(_World, unittest.TestCase):
                 self.assertEqual(self._restore("local", backup)[0], 200)
                 self.assertEqual(self._text(), TEXT)
 
-    def _link_to_nothing(self) -> Path:
-        """A link at the world's place whose target is missing, in a folder that exists."""
+    def _link_to_nothing(self, form: str = "absolute") -> Path:
+        """A link at the world's place that leads to a missing file in a folder that exists:
+        by an absolute path, by a relative one, or through a second link."""
 
         folder = Path(self.paths.data) / f"elsewhere-{self.world}"
         folder.mkdir()
         target = folder / "world.sqlite3"
+        links = {"absolute": [(self.database, target)]}
+        links["relative"] = [(self.database, Path(os.path.relpath(target, self.database.parent)))]
+        middle = Path(self.paths.data) / f"middle-{self.world}"
+        links["chain"] = [(middle, target), (self.database, middle)]
         try:
-            os.symlink(target, self.database)
-        except OSError:
+            for link, leads_to in links[form]:
+                os.symlink(leads_to, link)
+        except OSError as error:
+            # Only Windows without the privilege cannot make one; anything else is a failure.
+            if getattr(error, "winerror", None) != 1314:
+                raise
             self.skipTest("cannot create a file symlink on this machine")
         return target
 
-    def test_a_restore_through_a_link_to_nothing_keeps_what_lies_beside_both_places(self) -> None:
-        """T-613: SQLite's Unix code makes the new world at the target and would drop these."""
+    def _restore_through_a_link_to_nothing(self, form: str) -> None:
         for suffix in ("-wal", "-journal"):
             with self.subTest(suffix):
                 self._make()
                 backup = self._keep_backup()
                 self._damage("header")
                 damaged_worlds.put_aside(self.world, self.paths)
-                target = self._link_to_nothing()
+                target = self._link_to_nothing(form)
                 beside_target = b"T: unfinished, beside the missing target. " * 40
                 beside_link = b"L: unfinished, beside the link. " * 40
                 Path(f"{target}{suffix}").write_bytes(beside_target)
@@ -950,10 +958,28 @@ class HeldWorldTests(_World, unittest.TestCase):
 
                 kept = target.parent.glob(f"{target.name}{suffix}.orphan-*")
                 self.assertEqual([path.read_bytes() for path in kept], [beside_target])
-                # A log beside the link is already put aside with the damaged files.
-                files = (path for path in self.paths.data.rglob("*") if path.is_file())
-                self.assertIn(beside_link, [path.read_bytes() for path in files])
+                self.assertFalse(Path(f"{self.database}{suffix}").exists())
+                # Beside the link, a log is gathered with the damaged files before the logs
+                # are set aside; a journal is set aside where it lies.
+                if suffix == "-wal":
+                    damaged = self.backups / damaged_worlds.DAMAGED_DIR
+                    gathered = damaged.glob("world-*.sqlite3-wal")
+                else:
+                    gathered = self.paths.worlds.glob(f"{self.database.name}-journal.orphan-*")
+                self.assertEqual([path.read_bytes() for path in gathered], [beside_link])
                 self.assertEqual(self._text(), TEXT)
+
+    def test_a_restore_through_a_link_to_nothing_keeps_what_lies_beside_both_places(self) -> None:
+        """T-613: SQLite's Unix code makes the new world at the target and would drop these."""
+        self._restore_through_a_link_to_nothing("absolute")
+
+    def test_a_restore_through_a_relative_link_to_nothing_keeps_both_places(self) -> None:
+        """A relative link is read against its own folder, not the working folder."""
+        self._restore_through_a_link_to_nothing("relative")
+
+    def test_a_restore_through_a_chain_of_links_to_nothing_keeps_both_places(self) -> None:
+        """The new world is made at the end of the chain, not at the second link."""
+        self._restore_through_a_link_to_nothing("chain")
 
     def test_a_log_held_beside_a_link_s_target_puts_the_others_back(self) -> None:
         """All of it or nothing, over both places."""
@@ -981,8 +1007,8 @@ class HeldWorldTests(_World, unittest.TestCase):
 
         installing.set_orphans_aside(self.database)
         for log in logs:
-            (kept,) = log.parent.glob(f"{log.name}.orphan-*")
-            self.assertEqual(kept.read_bytes(), b"J" * 100)
+            kept = log.parent.glob(f"{log.name}.orphan-*")
+            self.assertEqual([path.read_bytes() for path in kept], [b"J" * 100])
 
     # ------------------------------------------------------------------ held logs (T-535)
 
