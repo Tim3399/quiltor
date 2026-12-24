@@ -1046,13 +1046,15 @@ class EarlyStopSignalTests(unittest.TestCase):
                     self.assertIn("signal in the imports", text)
 
     def test_a_signal_before_the_thread_counts_as_the_first(self):
-        script = SIGNAL_BEFORE_THE_THREAD + SLOW_ENTRY.replace("SECONDS", "30")
-        process = self.start(["-c", SIGNAL_DEFAULTS + script])
+        # The start would end at its next step, so it hangs in an import before that.
+        hanging = signal_at_the_import_of("quiltor.bootstrap.web", signal.SIGTERM).replace(
+            "signal.raise_signal(signal.SIGTERM)", "__import__('time').sleep(30)"
+        )
+        process = self.start(["-c", SIGNAL_DEFAULTS + SIGNAL_BEFORE_THE_THREAD + hanging])
+        self.wait_for("signal in the imports", process)
         self.wait_for(HEARD, process)
-        self.wait_for("preparing", process)
         process.send_signal(signal.SIGTERM)
         self.assertEqual(self.exit_code(process), -signal.SIGTERM, self.text())
-        self.assertNotIn("prepared", self.text())
 
     def test_a_stop_signal_during_a_migration_ends_the_start_after_it(self):
         for way, code in WAYS:
