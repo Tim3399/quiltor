@@ -51,6 +51,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.pdf import wkwebview
+from quiltor.infrastructure.platform import system
 
 ROOT = Path(__file__).resolve().parents[2]
 #: Unlike lengths, so one export ends while the other is still printing.
@@ -84,7 +85,7 @@ def _document(pages: int) -> bytes:
 
 
 NEEDS = "needs macOS and pyobjc: the real WKWebView print operation"
-AVAILABLE = bool(sys.platform == "darwin" and find_spec("WebKit") and find_spec("AppKit"))
+AVAILABLE = bool(system.os_name() == "macos" and find_spec("WebKit") and find_spec("AppKit"))
 if not AVAILABLE and __name__ != "__main__":
     # Without -v a skip is one letter; a run that proved nothing about the crash says so.
     # Worded as tools/dev/report-skips.mjs reads a skip, so that it finds this line without -v.
@@ -438,7 +439,7 @@ _end_next_print = threading.Event()
 
 def _end_the_content_process_of_a_started_print() -> None:
     """Main thread, between two turns of the loop: the print has started and not finished."""
-    if sys.platform == "win32" or not _end_next_print.is_set():
+    if not _end_next_print.is_set():
         return
     for export, objects in list(wkwebview._alive.items()):
         if export.printing:
@@ -450,7 +451,8 @@ def _end_the_content_process_of_a_started_print() -> None:
                 _diagnosis(f"not ended: {pid} is not the view's content process")
                 return
             _diagnosis(f"ending content process {pid}")
-            os.kill(pid, signal.SIGKILL)
+            # Only ever on a Mac; named so for the type check on Windows, which has no SIGKILL.
+            os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             _ended.append(pid)
 
 
@@ -534,10 +536,9 @@ class ChildByNameTests(unittest.TestCase):
         script = (
             "import importlib, importlib.util, sys\n"
             "import _isolation\n"
-            # It picks its macOS half by sys.platform, which is about to lie.
-            "import urllib.request\n"
             "from quiltor.infrastructure.pdf import wkwebview\n"
-            "sys.platform = 'darwin'\n"
+            "from quiltor.infrastructure.platform import system\n"
+            "system.os_name = lambda: 'macos'\n"
             "importlib.util.find_spec = lambda name, *rest: object()\n"
             "module = importlib.import_module('test_wkwebview_concurrent_prints')\n"
             "for case in (module._RealPrints.__subclasses__()):\n"
