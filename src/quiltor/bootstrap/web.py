@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from quiltor import resources
+from quiltor import resources, start_stop
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
@@ -494,6 +494,7 @@ class WebApplication:
             jobs = self.assistant_jobs
             jobs.runner = presence.name
             jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
+            start_stop.checkpoint()
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
             )
@@ -789,6 +790,7 @@ def build_web_application(
     app_directories: AppDirectories | None = None,
 ) -> WebApplication:
     """Build one independent web runtime; calling this is the stateful action."""
+    start_stop.checkpoint()
 
     base = resources.source_root()
     capabilities = build_feature_availability()

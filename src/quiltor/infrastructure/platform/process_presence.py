@@ -27,6 +27,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
+from quiltor import start_stop
 from quiltor.infrastructure.platform.adapters.file_locks import try_lock as _try_lock
 from quiltor.infrastructure.platform.adapters.file_locks import unlock as _unlock
 from quiltor.infrastructure.platform.startup_limits import START_LOCK_SECONDS
@@ -52,6 +53,8 @@ def _wait_for_lock(
     while not try_lock(descriptor):
         if time.monotonic() >= deadline:
             return False
+        # A server that is asked to stop while it starts waits for nobody (T-615).
+        start_stop.checkpoint()
         time.sleep(_POLL_SECONDS)
     return True
 
@@ -87,6 +90,10 @@ def start_lock(
         held = _wait_for_lock(descriptor, seconds)
     except OSError:
         held = None
+    except BaseException:
+        if descriptor is not None:
+            os.close(descriptor)
+        raise
     if held is False:
         on_timeout()
     try:
