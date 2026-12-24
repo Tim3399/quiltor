@@ -54,14 +54,24 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   A waiting run looks every 10 seconds. It reads the start of a living holder at most every
   5 minutes, since that takes a PowerShell on Windows, but always freshly before it removes a
   container (D-624).
-- Ctrl+C, SIGTERM and SIGHUP end a run at once, while it waits as well as while its command runs
-  (T-621). gate.mjs removes the run's **own** container, which gives its place in the queue back,
-  and exits with 130 and `NOT a result`. If the command had started, it names the changed files, as
-  at the time limit. A signal while `docker run` is still starting the container waits for its id
-  first. SIGKILL, and on Windows every end but Ctrl+C or a closed console, gives gate.mjs no chance to
-  act: the next caller then removes the container.
+- Ctrl+C, SIGTERM and SIGHUP end a run, while it waits as well as while its command runs (T-621).
+  gate.mjs removes the run's **own** container, which gives its place in the queue back, and exits
+  with 130 and `NOT a result`. If the command had started, it names the changed files, as at the time
+  limit. This happens at once while Docker answers. gate.mjs says that it waits for the removal, which
+  may take the 5 minutes of any question to Docker; a signal while `docker run` is still starting the
+  container waits for its id first, up to 5 minutes more. A second signal changes nothing.
+- The signal has to reach gate.mjs itself. Under a launcher, such as Volta's `node`, the pid of the
+  command you started is the launcher's: a SIGTERM to it ends the launcher only, and the run goes on
+  with its container. gate.mjs prints its own pid first (`gate: pid <n> (stop with: kill <n>)`, also in
+  the first line of the log): use that one. Ctrl+C in a terminal and a signal to the whole process
+  group reach it, too.
+- SIGKILL gives gate.mjs no chance to act: the log has no end line, which is no result, and the next
+  caller removes the container. On Windows every end but Ctrl+C or a closed console is of that kind.
+  **Not proven on Windows:** no signal test runs there, and Ctrl+C also reaches a `docker run` or
+  `docker rm` under way, so the wait for the id and for the removal may not hold; a container left
+  behind goes with the next caller.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
-  `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
+  `implementer/gates.sh`: `SHA … dirty=… start … pid … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3). The line
   `image <tag> <id> <platform>` before the command's output names the image the run's container
   was made from. A plain run and an `--amd64` run on the same commit write to the same file, so
@@ -69,7 +79,9 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   a slow run is: `npm run check` prints a line when a link starts and when it ends. The first line
   holds the full command, as evidence of what ran: no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran.
+  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran, or the docker call of the
+  command ended before the command did: a signal to `docker exec` alone ends it with 0, so the command
+  leaves its own exit code in the container and gate.mjs compares the two.
   Exit 130 with `NOT a result`: stopped by a signal. None of these is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it

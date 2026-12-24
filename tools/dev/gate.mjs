@@ -66,7 +66,8 @@ export const EXIT_NO_DOCKER = 4;
 // The time limit ended the run. Not 5: Python's unittest exits with 5 when it ran no test, and
 // the command's own exit code is passed through.
 export const EXIT_TIME_LIMIT = 97;
-// The run's own container is gone before the command could start (F-511-2).
+// The run's own container is gone before the command could start (F-511-2), or the docker call of
+// the command ended before the command did.
 export const EXIT_PLACE_LOST = 98;
 // SIGINT, SIGTERM or SIGHUP ended gate.mjs itself.
 export const EXIT_STOPPED = 130;
@@ -426,6 +427,24 @@ export function execArgs({ id, containerCwd, command, cpus, env = process.env })
   ];
 }
 
+// Where a command leaves its exit code in its container, and the script that does it. A
+// `docker exec` that a signal cuts off ends with 0 while the command still runs, so its own exit
+// code alone would make a cut run read as a green one (T-621).
+export const RECORD_FILE = "/tmp/.quiltor-gate-exit";
+export const RECORD_SCRIPT = 'f=$1; shift; rm -f "$f"; "$@"; s=$?; echo "$s" > "$f"; exit "$s"';
+
+function recorded(command) {
+  return ["sh", "-c", RECORD_SCRIPT, "record", RECORD_FILE, ...command];
+}
+
+// The result `r` of a recorded command's `docker exec`, if the command itself says the same.
+async function confirmed(r, id, io) {
+  if (r.error) return r;
+  const said = await io.ask(["exec", id, "cat", RECORD_FILE]);
+  if (said.status === 0 && said.stdout.trim() === String(r.status)) return r;
+  return { status: null, error: { code: CALL_CUT } };
+}
+
 // Docker prints creation times as RFC 3339 with up to nine fraction digits and drops trailing
 // zeros ("…:05.1Z", "…:05.12Z"); padded to nine digits they sort as text.
 export function sortableTime(created) {
@@ -719,6 +738,7 @@ export function buildArgs({
 }
 
 const PLACE_LOST = "EPLACELOST";
+const CALL_CUT = "ECALLCUT";
 
 export function timedOut(r) {
   return r.error?.code === "ETIMEDOUT";
@@ -758,6 +778,14 @@ export function outcome(r, minutes) {
   if (timedOut(r)) {
     return { code: EXIT_TIME_LIMIT, note: `stopped after ${minutes} min, this is NOT a result` };
   }
+  if (r.error?.code === CALL_CUT) {
+    return {
+      code: EXIT_PLACE_LOST,
+      note:
+        "the docker call of the command ended, but the command did not say that it had, " +
+        "this is NOT a result",
+    };
+  }
   if (r.error?.code === PLACE_LOST && r.error.during) {
     return {
       code: EXIT_PLACE_LOST,
@@ -777,9 +805,15 @@ export function outcome(r, minutes) {
   return { code: r.status ?? 1, note: null };
 }
 
-export function logLine(kind, { sha, dirty, time, cmd, exit, note }) {
+// The pid of gate.mjs itself. A caller may hold another one: Volta's `node` is a launcher that
+// starts the real one and does not pass a SIGTERM on (F-621s3-2).
+export function stopHint(pid) {
+  return `pid ${pid} (stop with: kill ${pid})`;
+}
+
+export function logLine(kind, { sha, dirty, time, pid, cmd, exit, note }) {
   return kind === "start"
-    ? `SHA ${sha} dirty=${dirty} start ${time} cmd: ${cmd}`
+    ? `SHA ${sha} dirty=${dirty} start ${time} ${stopHint(pid)} cmd: ${cmd}`
     : `SHA ${sha} dirty=${dirty} end ${time} exit ${exit}${note ? ` -- ${note}` : ""}`;
 }
 
@@ -837,6 +871,13 @@ function run(cmd, args, { timeout, killSignal = "SIGTERM", ...options } = {}) {
       );
     }
   });
+}
+
+// `run` in a process group of its own, so that Ctrl+C in a terminal does not cut off the start of
+// the own container before its id is known, nor its removal. Not on Windows, where that opens a
+// console window.
+function runApart(cmd, args, options) {
+  return run(cmd, args, { ...options, detached: process.platform !== "win32" });
 }
 
 // Set by the first signal. From then on only the signal handler acts: what the run itself waits
@@ -909,17 +950,21 @@ export function processStart(pid, host = { platform: process.platform, run: sh }
     // A failed query is no proof of death: keep the place rather than remove a live run.
     return /^\d+$/.test(out) ? out : START_UNREADABLE;
   }
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat
-      .slice(stat.lastIndexOf(")") + 1)
-      .trim()
-      .split(/\s+/)[19];
-  } catch (e) {
-    if (e.code === "ENOENT" && existsSync("/proc/self/stat")) return null;
+  if (host.platform !== "darwin") {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      return stat
+        .slice(stat.lastIndexOf(")") + 1)
+        .trim()
+        .split(/\s+/)[19];
+    } catch (e) {
+      if (e.code === "ENOENT" && existsSync("/proc/self/stat")) return null;
+    }
   }
-  const out = (host.run("ps", ["-o", "lstart=", "-p", String(pid)]).stdout ?? "").trim();
-  return out || null;
+  const r = host.run("ps", ["-o", "lstart=", "-p", String(pid)]);
+  // Cut off, by a Ctrl+C for instance, or not started: no proof of death either (F-621s1-4).
+  if (r.error || r.signal || r.status === null) return START_UNREADABLE;
+  return (r.stdout ?? "").trim() || null;
 }
 
 const hostSys = {
@@ -933,11 +978,7 @@ export const hostAlive = rememberingAlive(hostSys, () => Date.now());
 function realDocker(startArgs) {
   return {
     async start() {
-      // In a process group of its own, so that Ctrl+C in a terminal does not cut it off before it
-      // names the container it started. Not on Windows, where that opens a console window.
-      ownRun = ask(startArgs, (cmd, args, options) =>
-        run(cmd, args, { ...options, detached: process.platform !== "win32" }),
-      );
+      ownRun = ask(startArgs, runApart);
       const r = await unlessStopping(ownRun);
       if (timedOut(r)) {
         // Its id is unknown, so it is not removed here. Once this process has ended, the next
@@ -999,7 +1040,7 @@ function containerId(r) {
 let ownRun = null;
 async function removeOwn() {
   const id = ownRun && containerId(await ownRun);
-  if (id && timedOut(await ask(["rm", "-f", id], run))) {
+  if (id && timedOut(await ask(["rm", "-f", id], runApart))) {
     console.error(`gate: Docker did not confirm the removal of this run's container ${id}.`);
   }
   ownRun = null;
@@ -1011,6 +1052,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
   process.on(signal, async () => {
     if (stopping) return;
     stopping = true;
+    if (ownRun) console.error(`gate: ${signal}; stops when Docker has removed the container.`);
     try {
       await removeOwn();
       whenStopped(signal);
@@ -1068,6 +1110,7 @@ async function main() {
     console.error(MAIN_CHECKOUT_MESSAGE);
     process.exit(EXIT_USAGE);
   }
+  console.error(`gate: ${stopHint(process.pid)}`);
   await requireDocker();
   const limits = readLimits(readFileSync(path.join(here, "gates.limits.json"), "utf8"));
   const hash = variantFor(opts.amd64).nmKey(
@@ -1127,7 +1170,7 @@ export async function runGate({ opts, limits, plan, hash, containerCwd, workTree
     logFile = path.join(opts.log.dir, `${opts.log.name}-${sha.slice(0, 8)}.log`);
     writeFileSync(
       logFile,
-      `${logLine("start", { sha, dirty, time: stamp(), cmd: opts.command.join(" ") })}\n`,
+      `${logLine("start", { sha, dirty, time: stamp(), pid: process.pid, cmd: opts.command.join(" ") })}\n`,
     );
   }
   let commandStarted = false;
@@ -1171,15 +1214,17 @@ export async function runGate({ opts, limits, plan, hash, containerCwd, workTree
         work(id, clock) {
           const inBox = (script, ...args) =>
             io.ask(["exec", "-w", workTree, id, "sh", "-c", script, "gate", ...args]);
+          const fill = recorded(["sh", "-c", POPULATE_SCRIPT, "populate", hash]);
           return populateUntilDone({
-            run: () =>
-              io.docker(
-                ["exec", "-w", workTree, id, "sh", "-c", POPULATE_SCRIPT, "populate", hash],
-                {
+            run: async () =>
+              confirmed(
+                await io.docker(["exec", "-w", workTree, id, ...fill], {
                   stdio: "inherit",
                   timeout: clock.left(),
                   killSignal: "SIGKILL",
-                },
+                }),
+                id,
+                io,
               ),
             owner: async () =>
               ownerFrom(
@@ -1206,17 +1251,23 @@ export async function runGate({ opts, limits, plan, hash, containerCwd, workTree
     minutes,
     docker: io.place(plan.run),
     async work(id, clock) {
-      const args = execArgs({ id, containerCwd, command: opts.command, cpus: limits.cpus });
+      const args = execArgs({
+        id,
+        containerCwd,
+        command: recorded(opts.command),
+        cpus: limits.cpus,
+      });
       if (logFile) appendFileSync(logFile, `${await io.image(id, variantFor(opts.amd64).image)}\n`);
       // The log grows while the command runs, so a slow step can be seen in it.
       const out = logFile ? openSync(logFile, "a") : "inherit";
       commandStarted = true;
       try {
-        return await io.docker(args, {
+        const ended = await io.docker(args, {
           stdio: [logFile ? "ignore" : "inherit", out, out],
           timeout: clock.left(),
           killSignal: "SIGKILL",
         });
+        return await confirmed(ended, id, io);
       } finally {
         if (logFile) closeSync(out);
       }
