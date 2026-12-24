@@ -1986,7 +1986,8 @@ test("gate as a process: a second signal does not reach a docker rm that runs (F
   const run = startGate(t, { FAKE_RM_LATE_MS: "500" });
   await run.until("output of the command");
   run.signal("SIGINT");
-  await run.until("rm -f", run.calls);
+  // The line of its own: the command's recorder holds an `rm -f` too.
+  await run.until("\nrm -f ", run.calls);
   assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
   assert.deepEqual(run.containers(), []);
   // Cut off, it would be asked again.
