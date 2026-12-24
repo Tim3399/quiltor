@@ -354,6 +354,9 @@ class OwnerRoleTests(unittest.TestCase):
             def start(self):
                 self.callback()
 
+            def cancel(self):
+                pass
+
         printed = io.StringIO()
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
@@ -382,6 +385,9 @@ class OwnerRoleTests(unittest.TestCase):
 
             def start(self):
                 self.callback()
+
+            def cancel(self):
+                pass
 
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
