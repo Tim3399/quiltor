@@ -904,6 +904,42 @@ sys.argv = [{ENTRY!r}, "0", "--no-open"]
 runpy.run_path({ENTRY!r}, run_name="__main__")
 """
 HEARD = "A second signal ends it at once."
+# Python makes its socket pair out of two TCP sockets where the system has none: Windows.
+WINDOWS_SOCKET_PAIR = """
+import _socket
+del _socket.socketpair
+import socket
+for end in socket.socketpair():
+    assert end.family == socket.AF_INET
+    end.close()
+"""
+# Two ways in which the thread that reads the signals cannot be started.
+NO_WATCH = {
+    "OSError": """
+import socket
+
+
+def refused(*_arguments):
+    raise OSError("no socket pair")
+
+
+socket.socketpair = refused
+""",
+    "ValueError": """
+import signal
+
+set_wakeup_fd = signal.set_wakeup_fd
+
+
+def refused(descriptor, **options):
+    if descriptor != -1:
+        raise ValueError("no wakeup descriptor")
+    return set_wakeup_fd(descriptor, **options)
+
+
+signal.set_wakeup_fd = refused
+""",
+}
 # Another process that is starting on the same data folder, and does not get done.
 HOLD_START_LOCK = """
 import sys, time
@@ -1037,6 +1073,42 @@ class EarlyStopSignalTests(unittest.TestCase):
                 process.send_signal(number)
                 self.assertEqual(self.exit_code(process), -number, self.text())
                 self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+
+    def test_the_socket_pair_of_windows_carries_both_signals(self):
+        # The pair is the one Windows gets; the process still runs on this system.
+        self.hold_the_queue()
+        process = self.start(["-c", WINDOWS_SOCKET_PAIR + SIGNAL_DEFAULTS + QUEUE_ENTRY])
+        self.wait_for("opening the queue", process)
+        time.sleep(1)
+        signalled = time.monotonic()
+        process.send_signal(signal.SIGINT)
+        self.wait_for(HEARD, process)
+        process.send_signal(signal.SIGINT)
+        self.assertEqual(self.exit_code(process), -signal.SIGINT, self.text())
+        self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+        self.assertNotIn("may take effect late", self.text())
+
+    def test_a_server_starts_without_the_thread_that_reads_the_signals(self):
+        for error, no_watch in NO_WATCH.items():
+            with self.subTest(error=error):
+                script = no_watch + SLOW_CLOSE + SLOW_ENTRY.replace("SECONDS", "0")
+                process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                self.wait_for("serving", process)
+                process.send_signal(signal.SIGTERM)
+                text = self.assert_stopped(process)
+                self.assertEqual(text.count(f"may take effect late in this start ({error})"), 1)
+
+    def test_without_that_thread_a_second_signal_still_ends_a_start(self):
+        for error, no_watch in NO_WATCH.items():
+            with self.subTest(error=error):
+                script = no_watch + SLOW_ENTRY.replace("SECONDS", "30")
+                process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                self.wait_for("preparing", process)
+                process.send_signal(signal.SIGTERM)
+                self.wait_for(HEARD, process)
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(self.exit_code(process), -signal.SIGTERM, self.text())
+                self.assertNotIn("prepared", self.text())
 
     def test_one_stop_signal_during_a_wait_inside_sqlite_ends_orderly_after_it(self):
         for number in STOP_SIGNALS:

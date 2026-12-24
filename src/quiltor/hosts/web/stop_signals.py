@@ -11,6 +11,7 @@ end. A second signal ends the process at once, so that a start that hangs can be
 Python runs a handler only between two bytecodes, not while the main thread waits inside
 SQLite. So a thread reads the signals from a wakeup descriptor, counts them, says that the
 first one was heard and ends the process on the second. It touches nothing of the application.
+Without that thread, when it cannot be started, the handler does the same between two bytecodes.
 `end_watch` is the moment from which a further signal ends nothing any more: the start is over,
 or it was stopped and cleans up.
 """
@@ -20,6 +21,7 @@ from __future__ import annotations
 import ctypes
 import os
 import signal
+import socket
 import sys
 import threading
 from collections.abc import Callable, Iterator
@@ -29,17 +31,29 @@ from typing import Any
 from quiltor import start_stop
 
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
-# Written behind the last signal that counts. No signal has this number.
-_END_OF_WATCH = 0
-_HEARD = b"\n  Stopping the start. A second signal ends it at once.\n"
+_HEARD = "Stopping the start. A second signal ends it at once."
 
-# The thread, and the write end of its pipe.
-_watch: tuple[threading.Thread, int] | None = None
+# The thread, and the end of its socket pair that the signals are written to.
+_watch: tuple[threading.Thread, socket.socket] | None = None
+# The thread could not be started for this start.
+_unwatched = False
 # What had the signals before `hold`.
 _before_hold: dict[signal.Signals, Any] = {}
 
 
-def _ask(_number: int, _frame: object = None) -> None:
+def _say(line: str) -> None:
+    # Not print: a signal may land inside one. Without a standard error stream another file
+    # may have taken descriptor 2.
+    if sys.__stderr__ is not None:
+        with suppress(OSError, ValueError):
+            os.write(sys.__stderr__.fileno(), f"\n  {line}\n".encode())
+
+
+def _ask(number: int, _frame: object = None) -> None:
+    if _unwatched:
+        if start_stop.asked():
+            _end_process(number)
+        _say(_HEARD)
     start_stop.note()
 
 
@@ -57,49 +71,63 @@ def _end_process(number: int) -> None:
         os._exit(128 + number)
 
 
-def _read_signals(read_end: int, stderr: int | None) -> None:
+def _read_signals(reader: socket.socket) -> None:
     asked = False
-    with os.fdopen(read_end, "rb", buffering=0) as signals:
-        while True:
-            for number in signals.read(64):
-                if number == _END_OF_WATCH:
-                    return
+    with reader:
+        while numbers := reader.recv(64):
+            for number in numbers:
                 if number not in _STOP_SIGNALS:
                     continue
                 if asked:
                     _end_process(number)
                 asked = True
-                if stderr is not None:
-                    with suppress(OSError):
-                        os.write(stderr, _HEARD)
+                _say(_HEARD)
+
+
+def _start_watch() -> tuple[threading.Thread, socket.socket]:
+    # A socket pair, as asyncio uses it on every platform, Windows included.
+    reader, writer = socket.socketpair()
+    try:
+        writer.setblocking(False)
+        signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
+        thread = threading.Thread(
+            target=_read_signals, args=(reader,), name="quiltor-stop-signals", daemon=True
+        )
+        thread.start()
+    except BaseException:
+        reader.close()
+        writer.close()
+        signal.set_wakeup_fd(-1)
+        raise
+    return thread, writer
 
 
 def _begin_watch() -> None:
-    global _watch
-    if _watch is not None or threading.current_thread() is not threading.main_thread():
+    global _watch, _unwatched
+    if (
+        _watch is not None
+        or _unwatched
+        or threading.current_thread() is not threading.main_thread()
+    ):
         return
-    # Without a standard error stream another file may have taken descriptor 2.
-    stderr = sys.__stderr__.fileno() if sys.__stderr__ is not None else None
-    read_end, write_end = os.pipe()
-    os.set_blocking(write_end, False)
-    thread = threading.Thread(
-        target=_read_signals, args=(read_end, stderr), name="quiltor-stop-signals", daemon=True
-    )
-    thread.start()
-    signal.set_wakeup_fd(write_end, warn_on_full_buffer=False)
-    _watch = (thread, write_end)
+    try:
+        _watch = _start_watch()
+    except Exception as exc:  # noqa: BLE001 - whatever fails here, the server starts
+        _unwatched = True
+        _say(f"! A stop signal may take effect late in this start ({type(exc).__name__}).")
 
 
 def end_watch() -> None:
     """From here on a further signal does not end the process. Earlier ones still count."""
-    global _watch
+    global _watch, _unwatched
+    _unwatched = False
     if _watch is None:
         return
-    thread, write_end = _watch
+    thread, writer = _watch
     signal.set_wakeup_fd(-1)
-    os.write(write_end, bytes([_END_OF_WATCH]))
+    # The thread reads what was written before, and ends.
+    writer.close()
     thread.join()
-    os.close(write_end)
     _watch = None
 
 
