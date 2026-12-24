@@ -1561,7 +1561,13 @@ if (a[0] === "inspect") {
   process.exit(0);
 }
 if (a[0] === "rename") { const c = JSON.parse(fs.readFileSync(file(a[1]), "utf8")); c.name = "/" + a[2]; fs.writeFileSync(file(a[1]), JSON.stringify(c)); process.exit(0); }
-if (a[0] === "rm") { fs.rmSync(file(a.at(-1)), { force: true }); process.exit(0); }
+if (a[0] === "rm") {
+  // Only the removal of a container that is there takes its time.
+  if (!fs.existsSync(file(a.at(-1)))) process.exit(0);
+  fs.rmSync(file(a.at(-1)));
+  sleep(Number(process.env.FAKE_RM_MS ?? 0));
+  process.exit(0);
+}
 if (a[0] === "exec") {
   console.log("output of the command");
   // As in Docker, the command ends when its container is removed.
@@ -1829,6 +1835,16 @@ test("gate as a process: a signal while docker run is under way waits for its co
   assert.equal((await run.stop("SIGTERM")).code, EXIT_STOPPED, run.said());
   assert.match(run.calls(), /^rm -f [0-9a-f]{64}$/m);
   assert.deepEqual(run.containers(), []);
+});
+
+test("gate as a process: a command that ends with its container does not end the run first (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  // The command is gone well before `docker rm` has answered: without care that is a lost place.
+  const run = startGate(t, { FAKE_RM_MS: "1000" });
+  await run.until("output of the command");
+  assert.equal((await run.stop("SIGTERM")).code, EXIT_STOPPED, run.said());
+  assert.doesNotMatch(run.said(), /went away/);
 });
 
 test("gate as a process: a run stopped by a signal says in its log that it is no result (T-621)", {
