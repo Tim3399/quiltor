@@ -73,6 +73,11 @@ test("Expanded header keeps crop, lock, enter and collapse actions on the same m
   await chrome.getByRole("button", { name: "Weltkarte öffnen", exact: true }).click();
   await expect(page.locator(".place-level-trail")).toContainText("Weltkarte");
   await expect(chrome).toHaveCount(0);
+  // Entering a held map fits it onto its zoom floor. That is where the view opens, not an
+  // arrival the user made, so no edge hint comes up (T-605). One read, not a retry: the hint
+  // would leave by itself after six seconds.
+  await waitForMapViewport(page);
+  expect(await page.locator(".place-map-edge-hint").count()).toBe(0);
   await page
     .locator(".place-level-trail")
     .getByRole("button", { name: "Welt", exact: true })
