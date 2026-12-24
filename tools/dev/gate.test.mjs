@@ -1567,6 +1567,7 @@ const a = process.argv.slice(2);
 const file = (id) => path.join(dir, id + ".json");
 const all = () => fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
 const label = (c, k) => { const l = c.args.find((x) => x.startsWith(k + "=")); return l ? l.slice(k.length + 1) : "<no value>"; };
+const name = (c) => { const f = path.join(dir, c.id + ".name"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : c.name; };
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 fs.appendFileSync(path.join(dir, "calls.log"), a.join(" ") + "\\n");
 if (a[0] === "info") { console.log("29.0.0"); process.exit(0); }
@@ -1590,11 +1591,12 @@ if (a[0] === "inspect" && a[2] === "{{.State.Running}}") {
 }
 if (a[0] === "inspect") {
   for (const c of all().filter((c) => a.slice(3).includes(c.id))) {
-    console.log([c.id, c.created, label(c, "quiltor.gates.pid"), label(c, "quiltor.gates.started"), c.name, label(c, "quiltor.gates.worktree"), label(c, "quiltor.gates.command")].join("|"));
+    console.log([c.id, c.created, label(c, "quiltor.gates.pid"), label(c, "quiltor.gates.started"), name(c), label(c, "quiltor.gates.worktree"), label(c, "quiltor.gates.command")].join("|"));
   }
   process.exit(0);
 }
-if (a[0] === "rename") { const c = JSON.parse(fs.readFileSync(file(a[1]), "utf8")); c.name = "/" + a[2]; fs.writeFileSync(file(a[1]), JSON.stringify(c)); process.exit(0); }
+// Beside the entry, not in it: written back, it would bring a container removed meanwhile to life.
+if (a[0] === "rename") { fs.writeFileSync(path.join(dir, a[1] + ".name"), "/" + a[2]); process.exit(0); }
 if (a[0] === "rm") {
   // Only the removal of a container that is there takes its time.
   if (!fs.existsSync(file(a.at(-1)))) process.exit(0);
