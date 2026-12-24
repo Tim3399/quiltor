@@ -794,6 +794,8 @@ sys.meta_path.insert(0, Signal())
 sys.argv = [{ENTRY!r}, "0", "--no-open"]
 runpy.run_path({ENTRY!r}, run_name="__main__")
 """
+
+
 def signal_at_the_import_of(module: str, number: signal.Signals) -> str:
     script = SIGNAL_DURING_THE_IMPORTS.replace("MODULE", module)
     return script.replace("SIGNAL)", number.name + ")")
