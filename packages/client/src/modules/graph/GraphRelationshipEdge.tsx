@@ -9,7 +9,13 @@ import {
   useStoreApi,
 } from "@xyflow/react";
 import { Clock3, GitFork } from "lucide-react";
-import { type CSSProperties, type ReactNode, useLayoutEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "../../design";
 import { GRAPH_CONNECTION_HANDLES } from "./connectionModel";
 import {
@@ -18,6 +24,7 @@ import {
   type GraphPoint,
   type GraphRect,
   type GraphSize,
+  graphEdgeLabelMinZoom,
   graphEdgeRouteShape,
   placeGraphEdgeLabels,
 } from "./edgeLabelPlacement";
@@ -29,6 +36,8 @@ const LABEL_HEIGHT = 24;
 const LABEL_MIN_WIDTH = 44;
 const LABEL_MAX_WIDTH = 220;
 const INTERACTIVE_TARGET_SIZE = 44;
+// Below this zoom a 44px target no longer fits into the room placement keeps free of cards.
+const INTERACTIVE_LABEL_MIN_ZOOM = graphEdgeLabelMinZoom(INTERACTIVE_TARGET_SIZE);
 const JOURNEY_HANDLE_INLINE_RATIO = 0.26;
 
 export type GraphEdgeLabelBadge = "kinship" | "temporal";
@@ -413,6 +422,27 @@ function InteractiveGraphEdgeLabel({
   );
 }
 
+/**
+ * Offers `children` as long as a 44px target keeps off the cards, and `displayOnly` below that
+ * zoom: no hit target that could take a card's clicks, no tab stop. The edge line and the card's
+ * relationship list stay the way in. It renders when the threshold is crossed, not on every step
+ * of the wheel.
+ */
+function OfferedWhileTargetFits({
+  displayOnly,
+  children,
+}: {
+  displayOnly: ReactNode;
+  children: ReactNode;
+}) {
+  const store = useStoreApi();
+  const fits = useSyncExternalStore(
+    store.subscribe,
+    () => store.getState().transform[2] >= INTERACTIVE_LABEL_MIN_ZOOM,
+  );
+  return fits ? children : displayOnly;
+}
+
 export function GraphRelationshipEdge({
   id,
   sourceX,
@@ -470,7 +500,7 @@ export function GraphRelationshipEdge({
     width: labelSize ? `${labelSize.width}px` : undefined,
     height: labelSize ? `${labelSize.height}px` : undefined,
   } as CSSProperties;
-  const labelClassName = `graph-edge-label nodrag nopan nowheel${data?.onLabelClick ? " is-interactive" : ""}${selected ? " is-selected" : ""}${data?.labelCollisionFallback ? " has-collision-fallback" : ""}`;
+  const labelClassName = `graph-edge-label nodrag nopan nowheel${selected ? " is-selected" : ""}${data?.labelCollisionFallback ? " has-collision-fallback" : ""}`;
   const labelTitle = data?.labelTitle ?? text ?? undefined;
   const labelContent = (
     <span className="graph-edge-label__card" style={labelCardStyle}>
@@ -483,6 +513,18 @@ export function GraphRelationshipEdge({
         {text && <span className="graph-edge-label__text">{text}</span>}
       </span>
     </span>
+  );
+
+  const displayOnlyLabel = (
+    <div
+      className={labelClassName}
+      data-edge-label-id={id}
+      aria-hidden="true"
+      title={labelTitle}
+      style={labelPositionStyle}
+    >
+      {labelContent}
+    </div>
   );
 
   return (
@@ -498,26 +540,20 @@ export function GraphRelationshipEdge({
       {hasLabelCard && (
         <EdgeLabelRenderer>
           {data?.onLabelClick ? (
-            <InteractiveGraphEdgeLabel
-              id={id}
-              className={labelClassName}
-              labelTitle={labelTitle}
-              labelSize={labelSize}
-              positionStyle={labelPositionStyle}
-              onLabelClick={data.onLabelClick}
-            >
-              {labelContent}
-            </InteractiveGraphEdgeLabel>
+            <OfferedWhileTargetFits displayOnly={displayOnlyLabel}>
+              <InteractiveGraphEdgeLabel
+                id={id}
+                className={`${labelClassName} is-interactive`}
+                labelTitle={labelTitle}
+                labelSize={labelSize}
+                positionStyle={labelPositionStyle}
+                onLabelClick={data.onLabelClick}
+              >
+                {labelContent}
+              </InteractiveGraphEdgeLabel>
+            </OfferedWhileTargetFits>
           ) : (
-            <div
-              className={labelClassName}
-              data-edge-label-id={id}
-              aria-hidden="true"
-              title={labelTitle}
-              style={labelPositionStyle}
-            >
-              {labelContent}
-            </div>
+            displayOnlyLabel
           )}
         </EdgeLabelRenderer>
       )}

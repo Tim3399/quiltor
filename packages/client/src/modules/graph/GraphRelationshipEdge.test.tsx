@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { type Edge, type EdgeProps, Position } from "@xyflow/react";
 import type { ComponentProps, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -167,7 +167,8 @@ describe("GraphRelationshipEdge", () => {
       />,
     );
 
-    expect(xyflow.listeners.size).toBe(1);
+    // One for the size of the hit area, one for whether the label is offered at all.
+    expect(xyflow.listeners.size).toBe(2);
 
     rerender(<GraphRelationshipEdge {...edgeProps({ label: "", data: {} })} />);
     expect(xyflow.listeners.size).toBe(0);
@@ -189,20 +190,20 @@ describe("GraphRelationshipEdge", () => {
     const hitTarget = screen.getByRole("button", { name: "sucht" });
     expect(hitTarget).toHaveStyle({ width: "44px", height: "44px" });
 
-    xyflow.setZoom(0.25);
+    xyflow.setZoom(0.8);
 
     // A React subscription to the zoom would render all labels of the board on every step.
     expect(xyflow.storeSubscription).not.toHaveBeenCalled();
     expect(hitTarget).toHaveStyle({
-      width: "176px",
-      height: "176px",
-      minWidth: "176px",
-      minHeight: "176px",
+      width: "55px",
+      height: "55px",
+      minWidth: "55px",
+      minHeight: "55px",
     });
   });
 
   it("keeps a 44px interactive hit area through graph zoom without enlarging the label card", () => {
-    xyflow.zoom = 0.5;
+    xyflow.zoom = 0.8;
     render(
       <GraphRelationshipEdge
         {...edgeProps({
@@ -219,14 +220,50 @@ describe("GraphRelationshipEdge", () => {
     const hitTarget = screen.getByRole("button", { name: "sucht" });
     const labelCard = hitTarget.querySelector<HTMLElement>(".graph-edge-label__card");
     expect(hitTarget).toHaveStyle({
-      width: "88px",
-      height: "88px",
-      minWidth: "88px",
-      minHeight: "88px",
+      width: "55px",
+      height: "55px",
+      minWidth: "55px",
+      minHeight: "55px",
     });
     expect(hitTarget).toHaveAttribute("data-label-overflow", "visible");
     expect(labelCard).toHaveStyle({ width: "44px", height: "24px" });
   });
+
+  it.each([0.4, 0.55])(
+    "only shows the label at zoom %s, where its hit area would reach into a card",
+    (zoom) => {
+      const onLabelClick = vi.fn();
+      render(
+        <GraphRelationshipEdge
+          {...edgeProps({
+            label: "sucht",
+            data: {
+              labelPlacement: { x: 180, y: 0 },
+              labelSize: { width: 44, height: 24 },
+              onLabelClick,
+            },
+          })}
+        />,
+      );
+      const label = () => document.querySelector<HTMLElement>('[data-edge-label-id="edge"]');
+      expect(screen.getByRole("button", { name: "sucht" })).toBe(label());
+
+      act(() => xyflow.setZoom(zoom));
+
+      expect(screen.queryByRole("button", { name: "sucht" })).toBeNull();
+      expect(label()).toHaveTextContent("sucht");
+      expect(label()).toHaveAttribute("aria-hidden", "true");
+      // The class carries the pointer events, the size is the visible card's.
+      expect(label()).not.toHaveClass("is-interactive");
+      expect(label()).toHaveStyle({ width: "44px", height: "24px" });
+      expect(label()?.querySelector("button, [tabindex], [role]")).toBeNull();
+      label()?.click();
+      expect(onLabelClick).not.toHaveBeenCalled();
+
+      act(() => xyflow.setZoom(0.8));
+      expect(screen.getByRole("button", { name: "sucht" })).toHaveStyle({ width: "55px" });
+    },
+  );
 
   it("keeps the shared label portal above selected nodes and the connection preview", () => {
     const css = readFileSync(
