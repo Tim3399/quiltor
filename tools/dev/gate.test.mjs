@@ -1980,6 +1980,19 @@ test("gate as a process: a second signal does not cut off the removal of the con
   assert.equal(told?.length, 1, run.said());
 });
 
+test("gate as a process: a second signal does not reach a docker rm that runs (F-621s1-2)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const run = startGate(t, { FAKE_RM_LATE_MS: "500" });
+  await run.until("output of the command");
+  run.signal("SIGINT");
+  await run.until("rm -f", run.calls);
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  assert.deepEqual(run.containers(), []);
+  // Cut off, it would be asked again.
+  assert.equal(run.calls().match(/^rm -f/gm)?.length, 1, run.calls());
+});
+
 // `docker rm` is a member of gate.mjs's process group until it has made its own. This holds that
 // moment open for the first `cuts` removals and sends the second signal, to the group, within it.
 function cutRemovals({ base, env }, cuts) {
