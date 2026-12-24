@@ -589,16 +589,18 @@ export function usePlaceCanvas({
     // Capped at life size: fitting to a single card would otherwise magnify it
     // until the level around it is gone, which is the opposite of framing.
     // The lower edge keeps clear of the minimap: a fit that framed the far corner of a level
-    // put a whole opened-out map under it (T-379).
+    // put a whole opened-out map under it (T-379). Held to the ground the sheet is the whole
+    // view and fills it, so there is no corner to keep clear: reserving the strip there only
+    // slid the sheet up and showed its lower edge (T-572).
     () => {
-      const reserve = minimapFitReserve();
+      const reserve = ground && boundToGround ? 0 : minimapFitReserve();
       return {
         padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12,
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };
     },
-    [fitTargets],
+    [fitTargets, ground, boundToGround],
   );
   const latestFitOptionsRef = useLatest(fitViewOptions);
 

@@ -78,6 +78,24 @@ describe("the map edge hint", () => {
     expect(view.result.current.mapEdgeReached).toBe(false);
   });
 
+  it("keeps the minimap's strip free in a fit only once the view is released from the map (T-572)", () => {
+    const matchMedia = window.matchMedia;
+    // A desktop-wide canvas with a pointer: the minimap is shown.
+    window.matchMedia = (() => ({ matches: false })) as never;
+    try {
+      const view = mount();
+      expect(view.result.current.fitViewOptions.padding).toBe(0.12);
+      act(() => view.result.current.setBoundToGround(false));
+      expect(view.result.current.fitViewOptions.padding).toEqual({
+        x: 0.12,
+        top: 0.12,
+        bottom: "174px",
+      });
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
   it("appears when a zoom-out arrives at the edge, and not before", () => {
     const view = mount();
     moveTo(view, 2);
