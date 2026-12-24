@@ -474,6 +474,32 @@ describe("taking a draft over", () => {
   });
 });
 
+describe("taking a draft over when the session has ended (T-460)", () => {
+  // The sentence the offer shows says where to sign in: a new tab on the web, again on the spot
+  // in the desktop window, whose button reopens the session in place.
+  it.each([
+    [
+      "the web",
+      false,
+      "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
+    ],
+    [
+      "the desktop window",
+      true,
+      "Deine Anmeldung ist abgelaufen. Melde dich erneut an, dein Text bleibt hier erhalten.",
+    ],
+  ])("tells %s where to sign in, and keeps the draft", async (_host, inPlace, sentence) => {
+    earlier();
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(inPlace);
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockRejectedValue(ended());
+    renderApp();
+    await adopt();
+
+    expect(await screen.findByText(sentence)).toBeVisible();
+    expect(drafts()).toHaveLength(1);
+  });
+});
+
 describe("what is promised without a connection", () => {
   const KEPT = "Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
 

@@ -334,7 +334,7 @@ cuts the suites finer:
   macos-15 plus every macOS browser slot (`MACOS_CONCURRENT_LIMIT`) and fails above five.
   Release Build's `macos-direct` needs the tests, so it never overlaps.
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
-  the release's locked desktop packages and starts the real app five times in the system's web view
+  the release's locked desktop packages and starts the real app six times in the system's web view
   (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
   never loads is red. The two steps run only when the plan selects the `desktop` group (desktop
   host, PDF renderers, sign-in, the book's pagination, `package-lock.json`); `dist/` alone does not

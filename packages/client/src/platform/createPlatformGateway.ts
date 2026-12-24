@@ -5,12 +5,22 @@ import {
   browserPreferences,
 } from "./browser/browserPlatformGateway";
 import { desktopFileGateway } from "./desktop/desktopFileGateway";
-import type { FileGateway, PlatformGateway } from "./PlatformGateway";
+import { desktopSessionGateway } from "./desktop/desktopSessionGateway";
+import type { FileGateway, PlatformGateway, SessionGateway } from "./PlatformGateway";
 import { safeFileName } from "./safeFileName";
 
 const hostFiles: FileGateway = {
   save(name, content) {
     return (desktopFileGateway() ?? browserFiles).save(name, content);
+  },
+};
+
+const hostSession: SessionGateway = {
+  async openCode() {
+    return (await desktopSessionGateway()?.openCode()) ?? null;
+  },
+  reopensInPlace() {
+    return desktopSessionGateway() !== null;
   },
 };
 
@@ -20,6 +30,7 @@ export function createPlatformGateway(overrides: Partial<PlatformGateway> = {}):
     preferences: browserPreferences,
     clipboard: browserClipboard,
     externalNavigation: browserExternalNavigation,
+    session: hostSession,
     ...overrides,
     files: {
       save: (name, content) => selectedFiles.save(safeFileName(name), content),

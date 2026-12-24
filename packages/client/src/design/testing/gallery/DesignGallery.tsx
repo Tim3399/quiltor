@@ -8,9 +8,10 @@ function selectedTheme(params: URLSearchParams): GalleryTheme {
   return params.get("theme") === "dark" ? "dark" : "light";
 }
 
+// Relative: the static gallery is published below a folder of another site.
 function storyUrl(id: string, theme: GalleryTheme) {
   const params = new URLSearchParams({ story: id, theme });
-  return `/?${params.toString()}`;
+  return `./?${params.toString()}`;
 }
 
 export function DesignGallery() {
@@ -29,7 +30,7 @@ export function DesignGallery() {
       <main className="design-gallery design-gallery--message">
         <h1>Unbekannte Design-Story</h1>
         <code>{selectedId}</code>
-        <a href={`/?theme=${theme}`}>Zum Katalog</a>
+        <a href={`./?theme=${theme}`}>Zum Katalog</a>
       </main>
     );
   }
@@ -40,7 +41,7 @@ export function DesignGallery() {
     return (
       <main className="design-story-page">
         <header className="design-story-header">
-          <a href={`/?theme=${theme}`}>Katalog</a>
+          <a href={`./?theme=${theme}`}>Katalog</a>
           <span>
             {story.group} / {story.title}
           </span>
@@ -67,10 +68,10 @@ export function DesignGallery() {
           <h1>Design-System</h1>
         </div>
         <nav aria-label="Theme">
-          <a aria-current={theme === "light" ? "page" : undefined} href="/?theme=light">
+          <a aria-current={theme === "light" ? "page" : undefined} href="./?theme=light">
             Light
           </a>
-          <a aria-current={theme === "dark" ? "page" : undefined} href="/?theme=dark">
+          <a aria-current={theme === "dark" ? "page" : undefined} href="./?theme=dark">
             Dark
           </a>
         </nav>

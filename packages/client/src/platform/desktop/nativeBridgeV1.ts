@@ -1,5 +1,6 @@
 const NATIVE_BRIDGE_VERSION = 1 as const;
 const FILE_SAVE_OPERATION = "file.save" as const;
+const SESSION_REOPEN_OPERATION = "session.reopen" as const;
 
 interface NativeBridgeError {
   code: string;
@@ -36,8 +37,15 @@ export type FileSaveResponse =
       error: NativeBridgeError;
     };
 
+export interface SessionReopenRequest {
+  version: typeof NATIVE_BRIDGE_VERSION;
+  id: string;
+  operation: typeof SESSION_REOPEN_OPERATION;
+  payload: Record<string, never>;
+}
+
 export interface NativeBridgeV1 {
-  invoke(request: FileSaveRequest): Promise<unknown>;
+  invoke(request: FileSaveRequest | SessionReopenRequest): Promise<unknown>;
 }
 
 let requestSequence = 0;
@@ -56,6 +64,10 @@ export function fileSaveRequest(id: string, name: string, content: string): File
     operation: FILE_SAVE_OPERATION,
     payload: { name, content, encoding: "base64" },
   };
+}
+
+export function sessionReopenRequest(id: string): SessionReopenRequest {
+  return { version: NATIVE_BRIDGE_VERSION, id, operation: SESSION_REOPEN_OPERATION, payload: {} };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -121,4 +133,21 @@ export function parseFileSaveResponse(value: unknown, requestId: string): FileSa
     ok: false,
     error: value.error,
   };
+}
+
+/** The one-time open code of a `session.reopen` answer, or null for anything else. */
+export function parseSessionReopenResponse(value: unknown, requestId: string): string | null {
+  if (
+    !isObject(value) ||
+    value.version !== NATIVE_BRIDGE_VERSION ||
+    value.id !== requestId ||
+    value.ok !== true ||
+    !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
+    !isObject(value.result) ||
+    !hasOnlyKeys(value.result, ["code"])
+  ) {
+    return null;
+  }
+  const { code } = value.result;
+  return typeof code === "string" && code.length > 0 && code.length <= 256 ? code : null;
 }
