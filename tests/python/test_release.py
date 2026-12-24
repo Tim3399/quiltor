@@ -5385,7 +5385,7 @@ class PinnedWritingDataPreflightTests(unittest.TestCase):
 
     def test_check_is_not_part_of_the_matrix_coverage(self):
         self.assertNotIn(release_preflight.WRITING_DATA_LABEL, release_preflight.COVERAGE)
-        self.assertEqual(len(release_preflight.COVERAGE), 10)
+        self.assertEqual(len(release_preflight.COVERAGE), 9)
 
 
 class ReleaseNotesStartTests(unittest.TestCase):

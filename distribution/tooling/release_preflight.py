@@ -56,10 +56,6 @@ COVERAGE: dict[str, tuple[str, tuple[str, ...]]] = {
         "backend",
         ("run: python -m unittest discover -s tests/python -t tests/python -v",),
     ),
-    "CLI host suite with declared dependencies": (
-        "backend",
-        ('run: python -m unittest discover -s tests/python -t tests/python -p "test_cli_*.py" -v',),
-    ),
     "Repository formatting": ("frontend", ("run: npm run check",)),
     "Portable core formatting": ("portable-core", ("run: cargo --locked fmt --check",)),
     "Portable core lints": (
@@ -743,22 +739,6 @@ def run_preflight(repo_root: Path = REPO_ROOT, *, scope: str = "full") -> None:
                     "assert tuple(map(int, version('typer').split('.')[:2])) >= (0, 12), "
                     "'typer>=0.12 is required'"
                 ),
-            ],
-        ),
-        (
-            "CLI host suite with declared dependencies",
-            [
-                python,
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tests/python",
-                "-t",
-                "tests/python",
-                "-p",
-                "test_cli_*.py",
-                "-v",
             ],
         ),
         ("Repository formatting", [npm, "run", "check:format"]),
