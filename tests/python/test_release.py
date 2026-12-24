@@ -1441,6 +1441,23 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_linux_playwright_install(mutated, script)
 
+    def test_frontend_job_runs_the_brand_tests_with_the_pinned_tools(self):
+        # T-262: without the generator tools both modules skip themselves in every job.
+        sources = workflow_contract._workflow_sources()
+        lock = workflow_contract.toolchain_lock()
+        workflow_contract.validate_brand_tests_run(sources, lock)
+        for label, original, replacement, error in (
+            ("another pin", '"numpy==1.26.4"', '"numpy==1.26.3"', "pinned brand tool numpy"),
+            ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v', "fail on a skip"),
+            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"', "fail on a skip"),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_brand_tests_run(mutated, lock)
+
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
         script = (REPO_ROOT / workflow_contract.CHROMIUM_STARTS).read_text("utf-8")
