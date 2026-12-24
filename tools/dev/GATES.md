@@ -168,11 +168,66 @@ docker volume rm quiltor-gates-nm                                               
 The hash is the first 16 hex digits of the SHA-256 of `package-lock.json`. A lock left by a
 killed `npm ci` is removed by the next run; by hand only if no gate container runs.
 
+## The window smoke in the container
+
+`tests/desktop/window_smoke.py` starts the real desktop app in a web view. In the container that
+is WebKitGTK under a virtual display, with the desktop venv `/opt/desktop-venv` (PyGObject,
+pywebview; `/opt/venv` stays without them so that pyright sees the stubs of the Windows and macOS
+builds). It runs in the plain tag `quiltor-gates`, not under `--amd64`: a web view under emulation
+is not what the smoke is for. One command runs it as written, from a worktree:
+
+```bash
+node tools/dev/gate.mjs --log /path/to/quiltor-kb/logs window-smoke -- bash tools/dev/window-smoke-container.sh
+```
+
+The script starts `Xvfb` itself (`xvfb-run` needs `xauth`: the Debian image lacks it, the Ubuntu
+image has it, and starting Xvfb directly works in both), sets `DISPLAY`, `PYTHONPATH=src` and
+`PYSTRAY_BACKEND=xorg` (without it `import pystray` raises `ValueError` in this image and the app
+ends), and runs the smoke with the desktop venv's Python. It takes about two to three minutes. The
+PDF of step E answers 500 on Linux (the renderer is T-619): on Linux only, the two lines "long
+after the PDF" then print `skipped` and the exit code stays 0. Elsewhere the two session checks
+run; a failed PDF alone is a FAIL on Windows only, on macOS it is a note until a runner has
+printed. A mutant of the bridge wiring (for example
+`open_code=None` in `quiltor.hosts.desktop.app`) goes through `tools/dev/mutate.mjs` with the
+same script as its command.
+
+### Owed after the rebuild (T-460, T-542)
+
+No image has been built from the Dockerfile as it stands, so the Ubuntu desktop block and the
+window smoke on it are unproven. This list is the one place; after the build, correct it and the
+"Rebuild owed" note above. Each run is a gate run with `--log`, dirty=0:
+
+1. **The build** resolves, for both tags: the five apt packages on noble, and PyGObject and
+   pycairo compile from source for the copied Python 3.12.10 (under emulation for `--amd64`).
+2. **The versions it took**, in the log, for both tags: `/opt/desktop-venv/bin/python -m pip list` and
+   `dpkg-query -W libwebkit2gtk-4.1-0 gir1.2-gtk-3.0 libgirepository1.0-dev`. The new image has
+   another WebKitGTK and GTK than the Debian one (2.50.6, 3.24.38), so the smoke's green is a new
+   measurement.
+3. **The toolchain Python is still first on the path**, in both tags: `python3.12 --version` and
+   `/opt/desktop-venv/bin/python --version` say 3.12.10, and `/opt/venv/bin/python -c "import gi"`
+   still fails (pyright keeps the stubs). `libgirepository1.0-dev` brings the distribution's own
+   `python3`; `PATH` must keep `/opt/venv/bin` and `/usr/local/bin` ahead of it.
+4. **The window smoke in the plain image** with the command above: exit 0, no FAIL, the nine F
+   lines `ok` (the three of the foreign origin included), the log's second line naming the new
+   image and Ubuntu. Then three mutants red at step F, each through `tools/dev/mutate.mjs` with
+   the script as its command: `open_code=None` (`hosts/desktop/app.py`), the origin check in
+   `_window_is_home` returning `True`, and `get_current_url` as a constant (`bridge/api.py`). The
+   address a web view reports after a navigation is the part that can differ between WebKitGTK
+   versions.
+5. **The visual baselines again with `--amd64`** (command in "Visual baselines"): GTK, WebKitGTK
+   and their dependencies come into the image the baselines are compared in.
+6. **One backend module and one product spec in the plain image**: `npm run check`, one module
+   such as `test_application_backup_operations.py`, and one spec such as
+   `tests/e2e/world-list-description.spec.ts` (the visual command of this guide without
+   `--amd64`).
+7. **The texts after the rebuild**: the "Rebuild owed" note, and the `xauth` sentences in this
+   section and in `tools/dev/window-smoke-container.sh`.
+
 ## Not in the container: Windows-bound checks
 
 These run on GitHub's Windows runner (push to `int/*`, rule 30) or in the final run:
 
-- real windows: `window_smoke`, pywebview, the tray;
+- the real window on Windows and macOS (the Linux window runs in the container, see above);
 - Windows paths: WinError cases, 8.3 short names, drive letters, `\\?\` paths;
 - Windows process access (kernel32, process lists by PID);
 - GPU / WebLLM (step 2c of the final run).

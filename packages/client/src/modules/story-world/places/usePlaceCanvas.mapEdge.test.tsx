@@ -63,8 +63,12 @@ function mount() {
   return view;
 }
 
-const moveTo = (view: ReturnType<typeof mount>, zoom: number) =>
-  act(() => view.result.current.onMove({ x: 0, y: 0, zoom }));
+const moveTo = (
+  view: {
+    result: { current: { onMove: (viewport: { x: number; y: number; zoom: number }) => void } };
+  },
+  zoom: number,
+) => act(() => view.result.current.onMove({ x: 0, y: 0, zoom }));
 
 describe("the map edge hint", () => {
   it("is held to the map by default, with the floor at the sheet", () => {
@@ -72,6 +76,24 @@ describe("the map edge hint", () => {
     expect(view.result.current.boundToGround).toBe(true);
     expect(view.result.current.minZoom).toBe(1);
     expect(view.result.current.mapEdgeReached).toBe(false);
+  });
+
+  it("keeps the minimap's strip free in a fit only once the view is released from the map (T-572)", () => {
+    const matchMedia = window.matchMedia;
+    // A desktop-wide canvas with a pointer: the minimap is shown.
+    window.matchMedia = (() => ({ matches: false })) as never;
+    try {
+      const view = mount();
+      expect(view.result.current.fitViewOptions.padding).toBe(0.12);
+      act(() => view.result.current.setBoundToGround(false));
+      expect(view.result.current.fitViewOptions.padding).toEqual({
+        x: 0.12,
+        top: 0.12,
+        bottom: "174px",
+      });
+    } finally {
+      window.matchMedia = matchMedia;
+    }
   });
 
   it("appears when a zoom-out arrives at the edge, and not before", () => {
@@ -100,6 +122,74 @@ describe("the map edge hint", () => {
     act(() => view.result.current.onInit({ getZoom: () => 1 } as never));
     moveTo(view, 1);
     expect(view.result.current.mapEdgeReached).toBe(false);
+  });
+
+  it("stays silent when the fit that frames an entered level lands on the edge (T-572)", async () => {
+    vi.useFakeTimers();
+    const pin: FigureNode = {
+      id: "pin",
+      name: "Kai",
+      type: "ort",
+      x: 0,
+      y: 0,
+      parentPlaceId: "sheet",
+      mapU: 0.5,
+      mapV: 0.5,
+    };
+    const held: FigureState = { nodes: [sheet, pin], edges: [] };
+    const onLevel = [pin];
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <I18nProvider>{children}</I18nProvider>
+    );
+    const view = renderHook(
+      ({ levelId }: { levelId: string | undefined }) =>
+        usePlaceCanvas({
+          state: held,
+          places: onLevel,
+          levelId,
+          measuring: false,
+          measureSelection: NONE,
+          measurePoints: NONE,
+          onOpenLevel: noop,
+          mapImageUrl: imageUrl,
+          onExpandMap: noop,
+          onPlaceDisplayChange: noop,
+          onResizeMap: noop,
+          onCropMap: noop,
+          adjustingId: undefined,
+          levelScale: undefined,
+          onChange: noop,
+        }),
+      { wrapper, initialProps: { levelId: undefined as string | undefined } },
+    );
+    act(() => view.result.current.onSurfaceResize({ width: 1000, height: 500 }));
+    // Like React Flow 12, the fit is queued: fitView() returns a promise, the view moves later
+    // and the promise settles right after that move. The flag must hold until then.
+    const fitView = vi.fn(
+      () =>
+        new Promise<boolean>((resolve) => {
+          setTimeout(() => {
+            view.result.current.onMove({ x: 0, y: 0, zoom: 1 });
+            resolve(true);
+          }, 16);
+        }),
+    );
+    act(() => view.result.current.onInit({ getZoom: () => 2, fitView } as never));
+
+    view.rerender({ levelId: "sheet" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+
+    expect(fitView).toHaveBeenCalledOnce();
+    expect(view.result.current.mapEdgeReached).toBe(false);
+    // The view rests on the edge it was fitted to: a move there is no arrival either.
+    moveTo(view, 1);
+    expect(view.result.current.mapEdgeReached).toBe(false);
+    // Moving away and against the edge again is an arrival like any other.
+    moveTo(view, 1.5);
+    moveTo(view, 1);
+    expect(view.result.current.mapEdgeReached).toBe(true);
   });
 
   it("goes as soon as the view leaves the edge", () => {

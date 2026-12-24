@@ -101,11 +101,79 @@ describe("typing after the session ended", () => {
       value: { chapters: [{ body: "Anfang+" }] },
     });
 
+    // The web keeps the tab: only the desktop window signs in again on the spot (T-460).
+    expect(screen.queryByRole("button", { name: "Erneut anmelden" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
-    expect(open).toHaveBeenCalledWith("/login?ui_locales=de");
+    await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
 
     fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
     await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
+    );
+  });
+
+  // T-460: in the desktop window the system browser is a dead end (/login answers 403 there).
+  it("falls back to the provider's page when the server does not accept the code", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValueOnce(ended());
+    const open = vi
+      .spyOn(quiltorClient.platform.externalNavigation, "open")
+      .mockImplementation(() => undefined);
+    vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    vi.spyOn(quiltorClient.application.identity, "reopen").mockRejectedValue(ended());
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
+
+    await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
+  });
+
+  it("signs the desktop window in again on the spot, and saves only once the code is spent", async () => {
+    const save = vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(ended())
+      .mockResolvedValue(saved);
+    const open = vi
+      .spyOn(quiltorClient.platform.externalNavigation, "open")
+      .mockImplementation(() => undefined);
+    vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    // The cookie is back only when the server has answered: the code is held until released.
+    let spend = (): void => undefined;
+    const reopen = vi.spyOn(quiltorClient.application.identity, "reopen").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          spend = resolve;
+        }),
+    );
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    // The desktop window signs in on the spot, so its sentence says "again", not "a new tab".
+    expect(
+      screen.getByText(
+        "Deine Anmeldung ist abgelaufen. Melde dich erneut an, dein Text bleibt hier erhalten.",
+      ),
+    ).toBeVisible();
+    expect(save).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
+    await waitFor(() => expect(reopen).toHaveBeenCalledWith("code-1"));
+    // Time for a retry that did not wait: its save would leave without the cookie and get its
+    // 401 again, and the author would have to press the button twice (F-460s2-3).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+
+    spend();
+    await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(open).not.toHaveBeenCalled();
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
     );
@@ -185,6 +253,33 @@ describe("a manuscript larger than the device's storage", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
     expect(screen.getByRole("button", { name: "In neuem Tab anmelden" })).toBeVisible();
+    expect(keptDraft(ADA, "manuscript")).toBeNull();
+  });
+});
+
+describe("the desktop window whose draft does not fit", () => {
+  it("tells the author to sign in again and keep the window open", async () => {
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key.startsWith("quiltor.draft")) {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      setItem(key, value);
+    });
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(ended());
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+
+    expect(
+      await screen.findByText(
+        "Deine Anmeldung ist abgelaufen. Melde dich erneut an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Erneut anmelden" })).toBeVisible();
     expect(keptDraft(ADA, "manuscript")).toBeNull();
   });
 });
