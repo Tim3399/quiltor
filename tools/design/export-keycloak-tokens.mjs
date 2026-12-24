@@ -588,12 +588,17 @@ function main(argv) {
   if (lint !== -1) {
     const file = argv[lint + 1];
     const known = new Set();
+    let bare = false;
     argv.forEach((arg, i) => {
       if (arg !== "--tokens") return;
-      for (const m of readFileSync(argv[i + 1], "utf8").matchAll(/(--q-[\w-]+)\s*:/g))
-        known.add(m[1]);
+      const value = argv[i + 1];
+      if (value === undefined || value.startsWith("--")) {
+        bare = true;
+        return;
+      }
+      for (const m of readFileSync(value, "utf8").matchAll(/(--q-[\w-]+)\s*:/g)) known.add(m[1]);
     });
-    if (!known.size) {
+    if (bare || !known.size) {
       console.error(
         "--lint needs the token files: --lint <css> --tokens quiltor-tokens.css --tokens quiltor-fonts.css",
       );
