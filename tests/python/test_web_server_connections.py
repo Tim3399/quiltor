@@ -31,9 +31,11 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor import start_stop
 from quiltor.bootstrap import WebApplication, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
-from quiltor.hosts.web import server
+from quiltor.hosts.cli import main as cli
+from quiltor.hosts.web import server, stop_signals
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity import service as identity
@@ -63,6 +65,11 @@ INTERRUPTED_RUNS = 20
 # room for a loaded machine and still turns red well before Docker would kill (F-451s3-1).
 STOP_SECONDS = 5
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
+# A test run started as a background job hands down an ignored SIGINT.
+SIGNAL_DEFAULTS = """
+import signal
+signal.signal(signal.SIGINT, signal.default_int_handler)
+"""
 # The review's probe: the signal arrives in Thread.start() of the first request, after the
 # handler thread has already finished.
 SIGTERM_IN_THREAD_START = (
@@ -767,6 +774,580 @@ class InterruptedAcceptTests(unittest.TestCase):
             self.assertFalse(handler_raised, f"the handler raised before opcode {seen - 1}")
         self.assertEqual(ended, raised, f"the signal before opcode {seen - 1} was lost")
         return raised
+
+
+ENTRY = str(ROOT / "apps" / "web" / "server.py")
+# The entry script as Docker starts it, with a stop signal while it imports the application.
+SIGNAL_DURING_THE_IMPORTS = f"""
+import runpy, signal, sys
+
+
+class Signal:
+    def find_spec(self, name, path, target=None):
+        if name == "MODULE":
+            sys.meta_path.remove(self)
+            print("signal in the imports", flush=True)
+            signal.raise_signal(signal.SIGNAL)
+
+
+sys.meta_path.insert(0, Signal())
+sys.argv = [{ENTRY!r}, "0", "--no-open"]
+runpy.run_path({ENTRY!r}, run_name="__main__")
+"""
+
+
+def signal_at_the_import_of(module: str, number: signal.Signals) -> str:
+    script = SIGNAL_DURING_THE_IMPORTS.replace("MODULE", module)
+    return script.replace("SIGNAL)", number.name + ")")
+
+
+# A migration that takes its time, under both ways into the server.
+SLOW_PREPARE = """
+import time
+from quiltor.bootstrap.web import WebApplication
+
+prepare = WebApplication.prepare
+
+
+def slow(application):
+    print("preparing", flush=True)
+    time.sleep(SECONDS)
+    prepare(application)
+    print("prepared", flush=True)
+
+
+WebApplication.prepare = slow
+"""
+SLOW_ENTRY = (
+    SLOW_PREPARE
+    + f"""
+import runpy, sys
+sys.argv = [{ENTRY!r}, "0", "--no-open"]
+runpy.run_path({ENTRY!r}, run_name="__main__")
+"""
+)
+SLOW_RUN = (
+    SLOW_PREPARE
+    + """
+from quiltor.hosts.web import server
+
+server.run(port=0, no_open=True)
+"""
+)
+WAYS = (("entry script", SLOW_ENTRY), ("run", SLOW_RUN))
+# The product's own start, up to the wait inside SQLite for a writer on the job queue.
+QUEUE_ENTRY = f"""
+import runpy, sys
+from quiltor.modules.assistant.jobs import AssistantJobRunner
+
+prepare_store = AssistantJobRunner.prepare_store
+
+
+def reported(jobs):
+    print("opening the queue", flush=True)
+    prepare_store(jobs)
+
+
+AssistantJobRunner.prepare_store = reported
+sys.argv = [{ENTRY!r}, "0", "--no-open"]
+runpy.run_path({ENTRY!r}, run_name="__main__")
+"""
+# Another process that writes to the job queue until its input is closed.
+HOLD_QUEUE = """
+import sqlite3, sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+path.parent.mkdir(parents=True, exist_ok=True)
+connection = sqlite3.connect(path, isolation_level=None)
+connection.execute("PRAGMA journal_mode = WAL")
+connection.execute("BEGIN IMMEDIATE")
+print("held", flush=True)
+sys.stdin.read()
+connection.execute("ROLLBACK")
+"""
+# A cleanup that takes its time, and the moment in which the server serves.
+SLOW_CLOSE = """
+import time
+from quiltor.bootstrap.web import WebApplication
+from quiltor.hosts.web import server
+
+close = WebApplication.close
+serve_forever = server.Server.serve_forever
+
+
+def slow_close(application):
+    print("closing", flush=True)
+    time.sleep(1)
+    close(application)
+    print("closed", flush=True)
+
+
+def serve(httpd):
+    print("serving", flush=True)
+    serve_forever(httpd)
+
+
+WebApplication.close = slow_close
+server.Server.serve_forever = serve
+"""
+# Says that the start lock was refused: the start waits for it from here on.
+REPORT_LOCK_WAIT = f"""
+import runpy, sys
+from quiltor.infrastructure.platform.adapters import file_locks
+
+try_lock = file_locks.try_lock
+
+
+def reported(descriptor):
+    held = try_lock(descriptor)
+    if not held:
+        print("waiting for the start lock", flush=True)
+    return held
+
+
+file_locks.try_lock = reported
+sys.argv = [{ENTRY!r}, "0", "--no-open"]
+runpy.run_path({ENTRY!r}, run_name="__main__")
+"""
+HEARD = "A second signal ends it at once."
+# Python makes its socket pair out of two TCP sockets where the system has none: Windows.
+WINDOWS_SOCKET_PAIR = """
+import _socket
+del _socket.socketpair
+import socket
+for end in socket.socketpair():
+    assert end.family == socket.AF_INET
+    end.close()
+"""
+# A stop signal when the handlers are in place and the thread is not yet.
+SIGNAL_BEFORE_THE_THREAD = """
+import signal, socket
+
+pair = socket.socketpair
+
+
+def signalled(*arguments):
+    socket.socketpair = pair
+    signal.raise_signal(signal.SIGTERM)
+    return pair(*arguments)
+
+
+socket.socketpair = signalled
+"""
+# Two ways in which the thread that reads the signals cannot be started.
+NO_WATCH = {
+    "OSError": """
+import socket
+
+
+def refused(*_arguments):
+    raise OSError("no socket pair")
+
+
+socket.socketpair = refused
+""",
+    "ValueError": """
+import signal
+
+set_wakeup_fd = signal.set_wakeup_fd
+
+
+def refused(descriptor, **options):
+    if descriptor != -1:
+        raise ValueError("no wakeup descriptor")
+    return set_wakeup_fd(descriptor, **options)
+
+
+signal.set_wakeup_fd = refused
+""",
+}
+# Another process that is starting on the same data folder, and does not get done.
+HOLD_START_LOCK = """
+import sys, time
+from pathlib import Path
+from quiltor.infrastructure.platform.process_presence import start_lock
+
+with start_lock(Path(sys.argv[1])) as held:
+    print(held, flush=True)
+    time.sleep(120)
+"""
+
+
+# Windows: CTRL_C_EVENT cannot be sent to one process group, only to every process on the
+# console, the test run included (GenerateConsoleCtrlEvent). CTRL_BREAK_EVENT can, and arrives
+# as SIGBREAK, which the server does not take.
+@unittest.skipIf(os.name == "nt", "Windows has no stop signal a test can send to the server alone")
+class EarlyStopSignalTests(unittest.TestCase):
+    """A stop signal while the server is still starting (T-615)."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.log = self.root / "server.log"
+        self.environment = {
+            **os.environ,
+            "QUILTOR_HOME": str(self.root),
+            "QUILTOR_HOST": "127.0.0.1",
+            "PYTHONPATH": str(ROOT / "src"),
+            "PYTHONUNBUFFERED": "1",
+        }
+
+    def start(self, arguments: list[str]) -> subprocess.Popen[bytes]:
+        with self.log.open("wb") as output:
+            process = subprocess.Popen(
+                [sys.executable, *arguments],
+                cwd=ROOT,
+                env=self.environment,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            )
+        self.addCleanup(process.wait, 20)
+        self.addCleanup(process.kill)
+        return process
+
+    def text(self) -> str:
+        return self.log.read_text(errors="replace")
+
+    def wait_for(self, words: str, process: subprocess.Popen[bytes]) -> None:
+        deadline = time.monotonic() + 60
+        while words not in self.text():
+            self.assertIsNone(process.poll(), self.text())
+            self.assertLess(time.monotonic(), deadline, self.text())
+            time.sleep(0.01)
+
+    def exit_code(self, process: subprocess.Popen[bytes]) -> int:
+        try:
+            return process.wait(timeout=20)
+        except subprocess.TimeoutExpired:
+            self.fail("The stop signal was swallowed:\n" + self.text())
+
+    def assert_stopped(self, process: subprocess.Popen[bytes]) -> str:
+        code = self.exit_code(process)
+        text = self.text()
+        self.assertEqual(code, 0, text[-4000:])
+        self.assertIn("Stopped. Your work is stored in data/", text)
+        return text
+
+    def test_a_stop_signal_during_the_imports_of_the_entry_script_ends_orderly(self):
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                script = signal_at_the_import_of("quiltor.bootstrap.web", number)
+                text = self.assert_stopped(self.start(["-c", SIGNAL_DEFAULTS + script]))
+                self.assertIn("signal in the imports", text)
+                # The start ended before the application was built.
+                self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["server.log"])
+
+    def test_a_stop_signal_at_an_import_of_the_thread_is_held(self):
+        for module in ("socket", "ctypes"):
+            for number in STOP_SIGNALS:
+                with self.subTest(module=module, signal=number.name):
+                    script = signal_at_the_import_of(module, number)
+                    text = self.assert_stopped(self.start(["-c", SIGNAL_DEFAULTS + script]))
+                    self.assertIn("signal in the imports", text)
+
+    def test_a_signal_before_the_thread_counts_as_the_first(self):
+        # The start would end at its next step, so it hangs in an import before that.
+        hanging = signal_at_the_import_of("quiltor.bootstrap.web", signal.SIGTERM).replace(
+            "signal.raise_signal(signal.SIGTERM)", "__import__('time').sleep(30)"
+        )
+        process = self.start(["-c", SIGNAL_DEFAULTS + SIGNAL_BEFORE_THE_THREAD + hanging])
+        self.wait_for("signal in the imports", process)
+        self.wait_for(HEARD, process)
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.exit_code(process), -signal.SIGTERM, self.text())
+
+    def test_a_stop_signal_during_a_migration_ends_the_start_after_it(self):
+        for way, code in WAYS:
+            for number in STOP_SIGNALS:
+                with self.subTest(way=way, signal=number.name):
+                    script = code.replace("SECONDS", "1")
+                    process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                    self.wait_for("preparing", process)
+                    signalled = time.monotonic()
+                    process.send_signal(number)
+                    text = self.assert_stopped(process)
+                    self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+                    # The migration is not cut short, and nothing is opened after it.
+                    self.assertIn("prepared", text)
+                    self.assertNotIn("Address", text)
+
+    def test_a_second_stop_signal_ends_a_start_that_hangs_at_once(self):
+        for way, code in WAYS:
+            for first, second in (
+                (signal.SIGTERM, signal.SIGTERM),
+                (signal.SIGINT, signal.SIGINT),
+                # What `npm start` sends on Ctrl+C.
+                (signal.SIGINT, signal.SIGTERM),
+            ):
+                with self.subTest(way=way, first=first.name, second=second.name):
+                    script = code.replace("SECONDS", "30")
+                    process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                    self.wait_for("preparing", process)
+                    process.send_signal(first)
+                    self.wait_for(HEARD, process)
+                    signalled = time.monotonic()
+                    process.send_signal(second)
+                    self.assertEqual(self.exit_code(process), -second, self.text())
+                    self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+                    self.assertNotIn("prepared", self.text())
+
+    def hold_the_queue(self) -> subprocess.Popen[str]:
+        holder = subprocess.Popen(
+            [sys.executable, "-c", HOLD_QUEUE, str(self.root / "data" / "assistant-jobs.sqlite3")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(holder.communicate, timeout=20)
+        self.addCleanup(holder.kill)
+        assert holder.stdout is not None
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        return holder
+
+    def test_a_second_stop_signal_ends_a_start_that_waits_inside_sqlite_at_once(self):
+        # SQLite waits 15 s for the writer, and no Python handler runs meanwhile.
+        self.hold_the_queue()
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                process = self.start(["-c", SIGNAL_DEFAULTS + QUEUE_ENTRY])
+                self.wait_for("opening the queue", process)
+                time.sleep(1)
+                signalled = time.monotonic()
+                process.send_signal(number)
+                self.wait_for(HEARD, process)
+                self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+                signalled = time.monotonic()
+                process.send_signal(number)
+                self.assertEqual(self.exit_code(process), -number, self.text())
+                self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+
+    def test_the_socket_pair_of_windows_carries_both_signals(self):
+        # The pair is the one Windows gets; the process still runs on this system.
+        self.hold_the_queue()
+        process = self.start(["-c", WINDOWS_SOCKET_PAIR + SIGNAL_DEFAULTS + QUEUE_ENTRY])
+        self.wait_for("opening the queue", process)
+        time.sleep(1)
+        signalled = time.monotonic()
+        process.send_signal(signal.SIGINT)
+        self.wait_for(HEARD, process)
+        process.send_signal(signal.SIGINT)
+        self.assertEqual(self.exit_code(process), -signal.SIGINT, self.text())
+        self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+        self.assertNotIn("may take effect late", self.text())
+
+    def test_a_server_starts_without_the_thread_that_reads_the_signals(self):
+        for error, no_watch in NO_WATCH.items():
+            with self.subTest(error=error):
+                script = no_watch + SLOW_CLOSE + SLOW_ENTRY.replace("SECONDS", "0")
+                process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                self.wait_for("serving", process)
+                process.send_signal(signal.SIGTERM)
+                text = self.assert_stopped(process)
+                self.assertEqual(text.count(f"may take effect late in this start ({error})"), 1)
+
+    def test_without_that_thread_a_second_signal_still_ends_a_start(self):
+        for error, no_watch in NO_WATCH.items():
+            with self.subTest(error=error):
+                script = no_watch + SLOW_ENTRY.replace("SECONDS", "30")
+                process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                self.wait_for("preparing", process)
+                process.send_signal(signal.SIGTERM)
+                self.wait_for(HEARD, process)
+                process.send_signal(signal.SIGTERM)
+                self.assertEqual(self.exit_code(process), -signal.SIGTERM, self.text())
+                self.assertNotIn("prepared", self.text())
+
+    def test_one_stop_signal_during_a_wait_inside_sqlite_ends_orderly_after_it(self):
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                holder = self.hold_the_queue()
+                process = self.start(["-c", SIGNAL_DEFAULTS + QUEUE_ENTRY])
+                self.wait_for("opening the queue", process)
+                time.sleep(1)
+                process.send_signal(number)
+                self.wait_for(HEARD, process)
+                self.assertIsNone(process.poll(), self.text())
+                holder.communicate(timeout=20)
+                self.assertNotIn("Address", self.assert_stopped(process))
+
+    def test_a_further_signal_leaves_the_cleanup_of_a_stopped_start_alone(self):
+        for way, code in WAYS:
+            for number in STOP_SIGNALS:
+                with self.subTest(way=way, signal=number.name):
+                    script = SLOW_CLOSE + code.replace("SECONDS", "1")
+                    process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                    self.wait_for("preparing", process)
+                    process.send_signal(number)
+                    self.wait_for("closing", process)
+                    process.send_signal(number)
+                    self.assertIn("closed", self.assert_stopped(process))
+
+    def test_further_signals_leave_the_stop_of_a_serving_process_alone(self):
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                script = SLOW_CLOSE + SLOW_ENTRY.replace("SECONDS", "0")
+                process = self.start(["-c", SIGNAL_DEFAULTS + script])
+                self.wait_for("serving", process)
+                process.send_signal(number)
+                self.wait_for("closing", process)
+                process.send_signal(number)
+                time.sleep(0.2)
+                process.send_signal(number)
+                text = self.assert_stopped(process)
+                self.assertIn("closed", text)
+                self.assertNotIn(HEARD, text)
+
+    def test_without_a_standard_error_stream_no_file_gets_the_answer_to_a_signal(self):
+        # The first file the process opens gets the free descriptor 2.
+        taken = f"taken = open({str(self.root / 'taken')!r}, 'wb')\n"
+        taken += "assert taken.fileno() == 2\n"
+        script = taken + SIGNAL_DEFAULTS + SLOW_ENTRY.replace("SECONDS", "1")
+        with self.log.open("wb") as output:
+            process = subprocess.Popen(
+                ["/bin/sh", "-c", 'exec "$0" -c "$1" 2>&-', sys.executable, script],
+                cwd=ROOT,
+                env=self.environment,
+                stdout=output,
+            )
+        self.addCleanup(process.wait, 20)
+        self.addCleanup(process.kill)
+        self.wait_for("preparing", process)
+        process.send_signal(signal.SIGTERM)
+        self.assert_stopped(process)
+        written = [
+            str(path)
+            for path in self.root.rglob("*")
+            if path.is_file() and HEARD.encode() in path.read_bytes()
+        ]
+        self.assertEqual(written, [])
+
+    def test_a_stop_signal_cuts_the_wait_for_another_start_short(self):
+        holder = subprocess.Popen(
+            [sys.executable, "-c", HOLD_START_LOCK, str(self.root / "data")],
+            cwd=ROOT,
+            env=self.environment,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.addCleanup(holder.communicate, timeout=20)
+        self.addCleanup(holder.kill)
+        assert holder.stdout is not None
+        self.assertEqual(holder.stdout.readline().strip(), "True")
+        for number in STOP_SIGNALS:
+            with self.subTest(signal=number.name):
+                process = self.start(["-c", SIGNAL_DEFAULTS + REPORT_LOCK_WAIT])
+                self.wait_for("waiting for the start lock", process)
+                signalled = time.monotonic()
+                process.send_signal(number)
+                self.assertNotIn("Address", self.assert_stopped(process))
+                self.assertLess(time.monotonic() - signalled, STOP_SECONDS)
+
+
+class StopSignalHoldTests(unittest.TestCase):
+    """What the start of a server holds, in this process."""
+
+    def setUp(self):
+        # Below everything: the default actions would end the test runner.
+        self.unhandled: list[int] = []
+        for number in STOP_SIGNALS:
+            previous = signal.signal(number, lambda received, _: self.unhandled.append(received))
+            self.addCleanup(signal.signal, number, previous)
+
+    def test_the_cli_holds_a_signal_that_comes_while_it_builds_the_application(self):
+        held: list[bool] = []
+
+        def build(**_options):
+            signal.raise_signal(signal.SIGTERM)
+
+        with (
+            patch.dict(os.environ),
+            patch.object(server, "build_web_application", build),
+            patch.object(server, "run", lambda **_: held.append(start_stop.asked())),
+        ):
+            cli._start_server(0, True, False)
+        self.assertEqual(self.unhandled, [], "the CLI held no signal")
+        self.assertEqual(held, [True])
+
+    def test_a_held_signal_is_dropped_with_the_run(self):
+        with stop_signals.held():
+            signal.raise_signal(signal.SIGTERM)
+            self.assertTrue(start_stop.asked())
+        self.assertFalse(start_stop.asked(), "the next server would stop at once")
+        self.assertEqual(self.unhandled, [])
+
+    def test_the_signals_and_the_thread_of_a_start_end_with_the_run(self):
+        before = [signal.getsignal(number) for number in STOP_SIGNALS]
+        threads = threading.enumerate()
+        stop_signals.hold()
+        self.assertGreater(len(threading.enumerate()), len(threads))
+        with stop_signals.held():
+            pass
+        self.assertEqual([signal.getsignal(number) for number in STOP_SIGNALS], before)
+        self.assertEqual(threading.enumerate(), threads)
+        self.assertEqual(signal.set_wakeup_fd(-1), -1)
+
+    def test_without_that_thread_a_signal_is_noted_before_it_is_answered(self):
+        said: list[str] = []
+        ended: list[int] = []
+
+        def say(line: str) -> None:
+            said.append(line)
+            if len(said) == 1:
+                # The second signal, while the answer to the first is being written.
+                signal.raise_signal(signal.SIGTERM)
+
+        with (
+            patch.object(stop_signals, "_unwatched", True),
+            patch.object(stop_signals, "_say", say),
+            patch.object(stop_signals, "_end_process", ended.append),
+            stop_signals.held(),
+        ):
+            signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(ended, [signal.SIGTERM])
+
+    def test_a_thread_that_cannot_be_started_leaves_nothing_behind(self):
+        pairs: list[tuple[socket.socket, socket.socket]] = []
+        pair = socket.socketpair
+
+        def opened() -> tuple[socket.socket, socket.socket]:
+            pairs.append(pair())
+            return pairs[-1]
+
+        start = threading.Thread.start
+
+        def refused(thread: threading.Thread) -> None:
+            if thread.name == "quiltor-stop-signals":
+                raise RuntimeError("can't start new thread")
+            start(thread)
+
+        with (
+            patch.object(socket, "socketpair", opened),
+            patch.object(threading.Thread, "start", refused),
+            patch.object(stop_signals, "_say") as say,
+            stop_signals.held(),
+        ):
+            self.assertEqual(signal.set_wakeup_fd(-1), -1, "the signals are still written")
+            self.assertEqual([end.fileno() for end in pairs[0]], [-1, -1])
+        say.assert_called_once()
+
+    def test_a_server_off_the_main_thread_asks_for_no_thread_and_says_nothing(self):
+        def serve() -> None:
+            stop_signals.hold()
+            with stop_signals.held():
+                pass
+
+        with (
+            patch.object(stop_signals, "_start_watch") as start_watch,
+            patch.object(stop_signals, "_say") as say,
+        ):
+            thread = threading.Thread(target=serve)
+            thread.start()
+            thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        start_watch.assert_not_called()
+        say.assert_not_called()
 
 
 if __name__ == "__main__":
