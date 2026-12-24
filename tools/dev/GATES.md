@@ -59,7 +59,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   with 130 and `NOT a result`. If the command had started, it names the changed files, as at the time
   limit. This happens at once while Docker answers. gate.mjs says that it waits for the removal, which
   may take the 5 minutes of any question to Docker; a signal while `docker run` is still starting the
-  container waits for its id first, up to 5 minutes more. A second signal changes nothing.
+  container waits for its id first, up to 5 minutes more. A second signal changes
+  nothing: a removal it cuts off is asked again. If Docker does not confirm the removal, gate.mjs says so.
 - The signal has to reach gate.mjs itself. Under a launcher, such as Volta's `node`, the pid of the
   command you started is the launcher's: a SIGTERM to it ends the launcher only, and the run goes on
   with its container. gate.mjs prints its own pid first (`gate: pid <n> (stop with: kill <n>)`, also in

@@ -1567,6 +1567,7 @@ const a = process.argv.slice(2);
 const file = (id) => path.join(dir, id + ".json");
 const all = () => fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
 const label = (c, k) => { const l = c.args.find((x) => x.startsWith(k + "=")); return l ? l.slice(k.length + 1) : "<no value>"; };
+const RECORD = "${RECORD_FILE.replaceAll("/", "_")}";
 const name = (c) => { const f = path.join(dir, c.id + ".name"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : c.name; };
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 fs.appendFileSync(path.join(dir, "calls.log"), a.join(" ") + "\\n");
@@ -1602,6 +1603,9 @@ if (a[0] === "rm") {
   if (!fs.existsSync(file(a.at(-1)))) process.exit(0);
   sleep(Number(process.env.FAKE_RM_LATE_MS ?? 0));
   fs.rmSync(file(a.at(-1)));
+  // As in Docker, the command has ended when the removal is confirmed: its last act is its record.
+  const last = path.join(dir, a.at(-1));
+  for (let i = 0; i < 100 && fs.existsSync(last + ".busy") && !fs.existsSync(last + RECORD); i++) sleep(10);
   sleep(Number(process.env.FAKE_RM_MS ?? 0));
   process.exit(0);
 }
@@ -1611,6 +1615,7 @@ if (a[0] === "exec") {
   // The container's /tmp, kept beside its entry.
   const inside = (p) => (p.startsWith("/tmp/") ? path.join(dir, id + p.replaceAll("/", "_")) : p);
   const command = a.slice(at + 1).map(inside);
+  if (command[0] === "sh" && command.includes("record")) fs.writeFileSync(path.join(dir, id + ".busy"), "");
   // What is run is what was asked for, in a session of its own as in a container.
   const child = require("node:child_process").spawn(command[0], command.slice(1), {
     detached: true,
@@ -1635,7 +1640,7 @@ const fs = require("node:fs");
 console.log("output of the command");
 if (process.env.FAKE_EXEC !== "sleep") process.exit(Number(process.env.FAKE_EXEC));
 const own = process.env.FAKE_CONTAINER;
-for (let i = 0; i < 200 && fs.existsSync(own); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+for (let i = 0; i < 1000 && fs.existsSync(own); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
 process.exit(fs.existsSync(own) ? 0 : 137);
 `;
 
@@ -1651,7 +1656,8 @@ function provideSetsid(bin) {
 
 function scratchWorktree(t, prefix) {
   const base = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // The retries are for a failed test only, whose command may still run.
+  t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   const repo = join(base, "repo");
   const wt = join(repo, ".claude", "worktrees", "w");
@@ -1972,6 +1978,44 @@ test("gate as a process: a second signal does not cut off the removal of the con
   assert.deepEqual(run.containers(), []);
   const told = run.said().match(/SIGINT; stops when Docker has removed the container/g);
   assert.equal(told?.length, 1, run.said());
+});
+
+// `docker rm` is a member of gate.mjs's process group until it has made its own. This holds that
+// moment open for the first `cuts` removals and sends the second signal, to the group, within it.
+function cutRemovals({ base, env }, cuts) {
+  const hold = join(base, "hold-rm.cjs");
+  writeFileSync(
+    hold,
+    `const children = require("node:child_process");
+const { spawn } = children;
+let cuts = ${cuts};
+children.spawn = (cmd, args, options) => {
+  if (cmd !== "docker" || args[0] !== "rm" || cuts-- <= 0) return spawn(cmd, args, options);
+  const child = spawn("sleep", ["5"], { ...options, detached: false });
+  process.kill(0, "SIGINT");
+  return child;
+};
+require("node:module").syncBuiltinESMExports();
+`,
+  );
+  env.NODE_OPTIONS = `--require ${hold}`;
+}
+
+test("gate as a process: a signal that hits docker rm before it has its own group leaves no container (F-621s6-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  for (const cuts of [1, 3]) {
+    const run = startGate(t, { prepare: (world) => cutRemovals(world, cuts) });
+    await run.until("output of the command");
+    assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+    assert.deepEqual(run.containers(), [], `${cuts} removals cut off`);
+    assert.doesNotMatch(run.said(), /did not confirm/);
+  }
+  // Something that ends every docker call does not hold gate.mjs for good, and it says so.
+  const never = startGate(t, { prepare: (world) => cutRemovals(world, 1000) });
+  await never.until("output of the command");
+  assert.equal((await never.stop("SIGINT")).code, EXIT_STOPPED, never.said());
+  assert.match(never.said(), /did not confirm the removal of this run's container [0-9a-f]{64}/);
 });
 
 // macOS has no /proc, so gate.mjs asks `ps` there, a child in its own process group.

@@ -853,15 +853,15 @@ function run(cmd, args, { timeout, killSignal = "SIGTERM", ...options } = {}) {
     }
     const text = { stdout: "", stderr: "" };
     let timer;
-    const end = (status, error) => {
+    const end = (status, error, signal = null) => {
       clearTimeout(timer);
-      resolve({ status, ...text, ...(error ? { error } : {}) });
+      resolve({ status, signal, ...text, ...(error ? { error } : {}) });
     };
     for (const name of ["stdout", "stderr"]) {
       child[name]?.setEncoding("utf8").on("data", (part) => (text[name] += part));
     }
     child.on("error", (error) => end(null, error));
-    child.on("close", (code) => end(code));
+    child.on("close", (code, signal) => end(code, undefined, signal));
     if (timeout) {
       timer = setTimeout(
         () => {
@@ -878,8 +878,9 @@ function run(cmd, args, { timeout, killSignal = "SIGTERM", ...options } = {}) {
 }
 
 // `run` in a process group of its own, so that Ctrl+C in a terminal does not cut off the start of
-// the own container before its id is known, nor its removal. Not on Windows, where that opens a
-// console window.
+// the own container before its id is known, nor its removal. The child joins its own group itself,
+// just after it was started: a signal before that ends it, but then docker has not run yet. Not on
+// Windows, where that opens a console window.
 function runApart(cmd, args, options) {
   return run(cmd, args, { ...options, detached: process.platform !== "win32" });
 }
@@ -1044,10 +1045,22 @@ function containerId(r) {
 let ownRun = null;
 async function removeOwn() {
   const id = ownRun && containerId(await ownRun);
-  if (id && timedOut(await ask(["rm", "-f", id], runApart))) {
+  if (id && !(await removed(id))) {
     console.error(`gate: Docker did not confirm the removal of this run's container ${id}.`);
   }
   ownRun = null;
+}
+
+// Removes the own container. A call that a signal ended has not asked Docker (see runApart), so it
+// is asked again: a second Ctrl+C cannot leave the container behind (F-621s6-1). The number of
+// tries only keeps something that ends every docker call from holding gate.mjs for good.
+const REMOVAL_TRIES = 20;
+async function removed(id) {
+  for (let i = 0; i < REMOVAL_TRIES; i++) {
+    const r = await ask(["rm", "-f", id], runApart);
+    if (!r.signal) return r.status === 0 || /No such container/i.test(r.stderr);
+  }
+  return false;
 }
 
 // What runGate wants done once the container of a run stopped by a signal is gone.
