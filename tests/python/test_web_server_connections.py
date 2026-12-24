@@ -784,7 +784,7 @@ import runpy, signal, sys
 
 class Signal:
     def find_spec(self, name, path, target=None):
-        if name == "quiltor.bootstrap.web":
+        if name == "MODULE":
             sys.meta_path.remove(self)
             print("signal in the imports", flush=True)
             signal.raise_signal(signal.SIGNAL)
@@ -794,6 +794,11 @@ sys.meta_path.insert(0, Signal())
 sys.argv = [{ENTRY!r}, "0", "--no-open"]
 runpy.run_path({ENTRY!r}, run_name="__main__")
 """
+def signal_at_the_import_of(module: str, number: signal.Signals) -> str:
+    script = SIGNAL_DURING_THE_IMPORTS.replace("MODULE", module)
+    return script.replace("SIGNAL)", number.name + ")")
+
+
 # A migration that takes its time, under both ways into the server.
 SLOW_PREPARE = """
 import time
@@ -913,6 +918,21 @@ for end in socket.socketpair():
     assert end.family == socket.AF_INET
     end.close()
 """
+# A stop signal when the handlers are in place and the thread is not yet.
+SIGNAL_BEFORE_THE_THREAD = """
+import signal, socket
+
+pair = socket.socketpair
+
+
+def signalled(*arguments):
+    socket.socketpair = pair
+    signal.raise_signal(signal.SIGTERM)
+    return pair(*arguments)
+
+
+socket.socketpair = signalled
+"""
 # Two ways in which the thread that reads the signals cannot be started.
 NO_WATCH = {
     "OSError": """
@@ -952,7 +972,10 @@ with start_lock(Path(sys.argv[1])) as held:
 """
 
 
-@unittest.skipIf(os.name == "nt", "Windows has no SIGTERM to send: terminate() is a hard end")
+# Windows: CTRL_C_EVENT cannot be sent to one process group, only to every process on the
+# console, the test run included (GenerateConsoleCtrlEvent). CTRL_BREAK_EVENT can, and arrives
+# as SIGBREAK, which the server does not take.
+@unittest.skipIf(os.name == "nt", "Windows has no stop signal a test can send to the server alone")
 class EarlyStopSignalTests(unittest.TestCase):
     """A stop signal while the server is still starting (T-615)."""
 
@@ -1008,11 +1031,28 @@ class EarlyStopSignalTests(unittest.TestCase):
     def test_a_stop_signal_during_the_imports_of_the_entry_script_ends_orderly(self):
         for number in STOP_SIGNALS:
             with self.subTest(signal=number.name):
-                script = SIGNAL_DURING_THE_IMPORTS.replace("SIGNAL)", number.name + ")")
+                script = signal_at_the_import_of("quiltor.bootstrap.web", number)
                 text = self.assert_stopped(self.start(["-c", SIGNAL_DEFAULTS + script]))
                 self.assertIn("signal in the imports", text)
                 # The start ended before the application was built.
                 self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["server.log"])
+
+    def test_a_stop_signal_at_an_import_of_the_thread_is_held(self):
+        for module in ("socket", "ctypes"):
+            for number in STOP_SIGNALS:
+                with self.subTest(module=module, signal=number.name):
+                    script = signal_at_the_import_of(module, number)
+                    text = self.assert_stopped(self.start(["-c", SIGNAL_DEFAULTS + script]))
+                    self.assertIn("signal in the imports", text)
+
+    def test_a_signal_before_the_thread_counts_as_the_first(self):
+        script = SIGNAL_BEFORE_THE_THREAD + SLOW_ENTRY.replace("SECONDS", "30")
+        process = self.start(["-c", SIGNAL_DEFAULTS + script])
+        self.wait_for(HEARD, process)
+        self.wait_for("preparing", process)
+        process.send_signal(signal.SIGTERM)
+        self.assertEqual(self.exit_code(process), -signal.SIGTERM, self.text())
+        self.assertNotIn("prepared", self.text())
 
     def test_a_stop_signal_during_a_migration_ends_the_start_after_it(self):
         for way, code in WAYS:
@@ -1031,8 +1071,13 @@ class EarlyStopSignalTests(unittest.TestCase):
 
     def test_a_second_stop_signal_ends_a_start_that_hangs_at_once(self):
         for way, code in WAYS:
-            for first, second in ((signal.SIGTERM, signal.SIGTERM), (signal.SIGINT, signal.SIGINT)):
-                with self.subTest(way=way, signal=second.name):
+            for first, second in (
+                (signal.SIGTERM, signal.SIGTERM),
+                (signal.SIGINT, signal.SIGINT),
+                # What `npm start` sends on Ctrl+C.
+                (signal.SIGINT, signal.SIGTERM),
+            ):
+                with self.subTest(way=way, first=first.name, second=second.name):
                     script = code.replace("SECONDS", "30")
                     process = self.start(["-c", SIGNAL_DEFAULTS + script])
                     self.wait_for("preparing", process)
@@ -1238,6 +1283,67 @@ class StopSignalHoldTests(unittest.TestCase):
         self.assertEqual([signal.getsignal(number) for number in STOP_SIGNALS], before)
         self.assertEqual(threading.enumerate(), threads)
         self.assertEqual(signal.set_wakeup_fd(-1), -1)
+
+    def test_without_that_thread_a_signal_is_noted_before_it_is_answered(self):
+        said: list[str] = []
+        ended: list[int] = []
+
+        def say(line: str) -> None:
+            said.append(line)
+            if len(said) == 1:
+                # The second signal, while the answer to the first is being written.
+                signal.raise_signal(signal.SIGTERM)
+
+        with (
+            patch.object(stop_signals, "_unwatched", True),
+            patch.object(stop_signals, "_say", say),
+            patch.object(stop_signals, "_end_process", ended.append),
+            stop_signals.held(),
+        ):
+            signal.raise_signal(signal.SIGTERM)
+        self.assertEqual(ended, [signal.SIGTERM])
+
+    def test_a_thread_that_cannot_be_started_leaves_nothing_behind(self):
+        pairs: list[tuple[socket.socket, socket.socket]] = []
+        pair = socket.socketpair
+
+        def opened() -> tuple[socket.socket, socket.socket]:
+            pairs.append(pair())
+            return pairs[-1]
+
+        start = threading.Thread.start
+
+        def refused(thread: threading.Thread) -> None:
+            if thread.name == "quiltor-stop-signals":
+                raise RuntimeError("can't start new thread")
+            start(thread)
+
+        with (
+            patch.object(socket, "socketpair", opened),
+            patch.object(threading.Thread, "start", refused),
+            patch.object(stop_signals, "_say") as say,
+            stop_signals.held(),
+        ):
+            self.assertEqual(signal.set_wakeup_fd(-1), -1, "the signals are still written")
+            self.assertEqual([end.fileno() for end in pairs[0]], [-1, -1])
+        say.assert_called_once()
+
+    def test_a_server_off_the_main_thread_asks_for_no_thread_and_says_nothing(self):
+        def serve() -> None:
+            stop_signals.hold()
+            with stop_signals.held():
+                pass
+
+        with (
+            patch.object(stop_signals, "_start_watch") as start_watch,
+            patch.object(stop_signals, "_say") as say,
+        ):
+            thread = threading.Thread(target=serve)
+            thread.start()
+            thread.join(timeout=30)
+        self.assertFalse(thread.is_alive())
+        start_watch.assert_not_called()
+        say.assert_not_called()
 
 
 if __name__ == "__main__":

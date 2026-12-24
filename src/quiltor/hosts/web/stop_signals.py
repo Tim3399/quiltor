@@ -18,17 +18,19 @@ or it was stopped and cleans up.
 
 from __future__ import annotations
 
-import ctypes
 import os
 import signal
-import socket
 import sys
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from quiltor import start_stop
+
+if TYPE_CHECKING:
+    # Imported when the thread is started: the signals are caught first.
+    import socket
 
 _STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 _HEARD = "Stopping the start. A second signal ends it at once."
@@ -50,16 +52,20 @@ def _say(line: str) -> None:
 
 
 def _ask(number: int, _frame: object = None) -> None:
+    # Noted before it is answered: a second signal may land inside the answer.
+    again = start_stop.asked()
+    start_stop.note()
     if _unwatched:
-        if start_stop.asked():
+        if again:
             _end_process(number)
         _say(_HEARD)
-    start_stop.note()
 
 
 def _end_process(number: int) -> None:
     """End with the default result of the signal, from a thread that is not the main one."""
     try:
+        import ctypes
+
         # signal.signal refuses to work outside the main thread. 0 is SIG_DFL.
         set_action = ctypes.pythonapi.PyOS_setsig
         set_action.argtypes = [ctypes.c_int, ctypes.c_void_p]
@@ -71,8 +77,10 @@ def _end_process(number: int) -> None:
         os._exit(128 + number)
 
 
-def _read_signals(reader: socket.socket) -> None:
-    asked = False
+def _read_signals(reader: socket.socket, asked: bool) -> None:
+    """`asked`: a signal came before there was a thread to hear it."""
+    if asked:
+        _say(_HEARD)
     with reader:
         while numbers := reader.recv(64):
             for number in numbers:
@@ -85,13 +93,20 @@ def _read_signals(reader: socket.socket) -> None:
 
 
 def _start_watch() -> tuple[threading.Thread, socket.socket]:
+    # Here, so that nothing stands between the start of the process and the handlers. ctypes
+    # ends the process from the thread, and is loaded before there is one.
+    import ctypes  # noqa: F401
+    import socket
+
     # A socket pair, as asyncio uses it on every platform, Windows included.
     reader, writer = socket.socketpair()
     try:
         writer.setblocking(False)
+        # Read before the signals are written to the pair, so that none counts twice.
+        asked = start_stop.asked()
         signal.set_wakeup_fd(writer.fileno(), warn_on_full_buffer=False)
         thread = threading.Thread(
-            target=_read_signals, args=(reader,), name="quiltor-stop-signals", daemon=True
+            target=_read_signals, args=(reader, asked), name="quiltor-stop-signals", daemon=True
         )
         thread.start()
     except BaseException:
@@ -164,8 +179,8 @@ def restore(previous: dict[signal.Signals, Any]) -> None:
 
 def hold() -> None:
     """Take note of a stop signal from here on, until the end of the `held` that follows."""
-    _begin_watch()
     _before_hold.update(catch(_ask))
+    _begin_watch()
 
 
 @contextmanager
@@ -174,10 +189,10 @@ def held() -> Iterator[None]:
 
     A start that was stopped outside `run`, while the application was built, ends here.
     """
-    _begin_watch()
     previous = catch(_ask) | _before_hold
     _before_hold.clear()
     try:
+        _begin_watch()
         yield
     except start_stop.StartStopped:
         report_stopped()
