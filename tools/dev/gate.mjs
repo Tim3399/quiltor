@@ -429,9 +429,12 @@ export function execArgs({ id, containerCwd, command, cpus, env = process.env })
 
 // Where a command leaves its exit code in its container, and the script that does it. A
 // `docker exec` that a signal cuts off ends with 0 while the command still runs, so its own exit
-// code alone would make a cut run read as a green one (T-621).
+// code alone would make a cut run read as a green one (T-621). The command gets a session of its own
+// (setsid, part of the image's util-linux): one that signals its process group, as `kill 0` does
+// to end the servers it started, must not end the script that records its code (F-621s4-1).
 export const RECORD_FILE = "/tmp/.quiltor-gate-exit";
-export const RECORD_SCRIPT = 'f=$1; shift; rm -f "$f"; "$@"; s=$?; echo "$s" > "$f"; exit "$s"';
+export const RECORD_SCRIPT =
+  'f=$1; shift; rm -f "$f"; setsid -- "$@"; s=$?; echo "$s" > "$f"; exit "$s"';
 
 function recorded(command) {
   return ["sh", "-c", RECORD_SCRIPT, "record", RECORD_FILE, ...command];
@@ -806,9 +809,10 @@ export function outcome(r, minutes) {
 }
 
 // The pid of gate.mjs itself. A caller may hold another one: Volta's `node` is a launcher that
-// starts the real one and does not pass a SIGTERM on (F-621s3-2).
-export function stopHint(pid) {
-  return `pid ${pid} (stop with: kill ${pid})`;
+// starts the real one and does not pass a SIGTERM on (F-621s3-2). On Windows a kill gives
+// gate.mjs no chance to remove its container, so the hint names what does.
+export function stopHint(pid, platform = process.platform) {
+  return `pid ${pid} (stop with: ${platform === "win32" ? "Ctrl+C" : `kill ${pid}`})`;
 }
 
 export function logLine(kind, { sha, dirty, time, pid, cmd, exit, note }) {

@@ -63,8 +63,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
 - The signal has to reach gate.mjs itself. Under a launcher, such as Volta's `node`, the pid of the
   command you started is the launcher's: a SIGTERM to it ends the launcher only, and the run goes on
   with its container. gate.mjs prints its own pid first (`gate: pid <n> (stop with: kill <n>)`, also in
-  the first line of the log): use that one. Ctrl+C in a terminal and a signal to the whole process
-  group reach it, too.
+  the first line of the log): use that one. On Windows the line says `stop with: Ctrl+C` instead.
+  Ctrl+C in a terminal and a signal to the whole process group reach it, too.
 - SIGKILL gives gate.mjs no chance to act: the log has no end line, which is no result, and the next
   caller removes the container. On Windows every end but Ctrl+C or a closed console is of that kind.
   **Not proven on Windows:** no signal test runs there, and Ctrl+C also reaches a `docker run` or
@@ -81,7 +81,8 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
   reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran, or the docker call of the
   command ended before the command did: a signal to `docker exec` alone ends it with 0, so the command
-  leaves its own exit code in the container and gate.mjs compares the two.
+  leaves its own exit code in the container and gate.mjs compares the two. The command runs in a
+  session of its own there, so a script that ends its process group (`kill 0`) keeps its exit code.
   Exit 130 with `NOT a result`: stopped by a signal. None of these is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
