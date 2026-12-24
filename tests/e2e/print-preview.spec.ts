@@ -39,6 +39,9 @@ function seed(page: Page, book = manuscript) {
   return seedManuscriptWorld(page, "Buchsatzprüfung", book);
 }
 
+/** What the caret wait reads from CodeMirror's view. */
+type CaretView = { state: { selection: { main: { empty: boolean; head: number } } } };
+
 const documentStartKey = process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home";
 
 async function placeCaretAtDocumentOffset(page: Page, editor: Locator, offset: number) {
@@ -47,6 +50,26 @@ async function placeCaretAtDocumentOffset(page: Page, editor: Locator, offset: n
   await expect(editor.locator(".cm-line").first()).toHaveText("Startpunkt am Hafen.");
   for (let index = 0; index < offset; index += 1) await page.keyboard.press("ArrowRight");
   await expectCaretAtDocumentOffset(editor, offset);
+  // The arrow keys move the native selection; CodeMirror only takes it over on its next
+  // selectionchange. The preview keeps CodeMirror's position, not the DOM's, so wait until
+  // the editor itself holds the caret. On macOS it lagged one character behind (T-256).
+  await expect
+    .poll(
+      () =>
+        editor.evaluate((root) => {
+          // cmTile is CodeMirror's own back-reference to its view, the one EditorView.findFromDOM
+          // reads; cmView is its name in older releases.
+          const content = (
+            root.matches(".cm-content") ? root : root.querySelector(".cm-content")
+          ) as (Element & { cmTile?: { view?: CaretView }; cmView?: { view?: CaretView } }) | null;
+          const view = content?.cmTile?.view ?? content?.cmView?.view;
+          if (!view) throw new Error("Expected a CodeMirror view behind the chapter text");
+          const main = view.state.selection.main;
+          return main.empty ? main.head : null;
+        }),
+      { message: "the editor holds the caret where the keys put it" },
+    )
+    .toBe(offset);
 }
 
 /**
