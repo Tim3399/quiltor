@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import shutil
 import sqlite3
 import tempfile
 import unittest
+from collections.abc import Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path, PureWindowsPath
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
 
@@ -16,6 +19,7 @@ from quiltor.application.backup_manifest import (
     strict_json_loads,
     validate_manifest,
 )
+from quiltor.application.backups import BackupAuthorization
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.persistence import installing
@@ -192,21 +196,172 @@ class BackupManifestSecurityTests(unittest.TestCase):
         )
         self.assertEqual(list(self.context.profiles.iterdir()), [])
 
-    def _restore_is_refused_as_unsafe(self, is_link) -> None:
-        entry = self._manifest()
-        by_digest = {
-            record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
-        }
-        with (
-            patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
-            self.assertRaises(BackupContractError) as refused,
-        ):
-            self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
-        self.assertEqual(refused.exception.code, "unsafe_backup_destination")
+    def _refusal(self, action: Callable[[], object]) -> str:
+        with self.assertRaises(BackupContractError) as refused:
+            action()
+        return refused.exception.code
+
+    def _restore(self, files: dict[str, bytes] | None = None) -> None:
+        payloads = files or self.payloads
+        entry = self._manifest(payloads)
+        by_digest = {record["sha256"]: payloads[path] for path, record in entry["files"].items()}
+        self.store.restore(self.context, entry, fetch=lambda digest: by_digest[digest])
+
+    def _restore_is_refused_as_unsafe(self, is_link=snapshots._is_link_or_reparse) -> None:
+        with patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link):
+            self.assertEqual(self._refusal(self._restore), "unsafe_backup_destination")
+        self._assert_nothing_was_restored()
+
+    def _assert_nothing_was_restored(self) -> None:
         # Its content: merely opening it switches the file to WAL.
         with closing(sqlite3.connect(self.context.database)) as database:
             self.assertEqual(database.execute("SELECT value FROM marker").fetchall(), [("old",)])
         self.assertEqual(self.store.entries(self.context), [])
+
+    def test_the_snapshot_folder_is_refused_when_a_link_stands_in_for_it(self) -> None:
+        root = self.context.root
+        self.assertFalse(root.exists())
+        links = {
+            "its parent": lambda path: path == root.parent,
+            "itself": lambda path: path == root,
+            # As if another process had put a link there while the folder was made.
+            "itself, once it exists": lambda path: path == root and root.exists(),
+        }
+        for name, is_link in links.items():
+            with (
+                self.subTest(name),
+                patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
+            ):
+                code = self._refusal(lambda: snapshots._make_root(self.context))
+                self.assertEqual(code, "unsafe_backup_destination")
+                self.assertEqual(root.exists(), name == "itself, once it exists")
+
+    def test_a_link_that_leads_nowhere_refuses_the_transfer_record(self) -> None:
+        root, nowhere = self.context.root, self.root / "nowhere"
+        root.parent.mkdir()
+        try:
+            root.symlink_to(nowhere, target_is_directory=True)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        code = self._refusal(lambda: self.store._record_successful_transfer(self.context, "0" * 64))
+        self.assertEqual(code, "unsafe_backup_destination")
+        self.assertTrue(root.is_symlink())
+        self.assertFalse(nowhere.exists())
+
+    def test_a_transfer_record_makes_nothing_behind_a_link(self) -> None:
+        root = self.context.root
+        for name, link in (("its parent", root.parent), ("itself", root)):
+            with (
+                self.subTest(name),
+                patch.object(
+                    snapshots,
+                    "_is_link_or_reparse",
+                    side_effect=lambda path, link=link: path == link,
+                ),
+            ):
+                code = self._refusal(
+                    lambda: self.store._record_successful_transfer(self.context, "0" * 64)
+                )
+                self.assertEqual(code, "unsafe_backup_destination")
+                self.assertFalse(root.exists())
+
+    def test_an_upload_whose_transfer_record_is_refused_only_warns(self) -> None:
+        gateway = Mock()
+        store = SnapshotStore(self.root / "history", gateway)
+        context = replace(self.context, endpoint_url="https://backup.example.com")
+        authorization = BackupAuthorization(context.endpoint_url, "synthetic-token")
+        with patch.object(
+            snapshots, "_is_link_or_reparse", side_effect=lambda path: path == context.root
+        ):
+            warning = store.upload(context, self._manifest(), authorization)
+        self.assertEqual(warning, "backup.transfer_status_failed")
+        gateway.push.assert_called_once()
+        self.assertFalse(context.root.exists())
+
+    def test_a_restore_makes_nothing_behind_a_link(self) -> None:
+        root = self.context.root
+        for name, link in (("its parent", root.parent), ("itself", root)):
+            with self.subTest(name):
+                self._restore_is_refused_as_unsafe(lambda path, link=link: path == link)
+                self.assertFalse(root.exists())
+
+    def test_a_new_version_makes_nothing_behind_a_link_that_appears(self) -> None:
+        # Reading the history refuses an earlier link, so this one appears right after.
+        root = self.context.root
+        real = SnapshotStore._changes
+        for name, link in (("its parent", root.parent), ("itself", root)):
+            with self.subTest(name):
+                history_was_read = Mock(return_value=False)
+
+                def changes(store, current, previous, read=history_was_read):
+                    read.return_value = True
+                    return real(store, current, previous)
+
+                def is_link(path: Path, link=link, read=history_was_read) -> bool:
+                    return read() and path == link
+
+                with (
+                    patch.object(SnapshotStore, "_changes", changes),
+                    patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
+                ):
+                    code = self._refusal(lambda: self.store.commit(self.context, "", push=False))
+                self.assertEqual(code, "unsafe_backup_destination")
+                self.assertTrue(history_was_read())
+                self.assertFalse(root.exists())
+
+    def test_mirrors_that_are_a_file_refuse_the_write(self) -> None:
+        shutil.rmtree(self.context.manuscripts)
+        self.context.manuscripts.write_text("a file", encoding="utf-8")
+        self._restore_is_refused_as_unsafe()
+
+    def test_a_link_inside_the_mirrors_refuses_the_write(self) -> None:
+        inside = self.context.manuscripts / "01 - Existing.md"
+        self._restore_is_refused_as_unsafe(lambda path: path == inside)
+
+    def test_mirrors_inside_each_other_refuse_the_write(self) -> None:
+        manuscripts = self.context.manuscripts
+        self.context = self.store.context(
+            "world-a", "", self.context.database, manuscripts, manuscripts / "profiles"
+        )
+        self._restore_is_refused_as_unsafe()
+
+    def test_a_restored_database_sqlite_cannot_read_is_damaged_content(self) -> None:
+        for name, database in (
+            ("no SQLite header", b"not a database at all"),
+            ("nothing after the header", b"SQLite format 3\x00" + b"\x00" * 200),
+        ):
+            with self.subTest(name):
+                files = {**self.payloads, "world.sqlite3": database}
+                self.assertEqual(
+                    self._refusal(lambda files=files: self._restore(files)),
+                    "backup_content_integrity",
+                )
+                self._assert_nothing_was_restored()
+
+    def test_a_restored_database_that_fails_its_check_is_damaged_content(self) -> None:
+        connection = Mock()
+        connection.execute.return_value.fetchone.return_value = ("*** in database main ***",)
+        with patch.object(snapshots.sqlite3, "connect", return_value=connection):
+            self.assertEqual(self._refusal(self._restore), "backup_content_integrity")
+        self._assert_nothing_was_restored()
+
+    def test_more_content_than_the_limit_is_damaged_content(self) -> None:
+        entry = self._manifest()
+        by_digest = {
+            record["sha256"]: self.payloads[path] for path, record in entry["files"].items()
+        }
+        actions = {
+            "restore": self._restore,
+            "gather": lambda: self.store.gather(
+                self.context, entry, lambda digest: by_digest[digest]
+            ),
+        }
+        for name, action in actions.items():
+            with self.subTest(name):
+                with patch.object(snapshots, "MAX_TOTAL_BYTES", 1):
+                    self.assertEqual(self._refusal(action), "backup_content_integrity")
+                self.assertFalse(self.context.root.exists())
+                self._assert_nothing_was_restored()
 
     def _contained(self, candidate: str, directory: str = r"C:\data\root") -> None:
         """The check with what Path.resolve answered on Windows, on every platform."""
