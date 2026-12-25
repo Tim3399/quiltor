@@ -134,6 +134,15 @@ class ForeignFoldersStayEmptyTests(unittest.TestCase):
                     self.discover(pattern)
 
 
+def discovered_modules(folder: Path) -> list[Path]:
+    """The files `unittest discover` loads: `test*.py` in the folder and in its packages."""
+    modules = sorted(folder.glob("test*.py"))
+    for package in sorted(folder.iterdir()):
+        if (package / "__init__.py").is_file():
+            modules += discovered_modules(package)
+    return modules
+
+
 class EveryModuleIsIsolatedTests(unittest.TestCase):
     @staticmethod
     def first_import_from_outside_the_library(source: str) -> str:
@@ -149,8 +158,33 @@ class EveryModuleIsIsolatedTests(unittest.TestCase):
                     return name
         return ""
 
+    def test_the_modules_are_the_ones_discovery_loads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in (
+                "test_top.py",
+                "testother.py",
+                "support.py",
+                "package/__init__.py",
+                "package/test_deep.py",
+                "package/inner/__init__.py",
+                "package/inner/test_deeper.py",
+                "fixtures/test_sample.py",
+            ):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            self.assertEqual(
+                [module.relative_to(root).as_posix() for module in discovered_modules(root)],
+                [
+                    "test_top.py",
+                    "testother.py",
+                    "package/test_deep.py",
+                    "package/inner/test_deeper.py",
+                ],
+            )
+
     def test_every_test_module_imports_the_isolation_first(self):
-        modules = sorted(TESTS.rglob("test_*.py"))
+        modules = discovered_modules(TESTS)
         self.assertGreater(len(modules), 100)
         unprotected = [
             module.relative_to(TESTS).as_posix()

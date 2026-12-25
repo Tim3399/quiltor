@@ -605,8 +605,9 @@ the list is empty. When it was introduced it found two: an e-mail address in
 `check:python-guards` runs two checks of the backend suite that a
 new file can break without touching a test: `path_filter.py check` (every tracked file falls in
 a group of `.github/test-paths.json` or is listed there as untested) and the isolation guard of
-`tests/python/test_isolation.py` (every test module imports `_isolation` first). Both also run
-in the backend suite; here they are red before a merge that runs only the changed modules.
+`tests/python/test_isolation.py` (every module that `unittest discover` loads imports
+`_isolation` first). Both also run in the backend suite; here they are red before a merge that
+runs only the changed modules.
 
 ## Local paths
 
