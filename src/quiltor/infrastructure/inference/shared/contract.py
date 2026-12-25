@@ -298,7 +298,6 @@ def _read_choice(result: Any, *, strict_local: bool) -> tuple[str, str]:
 def invoke_chat(
     url: str,
     payload: dict[str, Any],
-    timeout: int | float | None = None,
     include_metadata: bool = False,
     api_key: str | None = None,
     strict_local: bool = False,
@@ -314,7 +313,7 @@ def invoke_chat(
     may grow the output limit and ask again.
     """
 
-    effective_timeout = timeout if timeout is not None else chat_timeout_seconds()
+    timeout = chat_timeout_seconds()
 
     request = urllib.request.Request(
         f"{url}/v1/chat/completions",
@@ -325,7 +324,7 @@ def invoke_chat(
     started = time.monotonic()
 
     try:
-        with _authorized_open(request, effective_timeout, api_key) as response:
+        with _authorized_open(request, timeout, api_key) as response:
             result = json.loads(response.read())
 
         content, finish_reason = _read_choice(result, strict_local=strict_local)
@@ -335,12 +334,12 @@ def invoke_chat(
         raise _http_error(exc, api_key, "The local model") from exc
 
     except TimeoutError as exc:
-        raise InferenceTimeoutError(effective_timeout) from exc
+        raise InferenceTimeoutError(timeout) from exc
 
     except urllib.error.URLError as exc:
         # urllib may wrap the actual socket timeout inside URLError.reason.
         if isinstance(exc.reason, TimeoutError):
-            raise InferenceTimeoutError(effective_timeout) from exc
+            raise InferenceTimeoutError(timeout) from exc
 
         raise InferenceUnavailableError(f"The local model is unreachable: {exc.reason}") from exc
 

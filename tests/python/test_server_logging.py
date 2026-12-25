@@ -120,7 +120,6 @@ class _LiveServer(unittest.TestCase):
         ):
             self.application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=_directories(root),
             )
         self.application.prepare()

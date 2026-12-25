@@ -451,7 +451,7 @@ class RefreshSessionTests(unittest.TestCase):
         self.assertEqual(self.provider.token_requests, 1)
         self.now += REFRESH_BACKOFF_SECONDS - 1
         self._refresh()
-        self.assertEqual(self.gateway.session_access_token(self.session_id), "")
+        self._refresh()
         self.assertEqual(self.provider.token_requests, 1)
 
     def test_after_the_backoff_the_refresh_happens_and_updates_the_roles(self):
@@ -476,10 +476,6 @@ class RefreshSessionTests(unittest.TestCase):
         self.now += REFRESH_BACKOFF_SECONDS
         self.assertIsNone(self._refresh())
         self.assertIsNone(self.gateway.get_session(self.session_id))
-
-    def test_backups_get_the_refreshed_token(self):
-        self._expire()
-        self.assertEqual(self.gateway.session_access_token(self.session_id), "access-1")
 
     def test_two_concurrent_refreshes_make_one_token_request(self):
         """Refresh tokens are single-use (D-96): a second request with the same

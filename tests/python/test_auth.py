@@ -26,7 +26,6 @@ from quiltor.infrastructure.identity.runtime import (
 from quiltor.modules.identity.auth import (
     PENDING_LOGIN_TTL,
     IdentityConfiguration,
-    decode_id_token_claims,
     validate_claims,
 )
 
@@ -648,18 +647,8 @@ class DiscoveryTrustTests(unittest.TestCase):
 
 
 class PureClaimTests(unittest.TestCase):
-    @staticmethod
-    def _token(claims: dict) -> str:
-        def encoded(value: dict) -> str:
-            return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
-
-        return f"{encoded({'alg': 'RS256'})}.{encoded(claims)}.signature"
-
-    def test_decode_and_validate_matching_claims(self) -> None:
-        claims = decode_id_token_claims(
-            self._token({"sub": "alice", "iss": "issuer", "aud": ["app"], "exp": 20, "iat": 5})
-        )
-        self.assertEqual(claims["sub"], "alice")
+    def test_matching_claims_are_valid(self) -> None:
+        claims = {"sub": "alice", "iss": "issuer", "aud": ["app"], "exp": 20, "iat": 5}
         validate_claims(claims, issuer="issuer", client_id="app", now=10)
 
     def test_claim_validation_rejects_each_security_boundary(self) -> None:
@@ -672,10 +661,6 @@ class PureClaimTests(unittest.TestCase):
         for claims, _ in cases:
             with self.subTest(claims=claims), self.assertRaises(ValueError):
                 validate_claims(claims, issuer="issuer", client_id="app", now=10)
-
-    def test_malformed_id_token_is_rejected(self) -> None:
-        with self.assertRaises(ValueError):
-            decode_id_token_claims("not-a-token")
 
 
 if __name__ == "__main__":

@@ -785,7 +785,6 @@ def build_web_application(
     *,
     identity: Identity | None = None,
     render_pdf: Callable[[str], bytes] | None = None,
-    ensure_assistant_installed: bool = False,
     inference: InferenceEngine | None = None,
     app_directories: AppDirectories | None = None,
 ) -> WebApplication:
@@ -823,8 +822,6 @@ def build_web_application(
         else Path(os.environ.get("QUILTOR_HOME", str(base)))
     )
     installation = build_assistant_installation(capabilities, runtime_home)
-    if ensure_assistant_installed:
-        installation.ensure_installed()
     data = application.worlds.data_directory
     # The progress store and the move of the writing assistance's files meet another start
     # here already, before anything runs (T-437).

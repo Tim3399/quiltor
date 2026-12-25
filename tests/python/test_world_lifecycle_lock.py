@@ -837,7 +837,6 @@ class WorkerLookupTests(unittest.TestCase):
         with patch("quiltor.bootstrap.web.build_assistant_services", side_effect=capture):
             application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=make_directories(self.root / "other"),
             )
         self.addCleanup(application.close)
@@ -915,7 +914,6 @@ class _RealServer(_Server):
 
         self.application = build_web_application(
             identity=build_identity(False),
-            ensure_assistant_installed=False,
             app_directories=make_directories(root / "data"),
         )
         self.application.prepare()

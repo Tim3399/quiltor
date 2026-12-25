@@ -99,7 +99,6 @@ class BackupRouteTestCase(unittest.TestCase):
         }
         self.app = build_web_application(
             identity=self.identity(),
-            ensure_assistant_installed=False,
             inference=inference,
             app_directories=self.directories,
         )
