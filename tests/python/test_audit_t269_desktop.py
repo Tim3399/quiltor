@@ -61,7 +61,6 @@ class _LocalServer(unittest.TestCase):
         ):
             self.application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=make_directories(Path(self.temp.name)),
             )
         self.application.prepare()
@@ -382,7 +381,6 @@ class OwnerRoleTests(unittest.TestCase):
                 os.environ.pop("QUILTOR_RUNTIME_HOST", None)
             application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=make_directories(Path(temp)),
             )
             application.close()

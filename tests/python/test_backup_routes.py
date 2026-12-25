@@ -4,15 +4,10 @@ tests/python/test_backup_login.py drives src/quiltor/infrastructure/backup/login
 file drives the same flow through the real routes on a real server.Server, which
 is where the two things the module cannot know about live: the loopback redirect
 is built from the port this process is listening on, and the bearer token the
-uploader ends up sending comes from `server._backup_token` rather than from the
-module the login happens to be in.
+uploader ends up sending is the one the stored browser login holds.
 
-Both deployments are exercised, because the token has two different origins and
-one function: locally the stored browser login, hosted the access token the
-session is already carrying. The hosted half is what pins the thread-local
-carrier in server.py -- core's uploader is handed no session and asks
-TOKEN_SOURCE, which has to find the right one out of however many requests are
-in flight.
+Both deployments are exercised: a local one signs in and uploads, a hosted one
+refuses the login routes and hands out no credential (D-61).
 
 Real sockets throughout (the fake issuer, a fake endpoint, our own server): the
 subject is wiring between parties, and a mocked transport would let a client
@@ -99,7 +94,6 @@ class BackupRouteTestCase(unittest.TestCase):
         }
         self.app = build_web_application(
             identity=self.identity(),
-            ensure_assistant_installed=False,
             inference=inference,
             app_directories=self.directories,
         )
@@ -442,8 +436,7 @@ class LocalLoginRouteTests(BackupRouteTestCase):
 
 
 class HostedTokenTests(BackupRouteTestCase):
-    """The hosted case: the session already carries a token from the very issuer
-    that guards the endpoint, so there is no browser flow here at all."""
+    """The hosted case: no device sync, so no backup login and no credential (D-61)."""
 
     def identity(self):
         return build_identity(

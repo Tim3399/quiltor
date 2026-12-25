@@ -1,13 +1,11 @@
 """
 Installs the local LLM runtime (llama.cpp or MLX) for Quiltor's assistant.
 
-Used two ways:
-  - Automatically: server.py calls ensure_installed() once at startup. If
-    nothing is installed yet and the console is interactive, it asks once
-    before downloading anything; if declined, or the console isn't
-    interactive (piped, a service, CI), it stays silent and the assistant
-    simply reports itself unavailable, same as today.
-  - Directly, for explicit control (CI, troubleshooting, picking a non-
+Nothing is installed at startup: without a runtime the assistant reports
+itself unavailable. The installation is started
+  - by `quiltor install`, which asks first;
+  - from the assistant in the app;
+  - directly, for explicit control (CI, troubleshooting, picking a non-
     default model, forcing a backend):
         python3 -m quiltor.infrastructure.inference.installer
         python3 -m quiltor.infrastructure.inference.installer --runtime mlx
@@ -155,7 +153,7 @@ def is_configured(home: Path | None = None) -> bool:
 
 
 def ensure_installed(home: Path | None = None) -> None:
-    """Called by server.py at startup. Prompts once, interactively, if nothing is set up yet."""
+    """Prompts once, interactively, if nothing is set up yet. No host calls it at startup."""
     try:
         installer_paths(home)
     except ModelsDirError as exc:

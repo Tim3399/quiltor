@@ -141,15 +141,6 @@ def decode_id_token_header(id_token: str) -> dict[str, Any]:
     return _strict_object(_decode_segment(parts[0]), "header")
 
 
-def decode_id_token_claims(id_token: str) -> dict[str, Any]:
-    if not isinstance(id_token, str) or len(id_token.encode("utf-8")) > MAX_TOKEN_BYTES:
-        raise ValueError("Malformed ID token.")
-    parts = id_token.split(".")
-    if len(parts) != 3:
-        raise ValueError("Malformed ID token.")
-    return _strict_object(_decode_segment(parts[1]), "claims")
-
-
 def validate_claims(
     claims: Mapping[str, Any],
     *,
@@ -302,7 +293,6 @@ __all__ = [
     "IdentityConfiguration",
     "InvalidTokenSignature",
     "SessionData",
-    "decode_id_token_claims",
     "decode_id_token_header",
     "extract_roles",
     "pkce_challenge",

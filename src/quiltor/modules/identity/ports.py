@@ -46,7 +46,6 @@ class IdentityGateway(Protocol):
         redirect_uri: str,
         *,
         issuer: str | None = None,
-        client_id: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
     ) -> tuple[str, str]: ...
@@ -102,8 +101,6 @@ class IdentityGateway(Protocol):
     ) -> SessionData | None: ...
 
     def refresh_session(self, session_id: str, *, leeway: float = 30) -> SessionData | None: ...
-
-    def session_access_token(self, session_id: str, *, leeway: float = 30) -> str: ...
 
     def destroy_session(self, session_id: str | None) -> None: ...
 

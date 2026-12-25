@@ -378,12 +378,10 @@ class StdlibIdentityGateway:
         redirect_uri: str,
         *,
         issuer: str | None = None,
-        client_id: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
     ) -> tuple[str, str]:
         document = self.discover(issuer)
-        selected_client = client_id if client_id is not None else self.client_id
         verifier, challenge = self.new_pkce_pair()
         state = self.new_state()
         nonce = self._token_factory(24)
@@ -410,7 +408,7 @@ class StdlibIdentityGateway:
             }
         params = {
             "response_type": "code",
-            "client_id": selected_client,
+            "client_id": self.client_id,
             "redirect_uri": redirect_uri,
             "scope": "openid email profile",
             "state": state,
@@ -804,18 +802,6 @@ class StdlibIdentityGateway:
             latest = replace(latest, refresh_retry_at=self._clock() + REFRESH_BACKOFF_SECONDS)
             self._sessions[session_id] = latest
             return self._view(latest)
-
-    def session_access_token(self, session_id: str, *, leeway: float = 30) -> str:
-        """A usable access token for backups, refreshed if needed; "" if there is none.
-
-        During a backoff the expired token is not handed out.
-        """
-        current = self.refresh_session(session_id, leeway=leeway)
-        if current is None or not current.access_token:
-            return ""
-        if current.access_expires_at and self._clock() >= current.access_expires_at - leeway:
-            return ""
-        return current.access_token
 
     def get_session(self, session_id: str | None) -> SessionData | None:
         if not session_id:
