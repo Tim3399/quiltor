@@ -88,7 +88,7 @@ class Swept:
     failed: int = 0
 
 
-def _is_link(info: os.stat_result) -> bool:
+def is_link(info: os.stat_result) -> bool:
     # A junction is no symlink to lstat; only its reparse attribute tells.
     reparse = getattr(info, "st_file_attributes", 0) & getattr(
         stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
@@ -98,7 +98,7 @@ def _is_link(info: os.stat_result) -> bool:
 
 def _plain_folder(path: Path, root: Path) -> bool:
     info = os.lstat(path)
-    if _is_link(info) or not stat.S_ISDIR(info.st_mode):
+    if is_link(info) or not stat.S_ISDIR(info.st_mode):
         return False
     return Path(os.path.realpath(path)).is_relative_to(root)
 
@@ -182,7 +182,7 @@ class _Sweep:
             found: list[tuple[Path, os.stat_result]] = []
             for name in members:
                 info = os.lstat(folder / name)
-                if _is_link(info) or not stat.S_ISREG(info.st_mode):
+                if is_link(info) or not stat.S_ISREG(info.st_mode):
                     return
                 found.append((folder / name, info))
             # A commit to the WAL does not touch the main file: the newest of the group counts.
@@ -221,4 +221,4 @@ def sweep_orphaned_staging(
     return sweep.result
 
 
-__all__ = ["MAX_SECONDS", "MIN_AGE_SECONDS", "Swept", "sweep_orphaned_staging"]
+__all__ = ["MAX_SECONDS", "MIN_AGE_SECONDS", "Swept", "is_link", "sweep_orphaned_staging"]

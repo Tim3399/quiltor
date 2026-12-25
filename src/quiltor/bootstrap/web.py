@@ -85,14 +85,6 @@ class WebWorldContext:
     def backups_dir(self) -> Path:
         return self.document_location.backups
 
-    @property
-    def manuscripts_dir(self) -> Path:
-        return self.document_location.manuscript_mirrors
-
-    @property
-    def profiles_dir(self) -> Path:
-        return self.document_location.story_world_mirrors
-
 
 @dataclass(frozen=True, slots=True)
 class WorldRouteServices:
