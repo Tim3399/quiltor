@@ -13,7 +13,6 @@ const MESSAGES: Readonly<Record<string, MessageKey>> = {
   provider_error: "assistantEngineErrorProvider",
   context_too_large: "assistantEngineErrorContextTooLarge",
   // An extraction's own failures, on any engine (T-330): the server words none of them.
-  world_too_large: "assistantErrorWorldTooLarge",
   chapter_too_long: "assistantErrorChapterTooLong",
   extraction_incomplete: "assistantErrorExtractionIncomplete",
   extraction_part_failed: "assistantErrorExtractionPartFailed",
@@ -32,7 +31,6 @@ const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
   validation_error: "assistantJobErrorValidation",
   assistant_error: "assistantJobErrorUnknown",
   // The server sends these as engineError; the words are the same either way.
-  world_too_large: "assistantErrorWorldTooLarge",
   chapter_too_long: "assistantErrorChapterTooLong",
   extraction_incomplete: "assistantErrorExtractionIncomplete",
   extraction_part_failed: "assistantErrorExtractionPartFailed",
