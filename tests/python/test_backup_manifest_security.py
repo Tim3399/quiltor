@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from unittest.mock import Mock, patch
 
@@ -18,6 +19,7 @@ from quiltor.application.backup_manifest import (
     strict_json_loads,
     validate_manifest,
 )
+from quiltor.application.backups import BackupAuthorization
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.persistence import installing
@@ -263,6 +265,19 @@ class BackupManifestSecurityTests(unittest.TestCase):
                 self.assertEqual(code, "unsafe_backup_destination")
                 self.assertFalse(root.exists())
 
+    def test_an_upload_whose_transfer_record_is_refused_only_warns(self) -> None:
+        gateway = Mock()
+        store = SnapshotStore(self.root / "history", gateway)
+        context = replace(self.context, endpoint_url="https://backup.example.com")
+        authorization = BackupAuthorization(context.endpoint_url, "synthetic-token")
+        with patch.object(
+            snapshots, "_is_link_or_reparse", side_effect=lambda path: path == context.root
+        ):
+            warning = store.upload(context, self._manifest(), authorization)
+        self.assertEqual(warning, "backup.transfer_status_failed")
+        gateway.push.assert_called_once()
+        self.assertFalse(context.root.exists())
+
     def test_a_restore_makes_nothing_behind_a_link(self) -> None:
         root = self.context.root
         for name, link in (("its parent", root.parent), ("itself", root)):
@@ -273,24 +288,26 @@ class BackupManifestSecurityTests(unittest.TestCase):
     def test_a_new_version_makes_nothing_behind_a_link_that_appears(self) -> None:
         # Reading the history refuses an earlier link, so this one appears right after.
         root = self.context.root
-        history_was_read = Mock(return_value=False)
         real = SnapshotStore._changes
+        for name, link in (("its parent", root.parent), ("itself", root)):
+            with self.subTest(name):
+                history_was_read = Mock(return_value=False)
 
-        def changes(store, current, previous):
-            history_was_read.return_value = True
-            return real(store, current, previous)
+                def changes(store, current, previous, read=history_was_read):
+                    read.return_value = True
+                    return real(store, current, previous)
 
-        def is_link(path: Path) -> bool:
-            return history_was_read() and path == root.parent
+                def is_link(path: Path, link=link, read=history_was_read) -> bool:
+                    return read() and path == link
 
-        with (
-            patch.object(SnapshotStore, "_changes", changes),
-            patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
-        ):
-            code = self._refusal(lambda: self.store.commit(self.context, "", push=False))
-        self.assertEqual(code, "unsafe_backup_destination")
-        self.assertTrue(history_was_read())
-        self.assertFalse(root.exists())
+                with (
+                    patch.object(SnapshotStore, "_changes", changes),
+                    patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
+                ):
+                    code = self._refusal(lambda: self.store.commit(self.context, "", push=False))
+                self.assertEqual(code, "unsafe_backup_destination")
+                self.assertTrue(history_was_read())
+                self.assertFalse(root.exists())
 
     def test_mirrors_that_are_a_file_refuse_the_write(self) -> None:
         shutil.rmtree(self.context.manuscripts)
