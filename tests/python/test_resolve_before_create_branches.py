@@ -23,11 +23,9 @@ from quiltor.domain.story_world import resolve_before_create as module
 from quiltor.domain.story_world.resolve_before_create import (
     EnsureDecision,
     ResolutionProof,
-    StaleResolutionProof,
     WorldResolutionContext,
     build_resolution_context,
     ensure_alias,
-    require_current_world_revision,
 )
 
 REVISION = 3
@@ -43,6 +41,8 @@ def world() -> dict[str, Any]:
             {"id": "z1", "name": "Zwilling", "type": "person"},
             {"id": "z2", "name": "Zwilling", "type": "person"},
             "kein Knoten",
+            {"id": "karl", "name": "Karl Brandt", "type": "person"},
+            {"id": "oda", "name": "Oda Brandt", "type": "person"},
         ],
         "edges": [
             {"id": "e1", "from": "ada", "to": "ben", "directed": False, "label": "kennt"},
@@ -135,6 +135,14 @@ CASES: dict[str, tuple[str, object, dict[str, Any], str, str, str | None]] = {
     "element name shared by two": (
         "ensure_element",
         {"name": "Zwilling"},
+        {},
+        "ambiguous",
+        "ambiguous",
+        None,
+    ),
+    "element name part shared by two": (
+        "ensure_element",
+        {"name": "Frau Brandt"},
         {},
         "ambiguous",
         "ambiguous",
@@ -757,6 +765,85 @@ CASES: dict[str, tuple[str, object, dict[str, Any], str, str, str | None]] = {
     ),
 }
 
+OPERATIONS = {
+    "ensure_element": "element",
+    "ensure_relationship": "relationship",
+    "ensure_timeline_moment": "timeline_moment",
+    "ensure_presence": "presence",
+    "ensure_alias": "alias",
+}
+
+# The ids a refusal hands over for the choice; a refused case not named here has none.
+REFUSED_CANDIDATES = {
+    "element name shared by two": ("z1", "z2"),
+    "element name part shared by two": ("karl", "oda"),
+    "element name and alias name two others": ("ada", "ben"),
+    "relationship endpoint ambiguous": ("ben", "z1", "z2"),
+    "relationship endpoint unknown": ("ada",),
+    "relationship to itself": ("ada",),
+    "relationship matching two edges": ("e2", "e3"),
+    "moment title shared by two": ("m2", "m3"),
+    "presence element ambiguous": ("hafen", "z1", "z2"),
+    "presence place is no place": ("ada",),
+    "presence moment unknown": ("ada", "hafen"),
+    "presence matching two rows": ("p2", "p3"),
+    "alias owner ambiguous": ("z1", "z2"),
+    "alias already shared by two": ("z1", "z2"),
+}
+
+# What a refusal names as its subject; a refused case not listed here names nothing.
+REFUSED_MENTIONS = {
+    "Clara": (
+        "element aliases not a list",
+        "element alias a number",
+        "element alias blank",
+        "element alias source unknown",
+        "element alias source not a string",
+        "element type unknown",
+        "element type not a string",
+    ),
+    "Zwilling": ("element name shared by two", "alias already shared by two"),
+    "Frau Brandt": ("element name part shared by two",),
+    "Ada Lovelace": ("element name and alias name two others",),
+    "  -> ben": ("relationship from blank",),
+    "ada -> ben": (
+        "relationship directed a string",
+        "relationship label a number",
+        "relationship style unknown",
+        "relationship style not a string",
+    ),
+    "Zwilling -> ben": ("relationship endpoint ambiguous",),
+    "ada -> Niemand": ("relationship endpoint unknown",),
+    "Ada Lovelace -> Ada": ("relationship to itself",),
+    "hafen -> ben": ("relationship matching two edges",),
+    "turm -> ada": ("relationship matching an edge without id",),
+    "Sturm": (
+        "moment date a number",
+        "moment note a number",
+        "moment time a string",
+        "moment time unsafe",
+        "moment end time a bool",
+        "moment ends before it starts",
+        "moment precision unknown",
+        "moment precision not a string",
+        "moment end precision unknown",
+        "moment end precision not a string",
+    ),
+    "m9": ("moment unknown id without title",),
+    "Fest": ("moment title shared by two",),
+    "Ohne Kennung": ("moment matching one without id",),
+    " @ hafen": ("presence element blank",),
+    "ada @ hafen [ ]": ("presence moment blank",),
+    "Zwilling @ hafen": ("presence element ambiguous",),
+    "ada @ Benedikt": ("presence place is no place",),
+    "ada @ hafen [m9]": ("presence moment unknown",),
+    "ben @ hafen": ("presence matching two rows",),
+    "hafen @ turm": ("presence matching a row without id",),
+    "Adi": ("alias owner blank", "alias source unknown", "alias source not a string"),
+    "Zwei": ("alias owner ambiguous",),
+    "Keiner": ("alias owner unknown",),
+}
+
 
 def decide(target: Any, name: str) -> Any:
     function, candidate, options, *_ = CASES[name]
@@ -784,18 +871,29 @@ def summary(decision: Any) -> tuple[object, ...]:
 
 class DecisionTests(unittest.TestCase):
     def test_every_case_reaches_its_outcome(self) -> None:
-        for name, (_function, _candidate, _options, outcome, status, resolved) in CASES.items():
+        for name, (function, _candidate, _options, outcome, status, resolved) in CASES.items():
             with self.subTest(name):
                 decision = decide(module, name)
                 self.assertEqual(
                     (decision.outcome, decision.proof.status, decision.resolved_id),
                     (outcome, status, resolved),
                 )
+                self.assertEqual(decision.operation, OPERATIONS[function])
                 self.assertEqual(decision.proof.world_revision, REVISION)
                 self.assertEqual(
                     decision.operation_satisfied,
                     outcome in {"existing", "unchanged"} and name != "alias naming another entity",
                 )
+
+    def test_every_refusal_names_its_subject_and_hands_over_its_candidates(self) -> None:
+        refused = {name for name, case in CASES.items() if case[3] in {"invalid", "ambiguous"}}
+        mentions = {name: mention for mention, names in REFUSED_MENTIONS.items() for name in names}
+        self.assertLessEqual(REFUSED_CANDIDATES.keys() | mentions.keys(), refused)
+        for name in refused:
+            with self.subTest(name):
+                proof = decide(module, name).proof
+                self.assertEqual(proof.mention, mentions.get(name, ""))
+                self.assertEqual(proof.candidate_ids, REFUSED_CANDIDATES.get(name, ()))
 
     def test_canonical_payloads(self) -> None:
         self.assertEqual(
@@ -963,47 +1061,6 @@ class ProofTests(unittest.TestCase):
         self.assertEqual(
             str(caught.exception), "resolution proofs can only be created by the domain resolver"
         )
-        decision = decide(module, "known element by name")
-        for forged in (
-            {"checked": True, "status": "resolved", "world_revision": REVISION},
-            SimpleNamespace(**{**decision.proof.__dict__})
-            if hasattr(decision.proof, "__dict__")
-            else object(),
-            None,
-        ):
-            with self.subTest(forged=type(forged).__name__), self.assertRaises(TypeError) as caught:
-                require_current_world_revision(forged, REVISION)  # pyright: ignore[reportArgumentType]
-            self.assertEqual(
-                str(caught.exception), "an authoritative in-process resolution proof is required"
-            )
-
-    def test_a_proof_built_around_the_constructor_is_still_refused(self) -> None:
-        # Defence in depth: `__post_init__` stops a forged authority, but an object can be
-        # assembled without it. The revision check must look at the authority itself.
-        forged = object.__new__(ResolutionProof)
-        genuine = decide(module, "known element by name").proof
-        for name in ("checked", "status", "mention", "candidate_ids", "world_revision"):
-            object.__setattr__(forged, name, getattr(genuine, name))
-        object.__setattr__(forged, "_authority", object())
-        with self.assertRaises(TypeError) as caught:
-            require_current_world_revision(forged, REVISION)
-        self.assertEqual(
-            str(caught.exception), "an authoritative in-process resolution proof is required"
-        )
-
-    def test_a_proof_must_match_the_current_revision(self) -> None:
-        proof = decide(module, "known element by name").proof
-        require_current_world_revision(proof, REVISION)
-        with self.assertRaises(StaleResolutionProof) as caught:
-            require_current_world_revision(proof, REVISION + 1)
-        self.assertEqual(
-            (caught.exception.checked_revision, caught.exception.current_revision), (3, 4)
-        )
-        self.assertEqual(
-            str(caught.exception), "resolution checked world revision 3, current revision is 4"
-        )
-        with self.assertRaises(ValueError):
-            require_current_world_revision(proof, -1)
 
 
 class UnreachableGuardTests(unittest.TestCase):
@@ -1016,11 +1073,18 @@ class UnreachableGuardTests(unittest.TestCase):
     def resolved(identifier: str | None) -> Any:
         return SimpleNamespace(status="resolved", resolved_id=identifier, candidates=[])
 
+    def assert_invalid(self, decision: EnsureDecision, operation: str, mention: str) -> None:
+        proof = decision.proof
+        self.assertEqual(
+            (decision.operation, decision.outcome, proof.status, proof.mention),
+            (operation, "invalid", "invalid", mention),
+        )
+
     def test_an_element_resolved_to_an_unknown_node_is_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
         with self.patched(lambda *_args, **_kwargs: self.resolved("ghost")):
             decision: EnsureDecision = module.ensure_element(context, {"name": "Ada Lovelace"})
-        self.assertEqual((decision.outcome, decision.proof.status), ("invalid", "invalid"))
+        self.assert_invalid(decision, "element", "Ada Lovelace")
 
     def test_endpoints_resolved_without_an_id_are_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
@@ -1028,14 +1092,15 @@ class UnreachableGuardTests(unittest.TestCase):
             relationship = module.ensure_relationship(context, {"from": "ada", "to": "ben"})
             presence = module.ensure_presence(context, {"elementId": "ada", "placeId": "hafen"})
             alias = module.ensure_alias(context, {"elementId": "ada", "alias": "Adi"})
-        for decision in (relationship, presence, alias):
-            self.assertEqual((decision.outcome, decision.proof.status), ("invalid", "invalid"))
+        self.assert_invalid(relationship, "relationship", "ada -> ben")
+        self.assert_invalid(presence, "presence", "ada @ hafen")
+        self.assert_invalid(alias, "alias", "Adi")
 
     def test_an_alias_owner_missing_from_the_nodes_is_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
         with self.patched(lambda *_args, **_kwargs: self.resolved("ghost")):
             decision = module.ensure_alias(context, {"elementId": "ada", "alias": "Adi"})
-        self.assertEqual((decision.outcome, decision.proof.status), ("invalid", "invalid"))
+        self.assert_invalid(decision, "alias", "Adi")
 
 
 if __name__ == "__main__":

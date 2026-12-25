@@ -37,18 +37,6 @@ TIME_PRECISIONS = frozenset({"day", "month", "year"})
 _PROOF_AUTHORITY = object()
 
 
-class StaleResolutionProof(RuntimeError):
-    """Raised when an authoritative decision targets an older/newer world state."""
-
-    def __init__(self, checked_revision: int, current_revision: int) -> None:
-        self.checked_revision = checked_revision
-        self.current_revision = current_revision
-        super().__init__(
-            f"resolution checked world revision {checked_revision}, current revision is "
-            f"{current_revision}"
-        )
-
-
 @dataclass(frozen=True)
 class ResolutionProof:
     """Server-owned evidence that a resolution check actually ran."""
@@ -298,6 +286,20 @@ def _decision(
     )
 
 
+def _refused(
+    context: WorldResolutionContext,
+    operation: EnsureOperation,
+    reason: Literal["invalid", "ambiguous"],
+    mention: Any,
+    candidate_ids: Sequence[Any] = (),
+) -> EnsureDecision:
+    """Nothing to apply: the candidate is invalid, or it fits more than one object."""
+
+    return _decision(
+        context, operation, reason, mention, status=reason, candidate_ids=candidate_ids
+    )
+
+
 def _mapping(value: object) -> dict[str, Any] | None:
     candidate = as_object(value)
     return deepcopy(candidate) if candidate is not None else None
@@ -380,7 +382,7 @@ def ensure_element(
             and (not isinstance(entity_type, str) or entity_type not in ENTITY_TYPES)
         )
     ):
-        return _decision(context, "element", "invalid", mention, status="invalid")
+        return _refused(context, "element", "invalid", mention)
     aliases, canonical_aliases = alias_records
 
     results = [
@@ -402,14 +404,7 @@ def ensure_element(
         if result.status == "resolved" and result.resolved_id is not None
     }
     if any(result.status == "ambiguous" for result in results) or len(resolved_ids) > 1:
-        return _decision(
-            context,
-            "element",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=candidate_ids,
-        )
+        return _refused(context, "element", "ambiguous", mention, candidate_ids)
     value["name"] = name
     if entity_type is not None:
         value["type"] = entity_type
@@ -435,14 +430,7 @@ def ensure_element(
             entity_type if isinstance(entity_type, str) else None,
         )
         if len(owners) > 1:
-            return _decision(
-                context,
-                "element",
-                "ambiguous",
-                mention,
-                status="ambiguous",
-                candidate_ids=owners,
-            )
+            return _refused(context, "element", "ambiguous", mention, owners)
         if len(owners) == 1:
             resolved_ids = {owners[0]}
     if not resolved_ids:
@@ -459,7 +447,7 @@ def ensure_element(
     resolved_id = next(iter(resolved_ids))
     existing = _node(context, resolved_id)
     if existing is None:
-        return _decision(context, "element", "invalid", mention, status="invalid")
+        return _refused(context, "element", "invalid", mention)
     mutable = ("label", "sub", "profile", "accent", "dash", "pinned")
     if _candidate_changed(existing, value, mutable):
         canonical = {**existing, **{key: value[key] for key in mutable if key in value}}
@@ -503,8 +491,6 @@ def _resolved_reference(
 
 
 def _directed(value: Mapping[str, Any]) -> bool | None:
-    # Once two spellings were compared here; since the German one was migrated away,
-    # only `directed` remains, and it has to be a bool when it is given.
     directed = value.get("directed", False)
     return directed if type(directed) is bool else None
 
@@ -548,7 +534,7 @@ def ensure_relationship(
         or not isinstance(value.get("style", "solid"), str)
         or value.get("style", "solid") not in RELATIONSHIP_STYLES
     ):
-        return _decision(context, "relationship", "invalid", mention, status="invalid")
+        return _refused(context, "relationship", "invalid", mention)
     source = _resolved_reference(
         context,
         source_value,
@@ -563,33 +549,12 @@ def ensure_relationship(
     )
     candidates = [*_resolution_candidate_ids(source), *_resolution_candidate_ids(target)]
     if source.status == "ambiguous" or target.status == "ambiguous":
-        return _decision(
-            context,
-            "relationship",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=candidates,
-        )
+        return _refused(context, "relationship", "ambiguous", mention, candidates)
     if source.status != "resolved" or target.status != "resolved":
-        return _decision(
-            context,
-            "relationship",
-            "invalid",
-            mention,
-            status="invalid",
-            candidate_ids=candidates,
-        )
+        return _refused(context, "relationship", "invalid", mention, candidates)
     source_id, target_id = source.resolved_id, target.resolved_id
     if source_id is None or target_id is None or source_id == target_id:
-        return _decision(
-            context,
-            "relationship",
-            "invalid",
-            mention,
-            status="invalid",
-            candidate_ids=candidates,
-        )
+        return _refused(context, "relationship", "invalid", mention, candidates)
     canonical: dict[str, Any] = deepcopy(value)
     canonical.pop("directed", None)
     canonical.update(
@@ -617,17 +582,10 @@ def ensure_relationship(
             canonical=canonical,
         )
     if len(matches) > 1:
-        return _decision(
-            context,
-            "relationship",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=edge_ids,
-        )
+        return _refused(context, "relationship", "ambiguous", mention, edge_ids)
     existing, resolved_id = deepcopy(matches[0]), matches[0].get("id")
     if not isinstance(resolved_id, str) or not resolved_id:
-        return _decision(context, "relationship", "invalid", mention, status="invalid")
+        return _refused(context, "relationship", "invalid", mention)
     changed = ("label" in value and value["label"] != existing.get("label", "")) or (
         "style" in value and value["style"] != existing.get("style", "solid")
     )
@@ -695,7 +653,7 @@ def ensure_timeline_moment(
     title = _text(value.get("title")) if value is not None else None
     mention = title or identifier or ""
     if value is None or not _valid_moment_candidate(value):
-        return _decision(context, "timeline_moment", "invalid", mention, status="invalid")
+        return _refused(context, "timeline_moment", "invalid", mention)
     moments = object_rows(context.story_world.get("timeline"))
     if identifier is not None:
         exact = [item for item in moments if item.get("id") == identifier]
@@ -717,10 +675,8 @@ def ensure_timeline_moment(
                 resolved_id=identifier,
                 canonical=canonical,
             )
-        if title is None:
-            return _decision(context, "timeline_moment", "invalid", mention, status="invalid")
     if title is None:
-        return _decision(context, "timeline_moment", "invalid", mention, status="invalid")
+        return _refused(context, "timeline_moment", "invalid", mention)
     value["title"] = title
     matches = [moment for moment in moments if _moment_identity_match(moment, value)]
     moment_ids = [moment.get("id") for moment in matches]
@@ -734,17 +690,10 @@ def ensure_timeline_moment(
             canonical=value,
         )
     if len(matches) > 1:
-        return _decision(
-            context,
-            "timeline_moment",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=moment_ids,
-        )
+        return _refused(context, "timeline_moment", "ambiguous", mention, moment_ids)
     existing, resolved_id = deepcopy(matches[0]), matches[0].get("id")
     if not isinstance(resolved_id, str) or not resolved_id:
-        return _decision(context, "timeline_moment", "invalid", mention, status="invalid")
+        return _refused(context, "timeline_moment", "invalid", mention)
     mutable = ("note", "endTime", "precision", "endPrecision")
     changed = _candidate_changed(existing, value, mutable)
     canonical = {**existing, **{key: value[key] for key in mutable if key in value}}
@@ -791,7 +740,7 @@ def ensure_presence(
         or not _text(raw_place)
         or (raw_moment is not None and not _text(raw_moment))
     ):
-        return _decision(context, "presence", "invalid", mention, status="invalid")
+        return _refused(context, "presence", "invalid", mention)
     element = _resolved_reference(
         context,
         raw_element,
@@ -807,30 +756,16 @@ def ensure_presence(
     )
     candidates = [*_resolution_candidate_ids(element), *_resolution_candidate_ids(place)]
     if element.status == "ambiguous" or place.status == "ambiguous":
-        return _decision(
-            context,
-            "presence",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=candidates,
-        )
+        return _refused(context, "presence", "ambiguous", mention, candidates)
     if (
         element.status != "resolved"
         or place.status != "resolved"
         or (raw_moment is not None and not _moment_exists(context, raw_moment))
     ):
-        return _decision(
-            context,
-            "presence",
-            "invalid",
-            mention,
-            status="invalid",
-            candidate_ids=candidates,
-        )
+        return _refused(context, "presence", "invalid", mention, candidates)
     element_id, place_id = element.resolved_id, place.resolved_id
     if element_id is None or place_id is None:
-        return _decision(context, "presence", "invalid", mention, status="invalid")
+        return _refused(context, "presence", "invalid", mention)
     canonical = {"elementId": element_id, "placeId": place_id}
     if raw_moment is not None:
         canonical["momentId"] = raw_moment
@@ -850,17 +785,10 @@ def ensure_presence(
             canonical=canonical,
         )
     if len(matches) > 1:
-        return _decision(
-            context,
-            "presence",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=presence_ids,
-        )
+        return _refused(context, "presence", "ambiguous", mention, presence_ids)
     existing, resolved_id = deepcopy(matches[0]), matches[0].get("id")
     if not isinstance(resolved_id, str) or not resolved_id:
-        return _decision(context, "presence", "invalid", mention, status="invalid")
+        return _refused(context, "presence", "invalid", mention)
     changed = existing.get("placeId") != place_id
     canonical = {**existing, **canonical, "id": resolved_id}
     return _decision(
@@ -896,7 +824,7 @@ def ensure_alias(
         or not isinstance(source, str)
         or source not in ALIAS_SOURCES
     ):
-        return _decision(context, "alias", "invalid", mention, status="invalid")
+        return _refused(context, "alias", "invalid", mention)
     owner = _resolved_reference(
         context,
         raw_owner,
@@ -905,26 +833,12 @@ def ensure_alias(
     )
     owner_candidates = _resolution_candidate_ids(owner)
     if owner.status == "ambiguous":
-        return _decision(
-            context,
-            "alias",
-            "ambiguous",
-            mention,
-            status="ambiguous",
-            candidate_ids=owner_candidates,
-        )
+        return _refused(context, "alias", "ambiguous", mention, owner_candidates)
     if owner.status != "resolved" or owner.resolved_id is None:
-        return _decision(
-            context,
-            "alias",
-            "invalid",
-            mention,
-            status="invalid",
-            candidate_ids=owner_candidates,
-        )
+        return _refused(context, "alias", "invalid", mention, owner_candidates)
     owner_node = _node(context, owner.resolved_id)
     if owner_node is None:
-        return _decision(context, "alias", "invalid", mention, status="invalid")
+        return _refused(context, "alias", "invalid", mention)
     alias_result = _resolved_reference(
         context,
         alias,
@@ -978,23 +892,12 @@ def ensure_alias(
     )
 
 
-def require_current_world_revision(proof: object, current_world_revision: int) -> None:
-    """Reject forged receipts and decisions made against a stale world snapshot."""
-
-    if not isinstance(proof, ResolutionProof) or not proof.is_authoritative():
-        raise TypeError("an authoritative in-process resolution proof is required")
-    current = _require_revision(current_world_revision)
-    if proof.world_revision != current:
-        raise StaleResolutionProof(proof.world_revision, current)
-
-
 __all__ = [
     "EnsureDecision",
     "EnsureOperation",
     "EnsureOutcome",
     "ResolutionProof",
     "ResolutionProofStatus",
-    "StaleResolutionProof",
     "WorldResolutionContext",
     "build_resolution_context",
     "ensure_alias",
@@ -1002,5 +905,4 @@ __all__ = [
     "ensure_presence",
     "ensure_relationship",
     "ensure_timeline_moment",
-    "require_current_world_revision",
 ]
