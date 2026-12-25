@@ -134,6 +134,15 @@ class ForeignFoldersStayEmptyTests(unittest.TestCase):
                     self.discover(pattern)
 
 
+def discovered_modules(folder: Path) -> list[Path]:
+    """The files `unittest discover` loads: `test*.py` in the folder and in its packages."""
+    modules = sorted(folder.glob("test*.py"))
+    for package in sorted(folder.iterdir()):
+        if (package / "__init__.py").is_file():
+            modules += discovered_modules(package)
+    return modules
+
+
 class EveryModuleIsIsolatedTests(unittest.TestCase):
     @staticmethod
     def first_import_from_outside_the_library(source: str) -> str:
@@ -149,17 +158,62 @@ class EveryModuleIsIsolatedTests(unittest.TestCase):
                     return name
         return ""
 
-    def test_every_test_module_imports_the_isolation_first(self):
-        modules = sorted(TESTS.glob("test_*.py"))
-        self.assertGreater(len(modules), 100)
-        unprotected = [
-            module.name
-            for module in modules
-            if self.first_import_from_outside_the_library(module.read_text(encoding="utf-8"))
+    @classmethod
+    def unprotected_modules(cls, folder: Path) -> list[str]:
+        return [
+            module.relative_to(folder).as_posix()
+            for module in discovered_modules(folder)
+            if cls.first_import_from_outside_the_library(module.read_text(encoding="utf-8"))
             != "_isolation"
         ]
+
+    def test_the_modules_are_the_ones_discovery_loads(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name in (
+                "test_top.py",
+                "testother.py",
+                "support.py",
+                "package/__init__.py",
+                "package/test_deep.py",
+                "package/inner/__init__.py",
+                "package/inner/test_deeper.py",
+                "fixtures/test_sample.py",
+            ):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            self.assertEqual(
+                [module.relative_to(root).as_posix() for module in discovered_modules(root)],
+                [
+                    "test_top.py",
+                    "testother.py",
+                    "package/test_deep.py",
+                    "package/inner/test_deeper.py",
+                ],
+            )
+
+    def test_the_guard_names_every_unprotected_module(self):
+        isolated = "import os\n\nimport _isolation\n\nimport quiltor\n"
+        unprotected = "import os\n\nimport quiltor\n\nimport _isolation\n"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            for name, source in (
+                ("test_isolated.py", isolated),
+                ("testother.py", unprotected),
+                ("package/__init__.py", ""),
+                ("package/test_deep.py", unprotected),
+                ("package/test_isolated.py", isolated),
+            ):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(source, encoding="utf-8")
+            self.assertEqual(
+                self.unprotected_modules(root), ["testother.py", "package/test_deep.py"]
+            )
+
+    def test_every_test_module_imports_the_isolation_first(self):
+        self.assertGreater(len(discovered_modules(TESTS)), 100)
         self.assertEqual(
-            unprotected,
+            self.unprotected_modules(TESTS),
             [],
             "add `import _isolation  # noqa: F401` above the first import that is not from the "
             "standard library",
