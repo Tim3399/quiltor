@@ -296,18 +296,19 @@ No rule is switched off in the configuration.
 
 ### Suppressions
 
-There are nine, all `reportMissingImports`, all for imports of optional platform packages
-that are not installed where the check runs:
+In `src/quiltor` there are nine, all `reportMissingImports`, all for imports of optional
+platform packages that are not installed where the check runs:
 
 - Per line: `webview` in `hosts/desktop/app.py`, `hosts/desktop/bridge/api.py` and
   `infrastructure/pdf/hidden_window.py` (the `desktop` extra); `playwright` in
-  `infrastructure/pdf/system_browser.py` (the `browser-pdf` extra); `AppKit` in
+  `infrastructure/pdf/system_browser.py` (the `browser-pdf` extra); `System` in
+  `infrastructure/pdf/webview2.py` (Windows, pythonnet); `AppKit` in
   `infrastructure/platform/adapters/macos.py` (macOS only).
 - Per file, with `# pyright: reportMissingImports=false` and the reason above it, for
-  modules that are platform code throughout: `infrastructure/pdf/wkwebview.py` and
-  `infrastructure/pdf/page_numbers.py` (macOS, pyobjc), `infrastructure/pdf/webkitgtk.py`
-  (Linux, PyGObject), and `resources/sidecars/inference/mlx/bridge.py`, which runs only
-  inside the MLX sidecar's own environment.
+  modules that are platform code throughout: `infrastructure/pdf/wkwebview.py`
+  (macOS, pyobjc), `infrastructure/pdf/webkitgtk.py` (Linux, PyGObject), and
+  `resources/sidecars/inference/mlx/bridge.py`, which runs only inside the MLX sidecar's
+  own environment.
 
 ### In tests
 
