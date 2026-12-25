@@ -93,7 +93,19 @@ describe("what a world extraction did not read (T-416)", () => {
       "Starting again does not help here.",
     ],
     [
-      "too long beside a timeout",
+      "two of them too long",
+      ["too_long", "too_long"],
+      "Ein neuer Start hilft hier nicht.",
+      "Starting again does not help here.",
+    ],
+    [
+      "too long before a timeout",
+      ["too_long", "timeout"],
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long or a world that is too large.",
+    ],
+    [
+      "too long after a timeout",
       ["timeout", "too_long"],
       "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
       "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long or a world that is too large.",
