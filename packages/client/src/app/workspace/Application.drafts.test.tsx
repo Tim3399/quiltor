@@ -22,8 +22,8 @@ import {
   type DraftHolder,
   keepPageDraft,
   listDrafts,
+  readSeen,
   type SaveMark,
-  wasSeen,
 } from "./draftStore";
 import { draftKeys } from "./draftTestSupport";
 import type { useHistoryState } from "./useHistoryState";
@@ -762,7 +762,7 @@ describe("an expired draft (T-528)", () => {
     earlier({ savedAt: old() });
     renderApp();
     await offer();
-    expect(wasSeen(ADA, listDrafts(ADA)[0].key)).toBe(true);
+    expect(listDrafts(ADA)[0].key in readSeen(ADA)).toBe(true);
     expect(
       screen.getByText("Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht."),
     ).toBeVisible();

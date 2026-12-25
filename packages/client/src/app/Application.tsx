@@ -866,10 +866,10 @@ export function App() {
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
-              n: ((words ?? 0) / 250).toFixed(1).replace(".", ","),
+              n: (words / 250).toFixed(1).replace(".", ","),
             })}
           </StatusBarItem>
-          <StatusBarItem>{t("nWordsTotal", { n: (words ?? 0).toLocaleString() })}</StatusBarItem>
+          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString() })}</StatusBarItem>
         </>
       );
     }

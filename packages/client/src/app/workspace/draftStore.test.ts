@@ -11,11 +11,11 @@ import {
   listDrafts,
   markSeen,
   pageDraftKey,
+  readSeen,
   removeAllDrafts,
   removeFoundDraft,
   removeSeenDraftsOfGoneWorlds,
   removeWorldDrafts,
-  wasSeen,
   withSaveMark,
 } from "./draftStore";
 import { keptDraft, seedV1Draft } from "./draftTestSupport";
@@ -346,7 +346,7 @@ describe("a draft past its lifetime", () => {
     markSeen(ADA, [keyOf("old")], "visit-2", "notice");
     removeSeenDraftsOfGoneWorlds(ADA, gone, "visit-2", nobody, NOW);
     expect(pages()).toEqual([]);
-    expect(wasSeen(ADA, "quiltor.draft.v2:user:ada:nowhere:manuscript:x")).toBe(false);
+    expect("quiltor.draft.v2:user:ada:nowhere:manuscript:x" in readSeen(ADA)).toBe(false);
   });
 
   // The Critic's probe of F-528-1, as a fixed test.
@@ -384,8 +384,8 @@ describe("a draft past its lifetime", () => {
     markSeen(ADA, [keyOf("one"), keyOf("two")], "visit-1", "offer");
     const byPage = (page: string) => listDrafts(ADA).find((found) => found.page === page);
     removeFoundDraft(byPage("one") as FoundDraft);
-    expect(wasSeen(ADA, keyOf("one"))).toBe(false);
-    expect(wasSeen(ADA, keyOf("two"))).toBe(true);
+    expect(keyOf("one") in readSeen(ADA)).toBe(false);
+    expect(keyOf("two") in readSeen(ADA)).toBe(true);
     removeFoundDraft(byPage("two") as FoundDraft);
     expect(storedKeys().filter((key) => key.includes(":shown:"))).toEqual([]);
   });
