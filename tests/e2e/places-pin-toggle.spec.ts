@@ -6,6 +6,7 @@ import {
   openExpandedMapWorld,
   placeCardCommand,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const GEOMETRY_TOLERANCE = 1.5;
@@ -32,10 +33,7 @@ async function expectCenterAt(locator: Locator, expected: { x: number; y: number
 }
 
 async function useGermanTheme(page: Page, theme: "light" | "dark" = "light") {
-  await page.addInitScript((selected) => {
-    localStorage.setItem("quiltor-theme", selected);
-    localStorage.setItem("quiltor-interface-language", "de");
-  }, theme);
+  await presetGermanInterface(page, theme);
 }
 
 function waitForStoryWorldWrite(page: Page, marker: string) {

@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
+import { seedExampleWorld } from "./support/example-world";
 import {
   expandedMapState,
   mockExpandedMapWorld,
   openExpandedMapWorld,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
-import { seedExampleWorld } from "./support/example-world";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
 /*
@@ -108,10 +109,7 @@ function expectSameOrder(
 }
 
 async function useGermanTheme(page: Page) {
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
 }
 
 function placeNode(page: Page, id: string) {

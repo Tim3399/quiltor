@@ -1,8 +1,9 @@
-import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import type { FigureNode } from "../../packages/client/src/modules/story-world/model";
 import { encodeStoryWorldDocument } from "./support/application-api";
+import { presetGermanInterface } from "./support/interface";
 import { putVersioned } from "./support/seed";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
@@ -141,10 +142,7 @@ test("an empty place is deleted, saved and stays deleted after reload", async ({
     testInfo.project.name === "regular",
     "Persistence is covered in the wide and compact interaction paths.",
   );
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
   const world = await createTestWorld(page, "Leeren Ort löschen");
   await seedPlaces(page, world.id);
   await openPlaces(page, world.id);

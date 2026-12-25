@@ -1,10 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
-import { expect, test } from "./support/transient-network";
 import { mockRequiredWorldDocuments } from "./support/application-api";
+import { presetGermanInterface } from "./support/interface";
 import {
   expectVisibleNativeControlsToUseQuiltorTheme,
   expectVisibleScrollbarsToUseQuiltorTheme,
 } from "./support/native-control-audit";
+import { expect, test } from "./support/transient-network";
 
 async function mockWorldWithLongCustomCalendar(page: Page) {
   const world = {
@@ -13,10 +14,7 @@ async function mockWorldWithLongCustomCalendar(page: Page) {
     backupUrl: "",
     updated: "2026-08-21T12:00:00Z",
   };
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-interface-language", "de");
-    localStorage.setItem("quiltor-theme", "light");
-  });
+  await presetGermanInterface(page);
   await page.route("**/api/version", (route) => route.fulfill({ json: { version: "test" } }));
   await page.route("**/api/whoami", (route) => route.fulfill({ json: { ok: false } }));
   await page.route("**/api/worlds", (route) =>
@@ -68,10 +66,7 @@ async function mockWorldWithStoryWorldUiAudit(page: Page) {
     backupUrl: "",
     updated: "2026-08-22T12:00:00Z",
   };
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-interface-language", "de");
-    localStorage.setItem("quiltor-theme", "light");
-  });
+  await presetGermanInterface(page);
   await page.route("**/api/version", (route) => route.fulfill({ json: { version: "test" } }));
   await page.route("**/api/whoami", (route) => route.fulfill({ json: { ok: false } }));
   await page.route("**/api/worlds", (route) =>

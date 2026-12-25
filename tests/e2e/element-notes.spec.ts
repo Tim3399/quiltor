@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
-import { seedExampleWorld, type SeededExampleWorld } from "./support/example-world";
+import { type SeededExampleWorld, seedExampleWorld } from "./support/example-world";
+import { cardNote } from "./support/storyboard-notes";
 import { expect, test } from "./support/world-fixture";
 
 // T-177: an element has one note. The chapter details, the figure and place inspectors and
@@ -72,13 +73,6 @@ async function openStoryboard(page: Page, board: string) {
     await picker.click();
     await page.getByRole("option", { name: board }).click();
   }
-}
-
-function cardNote(page: Page, label: string) {
-  return page
-    .locator('[data-storyboard-node-kind="reference"]')
-    .filter({ hasText: label })
-    .getByRole("textbox", { name: `Notiz zu ${label}` });
 }
 
 async function storedNote(page: Page, world: SeededExampleWorld) {
