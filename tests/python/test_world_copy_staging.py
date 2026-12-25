@@ -8,7 +8,6 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from contextlib import closing
 from pathlib import Path
@@ -16,6 +15,7 @@ from typing import Any, NoReturn
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
+from staging_age import age
 
 from quiltor.application.synchronization.use_cases import SynchronizationUseCases
 from quiltor.infrastructure.backup import SnapshotStore
@@ -24,7 +24,6 @@ from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocument
 from quiltor.infrastructure.platform.restore_staging import (
     COPY_PREFIX,
     MARKER,
-    MIN_AGE_SECONDS,
     UNMARKED_MIN_AGE_SECONDS,
     sweep_restore_staging,
 )
@@ -90,10 +89,6 @@ class WorldCopyStagingTests(unittest.TestCase):
         self.temp = self.base / "temp"
         self.temp.mkdir()
 
-    def age(self, folder: Path, seconds: float = MIN_AGE_SECONDS + 60) -> None:
-        then = time.time() - seconds
-        os.utime(folder, (then, then))
-
     def left_by_a_hard_end(self, operation: str) -> list[Path]:
         home = self.base / operation
         home.mkdir()
@@ -119,7 +114,7 @@ class WorldCopyStagingTests(unittest.TestCase):
         left = self.left_by_a_hard_end(operation)
         self.assertEqual(len(left), 1, left)
         self.assertTrue(list(left[0].rglob("world.sqlite3")), "the copy was not there yet")
-        self.age(left[0])
+        age(left[0])
         sweep_restore_staging(self.temp)
         self.assertEqual(list(self.temp.iterdir()), [])
 
@@ -136,7 +131,7 @@ class WorldCopyStagingTests(unittest.TestCase):
         store = SnapshotStore(self.base / "history")
         with patch.object(tempfile, "tempdir", str(self.temp)), store.world_copy_staging() as raw:
             folder = Path(raw)
-            self.age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
+            age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
             swept = sweep_restore_staging(self.temp)
             self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
             self.assertTrue((folder / MARKER).is_file())
@@ -149,7 +144,7 @@ class WorldCopyStagingTests(unittest.TestCase):
             (folder / "world.sqlite3").write_bytes(b"precious")
             if marker is not None:
                 (folder / MARKER).write_text(marker, encoding="utf-8")
-            self.age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
+            age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
         swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
         self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
         self.assertEqual(len(list(self.temp.rglob("world.sqlite3"))), 2)
@@ -160,7 +155,7 @@ class WorldCopyStagingTests(unittest.TestCase):
         folder.mkdir()
         (folder / MARKER).write_text('{"pid": 1, "started": null}', encoding="utf-8")
         (folder / "world.sqlite3").write_bytes(b"private")
-        self.age(folder, seconds)
+        age(folder, seconds)
         return folder
 
     def test_a_copy_folder_whose_marker_names_no_start_goes_after_a_week(self):
@@ -181,7 +176,7 @@ class WorldCopyStagingTests(unittest.TestCase):
             folder = self.temp / name
             folder.mkdir()
             (folder / MARKER).write_text('{"pid": 1, "started": "gone"}', encoding="utf-8")
-            self.age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
+            age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
         swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
         self.assertEqual((swept.removed, swept.removed_unmarked), ([], []))
         self.assertEqual(len(list(self.temp.iterdir())), len(names))

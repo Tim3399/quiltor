@@ -1,6 +1,7 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
+import { deferred } from "../../test/deferred";
 import { useWorldSession } from "./useWorldSession";
 
 const firstWorld = {
@@ -18,16 +19,6 @@ const secondWorld = {
   id: "world-b",
   title: "Welt B",
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
 
 const manuscript = (title: string) => ({
   chapters: [{ id: `chapter-${title}`, title, body: "", note: "" }],

@@ -27,8 +27,8 @@ def start(
     .gguf file.
 
     Returns None (without raising) when nothing is installed yet -- MLX
-    hasn't been set up (server.py offers this interactively, or run
-    `python3 -m quiltor.infrastructure.inference.installer --runtime mlx` directly), which is a
+    hasn't been set up (by `quiltor install`, from the assistant in the app, or with
+    `python3 -m quiltor.infrastructure.inference.installer --runtime mlx`), which is a
     normal, expected state, not an error. select.py falls back to the
     llama.cpp runtime in that case. Otherwise returns the spawned process
     and the path of the log its output is captured to.

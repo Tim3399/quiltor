@@ -224,13 +224,6 @@ function formatTemplate(template: string, values: Record<string, string | number
     .trim();
 }
 
-export function parseRelativeTime(value: string): number | null {
-  const match = /^t([+-]?\d+)$/i.exec(value.trim());
-  if (!match) return null;
-  const time = Number(match[1]);
-  return Number.isSafeInteger(time) ? time : null;
-}
-
 export function timeOfMoment(moment: TimelineMoment, fallback = 0): number {
   return Number.isInteger(moment.time) ? (moment.time as number) : fallback;
 }

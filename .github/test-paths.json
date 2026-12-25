@@ -48,6 +48,7 @@
       "patterns": [
         "src/quiltor/__init__.py",
         "src/quiltor/resources.py",
+        "src/quiltor/start_stop.py",
         "src/quiltor/application/**",
         "src/quiltor/bootstrap/**",
         "src/quiltor/delivery/**",

@@ -29,7 +29,7 @@ class WebBootstrapFirstUseTests(unittest.TestCase):
                 app_directories=make_directories(Path(temporary), "data"),
             )
             try:
-                installation.ensure_installed.assert_not_called()
+                self.assertEqual(installation.mock_calls, [])
                 app.prepare()
                 created = app.application.worlds.create("First project", "", config.LOCAL_OWNER)
                 opened = app.application.worlds.open(created["id"], config.LOCAL_OWNER)

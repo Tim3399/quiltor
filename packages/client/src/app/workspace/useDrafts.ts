@@ -610,7 +610,6 @@ export function useDrafts({
     offered,
     offerAgain,
     discard,
-    decided,
     goOnWith,
     takenOver,
     keepForLeaving,

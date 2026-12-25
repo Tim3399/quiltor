@@ -22,8 +22,9 @@ const pkg = JSON.parse(
 );
 
 // The chain `check` was before it became a runner: v3.22.1, 17 links; check:readme-screenshots joined
-// in v3.25.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens in v3.26.0 (T-175),
-// check:local-paths in v3.27.0 (T-573), check:types in v3.27.0 (T-375).
+// in v3.25.0, check:icons in v3.26.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens
+// in v3.26.0 (T-175), check:local-paths in v3.27.0 (T-573), check:types in v3.27.0 (T-375),
+// check:python-guards in v3.27.0 (T-636).
 const FORMER_CHAIN = [
   "check:contracts",
   "check:architecture",
@@ -33,6 +34,7 @@ const FORMER_CHAIN = [
   "check:i18n",
   "check:readme-screenshots",
   "check:platform",
+  "check:python-guards",
   "check:types",
   "check:icons",
   "lint:biome",
@@ -172,6 +174,14 @@ test("check type-checks every TypeScript project, as the build does (T-375)", ()
   assert.ok(LINKS.includes("check:types"), "check:types is not a link of check");
   assert.equal(pkg.scripts["check:types"], "tsc -b");
   assert.match(pkg.scripts.build, /&& tsc -b &&/);
+});
+
+test("check:python-guards runs the path coverage and the isolation guard (T-636)", () => {
+  const python = "node tools/dev/python.mjs --needs quiltor";
+  assert.deepEqual(pkg.scripts["check:python-guards"].split(" && "), [
+    `${python} distribution/tooling/path_filter.py check`,
+    `${python} -m unittest tests.python.test_isolation.EveryModuleIsIsolatedTests`,
+  ]);
 });
 
 test("package.json: `check` is the runner and every link is an npm script", () => {

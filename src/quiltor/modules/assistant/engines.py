@@ -38,6 +38,8 @@ CLIENT_FAILURE_CODES = CLIENT_ERROR_CODES | {
 
 #: The codes an extraction fails with on any engine (T-330). Each has its own words in the
 #: client, so the job carries the code as an engine error whatever engine ran it.
+#: Nothing in Python produces `world_too_large` since T-344: a world that does not fit is
+#: chosen from. The code stays here and above for the client and the locales, which word it (D-741).
 EXTRACTION_FAILURE_CODES = frozenset(
     {"world_too_large", "chapter_too_long", "extraction_incomplete", "extraction_part_failed"}
 )

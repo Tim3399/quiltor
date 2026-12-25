@@ -107,14 +107,6 @@
 .chapter-history-state {
   margin-bottom: var(--space-12);
 }
-.historical-prose {
-  white-space: pre-wrap;
-  color: var(--soft);
-  font: 400 var(--font-size-body-emphasis) / 1.65 var(--prose);
-}
-.historical-prose em {
-  color: var(--muted);
-}
 .text-workspace .empty-state {
   height: 100%;
   display: flex;

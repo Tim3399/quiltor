@@ -41,6 +41,7 @@ export const LINKS = [
   "check:i18n",
   "check:readme-screenshots",
   "check:platform",
+  "check:python-guards",
   "check:types",
   "check:icons",
   "lint:biome",

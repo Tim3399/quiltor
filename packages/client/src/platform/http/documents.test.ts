@@ -5,6 +5,8 @@ import revisionsFixture from "../../../../../contracts/fixtures/application-api/
 import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
+import { deferred } from "../../test/deferred";
+import { response } from "../../test/response";
 import type {
   ApplicationGateway,
   ManuscriptDocxPreview,
@@ -42,13 +44,6 @@ const epubPreview: ManuscriptEpubPreview = {
 };
 let application: ApplicationGateway;
 
-function response(body: unknown, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json", ...headers },
-  });
-}
-
 function envelopeWithoutRevision(): Record<string, unknown> {
   const envelope = JSON.parse(JSON.stringify(manuscriptFixture)) as Record<string, unknown>;
   delete envelope.revision;
@@ -57,14 +52,6 @@ function envelopeWithoutRevision(): Record<string, unknown> {
 
 function manuscriptAtRevision(revision: number): Record<string, unknown> {
   return { ...JSON.parse(JSON.stringify(manuscriptFixture)), revision } as Record<string, unknown>;
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
 }
 
 beforeEach(() => {
@@ -557,7 +544,7 @@ describe("document HTTP v1 boundary", () => {
   });
 
   it("loads the envelope, verifies its revision and exposes only the domain document", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(response(manuscriptFixture, { ETag: '"7"' }));
+    const fetchMock = vi.fn().mockResolvedValue(response(manuscriptFixture, 200, { ETag: '"7"' }));
     vi.stubGlobal("fetch", fetchMock);
 
     const manuscript = await application.manuscript.load();
@@ -574,7 +561,7 @@ describe("document HTTP v1 boundary", () => {
   it("saves the same v1 envelope and keeps world routing out of the payload", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
       .mockResolvedValueOnce(
         response({
           ok: true,
@@ -606,7 +593,7 @@ describe("document HTTP v1 boundary", () => {
     const original = new TypeError("Load failed");
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
       .mockRejectedValueOnce(original);
     vi.stubGlobal("fetch", fetchMock);
     const manuscript = await application.manuscript.load();
@@ -626,7 +613,7 @@ describe("document HTTP v1 boundary", () => {
     async (etag) => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(response(manuscriptFixture, { ETag: etag }))
+        .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: etag }))
         .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 8 }));
       vi.stubGlobal("fetch", fetchMock);
 
@@ -646,11 +633,11 @@ describe("document HTTP v1 boundary", () => {
     async (_proxy, initialTag, savedTag) => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(response(manuscriptFixture, { ETag: initialTag }))
+        .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: initialTag }))
         .mockResolvedValueOnce(
-          response({ ok: true, zeit: "12:00:00", revision: 8 }, { ETag: savedTag }),
+          response({ ok: true, zeit: "12:00:00", revision: 8 }, 200, { ETag: savedTag }),
         )
-        .mockResolvedValueOnce(response(manuscriptAtRevision(8), { ETag: savedTag }))
+        .mockResolvedValueOnce(response(manuscriptAtRevision(8), 200, { ETag: savedTag }))
         .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:01", revision: 9 }));
       vi.stubGlobal("fetch", fetchMock);
 
@@ -674,7 +661,7 @@ describe("document HTTP v1 boundary", () => {
     async (etag) => {
       vi.stubGlobal(
         "fetch",
-        vi.fn().mockResolvedValue(response(manuscriptFixture, { ETag: etag })),
+        vi.fn().mockResolvedValue(response(manuscriptFixture, 200, { ETag: etag })),
       );
 
       await expect(application.manuscript.load()).rejects.toMatchObject({
@@ -686,8 +673,8 @@ describe("document HTTP v1 boundary", () => {
   it("loads and saves Storyboards through their own revision channel", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(storyboardsFixture, { ETag: '"3"' }))
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(storyboardsFixture, 200, { ETag: '"3"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
       .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 4 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -717,7 +704,7 @@ describe("document HTTP v1 boundary", () => {
       vi
         .fn()
         .mockResolvedValueOnce(response({ chapters: [] }))
-        .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"9"' })),
+        .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"9"' })),
     );
 
     await expect(application.manuscript.load()).rejects.toMatchObject({
@@ -734,12 +721,12 @@ describe("document HTTP v1 boundary", () => {
       vi
         .fn()
         .mockResolvedValueOnce(
-          response(envelopeWithoutRevision(), { ETag: `"${Number.MAX_SAFE_INTEGER}"` }),
+          response(envelopeWithoutRevision(), 200, { ETag: `"${Number.MAX_SAFE_INTEGER}"` }),
         )
         .mockResolvedValueOnce(
-          response(envelopeWithoutRevision(), { ETag: `"${Number.MAX_SAFE_INTEGER + 1}"` }),
+          response(envelopeWithoutRevision(), 200, { ETag: `"${Number.MAX_SAFE_INTEGER + 1}"` }),
         )
-        .mockResolvedValueOnce(response(envelopeWithoutRevision(), { ETag: '"Infinity"' })),
+        .mockResolvedValueOnce(response(envelopeWithoutRevision(), 200, { ETag: '"Infinity"' })),
     );
 
     await expect(application.manuscript.load()).resolves.toBeDefined();
@@ -756,9 +743,9 @@ describe("document HTTP v1 boundary", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+        .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
         .mockResolvedValueOnce(
-          response({ ok: true, zeit: "12:00:00", revision: 8 }, { ETag: 'W/"9-zstd"' }),
+          response({ ok: true, zeit: "12:00:00", revision: 8 }, 200, { ETag: 'W/"9-zstd"' }),
         ),
     );
 
@@ -773,7 +760,7 @@ describe("document HTTP v1 boundary", () => {
       "fetch",
       vi
         .fn()
-        .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+        .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
         .mockResolvedValueOnce(
           new Response(JSON.stringify({ ok: false, error: revisionConflict }), {
             status: 409,
@@ -795,8 +782,8 @@ describe("document HTTP v1 boundary", () => {
   it("peeks at a persisted revision without changing the active write revision", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
-      .mockResolvedValueOnce(response(manuscriptAtRevision(9), { ETag: '"9"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(manuscriptAtRevision(9), 200, { ETag: '"9"' }))
       .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 8 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -822,7 +809,7 @@ describe("document HTTP v1 boundary", () => {
     it.each(families)("marks every %s save, also after a failed one", async (_n, gateway, wire) => {
       const fetchMock = vi
         .fn()
-        .mockResolvedValueOnce(response(wire, { ETag: `"${wire.revision}"` }))
+        .mockResolvedValueOnce(response(wire, 200, { ETag: `"${wire.revision}"` }))
         .mockRejectedValueOnce(new TypeError("Failed to fetch"))
         .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 99 }))
         .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:01", revision: 100 }));
@@ -914,7 +901,7 @@ describe("document HTTP v1 boundary", () => {
     });
     const ok = (revision: number) => response({ ok: true, zeit: "12:00:00", revision });
     const at = (revision: number) =>
-      response(manuscriptAtRevision(revision), { ETag: `"${revision}"` });
+      response(manuscriptAtRevision(revision), 200, { ETag: `"${revision}"` });
     const conflict = () =>
       new Response(JSON.stringify({ ok: false, error: revisionConflict }), {
         status: 409,
@@ -1216,8 +1203,8 @@ describe("document HTTP v1 boundary", () => {
   it("revalidates an explicitly reviewed revision when resolving a conflict", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
-      .mockResolvedValueOnce(response(manuscriptAtRevision(8), { ETag: '"8"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(manuscriptAtRevision(8), 200, { ETag: '"8"' }))
       .mockResolvedValueOnce(
         new Response(JSON.stringify({ ok: false, error: revisionConflict }), {
           status: 409,
@@ -1239,8 +1226,8 @@ describe("document HTTP v1 boundary", () => {
   it("adopts a reviewed persisted revision only through the explicit adoption step", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
-      .mockResolvedValueOnce(response(manuscriptAtRevision(9), { ETag: '"9"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(manuscriptAtRevision(9), 200, { ETag: '"9"' }))
       .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 10 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -1272,11 +1259,11 @@ describe("document HTTP v1 boundary", () => {
     application.worlds.select(WORLD_ID);
     const currentA = application.manuscript.load();
 
-    secondA.resolve(response(manuscriptAtRevision(30), { ETag: '"30"' }));
+    secondA.resolve(response(manuscriptAtRevision(30), 200, { ETag: '"30"' }));
     await currentA;
-    worldB.resolve(response(manuscriptAtRevision(20), { ETag: '"20"' }));
+    worldB.resolve(response(manuscriptAtRevision(20), 200, { ETag: '"20"' }));
     await loadB;
-    firstA.resolve(response(manuscriptAtRevision(10), { ETag: '"10"' }));
+    firstA.resolve(response(manuscriptAtRevision(10), 200, { ETag: '"10"' }));
     const manuscript = await oldA;
     await application.manuscript.save(manuscript);
 
@@ -1294,9 +1281,9 @@ describe("document HTTP v1 boundary", () => {
     const lateSave = deferred<Response>();
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(response(manuscriptFixture, { ETag: '"7"' }))
+      .mockResolvedValueOnce(response(manuscriptFixture, 200, { ETag: '"7"' }))
       .mockReturnValueOnce(lateSave.promise)
-      .mockResolvedValueOnce(response(manuscriptAtRevision(3), { ETag: '"3"' }))
+      .mockResolvedValueOnce(response(manuscriptAtRevision(3), 200, { ETag: '"3"' }))
       .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 4 }));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -1319,14 +1306,14 @@ describe("document HTTP v1 boundary", () => {
     const fetchMock = vi
       .fn()
       .mockReturnValueOnce(latePeek.promise)
-      .mockResolvedValueOnce(response(manuscriptAtRevision(3), { ETag: '"3"' }))
+      .mockResolvedValueOnce(response(manuscriptAtRevision(3), 200, { ETag: '"3"' }))
       .mockResolvedValueOnce(response({ ok: true, zeit: "12:00:00", revision: 4 }));
     vi.stubGlobal("fetch", fetchMock);
 
     const peekedA = application.manuscript.peek();
     application.worlds.select("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
     const manuscriptB = await application.manuscript.load();
-    latePeek.resolve(response(manuscriptAtRevision(9), { ETag: '"9"' }));
+    latePeek.resolve(response(manuscriptAtRevision(9), 200, { ETag: '"9"' }));
     const stalePersisted = await peekedA;
     let staleError: unknown;
     try {
@@ -1382,7 +1369,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
   }
 
   async function loadedAtSeven(read: (url: string) => Promise<Response> | Response) {
-    const server = serverThatHangs(() => response(manuscriptAtRevision(7), { ETag: '"7"' }));
+    const server = serverThatHangs(() => response(manuscriptAtRevision(7), 200, { ETag: '"7"' }));
     const manuscript = await application.manuscript.load();
     server.fetchMock.mockImplementation((url: string, init?: RequestInit) => {
       if (init?.method !== "PUT") return Promise.resolve(read(url));
@@ -1400,7 +1387,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
 
   it("waits until the limit, then asks and takes a stored version that is the text it sent", async () => {
     const { manuscript, puts, fetchMock } = await loadedAtSeven(() =>
-      response(manuscriptAtRevision(8), { ETag: '"8"' }),
+      response(manuscriptAtRevision(8), 200, { ETag: '"8"' }),
     );
     const saving = application.manuscript.save(manuscript);
     await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS - 1);
@@ -1423,7 +1410,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
 
   it("says not saved when the server still holds the version the save went on from", async () => {
     const { manuscript, puts } = await loadedAtSeven(() =>
-      response(manuscriptAtRevision(7), { ETag: '"7"' }),
+      response(manuscriptAtRevision(7), 200, { ETag: '"7"' }),
     );
     const saving = application.manuscript.save(manuscript);
     const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
@@ -1437,7 +1424,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     const other = manuscriptAtRevision(8);
     const payload = other.payload as { chapters: Array<{ body: string }> };
     payload.chapters[0].body = `${payload.chapters[0].body} Aus einem anderen Tab.`;
-    const { manuscript } = await loadedAtSeven(() => response(other, { ETag: '"8"' }));
+    const { manuscript } = await loadedAtSeven(() => response(other, 200, { ETag: '"8"' }));
     const saving = application.manuscript.save(manuscript);
     const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
     await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
@@ -1468,7 +1455,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
 
   it("goes on on the same line when tried again, so a late arrival is no conflict (D-430)", async () => {
     const { manuscript, puts, fetchMock } = await loadedAtSeven(() =>
-      response(manuscriptAtRevision(7), { ETag: '"7"' }),
+      response(manuscriptAtRevision(7), 200, { ETag: '"7"' }),
     );
     const first = application.manuscript.save(manuscript).catch((error) => error);
     await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
@@ -1492,7 +1479,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     const { manuscript, puts } = await loadedAtSeven((url: string) =>
       url.startsWith("/api/worlds")
         ? response({ ok: true, worlds: [world] })
-        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+        : response(manuscriptAtRevision(8), 200, { ETag: '"8"' }),
     );
     const saving = application.manuscript.save(manuscript);
     await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
@@ -1504,7 +1491,7 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     const { manuscript } = await loadedAtSeven((url: string) =>
       url.startsWith("/api/worlds")
         ? Promise.reject(new TypeError("Failed to fetch"))
-        : response(manuscriptAtRevision(8), { ETag: '"8"' }),
+        : response(manuscriptAtRevision(8), 200, { ETag: '"8"' }),
     );
     const saving = application.manuscript.save(manuscript);
     await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
