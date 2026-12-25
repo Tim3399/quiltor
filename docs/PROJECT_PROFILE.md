@@ -138,12 +138,18 @@ digests and promotes existing artifacts without rebuilding. See
   gh workflow run test.yml --ref <branch> -f llama_conformance=true -f full_matrix=false
   ```
 
-  It installs the pinned llama.cpp runtime and model the way an author's first setup does, so it
-  is the run that notices when Hugging Face moves its download host again (T-249, T-250). The
-  allowed redirect hosts are a static list in `install_manifest.py`; a release built against an
-  outdated list fails every new installation with "the provider changed its download server".
-  The run downloads several gigabytes: start it only with the user's approval. The workflow
-  itself never starts it on its own.
+  It fetches the pinned llama.cpp runtime with the product's own installer and, the same way, a
+  small test model (`bartowski/SmolLM2-135M-Instruct-GGUF`, about 145 MB, plus the 20 MB
+  runtime), not the model an author's setup loads. So it notices when GitHub or Hugging Face
+  serve these two from a host the allow-list in `install_manifest.py` does not name; a host used
+  only for the product's own model repository passes unseen. A release built against an outdated
+  list fails new installations with "the provider changed its download server".
+
+  Start it only with the user's approval. `test.yml` never starts it on its own;
+  `llama-conformance.yml` also starts by itself for a pull request that touches the paths it
+  lists. It is not a required check of any workflow and no workflow reads its result: this
+  checklist is what requires it. More in
+  [llama-server conformance](../.github/workflows/README.md#llama-server-conformance).
 
 ## Exceptions and pending work
 
