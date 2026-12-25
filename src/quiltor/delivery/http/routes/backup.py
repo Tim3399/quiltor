@@ -424,9 +424,8 @@ def restore_damaged(handler, request: Request, app) -> None:
 #   - none is `auth_only=True`, and that one is worth saying plainly because the
 #     word invites the opposite guess. `auth_only` means "exists only where
 #     there is more than one user". These are the reverse: the browser flow is
-#     precisely what the *single*-user build needs, while a hosted instance has
-#     nothing to do here because its session already carries the token
-#     (server._backup_token). Both deployments answer; they answer differently.
+#     precisely what the *single*-user build needs, while a hosted instance
+#     offers no device sync and refuses all four (`device_sync`, D-61).
 
 
 def _redirect_uri(handler) -> str:

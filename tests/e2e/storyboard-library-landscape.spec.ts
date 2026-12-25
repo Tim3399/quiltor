@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { mockExampleWorld } from "./support/example-world";
+import { presetGermanInterface } from "./support/interface";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
@@ -14,10 +15,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 const TOGGLE = "Elementbibliothek ein-/ausblenden";
 
 async function openStoryboard(page: Page, theme: "light" | "dark" = "light") {
-  await page.addInitScript((selected) => {
-    localStorage.setItem("quiltor-theme", selected);
-    localStorage.setItem("quiltor-interface-language", "de");
-  }, theme);
+  await presetGermanInterface(page, theme);
   await mockExampleWorld(page, { include: ["base", "edge"] });
   await page.goto("/?world=example-world");
   await page.getByRole("button", { name: "Storyboard", exact: true }).click();

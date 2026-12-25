@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { seedExampleWorld } from "./support/example-world";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
 /*
@@ -13,10 +14,7 @@ const WIDTHS = [780, 390] as const;
 
 async function openMeasuring(page: Page, width: number) {
   await page.setViewportSize({ width, height: 844 });
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
   await seedExampleWorld(page);
   await page.getByRole("button", { name: "Orte", exact: true }).click();
   await expect(page.locator(".places-workspace")).toBeVisible();

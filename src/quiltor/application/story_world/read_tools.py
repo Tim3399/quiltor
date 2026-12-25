@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from typing import Any, Literal, Protocol, TypedDict, runtime_checkable
+from typing import Any, Literal, TypedDict
 
 from quiltor.application.story_world.queries import StoryWorldQueries
 from quiltor.application.story_world.use_cases import StoryWorldUseCases
@@ -93,32 +93,6 @@ class ReadToolFailure(TypedDict):
 
 
 type ReadToolEnvelope = ReadToolSuccess | ReadToolFailure
-
-
-@runtime_checkable
-class ReadToolExecutor(Protocol):
-    """Injection boundary for a future backend-controlled model tool loop."""
-
-    def catalog(self) -> tuple[ReadToolSpec, ...]: ...
-
-    def execute(
-        self,
-        name: str,
-        arguments: Mapping[str, Any],
-        *,
-        manuscript: Mapping[str, Any],
-        figures: Mapping[str, Any],
-        world_revision: int,
-    ) -> ReadToolEnvelope: ...
-
-    def execute_many(
-        self,
-        calls: Sequence[Mapping[str, Any]],
-        *,
-        manuscript: Mapping[str, Any],
-        figures: Mapping[str, Any],
-        world_revision: int,
-    ) -> tuple[ReadToolEnvelope, ...]: ...
 
 
 def _object_schema(properties: JsonObject, required: Sequence[str] = ()) -> JsonObject:
@@ -394,6 +368,57 @@ def _clipped(value: object, maximum: int) -> tuple[str, bool]:
     return text[:maximum], len(text) > maximum
 
 
+def _clipped_fields(
+    row: Mapping[str, object], fields: Sequence[tuple[str, int]]
+) -> tuple[JsonObject, bool]:
+    """The named fields the row has, each cut to its length, and whether any was cut."""
+
+    result: JsonObject = {}
+    truncated = False
+    for key, maximum in fields:
+        if key in row:
+            result[key], clipped = _clipped(row[key], maximum)
+            truncated = truncated or clipped
+    return result, truncated
+
+
+def _bounded_views(
+    rows: Sequence[Mapping[str, object]],
+    limit: int,
+    view_of: Callable[[Mapping[str, object]], tuple[JsonObject, bool]],
+) -> tuple[list[JsonObject], bool]:
+    """The first `limit` rows as views, and whether a row or a field was left out."""
+
+    views: list[JsonObject] = []
+    truncated = len(rows) > limit
+    for row in rows[:limit]:
+        view, clipped = view_of(row)
+        views.append(view)
+        truncated = truncated or clipped
+    return views, truncated
+
+
+def _known_entity(figures: JsonObject, identifier: str) -> JsonObject:
+    node = StoryWorldQueries.get_entity(figures, identifier)
+    if node is None:
+        raise LookupError
+    return node
+
+
+def _snapshots(manuscript: object, figures: object) -> tuple[JsonObject, JsonObject] | None:
+    """Private copies of both halves of the world, or None when one cannot be copied."""
+
+    # The declared types are what callers promise; what crosses the transport is checked.
+    manuscript_mapping, figures_mapping = as_mapping(manuscript), as_mapping(figures)
+    if manuscript_mapping is None or figures_mapping is None:
+        return None
+    try:
+        return deepcopy(dict(manuscript_mapping)), deepcopy(dict(figures_mapping))
+    # Snapshot inputs cross a transport boundary and must fail closed on copy errors.
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _required_mapping(value: object) -> Mapping[str, object]:
     """A mapping the snapshot is expected to hold; anything else is an unavailable projection."""
 
@@ -404,19 +429,17 @@ def _required_mapping(value: object) -> Mapping[str, object]:
 
 
 def _entity_view(node: Mapping[str, object]) -> tuple[JsonObject, bool]:
-    result: JsonObject = {}
-    truncated = False
-    for key, maximum in (
-        ("id", MAX_IDENTIFIER_LENGTH),
-        ("name", MAX_MENTION_LENGTH),
-        ("type", 40),
-        ("label", MAX_MENTION_LENGTH),
-        ("sub", 1_000),
-        ("diedMomentId", MAX_IDENTIFIER_LENGTH),
-    ):
-        if key in node:
-            result[key], clipped = _clipped(node[key], maximum)
-            truncated = truncated or clipped
+    result, truncated = _clipped_fields(
+        node,
+        (
+            ("id", MAX_IDENTIFIER_LENGTH),
+            ("name", MAX_MENTION_LENGTH),
+            ("type", 40),
+            ("label", MAX_MENTION_LENGTH),
+            ("sub", 1_000),
+            ("diedMomentId", MAX_IDENTIFIER_LENGTH),
+        ),
+    )
     aliases = as_array(node.get("aliases") or [])
     alias_views: list[dict[str, str]] = []
     if aliases is not None:
@@ -460,17 +483,17 @@ def _relationship_view(edge: Mapping[str, object]) -> tuple[JsonObject, bool]:
         "directed": bool(edge.get("directed", False)),
         "active": edge.get("active", True) is not False,
     }
-    truncated = False
-    for key, maximum in (
-        ("id", MAX_IDENTIFIER_LENGTH),
-        ("from", MAX_IDENTIFIER_LENGTH),
-        ("to", MAX_IDENTIFIER_LENGTH),
-        ("label", MAX_MENTION_LENGTH),
-        ("style", 40),
-    ):
-        if key in edge:
-            result[key], clipped = _clipped(edge[key], maximum)
-            truncated = truncated or clipped
+    fields, truncated = _clipped_fields(
+        edge,
+        (
+            ("id", MAX_IDENTIFIER_LENGTH),
+            ("from", MAX_IDENTIFIER_LENGTH),
+            ("to", MAX_IDENTIFIER_LENGTH),
+            ("label", MAX_MENTION_LENGTH),
+            ("style", 40),
+        ),
+    )
+    result.update(fields)
     versions = as_array(edge.get("versions") or [])
     version_views: list[JsonObject] = []
     result["versions"] = version_views
@@ -480,17 +503,17 @@ def _relationship_view(edge: Mapping[str, object]) -> tuple[JsonObject, bool]:
             version = as_mapping(version_item)
             if version is None:
                 continue
-            view: JsonObject = {}
-            for key, maximum in (
-                ("momentId", MAX_IDENTIFIER_LENGTH),
-                ("from", MAX_IDENTIFIER_LENGTH),
-                ("to", MAX_IDENTIFIER_LENGTH),
-                ("label", MAX_MENTION_LENGTH),
-                ("style", 40),
-            ):
-                if key in version:
-                    view[key], clipped = _clipped(version[key], maximum)
-                    truncated = truncated or clipped
+            view, clipped = _clipped_fields(
+                version,
+                (
+                    ("momentId", MAX_IDENTIFIER_LENGTH),
+                    ("from", MAX_IDENTIFIER_LENGTH),
+                    ("to", MAX_IDENTIFIER_LENGTH),
+                    ("label", MAX_MENTION_LENGTH),
+                    ("style", 40),
+                ),
+            )
+            truncated = truncated or clipped
             if "active" in version:
                 view["active"] = version["active"] is True
             if "directed" in version:
@@ -500,19 +523,17 @@ def _relationship_view(edge: Mapping[str, object]) -> tuple[JsonObject, bool]:
 
 
 def _moment_view(moment: Mapping[str, object]) -> tuple[JsonObject, bool]:
-    result: JsonObject = {}
-    truncated = False
-    for key, maximum in (
-        ("id", MAX_IDENTIFIER_LENGTH),
-        ("title", MAX_MENTION_LENGTH),
-        ("date", 40),
-        ("note", 1_000),
-        ("precision", 20),
-        ("endPrecision", 20),
-    ):
-        if key in moment:
-            result[key], clipped = _clipped(moment[key], maximum)
-            truncated = truncated or clipped
+    result, truncated = _clipped_fields(
+        moment,
+        (
+            ("id", MAX_IDENTIFIER_LENGTH),
+            ("title", MAX_MENTION_LENGTH),
+            ("date", 40),
+            ("note", 1_000),
+            ("precision", 20),
+            ("endPrecision", 20),
+        ),
+    )
     for key in ("time", "position", "endTime"):
         if type(moment.get(key)) is int:
             result[key] = moment[key]
@@ -531,13 +552,10 @@ def _chunk_view(chunk: Mapping[str, object]) -> tuple[JsonObject, bool]:
         result[key], clipped = _clipped(chunk.get(key), maximum)
         truncated = truncated or clipped
     target = as_mapping(chunk.get("target"))
-    target_view: dict[str, str] = {}
-    result["target"] = target_view
-    if target is not None:
-        for key in ("workspace", "id"):
-            if key in target:
-                target_view[key], clipped = _clipped(target[key], MAX_IDENTIFIER_LENGTH)
-                truncated = truncated or clipped
+    result["target"], clipped = _clipped_fields(
+        target or {}, (("workspace", MAX_IDENTIFIER_LENGTH), ("id", MAX_IDENTIFIER_LENGTH))
+    )
+    truncated = truncated or clipped
     return result, truncated
 
 
@@ -560,23 +578,10 @@ class StoryWorldReadTools:
             return _error(name, 0, "invalid_snapshot")
         if name not in READ_TOOL_NAMES:
             return _error(name, world_revision, "unknown_tool")
-        # The declared types are what callers promise; what crosses the transport is checked.
-        manuscript_mapping, figures_mapping = as_mapping(manuscript), as_mapping(figures)
-        if manuscript_mapping is None or figures_mapping is None:
+        snapshots = _snapshots(manuscript, figures)
+        if snapshots is None:
             return _error(name, world_revision, "invalid_snapshot")
-        try:
-            manuscript_snapshot = deepcopy(dict(manuscript_mapping))
-            figures_snapshot = deepcopy(dict(figures_mapping))
-        # Snapshot inputs cross a transport boundary and must fail closed on copy errors.
-        except Exception:  # noqa: BLE001
-            return _error(name, world_revision, "invalid_snapshot")
-        return self._execute_snapshot(
-            name,
-            arguments,
-            manuscript_snapshot,
-            figures_snapshot,
-            world_revision,
-        )
+        return self._execute_snapshot(name, arguments, *snapshots, world_revision)
 
     def execute_many(
         self,
@@ -589,21 +594,11 @@ class StoryWorldReadTools:
         revision = world_revision if _valid_revision(world_revision) else 0
         valid_call_list = isinstance(calls, (list, tuple))
         too_many_calls = valid_call_list and len(calls) > MAX_READ_TOOL_CALLS
-        manuscript_mapping, figures_mapping = as_mapping(manuscript), as_mapping(figures)
-        if (
-            not valid_call_list
-            or too_many_calls
-            or not _valid_revision(world_revision)
-            or manuscript_mapping is None
-            or figures_mapping is None
-        ):
+        if not valid_call_list or too_many_calls or not _valid_revision(world_revision):
             code = "too_many_calls" if too_many_calls else "invalid_snapshot"
             return (_error("unknown", revision, code),)
-        try:
-            manuscript_snapshot = deepcopy(dict(manuscript_mapping))
-            figures_snapshot = deepcopy(dict(figures_mapping))
-        # Snapshot inputs cross a transport boundary and must fail closed on copy errors.
-        except Exception:  # noqa: BLE001
+        snapshots = _snapshots(manuscript, figures)
+        if snapshots is None:
             return (_error("unknown", revision, "invalid_snapshot"),)
         results: list[ReadToolEnvelope] = []
         for call_item in calls:
@@ -613,11 +608,7 @@ class StoryWorldReadTools:
                 continue
             results.append(
                 self._execute_snapshot(
-                    call.get("name"),
-                    call.get("arguments"),
-                    manuscript_snapshot,
-                    figures_snapshot,
-                    revision,
+                    call.get("name"), call.get("arguments"), *snapshots, revision
                 )
             )
         return tuple(results)
@@ -697,10 +688,7 @@ class StoryWorldReadTools:
             maximum=MAX_IDENTIFIER_LENGTH,
             required=True,
         )
-        node = StoryWorldQueries.get_entity(figures, element_id or "")
-        if node is None:
-            raise LookupError
-        entity, truncated = _entity_view(node)
+        entity, truncated = _entity_view(_known_entity(figures, element_id or ""))
         return {"entity": entity, "truncated": truncated}
 
     @staticmethod
@@ -718,22 +706,16 @@ class StoryWorldReadTools:
         )
         other_id = _text(arguments, "otherElementId", maximum=MAX_IDENTIFIER_LENGTH)
         limit = _limit(arguments, MAX_RESULT_ITEMS, 8)
-        if StoryWorldQueries.get_entity(figures, element_id or "") is None:
-            raise LookupError
-        if other_id is not None and StoryWorldQueries.get_entity(figures, other_id) is None:
-            raise LookupError
+        _known_entity(figures, element_id or "")
+        if other_id is not None:
+            _known_entity(figures, other_id)
         edges = StoryWorldQueries.get_relationships(
             figures,
             element_id or "",
             other_element_id=other_id,
             limit=limit + 1,
         )
-        views: list[JsonObject] = []
-        truncated = len(edges) > limit
-        for edge in edges[:limit]:
-            view, clipped = _relationship_view(edge)
-            views.append(view)
-            truncated = truncated or clipped
+        views, truncated = _bounded_views(edges, limit, _relationship_view)
         return {"relationships": views, "count": len(views), "truncated": truncated}
 
     @staticmethod
@@ -749,20 +731,15 @@ class StoryWorldReadTools:
         )
         entity_id = _text(arguments, "entityId", maximum=MAX_IDENTIFIER_LENGTH)
         limit = _limit(arguments, MAX_RESULT_ITEMS, 8)
-        if entity_id is not None and StoryWorldQueries.get_entity(figures, entity_id) is None:
-            raise LookupError
+        if entity_id is not None:
+            _known_entity(figures, entity_id)
         moments = StoryWorldQueries.find_timeline_events(
             figures,
             query or "",
             entity_id=entity_id,
             limit=limit + 1,
         )
-        views: list[JsonObject] = []
-        truncated = len(moments) > limit
-        for moment in moments[:limit]:
-            view, clipped = _moment_view(moment)
-            views.append(view)
-            truncated = truncated or clipped
+        views, truncated = _bounded_views(moments, limit, _moment_view)
         return {"events": views, "count": len(views), "truncated": truncated}
 
     @staticmethod
@@ -863,12 +840,7 @@ class StoryWorldReadTools:
             chapter_ids=chapter_ids,
             limit=limit + 1,
         )
-        views: list[JsonObject] = []
-        truncated = len(chunks) > limit
-        for chunk in chunks[:limit]:
-            view, clipped = _chunk_view(chunk)
-            views.append(view)
-            truncated = truncated or clipped
+        views, truncated = _bounded_views(chunks, limit, _chunk_view)
         return {"matches": views, "count": len(views), "truncated": truncated}
 
 
@@ -889,27 +861,11 @@ def execute_read_tool(
     )
 
 
-def execute_read_tools(
-    calls: Sequence[Mapping[str, Any]],
-    *,
-    manuscript: Mapping[str, Any],
-    figures: Mapping[str, Any],
-    world_revision: int,
-) -> tuple[ReadToolEnvelope, ...]:
-    return StoryWorldReadTools().execute_many(
-        calls,
-        manuscript=manuscript,
-        figures=figures,
-        world_revision=world_revision,
-    )
-
-
 __all__ = [
     "MAX_READ_TOOL_CALLS",
     "MAX_READ_TOOL_OUTPUT_BYTES",
     "READ_TOOL_NAMES",
     "ReadToolEnvelope",
-    "ReadToolExecutor",
     "ReadToolFailure",
     "ReadToolFault",
     "ReadToolName",
@@ -917,6 +873,5 @@ __all__ = [
     "ReadToolSuccess",
     "StoryWorldReadTools",
     "execute_read_tool",
-    "execute_read_tools",
     "read_tool_catalog",
 ]

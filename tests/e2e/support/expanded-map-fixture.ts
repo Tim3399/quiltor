@@ -7,7 +7,7 @@ import {
   fulfillStoryWorld,
   mockRequiredWorldDocuments,
 } from "./application-api";
-import { exampleWorldDocuments } from "./example-world";
+import { exampleWorldDocuments, seedExampleWorld } from "./example-world";
 
 const mapImage = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="680" viewBox="0 0 1000 680">
   <rect width="1000" height="680" fill="#d4e1e3"/>
@@ -155,4 +155,47 @@ export async function selectMapChild(page: Page) {
   await expect(page.locator(".places-inspector-header strong")).toHaveText("Graufurth");
   await closePlaceSheet(page);
   await waitForMapViewport(page);
+}
+
+/** The seeded test world with its harbour map (Nordhafen) opened out on the places canvas. */
+export async function openHarbourMap(page: Page) {
+  const world = await seedExampleWorld(page);
+  await page.getByRole("button", { name: "Orte", exact: true }).click();
+  await expect(page.locator(".places-workspace")).toBeVisible();
+  await page.getByRole("button", { name: "Nordhafen aufklappen", exact: true }).first().click();
+  const map = page.locator(`.react-flow__node-placeMap[data-id="${world.ids.figures.nordhafen}"]`);
+  await expect(map).toBeVisible();
+  await waitForMapViewport(page);
+  return { world, map };
+}
+
+/**
+ * Zooms out until the map's picture lies whole inside the free canvas: inside the canvas,
+ * left of the inspector. How large the first framing draws it depends on the platform's
+ * fonts and chrome (on macOS the picture ran under the inspector), so the points a test
+ * plans on the picture are only taken once all of it can be reached.
+ */
+export async function mapInView(page: Page, mapId: string) {
+  const frame = page.locator(
+    `.react-flow__node-placeMap[data-id="${mapId}"] .place-map-node__frame`,
+  );
+  const canvas = page.locator(".places-flow-area");
+  const inspector = page.locator(".places-inspector");
+  for (let step = 0; step < 6; step += 1) {
+    const picture = await frame.boundingBox();
+    const area = await canvas.boundingBox();
+    if (!picture || !area) throw new Error("The map or the canvas has no screen geometry.");
+    const panel = (await inspector.count()) ? await inspector.boundingBox() : null;
+    const right = Math.min(area.x + area.width, panel ? panel.x : Number.POSITIVE_INFINITY);
+    if (
+      picture.x >= area.x + 8 &&
+      picture.y >= area.y + 8 &&
+      picture.x + picture.width <= right - 8 &&
+      picture.y + picture.height <= area.y + area.height - 8
+    )
+      return;
+    await page.locator(".react-flow__controls-zoomout").click();
+    await waitForMapViewport(page);
+  }
+  throw new Error("The map's picture does not fit the free canvas.");
 }

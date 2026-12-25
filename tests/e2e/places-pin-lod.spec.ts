@@ -6,6 +6,7 @@ import {
   openExpandedMapWorld,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 
 async function zoomTo(page: Page, tier: "detail" | "compact" | "overview") {
   const surface = page.locator(".places-flow-area");
@@ -49,10 +50,7 @@ test("Pin detail levels reduce the actual footprint while keeping the geographic
   page,
 }, info) => {
   test.skip(info.project.name !== "wide", "The complete zoom range uses the wide canvas.");
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "dark");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page, "dark");
   const state = expandedMapState();
   state.nodes.find((place) => place.id === "x-graufurth")!.placeDisplay = "pin";
   const fixture = await mockExpandedMapWorld(page, state);

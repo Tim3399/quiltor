@@ -51,7 +51,6 @@ class OptionsPreflightTests(unittest.TestCase):
         )
         self.app = build_web_application(
             identity=identity,
-            ensure_assistant_installed=False,
             inference=inference,
             app_directories=AppDirectories(
                 data=root,

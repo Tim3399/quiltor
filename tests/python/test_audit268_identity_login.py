@@ -478,7 +478,6 @@ class LoginCapacityTests(HostedHarness):
             with self.assertRaisesRegex(RuntimeError, "QUILTOR_TRUSTED_PROXIES"):
                 build_web_application(
                     identity=build_identity(True, gateway=self.gateway),
-                    ensure_assistant_installed=False,
                     app_directories=make_directories(self.root / "second"),
                 )
 

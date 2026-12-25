@@ -5,11 +5,6 @@ export type EntityCompletion = { entity: FigureNode; word: string; start: number
 
 const wordBefore = /[\p{L}\p{M}\p{N}'’-]+$/u;
 
-/** Frozen cross-runtime identity fold shared with Python entity resolution. */
-export function foldName(value: string): string {
-  return normalizeEntityAliasV1(value);
-}
-
 /**
  * Search-only spelling fold for figure completion.
  *

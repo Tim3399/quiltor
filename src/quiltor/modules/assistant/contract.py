@@ -227,19 +227,6 @@ def existing_creation_target(
     )
 
 
-def structured_context(chunks: list[Any], contract: dict[str, Any]) -> list[Any]:
-    kind_for_scope = {
-        "elements": "element",
-        "relationships": "relationship",
-        "timeline": "timeline",
-    }
-    kinds = {kind_for_scope[scope] for scope in contract["readScopes"] if scope in kind_for_scope}
-    if not kinds:
-        return []
-    # Operational reads are exhaustive. RAG is only used later for manuscript evidence.
-    return [chunk for chunk in chunks if chunk.kind in kinds]
-
-
 def _structured_relationship(edge: Any) -> dict[str, Any]:
     if not isinstance(edge, dict):
         return {}

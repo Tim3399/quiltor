@@ -31,6 +31,5 @@ def build_test_application(selected_identity, directories: AppDirectories):
     ):
         return build_web_application(
             identity=selected_identity,
-            ensure_assistant_installed=False,
             app_directories=directories,
         )

@@ -57,26 +57,6 @@ class EffectiveCapabilities:
         )
 
 
-class StaticCapabilitySource:
-    """Value-backed source useful for deterministic host composition and tests."""
-
-    def __init__(
-        self,
-        values: Mapping[Feature, bool] | None = None,
-        *,
-        default: bool = True,
-        axis: str = "runtime",
-    ) -> None:
-        self._values = dict(values or {})
-        self._default = default
-        self._axis = axis
-
-    def availability(self, feature: Feature) -> AxisAvailability:
-        allowed = self._values.get(feature, self._default)
-        reason = "" if allowed else f"{self._axis} disallows {feature.value}"
-        return AxisAvailability(allowed, reason)
-
-
 class FeatureAvailability:
     """Central service computing Host ∩ Platform ∩ Distribution ∩ Entitlement."""
 
@@ -122,5 +102,4 @@ __all__ = [
     "EffectiveCapabilities",
     "Feature",
     "FeatureAvailability",
-    "StaticCapabilitySource",
 ]

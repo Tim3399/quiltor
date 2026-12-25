@@ -4,14 +4,12 @@ import {
   openExpandedMapWorld,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 
 test("The map shares one compact frame with its header and footer through pan and zoom", async ({
   page,
 }, info) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "dark");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page, "dark");
   const fixture = await mockExpandedMapWorld(page);
   await openExpandedMapWorld(page);
   const chrome = page.locator(".place-map-chrome");

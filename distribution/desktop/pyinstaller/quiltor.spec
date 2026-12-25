@@ -58,7 +58,7 @@ a = Analysis(
     ],
     hookspath=[],
     runtime_hooks=[],
-    excludes=bundle.excluded_modules(PROFILE_ID),
+    excludes=bundle.excluded_modules(),
     cipher=block_cipher,
 )
 
