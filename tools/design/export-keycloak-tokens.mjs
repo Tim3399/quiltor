@@ -586,14 +586,20 @@ export function readSources(dir = designRoot) {
 function main(argv) {
   const lint = argv.indexOf("--lint");
   if (lint !== -1) {
+    const missing = (value) => value === undefined || value.startsWith("--");
     const file = argv[lint + 1];
     const known = new Set();
+    let bare = missing(file);
     argv.forEach((arg, i) => {
       if (arg !== "--tokens") return;
-      for (const m of readFileSync(argv[i + 1], "utf8").matchAll(/(--q-[\w-]+)\s*:/g))
-        known.add(m[1]);
+      const value = argv[i + 1];
+      if (missing(value)) {
+        bare = true;
+        return;
+      }
+      for (const m of readFileSync(value, "utf8").matchAll(/(--q-[\w-]+)\s*:/g)) known.add(m[1]);
     });
-    if (!known.size) {
+    if (bare || !known.size) {
       console.error(
         "--lint needs the token files: --lint <css> --tokens quiltor-tokens.css --tokens quiltor-fonts.css",
       );
