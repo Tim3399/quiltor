@@ -28,6 +28,7 @@ import container_contract  # noqa: E402
 import profile_contract  # noqa: E402
 
 from quiltor import resources  # noqa: E402
+from quiltor.infrastructure.platform import system  # noqa: E402
 
 
 class ProfileSetTests(unittest.TestCase):
@@ -762,11 +763,21 @@ class DesktopBuildContractTests(unittest.TestCase):
                 shipped = bundle.bundled_binaries("macos-app-store")
         self.assertEqual(shipped, [(str(runtime / "llama-server"), "runtime")])
 
+    def test_playwright_ships_only_for_the_renderer_that_needs_it(self):
+        with patch.dict(os.environ):
+            os.environ.pop("QUILTOR_PDF_RENDERER", None)
+            for os_name in ("macos", "windows", "linux"):
+                with self.subTest(os_name), patch.object(system, "os_name", return_value=os_name):
+                    self.assertEqual(bundle.excluded_modules(), ["playwright"])
+            os.environ["QUILTOR_PDF_RENDERER"] = "system_browser"
+            self.assertEqual(bundle.excluded_modules(), [])
+
     def test_spec_consumes_profile_driven_bundle_data(self):
         spec = (PYINSTALLER_ROOT / "quiltor.spec").read_text(encoding="utf-8")
         self.assertIn("bundle.build_profile_id()", spec)
         self.assertIn("bundle.data_files(PROFILE_ID)", spec)
         self.assertIn("bundle.bundled_binaries(PROFILE_ID)", spec)
+        self.assertIn("excludes=bundle.excluded_modules(),", spec)
         self.assertIn('"src" / "quiltor" / "hosts" / "desktop" / "app.py"', spec)
         self.assertNotIn("QUILTOR_EDITION", spec)
 

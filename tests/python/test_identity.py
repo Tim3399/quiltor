@@ -365,10 +365,17 @@ class RefreshSessionTests(unittest.TestCase):
         self.assertEqual(session.refresh_token, "refresh-0")
         self.assertEqual(self.provider.token_requests, 0)
 
-    def test_an_access_token_that_is_no_text_is_refused(self):
+    def test_an_access_token_that_is_no_text_is_refused_and_the_session_stays(self):
+        before = present(self.gateway.get_session(self.session_id))
         for token in (5, None, "x" * (64 * 1024 + 1)):
-            with self.subTest(kind=type(token).__name__), self.assertRaises(ValueError):
-                self.gateway.store_session_tokens(self.session_id, {"access_token": token})
+            with self.subTest(kind=type(token).__name__):
+                with self.assertRaises(ValueError):
+                    self.gateway.store_session_tokens(
+                        self.session_id,
+                        {"access_token": token, "refresh_token": "refresh-9", "expires_in": 60},
+                        verified_claims={"sub": "alice", "roles": []},
+                    )
+                self.assertEqual(self.gateway.get_session(self.session_id), before)
 
     def test_a_render_session_never_asks_the_provider(self):
         """A render-token session carries no tokens at all; `access_expires_at == 0` means

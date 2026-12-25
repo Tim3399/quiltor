@@ -49,8 +49,8 @@ def start(
     """Spawn the bundled llama-server if a matching binary and model are present.
 
     Returns None (without raising) when nothing is installed yet -- that's
-    a normal, expected state before the runtime has been set up (server.py
-    offers to do this interactively on first launch; see
+    a normal, expected state before the runtime has been set up (by
+    `quiltor install` or from the assistant in the app; see
     src/quiltor/infrastructure/inference/installer.py), not an error. Otherwise returns the spawned
     process and the path of the log its output is captured to.
     """
