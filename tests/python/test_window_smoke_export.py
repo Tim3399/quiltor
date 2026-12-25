@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 SMOKE = Path(__file__).resolve().parents[2] / "tests" / "desktop" / "window_smoke.py"
 USUAL = "http://127.0.0.1:8843"
 #: The PDF failed and the session is gone: what a failed print can cost a window (T-458).

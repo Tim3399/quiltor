@@ -1087,10 +1087,13 @@ jobs:
   # browser-e2e does not need it, so a run that does not ask for it skips it on purpose and the
   # gate never sees it. Its verdict is the called workflow's own. The called file grants
   # contents: read; this job grants nothing beyond that.
+  # zizmor's self-repository audit suggests the `$/` form, which the pinned actionlint
+  # (distribution/toolchains.json) does not know, and workflow_contract.py (OPTIONAL_JOBS) holds
+  # the job to exactly this call. The exception stands at the call, so moved lines keep it.
   llama-conformance:
     if: inputs.llama_conformance == true
     permissions:
       contents: read
-    uses: ./.github/workflows/llama-conformance.yml
+    uses: ./.github/workflows/llama-conformance.yml # zizmor: ignore[self-repository]
     with:
       spike: ${{ inputs.llama_spike == true }}
