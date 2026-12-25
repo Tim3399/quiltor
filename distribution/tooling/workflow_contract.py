@@ -2023,30 +2023,64 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                 )
 
 
-def validate_brand_tests_run(sources: dict[Path, str], contract: dict[str, object]) -> None:
+BRAND_REQUIREMENTS = "distribution/brand-tools.requirements.txt"
+BRAND_TESTS_STEP = (
+    "      - name: Brand and icon tests, none skipped\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          tools="$RUNNER_TEMP/brand-tools"\n'
+    '          python -m venv "$tools"\n'
+    '          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/brand-tools.requirements.txt\n'
+    '          log="$RUNNER_TEMP/brand-tests.log"\n'
+    '          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"\n'
+    '          if grep -q "skipped" "$log"; then\n'
+    '            echo "::error::A brand or icon test was skipped; the generator tools are missing."\n'
+    "            exit 1\n"
+    "          fi\n"
+)
+
+
+def validate_brand_tests_run(
+    sources: dict[Path, str], contract: dict[str, object], requirements: str | None = None
+) -> None:
     """
-    The brand and icon tests run in the frontend job with the pinned generator tools.
+    The brand and icon tests run in the frontend job with the pinned generator tools, and the
+    step fails when one of them fails or is skipped (T-262).
 
     Without fontTools, numpy and Pillow both modules skip themselves, and a test that is
-    skipped everywhere protects nothing (T-262). The job installs the pins from
-    toolchains.json (`brandTools`) and fails when either module reports a skip.
+    skipped everywhere protects nothing. The step is held as a whole: dropping pipefail or the
+    failing exit, or adding continue-on-error, would let it pass with a red or skipped test.
+    The tools are the hash-checked pins of BRAND_REQUIREMENTS, at the versions of
+    toolchains.json (`brandTools`).
     """
 
+    if requirements is None:
+        requirements = (REPO_ROOT / BRAND_REQUIREMENTS).read_text("utf-8")
     tools = cast(dict[str, str], contract["brandTools"])
-    frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
     for name, version in tools.items():
-        if f'"{name}=={version}"' not in frontend:
+        pin = rf"^{re.escape(name)}=={re.escape(version)} \\\n +--hash=sha256:[0-9a-f]{{64}}"
+        if not re.search(pin, requirements, re.MULTILINE):
             raise WorkflowContractError(
-                f"the frontend job must install the pinned brand tool {name}=={version}"
+                f"{BRAND_REQUIREMENTS} must pin the brand tool {name}=={version} with its hashes"
             )
-    for needed in (
-        'discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v',
-        'grep -q "skipped"',
-    ):
-        if needed not in frontend:
-            raise WorkflowContractError(
-                f"the frontend job must run the brand and icon tests and fail on a skip: {needed}"
-            )
+    frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
+    if re.search(r"^    continue-on-error:", frontend, re.MULTILINE):
+        raise WorkflowContractError("the frontend job may not continue on an error")
+    # Blank and comment lines of the job do not belong to a step; a key after them does.
+    steps = (
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not line.startswith("      #")
+        )
+        for step in _steps(frontend)
+    )
+    if BRAND_TESTS_STEP not in steps:
+        raise WorkflowContractError(
+            "the frontend job must run the brand and icon tests in their hash-checked "
+            "environment and fail on a failed or skipped test: its step differs from "
+            "BRAND_TESTS_STEP"
+        )
 
 
 def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None = None) -> None:

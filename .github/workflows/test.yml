@@ -284,17 +284,18 @@ jobs:
 
       # make_brand.py and make_icons.py draw the brand files, and test_make_brand and
       # test_make_icons compare the checked-in ones with a fresh drawing. Both modules skip
-      # themselves when fontTools, numpy or Pillow is missing, so this step installs them at
-      # the versions toolchains.json pins (brandTools) and the next one fails on any skip:
-      # a test skipped everywhere protects nothing (T-262).
-      - name: Install the pinned brand generator tools
-        run: python -m pip install --quiet "fonttools==4.55.8" "numpy==1.26.4" "Pillow==11.3.0"
-
+      # themselves when fontTools, numpy or Pillow is missing, so this step installs them,
+      # hash-checked, and fails on any skip: a test skipped everywhere protects nothing
+      # (T-262). They go into an environment of their own, so `npm run check` below type
+      # checks against the same packages as everywhere else.
       - name: Brand and icon tests, none skipped
         run: |
           set -euo pipefail
+          tools="$RUNNER_TEMP/brand-tools"
+          python -m venv "$tools"
+          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/brand-tools.requirements.txt
           log="$RUNNER_TEMP/brand-tests.log"
-          python -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"
+          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"
           if grep -q "skipped" "$log"; then
             echo "::error::A brand or icon test was skipped; the generator tools are missing."
             exit 1
