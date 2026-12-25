@@ -1521,7 +1521,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
             return mutated
 
         def after_install(source):
-            step = restore.search(source).group(0)
+            found = restore.search(source)
+            assert found is not None
+            step = found.group(0)
             run = "        run: bash tools/dev/playwright-linux.sh\n"
             return source.replace(step, "", 1).replace(run, run + step, 1)
 

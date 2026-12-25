@@ -798,7 +798,7 @@ def _linux_steps(job: str) -> list[str] | None:
 APT_CACHE_KEY_RUN = (
     '        run: echo "key=apt-debs-v2-${ImageOS:-unknown}-${RUNNER_ARCH:-unknown}-'
     "${ImageVersion:-unknown}-playwright-$(node -p "
-    "\"require('@playwright/test/package.json').version\")\" >> \"$GITHUB_OUTPUT\"\n"
+    '"require(\'@playwright/test/package.json\').version")" >> "$GITHUB_OUTPUT"\n'
 )
 APT_CACHE_WITH = (
     "        with:\n"
@@ -820,7 +820,7 @@ PLAYWRIGHT_LINUX_CACHE_EVIDENCE = (
     "  'APT::Keep-Downloaded-Packages \"true\";' |\n",
     'CACHE_DIR="${QUILTOR_APT_CACHE:-$HOME/.cache/quiltor-apt}"\n',
     'has_cache() {\n  compgen -G "$CACHE_DIR/*.deb" >/dev/null\n}\n',
-    '  has_cache || return 1\n  sudo dpkg --configure -a\n'
+    "  has_cache || return 1\n  sudo dpkg --configure -a\n"
     '  sudo dpkg --skip-same-version --install "$CACHE_DIR"/*.deb\n}\n',
     "  if has_cache; then\n"
     '    echo "::warning::apt did not finish within ${FIRST_LIMIT}s; installing the packages of the cache"\n'
@@ -838,7 +838,7 @@ def _bare_steps(job: str) -> list[str]:
         "".join(
             line
             for line in step.splitlines(keepends=True)
-            if line.strip() and not line.startswith("      #")
+            if line.strip() and not re.match(r" {0,6}#", line)
         )
         for step in _steps(job)
     ]
@@ -849,7 +849,7 @@ def _require_apt_cache_steps(workflow: str, name: str, job: str) -> None:
 
     linux = "        if: runner.os == 'Linux'\n"
     condition = "" if workflow == "test.yml" else linux
-    guard = PLAYWRIGHT_LINUX_SAVE_GUARD
+    guard = f"steps.apt-cache.outputs.cache-hit != 'true' && {PLAYWRIGHT_LINUX_SAVE_GUARD}"
     if condition:
         guard = f"runner.os == 'Linux' && {guard}"
     expected = [
