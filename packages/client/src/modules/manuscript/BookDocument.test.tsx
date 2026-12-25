@@ -33,6 +33,7 @@ vi.mock("./bookFonts", async (importOriginal) => ({
   loadBookFont: fonts.load,
 }));
 
+import { deferred } from "../../test/deferred";
 import { BookDocument } from "./BookDocument";
 
 const manuscript: Manuscript = {
@@ -57,16 +58,6 @@ function appendPage(target: HTMLElement) {
   page.append(pageBox);
   pages.append(page);
   target.append(pages);
-}
-
-function deferred<T = void>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
 }
 
 async function passDebounce() {

@@ -23,10 +23,6 @@ class LocalAssistantInstallation:
         self.home = (home or installer.installer_paths().home).expanduser().resolve()
         self.coordinator = coordinator or InstallationCoordinator()
 
-    def ensure_installed(self) -> None:
-        if self._installation_allowed():
-            installer.ensure_installed(self.home)
-
     def is_configured(self) -> bool:
         return self.capabilities.is_available(Feature.LOCAL_INFERENCE) and installer.is_configured(
             self.home

@@ -1,8 +1,8 @@
-import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { quiltorClient } from "../../platform";
+import { editorViewOf } from "../../test/editorViewOf";
 import type { Manuscript } from "./model";
 import { TextWorkspace } from "./TextWorkspace";
 import {
@@ -12,14 +12,6 @@ import {
   requireValue,
   TestProviders,
 } from "./TextWorkspace.testSupport";
-
-function codeMirrorView(textbox: HTMLElement) {
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  if (!root) throw new Error("CodeMirror root missing");
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
 
 describe("TextWorkspace chapter binder", () => {
   it("saves the chapter note from the right column", () => {
@@ -35,7 +27,7 @@ describe("TextWorkspace chapter binder", () => {
       inspectorOpen: true,
     });
     const controls = within(within(view.container).getByRole("complementary", { name: "Details" }));
-    const note = codeMirrorView(controls.getByLabelText("Kapitelnotiz"));
+    const note = editorViewOf(controls.getByLabelText("Kapitelnotiz"));
     act(() =>
       note.dispatch({
         changes: { from: 0, to: note.state.doc.length, insert: "Die Unruhe nur andeuten." },
@@ -75,7 +67,7 @@ describe("TextWorkspace chapter binder", () => {
     expect(status.getByText("Wörter").nextSibling).toHaveTextContent("2");
     expect(status.getByText("Zeichen").nextSibling).toHaveTextContent("10");
     expect(status.getByText("Normseiten").nextSibling).toHaveTextContent("0,0");
-    const editor = codeMirrorView(within(view.container).getByLabelText("Kapiteltext"));
+    const editor = editorViewOf(within(view.container).getByLabelText("Kapiteltext"));
     act(() =>
       editor.dispatch({
         changes: { from: 0, to: editor.state.doc.length, insert: "Ein Satz mehr im Kapitel" },

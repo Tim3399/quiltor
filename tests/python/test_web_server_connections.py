@@ -192,7 +192,6 @@ class ServerConnectionTests(unittest.TestCase):
         ):
             application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=directories,
             )
         application.prepare()

@@ -213,8 +213,9 @@ committed 550 MiB budget in
 `distribution/containers/image-size-budgets.json`; provenance and SBOM
 attestations are not counted as runtime payload.
 
-`distribution-contracts.yml` validates every supported and scaffold profile on
-pull requests. Scaffold targets do not get empty build jobs: their adjacent README
+The `backend` job of `test.yml` validates every supported and scaffold profile
+(`profile_contract.py check-release`), the workflows, the container locks and the
+dependency locks. Scaffold targets do not get empty build jobs: their adjacent README
 states the concrete activation gates.
 
 Store credentials and signing material are repository/environment secrets. Build

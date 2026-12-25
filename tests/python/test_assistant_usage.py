@@ -14,6 +14,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from usage_clock import Clock
 
 from quiltor.infrastructure.persistence import assistant_usage
 from quiltor.infrastructure.persistence.assistant_usage import (
@@ -42,14 +43,6 @@ def at(text: str) -> datetime:
 
 def month_start(moment: datetime) -> datetime:
     return moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-
-class Clock:
-    def __init__(self, moment: datetime):
-        self.moment = moment
-
-    def __call__(self) -> datetime:
-        return self.moment
 
 
 def windows_at(moment: datetime) -> UsageWindows:

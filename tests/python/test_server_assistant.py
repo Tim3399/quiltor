@@ -80,7 +80,6 @@ class _LiveServerTestCase(unittest.TestCase):
 
         self.app = build_web_application(
             identity=build_identity(False),
-            ensure_assistant_installed=False,
             inference=_UnavailableInference(),
             app_directories=self.directories,
         )
@@ -614,7 +613,6 @@ class AssistantClientAiSettingTests(unittest.TestCase):
             with patch.dict(os.environ, environment, clear=True):
                 app = build_web_application(
                     identity=build_identity(False),
-                    ensure_assistant_installed=False,
                     inference=_UnavailableInference(),
                     app_directories=directories,
                 )

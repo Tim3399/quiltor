@@ -138,17 +138,14 @@ class AssistantInstallationAdapterTests(unittest.TestCase):
             build_feature_availability(), coordinator=coordinator, home=Path("test-home")
         )
         with (
-            patch.object(installer, "ensure_installed") as ensure,
             patch.object(installer, "is_configured", return_value=True) as configured,
             patch.object(installer, "resolve_runtime", return_value="llamacpp") as resolve,
         ):
-            installation.ensure_installed()
             self.assertTrue(installation.is_configured())
             self.assertEqual(installation.read_state(), {"running": True})
             self.assertTrue(installation.start_async())
 
         expected_home = Path("test-home").resolve()
-        ensure.assert_called_once_with(expected_home)
         configured.assert_called_once_with(expected_home)
         coordinator.read.assert_called_once_with()
         resolve.assert_called_once_with("auto")
@@ -160,15 +157,12 @@ class AssistantInstallationAdapterTests(unittest.TestCase):
         coordinator = MagicMock()
         installation = LocalAssistantInstallation(capabilities, coordinator=coordinator)
         with (
-            patch.object(installer, "ensure_installed") as ensure,
             patch.object(installer, "is_configured") as configured,
         ):
-            installation.ensure_installed()
             self.assertFalse(installation.is_configured())
             self.assertFalse(installation.start_async())
 
         capabilities.is_available.assert_any_call(Feature.LOCAL_INFERENCE)
-        ensure.assert_not_called()
         configured.assert_not_called()
         coordinator.start.assert_not_called()
 

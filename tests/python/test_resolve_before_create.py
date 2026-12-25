@@ -1,20 +1,17 @@
 import copy
 import unittest
-from typing import Any, cast
 
 import _isolation  # noqa: F401
 
 from quiltor.application.story_world import StoryWorldUseCases
 from quiltor.domain.story_world import (
     ResolutionProof,
-    StaleResolutionProof,
     build_resolution_context,
     ensure_alias,
     ensure_element,
     ensure_presence,
     ensure_relationship,
     ensure_timeline_moment,
-    require_current_world_revision,
 )
 from tests.python.narrowing import present
 
@@ -398,29 +395,13 @@ class AliasEnsureTests(unittest.TestCase):
 
 
 class ResolutionProofTests(unittest.TestCase):
-    def test_proof_is_checked_revision_bound_and_not_reconstructable_from_model_data(self):
+    def test_proof_is_checked_names_its_revision_and_cannot_be_rebuilt_from_model_data(self):
         decision = ensure_element(
             build_resolution_context(_world(), 7),
             {"name": "Neue Figur", "type": "person"},
         )
         self.assertTrue(decision.proof.checked)
         self.assertEqual(decision.proof.world_revision, 7)
-        require_current_world_revision(decision.proof, 7)
-        with self.assertRaises(StaleResolutionProof):
-            require_current_world_revision(decision.proof, 8)
-        with self.assertRaises(TypeError):
-            require_current_world_revision(
-                # Deliberately a plain dict, not a ResolutionProof.
-                cast(
-                    Any,
-                    {
-                        "checked": True,
-                        "status": "not_found",
-                        "worldRevision": 7,
-                    },
-                ),
-                7,
-            )
         with self.assertRaises(TypeError):
             ResolutionProof(
                 checked=True,

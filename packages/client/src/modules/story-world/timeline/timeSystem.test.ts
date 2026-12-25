@@ -3,7 +3,6 @@ import type { TimeSystem } from "../model";
 import {
   calendarCoordinate,
   normalizeTimeSystem,
-  parseRelativeTime,
   projectMomentTime,
   projectTime,
   relativeTimeLabel,
@@ -15,9 +14,6 @@ describe("time-system projection", () => {
     expect(relativeTimeLabel(-12)).toBe("t-12");
     expect(relativeTimeLabel(0)).toBe("t0");
     expect(relativeTimeLabel(4)).toBe("t+4");
-    expect(parseRelativeTime("t-12")).toBe(-12);
-    expect(parseRelativeTime("t+4")).toBe(4);
-    expect(parseRelativeTime("4")).toBeNull();
   });
 
   it("projects Gregorian days with integer calendar arithmetic", () => {

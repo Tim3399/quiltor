@@ -36,6 +36,7 @@ from pathlib import Path
 
 from quiltor.application.backup_manifest import DATABASE_NAME, validate_manifest
 from quiltor.infrastructure.persistence.sqlite import config
+from quiltor.infrastructure.persistence.staging_sweep import is_link
 
 _log = logging.getLogger(__name__)
 
@@ -71,20 +72,13 @@ class _Leftover:
     folder: bool
 
 
-def _is_link(info: os.stat_result) -> bool:
-    reparse = getattr(info, "st_file_attributes", 0) & getattr(
-        stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0
-    )
-    return stat.S_ISLNK(info.st_mode) or bool(reparse)
-
-
 def _plain(path: Path, root: Path) -> bool:
     """`path` and every folder from `root` down to it are neither links nor reparse points."""
     try:
         current = root
         for part in path.relative_to(root).parts:
             current = current / part
-            if _is_link(os.lstat(current)):
+            if is_link(os.lstat(current)):
                 return False
         return Path(os.path.realpath(path)).is_relative_to(Path(os.path.realpath(root)))
     except (OSError, ValueError):
@@ -115,7 +109,7 @@ def _candidates(paths: config.SQLitePaths) -> Iterator[_Leftover]:
                 info = os.lstat(path)
             except OSError:
                 continue
-            if _is_link(info):
+            if is_link(info):
                 continue
             if stat.S_ISDIR(info.st_mode):
                 yield _Leftover(path, folder=True)
@@ -262,7 +256,7 @@ def _files(folder: Path) -> list[tuple[Path, os.stat_result]] | None:
         for name in [*folders, *names]:
             path = Path(directory) / name
             info = os.lstat(path)
-            if _is_link(info):
+            if is_link(info):
                 return None
             if name in names:
                 if not stat.S_ISREG(info.st_mode):
