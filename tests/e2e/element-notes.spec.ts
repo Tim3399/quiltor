@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { type SeededExampleWorld, seedExampleWorld } from "./support/example-world";
+import { seedExampleWorld, type SeededExampleWorld } from "./support/example-world";
 import { cardNote } from "./support/storyboard-notes";
 import { expect, test } from "./support/world-fixture";
 

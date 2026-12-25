@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { seedExampleWorld } from "./support/example-world";
 import {
   expandedMapState,
   mockExpandedMapWorld,
   openExpandedMapWorld,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { seedExampleWorld } from "./support/example-world";
 import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
@@ -108,10 +108,6 @@ function expectSameOrder(
   ).toEqual(shared.second);
 }
 
-async function useGermanTheme(page: Page) {
-  await presetGermanInterface(page);
-}
-
 function placeNode(page: Page, id: string) {
   return page.locator(`.react-flow__node[data-id="${id}"]`);
 }
@@ -164,7 +160,7 @@ test("Place: the card and the pin list their commands in the same order", async 
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Command geometry uses the fixed wide canvas.");
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   await mockExpandedMapWorld(page);
   await openExpandedMapWorld(page);
 
@@ -186,7 +182,7 @@ test("Map: the collapsed and the expanded map list their commands in the same or
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Command geometry uses the fixed wide canvas.");
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   await mockExpandedMapWorld(page, expandedMapState({ expanded: false }));
   await openExpandedMapWorld(page);
 
@@ -212,7 +208,7 @@ test("Map: the collapsed card and the toolbar list their commands in the same or
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Command geometry uses the fixed wide canvas.");
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   await mockExpandedMapWorld(page, expandedMapState({ expanded: false }));
   await openExpandedMapWorld(page);
 

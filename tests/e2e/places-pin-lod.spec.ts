@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { expect, test } from "./support/world-fixture";
 import {
   expandedMapState,
   mockExpandedMapWorld,
@@ -6,7 +7,6 @@ import {
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
 import { presetGermanInterface } from "./support/interface";
-import { expect, test } from "./support/world-fixture";
 
 async function zoomTo(page: Page, tier: "detail" | "compact" | "overview") {
   const surface = page.locator(".places-flow-area");

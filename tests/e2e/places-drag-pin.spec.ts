@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./support/transient-network";
 import type { FigureNode } from "../../packages/client/src/modules/story-world/model";
 import {
   expandedMapState,
@@ -7,7 +8,6 @@ import {
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
 import { presetGermanInterface } from "./support/interface";
-import { expect, test } from "./support/transient-network";
 
 const PREVIEW_TOLERANCE = 1.5;
 

@@ -1,11 +1,11 @@
 import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./support/transient-network";
 import { mockRequiredWorldDocuments } from "./support/application-api";
-import { presetGermanInterface } from "./support/interface";
 import {
   expectVisibleNativeControlsToUseQuiltorTheme,
   expectVisibleScrollbarsToUseQuiltorTheme,
 } from "./support/native-control-audit";
-import { expect, test } from "./support/transient-network";
+import { presetGermanInterface } from "./support/interface";
 
 async function mockWorldWithLongCustomCalendar(page: Page) {
   const world = {

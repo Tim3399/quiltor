@@ -1,10 +1,10 @@
+import type { Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Page } from "@playwright/test";
 import type { FigureNode } from "../../packages/client/src/modules/story-world/model";
 import { encodeStoryWorldDocument } from "./support/application-api";
-import { presetGermanInterface } from "./support/interface";
 import { putVersioned } from "./support/seed";
+import { presetGermanInterface } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const occupiedMap: FigureNode = {
