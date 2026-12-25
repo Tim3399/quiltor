@@ -534,7 +534,7 @@ class ChildByNameTests(unittest.TestCase):
     def test_without_the_opt_in_a_mac_skips_both_tests_that_can_raise_an_alert(self):
         # The module as a Mac with pyobjc would load it; nothing of it runs.
         script = (
-            "import importlib, importlib.util, sys\n"
+            "import importlib, importlib.util\n"
             "import _isolation\n"
             "from quiltor.infrastructure.pdf import wkwebview\n"
             "from quiltor.infrastructure.platform import system\n"
