@@ -17,6 +17,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from payload_paths import set_path as _set
 
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
@@ -29,7 +30,6 @@ from quiltor.application.document_wire_v1 import (
     decode_document_v1,
     encode_document_v1,
 )
-from tests.python.payload_paths import set_path as _set
 from tests.python.test_story_world_validation_branches import figures, manuscript
 from tests.python.test_storyboard_model import wire_payload as storyboard_payload
 

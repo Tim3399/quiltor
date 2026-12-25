@@ -14,6 +14,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from staging_age import age
 
 from quiltor.infrastructure.platform import restore_staging, system
 from quiltor.infrastructure.platform.restore_staging import (
@@ -26,7 +27,6 @@ from quiltor.infrastructure.platform.restore_staging import (
     start_restore_sweep,
     sweep_restore_staging,
 )
-from tests.python.staging_age import age
 
 SRC = str(Path(restore_staging.__file__).resolve().parents[3])
 

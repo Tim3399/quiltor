@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import cast
 
 import _isolation  # noqa: F401
+from document_fakes import NullObserver, RecordingBackups
 
 from quiltor.application.backups import BackupRepository
 from quiltor.application.documents import (
@@ -25,7 +26,6 @@ from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocument
 from quiltor.infrastructure.persistence.adapters.place_maps import SQLitePlaceMapRepository
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema, story_world
 from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
-from tests.python.document_fakes import NullObserver, RecordingBackups
 from tests.python.narrowing import present
 
 

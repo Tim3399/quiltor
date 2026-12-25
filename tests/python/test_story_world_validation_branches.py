@@ -12,10 +12,10 @@ from copy import deepcopy
 from typing import Any
 
 import _isolation  # noqa: F401
+from payload_paths import set_path as _set
+from payload_paths import step
 
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
-from tests.python.payload_paths import set_path as _set
-from tests.python.payload_paths import step
 
 type Payload = dict[str, Any]
 type Case = Callable[[Payload], object]

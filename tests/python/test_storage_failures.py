@@ -15,10 +15,10 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from win32_errors import WIN32_ERRNO, win32_error
 
 from quiltor.delivery.http.errors import for_status, from_exception
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema
-from tests.python.win32_errors import WIN32_ERRNO, win32_error
 
 SOURCES = Path(__file__).resolve().parents[2] / "src" / "quiltor"
 CONTRACTS = (

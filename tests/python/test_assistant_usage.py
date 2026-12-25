@@ -14,6 +14,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from usage_clock import Clock
 
 from quiltor.infrastructure.persistence import assistant_usage
 from quiltor.infrastructure.persistence.assistant_usage import (
@@ -27,7 +28,6 @@ from quiltor.infrastructure.persistence.assistant_usage import (
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_meter import USAGE_UNAVAILABLE, UsageRefused
 from tests.python.narrowing import present
-from tests.python.usage_clock import Clock
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAIN = ROOT / "contracts/fixtures/persistence/assistant-usage-migration-chain.v1.json"

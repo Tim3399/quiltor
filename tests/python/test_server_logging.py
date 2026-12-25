@@ -26,6 +26,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
+from win32_errors import win32_error
 
 from quiltor.application.documents.ports import RevisionConflict
 from quiltor.application.errors import (
@@ -42,7 +43,6 @@ from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import AppDirectories
 from tests.python.request_timeout import REQUEST_TIMEOUT
-from tests.python.win32_errors import win32_error
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "quiltor"

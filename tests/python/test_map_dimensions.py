@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import _isolation  # noqa: F401
+from document_fakes import NullObserver, RecordingBackups
 
 from quiltor.application.backups.ports import BackupRepository
 from quiltor.application.backups.use_cases import BackupUseCases
@@ -40,7 +41,6 @@ from quiltor.infrastructure.persistence.sqlite import (
     world_catalog,
 )
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
-from tests.python.document_fakes import NullObserver, RecordingBackups
 
 ROOT = Path(__file__).resolve().parents[2]
 # The test world's harbour plan: 1200 by 800 pixels.

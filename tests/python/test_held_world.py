@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from event_support import logged_events
 
 from quiltor.application.backups.damaged import WorldNotDamaged
 from quiltor.infrastructure.persistence import installing
@@ -34,7 +35,6 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.platform import system
-from tests.python.event_support import logged_events
 from tests.python.test_damaged_world_recovery import TEXT, _settle, _World
 from tests.python.test_example_world_preview import _Server
 

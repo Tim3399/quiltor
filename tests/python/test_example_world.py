@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import _isolation  # noqa: F401
+from document_fakes import NullObserver, RecordingBackups
 
 from quiltor.application import decode_document_v1
 from quiltor.application.backups import BackupRepository
@@ -24,7 +25,6 @@ from quiltor.application.telemetry import UseCaseObserver
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
 from quiltor.infrastructure.persistence.adapters.place_maps import SQLitePlaceMapRepository
 from quiltor.infrastructure.persistence.sqlite import schema
-from tests.python.document_fakes import NullObserver, RecordingBackups
 
 SHIP = Path(__file__).resolve().parents[2] / "src/quiltor/resources/example_world"
 LANGUAGES = ("de", "en")

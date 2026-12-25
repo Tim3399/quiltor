@@ -9,8 +9,7 @@ import unittest
 from pathlib import Path
 
 import _isolation  # noqa: F401
-
-from tests.python.source_imports import imported_modules, python_files
+from source_imports import imported_modules, python_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = REPO_ROOT / "src" / "quiltor"

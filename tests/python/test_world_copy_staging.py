@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
+from staging_age import age
 
 from quiltor.application.synchronization.use_cases import SynchronizationUseCases
 from quiltor.infrastructure.backup import SnapshotStore
@@ -26,7 +27,6 @@ from quiltor.infrastructure.platform.restore_staging import (
     UNMARKED_MIN_AGE_SECONDS,
     sweep_restore_staging,
 )
-from tests.python.staging_age import age
 
 ROOT = Path(__file__).resolve().parents[2]
 ENDPOINT = "https://cloud.test"

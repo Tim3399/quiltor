@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
+from event_support import logged_events
 
 from quiltor.application.project_transfer import (
     MAX_ARCHIVE_BYTES,
@@ -23,7 +24,6 @@ from quiltor.delivery.http.routes.project_transfer import (
     import_project,
     preview_project,
 )
-from tests.python.event_support import logged_events
 
 
 class Handler:

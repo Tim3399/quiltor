@@ -21,6 +21,7 @@ from typing import Any, NoReturn
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
+from staging_age import age
 
 from quiltor.infrastructure.pdf import node_chromium, webkitgtk, webview2, wkwebview
 from quiltor.infrastructure.platform.restore_staging import (
@@ -30,7 +31,6 @@ from quiltor.infrastructure.platform.restore_staging import (
     pdf_scratch,
     sweep_restore_staging,
 )
-from tests.python.staging_age import age
 
 ROOT = Path(__file__).resolve().parents[2]
 #: Draws text, as a book PDF does: the wkwebview renderer refuses one that does not.

@@ -18,6 +18,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from payload_paths import set_path as _set
 
 from quiltor.domain.storyboard import model
 from quiltor.domain.storyboard.model import (
@@ -31,7 +32,6 @@ from quiltor.domain.storyboard.model import (
     default_storyboard_document,
     valid_storyboard_document,
 )
-from tests.python.payload_paths import set_path as _set
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 STORYBOARD_FIXTURES = CONTRACTS / "fixtures" / "application-api" / "storyboards"

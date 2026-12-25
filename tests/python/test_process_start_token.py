@@ -18,11 +18,11 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from staging_age import age
 
 from quiltor.infrastructure.inference import installer
 from quiltor.infrastructure.platform import restore_staging, system
 from quiltor.infrastructure.platform.adapters import linux, macos
-from tests.python.staging_age import age
 
 SRC = str(Path(restore_staging.__file__).resolve().parents[3])
 #: Two time zones and two locales; every pair differs from the first in one of them or both.

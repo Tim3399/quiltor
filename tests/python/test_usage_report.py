@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import _isolation
+from usage_clock import Clock
 
 from quiltor.hosts.cli import usage_report as cli
 from quiltor.infrastructure.inference.usage_limits_file import MAX_FILE_BYTES
@@ -28,7 +29,6 @@ from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_limits import UsageLimits, parse_usage_limits
 from tests.python.narrowing import present
-from tests.python.usage_clock import Clock
 
 TYPER_AVAILABLE = importlib.util.find_spec("typer") is not None
 
