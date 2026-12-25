@@ -214,8 +214,7 @@ export const assistant = {
   extractionMissingUnknown:
     "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
   extractionMissingNoRestart: "Ein neuer Start hilft hier nicht.",
-  extractionMissingSomeNoRestart:
-    "Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
+  extractionMissingSomeNoRestart: "Bei zu langen Kapiteln hilft das nicht.",
   extractionMissingAgainOne:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:

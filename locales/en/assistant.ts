@@ -208,8 +208,7 @@ export const assistant = {
   extractionMissingUnknown:
     "What is missing could not be determined. Run “Update world” for your selection again.",
   extractionMissingNoRestart: "Starting again does not help here.",
-  extractionMissingSomeNoRestart:
-    "That does not help with chapters that are too long or a world that is too large.",
+  extractionMissingSomeNoRestart: "That does not help with chapters that are too long.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:

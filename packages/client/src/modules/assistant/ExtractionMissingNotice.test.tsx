@@ -80,7 +80,7 @@ describe("what a world extraction did not read (T-416)", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(/^Nicht alles wurde gelesen\. ?Es fehlt:/);
     expect(notice).toHaveTextContent(
-      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht\.$/,
+      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\.$/,
     );
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -101,14 +101,14 @@ describe("what a world extraction did not read (T-416)", () => {
     [
       "too long before a timeout",
       ["too_long", "timeout"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long or a world that is too large.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long.",
     ],
     [
       "too long after a timeout",
       ["timeout", "too_long"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long or a world that is too large.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long.",
     ],
     [
       "a timeout",
