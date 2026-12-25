@@ -57,6 +57,9 @@ describe("native bridge schema", () => {
       check("session-reopen-success.v1.json", fixture("session-reopen-success.v1.json")).accepted,
       true,
     );
+    for (const name of ["browser-open-request.v1.json", "browser-open-success.v1.json"]) {
+      assert.equal(check(name, fixture(name)).accepted, true);
+    }
   });
 
   const refusals = [
@@ -94,6 +97,16 @@ describe("native bridge schema", () => {
       "a session reopen answer with a second field",
       "session-reopen-success.v1.json",
       (answer) => ({ ...answer, result: { code: "x", path: "C:/private" } }),
+    ],
+    [
+      "a browser open of an address that is not http or https",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: { url: "file:///etc/hosts" } }),
+    ],
+    [
+      "a browser open with the payload of a file save",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: fixture("request.v1.json").payload }),
     ],
   ];
 
