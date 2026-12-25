@@ -1965,16 +1965,23 @@ class WorkflowBoundaryTests(unittest.TestCase):
         workflow_contract.validate_contract_steps(sources)
 
         for step, script in workflow_contract.CONTRACT_STEPS.items():
-            with self.subTest(step=step):
-                block = (
-                    f"      - name: {step}\n"
-                    f"        run: python distribution/tooling/{script} check\n"
-                )
-                self.assertIn(block, sources[TEST_WORKFLOW])
-                mutated = dict(sources)
-                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(block, "", 1)
-                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
-                    workflow_contract.validate_contract_steps(mutated)
+            name = f"      - name: {step}\n"
+            run = f"        run: python distribution/tooling/{script} check\n"
+            self.assertIn(name + run, sources[TEST_WORKFLOW])
+            mutations = {
+                "cut": "",
+                "condition after the command": name + run + "        if: false\n",
+                "condition before the command": name + "        if: false\n" + run,
+                "failure ignored": name + run + "        continue-on-error: true\n",
+            }
+            for mutation, replacement in mutations.items():
+                with self.subTest(step=step, mutation=mutation):
+                    mutated = dict(sources)
+                    mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(
+                        name + run, replacement, 1
+                    )
+                    with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
+                        workflow_contract.validate_contract_steps(mutated)
 
     def test_check_links_come_from_the_chain_or_the_parallel_runner(self):
         chain = "npm run check:contracts && npm run lint:biome"

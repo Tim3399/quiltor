@@ -1586,13 +1586,22 @@ CONTRACT_STEPS = {
 
 
 def validate_contract_steps(sources: dict[Path, str]) -> None:
-    """The backend job runs each distribution contract as a step of its own, unconditionally."""
+    """
+    The backend job runs each distribution contract as a step of its own, unconditionally.
 
-    backend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "backend")
+    The step is exactly its name and its command: an `if:` could skip it, and
+    `continue-on-error` would let it fail unseen.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "backend"))
+    # A comment above the next step or job belongs to this one's text; it changes nothing.
+    present = {re.sub(r"^ *(?:#.*)?\n", "", step, flags=re.MULTILINE).rstrip() for step in steps}
     for step, script in CONTRACT_STEPS.items():
-        run = f"      - name: {step}\n        run: python distribution/tooling/{script} check\n"
-        if run not in backend:
-            raise WorkflowContractError(f"the backend job must run the step {step!r}:\n{run}")
+        expected = f"      - name: {step}\n        run: python distribution/tooling/{script} check"
+        if expected not in present:
+            raise WorkflowContractError(
+                f"the backend job must run the step {step!r} exactly as:\n{expected}"
+            )
 
 
 def validate_test_caches(sources: dict[Path, str]) -> None:
