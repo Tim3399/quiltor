@@ -64,7 +64,7 @@ jobs:
   # every push to main gets its tests, whatever those jobs decide. test.yml reads no secret.
   tests:
     name: Full test matrix
-    uses: ./.github/workflows/test.yml
+    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository] as llama-conformance in test.yml
     with:
       full_matrix: true
     permissions:

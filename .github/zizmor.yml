@@ -25,9 +25,3 @@ rules:
       - release.yml:623
       - release.yml:626
       - release.yml:629
-  self-repository:
-    ignore:
-      # Release Build calls test.yml as ./.github/workflows/test.yml (T-35). The `$/` form zizmor
-      # suggests is unknown to the pinned actionlint (distribution/toolchains.json), and
-      # workflow_contract.py (C-4) holds the call to exactly this path.
-      - release.yml:67
