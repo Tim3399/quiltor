@@ -20,13 +20,11 @@ class WebApplicationInstanceIsolationTests(unittest.TestCase):
             second_dirs = make_directories(Path(second), "data")
             first_app = build_web_application(
                 identity=build_identity(oidc_enabled=False, master_token="a" * 64),
-                ensure_assistant_installed=False,
                 inference=MagicMock(),
                 app_directories=first_dirs,
             )
             second_app = build_web_application(
                 identity=build_identity(oidc_enabled=False, master_token="b" * 64),
-                ensure_assistant_installed=False,
                 inference=MagicMock(),
                 app_directories=second_dirs,
             )

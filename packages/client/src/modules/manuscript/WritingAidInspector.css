@@ -210,15 +210,6 @@
   color: var(--muted);
   font-size: var(--font-size-metadata-legacy-compact);
 }
-.writing-empty {
-  display: grid;
-  gap: var(--space-6);
-  color: var(--muted);
-  font-size: var(--font-size-metadata);
-}
-.writing-empty p {
-  margin: 0;
-}
 .writing-data-state,
 .writing-results article {
   display: grid;

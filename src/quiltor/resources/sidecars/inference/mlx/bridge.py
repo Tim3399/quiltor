@@ -12,8 +12,8 @@ inference server -- only the surface Quiltor actually uses is implemented;
 anything else gets a 400.
 
 Runs inside runtime/mlx-venv, a dedicated virtualenv created by
-src/quiltor/infrastructure/inference/installer.py (server.py offers this interactively on first
-launch, or run `python3 -m quiltor.infrastructure.inference.installer --runtime mlx` directly).
+src/quiltor/infrastructure/inference/installer.py (`quiltor install`, the assistant in the app, or
+`python3 -m quiltor.infrastructure.inference.installer --runtime mlx` directly).
 It is spawned as a subprocess by
 src/quiltor/infrastructure/inference/runtimes/mlx.py, the same way llama-server is spawned by
 src/quiltor/infrastructure/inference/runtimes/llamacpp.py -- src/quiltor/modules/assistant.py never imports

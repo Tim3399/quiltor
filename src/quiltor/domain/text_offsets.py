@@ -42,14 +42,4 @@ def utf16_offsets_to_indices(text: str, offsets: Iterable[int]) -> dict[int, int
     return positions if len(positions) == len(targets) else None
 
 
-def utf16_span(text: str, start: int, end: int) -> tuple[int, int] | None:
-    """Translate one valid half-open UTF-16 span to Python string indices."""
-    if type(start) is not int or type(end) is not int or start < 0 or end <= start:
-        return None
-    positions = utf16_offsets_to_indices(text, (start, end))
-    if positions is None:
-        return None
-    return positions[start], positions[end]
-
-
-__all__ = ["utf16_length", "utf16_offsets_to_indices", "utf16_span"]
+__all__ = ["utf16_length", "utf16_offsets_to_indices"]

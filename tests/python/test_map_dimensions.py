@@ -15,11 +15,11 @@ import sqlite3
 import tempfile
 import unittest
 import zipfile
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import _isolation  # noqa: F401
+from document_fakes import NullObserver, RecordingBackups
 
 from quiltor.application.backups.ports import BackupRepository
 from quiltor.application.backups.use_cases import BackupUseCases
@@ -46,28 +46,6 @@ ROOT = Path(__file__).resolve().parents[2]
 # The test world's harbour plan: 1200 by 800 pixels.
 HARBOUR = (ROOT / "tests/world/harbour-map.png").read_bytes()
 UNKNOWN = "f" * 64
-
-
-class _Observer:
-    def observe(self, *_args, **_kwargs):
-        return nullcontext()
-
-
-class _Backups:
-    def __init__(self) -> None:
-        self.mirrored: list[dict[str, Any]] = []
-
-    def backup_if_due(self, *_args, **_kwargs):
-        return False
-
-    def restore_local(self, *_args, **_kwargs):
-        return None
-
-    def mirror_manuscript(self, *_args, **_kwargs):
-        return None
-
-    def mirror_story_world(self, state, *_args, **_kwargs):
-        self.mirrored.append(state)
 
 
 def _map(node_id: str, image_id: str, **extra: Any) -> dict[str, Any]:
@@ -158,11 +136,11 @@ class LoadingSizesMapsTests(unittest.TestCase):
             ),
             db_path=self.database,
         )
-        self.backups = _Backups()
+        self.backups = RecordingBackups()
         self.documents = DocumentUseCases(
             SQLiteDocumentRepository(),
             cast(BackupRepository, self.backups),
-            cast(UseCaseObserver, _Observer()),
+            cast(UseCaseObserver, NullObserver()),
             SQLitePlaceMapRepository(),
         )
 
@@ -213,7 +191,7 @@ class LoadingSizesMapsTests(unittest.TestCase):
             cast(Any, None),
             cast(Any, None),
             cast(Any, None),
-            cast(UseCaseObserver, _Observer()),
+            cast(UseCaseObserver, NullObserver()),
         )
         self.assertEqual(backups.restore_local("any", self.location), {"ok": True})
         self.assertEqual(len(self.backups.mirrored), 1)

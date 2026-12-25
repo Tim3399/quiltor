@@ -1,8 +1,8 @@
-import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { editorViewOf } from "../../test/editorViewOf";
 import { storyboardNodeTypes } from "./StoryboardNode";
 import type { StoryboardFlowNodeData } from "./storyboardCanvasModel";
 
@@ -57,14 +57,6 @@ function renderNoteNode({
   return { onNoteChange, onPatch };
 }
 
-function editorView(textbox: HTMLElement) {
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  if (!root) throw new Error("CodeMirror root missing");
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
-
 describe("Storyboard note-card UX contract", () => {
   it("keeps redundant planning labels visually absent and direct editing out of node dragging", () => {
     const onNoteChange = vi.fn();
@@ -110,7 +102,7 @@ describe("Storyboard note-card UX contract", () => {
     expect(within(toolbar).getAllByRole("button")).toHaveLength(4);
 
     act(() => {
-      const view = editorView(textbox);
+      const view = editorViewOf(textbox);
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: "Neue lose Idee" },
         selection: { anchor: "Neue lose Idee".length },
@@ -147,7 +139,7 @@ describe("Storyboard note-card UX contract", () => {
     const onNoteChange = vi.fn();
     renderNoteNode({ onNoteChange });
     const textbox = screen.getByRole("textbox", { name: "Storyboard-Notiz" });
-    act(() => editorView(textbox).dispatch({ selection: { anchor: 0, head: 4 } }));
+    act(() => editorViewOf(textbox).dispatch({ selection: { anchor: 0, head: 4 } }));
 
     fireEvent.click(screen.getByRole("button", { name: "Fett" }));
 

@@ -7,8 +7,8 @@ import {
   type FoundDraft,
   keepPageDraft,
   listDrafts,
+  readSeen,
   type SaveMark,
-  wasSeen,
 } from "./draftStore";
 import { draftKeys, fakeLocks } from "./draftTestSupport";
 import { type DraftOffer, type ServerVersions, useDrafts } from "./useDrafts";
@@ -704,9 +704,9 @@ describe("the offer", () => {
     const found = earlier("alt", text("eins"), { savedAt: expired() });
     const hook = use();
     await waitFor(() => expect(offered(hook)).toBe("alt"));
-    expect(wasSeen(ADA, found.key)).toBe(false);
+    expect(found.key in readSeen(ADA)).toBe(false);
     act(() => hook.drafts().offered(found));
-    expect(wasSeen(ADA, found.key)).toBe(true);
+    expect(found.key in readSeen(ADA)).toBe(true);
   });
 
   it("says when the draft is in a shape this version cannot send", async () => {

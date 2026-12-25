@@ -17,6 +17,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from payload_paths import set_path as _set
 
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
@@ -168,16 +169,6 @@ def envelope(
 _ABSENT = object()
 
 
-def _set(*path: Any, value: object) -> Callable[[Payload], None]:
-    def apply(payload: Payload) -> None:
-        target: Any = payload
-        for key in path[:-1]:
-            target = target[key]
-        target[path[-1]] = value
-
-    return apply
-
-
 def _drop(*path: Any) -> Callable[[Payload], None]:
     def apply(payload: Payload) -> None:
         target: Any = payload
@@ -288,19 +279,19 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     # integer canonicalisation inside the payload
     "mention start a fraction": (
         "manuscript",
-        envelope("manuscript", _set(*MENTION, "from", value=0.5)),
+        envelope("manuscript", _set((*MENTION, "from"), 0.5)),
         "integer_invalid",
         "/payload",
     ),
     "mention end zero": (
         "manuscript",
-        envelope("manuscript", _set(*MENTION, "to", value=0)),
+        envelope("manuscript", _set((*MENTION, "to"), 0)),
         "integer_invalid",
         "/payload",
     ),
     "chapter mark start a string": (
         "manuscript",
-        envelope("manuscript", _set("chapters", 0, "marks", 0, "from", value="0")),
+        envelope("manuscript", _set(("chapters", 0, "marks", 0, "from"), "0")),
         "integer_invalid",
         "/payload",
     ),
@@ -309,11 +300,7 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
         envelope(
             "manuscript",
             _set(
-                "chapters",
-                0,
-                "noteMarks",
-                0,
-                value={"kind": "heading", "from": 0, "to": 5, "level": 4},
+                ("chapters", 0, "noteMarks", 0), {"kind": "heading", "from": 0, "to": 5, "level": 4}
             ),
         ),
         "integer_invalid",
@@ -321,13 +308,13 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "note reference start negative": (
         "figures",
-        envelope("figures", _set(*NODE, "profile", "noteReferences", 0, "from", value=-1)),
+        envelope("figures", _set((*NODE, "profile", "noteReferences", 0, "from"), -1)),
         "integer_invalid",
         "/payload",
     ),
     "trash position a fraction": (
         "manuscript",
-        envelope("manuscript", _set("trash", 0, "treeItem", "position", value=0.5)),
+        envelope("manuscript", _set(("trash", 0, "treeItem", "position"), 0.5)),
         "integer_invalid",
         "/payload",
     ),
@@ -335,68 +322,68 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
         "manuscript",
         envelope(
             "manuscript",
-            _set("trash", 0, "chapter", "mentions", value=[{"from": 0, "to": 2**60}]),
+            _set(("trash", 0, "chapter", "mentions"), [{"from": 0, "to": 2**60}]),
         ),
         "integer_invalid",
         "/payload",
     ),
     "book layout version 2": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "version", value=2)),
+        envelope("manuscript", _set((*LAYOUT, "version"), 2)),
         "integer_invalid",
         "/payload",
     ),
     "book layout widows six": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "widows", value=6)),
+        envelope("manuscript", _set((*LAYOUT, "widows"), 6)),
         "integer_invalid",
         "/payload",
     ),
     "book layout orphans a string": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "orphans", value="2")),
+        envelope("manuscript", _set((*LAYOUT, "orphans"), "2")),
         "integer_invalid",
         "/payload",
     ),
     "import version three": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "version", value=3)),
+        envelope("manuscript", _set((*SOURCE, "version"), 3)),
         "integer_invalid",
         "/payload",
     ),
     "import count negative": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "counts", "sourceWords", value=-1)),
+        envelope("manuscript", _set((*SOURCE, "counts", "sourceWords"), -1)),
         "integer_invalid",
         "/payload",
     ),
     "import warning count zero": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "warnings", 0, "count", value=0)),
+        envelope("manuscript", _set((*SOURCE, "warnings", 0, "count"), 0)),
         "integer_invalid",
         "/payload",
     ),
     "moment time a fraction": (
         "figures",
-        envelope("figures", _set("timeline", 0, "time", value=-4.5)),
+        envelope("figures", _set(("timeline", 0, "time"), -4.5)),
         "integer_invalid",
         "/payload",
     ),
     "moment position unsafe": (
         "figures",
-        envelope("figures", _set("timeline", 0, "position", value=9_007_199_254_740_992)),
+        envelope("figures", _set(("timeline", 0, "position"), 9_007_199_254_740_992)),
         "integer_invalid",
         "/payload",
     ),
     "epoch day a string": (
         "figures",
-        envelope("figures", _set("timeSystem", "epochDay", value="3")),
+        envelope("figures", _set(("timeSystem", "epochDay"), "3")),
         "integer_invalid",
         "/payload",
     ),
     "month day count zero": (
         "figures",
-        envelope("figures", _set("timeSystem", "months", 0, "dayCount", value=0)),
+        envelope("figures", _set(("timeSystem", "months", 0, "dayCount"), 0)),
         "integer_invalid",
         "/payload",
     ),
@@ -409,13 +396,13 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     # non-finite numbers
     "infinite node x": (
         "figures",
-        envelope("figures", _set(*NODE, "x", value=float("inf"))),
+        envelope("figures", _set((*NODE, "x"), float("inf"))),
         "payload_number_not_finite",
         "/payload",
     ),
     "nan inside a manuscript list": (
         "manuscript",
-        envelope("manuscript", _set("words", value=["Kai", float("nan")])),
+        envelope("manuscript", _set(("words",), ["Kai", float("nan")])),
         "payload_number_not_finite",
         "/payload",
     ),
@@ -465,31 +452,31 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     # list items that are not objects: canonicalisation skips them, the domain refuses them
     "note reference not an object": (
         "manuscript",
-        envelope("manuscript", _set("chapters", 0, "noteReferences", value=["r1"])),
+        envelope("manuscript", _set(("chapters", 0, "noteReferences"), ["r1"])),
         "payload_invalid",
         "/payload",
     ),
     "note mark not an object": (
         "figures",
-        envelope("figures", _set(*NODE, "profile", "noteMarks", value=[5])),
+        envelope("figures", _set((*NODE, "profile", "noteMarks"), [5])),
         "payload_invalid",
         "/payload",
     ),
     "mention not an object": (
         "manuscript",
-        envelope("manuscript", _set(*MENTION, value="m1")),
+        envelope("manuscript", _set(MENTION, "m1")),
         "payload_invalid",
         "/payload",
     ),
     "chapter not an object": (
         "manuscript",
-        envelope("manuscript", _set("chapters", 1, value="c2")),
+        envelope("manuscript", _set(("chapters", 1), "c2")),
         "payload_invalid",
         "/payload",
     ),
     "trash entry not an object": (
         "manuscript",
-        envelope("manuscript", _set("trash", 0, value="old")),
+        envelope("manuscript", _set(("trash", 0), "old")),
         "payload_invalid",
         "/payload",
     ),
@@ -514,7 +501,7 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     # manuscript wire rules
     "book layout not an object": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, value=[])),
+        envelope("manuscript", _set(LAYOUT, [])),
         "payload_invalid",
         "/payload/bookLayout",
     ),
@@ -526,79 +513,79 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "book layout enum unknown": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "fontFamily", value="comic-sans")),
+        envelope("manuscript", _set((*LAYOUT, "fontFamily"), "comic-sans")),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout enum not a string": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "alignment", value=1)),
+        envelope("manuscript", _set((*LAYOUT, "alignment"), 1)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout flag an integer": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "dropCap", value=0)),
+        envelope("manuscript", _set((*LAYOUT, "dropCap"), 0)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout size below range": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "fontSizePt", value=5.9)),
+        envelope("manuscript", _set((*LAYOUT, "fontSizePt"), 5.9)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout size above range": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "lineHeight", value=3.01)),
+        envelope("manuscript", _set((*LAYOUT, "lineHeight"), 3.01)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout size a bool": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "gutterMm", value=True)),
+        envelope("manuscript", _set((*LAYOUT, "gutterMm"), True)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout size a string": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "marginTopMm", value="18")),
+        envelope("manuscript", _set((*LAYOUT, "marginTopMm"), "18")),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout metadata too long": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "author", value="a" * 1001)),
+        envelope("manuscript", _set((*LAYOUT, "author"), "a" * 1001)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "book layout metadata not a string": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "series", value=None)),
+        envelope("manuscript", _set((*LAYOUT, "series"), None)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "scene symbol only blanks": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "sceneSymbol", value="   ")),
+        envelope("manuscript", _set((*LAYOUT, "sceneSymbol"), "   ")),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "scene symbol too long": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "sceneSymbol", value="*" * 33)),
+        envelope("manuscript", _set((*LAYOUT, "sceneSymbol"), "*" * 33)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "scene symbol not a string": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "sceneSymbol", value=1)),
+        envelope("manuscript", _set((*LAYOUT, "sceneSymbol"), 1)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
     "type area too narrow": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "marginOuterMm", value=100)),
+        envelope("manuscript", _set((*LAYOUT, "marginOuterMm"), 100)),
         "payload_invalid",
         "/payload/bookLayout",
     ),
@@ -615,7 +602,7 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "import source not an object": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, value="Hafen.docx")),
+        envelope("manuscript", _set(SOURCE, "Hafen.docx")),
         "payload_invalid",
         "/payload/importSource",
     ),
@@ -636,73 +623,73 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "import format unknown": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "format", value="pdf")),
+        envelope("manuscript", _set((*SOURCE, "format"), "pdf")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import format not a string": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "format", value=None)),
+        envelope("manuscript", _set((*SOURCE, "format"), None)),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import file name blank": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "fileName", value="  ")),
+        envelope("manuscript", _set((*SOURCE, "fileName"), "  ")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import file name too long": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "fileName", value="f" * 1001)),
+        envelope("manuscript", _set((*SOURCE, "fileName"), "f" * 1001)),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import file name not a string": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "fileName", value=5)),
+        envelope("manuscript", _set((*SOURCE, "fileName"), 5)),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import hash upper case": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "sourceSha256", value="0123456789ABCDEF" * 4)),
+        envelope("manuscript", _set((*SOURCE, "sourceSha256"), "0123456789ABCDEF" * 4)),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import hash too short": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "sourceSha256", value="ab")),
+        envelope("manuscript", _set((*SOURCE, "sourceSha256"), "ab")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import hash not a string": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "sourceSha256", value=1)),
+        envelope("manuscript", _set((*SOURCE, "sourceSha256"), 1)),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import time without Z": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "importedAt", value="2026-01-02T03:04:05+00:00")),
+        envelope("manuscript", _set((*SOURCE, "importedAt"), "2026-01-02T03:04:05+00:00")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import time not a string": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "importedAt", value=0)),
+        envelope("manuscript", _set((*SOURCE, "importedAt"), 0)),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import time no calendar date": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "importedAt", value="2026-02-30T03:04:05Z")),
+        envelope("manuscript", _set((*SOURCE, "importedAt"), "2026-02-30T03:04:05Z")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import counts not an object": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "counts", value=[])),
+        envelope("manuscript", _set((*SOURCE, "counts"), [])),
         "payload_invalid",
         "/payload/importSource",
     ),
@@ -714,19 +701,19 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "import warnings not a list": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "warnings", value={})),
+        envelope("manuscript", _set((*SOURCE, "warnings"), {})),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import warning not an object": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "warnings", 0, value="images")),
+        envelope("manuscript", _set((*SOURCE, "warnings", 0), "images")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "import warning code unknown": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "warnings", 0, "code", value="macros")),
+        envelope("manuscript", _set((*SOURCE, "warnings", 0, "code"), "macros")),
         "payload_invalid",
         "/payload/importSource",
     ),
@@ -744,171 +731,171 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "import warning code twice": (
         "manuscript",
-        envelope("manuscript", _set(*SOURCE, "warnings", 1, "code", value="images")),
+        envelope("manuscript", _set((*SOURCE, "warnings", 1, "code"), "images")),
         "payload_invalid",
         "/payload/importSource",
     ),
     "hidden elements not a list": (
         "manuscript",
-        envelope("manuscript", _set("hiddenElements", value="ben")),
+        envelope("manuscript", _set(("hiddenElements",), "ben")),
         "payload_invalid",
         "/payload/hiddenElements",
     ),
     "hidden element not a string": (
         "manuscript",
-        envelope("manuscript", _set("hiddenElements", value=["ben", 2])),
+        envelope("manuscript", _set(("hiddenElements",), ["ben", 2])),
         "payload_invalid",
         "/payload/hiddenElements",
     ),
     # story-world wire rules
     "node type unknown": (
         "figures",
-        envelope("figures", _set("nodes", 1, "type", value="drache")),
+        envelope("figures", _set(("nodes", 1, "type"), "drache")),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node accent unknown": (
         "figures",
-        envelope("figures", _set(*NODE, "accent", value="red")),
+        envelope("figures", _set((*NODE, "accent"), "red")),
         "payload_invalid",
         "/payload/nodes",
     ),
     # T-142: an unhashable value must be refused, not raise TypeError in the set lookup.
     "node accent unhashable": (
         "figures",
-        envelope("figures", _set(*NODE, "accent", value={})),
+        envelope("figures", _set((*NODE, "accent"), {})),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node type unhashable": (
         "figures",
-        envelope("figures", _set(*NODE, "type", value=[])),
+        envelope("figures", _set((*NODE, "type"), [])),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node label not a string": (
         "figures",
-        envelope("figures", _set(*NODE, "label", value=1)),
+        envelope("figures", _set((*NODE, "label"), 1)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node sub not a string": (
         "figures",
-        envelope("figures", _set(*NODE, "sub", value=None)),
+        envelope("figures", _set((*NODE, "sub"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node dash an integer": (
         "figures",
-        envelope("figures", _set(*NODE, "dash", value=0)),
+        envelope("figures", _set((*NODE, "dash"), 0)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node pinned a string": (
         "figures",
-        envelope("figures", _set(*NODE, "pinned", value="true")),
+        envelope("figures", _set((*NODE, "pinned"), "true")),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node x a bool": (
         "figures",
-        envelope("figures", _set(*NODE, "x", value=True)),
+        envelope("figures", _set((*NODE, "x"), True)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node mapY a bool": (
         "figures",
-        envelope("figures", _set("nodes", 1, "mapY", value=False)),
+        envelope("figures", _set(("nodes", 1, "mapY"), False)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node mapX null": (
         "figures",
-        envelope("figures", _set("nodes", 1, "mapX", value=None)),
+        envelope("figures", _set(("nodes", 1, "mapX"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "parent place null": (
         "figures",
-        envelope("figures", _set("nodes", 3, "parentPlaceId", value=None)),
+        envelope("figures", _set(("nodes", 3, "parentPlaceId"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "map image id null": (
         "figures",
-        envelope("figures", _set(*HARBOR, "mapImageId", value=None)),
+        envelope("figures", _set((*HARBOR, "mapImageId"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "map u null": (
         "figures",
-        envelope("figures", _set("nodes", 3, "mapU", value=None)),
+        envelope("figures", _set(("nodes", 3, "mapU"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "map image zoom null": (
         "figures",
-        envelope("figures", _set(*HARBOR, "mapImageZoom", value=None)),
+        envelope("figures", _set((*HARBOR, "mapImageZoom"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "map expanded null": (
         "figures",
-        envelope("figures", _set(*HARBOR, "mapExpanded", value=None)),
+        envelope("figures", _set((*HARBOR, "mapExpanded"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "map width null": (
         "figures",
-        envelope("figures", _set(*HARBOR, "mapWidth", value=None)),
+        envelope("figures", _set((*HARBOR, "mapWidth"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "node map scale null": (
         "figures",
-        envelope("figures", _set(*HARBOR, "mapScale", value=None)),
+        envelope("figures", _set((*HARBOR, "mapScale"), None)),
         "payload_invalid",
         "/payload/nodes",
     ),
     "edge label not a string": (
         "figures",
-        envelope("figures", _set(*EDGE, "label", value=1)),
+        envelope("figures", _set((*EDGE, "label"), 1)),
         "payload_invalid",
         "/payload/edges",
     ),
     "edge handle not a string": (
         "figures",
-        envelope("figures", _set(*EDGE, "toHandle", value=None)),
+        envelope("figures", _set((*EDGE, "toHandle"), None)),
         "payload_invalid",
         "/payload/edges",
     ),
     "edge directed a string": (
         "figures",
-        envelope("figures", _set(*EDGE, "directed", value="yes")),
+        envelope("figures", _set((*EDGE, "directed"), "yes")),
         "payload_invalid",
         "/payload/edges",
     ),
     "edge active an integer": (
         "figures",
-        envelope("figures", _set(*EDGE, "active", value=1)),
+        envelope("figures", _set((*EDGE, "active"), 1)),
         "payload_invalid",
         "/payload/edges",
     ),
     "canvas not an object": (
         "figures",
-        envelope("figures", _set("canvasSize", value=[1200, 800])),
+        envelope("figures", _set(("canvasSize",), [1200, 800])),
         "payload_invalid",
         "/payload/canvasSize",
     ),
     "canvas width zero": (
         "figures",
-        envelope("figures", _set("canvasSize", "w", value=0)),
+        envelope("figures", _set(("canvasSize", "w"), 0)),
         "payload_invalid",
         "/payload/canvasSize",
     ),
     "canvas height negative": (
         "figures",
-        envelope("figures", _set("canvasSize", "h", value=-1)),
+        envelope("figures", _set(("canvasSize", "h"), -1)),
         "payload_invalid",
         "/payload/canvasSize",
     ),
@@ -920,13 +907,13 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "canvas width a bool": (
         "figures",
-        envelope("figures", _set("canvasSize", "w", value=True)),
+        envelope("figures", _set(("canvasSize", "w"), True)),
         "payload_invalid",
         "/payload/canvasSize",
     ),
     "world map scale null": (
         "figures",
-        envelope("figures", _set("mapScale", value=None)),
+        envelope("figures", _set(("mapScale",), None)),
         "payload_invalid",
         "/payload/mapScale",
     ),
@@ -938,7 +925,7 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
     ),
     "world map scale units zero": (
         "figures",
-        envelope("figures", _set("mapScale", "unitsPer100px", value=0)),
+        envelope("figures", _set(("mapScale", "unitsPer100px"), 0)),
         "payload_invalid",
         "/payload/mapScale",
     ),
@@ -968,7 +955,7 @@ ACCEPTANCES: dict[str, tuple[DocumentKind, Envelope]] = {
     ),
     "integral float moment time": (
         "figures",
-        envelope("figures", _set("timeline", 1, "time", value=0.0)),
+        envelope("figures", _set(("timeline", 1, "time"), 0.0)),
     ),
     "plain manuscript": (
         "manuscript",
@@ -987,7 +974,7 @@ ACCEPTANCES: dict[str, tuple[DocumentKind, Envelope]] = {
     ),
     "empty scene symbol": (
         "manuscript",
-        envelope("manuscript", _set(*LAYOUT, "sceneSymbol", value="")),
+        envelope("manuscript", _set((*LAYOUT, "sceneSymbol"), "")),
     ),
     "type area just wide and high enough": (
         "manuscript",
@@ -1018,10 +1005,8 @@ ACCEPTANCES: dict[str, tuple[DocumentKind, Envelope]] = {
         envelope(
             "manuscript",
             _set(
-                "chapters",
-                0,
-                "noteMarks",
-                value=[
+                ("chapters", 0, "noteMarks"),
+                [
                     {"kind": "italic", "from": 2, "to": 4},
                     {"kind": "bold", "from": 0, "to": 5.0},
                 ],

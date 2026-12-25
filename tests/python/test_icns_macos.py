@@ -13,6 +13,8 @@ import unittest
 import zlib
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ICNS = REPO_ROOT / "distribution" / "assets" / "icons" / "icon.icns"
 BRAND_PNG_DIR = REPO_ROOT / "distribution" / "assets" / "brand" / "png"

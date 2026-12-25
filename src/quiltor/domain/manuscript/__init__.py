@@ -1,6 +1,6 @@
 """Runtime-independent manuscript semantics shared across application boundaries."""
 
-from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices, utf16_span
+from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
 from .story_time import (
     MAX_STORY_TIME_ID_LENGTH,
@@ -38,7 +38,6 @@ __all__ = [
     "structure_or_flat",
     "utf16_length",
     "utf16_offsets_to_indices",
-    "utf16_span",
     "valid_story_time_reference",
     "validate_tree",
 ]

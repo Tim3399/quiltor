@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { editorViewOf } from "../../test/editorViewOf";
 import type { StoryboardNode } from "./model";
 import { storyboardNodeTypes } from "./StoryboardNode";
 import type { StoryboardFlowNodeData } from "./storyboardCanvasModel";
@@ -22,14 +22,6 @@ const CanvasNode = storyboardNodeTypes.storyboard as unknown as ComponentType<{
   data: StoryboardFlowNodeData;
   selected: boolean;
 }>;
-
-function editorView(textbox: HTMLElement) {
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  if (!root) throw new Error("CodeMirror root missing");
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
 
 function renderNode(item: StoryboardNode, onNoteChange: StoryboardFlowNodeData["onNoteChange"]) {
   const data: StoryboardFlowNodeData = {
@@ -149,7 +141,7 @@ describe("Storyboard node notes", () => {
     }
 
     act(() => {
-      const view = editorView(textbox);
+      const view = editorViewOf(textbox);
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: "Eigene Randnotiz" },
         selection: { anchor: "Eigene Randnotiz".length },
@@ -324,7 +316,7 @@ describe("Storyboard node note re-render", () => {
       </I18nProvider>
     );
     const view = render(card());
-    const update = vi.spyOn(editorView(screen.getByRole("textbox")), "update");
+    const update = vi.spyOn(editorViewOf(screen.getByRole("textbox")), "update");
 
     view.rerender(card());
     view.rerender(card());

@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { mockExampleWorld } from "./support/example-world";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
 /**
@@ -22,10 +23,7 @@ const SCREENS: Phone[] = [
 ];
 
 async function openBoard(page: Page, board: "Figuren" | "Orte" | "Storyboard", theme = "light") {
-  await page.addInitScript((selected) => {
-    localStorage.setItem("quiltor-theme", selected);
-    localStorage.setItem("quiltor-interface-language", "de");
-  }, theme);
+  await presetGermanInterface(page, theme);
   const world = await mockExampleWorld(page, { include: ["base", "edge"] });
   await page.goto("/?world=example-world");
   await page.getByRole("button", { name: board, exact: true }).click();
