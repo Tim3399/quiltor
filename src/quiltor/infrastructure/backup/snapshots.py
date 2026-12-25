@@ -169,6 +169,23 @@ def _historical_text_marks(extra_json: str, body: str) -> list[dict[str, Any]] |
     return marks
 
 
+def _unsafe_destination() -> BackupContractError:
+    return BackupContractError(
+        "unsafe_backup_destination", "Backup destination failed safety checks."
+    )
+
+
+def _damaged_content() -> BackupContractError:
+    return BackupContractError(
+        "backup_content_integrity", "Backup content failed integrity verification."
+    )
+
+
+def _missing_chapter(*, available: bool) -> dict[str, Any]:
+    """The record of a chapter without a text: absent, or (not `available`) unreadable."""
+    return {"available": available, "exists": False, "text": "", "marks": []}
+
+
 def _is_link_or_reparse(path: Path) -> bool:
     try:
         metadata = path.lstat()
@@ -184,15 +201,21 @@ def _assert_no_link_or_reparse(path: Path) -> None:
 
     for component in (path, *path.parents):
         if _is_link_or_reparse(component):
-            raise BackupContractError(
-                "unsafe_backup_destination", "Backup destination failed safety checks."
-            )
+            raise _unsafe_destination()
 
 
 _EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
 _EXTENDED_UNC_RE = re.compile(
     r"\\\\\?\\UNC\\(?![?.]\\)([^\\/]+\\[^\\/]+(?:\\.*)?)", re.DOTALL | re.IGNORECASE
 )
+
+
+def _make_root(ctx: HistoryContext) -> None:
+    """Create the snapshot folder; no link may stand in for it, before or after."""
+
+    _assert_no_link_or_reparse(ctx.root)
+    ctx.root.mkdir(parents=True, exist_ok=True)
+    _assert_no_link_or_reparse(ctx.root)
 
 
 def _without_extended_prefix(path: PurePath) -> PurePath:
@@ -220,9 +243,7 @@ def _assert_contained(directory: Path, candidate: Path) -> None:
             _without_extended_prefix(directory.resolve(strict=False))
         )
     except ValueError as exc:
-        raise BackupContractError(
-            "unsafe_backup_destination", "Backup destination failed safety checks."
-        ) from exc
+        raise _unsafe_destination() from exc
 
 
 def _manifest_digests(entry: dict[str, Any], expected_world: str) -> dict[str, str]:
@@ -235,35 +256,25 @@ def _assert_safe_tree(directory: Path) -> None:
     if not directory.exists():
         return
     if not directory.is_dir():
-        raise BackupContractError(
-            "unsafe_backup_destination", "Backup destination failed safety checks."
-        )
+        raise _unsafe_destination()
     for entry in directory.rglob("*"):
         if _is_link_or_reparse(entry):
-            raise BackupContractError(
-                "unsafe_backup_destination", "Backup destination failed safety checks."
-            )
+            raise _unsafe_destination()
 
 
 def _validate_sqlite_database(path: Path) -> None:
     try:
         if not path.read_bytes()[:16] == b"SQLite format 3\x00":
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
         uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             result = connection.execute("PRAGMA quick_check").fetchone()
         if result != ("ok",):
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
     except BackupContractError:
         raise
     except (OSError, sqlite3.Error) as exc:
-        raise BackupContractError(
-            "backup_content_integrity", "Backup content failed integrity verification."
-        ) from exc
+        raise _damaged_content() from exc
 
 
 def _assert_no_links_at(database: Path) -> None:
@@ -293,9 +304,7 @@ def _install_world(
         for index, left in enumerate(resolved_destinations)
         for right in resolved_destinations[index + 1 :]
     ):
-        raise BackupContractError(
-            "unsafe_backup_destination", "Backup destination failed safety checks."
-        )
+        raise _unsafe_destination()
     _assert_safe_tree(ctx.manuscripts)
     _assert_safe_tree(ctx.profiles)
 
@@ -338,8 +347,8 @@ def _changed_names(changes: list[str]) -> tuple[list[str], list[str]]:
 
 
 def _manifest_changes(current: dict[str, str], previous: dict[str, str]) -> list[str]:
-    """The change entries between two manifests, in the shape SnapshotStore._changes
-    produces from file contents."""
+    """The change entries between two manifests: a two-character status code plus the path,
+    the shape the History dialog and _describe_changes() read ("M  manuscripts/01 - Storm.md")."""
     changes = [
         f"{'A' if path not in previous else 'M'}  {path}"
         for path, digest in sorted(current.items())
@@ -489,9 +498,7 @@ class SnapshotStore:
         # Two-character shard: a long-lived history can hold tens of thousands of
         # blobs, and some filesystems degrade badly with that many siblings.
         if not DIGEST_RE.fullmatch(digest):
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
         return ctx.root / "blobs" / digest[:2] / digest[2:]
 
     def _write_blob(self, ctx: BackupContext, payload: bytes) -> str:
@@ -540,13 +547,9 @@ class SnapshotStore:
         try:
             payload = zlib.decompress(path.read_bytes())
         except (OSError, zlib.error) as exc:
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            ) from exc
+            raise _damaged_content() from exc
         if len(payload) > MAX_BLOB_BYTES or hashlib.sha256(payload).hexdigest() != digest:
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
         return payload
 
     def _index_path(self, ctx: HistoryContext) -> Path:
@@ -655,9 +658,7 @@ class SnapshotStore:
             raise BackupContractError(
                 "invalid_backup_manifest", "Backup snapshot failed validation."
             )
-        _assert_no_link_or_reparse(ctx.root.parent)
-        ctx.root.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(ctx.root)
+        _make_root(ctx)
         target = self._transfer_status_path(ctx)
         records = self._transfer_records(ctx)
         endpoint_hash = self._endpoint_fingerprint(ctx.endpoint_url)
@@ -809,19 +810,8 @@ class SnapshotStore:
         return _manifest_digests(entry, entry["world"]) if entry else {}
 
     def _changes(self, current: dict[str, bytes], previous: dict[str, str]) -> list[str]:
-        """Two-character status code plus path, the shape the History dialog and
-        _describe_changes() both read ("M  manuscripts/01 - Storm.md")."""
-        changes = []
-        for path, payload in sorted(current.items()):
-            digest = hashlib.sha256(payload).hexdigest()
-            if path not in previous:
-                changes.append(f"A  {path}")
-            elif previous[path] != digest:
-                changes.append(f"M  {path}")
-        for path in sorted(previous):
-            if path not in current:
-                changes.append(f"D  {path}")
-        return changes
+        digests = {path: hashlib.sha256(payload).hexdigest() for path, payload in current.items()}
+        return _manifest_changes(digests, previous)
 
     # -------------------------------------------------------------- public API
 
@@ -880,10 +870,7 @@ class SnapshotStore:
                 result["warnings"] = [warning]
             return result
 
-        _assert_no_link_or_reparse(ctx.root.parent)
-        _assert_no_link_or_reparse(ctx.root)
-        ctx.root.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(ctx.root)
+        _make_root(ctx)
         manifest = build_manifest_files(sorted(current.items()))
         for payload in current.values():
             self._write_blob(ctx, payload)
@@ -1098,9 +1085,7 @@ class SnapshotStore:
                     fetched[record.digest] = payload
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
-                raise BackupContractError(
-                    "backup_content_integrity", "Backup content failed integrity verification."
-                )
+                raise _damaged_content()
         return fetched
 
     def restore(
@@ -1131,10 +1116,7 @@ class SnapshotStore:
                 payload = None
             if payload is None:
                 if fetch is None:
-                    raise BackupContractError(
-                        "backup_content_integrity",
-                        "Backup content failed integrity verification.",
-                    )
+                    raise _damaged_content()
                 try:
                     payload = fetch(record.digest)
                 except (ApplicationGatewayError, OSError) as exc:
@@ -1144,17 +1126,12 @@ class SnapshotStore:
                 payload = verify_blob(record, payload)
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
-                raise BackupContractError(
-                    "backup_content_integrity", "Backup content failed integrity verification."
-                )
+                raise _damaged_content()
             payloads[record.logical_path] = payload
 
         # Cache only verified bytes, and only after every referenced blob passed.
         # A failed fetch therefore changes neither world state nor local history.
-        _assert_no_link_or_reparse(ctx.root.parent)
-        _assert_no_link_or_reparse(ctx.root)
-        ctx.root.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(ctx.root)
+        _make_root(ctx)
         for payload in payloads.values():
             self._write_blob(ctx, payload)
 
@@ -1199,10 +1176,10 @@ class SnapshotStore:
         chapter_id: str,
     ) -> dict[str, Any]:
         if entry is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         digest = _manifest_digests(entry, ctx.root.name).get(DATABASE_NAME)
         if digest is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         payload = self._read_blob(ctx, digest)
         try:
             with self.world_copy_staging() as folder:
@@ -1214,7 +1191,7 @@ class SnapshotStore:
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chapters'"
                     ).fetchone()
                     if table is None:
-                        return {"available": False, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=False)
                     columns = {
                         column[1] for column in database.execute("PRAGMA table_info(chapters)")
                     }
@@ -1231,13 +1208,13 @@ class SnapshotStore:
                         (chapter_id,),
                     ).fetchone()
                     if metadata is None:
-                        return {"available": True, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=True)
                     if metadata[0] != "text" or metadata[1] > MAX_TEXT_FILE_BYTES:
-                        return {"available": False, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=False)
                     if has_extra_json and (
                         metadata[2] != "text" or metadata[3] > _MAX_CHAPTER_EXTRA_BYTES
                     ):
-                        return {"available": False, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=False)
                     row = database.execute(
                         "SELECT body"  # noqa: S608 - only constant column fragments are joined in
                         + (",extra_json" if has_extra_json else "")
@@ -1245,12 +1222,12 @@ class SnapshotStore:
                         (chapter_id,),
                     ).fetchone()
         except sqlite3.DatabaseError:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         if row is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         marks = _historical_text_marks(row[1], row[0]) if has_extra_json else []
         if marks is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         return {"available": True, "exists": True, "text": row[0], "marks": marks}
 
     def _chapter_state(
@@ -1407,7 +1384,7 @@ class SnapshotStore:
         selected = self._chapter_record(ctx, entry, chapter_id)
         parent_ref = entry.get("parent", "")
         if not parent_ref:
-            previous = {"available": True, "exists": False, "text": "", "marks": []}
+            previous = _missing_chapter(available=True)
         else:
             previous = self._chapter_record(ctx, self._resolve(ctx, parent_ref), chapter_id)
         return {"ok": True, "selected": selected, "previous": previous}

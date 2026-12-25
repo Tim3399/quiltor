@@ -208,6 +208,25 @@ class BackupManifestSecurityTests(unittest.TestCase):
             self.assertEqual(database.execute("SELECT value FROM marker").fetchall(), [("old",)])
         self.assertEqual(self.store.entries(self.context), [])
 
+    def test_the_snapshot_folder_is_refused_when_a_link_stands_in_for_it(self) -> None:
+        root = self.context.root
+        self.assertFalse(root.exists())
+        links = {
+            "its parent": lambda path: path == root.parent,
+            "itself": lambda path: path == root,
+            # As if another process had put a link there while the folder was made.
+            "itself, once it exists": lambda path: path == root and root.exists(),
+        }
+        for name, is_link in links.items():
+            with (
+                self.subTest(name),
+                patch.object(snapshots, "_is_link_or_reparse", side_effect=is_link),
+                self.assertRaises(BackupContractError) as refused,
+            ):
+                snapshots._make_root(self.context)
+            self.assertEqual(refused.exception.code, "unsafe_backup_destination")
+            self.assertEqual(root.exists(), name == "itself, once it exists")
+
     def _contained(self, candidate: str, directory: str = r"C:\data\root") -> None:
         """The check with what Path.resolve answered on Windows, on every platform."""
         root, blob = self.root / "root", self.root / "root" / "blob"
