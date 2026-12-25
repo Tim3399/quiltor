@@ -2078,12 +2078,27 @@ class WorkflowBoundaryTests(unittest.TestCase):
         def recorder(name: str) -> Any:
             return lambda *arguments: calls.append((name, arguments))
 
-        with patch.multiple(workflow_contract, **{name: recorder(name) for name in validators}):
+        # A lock is read only in the subtests that take it: a faulty one hides no other error.
+        def read_later(name: str) -> Any:
+            reader = getattr(workflow_contract, name)
+            return lambda path: functools.partial(reader, path)
+
+        replaced = {name: recorder(name) for name in validators}
+        replaced |= {name: read_later(name) for name in ("action_lock", "toolchain_lock")}
+        with patch.multiple(workflow_contract, **replaced):
             workflow_contract.validate_repository()
-        self.assertTrue(calls)
+        # validate_path_filter calls this one itself; any other missing name is a lost call.
+        self.assertEqual(
+            validators.keys() - {name for name, _ in calls}, {"validate_optional_jobs"}
+        )
         for name, arguments in calls:
             with self.subTest(validator=name):
-                validators[name](*arguments)
+                validators[name](
+                    *(
+                        argument() if isinstance(argument, functools.partial) else argument
+                        for argument in arguments
+                    )
+                )
 
     def test_no_step_of_the_test_workflow_may_fail_unseen(self):
         # Also the last check of validate_path_filter, where an earlier error hides it.
