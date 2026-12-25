@@ -20,8 +20,6 @@ export interface LevelRect {
   height: number;
 }
 
-/** A level's default extent when a place is first expanded, in flow units. */
-
 /** Somewhere to put a card that carries no anchor yet. */
 const DEFAULT_ANCHOR = { u: 0.5, v: 0.5 } as const;
 

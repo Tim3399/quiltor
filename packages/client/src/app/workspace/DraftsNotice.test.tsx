@@ -329,12 +329,14 @@ describe("a draft the notice has shown", () => {
     visibility = "hidden";
     show();
     await notice();
+    // The mark waits in an effect that may run after the notice is in the document.
+    await settle();
     expect(key in readSeen(ADA)).toBe(false);
     visibility = "visible";
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    await waitFor(() => expect(key in readSeen(ADA)).toBe(true));
+    expect(key in readSeen(ADA)).toBe(true);
   });
 
   it("of a gone world goes in the next visit, not in the same one (D-650)", async () => {

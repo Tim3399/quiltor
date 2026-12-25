@@ -119,6 +119,14 @@ describe("place levels", () => {
       expect(anchorForPoint({ x: 600, y: 400 }, host)).toEqual({ u: 0.5, v: 0.25 });
     });
 
+    it("holds a point beside its host at the edge of the host", () => {
+      expect(anchorForPoint({ x: -2900, y: 34000 }, host)).toEqual({ u: 0, v: 1 });
+    });
+
+    it("reads a stored anchor outside its host as one on the edge", () => {
+      expect(anchorOf(place("draussen", { mapU: -3, mapV: 42 }))).toEqual({ u: 0, v: 1 });
+    });
+
     it("survives a host with no area", () => {
       expect(anchorForPoint({ x: 5, y: 5 }, { x: 0, y: 0, width: 0, height: 0 })).toEqual({
         u: 0.5,
