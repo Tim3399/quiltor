@@ -7,7 +7,7 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs 23 links, once a single
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 24 links, once a single
 `&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
@@ -599,6 +599,14 @@ are not ours to fix go on `EXCEPTIONS` in `tools/quality/markdown_links.mjs` wit
 the list is empty. When it was introduced it found two: an e-mail address in
 `COMMERCIAL.md` without `mailto:`, and a link into the ignored local `ai/` folder from
 `packages/client/src/design/README.md`, now a plain path.
+
+## Guards of the Python side
+
+`check:python-guards` runs two checks of the backend suite that a
+new file can break without touching a test: `path_filter.py check` (every tracked file falls in
+a group of `.github/test-paths.json` or is listed there as untested) and the isolation guard of
+`tests/python/test_isolation.py` (every test module imports `_isolation` first). Both also run
+in the backend suite; here they are red before a merge that runs only the changed modules.
 
 ## Local paths
 

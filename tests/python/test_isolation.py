@@ -150,10 +150,10 @@ class EveryModuleIsIsolatedTests(unittest.TestCase):
         return ""
 
     def test_every_test_module_imports_the_isolation_first(self):
-        modules = sorted(TESTS.glob("test_*.py"))
+        modules = sorted(TESTS.rglob("test_*.py"))
         self.assertGreater(len(modules), 100)
         unprotected = [
-            module.name
+            module.relative_to(TESTS).as_posix()
             for module in modules
             if self.first_import_from_outside_the_library(module.read_text(encoding="utf-8"))
             != "_isolation"

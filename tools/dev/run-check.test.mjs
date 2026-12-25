@@ -23,7 +23,8 @@ const pkg = JSON.parse(
 
 // The chain `check` was before it became a runner: v3.22.1, 17 links; check:readme-screenshots joined
 // in v3.25.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens in v3.26.0 (T-175),
-// check:local-paths in v3.27.0 (T-573), check:types in v3.27.0 (T-375).
+// check:local-paths in v3.27.0 (T-573), check:types in v3.27.0 (T-375), check:python-guards in
+// v3.27.0 (T-636).
 const FORMER_CHAIN = [
   "check:contracts",
   "check:architecture",
@@ -33,6 +34,7 @@ const FORMER_CHAIN = [
   "check:i18n",
   "check:readme-screenshots",
   "check:platform",
+  "check:python-guards",
   "check:types",
   "check:icons",
   "lint:biome",
