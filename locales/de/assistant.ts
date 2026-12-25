@@ -214,8 +214,6 @@ export const assistant = {
   extractionMissingUnknown:
     "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
   extractionMissingNoRestart: "Ein neuer Start hilft hier nicht.",
-  extractionMissingWorldTooLarge:
-    "Ein neuer Start hilft hier nicht, weil die Welt für diese KI zu groß ist.",
   extractionMissingSomeNoRestart:
     "Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
   extractionMissingAgainOne:
@@ -227,7 +225,6 @@ export const assistant = {
   extractionReasonEngine: "die KI war nicht erreichbar",
   extractionReasonNotPickedUp: "kein offener Tab hat sie übernommen",
   extractionReasonTooLong: "das Kapitel ist zu lang",
-  extractionReasonWorldTooLarge: "die Welt ist zu groß für die KI",
   extractionReasonStopped: "die Aktualisierung wurde vorher beendet",
   extractionReasonOther: "unerwarteter Fehler",
   extractionEmpty:

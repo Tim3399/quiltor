@@ -65,7 +65,6 @@ describe("what a world extraction did not read (T-416)", () => {
         entry({ scope: "note", reason: "engine" }),
         entry({ chapterId: "c2", reason: "not_picked_up" }),
         entry({ reason: "too_long" }),
-        entry({ reason: "world_too_large" }),
         entry({ reason: "other" }),
       ]),
     );
@@ -76,7 +75,6 @@ describe("what a world extraction did not read (T-416)", () => {
       "Notiz zu „Der Hafen“ (die KI war nicht erreichbar)",
       "„Der Hafen“, das ganze Kapitel (kein offener Tab hat sie übernommen)",
       "„Der Hafen“, das ganze Kapitel (das Kapitel ist zu lang)",
-      "„Der Hafen“, das ganze Kapitel (die Welt ist zu groß für die KI)",
       "„Der Hafen“, das ganze Kapitel (unerwarteter Fehler)",
     ]);
     const notice = screen.getByRole("status");
@@ -95,19 +93,7 @@ describe("what a world extraction did not read (T-416)", () => {
       "Starting again does not help here.",
     ],
     [
-      "world too large",
-      ["world_too_large", "world_too_large"],
-      "Ein neuer Start hilft hier nicht, weil die Welt für diese KI zu groß ist.",
-      "Starting again does not help here because the world is too large for this AI.",
-    ],
-    [
-      "both of them",
-      ["too_long", "world_too_large"],
-      "Ein neuer Start hilft hier nicht.",
-      "Starting again does not help here.",
-    ],
-    [
-      "one of them beside a timeout",
+      "too long beside a timeout",
       ["timeout", "too_long"],
       "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln und einer zu großen Welt hilft das nicht.",
       "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long or a world that is too large.",

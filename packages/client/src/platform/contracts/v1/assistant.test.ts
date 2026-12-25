@@ -64,7 +64,6 @@ describe("assistant wire v1", () => {
         { ...entry, scope: "range", startsWith: "Der Regen", reason: "engine" },
         { ...entry, scope: "note", reason: "not_picked_up" },
         { ...entry, reason: "too_long" },
-        { ...entry, reason: "world_too_large" },
         { ...entry, reason: "stopped" },
         { ...entry, reason: "other" },
         entry,

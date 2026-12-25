@@ -10,7 +10,6 @@ const REASONS: Record<ExtractionMissing["reason"], MessageKey> = {
   engine: "extractionReasonEngine",
   not_picked_up: "extractionReasonNotPickedUp",
   too_long: "extractionReasonTooLong",
-  world_too_large: "extractionReasonWorldTooLarge",
   stopped: "extractionReasonStopped",
   other: "extractionReasonOther",
 };
@@ -24,11 +23,6 @@ const SCOPES: Record<ExtractionMissing["scope"], MessageKey> = {
 const TITLE_CHARS = 60;
 const START_CHARS = 40;
 const LINES = 5;
-// The same start ends the same way: the limit is the text's or the world's own (F-416-11).
-const FIXED_LIMITS: ReadonlySet<ExtractionMissing["reason"]> = new Set([
-  "too_long",
-  "world_too_large",
-]);
 
 /** At most `max` characters, up to a whole word where there is one. */
 function shortened(text: string, max: number): string {
@@ -55,16 +49,12 @@ function line(item: ExtractionMissing, t: Translate): string {
 /** What the author can do about it. */
 function advice(missing: ExtractionMissing[], t: Translate): string {
   if (!missing.length) return t("extractionMissingUnknown");
-  const fixed = missing.filter((item) => FIXED_LIMITS.has(item.reason));
-  if (fixed.length === missing.length)
-    return t(
-      missing.every((item) => item.reason === "world_too_large")
-        ? "extractionMissingWorldTooLarge"
-        : "extractionMissingNoRestart",
-    );
+  // The same start ends the same way: the limit is the text's own (F-416-11).
+  const tooLong = missing.filter((item) => item.reason === "too_long");
+  if (tooLong.length === missing.length) return t("extractionMissingNoRestart");
   const chapters = new Set(missing.map((item) => item.chapterId));
   const again = t(chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany");
-  return fixed.length ? `${again} ${t("extractionMissingSomeNoRestart")}` : again;
+  return tooLong.length ? `${again} ${t("extractionMissingSomeNoRestart")}` : again;
 }
 
 /**
