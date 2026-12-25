@@ -1,5 +1,4 @@
 export const writing = {
-  writingLanguageGerman: "German (Germany)",
   writingSelectionActions: "Text selection actions",
   // Marks are ranges over the text, never characters in it -- the manuscript holds prose, no
   // asterisks. Only the export writes Markdown markers.

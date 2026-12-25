@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { response } from "../../test/response";
 import { createPlaceMapsHttpGateway } from "./placeMaps";
 import { createHttpApplicationState } from "./request";
 import { createWorldsHttpGateway } from "./worlds";
@@ -43,13 +44,6 @@ const posts = [
     decoded: false,
   },
 ];
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -409,11 +403,6 @@ describe("worlds HTTP port", () => {
 });
 
 describe("asking about one world (T-528)", () => {
-  const answer = (status: number, body: unknown) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { "Content-Type": "application/json" },
-    });
   const lookUp = async (reply: () => Response | Promise<Response>) => {
     const fetch = vi.fn(async () => reply());
     vi.stubGlobal("fetch", fetch);
@@ -424,21 +413,21 @@ describe("asking about one world (T-528)", () => {
 
   it("reads through the server's lookup of that world, and nothing else", async () => {
     const { result, url } = await lookUp(() =>
-      answer(200, { ok: true, revisions: { manuscript: 1, figures: 1, storyboards: 1 } }),
+      response({ ok: true, revisions: { manuscript: 1, figures: 1, storyboards: 1 } }),
     );
     expect(result).toBe("there");
     expect(url).toBe(`/api/revisions?world=${WORLD_ID}`);
   });
 
   it("calls a world gone only when the server says it does not have it", async () => {
-    expect((await lookUp(() => answer(404, error("request.not_found")))).result).toBe("gone");
+    expect((await lookUp(() => response(error("request.not_found"), 404))).result).toBe("gone");
   });
 
   it.each<[string, () => Response | Promise<Response>]>([
-    ["a missing route", () => answer(404, error("route_not_found"))],
+    ["a missing route", () => response(error("route_not_found"), 404)],
     ["a proxy's 404 without a code", () => new Response("Not Found", { status: 404 })],
-    ["another account's world", () => answer(403, error("world.forbidden"))],
-    ["a world another program holds", () => answer(503, error("storage.locked"))],
+    ["another account's world", () => response(error("world.forbidden"), 403)],
+    ["a world another program holds", () => response(error("storage.locked"), 503)],
     ["no answer", () => Promise.reject(new TypeError("Failed to fetch"))],
   ])("leaves it unclear after %s", async (_name, reply) => {
     expect((await lookUp(reply)).result).toBe("unclear");

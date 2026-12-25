@@ -62,7 +62,6 @@ class LiveServer:
             inference.status.return_value = {"available": False, "mode": "local", "reason": "t"}
             self.app = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 inference=inference,
                 app_directories=directories,
             )

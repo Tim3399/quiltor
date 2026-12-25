@@ -74,12 +74,6 @@ class InferenceContextTooLargeError(RuntimeError):
     """The request cannot fit inside the runtime's context window."""
 
 
-class WorldTooLargeError(InferenceContextTooLargeError):
-    """The world state alone leaves no room for any of the manuscript (T-330).
-
-    Fewer chapters would not help: world extraction keeps every entry of the world."""
-
-
 class ChapterTooLongError(InferenceContextTooLargeError):
     """A chosen chapter would take more parts than one extraction may make (T-330).
 
@@ -115,8 +109,6 @@ class InferenceEngine(Protocol):
 @runtime_checkable
 class AssistantInstallation(Protocol):
     """Install/status boundary for the optional local inference runtime."""
-
-    def ensure_installed(self) -> None: ...
 
     def is_configured(self) -> bool: ...
 

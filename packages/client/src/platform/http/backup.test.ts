@@ -3,6 +3,7 @@ import manuscriptWire from "../../../../../contracts/fixtures/application-api/ma
 import storyWorldWire from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsWire from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import backupGatewayError from "../../../../../contracts/fixtures/application-api/structured-error/backup-gateway.v1.json";
+import { response } from "../../test/response";
 import { NetworkFailure } from "../application";
 import { createBackupHttpGateway } from "./backup";
 import { createHttpApplicationState } from "./request";
@@ -18,13 +19,6 @@ const savedStatus = {
   lastSuccessfulTransfer: null,
   transferredSnapshotId: null,
 };
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 afterEach(() => vi.unstubAllGlobals());
 

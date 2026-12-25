@@ -3,6 +3,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { loadVersionsDialog } from "../../modules/history";
 import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { deferred } from "../../test/deferred";
 import { capabilitiesStub, renderApp, themeStub } from "./Application.testSupport";
 import type { useHistoryState } from "./useHistoryState";
 
@@ -57,14 +58,6 @@ vi.mock("./WorkspaceSurface", () => ({
 
 const worldA = { id: "world-a", title: "Welt A", backupUrl: "", updated: "2026-10-31T10:00:00Z" };
 const worldB = { id: "world-b", title: "Welt B", backupUrl: "", updated: "2026-10-31T10:05:00Z" };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 // Time passes on a virtual clock (T-475). The autosave debounce (800 ms) and the pauses that
 // prove "nothing was saved" used to be slept in real time, which was 2 to 3.6 s of a test that

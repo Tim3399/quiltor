@@ -48,7 +48,6 @@ def _application(root: Path, *, hosted: bool = False):
     }
     return build_web_application(
         identity=identity,
-        ensure_assistant_installed=False,
         inference=inference,
         app_directories=make_directories(root),
     )

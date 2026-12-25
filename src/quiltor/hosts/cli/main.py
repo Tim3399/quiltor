@@ -397,7 +397,7 @@ def _install_llm_step() -> None:
         installation.install_selected("auto")
     except (SystemExit, Exception) as exc:  # noqa: BLE001 - setup failures of any kind end in a message, not a traceback
         # Also catches network/subprocess failures the installer surfaces as
-        # SystemExit (e.g. an unsupported platform) -- see ensure_installed().
+        # SystemExit (e.g. an unsupported platform).
         typer.echo(f"! Setup failed: {exc}", err=True)
         typer.echo("Quiltor will run without the assistant. Retry with: quiltor install")
 

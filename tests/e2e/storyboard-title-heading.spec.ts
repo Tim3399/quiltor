@@ -3,6 +3,7 @@ import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts
 import { encodeStoryboardsV1 } from "../../packages/client/src/platform/contracts/v1/storyboards";
 import { encodeStoryWorldDocument } from "./support/application-api";
 import { putVersioned } from "./support/seed";
+import { cardNote } from "./support/storyboard-notes";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // T-185: a note that opens with its card's own title as a heading does not repeat it on the
@@ -92,13 +93,6 @@ async function seededWorld(page: Page) {
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
   return world;
-}
-
-function cardNote(page: Page, label: string) {
-  return page
-    .locator('[data-storyboard-node-kind="reference"]')
-    .filter({ hasText: label })
-    .getByRole("textbox", { name: `Notiz zu ${label}` });
 }
 
 function noteLine(page: Page, label: string, text: string) {

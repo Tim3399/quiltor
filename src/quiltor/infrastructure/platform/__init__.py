@@ -10,7 +10,6 @@ from __future__ import annotations
 from quiltor.infrastructure.platform import capabilities, directories, system
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.adapters.processes import NativeProcessSupervisor
-from quiltor.infrastructure.platform.adapters.updates import NoUpdateProvider
 from quiltor.infrastructure.platform.runtime_target import (
     Architecture,
     BuildProfile,
@@ -25,15 +24,10 @@ from quiltor.infrastructure.platform.runtime_target import (
 )
 
 _process_supervisor = NativeProcessSupervisor()
-_update_provider = NoUpdateProvider()
 
 
 def process_supervisor() -> NativeProcessSupervisor:
     return _process_supervisor
-
-
-def update_provider() -> NoUpdateProvider:
-    return _update_provider
 
 
 __all__ = [
@@ -52,5 +46,4 @@ __all__ = [
     "directories",
     "process_supervisor",
     "system",
-    "update_provider",
 ]

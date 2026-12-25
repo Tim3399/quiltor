@@ -87,7 +87,7 @@ def python_package_renderer() -> PdfRenderer:
     )
 
 
-def desktop_renderer_name(os_name: str | None = None, sandboxed: bool | None = None) -> str:
+def desktop_renderer_name(os_name: str | None = None) -> str:
     """Which renderer a windowed build uses. Split out from desktop_renderer()
     so packaging can ask the same question rather than duplicate the answer --
     see distribution/desktop/pyinstaller/bundle.py, which drops Playwright wherever this is not

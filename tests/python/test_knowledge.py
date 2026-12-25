@@ -218,14 +218,14 @@ class MomentOrderTest(unittest.TestCase):
 class PartsChunkingTest(unittest.TestCase):
     def test_a_paragraph_longer_than_the_limit_is_split_into_multiple_parts(self):
         paragraph = "a" * 3000
-        parts = _parts(paragraph, limit=1400)
+        parts = _parts(paragraph)
         self.assertEqual(len(parts), 3)
         self.assertTrue(all(len(part) <= 1400 for part in parts))
         self.assertEqual("".join(parts), paragraph)
 
     def test_short_paragraphs_are_merged_up_to_the_limit(self):
         text = "kurz eins\n\nkurz zwei\n\nkurz drei"
-        parts = _parts(text, limit=1400)
+        parts = _parts(text)
         self.assertEqual(parts, ["kurz eins\n\nkurz zwei\n\nkurz drei"])
 
     def test_empty_or_whitespace_only_text_produces_no_parts(self):
