@@ -1,3 +1,4 @@
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/transient-network";
 
 const scenarios = [
@@ -20,10 +21,7 @@ for (const theme of ["light", "dark"] as const) {
       "This test owns its viewport and text-size matrix.",
     );
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.addInitScript((selected) => {
-      localStorage.setItem("quiltor-theme", selected);
-      localStorage.setItem("quiltor-interface-language", "de");
-    }, theme);
+    await presetGermanInterface(page, theme);
     let worldCount = 10;
     await page.route("**/api/whoami", (route) => route.fulfill({ json: { ok: false } }));
     await page.route("**/api/worlds", (route) =>

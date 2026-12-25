@@ -2,6 +2,7 @@ import type { Page, Route } from "@playwright/test";
 import { DICTIONARIES } from "../world/index.mjs";
 import { fulfillRevisionConflict } from "./support/application-api";
 import { mockExampleWorld } from "./support/example-world";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/transient-network";
 
 /*
@@ -51,10 +52,7 @@ async function openWorld(
 ) {
   await page.clock.install({ time: new Date("2026-01-01T10:00:00") });
   await page.setViewportSize({ width, height: 800 });
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
   await mockExampleWorld(page, {
     include: ["base", "edge"],
     world: { id: "example-world", title, backupUrl: "", updated: "2026-01-12T09:30:00Z" },

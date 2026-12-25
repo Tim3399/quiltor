@@ -7,15 +7,13 @@ import {
   openExpandedMapWorld,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 
 const PREVIEW_TOLERANCE = 1.5;
 
 test.beforeEach(async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Pointer geometry uses the fixed wide canvas.");
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
 });
 
 function place(state: { nodes: FigureNode[] }, id: string) {
