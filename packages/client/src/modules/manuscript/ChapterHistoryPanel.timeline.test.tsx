@@ -83,6 +83,28 @@ async function openTimeline() {
   });
 }
 
+/** Picks `picked` in the timeline, as the owner of the selection would, and goes back. */
+async function pickInTimeline(commits: ChapterTimelineEntry[], picked: ChapterTimelineEntry) {
+  history.chapterTimeline.mockResolvedValue(page([edited, picked], null));
+  const { props, rerender } = renderPanel({ commits, selectedRef: edited.hash });
+  await openTimeline();
+
+  fireEvent.click(screen.getByRole("button", { name: new RegExp(picked.subject) }));
+  expect(props.onRefChange).toHaveBeenCalledWith(picked.hash);
+  rerender(
+    <I18nProvider>
+      <ChapterHistoryPanel {...props} selectedRef={picked.hash} />
+    </I18nProvider>,
+  );
+  fireEvent.click(screen.getByRole("radio", { name: "Eine Version" }));
+
+  const select = screen.getByRole("combobox", { name: "Version" }) as HTMLSelectElement;
+  const offered = within(select)
+    .getAllByRole<HTMLOptionElement>("option")
+    .map((option) => option.value);
+  return { select, offered };
+}
+
 beforeEach(() => history.chapterTimeline.mockReset());
 afterEach(() => {
   cleanup();
@@ -139,6 +161,37 @@ describe("ChapterHistoryPanel timeline", () => {
       "true",
     );
     expect(screen.getByText("+2 / −3 Wörter")).toBeInTheDocument();
+  });
+
+  it("keeps a version picked beyond the log as the single view's choice", async () => {
+    const { select, offered } = await pickInTimeline([edited], created);
+
+    expect(select.value).toBe(created.hash);
+    expect(offered).toHaveLength(2);
+    const name = "07.11.2026, 18:16 · Erster Entwurf";
+    expect(select.selectedOptions[0]).toHaveTextContent(name);
+    expect(select).toHaveAttribute("title", name);
+  });
+
+  it("offers a version the log already lists only once", async () => {
+    const { select, offered } = await pickInTimeline([edited, created], created);
+
+    expect(select.value).toBe(created.hash);
+    expect(offered).toEqual([edited.hash, created.hash]);
+  });
+
+  it("puts a version newer than the log before it", async () => {
+    const newer = { ...created, date: "2026-11-08T09:00:00" };
+    const { offered } = await pickInTimeline([edited], newer);
+
+    expect(offered).toEqual([newer.hash, edited.hash]);
+  });
+
+  it("puts a version older than the log after it", async () => {
+    const older = { ...created, date: "2026-11-06T09:00:00" };
+    const { offered } = await pickInTimeline([edited], older);
+
+    expect(offered).toEqual([edited.hash, older.hash]);
   });
 
   it("loads older versions through next", async () => {
