@@ -346,10 +346,8 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         self.assertEqual(payload["email"], "alice@example.com")
 
     def test_the_session_keeps_the_tokens_the_provider_handed_back(self):
-        """The hosted deployment's backup endpoint is guarded by this very
-        issuer, so the access token that just arrived is the one that endpoint
-        wants. Kept on the session, it is what server._backup_token hands to the
-        uploader -- and why a hosted user never meets a second login."""
+        """What the exchange returned stays on the session. No product code reads the
+        stored access token today."""
         session_value = self._login("user-alice")
         session = present(self.auth.get_session(session_value))
         self.assertEqual(session.access_token, "at")
