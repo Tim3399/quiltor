@@ -1578,6 +1578,23 @@ def validate_frontend_gates_once(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the frontend job must not run the check gates twice")
 
 
+CONTRACT_STEPS = {
+    "Workflow contract": "workflow_contract.py",
+    "Container contract": "container_contract.py",
+    "Dependency lock contract": "dependency_lock_contract.py",
+}
+
+
+def validate_contract_steps(sources: dict[Path, str]) -> None:
+    """The backend job runs each distribution contract as a step of its own, unconditionally."""
+
+    backend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "backend")
+    for step, script in CONTRACT_STEPS.items():
+        run = f"      - name: {step}\n        run: python distribution/tooling/{script} check\n"
+        if run not in backend:
+            raise WorkflowContractError(f"the backend job must run the step {step!r}:\n{run}")
+
+
 def validate_test_caches(sources: dict[Path, str]) -> None:
     """
     test.yml caches npm and nothing else.
@@ -2971,6 +2988,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_full_matrix_switch(sources)
         validate_path_filter(sources)
         validate_frontend_gates_once(sources)
+        validate_contract_steps(sources)
         validate_preflight_coverage(sources)
         validate_test_caches(sources)
         validate_full_matrix_coverage(sources)
