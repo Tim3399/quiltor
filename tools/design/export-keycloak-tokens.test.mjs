@@ -267,6 +267,24 @@ test("command line: --tokens without a value is refused", () => {
   }
 });
 
+test("command line: --lint without a theme file is refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keycloak-lint-"));
+  try {
+    const tokens = join(dir, "tokens.css");
+    writeFileSync(tokens, ":root { --q-ink: #000000; }");
+    for (const args of [
+      ["--tokens", tokens, "--lint"],
+      ["--lint", "--tokens", tokens],
+    ]) {
+      const bare = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+      assert.equal(bare.status, 2, bare.stderr);
+      assert.match(bare.stderr, /^--lint needs the token files/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("literal check: a role the token files do not define is reported", () => {
   const known = new Set(["--q-ink"]);
   assert.deepEqual(lintThemeCss(".a { color: var(--q-ink); }", known), []);

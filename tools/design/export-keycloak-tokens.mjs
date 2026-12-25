@@ -586,13 +586,14 @@ export function readSources(dir = designRoot) {
 function main(argv) {
   const lint = argv.indexOf("--lint");
   if (lint !== -1) {
+    const missing = (value) => value === undefined || value.startsWith("--");
     const file = argv[lint + 1];
     const known = new Set();
-    let bare = false;
+    let bare = missing(file);
     argv.forEach((arg, i) => {
       if (arg !== "--tokens") return;
       const value = argv[i + 1];
-      if (value === undefined || value.startsWith("--")) {
+      if (missing(value)) {
         bare = true;
         return;
       }
