@@ -37,7 +37,7 @@ const LABEL_MIN_WIDTH = 44;
 const LABEL_MAX_WIDTH = 220;
 const INTERACTIVE_TARGET_SIZE = 44;
 // Below this zoom a 44px target no longer fits into the room placement keeps free of cards.
-const INTERACTIVE_LABEL_MIN_ZOOM = graphEdgeLabelMinZoom(INTERACTIVE_TARGET_SIZE);
+const POINTER_TARGET_MIN_ZOOM = graphEdgeLabelMinZoom(INTERACTIVE_TARGET_SIZE);
 const JOURNEY_HANDLE_INLINE_RATIO = 0.26;
 
 export type GraphEdgeLabelBadge = "kinship" | "temporal";
@@ -348,14 +348,20 @@ type InteractiveGraphEdgeLabelProps = {
   children: ReactNode;
 };
 
+/** The size of the button: the 44px pointer target, or the visible card where that does not fit. */
 function labelHitTargetSize(labelSize: GraphSize, viewportZoom: number): GraphSize {
-  const safeViewportZoom = viewportZoom > 0 ? viewportZoom : 1;
+  if (viewportZoom < POINTER_TARGET_MIN_ZOOM) return labelSize;
   return {
-    width: Math.max(labelSize.width, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
-    height: Math.max(labelSize.height, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
+    width: Math.max(labelSize.width, INTERACTIVE_TARGET_SIZE / viewportZoom),
+    height: Math.max(labelSize.height, INTERACTIVE_TARGET_SIZE / viewportZoom),
   };
 }
 
+/**
+ * A label that opens its relationship. Below `POINTER_TARGET_MIN_ZOOM` it gives up its pointer
+ * target only: clicks reach what lies under it, and the button stays a tab stop, because the edge
+ * line takes no key (D-742). It is the same element at every zoom, so it keeps the focus.
+ */
 function InteractiveGraphEdgeLabel({
   id,
   className,
@@ -370,6 +376,11 @@ function InteractiveGraphEdgeLabel({
   // writes the new hit area straight onto the button; a render for any other reason reads
   // the zoom of that moment, so both always agree.
   const store = useStoreApi();
+  // A boolean, so the label renders when the threshold is crossed and not on every step.
+  const takesPointer = useSyncExternalStore(
+    store.subscribe,
+    () => store.getState().transform[2] >= POINTER_TARGET_MIN_ZOOM,
+  );
   const button = useRef<HTMLButtonElement>(null);
   const hitTargetSize = labelSize
     ? labelHitTargetSize(labelSize, store.getState().transform[2])
@@ -407,7 +418,7 @@ function InteractiveGraphEdgeLabel({
       appearance="ghost"
       size="compact"
       labelOverflow="visible"
-      className={className}
+      className={takesPointer ? `${className} is-interactive` : className}
       data-edge-label-id={id}
       aria-label={labelTitle}
       title={labelTitle}
@@ -420,27 +431,6 @@ function InteractiveGraphEdgeLabel({
       {children}
     </Button>
   );
-}
-
-/**
- * Offers `children` as long as a 44px target keeps off the cards, and `displayOnly` below that
- * zoom: no hit target that could take a card's clicks, no tab stop. The edge line and the card's
- * relationship list stay the way in. It renders when the threshold is crossed, not on every step
- * of the wheel.
- */
-function OfferedWhileTargetFits({
-  displayOnly,
-  children,
-}: {
-  displayOnly: ReactNode;
-  children: ReactNode;
-}) {
-  const store = useStoreApi();
-  const fits = useSyncExternalStore(
-    store.subscribe,
-    () => store.getState().transform[2] >= INTERACTIVE_LABEL_MIN_ZOOM,
-  );
-  return fits ? children : displayOnly;
 }
 
 export function GraphRelationshipEdge({
@@ -515,18 +505,6 @@ export function GraphRelationshipEdge({
     </span>
   );
 
-  const displayOnlyLabel = (
-    <div
-      className={labelClassName}
-      data-edge-label-id={id}
-      aria-hidden="true"
-      title={labelTitle}
-      style={labelPositionStyle}
-    >
-      {labelContent}
-    </div>
-  );
-
   return (
     <>
       <BaseEdge
@@ -540,20 +518,26 @@ export function GraphRelationshipEdge({
       {hasLabelCard && (
         <EdgeLabelRenderer>
           {data?.onLabelClick ? (
-            <OfferedWhileTargetFits displayOnly={displayOnlyLabel}>
-              <InteractiveGraphEdgeLabel
-                id={id}
-                className={`${labelClassName} is-interactive`}
-                labelTitle={labelTitle}
-                labelSize={labelSize}
-                positionStyle={labelPositionStyle}
-                onLabelClick={data.onLabelClick}
-              >
-                {labelContent}
-              </InteractiveGraphEdgeLabel>
-            </OfferedWhileTargetFits>
+            <InteractiveGraphEdgeLabel
+              id={id}
+              className={labelClassName}
+              labelTitle={labelTitle}
+              labelSize={labelSize}
+              positionStyle={labelPositionStyle}
+              onLabelClick={data.onLabelClick}
+            >
+              {labelContent}
+            </InteractiveGraphEdgeLabel>
           ) : (
-            displayOnlyLabel
+            <div
+              className={labelClassName}
+              data-edge-label-id={id}
+              aria-hidden="true"
+              title={labelTitle}
+              style={labelPositionStyle}
+            >
+              {labelContent}
+            </div>
           )}
         </EdgeLabelRenderer>
       )}

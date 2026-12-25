@@ -905,7 +905,7 @@ export function placeGraphEdgeLabels(
  * The target is `reserved / zoom` canvas units, so it grows as the graph zooms out. Placement runs
  * once, independent of zoom, so labels never jump; it keeps `reserved` plus `clearance` on every
  * side free of nodes. Below this zoom the full-size target would reach into a card and take its
- * clicks, so a label is only shown there and offers no target.
+ * clicks, so a label takes no pointer there.
  */
 export function graphEdgeLabelMinZoom(
   reserved: number,

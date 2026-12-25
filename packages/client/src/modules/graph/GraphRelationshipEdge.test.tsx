@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, render, screen } from "@testing-library/react";
 import { type Edge, type EdgeProps, Position } from "@xyflow/react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ComponentProps, Profiler, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { distanceToPolyline } from "../../test/routeGeometry";
 
@@ -11,7 +11,6 @@ const xyflow = vi.hoisted(() => {
   const state = () => ({ transform: [0, 0, xyflow.zoom] as [number, number, number] });
   const xyflow = {
     baseEdge: vi.fn(),
-    storeSubscription: vi.fn(),
     zoom: 1,
     listeners,
     /** Moves the viewport the way React Flow's store does: listeners, no React render. */
@@ -45,15 +44,11 @@ vi.mock("@xyflow/react", async (importOriginal) => {
     EdgeLabelRenderer: ({ children }: { children: ReactNode }) => (
       <div data-testid="edge-label-renderer">{children}</div>
     ),
-    useStore: (selector: (state: { transform: [number, number, number] }) => unknown) => {
-      xyflow.storeSubscription(selector);
-      return selector({ transform: [0, 0, xyflow.zoom] });
-    },
     useStoreApi: () => xyflow.store,
   };
 });
 
-import { sampleGraphSmoothStepPath } from "./edgeLabelPlacement";
+import { graphEdgeLabelMinZoom, sampleGraphSmoothStepPath } from "./edgeLabelPlacement";
 import { GRAPH_RELATIONSHIP_EDGE_TYPE } from "./edgePresentation";
 import {
   GraphRelationshipEdge,
@@ -90,7 +85,6 @@ function edgeProps(
 describe("GraphRelationshipEdge", () => {
   afterEach(() => {
     xyflow.zoom = 1;
-    xyflow.storeSubscription.mockClear();
   });
 
   it("renders its label in the foreground portal and never delegates a duplicate SVG label", () => {
@@ -167,7 +161,7 @@ describe("GraphRelationshipEdge", () => {
       />,
     );
 
-    // One for the size of the hit area, one for whether the label is offered at all.
+    // One for the size of the hit area, one for whether the label takes the pointer.
     expect(xyflow.listeners.size).toBe(2);
 
     rerender(<GraphRelationshipEdge {...edgeProps({ label: "", data: {} })} />);
@@ -175,31 +169,40 @@ describe("GraphRelationshipEdge", () => {
   });
 
   it("follows a zoom step without rendering the label again", () => {
+    const onRender = vi.fn();
     render(
-      <GraphRelationshipEdge
-        {...edgeProps({
-          label: "sucht",
-          data: {
-            labelPlacement: { x: 180, y: 0 },
-            labelSize: { width: 44, height: 24 },
-            onLabelClick: vi.fn(),
-          },
-        })}
-      />,
+      <Profiler id="edge" onRender={onRender}>
+        <GraphRelationshipEdge
+          {...edgeProps({
+            label: "sucht",
+            data: {
+              labelPlacement: { x: 180, y: 0 },
+              labelSize: { width: 44, height: 24 },
+              onLabelClick: vi.fn(),
+            },
+          })}
+        />
+      </Profiler>,
     );
+    onRender.mockClear();
     const hitTarget = screen.getByRole("button", { name: "sucht" });
     expect(hitTarget).toHaveStyle({ width: "44px", height: "44px" });
 
-    xyflow.setZoom(0.8);
-
-    // A React subscription to the zoom would render all labels of the board on every step.
-    expect(xyflow.storeSubscription).not.toHaveBeenCalled();
+    // A render per step would render all labels of the board on every step of the wheel (T-372).
+    for (const zoom of [0.95, 0.9, 0.8]) act(() => xyflow.setZoom(zoom));
+    expect(onRender).not.toHaveBeenCalled();
     expect(hitTarget).toHaveStyle({
       width: "55px",
       height: "55px",
       minWidth: "55px",
       minHeight: "55px",
     });
+
+    // Crossing the threshold renders once, the steps below it do not.
+    act(() => xyflow.setZoom(0.7));
+    expect(onRender).toHaveBeenCalledOnce();
+    for (const zoom of [0.6, 0.5, 0.4]) act(() => xyflow.setZoom(zoom));
+    expect(onRender).toHaveBeenCalledOnce();
   });
 
   it("keeps a 44px interactive hit area through graph zoom without enlarging the label card", () => {
@@ -229,8 +232,11 @@ describe("GraphRelationshipEdge", () => {
     expect(labelCard).toHaveStyle({ width: "44px", height: "24px" });
   });
 
-  it.each([0.4, 0.55])(
-    "only shows the label at zoom %s, where its hit area would reach into a card",
+  // The placement keeps room for the target down to this zoom, edgeLabelPlacement.test.ts holds it.
+  const threshold = graphEdgeLabelMinZoom(44);
+
+  it.each([0.4, 0.55, threshold - 0.001])(
+    "gives up only the pointer target at zoom %s, where it would reach into a card",
     (zoom) => {
       const onLabelClick = vi.fn();
       render(
@@ -245,25 +251,42 @@ describe("GraphRelationshipEdge", () => {
           })}
         />,
       );
-      const label = () => document.querySelector<HTMLElement>('[data-edge-label-id="edge"]');
-      expect(screen.getByRole("button", { name: "sucht" })).toBe(label());
+      const label = screen.getByRole("button", { name: "sucht" });
+      expect(label).toHaveClass("is-interactive");
+      label.focus();
 
       act(() => xyflow.setZoom(zoom));
 
-      expect(screen.queryByRole("button", { name: "sucht" })).toBeNull();
-      expect(label()).toHaveTextContent("sucht");
-      expect(label()).toHaveAttribute("aria-hidden", "true");
       // The class carries the pointer events, the size is the visible card's.
-      expect(label()).not.toHaveClass("is-interactive");
-      expect(label()).toHaveStyle({ width: "44px", height: "24px" });
-      expect(label()?.querySelector("button, [tabindex], [role]")).toBeNull();
-      label()?.click();
-      expect(onLabelClick).not.toHaveBeenCalled();
+      expect(label).not.toHaveClass("is-interactive");
+      expect(label).toHaveStyle({
+        width: "44px",
+        height: "24px",
+        minWidth: "44px",
+        minHeight: "24px",
+      });
+      // The same button: still focused, still a tab stop, still opens the relationship.
+      expect(screen.getByRole("button", { name: "sucht" })).toBe(label);
+      expect(label).toHaveFocus();
+      expect(label.tabIndex).toBe(0);
+      label.click();
+      expect(onLabelClick).toHaveBeenCalledExactlyOnceWith("edge");
 
-      act(() => xyflow.setZoom(0.8));
-      expect(screen.getByRole("button", { name: "sucht" })).toHaveStyle({ width: "55px" });
+      act(() => xyflow.setZoom(threshold));
+
+      expect(label).toHaveClass("is-interactive");
+      expect(Number.parseFloat(label.style.height)).toBeCloseTo(60, 6);
+      expect(label).toHaveFocus();
     },
   );
+
+  it("renders without a pointer target when it first appears below the threshold", () => {
+    xyflow.zoom = 0.55;
+    render(<GraphRelationshipEdge {...edgeProps({ data: { onLabelClick: vi.fn() } })} />);
+    const label = screen.getByRole("button", { name: "führt zu" });
+    expect(label).not.toHaveClass("is-interactive");
+    expect(label).toHaveStyle({ height: "24px" });
+  });
 
   it("keeps the shared label portal above selected nodes and the connection preview", () => {
     const css = readFileSync(

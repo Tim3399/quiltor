@@ -644,28 +644,39 @@ describe("zoom-independent hit targets", () => {
     return result;
   }
 
-  it.each([0.4, 0.55, minZoom, 0.8, 1])("renders no hit target over a card at zoom %s", (zoom) => {
-    let rendered = 0;
+  /** How far the full-size target of every placed label reaches into the card at a zoom. */
+  function targetOverlaps(zoom: number): Map<string, number> {
+    const overlaps = new Map<string, number>();
     for (const request of requests()) {
       const placement = placeGraphEdgeLabels([request], [card]).get(request.id);
       if (!placement || placement.collides) continue;
-      // Below the threshold the label is hidden, so there is no target to check.
-      if (zoom < minZoom) continue;
-      // The zoom only enters at render time: placement is the same at every zoom.
-      const side = Math.max(target / zoom, labelSize.height);
+      // The zoom only enters at render time: the same placement is drawn at every zoom.
       const width = Math.max(target / zoom, labelSize.width);
+      const height = Math.max(target / zoom, labelSize.height);
       const box = {
         x: placement.center.x - width / 2,
-        y: placement.center.y - side / 2,
+        y: placement.center.y - height / 2,
         width,
-        height: side,
+        height,
       };
-      expect(overlap(box, card), request.id).toBe(0);
-      rendered += 1;
+      overlaps.set(request.id, overlap(box, card));
+      expect(overlap(placement.bounds, card), `visible label ${request.id}`).toBe(0);
     }
-    if (zoom < 0.73) expect(rendered).toBe(0);
-    else expect(rendered).toBeGreaterThan(20);
+    expect(overlaps.size).toBeGreaterThan(20);
+    return overlaps;
+  }
+
+  it.each([minZoom, 0.8, 1])("keeps the full-size target off the card at zoom %s", (zoom) => {
+    for (const [id, area] of targetOverlaps(zoom)) expect(area, id).toBeCloseTo(0, 6);
   });
+
+  // Why the label gives up its pointer target below the threshold.
+  it.each([0.4, 0.55, minZoom - 0.01])(
+    "has no room for the full-size target at zoom %s, where it would reach into the card",
+    (zoom) => {
+      expect(Math.max(...targetOverlaps(zoom).values())).toBeGreaterThan(0);
+    },
+  );
 
   it("derives the threshold from the target and the clearance placement keeps", () => {
     expect(minZoom).toBeCloseTo(44 / 60, 10);
