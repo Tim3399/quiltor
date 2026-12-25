@@ -447,7 +447,7 @@ class HostedTokenTests(BackupRouteTestCase):
         session_id = self.app.identity.auth.create_session(
             sub, f"{sub}@example.test", "Hosted Person"
         )
-        self.app.identity.auth.store_session_tokens(session_id, {"access_token": token})
+        self.app.identity.auth.store_session_tokens(session_id, {"refresh_token": token})
         return session_id
 
     def test_the_login_routes_are_refused_on_a_hosted_server(self):

@@ -694,6 +694,8 @@ class StdlibIdentityGateway:
             or expires_in > SESSION_TTL
         ):
             raise ValueError("OIDC provider returned an invalid token lifetime.")
+        # Checked like the refresh token, but not kept: nothing here uses it.
+        self._token_text(tokens, "access_token")
         with self._lock:
             self._purge_sessions()
             current = self._sessions.get(session_id)
@@ -701,7 +703,6 @@ class StdlibIdentityGateway:
                 return None
             updated = replace(
                 current,
-                access_token=self._token_text(tokens, "access_token"),
                 refresh_token=self._token_text(tokens, "refresh_token") or current.refresh_token,
                 access_expires_at=(self._clock() + expires_in if "expires_in" in tokens else 0.0),
                 id_token=(verified_id_token or current.id_token),
@@ -724,8 +725,8 @@ class StdlibIdentityGateway:
         ROLE_FRESH_SECONDS ago (less the leeway). The second matters when the provider
         hands out tokens that outlive the bound: without it a premium account would
         lose its role although the provider is healthy (F-268-17).
-        Decided by the expiry alone, never by whether an access token is present:
-        a failed refresh keeps its tokens and only sets `refresh_retry_at`.
+        A failed refresh keeps the refresh token and the expiry and only sets
+        `refresh_retry_at`.
         """
         now = self._clock()
         if not (session.refresh_token and session.access_expires_at):

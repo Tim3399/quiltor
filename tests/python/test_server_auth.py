@@ -1,3 +1,4 @@
+import dataclasses
 import http.client
 import json
 import os
@@ -346,12 +347,13 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         self.assertEqual(payload["sub"], "user-alice")
         self.assertEqual(payload["email"], "alice@example.com")
 
-    def test_the_session_keeps_the_tokens_the_provider_handed_back(self):
-        """What the exchange returned stays on the session. No product code reads the
-        stored access token today."""
+    def test_the_session_keeps_the_id_token_and_not_the_access_token(self):
+        """The ID token ends the login at the provider; nothing uses the access token,
+        so the session does not hold it."""
         session_value = self._login("user-alice")
         session = present(self.auth.get_session(session_value))
-        self.assertEqual(session.access_token, "at")
+        self.assertEqual(session.id_token, "mocked-verified-id-token")
+        self.assertNotIn("at", dataclasses.astuple(session))
         self.assertEqual(
             session.refresh_token,
             "",

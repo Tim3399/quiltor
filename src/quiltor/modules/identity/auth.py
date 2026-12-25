@@ -55,7 +55,6 @@ class SessionData:
     name: str
     created_at: float
     expires_at: float
-    access_token: str = ""
     refresh_token: str = ""
     access_expires_at: float = 0.0
     id_token: str = ""

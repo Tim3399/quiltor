@@ -149,7 +149,7 @@ def profile(profile_id: str | None = None) -> dict[str, object]:
     return selected
 
 
-def excluded_modules(profile_id: str | None = None) -> list[str]:
+def excluded_modules() -> list[str]:
     """Python packages to keep out of this build.
 
     Playwright ships only where the renderer that needs it is the one being
@@ -164,9 +164,7 @@ def excluded_modules(profile_id: str | None = None) -> list[str]:
     from quiltor.infrastructure import pdf
     from quiltor.infrastructure.platform import system
 
-    selected = profile(profile_id)
-    sandboxed = selected["security"]["sandbox"] not in {"none", "python-environment"}
-    renderer = pdf.desktop_renderer_name(os_name=system.os_name(), sandboxed=sandboxed)
+    renderer = pdf.desktop_renderer_name(os_name=system.os_name())
     if renderer != pdf.SYSTEM_BROWSER:
         return ["playwright"]
     return []
