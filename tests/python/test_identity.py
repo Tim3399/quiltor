@@ -362,8 +362,13 @@ class RefreshSessionTests(unittest.TestCase):
 
     def test_a_valid_token_is_not_refreshed(self):
         session = present(self._refresh())
-        self.assertEqual(session.access_token, "access-0")
+        self.assertEqual(session.refresh_token, "refresh-0")
         self.assertEqual(self.provider.token_requests, 0)
+
+    def test_an_access_token_that_is_no_text_is_refused(self):
+        for token in (5, None, "x" * (64 * 1024 + 1)):
+            with self.subTest(kind=type(token).__name__), self.assertRaises(ValueError):
+                self.gateway.store_session_tokens(self.session_id, {"access_token": token})
 
     def test_a_render_session_never_asks_the_provider(self):
         """A render-token session carries no tokens at all; `access_expires_at == 0` means
@@ -383,7 +388,7 @@ class RefreshSessionTests(unittest.TestCase):
             verified_claims={"sub": "alice", "roles": ["premium"]},
         )
         self.now += 10_000
-        self.assertEqual(present(self._refresh()).access_token, "access-1")
+        self.assertEqual(present(self._refresh()).refresh_token, "refresh-1")
         self.assertEqual(self.provider.token_requests, 0)
 
     def test_a_withdrawn_role_is_gone_after_the_refresh(self):
@@ -391,7 +396,7 @@ class RefreshSessionTests(unittest.TestCase):
         self._expire()
         session = present(self._refresh())
         self.assertEqual(session.roles, ())
-        self.assertEqual(session.access_token, "access-1")
+        self.assertEqual(session.refresh_token, "refresh-1")
 
     def test_a_granted_role_counts_after_the_refresh(self):
         self.gateway.store_session_tokens(
@@ -407,14 +412,14 @@ class RefreshSessionTests(unittest.TestCase):
         self._expire()
         self.assertEqual(present(self._refresh()).refresh_token, "refresh-1")
         self._expire()
-        self.assertEqual(present(self._refresh()).access_token, "access-2")
+        self.assertEqual(present(self._refresh()).refresh_token, "refresh-2")
 
     def test_a_refresh_without_an_id_token_keeps_the_roles(self):
         self.provider.include_id_token = False
         self._expire()
         session = present(self._refresh())
         self.assertEqual(session.roles, ("premium",))
-        self.assertEqual(session.access_token, "access-1")
+        self.assertEqual(session.refresh_token, "refresh-1")
 
     def test_an_id_token_for_another_account_ends_the_session(self):
         self.provider.sub = "mallory"
@@ -440,7 +445,6 @@ class RefreshSessionTests(unittest.TestCase):
         self.provider.failure = ValueError("OIDC provider returned an invalid response.")
         self._expire()
         session = present(self._refresh())
-        self.assertEqual(session.access_token, "access-0")
         self.assertEqual(session.refresh_token, "refresh-0")
         self.assertEqual(session.roles, ("premium",))
 
@@ -464,7 +468,7 @@ class RefreshSessionTests(unittest.TestCase):
         self.now += REFRESH_BACKOFF_SECONDS
         session = present(self._refresh())
         self.assertEqual(self.provider.token_requests, 2)
-        self.assertEqual(session.access_token, "access-1")
+        self.assertEqual(session.refresh_token, "refresh-1")
         self.assertEqual(session.roles, ())
         self.assertEqual(session.refresh_retry_at, 0.0)
 
@@ -498,7 +502,7 @@ class RefreshSessionTests(unittest.TestCase):
         second.join(5)
         self.assertEqual(self.provider.token_requests, 1)
         self.assertEqual(len(results), 2)
-        self.assertEqual([present(r).access_token for r in results], ["access-1", "access-1"])
+        self.assertEqual([present(r).refresh_token for r in results], ["refresh-1", "refresh-1"])
         self.assertIsNotNone(self.gateway.get_session(self.session_id))
 
     def test_oidc_resolve_refreshes_and_reads_the_new_roles(self):
