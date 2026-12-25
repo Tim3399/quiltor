@@ -4060,6 +4060,23 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "    name: Full test matrix\n    needs: release-context\n",
                 "may depend on nothing",
             ),
+            (
+                "a second caller with an inline ignore",
+                w.validate_release_calls_full_matrix,
+                TEST_WORKFLOW.parent / "layout-audit.yml",
+                "\njobs:\n",
+                "\njobs:\n  again:\n"
+                "    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]\n",
+                "layout-audit.yml:again",
+            ),
+            (
+                "a second caller with a quoted path",
+                w.validate_release_calls_full_matrix,
+                TEST_WORKFLOW.parent / "layout-audit.yml",
+                "\njobs:\n",
+                '\njobs:\n  again:\n    uses: "./.github/workflows/test.yml"\n',
+                "layout-audit.yml:again",
+            ),
             # C-5
             (
                 "secrets handed to the tests",

@@ -1161,7 +1161,8 @@ OPTIONAL_JOBS = {
             "    if: inputs.llama_conformance == true\n"
             "    permissions:\n"
             "      contents: read\n"
-            "    uses: ./.github/workflows/llama-conformance.yml\n"
+            "    uses: ./.github/workflows/llama-conformance.yml"
+            " # zizmor: ignore[self-repository]\n"
             "    with:\n"
             "      spike: ${{ inputs.llama_spike == true }}\n"
         ),
@@ -2377,6 +2378,12 @@ def validate_release_no_continue_on_error(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(f"{name} may not use continue-on-error")
 
 
+# A quoted path and a trailing comment, such as zizmor's inline ignore, are a call all the same.
+TEST_CALL = re.compile(
+    r"""^    uses: +["']?\./\.github/workflows/test\.yml["']?(?: +#.*)? *$""", re.MULTILINE
+)
+
+
 def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
     """C-4: release.yml calls test.yml once, in tests, with a literal full_matrix: true."""
 
@@ -2384,7 +2391,7 @@ def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
         (path.name, name)
         for path, source in sources.items()
         for name, body in _job_blocks(source)
-        if re.search(r"^    uses: \./\.github/workflows/test\.yml$", body, re.MULTILINE)
+        if TEST_CALL.search(body)
     ]
     if calls != [("release.yml", "tests")]:
         raise WorkflowContractError(
