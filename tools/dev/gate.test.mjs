@@ -1607,6 +1607,7 @@ if (a[0] === "rm") {
   const last = path.join(dir, a.at(-1));
   for (let i = 0; i < 100 && fs.existsSync(last + ".busy") && !fs.existsSync(last + RECORD); i++) sleep(10);
   sleep(Number(process.env.FAKE_RM_MS ?? 0));
+  if (process.env.FAKE_RM_SAYS) { console.error(process.env.FAKE_RM_SAYS); process.exit(1); }
   process.exit(0);
 }
 if (a[0] === "exec") {
@@ -1872,6 +1873,7 @@ function startGate(t, { args = [], holders = 0, prepare = () => {}, ...fake }) {
     held,
     calls,
     said: () => said,
+    ended,
     containers: () =>
       readdirSync(state)
         .filter((f) => f.endsWith(".json"))
@@ -2030,6 +2032,114 @@ test("gate as a process: a signal that hits docker rm before it has its own grou
   await never.until("output of the command");
   assert.equal((await never.stop("SIGINT")).code, EXIT_STOPPED, never.said());
   assert.match(never.said(), /did not confirm the removal of this run's container [0-9a-f]{64}/);
+});
+
+// Each `docker rm` is ended by a signal after two minutes, on a clock of the test's own.
+// `limits.log` gets the time limits gate.mjs sets, in minutes.
+function slowCutRemovals({ base, env }) {
+  const hold = join(base, "slow-rm.cjs");
+  writeFileSync(
+    hold,
+    `const children = require("node:child_process");
+const { spawn } = children;
+const { now } = Date;
+const { setTimeout } = globalThis;
+let later = 0;
+let removing = false;
+Date.now = () => (removing ? later : now());
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  if (removing) require("node:fs").appendFileSync(${JSON.stringify(join(base, "limits.log"))}, ms / 60_000 + " ");
+  return setTimeout(fn, ms, ...rest);
+};
+children.spawn = (cmd, args, options) => {
+  if (cmd !== "docker" || args[0] !== "rm") return spawn(cmd, args, options);
+  later = Date.now() + 2 * 60_000;
+  return spawn("sh", ["-c", "kill -TERM $$"], options);
+};
+process.prependListener("SIGINT", () => {
+  later = now();
+  removing = true;
+});
+require("node:module").syncBuiltinESMExports();
+`,
+  );
+  env.NODE_OPTIONS = `--require ${hold}`;
+}
+
+test("gate as a process: all tries of a cut docker rm share the 5 minutes of one question (F-621s7-2)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const run = startGate(t, { prepare: slowCutRemovals });
+  await run.until("output of the command");
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  assert.equal(readFileSync(join(run.base, "limits.log"), "utf8"), "5 3 1 ");
+  assert.match(run.said(), /did not confirm the removal of this run's container [0-9a-f]{64}/);
+});
+
+test("gate as a process: a removal that Docker does not confirm is said, a container that is gone is not (F-621s7-3)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  for (const [says, told] of [
+    ["Cannot connect to the Docker daemon at unix:///var/run/docker.sock.", true],
+    ["Error response from daemon: No such container: x", false],
+  ]) {
+    const stopped = startGate(t, { FAKE_RM_SAYS: says });
+    await stopped.until("output of the command");
+    assert.equal((await stopped.stop("SIGINT")).code, EXIT_STOPPED, stopped.said());
+    const done = startGate(t, { FAKE_RM_SAYS: says, FAKE_EXEC: "0" });
+    assert.equal((await done.ended).code, 0, done.said());
+    for (const run of [stopped, done]) {
+      assert.equal(/did not confirm the removal/.test(run.said()), told, `${says}: ${run.said()}`);
+    }
+  }
+});
+
+// A `git` in front of the real one. Once `cut` is there, the questions whose numbers it lists send
+// a further SIGINT to the process group while they run, themselves included.
+function cutGit({ base, bin, env }) {
+  const cut = join(base, "cut");
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+if [ -e '${cut}' ]; then
+  echo "$1" >> '${cut}.asked'
+  n=$(($(wc -l < '${cut}.asked')))
+  case " $(cat '${cut}') " in *" $n "* | *" all "*) kill -INT 0; sleep 5 ;; esac
+fi
+PATH='${env.PATH}' exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+}
+
+test("gate as a process: a signal while the stopped run asks git keeps the end line and the changed files (F-621s7-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const logs = mkdtempSync(join(tmpdir(), "gate-signal-logs-"));
+  t.after(() => rmSync(logs, { recursive: true, force: true }));
+  const stopped = async (name, cut) => {
+    const run = startGate(t, { args: ["--log", logs, name], prepare: cutGit });
+    const log = () =>
+      readdirSync(logs)
+        .filter((f) => f.startsWith(name))
+        .map((f) => readFileSync(join(logs, f), "utf8"))
+        .join("");
+    await run.until("output of the command", log);
+    writeFileSync(join(run.wt, "left"), "");
+    writeFileSync(join(run.base, "cut"), cut);
+    assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+    const asked = readFileSync(join(run.base, "cut.asked"), "utf8").trim().split("\n");
+    return { said: run.said(), log: log(), asked };
+  };
+  // The list of changed files, the commit and the state of the tree for the end line, each cut.
+  const { said, log, asked } = await stopped("each", "1 3 5");
+  assert.deepEqual(asked, ["status", "status", "rev-parse", "rev-parse", "status", "status"]);
+  assert.match(said, /changed files now:\n {2}\?\? left/);
+  assert.match(log, / dirty=1 end .* exit 130 -- stopped by SIGINT, this is NOT a result\n$/);
+  // Something that ends every git does not hold gate.mjs for good, and it says so.
+  const never = await stopped("never", "all");
+  assert.equal(never.asked.length, 20);
+  assert.match(never.said, /gate: git status --porcelain failed/);
 });
 
 // macOS has no /proc, so gate.mjs asks `ps` there, a child in its own process group.

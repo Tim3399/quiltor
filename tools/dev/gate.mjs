@@ -902,12 +902,22 @@ function pause() {
 }
 
 // A question to Docker, or a small order: it answers in time or counts as unanswered.
-export function ask(args, call = dockerCall) {
-  return call("docker", args, { timeout: DOCKER_ANSWER_MINUTES * MINUTE, killSignal: "SIGKILL" });
+export function ask(args, call = dockerCall, timeout = DOCKER_ANSWER_MINUTES * MINUTE) {
+  return call("docker", args, { timeout, killSignal: "SIGKILL" });
 }
 
+// How often a call that a signal ended is made again. The number only keeps something that ends
+// every call from holding gate.mjs for good.
+const SIGNAL_TRIES = 20;
+
+// A signal to the process group ends git as well. It is asked again, so that a further Ctrl+C does
+// not cost a stopped run the end line of its log and the list of changed files (F-621s7-1).
 function git(args, cwd) {
-  const r = sh("git", args, { cwd });
+  let r;
+  for (let i = 0; i < SIGNAL_TRIES; i++) {
+    r = sh("git", args, { cwd });
+    if (!r.signal) break;
+  }
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
   // Not trim(): the first line of `git status --porcelain` may start with a space.
   return r.stdout.trimEnd();
@@ -1051,13 +1061,16 @@ async function removeOwn() {
   ownRun = null;
 }
 
-// Removes the own container. A call that a signal ended has not asked Docker (see runApart), so it
-// is asked again: a second Ctrl+C cannot leave the container behind (F-621s6-1). The number of
-// tries only keeps something that ends every docker call from holding gate.mjs for good.
-const REMOVAL_TRIES = 20;
+// Removes the own container. A call that a signal to the process group ended has not asked Docker
+// (see runApart), so it is made again: a second Ctrl+C cannot leave the container behind
+// (F-621s6-1). All tries together have the time of one question, since a signal to `docker rm`
+// itself may end a call that has waited for its answer (F-621s7-2).
 async function removed(id) {
-  for (let i = 0; i < REMOVAL_TRIES; i++) {
-    const r = await ask(["rm", "-f", id], runApart);
+  const end = Date.now() + DOCKER_ANSWER_MINUTES * MINUTE;
+  for (let i = 0; i < SIGNAL_TRIES; i++) {
+    const left = end - Date.now();
+    if (left <= 0) break;
+    const r = await ask(["rm", "-f", id], runApart, left);
     if (!r.signal) return r.status === 0 || /No such container/i.test(r.stderr);
   }
   return false;
@@ -1073,6 +1086,8 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     try {
       await removeOwn();
       whenStopped(signal);
+    } catch (e) {
+      console.error(`gate: ${e.message}`);
     } finally {
       process.exit(EXIT_STOPPED);
     }
