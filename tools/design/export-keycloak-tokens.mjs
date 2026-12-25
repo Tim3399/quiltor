@@ -393,7 +393,10 @@ export function lintThemeCss(css, known) {
   for (const rule of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selector = rule[1].trim();
     const qrCode = selector.includes("qr-code");
-    const srOnly = /sr-only|kc-current-locale-link/.test(selector);
+    // the screen-reader literals: only where every selector of the rule ends in the hidden element
+    const srOnly = selector
+      .split(",")
+      .every((one) => /(\.sr-only|#kc-current-locale-link)$/.test(one.trim()));
     // a declaration ends at ";" or at the end of the block (the last one needs no semicolon)
     for (const d of rule[2].matchAll(/(--[\w-]+|[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/g)) {
       const [property, raw] = [d[1], d[2].trim()];

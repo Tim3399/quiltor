@@ -160,6 +160,18 @@ test("literal check: tokens and listed exceptions pass, invented values fail", (
   assert.match(bad.join(" | "), /#17150f/);
 });
 
+test("literal check: the screen-reader literals pass only in the sr-only rule itself", () => {
+  const toggle = ".page #kc-current-locale-link";
+  assert.deepEqual(lintThemeCss(`${toggle}, .x .sr-only { height: 1px; margin: -1px; }`), []);
+  for (const other of [
+    `${toggle}:focus-visible + ul`,
+    ".page #kc-locale-dropdown:has(#kc-current-locale-link:focus-visible) ul",
+    ".x .sr-only, .x a",
+  ]) {
+    assert.equal(lintThemeCss(`${other} { padding: 1px; margin: -1px; }`).length, 2, other);
+  }
+});
+
 test("literal check: the full page height may use the viewport", () => {
   assert.deepEqual(lintThemeCss(".page { min-height: 100vh; }"), []);
   assert.deepEqual(lintThemeCss(".page { min-height: 100dvh; }"), []);
