@@ -38,6 +38,7 @@ from tests.python.test_assistant_jobs import (
     SilentLogger,
     TestMetrics,
 )
+from tests.python.test_audit268_identity_support import assistant_fakes
 from tests.python.web_support import build_test_application, make_directories
 
 
@@ -490,15 +491,6 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         self.assertEqual(manuscript["payload"]["chapters"][0]["body"], "Alice's own text")
 
 
-def _assistant_fakes() -> AssistantServices:
-    """A runtime whose status serialises and a job store that accepts one job."""
-    runtime = MagicMock()
-    runtime.status.return_value = {"available": False, "reason": ""}
-    jobs = MagicMock()
-    jobs.submit.return_value = ({"id": "job-1", "status": "queued"}, True)
-    return AssistantServices(runtime, jobs)
-
-
 def _job_body(world_id: str) -> dict[str, Any]:
     return {"worldId": world_id, "question": "Wer ist Tarek?"}
 
@@ -588,7 +580,7 @@ class PremiumGateTests(_LiveAuthServerTestCase):
 
     def setUp(self):
         super().setUp()
-        self.application.assistant_services = _assistant_fakes()
+        self.application.assistant_services = assistant_fakes()
 
     def _post_job(self, session: str, world_id: str):
         status, _, body, _ = self._request(
@@ -978,7 +970,7 @@ class LocalIdentityServerTest(unittest.TestCase):
             return status, {}  # a 404 comes from the static fallback as HTML
 
     def test_the_local_user_needs_no_role_for_assistant_jobs(self):
-        self.application.assistant_services = _assistant_fakes()
+        self.application.assistant_services = assistant_fakes()
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         conn.request(
             "POST",
@@ -1148,7 +1140,7 @@ class RefreshFollowsTheProviderTests(_LiveAuthServerTestCase):
 
     def setUp(self):
         super().setUp()
-        self.application.assistant_services = _assistant_fakes()
+        self.application.assistant_services = assistant_fakes()
         self.session = self._login("user-paid")
         status, _, body, _ = self._request(
             "POST",

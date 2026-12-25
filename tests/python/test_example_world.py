@@ -12,11 +12,11 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, cast
 
 import _isolation  # noqa: F401
+from document_fakes import NullObserver, RecordingBackups
 
 from quiltor.application import decode_document_v1
 from quiltor.application.backups import BackupRepository
@@ -36,22 +36,6 @@ DOCUMENTS: tuple[tuple[str, DocumentKind, str], ...] = (
     ("storyboards", "storyboards", "quiltor.storyboards"),
 )
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-
-
-class _Observer:
-    def observe(self, *_args, **_kwargs):
-        return nullcontext()
-
-
-class _Backups:
-    def backup_if_due(self, *_args, **_kwargs):
-        return False
-
-    def mirror_manuscript(self, *_args, **_kwargs):
-        return None
-
-    def mirror_story_world(self, *_args, **_kwargs):
-        return None
 
 
 def _ship(lang: str) -> dict[str, Any]:
@@ -95,8 +79,8 @@ class ShippedExampleWorldTests(unittest.TestCase):
                 schema.initialize(location.database)
                 documents = DocumentUseCases(
                     SQLiteDocumentRepository(),
-                    cast(BackupRepository, _Backups()),
-                    cast(UseCaseObserver, _Observer()),
+                    cast(BackupRepository, RecordingBackups()),
+                    cast(UseCaseObserver, NullObserver()),
                     SQLitePlaceMapRepository(),
                 )
                 for field, kind, _ in DOCUMENTS:
