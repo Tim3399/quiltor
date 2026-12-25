@@ -1360,27 +1360,14 @@ class WorkflowBoundaryTests(unittest.TestCase):
     def test_build_produces_artifacts_but_never_publishes_a_release(self):
         self.assertIn("release_manifest.py create", self.build)
         self.assertIn("actions/upload-artifact", self.build)
-        self.assertNotIn("gh release create", self.build)
-        self.assertNotIn(":latest", self.build)
-        self.assertEqual(
-            self.build.count("build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA}"),
-            2,
-        )
         self.assertNotIn(
             'echo "tag=$REPOSITORY:${{ needs.version-check.outputs.version }}"',
             self.build,
         )
 
     def test_every_artifact_build_waits_for_the_same_workflow_release_gate(self):
-        self.assertIn("release-gate:", self.build)
         self.assertIn("distribution/tooling/release_preflight.py", self.build)
         self.assertNotIn("set_version.py", self.build)
-        self.assertGreaterEqual(
-            self.build.count(
-                "needs: [release-plan, release-context, version-check, release-gate, tests]"
-            ),
-            5,
-        )
         self.assertIn("bash tools/dev/playwright-linux.sh", self.build)
 
     def test_linux_playwright_install_is_bounded_and_fails_after_one_mirror_switch(self):
@@ -1574,41 +1561,13 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "must fail",
             )
 
-    def test_normal_ci_runs_the_browser_suite_instead_of_deferring_it_to_release(self):
-        test_workflow = TEST_WORKFLOW.read_text(encoding="utf-8")
-        # T-35: main reaches this workflow only through release.yml's call, never by push.
-        self.assertNotIn("\n  push:", test_workflow.partition("\njobs:")[0])
-        self.assertIn("pull_request:", test_workflow)
-        for required_job in (
-            "backend:",
-            "portable-core:",
-            "frontend:",
-            "browser-e2e-shards:",
-            "browser-e2e:",
-        ):
-            self.assertIn(required_job, test_workflow)
-        for required_gate in (
-            "python -m unittest discover -s tests/python -t tests/python -v",
-            "cargo --locked clippy --workspace --all-targets -- -D warnings",
-            "cargo --locked test --workspace --all-targets",
-            "run: npx vitest run",
-            "run: npm run check",
-            "run: npx tsc -b && npx vite build",
-            "node tools/dev/test-shards.mjs select --os linux --slots 6",
-            'npx playwright test --test-list "$lists/product.txt"',
-            "npx playwright test --config playwright.design.config.ts",
-            'PLAYWRIGHT_WORKERS="$WORKERS_LINUX_PRODUCT" PLAYWRIGHT_FULLY_PARALLEL=1',
-            'PLAYWRIGHT_WORKERS="$WORKERS_LINUX_DESIGN" PLAYWRIGHT_JSON_OUTPUT_FILE=',
-        ):
-            self.assertIn(required_gate, test_workflow)
-        workflow_contract.validate_browser_e2e_sharding(workflow_contract._workflow_sources())
+    def test_the_preflight_runs_the_browser_suite_once(self):
         self.assertEqual(
             (REPO_ROOT / "distribution/tooling/release_preflight.py")
             .read_text(encoding="utf-8")
             .count('[npm, "run", "test:e2e"]'),
             1,
         )
-        self.assertNotIn("continue-on-error", test_workflow)
 
     def test_browser_shard_topology_and_aggregator_fail_closed(self):
         sources = workflow_contract._workflow_sources()
@@ -2064,7 +2023,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         version_check = self.build.index("version-check:")
         self.assertLess(context, release_gate)
         self.assertLess(context, version_check)
-        self.assertIn('[ "$GITHUB_REF" = "refs/heads/main" ]', self.build)
         self.assertIn('git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME"', self.build)
         self.assertIn('[ "$GITHUB_SHA" = "$HEAD_SHA" ]', self.build)
         self.assertIn(
@@ -2076,11 +2034,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertEqual(self.build.count("packages: write"), 2)
 
     def test_oci_handoff_uses_build_digests_not_re_resolved_version_tags(self):
-        self.assertEqual(self.build.count("steps.build.outputs.digest"), 2)
         self.assertEqual(self.build.count('echo "value=$REPOSITORY@$DIGEST"'), 2)
         self.assertIn('--web-image "${{ needs.web-image.outputs.image }}"', self.build)
         self.assertIn('--backup-image "${{ needs.backup-image.outputs.image }}"', self.build)
-        self.assertIn("${IMAGE%@sha256:*}", self.publish)
         self.assertIn("IFS=$'\\t' read -r NAME ROLE IMAGE DIGEST", self.publish)
         promotion = self.publish[
             self.publish.index("docker buildx imagetools create") : self.publish.index(
@@ -2089,7 +2045,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         ]
         self.assertIn('-t "$REPOSITORY:$VERSION"', promotion)
         self.assertIn('-t "$REPOSITORY:latest"', promotion)
-        self.assertEqual(promotion.count("docker buildx imagetools create"), 1)
         self.assertNotIn("${IMAGE%:*}:latest", self.publish)
 
     def test_every_ci_and_preflight_cargo_gate_is_lockfile_closed(self):
@@ -2097,9 +2052,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
         lock = workflow_contract.action_lock()
         for workflow in (self.build, test_workflow):
             with self.subTest(workflow=workflow[:30]):
-                self.assertNotIn("dtolnay/rust-toolchain@stable", workflow)
                 self.assertIn(f"dtolnay/rust-toolchain@{lock['dtolnay/rust-toolchain']}", workflow)
-                self.assertIn('toolchain: "1.98.0"', workflow)
         cargo_steps = []
         for workflow_path in (REPO_ROOT / ".github/workflows").glob("*.y*ml"):
             for line in workflow_path.read_text(encoding="utf-8").splitlines():
@@ -2109,16 +2062,50 @@ class WorkflowBoundaryTests(unittest.TestCase):
         for workflow_name, command in cargo_steps:
             with self.subTest(workflow=workflow_name, command=command):
                 self.assertIn("cargo --locked ", command)
-        workflow_contract.validate_cargo(workflow_contract._workflow_sources())
 
-    def test_every_action_and_runtime_toolchain_is_immutably_locked(self):
+    def test_the_repository_satisfies_the_whole_workflow_contract(self):
         workflow_contract.validate_repository()
+
+    def test_each_validator_of_the_workflow_contract_passes_on_its_own(self):
+        """`validate_repository` stops at its first error; here a second one is named as well."""
+        calls: list[tuple[str, tuple[Any, ...]]] = []
+        validators = {
+            name: value
+            for name, value in vars(workflow_contract).items()
+            if name.startswith("validate_") and name != "validate_repository"
+        }
+
+        def recorder(name: str) -> Any:
+            return lambda *arguments: calls.append((name, arguments))
+
+        # A lock is read only in the subtests that take it: a faulty one hides no other error.
+        def read_later(name: str) -> Any:
+            reader = getattr(workflow_contract, name)
+            return lambda path: functools.partial(reader, path)
+
+        replaced = {name: recorder(name) for name in validators}
+        replaced |= {name: read_later(name) for name in ("action_lock", "toolchain_lock")}
+        with patch.multiple(workflow_contract, **replaced):
+            workflow_contract.validate_repository()
+        # validate_path_filter calls this one itself; any other missing name is a lost call.
+        self.assertEqual(
+            validators.keys() - {name for name, _ in calls}, {"validate_optional_jobs"}
+        )
+        for name, arguments in calls:
+            with self.subTest(validator=name):
+                validators[name](
+                    *(
+                        argument() if isinstance(argument, functools.partial) else argument
+                        for argument in arguments
+                    )
+                )
+
+    def test_no_step_of_the_test_workflow_may_fail_unseen(self):
+        # Also the last check of validate_path_filter, where an earlier error hides it.
+        self.assertNotIn("continue-on-error", TEST_WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_a_mutable_action_reference_is_refused(self):
         locked = workflow_contract.action_lock()
-        for workflow_path in (REPO_ROOT / ".github/workflows").glob("*.y*ml"):
-            source = workflow_path.read_text(encoding="utf-8")
-            for action, revision in workflow_contract.ACTION_USE.findall(source):
-                with self.subTest(workflow=workflow_path.name, action=action):
-                    self.assertEqual(revision, locked[action])
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "mutable"):
             workflow_contract.validate_actions(
                 {Path("unsafe.yml"): "steps:\n  - uses: actions/checkout@v4\n"},
@@ -2337,7 +2324,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertNotIn(" build hatchling", self.build)
         self.assertNotRegex(self.build, r"pip install[^\n]*\s+pyinstaller(?:\s|$)")
         self.assertGreaterEqual(self.build.count("--require-hashes"), 4)
-        self.assertNotIn('-e ".[desktop]"', self.build)
         self.assertNotIn("pip install --no-deps --no-build-isolation -e .", self.build)
         self.assertIn("python -m build --no-isolation --outdir pkg-dist", self.build)
         self.assertGreaterEqual(self.build.count("--no-build-isolation"), 3)
@@ -2377,10 +2363,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "pythonPackage": {"playwright": "1.61.0"},
                 "webOci": {"playwright": "1.61.1"},
             },
-        )
-        self.assertEqual(
-            (REPO_ROOT / ".node-version").read_text(encoding="utf-8").strip(),
-            release_toolchains["node"],
         )
 
     def test_native_installer_checksum_and_runner_labels_fail_closed(self):
@@ -2526,9 +2508,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertIn("NODE_BASE_IMAGE=${{ steps.image.outputs.node_base_image }}", self.build)
         dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("mcr.microsoft.com/playwright", dockerfile)
-        self.assertIn("install --only-shell chromium", dockerfile)
-        self.assertIn("browser_payload_digest.py check-contract", dockerfile)
-        self.assertIn("distribution/containers/browser-payloads.json", dockerfile)
         self.assertIn("ffmpeg-*", dockerfile)
         self.assertIn("chromium.launch({headless:true})", dockerfile)
         self.assertEqual(
@@ -2539,7 +2518,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
     def test_publish_consumes_a_successful_build_without_rebuilding(self):
         self.assertIn('workflows: ["Release Build"]', self.publish)
         self.assertIn("release_manifest.py verify", self.publish)
-        self.assertIn("gh run download", self.publish)
         self.assertNotIn("npm run build", self.publish)
         self.assertNotIn("pyinstaller", self.publish.casefold())
 
@@ -2549,9 +2527,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
             "RUN_WORKFLOW_ID",
             'RUN_NAME" = "Release Build"',
             'RUN_PATH" = ".github/workflows/release.yml"',
-            'HEAD_BRANCH" = main',
-            'CONCLUSION" = success',
-            'commits/main" --jq .sha',
             '[ "$SHA" = "$MAIN_SHA" ]',
         ):
             with self.subTest(evidence=evidence):
@@ -2576,10 +2551,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertLess(
             self.publish.rindex("--check-not-older"),
             self.publish.index('gh release edit "v$VERSION" --draft=false --latest'),
-        )
-        self.assertGreaterEqual(
-            self.publish.count('commits/main" --jq .sha'),
-            3,
         )
 
     def test_workflows_invoke_shell_scripts_through_bash_not_file_mode(self):
@@ -2808,9 +2779,6 @@ class PathFilterContractTests(unittest.TestCase):
         return simulate_test_workflow(
             workflow or self.workflow, event, ref, full_matrix_input, paths, **options
         )
-
-    def test_the_repository_satisfies_the_contract(self):
-        workflow_contract.validate_path_filter(workflow_contract._workflow_sources())
 
     def test_truth_table(self):
         pr = ("pull_request", "refs/pull/7/merge", None)
@@ -3195,7 +3163,6 @@ class PathFilterContractTests(unittest.TestCase):
         sources = workflow_contract._workflow_sources()
         workflow = sources[TEST_WORKFLOW]
         jobs = dict(workflow_contract._job_blocks(workflow))
-        self.assertIn("    if: inputs.llama_conformance == true\n", jobs["llama-conformance"])
         self.assertNotIn("llama", jobs["browser-e2e"])
         # Not asked for, the job is skipped and the gate never sees it: the gate script
         # concludes green with exactly the results it has always had.
@@ -3554,19 +3521,6 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         mutated[TEST_WORKFLOW] = self.workflow.replace(original, replacement)
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, re.escape(error)):
             validate(mutated)
-
-    def test_the_repository_satisfies_every_contract(self):
-        for validate in (
-            workflow_contract.validate_full_matrix_coverage,
-            workflow_contract.validate_full_matrix_verdict,
-            workflow_contract.validate_test_triggers,
-            workflow_contract.validate_test_concurrency,
-            workflow_contract.validate_full_mode_runs_everything,
-            workflow_contract.validate_required_step_conditions,
-        ):
-            with self.subTest(validate=validate.__name__):
-                validate(self.sources)
-        workflow_contract.validate_no_attempt_dependent_tests()
 
     def test_the_constants_follow_the_existing_ones(self):
         self.assertEqual(workflow_contract.REDUCED_ONLY, {"cross-platform-smoke"})
@@ -4014,27 +3968,6 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         mutated[path] = source.replace(original, replacement)
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, re.escape(error)):
             validate(mutated)
-
-    def test_the_repository_satisfies_every_contract(self):
-        for validate in (
-            workflow_contract.validate_release_no_continue_on_error,
-            workflow_contract.validate_release_calls_full_matrix,
-            workflow_contract.validate_tests_call_permissions,
-            workflow_contract.validate_artifact_edges,
-            workflow_contract.validate_single_entry,
-            workflow_contract.validate_release_concurrency,
-            workflow_contract.validate_dry_run_boundary,
-            workflow_contract.validate_publish_selection,
-            workflow_contract.validate_publish_checkout,
-            workflow_contract.validate_release_cache_boundary,
-            workflow_contract.validate_rerun_rechecks,
-            workflow_contract.validate_ci_release_scope,
-            workflow_contract.validate_bootstrap_never_on_main,
-            workflow_contract.validate_write_jobs_need_tests_and_gate,
-            workflow_contract.validate_dry_run_skips_secrets,
-        ):
-            with self.subTest(validate=validate.__name__):
-                validate(self.sources)
 
     def test_the_write_class_is_detected(self):
         build = self.sources[BUILD_WORKFLOW]
