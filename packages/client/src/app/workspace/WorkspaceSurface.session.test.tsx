@@ -1,4 +1,3 @@
-import { EditorView } from "@codemirror/view";
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { Suspense, useState } from "react";
 import { beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,6 +5,7 @@ import { I18nProvider } from "../../i18n";
 import { loadTextWorkspace } from "../../modules/manuscript";
 import { createDefaultStoryboardState } from "../../modules/storyboard";
 import type { Workspace } from "../../shared";
+import { editorViewOf } from "../../test/editorViewOf";
 import { WorkspaceSurface } from "./WorkspaceSurface";
 
 vi.mock("../../modules/story-world", async (importOriginal) => ({
@@ -64,11 +64,7 @@ function Harness({
 }
 
 async function editorView() {
-  const textbox = await screen.findByLabelText("Kapiteltext");
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  const view = root && EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
+  return editorViewOf(await screen.findByLabelText("Kapiteltext"));
 }
 
 describe("WorkspaceSurface session ownership", () => {

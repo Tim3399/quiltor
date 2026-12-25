@@ -8,6 +8,7 @@ import {
   type ManuscriptExportPreset,
   quiltorClient,
 } from "../../platform";
+import { deferred } from "../../test/deferred";
 import { ManuscriptExportDialog } from "./ManuscriptExportDialog";
 
 const preview: ManuscriptDocxPreview = {
@@ -30,14 +31,6 @@ const epubPreview: ManuscriptEpubPreview = {
   fileName: "Quiltor-Manuskript.epub",
   metadata: { title: "Hafenlicht", author: "Mara Beispiel", language: "de-DE" },
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 function renderDialog(
   onSave = vi.fn().mockResolvedValue(undefined),

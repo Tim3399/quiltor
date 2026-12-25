@@ -3,10 +3,6 @@
 from quiltor.infrastructure.platform.runtime_target import constraints, is_store_distribution
 
 
-def is_sandboxed() -> bool:
-    return constraints().sandboxed
-
-
 def allows_code_download() -> bool:
     return constraints().allows_code_download
 
@@ -28,6 +24,5 @@ __all__ = [
     "allows_code_download",
     "allows_external_process",
     "allows_self_update",
-    "is_sandboxed",
     "is_store_distribution",
 ]

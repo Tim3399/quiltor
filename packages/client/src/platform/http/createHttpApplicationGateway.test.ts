@@ -1,15 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { response } from "../../test/response";
 import type { PlatformGateway } from "../PlatformGateway";
 import { createHttpApplicationGateway } from "./createHttpApplicationGateway";
 
 const WORLD_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 const platform: PlatformGateway = {
   preferences: {

@@ -59,7 +59,6 @@ class PlaceMapHttpTests(unittest.TestCase):
         ):
             self.application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=make_directories(Path(self.temp.name)),
             )
         self.application.prepare()

@@ -1,7 +1,7 @@
 import type { NoteMark, NoteReference } from "../../shared";
 import type { BookLayoutSettings } from "./bookLayout";
 
-export type WritingLocale = "de-DE";
+type WritingLocale = "de-DE";
 
 type ManuscriptImportWarningCode =
   | "images"

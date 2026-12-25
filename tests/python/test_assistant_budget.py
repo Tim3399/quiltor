@@ -42,7 +42,6 @@ from quiltor.modules.assistant.ports import (
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
-    WorldTooLargeError,
 )
 
 # Invocations one extraction call makes before it gives up on an invalid reply: the answer
@@ -619,7 +618,7 @@ class ExtractionPartsTests(CompletionBudgetTests):
                             chapter_ids=[chapter_id],
                             mode="world_extraction",
                         )
-                    except (WorldTooLargeError, ChapterTooLongError):
+                    except ChapterTooLongError:
                         self.assertEqual(inference.calls, [])
                         continue
                     sent = self.sent_text(inference)

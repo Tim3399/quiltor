@@ -942,11 +942,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "warning", "identity.login_unavailable", error_type="RuntimeError"
             )
             return self.send_login_unavailable(self.accepted_login_language())
-        # Keep the provider's own tokens on the session. In this deployment the
-        # backup endpoint is guarded by the very issuer this login just went
-        # through, so the access token that came back is already the one that
-        # endpoint asks for -- _backup_token hands it straight on and a hosted
-        # user never sees a second login. Set here rather than passed into
+        # Keep two of the provider's tokens on the session: the refresh token renews
+        # it, the ID token ends it at the provider. The access token is not kept.
+        # Set here rather than passed into the session's creation.
         # The injected identity gateway owns the session store; whether provider
         # tokens are worth keeping is this host's judgement, not the store's.
         # Nobody else can reach the session yet; its cookie goes out below.

@@ -115,16 +115,6 @@ def find_requested_world(
     }
 
 
-def requested_world_exists(
-    paths: config.SQLitePaths, owner_sub: str | None, scope: str, key: str
-) -> bool:
-    """Whether a world of this account was made for this key; no answer is derived from it."""
-
-    return world_catalog.world_db_path(
-        request_world_id(owner_sub, scope, key), paths=paths
-    ).exists()
-
-
 def publish_exclusively(staged: Path, final: Path) -> bool:
     """Give `staged` the name `final`, unless that name exists.
 
@@ -246,6 +236,5 @@ __all__ = [
     "owner_matches",
     "publish_exclusively",
     "request_world_id",
-    "requested_world_exists",
     "stamp_requested_world",
 ]

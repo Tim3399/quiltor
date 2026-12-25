@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { FigureNode } from "../../packages/client/src/modules/story-world/model";
 import { encodeStoryWorldDocument } from "./support/application-api";
 import { putVersioned } from "./support/seed";
+import { presetGermanInterface } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const occupiedMap: FigureNode = {
@@ -88,13 +89,7 @@ async function requestDeletion(page: Page, placeId: string) {
 test("an occupied map cannot be deleted and remains intact after reload", async ({
   page,
 }, testInfo) => {
-  await page.addInitScript(
-    (theme) => {
-      localStorage.setItem("quiltor-theme", theme);
-      localStorage.setItem("quiltor-interface-language", "de");
-    },
-    testInfo.project.name === "regular" ? "dark" : "light",
-  );
+  await presetGermanInterface(page, testInfo.project.name === "regular" ? "dark" : "light");
   const world = await createTestWorld(page, `Karten-Löschschutz ${testInfo.project.name}`);
   const seeded = await seedPlaces(page, world.id);
   await openPlaces(page, world.id);
@@ -141,10 +136,7 @@ test("an empty place is deleted, saved and stays deleted after reload", async ({
     testInfo.project.name === "regular",
     "Persistence is covered in the wide and compact interaction paths.",
   );
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
   const world = await createTestWorld(page, "Leeren Ort löschen");
   await seedPlaces(page, world.id);
   await openPlaces(page, world.id);

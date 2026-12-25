@@ -1,10 +1,10 @@
-import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { editorViewOf } from "../../test/editorViewOf";
 import type { Manuscript } from "./model";
 import { TextWorkspace } from "./TextWorkspace";
-import { figures, historyApi, requireValue, TestProviders } from "./TextWorkspace.testSupport";
+import { figures, historyApi, TestProviders } from "./TextWorkspace.testSupport";
 
 // T-180: while the chapter's version panel is open, the chapter note in the inspector stays
 // editable and is saved: nothing the author types may be shown without being stored.
@@ -37,11 +37,7 @@ function Harness({ onStored }: { onStored: (value: Manuscript) => void }) {
 }
 
 function noteView(container: HTMLElement) {
-  const owner = requireValue(
-    container.querySelector<HTMLElement>('[data-note-owner="chapter:c1"] .cm-editor'),
-    "chapter note editor missing",
-  );
-  return requireValue(EditorView.findFromDOM(owner), "chapter note view missing");
+  return editorViewOf(container.querySelector('[data-note-owner="chapter:c1"] .cm-editor'));
 }
 
 describe("chapter note while the version panel is open (T-180)", () => {

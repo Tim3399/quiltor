@@ -258,7 +258,6 @@ class _PrivacyServer(_LiveServer):
                 session,
                 email=f"{CANARIES['email']}@example.org",
                 name=CANARIES["name"],
-                access_token=CANARIES["oidc_token"],
                 refresh_token=CANARIES["oidc_token"],
                 id_token=CANARIES["oidc_token"],
             )

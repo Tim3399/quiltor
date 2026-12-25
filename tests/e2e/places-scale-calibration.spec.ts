@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { seedExampleWorld } from "./support/example-world";
-import { waitForMapViewport } from "./support/expanded-map-fixture";
+import { mapInView, openHarbourMap, waitForMapViewport } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
 /*
@@ -18,22 +19,8 @@ test.beforeEach(async ({ page }, testInfo) => {
     testInfo.project.name === "compact",
     "The inspector sheet covers the canvas after opening the map out on a phone.",
   );
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
 });
-
-async function openHarbourMap(page: Page) {
-  const world = await seedExampleWorld(page);
-  await page.getByRole("button", { name: "Orte", exact: true }).click();
-  await expect(page.locator(".places-workspace")).toBeVisible();
-  await page.getByRole("button", { name: "Nordhafen aufklappen", exact: true }).first().click();
-  const map = page.locator(`.react-flow__node-placeMap[data-id="${world.ids.figures.nordhafen}"]`);
-  await expect(map).toBeVisible();
-  await waitForMapViewport(page);
-  return world;
-}
 
 async function storedNodes(page: Page, worldId: string): Promise<StoredNode[]> {
   const response = await page.request.get(`/api/state?world=${worldId}`);
@@ -52,37 +39,6 @@ async function startCalibration(page: Page) {
   await page.getByRole("button", { name: "Maßstab von Nordhafen", exact: true }).click();
   await page.getByRole("button", { name: "Auf der Karte messen", exact: true }).click();
   await expect(page.getByText("Maßstab messen: Setze den Anfang der Strecke.")).toBeVisible();
-}
-
-/**
- * Zooms out until the map's picture lies whole inside the free canvas: inside the canvas,
- * left of the inspector. How large the first framing draws it depends on the platform's
- * fonts and chrome (on macOS the picture ran under the inspector), so the points a test
- * plans on the picture are only taken once all of it can be reached.
- */
-async function mapInView(page: Page, mapId: string) {
-  const frame = page.locator(
-    `.react-flow__node-placeMap[data-id="${mapId}"] .place-map-node__frame`,
-  );
-  const canvas = page.locator(".places-flow-area");
-  const inspector = page.locator(".places-inspector");
-  for (let step = 0; step < 6; step += 1) {
-    const picture = await frame.boundingBox();
-    const area = await canvas.boundingBox();
-    if (!picture || !area) throw new Error("The map or the canvas has no screen geometry.");
-    const panel = (await inspector.count()) ? await inspector.boundingBox() : null;
-    const right = Math.min(area.x + area.width, panel ? panel.x : Number.POSITIVE_INFINITY);
-    if (
-      picture.x >= area.x + 8 &&
-      picture.y >= area.y + 8 &&
-      picture.x + picture.width <= right - 8 &&
-      picture.y + picture.height <= area.y + area.height - 8
-    )
-      return;
-    await page.locator(".react-flow__controls-zoomout").click();
-    await waitForMapViewport(page);
-  }
-  throw new Error("The map's picture does not fit the free canvas.");
 }
 
 /** Flow to screen through the viewport's transform. */
@@ -185,7 +141,7 @@ async function applyLength(page: Page, length: string) {
 test("(a) Two clicks across 300 flow units at 3 km make 1 km per 100px, kept after reload", async ({
   page,
 }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   await expect(footerScale(page)).toContainText("0,15 km pro 100px");
   await startCalibration(page);
@@ -205,7 +161,7 @@ test("(a) Two clicks across 300 flow units at 3 km make 1 km per 100px, kept aft
 test("(a2) Zoomed out, the mouse's whole pixels make the scale of the stretch they span", async ({
   page,
 }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   // One step out, as macOS needs to bring the picture clear of the inspector: a flow unit is
   // then 0.83 pixel, and the two ends the mouse can hit are up to 1.2 units off the plan.
@@ -225,7 +181,7 @@ test("(a2) Zoomed out, the mouse's whole pixels make the scale of the stretch th
 test("(a3) The preview marker under the pointer does not swallow the click that sets the end", async ({
   page,
 }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   await startCalibration(page);
   const { a, b } = await stretchOnMap(page, world.id, mapId);
@@ -246,7 +202,7 @@ test("(a3) The preview marker under the pointer does not swallow the click that 
 test("(b) Dragging the same stretch gives the same scale, and Nordhafen stays where it was", async ({
   page,
 }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   const before = await stored(page, world.id, mapId);
   await startCalibration(page);
@@ -275,7 +231,7 @@ test("(b) Dragging the same stretch gives the same scale, and Nordhafen stays wh
 });
 
 test("(c) Two places with a known distance between them set the scale", async ({ page }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   await startCalibration(page);
   for (const id of [world.ids.figures.salzmarkt, world.ids.figures.faehrsteg]) {
@@ -302,7 +258,7 @@ test("(c) Two places with a known distance between them set the scale", async ({
 });
 
 test("(d) Escape leaves the scale as it was", async ({ page }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   await startCalibration(page);
   const { a } = await stretchOnMap(page, world.id, world.ids.figures.nordhafen);
   await page.mouse.click(a.x, a.y);
@@ -400,7 +356,7 @@ async function frameChanged(page: Page, worldId: string, mapId: string, width: n
 test("(f) The corner grip keeps the proportions, the scale follows, distances stay", async ({
   page,
 }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   const distance = await harbourDistance(page, world);
   await selectHarbour(page, world.id, mapId);
@@ -416,7 +372,7 @@ test("(f) The corner grip keeps the proportions, the scale follows, distances st
 test("(g) With Shift the frame distorts, keeps its scale and asks to measure again", async ({
   page,
 }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   await selectHarbour(page, world.id, mapId);
   await dragCorner(page, 200, 0, true);
@@ -431,7 +387,7 @@ test("(g) With Shift the frame distorts, keeps its scale and asks to measure aga
 });
 
 test("(h) One undo takes back both the size and the scale", async ({ page }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   await selectHarbour(page, world.id, mapId);
   await dragCorner(page, 200, 200);
@@ -444,7 +400,7 @@ test("(h) One undo takes back both the size and the scale", async ({ page }) => 
 });
 
 test("(i) Two proportional resizes in a row each recompute without a hint", async ({ page }) => {
-  const world = await openHarbourMap(page);
+  const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
   const distance = await harbourDistance(page, world);
   await selectHarbour(page, world.id, mapId);

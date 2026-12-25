@@ -428,11 +428,6 @@ export function readSeen(holder: DraftHolder): Readonly<Record<string, string>> 
   return readMarks(holder);
 }
 
-/** Whether this draft has been on the screen, in any visit. */
-export function wasSeen(holder: DraftHolder, key: string): boolean {
-  return readMarks(holder)[key] !== undefined;
-}
-
 function forgetMarks(holder: DraftHolder, except: readonly string[]): void {
   const marks = readMarks(holder);
   writeMarks(

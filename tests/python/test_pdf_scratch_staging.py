@@ -12,7 +12,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from collections.abc import Callable
 from functools import lru_cache
@@ -22,11 +21,11 @@ from typing import Any, NoReturn
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
+from staging_age import age
 
 from quiltor.infrastructure.pdf import node_chromium, webkitgtk, webview2, wkwebview
 from quiltor.infrastructure.platform.restore_staging import (
     MARKER,
-    MIN_AGE_SECONDS,
     PDF_PREFIX,
     UNMARKED_MIN_AGE_SECONDS,
     pdf_scratch,
@@ -149,10 +148,6 @@ class PdfScratchStagingTests(unittest.TestCase):
         self.temp = Path(tempfile.mkdtemp(prefix="quiltor-test-606-")).resolve()
         self.addCleanup(shutil.rmtree, self.temp, True)
 
-    def age(self, folder: Path, seconds: float = MIN_AGE_SECONDS + 60) -> None:
-        then = time.time() - seconds
-        os.utime(folder, (then, then))
-
     def files_with_text(self) -> list[Path]:
         return [p for p in self.temp.rglob("*") if p.is_file() and TEXT in p.read_bytes()]
 
@@ -176,7 +171,7 @@ class PdfScratchStagingTests(unittest.TestCase):
         self.assertEqual(len(self.files_with_text()), 1, "the export had not written yet")
         for folder in self.temp.iterdir():
             if folder.is_dir():
-                self.age(folder)
+                age(folder)
         sweep_restore_staging(self.temp)
         self.assertEqual(self.files_with_text(), [])
 
@@ -220,7 +215,7 @@ class PdfScratchStagingTests(unittest.TestCase):
         folder.mkdir()
         (folder / MARKER).write_text('{"pid": 1, "started": null}', encoding="utf-8")
         (folder / "book.pdf").write_bytes(TEXT)
-        self.age(folder, seconds)
+        age(folder, seconds)
         return folder
 
     def test_a_pdf_folder_whose_marker_names_no_start_goes_after_a_week(self):
@@ -247,7 +242,7 @@ class PdfScratchStagingTests(unittest.TestCase):
 
     def test_the_file_of_a_live_export_stays(self):
         with patch.object(tempfile, "tempdir", str(self.temp)), pdf_scratch() as target:
-            self.age(target.parent, UNMARKED_MIN_AGE_SECONDS + 60)
+            age(target.parent, UNMARKED_MIN_AGE_SECONDS + 60)
             sweep_restore_staging(self.temp)
             self.assertTrue(target.is_file())
 
@@ -258,7 +253,7 @@ class PdfScratchStagingTests(unittest.TestCase):
         loose = self.temp / f"{PDF_PREFIX}loose.pdf"
         loose.write_bytes(TEXT)
         for entry in (folder, loose):
-            self.age(entry, UNMARKED_MIN_AGE_SECONDS + 60)
+            age(entry, UNMARKED_MIN_AGE_SECONDS + 60)
         sweep_restore_staging(self.temp)
         self.assertEqual(len(self.files_with_text()), 2)
 

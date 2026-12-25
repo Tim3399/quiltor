@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
-import { seedExampleWorld } from "./support/example-world";
-import { waitForMapViewport } from "./support/expanded-map-fixture";
+import { openHarbourMap, waitForMapViewport } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
 /*
@@ -15,22 +15,8 @@ test.beforeEach(async ({ page }, testInfo) => {
     testInfo.project.name === "compact",
     "The inspector sheet covers the canvas after opening the map out on a phone.",
   );
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
 });
-
-async function openHarbourMap(page: Page) {
-  const world = await seedExampleWorld(page);
-  await page.getByRole("button", { name: "Orte", exact: true }).click();
-  await expect(page.locator(".places-workspace")).toBeVisible();
-  await page.getByRole("button", { name: "Nordhafen aufklappen", exact: true }).first().click();
-  const map = page.locator(`.react-flow__node-placeMap[data-id="${world.ids.figures.nordhafen}"]`);
-  await expect(map).toBeVisible();
-  await waitForMapViewport(page);
-  return { world, map };
-}
 
 async function stored(page: Page, worldId: string, id: string) {
   const response = await page.request.get(`/api/state?world=${worldId}`);

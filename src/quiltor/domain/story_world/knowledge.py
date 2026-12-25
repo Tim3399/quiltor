@@ -74,17 +74,21 @@ def moment_order(timeline: Sequence[Mapping[str, object]], moment_id: object) ->
     return -2
 
 
-def _parts(text: str | None, limit: int = 1400) -> list[str]:
+#: The most characters one part of a chapter carries.
+PART_LIMIT = 1400
+
+
+def _parts(text: str | None) -> list[str]:
     paragraphs = [part.strip() for part in re.split(r"\n\s*\n", text or "") if part.strip()]
     result: list[str] = []
     current = ""
     for paragraph in paragraphs:
-        if current and len(current) + len(paragraph) + 2 > limit:
+        if current and len(current) + len(paragraph) + 2 > PART_LIMIT:
             result.append(current)
             current = ""
-        while len(paragraph) > limit:
-            result.append(paragraph[:limit])
-            paragraph = paragraph[limit:]
+        while len(paragraph) > PART_LIMIT:
+            result.append(paragraph[:PART_LIMIT])
+            paragraph = paragraph[PART_LIMIT:]
         current = f"{current}\n\n{paragraph}".strip()
     if current:
         result.append(current)

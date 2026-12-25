@@ -1,0 +1,11 @@
+/** The answer of a stubbed `fetch`: `body` as JSON. */
+export function response(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json", ...headers },
+  });
+}

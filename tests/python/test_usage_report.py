@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest import mock
 
 import _isolation
+from usage_clock import Clock
 
 from quiltor.hosts.cli import usage_report as cli
 from quiltor.infrastructure.inference.usage_limits_file import MAX_FILE_BYTES
@@ -71,14 +72,6 @@ Month limit per account (* = above 50 %):
      sub-bob    $1.25  $5.00   25.0 %
      sub-dora   $0.00  $5.00  blocked
 """
-
-
-class Clock:
-    def __init__(self, moment: datetime):
-        self.moment = moment
-
-    def __call__(self) -> datetime:
-        return self.moment
 
 
 def _windows(moment: datetime) -> UsageWindows:

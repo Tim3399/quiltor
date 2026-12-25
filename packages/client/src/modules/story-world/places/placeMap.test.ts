@@ -3,7 +3,6 @@ import { de } from "../../../../../../locales/de";
 import en from "../../../../../../locales/en";
 import type { MessageKey } from "../../../i18n";
 import {
-  allMapDistances,
   formatDistance,
   formatScale,
   mapDistance,
@@ -62,36 +61,21 @@ describe("mapDistance", () => {
   });
 });
 
-describe("allMapDistances", () => {
-  it("returns every place pair exactly once with stable ids", () => {
-    expect(
-      allMapDistances([
-        { id: "c", mapX: 0, mapY: 400 },
-        { id: "a", mapX: 0, mapY: 0 },
-        { id: "b", mapX: 300, mapY: 0 },
-      ]),
-    ).toEqual([
-      { id: "distance:a:b", from: "a", to: "b", distance: 300 },
-      { id: "distance:a:c", from: "a", to: "c", distance: 400 },
-      { id: "distance:b:c", from: "b", to: "c", distance: 500 },
-    ]);
-  });
-
-  it("does not create self-distances for a single place", () => {
-    expect(allMapDistances([{ id: "only", mapX: 10, mapY: 20 }])).toEqual([]);
-  });
-});
-
 describe("nearestMapDistances", () => {
   it("shows every available pair when there are fewer than four places", () => {
     const first = { id: "a", mapX: 0, mapY: 0 };
     const second = { id: "b", mapX: 300, mapY: 0 };
-    const points = [{ id: "c", mapX: 0, mapY: 400 }, first, second];
+    const third = { id: "c", mapX: 0, mapY: 400 };
+    const points = [third, first, second];
 
     expect(nearestMapDistances([])).toEqual([]);
     expect(nearestMapDistances([first])).toEqual([]);
-    expect(nearestMapDistances([first, second])).toEqual(allMapDistances([first, second]));
-    expect(nearestMapDistances(points)).toEqual(allMapDistances(points));
+    expect(nearestMapDistances([first, second])).toEqual([mapDistancePair(first, second)]);
+    expect(nearestMapDistances(points)).toEqual([
+      mapDistancePair(first, second),
+      mapDistancePair(first, third),
+      mapDistancePair(second, third),
+    ]);
   });
 
   it("unions each place's three nearest neighbours and deduplicates shared pairs", () => {

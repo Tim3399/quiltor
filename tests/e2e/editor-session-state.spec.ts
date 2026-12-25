@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { mockRequiredWorldDocuments } from "./support/application-api";
+import { returnToWorldSelection } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const longMiddleChapter = [
@@ -164,11 +165,6 @@ async function closeModalChapterDetails(page: Page) {
   if (await details.isVisible()) {
     await details.getByRole("button", { name: "Details schließen" }).click();
   }
-}
-
-async function returnToWorldSelection(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Zur Weltauswahl", exact: true }).click();
 }
 
 async function expectReturnToTextRestoresSession(page: Page, scrollRatio: number) {

@@ -533,7 +533,6 @@ class QueuedJobAfterRoleWithdrawnThroughTheWiringTests(unittest.TestCase):
         )
         application = build_web_application(
             identity=build_identity(True, gateway=gateway),
-            ensure_assistant_installed=False,
             # One level down: the runtime home is the data directory's parent, and a test must
             # not look for (and start) a llama-server in the machine's real temp folder.
             app_directories=make_directories(root / "data"),

@@ -42,7 +42,6 @@ from quiltor.modules.assistant.ports import (
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
-    WorldTooLargeError,
 )
 from tests.python.narrowing import present
 from tests.python.test_assistant_budget import (
@@ -309,9 +308,6 @@ class PerFailureTests(unittest.TestCase):
 
     def test_work_nobody_picks_up_ends_the_job_at_once(self):
         self.check(lambda: ClientEngineFailure("client_unavailable"), 1, "not_picked_up", True)
-
-    def test_a_world_too_large_ends_the_job_at_once(self):
-        self.check(lambda: WorldTooLargeError("world"), 1, "world_too_large", True)
 
     def test_a_failure_before_the_prompt_ends_only_its_group(self):
         # No retry, and not counted as one of two in a row: B, C and D fail, E still runs.

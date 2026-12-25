@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
+import { response } from "../../test/response";
 import { type ApplicationGateway, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
@@ -11,13 +12,6 @@ const REPLY: AssistantReply = {
   sources: [],
 };
 let application: ApplicationGateway;
-
-function response(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function completedJob() {
   return {

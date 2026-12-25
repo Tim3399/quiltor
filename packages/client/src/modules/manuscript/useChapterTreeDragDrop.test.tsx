@@ -1,6 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import type { DragEvent } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { createDataTransfer } from "./dataTransfer.testSupport";
 import type { ManuscriptStructure } from "./model";
 import { CHAPTER_TREE_DRAG_TYPE, useChapterTreeDragDrop } from "./useChapterTreeDragDrop";
 
@@ -22,17 +23,7 @@ const structure: ManuscriptStructure = {
   ],
 };
 
-function transfer() {
-  const values = new Map<string, string>();
-  return {
-    dropEffect: "none",
-    effectAllowed: "uninitialized",
-    getData: vi.fn((type: string) => values.get(type) ?? ""),
-    setData: vi.fn((type: string, value: string) => values.set(type, value)),
-  } as unknown as DataTransfer;
-}
-
-function dragEvent(dataTransfer = transfer()) {
+function dragEvent(dataTransfer = createDataTransfer()) {
   const currentTarget = document.createElement("div");
   return {
     currentTarget,

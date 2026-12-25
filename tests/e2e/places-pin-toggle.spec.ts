@@ -6,6 +6,7 @@ import {
   openExpandedMapWorld,
   placeCardCommand,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const GEOMETRY_TOLERANCE = 1.5;
@@ -29,13 +30,6 @@ async function expectCenterAt(locator: Locator, expected: { x: number; y: number
       );
     })
     .toBeLessThanOrEqual(GEOMETRY_TOLERANCE);
-}
-
-async function useGermanTheme(page: Page, theme: "light" | "dark" = "light") {
-  await page.addInitScript((selected) => {
-    localStorage.setItem("quiltor-theme", selected);
-    localStorage.setItem("quiltor-interface-language", "de");
-  }, theme);
 }
 
 function waitForStoryWorldWrite(page: Page, marker: string) {
@@ -69,7 +63,7 @@ test("A map place toggles between card and pin without moving its anchor", async
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Toggle geometry uses the fixed wide canvas.");
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   const fixture = await mockExpandedMapWorld(page);
   await openExpandedMapWorld(page);
 
@@ -123,7 +117,7 @@ test("A map place toggles between card and pin without moving its anchor", async
 
 test("A permanent pin survives a real backend reload", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Persistence needs one isolated backend world.");
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   const world = await createTestWorld(page, "Stecknadel-Persistenz");
   await page.goto(`/?world=${world.id}`);
   await expect(page.getByLabel("Kapiteltext")).toBeVisible();
@@ -160,7 +154,7 @@ test("A permanent pin keeps pointer-accurate placement and returns as a card", a
     testInfo.project.name !== "wide",
     "Pointer geometry is covered once at the full map size.",
   );
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   const state = expandedMapState();
   Object.assign(node(state, "x-graufurth") ?? {}, { placeDisplay: "pin" });
   const fixture = await mockExpandedMapWorld(page, state);
@@ -216,7 +210,7 @@ test("Compact pin toggles remain keyboard reachable without replacing map action
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "compact", "This scenario owns the compact viewport.");
-  await useGermanTheme(page, "dark");
+  await presetGermanInterface(page, "dark");
   const fixture = await mockExpandedMapWorld(page);
   await openExpandedMapWorld(page);
   const graufurthNode = placeNode(page, "x-graufurth");
@@ -266,7 +260,7 @@ test("A place card lists its display toggle left of the open command, as the pin
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Button geometry uses the fixed wide canvas.");
-  await useGermanTheme(page);
+  await presetGermanInterface(page);
   await mockExpandedMapWorld(page);
   await openExpandedMapWorld(page);
 

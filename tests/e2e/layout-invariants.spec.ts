@@ -10,6 +10,7 @@ import {
   selectMapChild,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { waitForSettledLayout } from "./support/layout-settled";
 import { expect, test } from "./support/transient-network";
 
@@ -37,10 +38,7 @@ async function openWorld(
   page: Page,
   { theme = "light", include }: { theme?: "light" | "dark"; include?: readonly WorldPart[] } = {},
 ) {
-  await page.addInitScript((chosen) => {
-    localStorage.setItem("quiltor-theme", chosen);
-    localStorage.setItem("quiltor-interface-language", "de");
-  }, theme);
+  await presetGermanInterface(page, theme);
   await mockExampleWorld(page, include ? { include } : {});
   await page.goto("/?world=example-world");
   await expect(page.getByRole("contentinfo", { name: "Arbeitsstand" })).toBeVisible();

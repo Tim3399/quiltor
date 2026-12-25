@@ -1,12 +1,7 @@
-import type { Page } from "@playwright/test";
 import { fulfillRevisionConflict } from "./support/application-api";
 import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
+import { returnToWorldSelection } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
-
-async function returnToWorldSelection(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Zur Weltauswahl", exact: true }).click();
-}
 
 for (const failure of ["network", "conflict"] as const) {
   test(`A ${failure} save failure preserves the draft when leaving and allows a later retry`, async ({

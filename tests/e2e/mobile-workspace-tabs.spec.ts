@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "./support/transient-network";
 import { mockExampleWorld } from "./support/example-world";
+import { presetGermanInterface } from "./support/interface";
 
 /*
  * On a phone the app bar holds the five workspace tabs and the assistant button side by
@@ -16,10 +17,7 @@ const world = {
 };
 
 async function openWorld(page: Page) {
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
   await mockExampleWorld(page, { version: "mobile-tabs", world });
   await page.goto("/");
   await page.getByRole("button", { name: "Der gläserne Atlas – Welt öffnen" }).click();

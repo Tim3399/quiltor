@@ -41,11 +41,10 @@ APP_NAME = "Quiltor"
 #: public.app-category.reference or ...education.
 APPLICATION_CATEGORY = "public.app-category.productivity"
 
-#: WKWebView's print operation is the Store build's only PDF route, and WebKit
-#: shipped CSS @page margin boxes -- the book's page numbers -- in Safari 18.2,
-#: which is macOS 15.2. Below that the export loses its page numbering, so this
-#: is a product floor, not just a build setting. Raise it to "15.2" if the
-#: decision goes that way; see quiltor.infrastructure.pdf.wkwebview.
+#: WKWebView's print operation is this build's only PDF route, and WebKit has
+#: `printOperationWithPrintInfo:` since macOS 11.0. The book's page numbers do
+#: not raise this floor: the client writes them into the page itself; see
+#: quiltor.infrastructure.pdf.wkwebview.
 MINIMUM_SYSTEM_VERSION = "11.0"
 
 #: The app speaks German and English in full (locales/de and locales/en),
@@ -150,7 +149,7 @@ def profile(profile_id: str | None = None) -> dict[str, object]:
     return selected
 
 
-def excluded_modules(profile_id: str | None = None) -> list[str]:
+def excluded_modules() -> list[str]:
     """Python packages to keep out of this build.
 
     Playwright ships only where the renderer that needs it is the one being
@@ -165,9 +164,7 @@ def excluded_modules(profile_id: str | None = None) -> list[str]:
     from quiltor.infrastructure import pdf
     from quiltor.infrastructure.platform import system
 
-    selected = profile(profile_id)
-    sandboxed = selected["security"]["sandbox"] not in {"none", "python-environment"}
-    renderer = pdf.desktop_renderer_name(os_name=system.os_name(), sandboxed=sandboxed)
+    renderer = pdf.desktop_renderer_name(os_name=system.os_name())
     if renderer != pdf.SYSTEM_BROWSER:
         return ["playwright"]
     return []

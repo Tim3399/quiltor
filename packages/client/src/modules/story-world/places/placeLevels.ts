@@ -20,9 +20,6 @@ export interface LevelRect {
   height: number;
 }
 
-/** A level's default extent when a place is first expanded, in flow units. */
-const DEFAULT_EXPANDED_SIZE = { width: 640, height: 420 } as const;
-
 /** Somewhere to put a card that carries no anchor yet. */
 const DEFAULT_ANCHOR = { u: 0.5, v: 0.5 } as const;
 
@@ -96,48 +93,9 @@ export function wouldCycle(
   return ancestorsOf(nodes, parentId).some((ancestor) => ancestor.id === placeId);
 }
 
-/** `place` moved onto `parentId`, or unchanged when that would close a loop. */
-export function reparent(
-  nodes: readonly FigureNode[],
-  placeId: string,
-  parentId: string | undefined,
-  anchor?: { u: number; v: number },
-): FigureNode[] {
-  if (wouldCycle(nodes, placeId, parentId)) return nodes as FigureNode[];
-  return nodes.map((node) =>
-    node.id === placeId
-      ? {
-          ...node,
-          parentPlaceId: parentId,
-          ...(anchor ? { mapU: clampUnit(anchor.u), mapV: clampUnit(anchor.v) } : {}),
-        }
-      : node,
-  );
-}
-
 function clampUnit(value: number): number {
   if (!Number.isFinite(value)) return 0;
   return Math.min(1, Math.max(0, value));
-}
-
-/**
- * The rectangle an expanded place occupies on its parent level.
- *
- * The 640 by 420 fallback is kept on purpose: it serves a level without a picture, which
- * has no pixel size a frame could come from, and a scale may still be set on it by
- * measuring (F6). A map with a picture never reaches it, since `isExpandedMap` asks for
- * both sides.
- */
-export function expandedRect(place: FigureNode, host: LevelRect): LevelRect {
-  const width = positive(place.mapWidth) ?? DEFAULT_EXPANDED_SIZE.width;
-  const height = positive(place.mapHeight) ?? DEFAULT_EXPANDED_SIZE.height;
-  const anchor = anchorOf(place);
-  return {
-    x: host.x + anchor.u * host.width - width / 2,
-    y: host.y + anchor.v * host.height - height / 2,
-    width,
-    height,
-  };
 }
 
 /**
@@ -303,30 +261,6 @@ export function scaleForLevel(
 ): MapScale | undefined {
   if (!placeId) return worldScale;
   return nodes.find((node) => node.id === placeId)?.mapScale ?? worldScale;
-}
-
-/**
- * `placeId` and everything beneath it, so deleting a level can take its contents
- * with it instead of stranding them on a parent that no longer exists.
- */
-export function subtreeOf(nodes: readonly FigureNode[], placeId: string): Set<string> {
-  const children = new Map<string, string[]>();
-  for (const node of nodes) {
-    const parent = node.parentPlaceId;
-    if (!parent) continue;
-    children.set(parent, [...(children.get(parent) ?? []), node.id]);
-  }
-  const collected = new Set<string>([placeId]);
-  const pending = [placeId];
-  while (pending.length) {
-    const current = pending.pop() as string;
-    for (const child of children.get(current) ?? []) {
-      if (collected.has(child)) continue;
-      collected.add(child);
-      pending.push(child);
-    }
-  }
-  return collected;
 }
 
 function positive(value: unknown): number | undefined {
