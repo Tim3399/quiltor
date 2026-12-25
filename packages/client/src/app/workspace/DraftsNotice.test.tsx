@@ -334,7 +334,7 @@ describe("a draft the notice has shown", () => {
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(key in readSeen(ADA)).toBe(true);
+    await waitFor(() => expect(key in readSeen(ADA)).toBe(true));
   });
 
   it("of a gone world goes in the next visit, not in the same one (D-650)", async () => {
