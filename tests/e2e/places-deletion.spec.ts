@@ -89,13 +89,7 @@ async function requestDeletion(page: Page, placeId: string) {
 test("an occupied map cannot be deleted and remains intact after reload", async ({
   page,
 }, testInfo) => {
-  await page.addInitScript(
-    (theme) => {
-      localStorage.setItem("quiltor-theme", theme);
-      localStorage.setItem("quiltor-interface-language", "de");
-    },
-    testInfo.project.name === "regular" ? "dark" : "light",
-  );
+  await presetGermanInterface(page, testInfo.project.name === "regular" ? "dark" : "light");
   const world = await createTestWorld(page, `Karten-Löschschutz ${testInfo.project.name}`);
   const seeded = await seedPlaces(page, world.id);
   await openPlaces(page, world.id);
