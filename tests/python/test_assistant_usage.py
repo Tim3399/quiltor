@@ -27,6 +27,7 @@ from quiltor.infrastructure.persistence.assistant_usage import (
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_meter import USAGE_UNAVAILABLE, UsageRefused
 from tests.python.narrowing import present
+from tests.python.usage_clock import Clock
 
 ROOT = Path(__file__).resolve().parents[2]
 CHAIN = ROOT / "contracts/fixtures/persistence/assistant-usage-migration-chain.v1.json"
@@ -42,14 +43,6 @@ def at(text: str) -> datetime:
 
 def month_start(moment: datetime) -> datetime:
     return moment.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-
-
-class Clock:
-    def __init__(self, moment: datetime):
-        self.moment = moment
-
-    def __call__(self) -> datetime:
-        return self.moment
 
 
 def windows_at(moment: datetime) -> UsageWindows:

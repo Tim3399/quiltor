@@ -31,6 +31,7 @@ from quiltor.domain.storyboard.model import (
     default_storyboard_document,
     valid_storyboard_document,
 )
+from tests.python.payload_paths import set_path as _set
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 STORYBOARD_FIXTURES = CONTRACTS / "fixtures" / "application-api" / "storyboards"
@@ -60,16 +61,6 @@ def nested_lists(depth: int) -> list[Any]:
     for _ in range(depth):
         value = [value]
     return value
-
-
-def _set(path: tuple[Any, ...], value: Any) -> Mutation:
-    def mutate(document: dict[str, Any]) -> None:
-        container: Any = document
-        for key in path[:-1]:
-            container = container[key]
-        container[path[-1]] = value
-
-    return mutate
 
 
 def _remove(*path: Any) -> Mutation:

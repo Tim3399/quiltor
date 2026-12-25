@@ -7,7 +7,6 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
@@ -26,23 +25,8 @@ from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocument
 from quiltor.infrastructure.persistence.adapters.place_maps import SQLitePlaceMapRepository
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema, story_world
 from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
+from tests.python.document_fakes import NullObserver, RecordingBackups
 from tests.python.narrowing import present
-
-
-class _Observer:
-    def observe(self, *_args, **_kwargs):
-        return nullcontext()
-
-
-class _Backups:
-    def backup_if_due(self, *_args, **_kwargs):
-        return False
-
-    def mirror_manuscript(self, *_args, **_kwargs):
-        return None
-
-    def mirror_story_world(self, *_args, **_kwargs):
-        return None
 
 
 class _CoordinatedRepository(SQLiteDocumentRepository):
@@ -206,8 +190,8 @@ class ChapterStoryTimePersistenceTests(unittest.TestCase):
         story_world.save(_timeline(), db_path=self.database)
         self.documents = DocumentUseCases(
             SQLiteDocumentRepository(),
-            cast(BackupRepository, _Backups()),
-            cast(UseCaseObserver, _Observer()),
+            cast(BackupRepository, RecordingBackups()),
+            cast(UseCaseObserver, NullObserver()),
             SQLitePlaceMapRepository(),
         )
 
@@ -300,8 +284,8 @@ class ChapterStoryTimePersistenceTests(unittest.TestCase):
 
                 documents = DocumentUseCases(
                     _CoordinatedRepository(first),
-                    cast(BackupRepository, _Backups()),
-                    cast(UseCaseObserver, _Observer()),
+                    cast(BackupRepository, RecordingBackups()),
+                    cast(UseCaseObserver, NullObserver()),
                     SQLitePlaceMapRepository(),
                 )
                 with ThreadPoolExecutor(max_workers=2) as pool:

@@ -26,6 +26,7 @@ from quiltor.infrastructure.platform.restore_staging import (
     start_restore_sweep,
     sweep_restore_staging,
 )
+from tests.python.staging_age import age
 
 SRC = str(Path(restore_staging.__file__).resolve().parents[3])
 
@@ -59,10 +60,6 @@ class RestoreStagingTests(unittest.TestCase):
         self.assertTrue((left / "world.sqlite3").is_file())
         return left
 
-    def age(self, folder: Path, seconds: float = MIN_AGE_SECONDS + 60) -> None:
-        then = time.time() - seconds
-        os.utime(folder, (then, then))
-
     def marked(self, prefix: str, owner: dict[str, object]) -> Path:
         folder = Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp))
         (folder / MARKER).write_text(json.dumps(owner), encoding="utf-8")
@@ -70,28 +67,28 @@ class RestoreStagingTests(unittest.TestCase):
 
     def test_a_hard_end_leaves_the_folder_and_the_next_start_removes_it(self):
         left = self.hard_end("quiltor-restore-")
-        self.age(left)
+        age(left)
         swept = sweep_restore_staging(self.temp)
         self.assertEqual(swept.removed, [left.name])
         self.assertFalse(left.exists())
 
     def test_a_local_restore_folder_goes_the_same_way(self):
         left = self.hard_end("quiltor-local-restore-")
-        self.age(left)
+        age(left)
         swept = sweep_restore_staging(self.temp)
         self.assertEqual(swept.removed, [left.name])
         self.assertFalse(left.exists())
 
     def test_a_fresh_folder_of_a_dead_process_stays(self):
         left = self.hard_end("quiltor-restore-")
-        self.age(left, MIN_AGE_SECONDS - 600)
+        age(left, MIN_AGE_SECONDS - 600)
         self.assertEqual(sweep_restore_staging(self.temp).removed, [])
         self.assertTrue(left.exists())
 
     def test_a_folder_without_marker_stays_and_is_named(self):
         for prefix in ("quiltor-restore-", "quiltor-local-restore-"):
             folder = Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp))
-            self.age(folder)
+            age(folder)
         swept = sweep_restore_staging(self.temp)
         self.assertEqual(swept.removed, [])
         self.assertEqual(len(swept.unmarked), 2)
@@ -99,24 +96,20 @@ class RestoreStagingTests(unittest.TestCase):
 
     def test_an_unmarked_folder_older_than_a_week_goes(self):
         for prefix in ("quiltor-restore-", "quiltor-local-restore-"):
-            self.age(
-                Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp)), UNMARKED_MIN_AGE_SECONDS + 60
-            )
+            age(Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp)), UNMARKED_MIN_AGE_SECONDS + 60)
         swept = sweep_restore_staging(self.temp)
         self.assertEqual(len(swept.removed_unmarked), 2)
         self.assertEqual(list(self.temp.iterdir()), [])
 
     def test_an_unmarked_folder_younger_than_a_week_stays(self):
         folder = Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp))
-        self.age(folder, UNMARKED_MIN_AGE_SECONDS - 600)
+        age(folder, UNMARKED_MIN_AGE_SECONDS - 600)
         self.assertEqual(sweep_restore_staging(self.temp).removed_unmarked, [])
         self.assertTrue(folder.exists())
 
     def test_an_old_unmarked_folder_of_another_prefix_stays(self):
         for prefix in ("quiltor-suite-", "quiltor-restorex-", "other-quiltor-restore-"):
-            self.age(
-                Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp)), UNMARKED_MIN_AGE_SECONDS + 60
-            )
+            age(Path(tempfile.mkdtemp(prefix=prefix, dir=self.temp)), UNMARKED_MIN_AGE_SECONDS + 60)
         self.assertEqual(sweep_restore_staging(self.temp).removed_unmarked, [])
         self.assertEqual(len(list(self.temp.iterdir())), 3)
 
@@ -200,11 +193,11 @@ class RestoreStagingTests(unittest.TestCase):
             with self.subTest(content=content):
                 folder = Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp))
                 (folder / MARKER).write_text(content, encoding="utf-8")
-                self.age(folder, 2 * 24 * 60 * 60)
+                age(folder, 2 * 24 * 60 * 60)
                 dead = sweep_restore_staging(self.temp, alive=lambda _owner: False)
                 self.assertEqual((dead.removed, dead.unmarked, dead.failed), ([], [folder.name], 0))
                 self.assertTrue(folder.exists())
-                self.age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
+                age(folder, UNMARKED_MIN_AGE_SECONDS + 60)
                 late = sweep_restore_staging(self.temp, alive=lambda _owner: True)
                 self.assertEqual(late.removed_unmarked, [folder.name])
                 self.assertFalse(folder.exists())
@@ -216,7 +209,7 @@ class RestoreStagingTests(unittest.TestCase):
         (bad / MARKER).write_text("[" * 200000, encoding="utf-8")
         good = self.marked("quiltor-restore-", {"pid": 1, "started": "gone"})
         for folder in (bad, good):
-            self.age(folder)
+            age(folder)
         swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
         self.assertEqual(
             (swept.removed, swept.unmarked, swept.failed), ([good.name], [bad.name], 0)
@@ -241,7 +234,7 @@ class RestoreStagingTests(unittest.TestCase):
         content = json.dumps({"pid": 1, "started": "gone", "pad": "x" * 5000})
         folder = self.marked("quiltor-restore-", {})
         (folder / MARKER).write_text(content, encoding="utf-8")
-        self.age(folder)
+        age(folder)
         swept = sweep_restore_staging(self.temp, alive=lambda _owner: False)
         self.assertEqual((swept.removed, swept.unmarked), ([], [folder.name]))
 
@@ -260,7 +253,7 @@ class RestoreStagingTests(unittest.TestCase):
 
     def test_an_unreadable_running_owner_keeps_its_folder(self):
         folder = self.marked("quiltor-restore-", {"pid": 4, "started": "1"})
-        self.age(folder)
+        age(folder)
         with patch.object(restore_staging, "process_start", return_value=UNREADABLE):
             self.assertEqual(sweep_restore_staging(self.temp).removed, [])
         self.assertTrue(folder.exists())
@@ -277,19 +270,19 @@ class RestoreStagingTests(unittest.TestCase):
         folder = self.marked(
             "quiltor-restore-", {"pid": os.getpid(), "started": process_start(os.getpid())}
         )
-        self.age(folder)
+        age(folder)
         self.assertEqual(sweep_restore_staging(self.temp).removed, [])
         self.assertTrue(folder.exists())
 
     def test_a_reused_pid_does_not_keep_a_folder(self):
         folder = self.marked("quiltor-restore-", {"pid": os.getpid(), "started": "another start"})
-        self.age(folder)
+        age(folder)
         self.assertEqual(sweep_restore_staging(self.temp).removed, [folder.name])
 
     def test_other_folders_in_the_temp_are_not_touched(self):
         other = Path(tempfile.mkdtemp(prefix="someone-else-", dir=self.temp))
         (other / MARKER).write_text(json.dumps({"pid": 1, "started": "x"}), encoding="utf-8")
-        self.age(other)
+        age(other)
         sweep_restore_staging(self.temp)
         self.assertTrue(other.exists())
 
@@ -310,10 +303,10 @@ class RestoreStagingTests(unittest.TestCase):
     def test_a_sweep_logs_what_it_removed_and_what_it_kept(self):
         events: list[tuple[str, str, dict[str, object]]] = []
         left = self.hard_end("quiltor-restore-")
-        self.age(left)
-        self.age(Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp)))
+        age(left)
+        age(Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp)))
         old = Path(tempfile.mkdtemp(prefix="quiltor-local-restore-", dir=self.temp))
-        self.age(old, UNMARKED_MIN_AGE_SECONDS + 60)
+        age(old, UNMARKED_MIN_AGE_SECONDS + 60)
         real = sweep_restore_staging
         with patch.object(restore_staging, "sweep_restore_staging", lambda: real(self.temp)):
             start_restore_sweep(lambda *event: events.append(event)).join(30)

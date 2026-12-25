@@ -14,6 +14,8 @@ from typing import Any
 import _isolation  # noqa: F401
 
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
+from tests.python.payload_paths import set_path as _set
+from tests.python.payload_paths import step
 
 type Payload = dict[str, Any]
 type Case = Callable[[Payload], object]
@@ -241,29 +243,11 @@ def _node(payload: Payload, node_id: str) -> Payload:
     return next(node for node in payload["nodes"] if node["id"] == node_id)
 
 
-def _step(target: Any, key: Any) -> Any:
-    """One path step; ``"@id"`` picks the list entry with that id, so cases survive reordering."""
-
-    if isinstance(key, str) and key.startswith("@"):
-        return next(entry for entry in target if entry["id"] == key[1:])
-    return target[key]
-
-
-def _set(path: tuple[Any, ...], value: object) -> Case:
-    def apply(payload: Payload) -> None:
-        target: Any = payload
-        for key in path[:-1]:
-            target = _step(target, key)
-        target[path[-1]] = value
-
-    return apply
-
-
 def _drop(path: tuple[Any, ...]) -> Case:
     def apply(payload: Payload) -> None:
         target: Any = payload
         for key in path[:-1]:
-            target = _step(target, key)
+            target = step(target, key)
         del target[path[-1]]
 
     return apply
@@ -273,7 +257,7 @@ def _append(path: tuple[Any, ...], value: object) -> Case:
     def apply(payload: Payload) -> None:
         target: Any = payload
         for key in path:
-            target = _step(target, key)
+            target = step(target, key)
         target.append(deepcopy(value))
 
     return apply

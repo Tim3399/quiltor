@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, cast
 
@@ -25,6 +24,7 @@ from quiltor.application.telemetry import UseCaseObserver
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
 from quiltor.infrastructure.persistence.adapters.place_maps import SQLitePlaceMapRepository
 from quiltor.infrastructure.persistence.sqlite import schema
+from tests.python.document_fakes import NullObserver, RecordingBackups
 
 SHIP = Path(__file__).resolve().parents[2] / "src/quiltor/resources/example_world"
 LANGUAGES = ("de", "en")
@@ -36,22 +36,6 @@ DOCUMENTS: tuple[tuple[str, DocumentKind, str], ...] = (
     ("storyboards", "storyboards", "quiltor.storyboards"),
 )
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-
-
-class _Observer:
-    def observe(self, *_args, **_kwargs):
-        return nullcontext()
-
-
-class _Backups:
-    def backup_if_due(self, *_args, **_kwargs):
-        return False
-
-    def mirror_manuscript(self, *_args, **_kwargs):
-        return None
-
-    def mirror_story_world(self, *_args, **_kwargs):
-        return None
 
 
 def _ship(lang: str) -> dict[str, Any]:
@@ -95,8 +79,8 @@ class ShippedExampleWorldTests(unittest.TestCase):
                 schema.initialize(location.database)
                 documents = DocumentUseCases(
                     SQLiteDocumentRepository(),
-                    cast(BackupRepository, _Backups()),
-                    cast(UseCaseObserver, _Observer()),
+                    cast(BackupRepository, RecordingBackups()),
+                    cast(UseCaseObserver, NullObserver()),
                     SQLitePlaceMapRepository(),
                 )
                 for field, kind, _ in DOCUMENTS:

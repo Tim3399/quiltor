@@ -28,6 +28,7 @@ from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_limits import UsageLimits, parse_usage_limits
 from tests.python.narrowing import present
+from tests.python.usage_clock import Clock
 
 TYPER_AVAILABLE = importlib.util.find_spec("typer") is not None
 
@@ -71,14 +72,6 @@ Month limit per account (* = above 50 %):
      sub-bob    $1.25  $5.00   25.0 %
      sub-dora   $0.00  $5.00  blocked
 """
-
-
-class Clock:
-    def __init__(self, moment: datetime):
-        self.moment = moment
-
-    def __call__(self) -> datetime:
-        return self.moment
 
 
 def _windows(moment: datetime) -> UsageWindows:

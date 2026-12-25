@@ -22,6 +22,7 @@ import _isolation  # noqa: F401
 from quiltor.infrastructure.inference import installer
 from quiltor.infrastructure.platform import restore_staging, system
 from quiltor.infrastructure.platform.adapters import linux, macos
+from tests.python.staging_age import age
 
 SRC = str(Path(restore_staging.__file__).resolve().parents[3])
 #: Two time zones and two locales; every pair differs from the first in one of them or both.
@@ -102,21 +103,17 @@ class _OwnFolders(unittest.TestCase):
         self.temp = Path(tempfile.mkdtemp(prefix="quiltor-test-607-"))
         self.addCleanup(shutil.rmtree, self.temp, True)
 
-    def age(self, folder: Path, seconds: float = restore_staging.MIN_AGE_SECONDS + 60) -> None:
-        then = time.time() - seconds
-        os.utime(folder, (then, then))
-
     def staging_folder(self, started: str) -> Path:
         folder = Path(tempfile.mkdtemp(prefix="quiltor-restore-", dir=self.temp))
         owner = {"pid": os.getpid(), "started": started}
         (folder / restore_staging.MARKER).write_text(json.dumps(owner), encoding="utf-8")
-        self.age(folder)
+        age(folder)
         return folder
 
     def workspace(self, pid: int, token: str, number: int = 1) -> Path:
         folder = self.temp / f".llamacpp-{pid}-{token}-{number:08x}"
         folder.mkdir()
-        self.age(folder)
+        age(folder)
         return folder
 
 
@@ -201,7 +198,7 @@ class MacOwnerTests(_OwnFolders):
 class WorkspaceAgeTests(_OwnFolders):
     def test_a_workspace_goes_only_when_it_is_a_day_old(self):
         young = self.workspace(4242, "a" * 12, 1)
-        self.age(young, restore_staging.MIN_AGE_SECONDS - 600)
+        age(young, restore_staging.MIN_AGE_SECONDS - 600)
         old = self.workspace(4242, "a" * 12, 2)
         with (
             patch.object(installer, "process_start", return_value="another start"),
@@ -213,7 +210,7 @@ class WorkspaceAgeTests(_OwnFolders):
 
     def test_a_workspace_whose_pid_is_gone_goes_at_once(self):
         workspace = self.workspace(4242, "a" * 12)
-        self.age(workspace, 0)
+        age(workspace, 0)
         with patch.object(installer, "process_start", return_value=None):
             installer._sweep_workspaces(self.temp)
         self.assertFalse(workspace.exists())

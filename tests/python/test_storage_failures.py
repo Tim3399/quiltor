@@ -18,6 +18,7 @@ import _isolation  # noqa: F401
 
 from quiltor.delivery.http.errors import for_status, from_exception
 from quiltor.infrastructure.persistence.sqlite import manuscript, revisions, schema
+from tests.python.win32_errors import WIN32_ERRNO, win32_error
 
 SOURCES = Path(__file__).resolve().parents[2] / "src" / "quiltor"
 CONTRACTS = (
@@ -35,30 +36,6 @@ def state(body: str) -> dict:
 
 # On Windows errno.ESTALE is WSAESTALE (10070), a socket code: no file reports it (F-547-7).
 FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
-
-
-# The errno CPython derives on Windows from each Win32 code the tests use (PC/errmap.h).
-WIN32_ERRNO = {
-    **dict.fromkeys((3, 53, 67), errno.ENOENT),
-    **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
-    **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
-    10024: errno.EMFILE,
-}
-
-
-def win32_error(winerror: int, message: str, path: str | None) -> OSError:
-    """A Win32 failure as a failed call builds it, on every platform.
-
-    On Windows this is CPython's own constructor. Elsewhere it ignores `winerror`, so the
-    error is built from the errno Windows would derive (which also picks the subclass) and
-    `winerror` is set by hand; the product reads both.
-    """
-
-    if os.name == "nt":
-        return OSError(None, message, path, winerror)
-    error = OSError(WIN32_ERRNO[winerror], message, path)
-    cast(Any, error).winerror = winerror
-    return error
 
 
 class StorageFailureTests(unittest.TestCase):

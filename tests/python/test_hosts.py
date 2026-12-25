@@ -1,6 +1,5 @@
 """Composition-root boundaries and executable source paths."""
 
-import ast
 import json
 import os
 import subprocess
@@ -11,38 +10,27 @@ from pathlib import Path
 
 import _isolation  # noqa: F401
 
+from tests.python.source_imports import imported_modules, python_files
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGE = REPO_ROOT / "src" / "quiltor"
 HOSTS = PACKAGE / "hosts"
-
-
-def _modules(root: Path) -> list[Path]:
-    return [path for path in sorted(root.rglob("*.py")) if "__pycache__" not in path.parts]
-
-
-def _imports(path: Path) -> set[str]:
-    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names.add(node.module)
-    return names
 
 
 class DependencyDirectionTests(unittest.TestCase):
     def test_non_host_layers_never_import_a_composition_root(self):
         offenders = {}
         for root_name in ("domain", "modules", "infrastructure", "delivery"):
-            for path in _modules(PACKAGE / root_name):
-                hits = sorted(name for name in _imports(path) if name.startswith("quiltor.hosts"))
+            for path in python_files(PACKAGE / root_name):
+                hits = sorted(
+                    name for name in imported_modules(path) if name.startswith("quiltor.hosts")
+                )
                 if hits:
                     offenders[str(path.relative_to(REPO_ROOT))] = hits
         self.assertEqual(offenders, {})
 
     def test_mcp_host_does_not_drag_in_window_or_http_hosts(self):
-        imports = {name for path in _modules(HOSTS / "mcp") for name in _imports(path)}
+        imports = {name for path in python_files(HOSTS / "mcp") for name in imported_modules(path)}
         self.assertFalse(any(name.startswith("quiltor.hosts.desktop") for name in imports))
         self.assertFalse(any(name.startswith("quiltor.hosts.web") for name in imports))
 
