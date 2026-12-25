@@ -296,8 +296,8 @@ No rule is switched off in the configuration.
 
 ### Suppressions
 
-There are nine, all `reportMissingImports`, all for imports of optional platform packages
-that are not installed where the check runs:
+In `src/quiltor` there are nine, all `reportMissingImports`, all for imports of optional
+platform packages that are not installed where the check runs:
 
 - Per line: `webview` in `hosts/desktop/app.py`, `hosts/desktop/bridge/api.py` and
   `infrastructure/pdf/hidden_window.py` (the `desktop` extra); `playwright` in
