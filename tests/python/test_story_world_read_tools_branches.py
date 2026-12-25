@@ -17,6 +17,7 @@ from unittest import mock
 
 import _isolation  # noqa: F401
 
+from quiltor.application.story_world import read_tools
 from quiltor.application.story_world.queries import StoryWorldQueries
 from quiltor.application.story_world.read_tools import (
     MAX_READ_TOOL_CALLS,
@@ -226,11 +227,13 @@ class ReadToolErrorsTest(unittest.TestCase):
         )
 
     def test_a_snapshot_that_cannot_be_copied_is_invalid(self):
-        figures = {**_world(), "lock": threading.Lock()}
-        self.assertEqual(
-            run("get_entity", {"elementId": "ada"}, figures=figures),
-            error("get_entity", "invalid_snapshot"),
-        )
+        lock = {"lock": threading.Lock()}
+        for half in ({"figures": {**_world(), **lock}}, {"manuscript": {**_manuscript(), **lock}}):
+            with self.subTest(half=list(half)):
+                self.assertEqual(
+                    run("get_entity", {"elementId": "ada"}, **half),
+                    error("get_entity", "invalid_snapshot"),
+                )
 
     def test_arguments_must_be_a_mapping_with_only_allowed_and_all_required_keys(self):
         for arguments in (None, ["elementId"], {}, {"elementId": "ada", "apply": True}):
@@ -354,10 +357,12 @@ class ReadToolBatchTest(unittest.TestCase):
         self.assertEqual(
             self.many([{}] * (MAX_READ_TOOL_CALLS + 1)), (error("unknown", "too_many_calls"),)
         )
-        self.assertEqual(
-            self.many([], figures={"lock": threading.Lock()}),
-            (error("unknown", "invalid_snapshot"),),
-        )
+        for half in ("figures", "manuscript"):
+            with self.subTest(half=half):
+                self.assertEqual(
+                    self.many([], **{half: {"lock": threading.Lock()}}),
+                    (error("unknown", "invalid_snapshot"),),
+                )
 
     def test_each_call_of_a_batch_answers_on_its_own(self):
         results = self.many(
@@ -485,6 +490,70 @@ class ReadToolViewsTest(unittest.TestCase):
         self.assertEqual((relationships["count"], relationships["truncated"]), (1, True))
         events = run("find_timeline_events", {"limit": 2}, figures=rich_world())["result"]
         self.assertEqual((events["count"], events["truncated"]), (2, True))
+
+    def test_a_list_is_truncated_only_beyond_its_limit_or_by_a_cut_field(self):
+        """Each query finds exactly two rows."""
+        cut_world, cut_manuscript = rich_world(), _manuscript()
+        cut_world["edges"][0]["label"] = "L" * 161
+        cut_world["timeline"][1]["note"] = "Ada" + "n" * 1_000
+        cut_manuscript["chapters"][1]["title"] = "T" * 241
+        for tool, arguments in (
+            ("get_relationships", {"elementId": "ada"}),
+            ("find_timeline_events", {"query": "Ada"}),
+            ("search_manuscript", {"query": "Ben"}),
+        ):
+            for limit, figures, manuscript, expected in (
+                (2, rich_world(), _manuscript(), (2, False)),
+                (1, rich_world(), _manuscript(), (1, True)),
+                (2, cut_world, cut_manuscript, (2, True)),
+            ):
+                with self.subTest(tool=tool, limit=limit, expected=expected):
+                    result = run(tool, {**arguments, "limit": limit}, figures, manuscript)["result"]
+                    self.assertEqual((result["count"], result["truncated"]), expected)
+
+    def test_every_text_field_is_cut_and_marked_only_beyond_its_length(self):
+        relationship = {"from": 200, "to": 200, "label": 160, "style": 40}
+        for name, view_of, inside, lengths in (
+            (
+                "entity",
+                read_tools._entity_view,
+                None,
+                {"id": 200, "name": 160, "type": 40, "label": 160, "sub": 1_000}
+                | {"diedMomentId": 200},
+            ),
+            ("relationship", read_tools._relationship_view, None, {"id": 200, **relationship}),
+            (
+                "version",
+                read_tools._relationship_view,
+                "versions",
+                {"momentId": 200, **relationship},
+            ),
+            (
+                "moment",
+                read_tools._moment_view,
+                None,
+                {"id": 200, "title": 160, "date": 40, "note": 1_000}
+                | {"precision": 20, "endPrecision": 20},
+            ),
+            (
+                "chunk",
+                read_tools._chunk_view,
+                None,
+                {"id": 320, "kind": 40, "title": 240, "text": 1_400},
+            ),
+            ("target", read_tools._chunk_view, "target", {"workspace": 200, "id": 200}),
+        ):
+            for field, maximum in lengths.items():
+                for length in (maximum, maximum + 1):
+                    with self.subTest(view=name, field=field, length=length):
+                        row: Any = {field: "x" * length}
+                        if inside is not None:
+                            row = {inside: [row] if inside == "versions" else row}
+                        view, truncated = cast(Any, view_of(row))
+                        if inside is not None:
+                            view = view[inside][0] if inside == "versions" else view[inside]
+                        self.assertEqual(view[field], "x" * maximum)
+                        self.assertEqual(truncated, length > maximum)
 
     def test_event_view_keeps_text_fields_and_only_integer_times(self):
         events = run("find_timeline_events", {"query": "Ende"}, figures=rich_world())["result"][

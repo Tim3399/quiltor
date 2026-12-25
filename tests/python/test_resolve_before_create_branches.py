@@ -41,6 +41,8 @@ def world() -> dict[str, Any]:
             {"id": "z1", "name": "Zwilling", "type": "person"},
             {"id": "z2", "name": "Zwilling", "type": "person"},
             "kein Knoten",
+            {"id": "karl", "name": "Karl Brandt", "type": "person"},
+            {"id": "oda", "name": "Oda Brandt", "type": "person"},
         ],
         "edges": [
             {"id": "e1", "from": "ada", "to": "ben", "directed": False, "label": "kennt"},
@@ -133,6 +135,14 @@ CASES: dict[str, tuple[str, object, dict[str, Any], str, str, str | None]] = {
     "element name shared by two": (
         "ensure_element",
         {"name": "Zwilling"},
+        {},
+        "ambiguous",
+        "ambiguous",
+        None,
+    ),
+    "element name part shared by two": (
+        "ensure_element",
+        {"name": "Frau Brandt"},
         {},
         "ambiguous",
         "ambiguous",
@@ -755,6 +765,32 @@ CASES: dict[str, tuple[str, object, dict[str, Any], str, str, str | None]] = {
     ),
 }
 
+OPERATIONS = {
+    "ensure_element": "element",
+    "ensure_relationship": "relationship",
+    "ensure_timeline_moment": "timeline_moment",
+    "ensure_presence": "presence",
+    "ensure_alias": "alias",
+}
+
+# The ids a refusal hands over for the choice; a refused case not named here has none.
+REFUSED_CANDIDATES = {
+    "element name shared by two": ("z1", "z2"),
+    "element name part shared by two": ("karl", "oda"),
+    "element name and alias name two others": ("ada", "ben"),
+    "relationship endpoint ambiguous": ("ben", "z1", "z2"),
+    "relationship endpoint unknown": ("ada",),
+    "relationship to itself": ("ada",),
+    "relationship matching two edges": ("e2", "e3"),
+    "moment title shared by two": ("m2", "m3"),
+    "presence element ambiguous": ("hafen", "z1", "z2"),
+    "presence place is no place": ("ada",),
+    "presence moment unknown": ("ada", "hafen"),
+    "presence matching two rows": ("p2", "p3"),
+    "alias owner ambiguous": ("z1", "z2"),
+    "alias already shared by two": ("z1", "z2"),
+}
+
 
 def decide(target: Any, name: str) -> Any:
     function, candidate, options, *_ = CASES[name]
@@ -782,17 +818,27 @@ def summary(decision: Any) -> tuple[object, ...]:
 
 class DecisionTests(unittest.TestCase):
     def test_every_case_reaches_its_outcome(self) -> None:
-        for name, (_function, _candidate, _options, outcome, status, resolved) in CASES.items():
+        for name, (function, _candidate, _options, outcome, status, resolved) in CASES.items():
             with self.subTest(name):
                 decision = decide(module, name)
                 self.assertEqual(
                     (decision.outcome, decision.proof.status, decision.resolved_id),
                     (outcome, status, resolved),
                 )
+                self.assertEqual(decision.operation, OPERATIONS[function])
                 self.assertEqual(decision.proof.world_revision, REVISION)
                 self.assertEqual(
                     decision.operation_satisfied,
                     outcome in {"existing", "unchanged"} and name != "alias naming another entity",
+                )
+
+    def test_every_refusal_hands_over_its_candidates(self) -> None:
+        refused = {name for name, case in CASES.items() if case[3] in {"invalid", "ambiguous"}}
+        self.assertLessEqual(REFUSED_CANDIDATES.keys(), refused)
+        for name in refused:
+            with self.subTest(name):
+                self.assertEqual(
+                    decide(module, name).proof.candidate_ids, REFUSED_CANDIDATES.get(name, ())
                 )
 
     def test_canonical_payloads(self) -> None:
@@ -973,11 +1019,17 @@ class UnreachableGuardTests(unittest.TestCase):
     def resolved(identifier: str | None) -> Any:
         return SimpleNamespace(status="resolved", resolved_id=identifier, candidates=[])
 
+    def assert_invalid(self, decision: EnsureDecision, operation: str) -> None:
+        self.assertEqual(
+            (decision.operation, decision.outcome, decision.proof.status),
+            (operation, "invalid", "invalid"),
+        )
+
     def test_an_element_resolved_to_an_unknown_node_is_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
         with self.patched(lambda *_args, **_kwargs: self.resolved("ghost")):
             decision: EnsureDecision = module.ensure_element(context, {"name": "Ada Lovelace"})
-        self.assertEqual((decision.outcome, decision.proof.status), ("invalid", "invalid"))
+        self.assert_invalid(decision, "element")
 
     def test_endpoints_resolved_without_an_id_are_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
@@ -985,14 +1037,15 @@ class UnreachableGuardTests(unittest.TestCase):
             relationship = module.ensure_relationship(context, {"from": "ada", "to": "ben"})
             presence = module.ensure_presence(context, {"elementId": "ada", "placeId": "hafen"})
             alias = module.ensure_alias(context, {"elementId": "ada", "alias": "Adi"})
-        for decision in (relationship, presence, alias):
-            self.assertEqual((decision.outcome, decision.proof.status), ("invalid", "invalid"))
+        self.assert_invalid(relationship, "relationship")
+        self.assert_invalid(presence, "presence")
+        self.assert_invalid(alias, "alias")
 
     def test_an_alias_owner_missing_from_the_nodes_is_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
         with self.patched(lambda *_args, **_kwargs: self.resolved("ghost")):
             decision = module.ensure_alias(context, {"elementId": "ada", "alias": "Adi"})
-        self.assertEqual((decision.outcome, decision.proof.status), ("invalid", "invalid"))
+        self.assert_invalid(decision, "alias")
 
 
 if __name__ == "__main__":
