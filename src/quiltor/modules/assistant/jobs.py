@@ -26,7 +26,6 @@ from quiltor.modules.assistant.ports import (
     InferenceValidationError,
     JobStoreFactory,
     TooManyOpenJobs,
-    WorldTooLargeError,
 )
 from quiltor.modules.assistant.usage_meter import UsageMeter, UsageRefused
 
@@ -201,8 +200,6 @@ def classify_assistant_error(exc: Exception) -> str:
         return "timeout"
     if isinstance(exc, InferenceUnavailableError):
         return "runtime_unavailable"
-    if isinstance(exc, WorldTooLargeError):
-        return "world_too_large"
     if isinstance(exc, ChapterTooLongError):
         return "chapter_too_long"
     if isinstance(exc, ExtractionIncompleteError):

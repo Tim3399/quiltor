@@ -30,7 +30,6 @@ from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     InferenceContextTooLargeError,
     TooManyOpenJobs,
-    WorldTooLargeError,
 )
 from tests.python.narrowing import present
 from tests.python.test_assistant_jobs import (
@@ -568,7 +567,8 @@ class ClientJobRunnerTests(unittest.TestCase):
         # T-330: each has its own words in the client, whatever engine ran the job; none of
         # them is "fewer chapters".
         failures = {
-            "world_too_large": WorldTooLargeError("The world state alone leaves no room."),
+            # Nothing raises this one any more; the code is kept for the client (D-741).
+            "world_too_large": ClientEngineFailure("world_too_large"),
             "chapter_too_long": ChapterTooLongError("about 30 parts"),
             "extraction_incomplete": ExtractionIncompleteError("part 3: nothing reached"),
             "extraction_part_failed": ExtractionPartFailedError("part 2: timeout"),
