@@ -23,11 +23,9 @@ from quiltor.domain.story_world import resolve_before_create as module
 from quiltor.domain.story_world.resolve_before_create import (
     EnsureDecision,
     ResolutionProof,
-    StaleResolutionProof,
     WorldResolutionContext,
     build_resolution_context,
     ensure_alias,
-    require_current_world_revision,
 )
 
 REVISION = 3
@@ -963,47 +961,6 @@ class ProofTests(unittest.TestCase):
         self.assertEqual(
             str(caught.exception), "resolution proofs can only be created by the domain resolver"
         )
-        decision = decide(module, "known element by name")
-        for forged in (
-            {"checked": True, "status": "resolved", "world_revision": REVISION},
-            SimpleNamespace(**{**decision.proof.__dict__})
-            if hasattr(decision.proof, "__dict__")
-            else object(),
-            None,
-        ):
-            with self.subTest(forged=type(forged).__name__), self.assertRaises(TypeError) as caught:
-                require_current_world_revision(forged, REVISION)  # pyright: ignore[reportArgumentType]
-            self.assertEqual(
-                str(caught.exception), "an authoritative in-process resolution proof is required"
-            )
-
-    def test_a_proof_built_around_the_constructor_is_still_refused(self) -> None:
-        # Defence in depth: `__post_init__` stops a forged authority, but an object can be
-        # assembled without it. The revision check must look at the authority itself.
-        forged = object.__new__(ResolutionProof)
-        genuine = decide(module, "known element by name").proof
-        for name in ("checked", "status", "mention", "candidate_ids", "world_revision"):
-            object.__setattr__(forged, name, getattr(genuine, name))
-        object.__setattr__(forged, "_authority", object())
-        with self.assertRaises(TypeError) as caught:
-            require_current_world_revision(forged, REVISION)
-        self.assertEqual(
-            str(caught.exception), "an authoritative in-process resolution proof is required"
-        )
-
-    def test_a_proof_must_match_the_current_revision(self) -> None:
-        proof = decide(module, "known element by name").proof
-        require_current_world_revision(proof, REVISION)
-        with self.assertRaises(StaleResolutionProof) as caught:
-            require_current_world_revision(proof, REVISION + 1)
-        self.assertEqual(
-            (caught.exception.checked_revision, caught.exception.current_revision), (3, 4)
-        )
-        self.assertEqual(
-            str(caught.exception), "resolution checked world revision 3, current revision is 4"
-        )
-        with self.assertRaises(ValueError):
-            require_current_world_revision(proof, -1)
 
 
 class UnreachableGuardTests(unittest.TestCase):

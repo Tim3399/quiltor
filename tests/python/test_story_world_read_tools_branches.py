@@ -22,7 +22,6 @@ from quiltor.application.story_world.read_tools import (
     MAX_READ_TOOL_CALLS,
     StoryWorldReadTools,
     execute_read_tool,
-    execute_read_tools,
     read_tool_catalog,
 )
 from tests.python.test_story_world_read_tools import _manuscript, _world
@@ -340,7 +339,7 @@ class ReadToolBatchTest(unittest.TestCase):
     def many(
         self, calls: Any, revision: Any = REVISION, figures: Any = None, manuscript: Any = None
     ) -> Any:
-        return execute_read_tools(
+        return StoryWorldReadTools().execute_many(
             calls,
             manuscript=_manuscript() if manuscript is None else manuscript,
             figures=_world() if figures is None else figures,
