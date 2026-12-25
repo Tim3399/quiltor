@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import type { NoteReference } from "../../shared";
+import { editorViewOf } from "../../test/editorViewOf";
 import type { WorldReferenceCandidate } from "../world-references";
 import { NoteEditor } from "./NoteEditor";
 import { NoteReferenceProvider } from "./NoteReferenceContext";
@@ -51,14 +52,6 @@ function renderNote(
   );
 }
 
-function viewFor(textbox: HTMLElement) {
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  if (!root) throw new Error("CodeMirror root missing");
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
-
 function replaceText(view: EditorView, text: string) {
   act(() => {
     view.dispatch({
@@ -88,7 +81,7 @@ describe("NoteEditor", () => {
       />,
     );
     const editor = screen.getByRole("textbox", { name: "Notiz" });
-    const view = viewFor(editor);
+    const view = editorViewOf(editor);
     expect(view.state.doc.toString()).toBe("Bestehender Gedanke");
     replaceText(view, "Weitergedacht");
     expect(onChange).toHaveBeenCalledWith("Weitergedacht", [], []);
@@ -114,7 +107,7 @@ describe("NoteEditor", () => {
       </I18nProvider>
     );
     const { rerender } = render(note(undefined));
-    const view = viewFor(screen.getByRole("textbox", { name: "Notiz" }));
+    const view = editorViewOf(screen.getByRole("textbox", { name: "Notiz" }));
     view.focus();
     const text = view.contentDOM.querySelector(".cm-line")?.firstChild;
     if (!text) throw new Error("text node missing");
@@ -143,7 +136,7 @@ describe("NoteEditor", () => {
       </I18nProvider>
     );
     const { rerender } = render(note(undefined));
-    const view = viewFor(screen.getByRole("textbox", { name: "Notiz" }));
+    const view = editorViewOf(screen.getByRole("textbox", { name: "Notiz" }));
     view.focus();
     const text = view.contentDOM.querySelector(".cm-line")?.firstChild;
     if (!text) throw new Error("text node missing");
@@ -179,7 +172,7 @@ describe("NoteEditor", () => {
         </NoteReferenceProvider>
       </I18nProvider>,
     );
-    replaceText(viewFor(screen.getByRole("textbox", { name: "Notiz" })), "Neu");
+    replaceText(editorViewOf(screen.getByRole("textbox", { name: "Notiz" })), "Neu");
     expect(second).toHaveBeenCalledWith("Neu", [], []);
     expect(first).not.toHaveBeenCalled();
   });
@@ -195,7 +188,7 @@ describe("NoteEditor", () => {
       />,
     );
     const editor = screen.getByRole("textbox", { name: "Notiz" });
-    const view = viewFor(editor);
+    const view = editorViewOf(editor);
     act(() => view.dispatch({ selection: { anchor: 6, head: 10 } }));
     const boldButton = screen.getByRole("button", { name: "Fett" });
     expect(boldButton).toHaveAttribute("aria-pressed", "false");
@@ -259,7 +252,7 @@ describe("NoteEditor", () => {
       />,
       [harbour],
     );
-    const view = viewFor(screen.getByRole("textbox", { name: "Notiz" }));
+    const view = editorViewOf(screen.getByRole("textbox", { name: "Notiz" }));
     act(() =>
       view.dispatch({
         changes: { from: 0, insert: "X" },
@@ -390,13 +383,13 @@ describe("NoteEditor", () => {
       "place:harbour",
     );
     const focusedEditor = screen.getByRole("textbox", { name: "Notiz für Hafen" });
-    expect(viewFor(focusedEditor).state.doc.toString()).toBe("Alter Gedanke");
-    replaceText(viewFor(focusedEditor), "Neuer Gedanke");
+    expect(editorViewOf(focusedEditor).state.doc.toString()).toBe("Alter Gedanke");
+    replaceText(editorViewOf(focusedEditor), "Neuer Gedanke");
     expect(screen.getAllByRole("textbox")).toHaveLength(2);
     await waitFor(() =>
-      expect(viewFor(screen.getByRole("textbox", { name: "Notiz" })).state.doc.toString()).toBe(
-        "Neuer Gedanke",
-      ),
+      expect(
+        editorViewOf(screen.getByRole("textbox", { name: "Notiz" })).state.doc.toString(),
+      ).toBe("Neuer Gedanke"),
     );
   });
 
@@ -414,7 +407,7 @@ describe("NoteEditor", () => {
     fireEvent.click(screen.getByRole("button", { name: "Im Fokus öffnen" }));
     const dialog = screen.getByRole("dialog", { name: "Notiz · Hafen" });
     const editor = screen.getByRole("textbox", { name: "Notiz für Hafen" });
-    const view = viewFor(editor);
+    const view = editorViewOf(editor);
     act(() => view.focus());
     replaceText(view, "@Haf");
 
@@ -460,7 +453,7 @@ describe("NoteEditor", () => {
       [unnamed, harbour, castle],
     );
     const textbox = screen.getByRole("textbox", { name: "Notiz" });
-    const view = viewFor(textbox);
+    const view = editorViewOf(textbox);
     act(() => view.focus());
     replaceText(view, "@");
     expect(await screen.findByRole("listbox", { name: "Referenz auswählen" })).toBeVisible();
@@ -496,7 +489,7 @@ describe("NoteEditor", () => {
       [harbour],
     );
     const textbox = screen.getByRole("textbox", { name: "Notiz" });
-    const view = viewFor(textbox);
+    const view = editorViewOf(textbox);
     act(() => view.focus());
     replaceText(view, "@Haf");
     expect(await screen.findByRole("option", { name: /Hafen/ })).toBeVisible();
@@ -521,7 +514,7 @@ describe("NoteEditor", () => {
       [imported],
     );
     const textbox = screen.getByRole("textbox", { name: "Notiz" });
-    const view = viewFor(textbox);
+    const view = editorViewOf(textbox);
     act(() => view.focus());
     replaceText(view, "@Haf");
 
@@ -552,7 +545,7 @@ describe("NoteEditor", () => {
       />,
       [harbour],
     );
-    const view = viewFor(screen.getByRole("textbox", { name: "Notiz" }));
+    const view = editorViewOf(screen.getByRole("textbox", { name: "Notiz" }));
     act(() =>
       view.dispatch({
         changes: { from: 2, insert: "x" },
@@ -577,7 +570,7 @@ describe("NoteEditor", () => {
       [renamed],
       onOpenReference,
     );
-    expect(viewFor(screen.getByRole("textbox", { name: "Notiz" })).state.doc.toString()).toBe(
+    expect(editorViewOf(screen.getByRole("textbox", { name: "Notiz" })).state.doc.toString()).toBe(
       "Hafen",
     );
     fireEvent.click(screen.getByRole("button", { name: "Nordhafen" }));
@@ -611,7 +604,7 @@ describe("NoteEditor", () => {
     expect(unavailable).toBeDisabled();
     fireEvent.click(unavailable);
     expect(onOpenReference).not.toHaveBeenCalled();
-    const view = viewFor(screen.getByRole("textbox", { name: "Notiz" }));
+    const view = editorViewOf(screen.getByRole("textbox", { name: "Notiz" }));
     const copied = view.state.sliceDoc(0, 5);
     act(() =>
       view.dispatch({
@@ -665,7 +658,7 @@ describe("NoteEditor", () => {
 
     renderNote(<MetadataNote />, [harbour]);
     fireEvent.click(screen.getByRole("button", { name: "Metadaten aktualisieren" }));
-    const view = viewFor(screen.getByRole("textbox", { name: "Notiz" }));
+    const view = editorViewOf(screen.getByRole("textbox", { name: "Notiz" }));
     act(() =>
       view.dispatch({
         changes: { from: view.state.doc.length, insert: "!" },
@@ -719,7 +712,7 @@ describe("NoteEditor re-render", () => {
       />
     );
     const view = renderNote(editor());
-    const update = vi.spyOn(viewFor(screen.getByRole("textbox", { name: "Notiz" })), "update");
+    const update = vi.spyOn(editorViewOf(screen.getByRole("textbox", { name: "Notiz" })), "update");
 
     view.rerender(
       <I18nProvider>

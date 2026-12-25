@@ -2,6 +2,8 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { editorViewOf } from "../../test/editorViewOf";
+import { TextWorkspace } from "./TextWorkspace";
 import {
   figures,
   historyApi,
@@ -10,14 +12,9 @@ import {
   requireValue,
   TestProviders,
 } from "./TextWorkspace.testSupport";
-import { TextWorkspace } from "./TextWorkspace";
 
 function codeMirrorView(container: HTMLElement) {
-  const root = requireValue(
-    container.querySelector<HTMLElement>(".prose-editor .cm-editor"),
-    "CodeMirror root missing",
-  );
-  return requireValue(EditorView.findFromDOM(root), "CodeMirror view missing");
+  return editorViewOf(container.querySelector(".prose-editor .cm-editor"));
 }
 
 const originalClipboard = navigator.clipboard;

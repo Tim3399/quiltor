@@ -14,6 +14,7 @@ import { SidePanel } from "../../design";
 import { flattenChapterIds, manuscriptStructure } from "./binder/manuscriptTree";
 import { ChapterBinder } from "./ChapterBinder";
 import { chapterPlacement } from "./chapterPlacement";
+import { createDataTransfer } from "./dataTransfer.testSupport";
 import type { Manuscript } from "./model";
 import { requireValue, TestProviders } from "./TextWorkspace.testSupport";
 
@@ -47,16 +48,6 @@ const nestedManuscript: Manuscript = {
     ],
   },
 };
-
-function createDataTransfer() {
-  const values = new Map<string, string>();
-  return {
-    dropEffect: "none",
-    effectAllowed: "uninitialized",
-    getData: vi.fn((type: string) => values.get(type) ?? ""),
-    setData: vi.fn((type: string, value: string) => values.set(type, value)),
-  } as unknown as DataTransfer;
-}
 
 function renderBinder(
   onStructureChange = vi.fn(),

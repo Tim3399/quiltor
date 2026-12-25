@@ -1,10 +1,11 @@
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Suspense, useEffect } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { loadTextWorkspace, type Manuscript } from "../../modules/manuscript";
 import { createDefaultStoryboardState } from "../../modules/storyboard";
+import { editorViewOf } from "../../test/editorViewOf";
 import { useHistoryState } from "./useHistoryState";
 import { WorkspaceSurface } from "./WorkspaceSurface";
 
@@ -62,14 +63,8 @@ function Harness({ chapter = "c1" }: { chapter?: string }) {
   );
 }
 
-function viewOf(element: Element | null | undefined) {
-  const root = element?.closest<HTMLElement>(".cm-editor");
-  const view = root && EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
-const textView = async () => viewOf(await screen.findByLabelText("Kapiteltext"));
-const noteView = () => viewOf(document.querySelector(".note-editor .cm-content"));
+const textView = async () => editorViewOf(await screen.findByLabelText("Kapiteltext"));
+const noteView = () => editorViewOf(document.querySelector(".note-editor .cm-content"));
 const append = (view: EditorView, insert: string) =>
   view.dispatch({
     changes: { from: view.state.doc.length, insert },
@@ -199,7 +194,7 @@ describe("the manuscript behind an editor that is rendered late (T-454)", () => 
       await act(async () => {
         await vi.advanceTimersByTimeAsync(50);
       });
-      const text = viewOf(document.querySelector(".prose-editor .cm-content"));
+      const text = editorViewOf(document.querySelector(".prose-editor .cm-content"));
       // The whole pause passes before the owner renders.
       act(() => {
         append(text, " kam");
