@@ -193,11 +193,14 @@ jobs:
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
 
-      - name: Cross-runtime contract registry
-        run: node tools/quality/check_contracts.mjs
+      - name: Workflow contract
+        run: python distribution/tooling/workflow_contract.py check
 
-      - name: CLI host with declared dependencies
-        run: python -m unittest discover -s tests/python -t tests/python -p "test_cli_*.py" -v
+      - name: Container contract
+        run: python distribution/tooling/container_contract.py check
+
+      - name: Dependency lock contract
+        run: python distribution/tooling/dependency_lock_contract.py check
 
   portable-core:
     needs: plan

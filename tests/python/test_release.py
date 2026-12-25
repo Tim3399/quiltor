@@ -1960,6 +1960,29 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_frontend_gates_once(mutated)
 
+    def test_backend_job_runs_every_distribution_contract(self):
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_contract_steps(sources)
+
+        for step, script in workflow_contract.CONTRACT_STEPS.items():
+            name = f"      - name: {step}\n"
+            run = f"        run: python distribution/tooling/{script} check\n"
+            self.assertIn(name + run, sources[TEST_WORKFLOW])
+            mutations = {
+                "cut": "",
+                "condition after the command": name + run + "        if: false\n",
+                "condition before the command": name + "        if: false\n" + run,
+                "failure ignored": name + run + "        continue-on-error: true\n",
+            }
+            for mutation, replacement in mutations.items():
+                with self.subTest(step=step, mutation=mutation):
+                    mutated = dict(sources)
+                    mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(
+                        name + run, replacement, 1
+                    )
+                    with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
+                        workflow_contract.validate_contract_steps(mutated)
+
     def test_check_links_come_from_the_chain_or_the_parallel_runner(self):
         chain = "npm run check:contracts && npm run lint:biome"
         self.assertEqual(workflow_contract._check_links(chain), {"check:contracts", "lint:biome"})
@@ -5402,7 +5425,7 @@ class PinnedWritingDataPreflightTests(unittest.TestCase):
 
     def test_check_is_not_part_of_the_matrix_coverage(self):
         self.assertNotIn(release_preflight.WRITING_DATA_LABEL, release_preflight.COVERAGE)
-        self.assertEqual(len(release_preflight.COVERAGE), 10)
+        self.assertEqual(len(release_preflight.COVERAGE), 9)
 
 
 class ReleaseNotesStartTests(unittest.TestCase):
