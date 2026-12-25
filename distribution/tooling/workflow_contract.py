@@ -1161,7 +1161,8 @@ OPTIONAL_JOBS = {
             "    if: inputs.llama_conformance == true\n"
             "    permissions:\n"
             "      contents: read\n"
-            "    uses: ./.github/workflows/llama-conformance.yml\n"
+            "    uses: ./.github/workflows/llama-conformance.yml"
+            " # zizmor: ignore[self-repository]\n"
             "    with:\n"
             "      spike: ${{ inputs.llama_spike == true }}\n"
         ),
