@@ -10,7 +10,7 @@ import {
   keepPageDraft,
   listDrafts,
   markSeen,
-  wasSeen,
+  readSeen,
 } from "./draftStore";
 import { fakeLocks } from "./draftTestSupport";
 
@@ -329,12 +329,12 @@ describe("a draft the notice has shown", () => {
     visibility = "hidden";
     show();
     await notice();
-    expect(wasSeen(ADA, key)).toBe(false);
+    expect(key in readSeen(ADA)).toBe(false);
     visibility = "visible";
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(wasSeen(ADA, key)).toBe(true);
+    expect(key in readSeen(ADA)).toBe(true);
   });
 
   it("of a gone world goes in the next visit, not in the same one (D-650)", async () => {
@@ -388,7 +388,7 @@ describe("a draft the notice has shown", () => {
     show([], "tab-1");
     await notice();
     await settle();
-    expect(wasSeen(ADA, key)).toBe(true);
+    expect(key in readSeen(ADA)).toBe(true);
     expect(held.has("quiltor-draft:tab-1")).toBe(true);
     await act(async () => {
       for (const answer of waiting) answer("gone");
@@ -416,12 +416,12 @@ describe("a draft the notice has shown", () => {
     show([], "tab-1");
     await notice();
     await settle();
-    expect(wasSeen(ADA, key)).toBe(false);
+    expect(key in readSeen(ADA)).toBe(false);
     await act(async () => {
       grant();
       await new Promise<void>((done) => setTimeout(done, 0));
     });
-    expect(wasSeen(ADA, key)).toBe(true);
+    expect(key in readSeen(ADA)).toBe(true);
   });
 
   // The Critic's probe ORDER of F-528-7, as a fixed test.
@@ -450,7 +450,7 @@ describe("a draft the notice has shown", () => {
     show([], "tab-1");
     await settle();
     await settle();
-    expect(wasSeen(ADA, key)).toBe(true);
+    expect(key in readSeen(ADA)).toBe(true);
     expect(held.has("quiltor-draft:tab-1")).toBe(true);
     await act(async () => {
       for (const answer of state.pending) answer();
@@ -473,7 +473,7 @@ describe("a draft the notice has shown", () => {
     show([], "tab-1");
     await notice();
     await settle();
-    expect(wasSeen(ADA, key)).toBe(true);
+    expect(key in readSeen(ADA)).toBe(true);
   });
 
   it("lets its lock go in the pagehide event itself (F-528-8)", async () => {
@@ -538,7 +538,7 @@ describe("a draft the notice has shown", () => {
       asked,
     );
     expect(held.has("quiltor-draft:tab-1")).toBe(true);
-    expect(wasSeen(ADA, key)).toBe(true);
+    expect(key in readSeen(ADA)).toBe(true);
   });
 
   it("of a world that is not gone stays, expired and shown", async () => {

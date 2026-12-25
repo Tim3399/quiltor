@@ -80,17 +80,6 @@ export function mapDistancePair(
   };
 }
 
-export function allMapDistances(points: IdentifiedMapPoint[]): MapDistancePair[] {
-  const ordered = [...points].sort((a, b) => a.id.localeCompare(b.id));
-  const distances: MapDistancePair[] = [];
-  for (let fromIndex = 0; fromIndex < ordered.length; fromIndex += 1) {
-    for (let toIndex = fromIndex + 1; toIndex < ordered.length; toIndex += 1) {
-      distances.push(mapDistancePair(ordered[fromIndex], ordered[toIndex]));
-    }
-  }
-  return distances;
-}
-
 export function nearestMapDistances(
   points: IdentifiedMapPoint[],
   neighboursPerPlace = 3,

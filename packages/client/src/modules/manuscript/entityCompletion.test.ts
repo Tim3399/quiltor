@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { normalizeEntityAliasV1 } from "../../shared";
 import type { FigureNode } from "../story-world";
-import { entityCompletion, foldCompletionName, foldName, nameDistance } from "./entityCompletion";
+import { entityCompletion, foldCompletionName, nameDistance } from "./entityCompletion";
 
 const figure = (name: string, id = name.toLowerCase()): FigureNode => ({
   id,
@@ -95,8 +96,12 @@ describe("name completion, one edit per five characters", () => {
     expect(typed).toHaveLength(10);
     expect(twoOfTenEdits).toHaveLength(10);
     expect(threeOfTenEdits).toHaveLength(10);
-    expect(nameDistance(foldName(typed), foldName(twoOfTenEdits), 2)).toBe(2);
-    expect(nameDistance(foldName(typed), foldName(threeOfTenEdits), 3)).toBe(3);
+    expect(
+      nameDistance(normalizeEntityAliasV1(typed), normalizeEntityAliasV1(twoOfTenEdits), 2),
+    ).toBe(2);
+    expect(
+      nameDistance(normalizeEntityAliasV1(typed), normalizeEntityAliasV1(threeOfTenEdits), 3),
+    ).toBe(3);
     expect(suggest(typed, [twoOfTenEdits])).toBe(twoOfTenEdits);
     expect(suggest(typed, [threeOfTenEdits])).toBeNull();
   });
@@ -180,7 +185,7 @@ describe("name completion, silence is the cheaper answer", () => {
 
 describe("name comparison", () => {
   it("folds case, accents, and the ph/f spelling pair", () => {
-    expect(foldName("Müller")).toBe("müller");
+    expect(normalizeEntityAliasV1("Müller")).toBe("müller");
     expect(foldCompletionName("Müller")).toBe("muller");
     expect(foldCompletionName("Straße")).toBe("straße");
     expect(foldCompletionName("Étienne")).toBe("etienne");

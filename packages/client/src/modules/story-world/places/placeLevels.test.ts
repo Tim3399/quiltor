@@ -5,7 +5,6 @@ import {
   anchoredPoint,
   anchorForPoint,
   anchorOf,
-  expandedRect,
   hasLevelContents,
   isExpandedMap,
   levelTrail,
@@ -13,12 +12,10 @@ import {
   mapUnder,
   placementForDrop,
   placesOnLevel,
-  reparent,
   scaleForLevel,
   scaleForPair,
   scaleForPoints,
   spreadAnchor,
-  subtreeOf,
   wouldCycle,
 } from "./placeLevels";
 
@@ -99,28 +96,11 @@ describe("place levels", () => {
       expect(wouldCycle(world, "subura", undefined)).toBe(false);
     });
 
-    it("leaves the world untouched when a move would close a loop", () => {
-      expect(reparent(world, "rom", "subura")).toBe(world);
-    });
-
     it("survives a chain that was already broken", () => {
       const broken = [place("a", { parentPlaceId: "b" }), place("b", { parentPlaceId: "a" })];
       expect(ancestorsOf(broken, "a").map((node) => node.id)).toEqual(["b"]);
       expect(levelTrail(broken, "a").map((node) => node.id)).toEqual(["b", "a"]);
     });
-  });
-
-  it("moves a place onto another level and records where it landed", () => {
-    const moved = reparent(world, "gasthaus", "rom", { u: 0.25, v: 0.75 });
-    const found = moved.find((node) => node.id === "gasthaus");
-    expect(found?.parentPlaceId).toBe("rom");
-    expect([found?.mapU, found?.mapV]).toEqual([0.25, 0.75]);
-  });
-
-  it("clamps an anchor that fell outside its host", () => {
-    const moved = reparent(world, "gasthaus", "rom", { u: -3, v: 42 });
-    const found = moved.find((node) => node.id === "gasthaus");
-    expect([found?.mapU, found?.mapV]).toEqual([0, 1]);
   });
 
   describe("geometry", () => {
@@ -144,21 +124,6 @@ describe("place levels", () => {
         u: 0.5,
         v: 0.5,
       });
-    });
-
-    it("draws an expanded place around its anchor", () => {
-      const rom = world.find((node) => node.id === "rom") as FigureNode;
-      expect(expandedRect({ ...rom, mapWidth: 200, mapHeight: 100 }, host)).toEqual({
-        x: 500,
-        y: 350,
-        width: 200,
-        height: 100,
-      });
-    });
-
-    it("falls back to a default extent, so an expanded place is never invisible", () => {
-      const rect = expandedRect(place("neu", { mapExpanded: true }), host);
-      expect([rect.width, rect.height]).toEqual([640, 420]);
     });
   });
 
@@ -192,16 +157,6 @@ describe("place levels", () => {
       expect(scaleForLevel(scaled, "rom", kilometres)).toEqual(metres);
       expect(scaleForLevel(scaled, undefined, kilometres)).toEqual(kilometres);
     });
-  });
-
-  it("collects everything beneath a level so deleting it strands nothing", () => {
-    expect(subtreeOf(world, "welt")).toEqual(new Set(["welt", "rom", "subura"]));
-    expect(subtreeOf(world, "subura")).toEqual(new Set(["subura"]));
-  });
-
-  it("does not loop forever collecting a broken subtree", () => {
-    const broken = [place("a", { parentPlaceId: "b" }), place("b", { parentPlaceId: "a" })];
-    expect(subtreeOf(broken, "a")).toEqual(new Set(["a", "b"]));
   });
 });
 
