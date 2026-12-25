@@ -1442,7 +1442,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "      - name: Brand and icon tests, none skipped\n",
                 "      - name: Brand and icon tests, none skipped\n        continue-on-error: true\n",
             ),
-            ("no failing exit", "            exit 1\n          fi\n\n      # The whole", "          fi\n\n      # The whole"),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      # The whole",
+                "          fi\n\n      # The whole",
+            ),
             (
                 "continue on error after a blank line",
                 "            exit 1\n          fi\n\n",
@@ -1450,7 +1454,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
             ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
-            ("unchecked install", "--require-hashes --only-binary=:all: -r distribution/brand", "-r distribution/brand"),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/brand",
+                "-r distribution/brand",
+            ),
         ):
             with self.subTest(mutation=label):
                 mutated = dict(sources)
