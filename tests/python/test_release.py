@@ -2063,8 +2063,33 @@ class WorkflowBoundaryTests(unittest.TestCase):
             with self.subTest(workflow=workflow_name, command=command):
                 self.assertIn("cargo --locked ", command)
 
-    def test_every_action_and_runtime_toolchain_is_immutably_locked(self):
+    def test_the_repository_satisfies_the_whole_workflow_contract(self):
         workflow_contract.validate_repository()
+
+    def test_each_validator_of_the_workflow_contract_passes_on_its_own(self):
+        """`validate_repository` stops at its first error; here a second one is named as well."""
+        calls: list[tuple[str, tuple[Any, ...]]] = []
+        validators = {
+            name: value
+            for name, value in vars(workflow_contract).items()
+            if name.startswith("validate_") and name != "validate_repository"
+        }
+
+        def recorder(name: str) -> Any:
+            return lambda *arguments: calls.append((name, arguments))
+
+        with patch.multiple(workflow_contract, **{name: recorder(name) for name in validators}):
+            workflow_contract.validate_repository()
+        self.assertTrue(calls)
+        for name, arguments in calls:
+            with self.subTest(validator=name):
+                validators[name](*arguments)
+
+    def test_no_step_of_the_test_workflow_may_fail_unseen(self):
+        # Also the last check of validate_path_filter, where an earlier error hides it.
+        self.assertNotIn("continue-on-error", TEST_WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_a_mutable_action_reference_is_refused(self):
         locked = workflow_contract.action_lock()
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "mutable"):
             workflow_contract.validate_actions(
