@@ -984,8 +984,8 @@ class _Redirects(urllib.request.HTTPSHandler):
         self.asked.append(req.full_url)
         headers = email.message.Message()
         headers["Location"] = self.locations.pop(0)
-        answer = urllib.response.addinfourl(io.BytesIO(b""), headers, req.full_url, 302)
-        cast(Any, answer).msg = "Found"
+        answer = cast(Any, urllib.response.addinfourl(io.BytesIO(), headers, req.full_url, 302))
+        answer.msg = "Found"
         return answer
 
 
@@ -1006,11 +1006,11 @@ class RefusedRedirectReachesTheStatusRouteTests(unittest.TestCase):
             revision="d" * 40,
         )[installer.DEFAULT_MODEL_FILE]
         network = _Redirects(locations)
+        capabilities = MagicMock()
+        capabilities.is_available.return_value = True
         console = io.StringIO()
         with tempfile.TemporaryDirectory() as tmp:
-            installation = LocalAssistantInstallation(
-                MagicMock(**{"is_available.return_value": True}), home=Path(tmp)
-            )
+            installation = LocalAssistantInstallation(capabilities, home=Path(tmp))
             with (
                 patch.object(
                     transfer,
