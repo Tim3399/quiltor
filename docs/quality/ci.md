@@ -177,7 +177,7 @@ archive.ubuntu.com was unreachable for more than 3.5 h on 2026-11-11 and every L
 (D-176, T-257). `tools/dev/playwright-linux.sh` keeps the `.deb` files of a successful
 `playwright install-deps` in `~/.cache/quiltor-apt`; the workflows restore and save that directory
 with `actions/cache/restore` and `actions/cache/save` under
-`apt-debs-v2-<runner image version>-playwright-<version>`. The key has no fallback, so packages of
+`apt-debs-v2-<image name>-<architecture>-<image version>-playwright-<version>`. The key has no fallback, so packages of
 another image are never restored. The script finds the packages of a run by name against the list
 from before the install, not by modification time: apt gives a downloaded file the Last-Modified
 time of the mirror, so `find -newer` kept nothing and the first run saved an empty entry. Entries
@@ -201,8 +201,15 @@ Two more caches were built and taken out again, because the numbers above do not
 Each restored cache is also a way into the job: whatever a cache entry holds runs or is imported
 there. GitHub scopes entries by ref, so a pull request cannot write what main restores, but fewer
 caches still mean less to keep that way. A restored `.deb` is installed as root, which is why the
-key names image and Playwright version and why a cache entry is only ever written by a run of the
-same ref. `workflow_contract.py` fails if test.yml uses `actions/cache` for anything but the apt
+key names image and Playwright version and why there is no fallback key.
+
+The cache therefore does not reach every run. A run restores an entry that a run of its own ref, of
+its pull request's base branch or of `main` saved, under exactly its key; a new image version is a
+new key. A pull request that was green earlier on the same image survives an outage. A pull request
+opened during one, and any ref right after an image roll-out, is red as before. `release-gate` in
+release.yml and layout-audit.yml run the same script without restoring a cache.
+
+`workflow_contract.py` fails if test.yml uses `actions/cache` for anything but the apt
 packages, or any `cache:` other than npm; adding one means measuring it first and changing that
 rule with it.
 

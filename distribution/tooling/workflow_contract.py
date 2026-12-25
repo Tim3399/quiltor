@@ -793,6 +793,98 @@ def _linux_steps(job: str) -> list[str] | None:
     return [step for step in steps if "if: runner.os != 'Linux'" not in step]
 
 
+# The steps around the apt cache, held whole: a dropped step, a `restore-keys`, another key or
+# directory would leave the jobs green until the day the mirror does not answer (T-257).
+APT_CACHE_KEY_RUN = (
+    '        run: echo "key=apt-debs-v2-${ImageOS:-unknown}-${RUNNER_ARCH:-unknown}-'
+    "${ImageVersion:-unknown}-playwright-$(node -p "
+    "\"require('@playwright/test/package.json').version\")\" >> \"$GITHUB_OUTPUT\"\n"
+)
+APT_CACHE_WITH = (
+    "        with:\n"
+    "          path: ~/.cache/quiltor-apt\n"
+    "          key: ${{ steps.apt-cache-key.outputs.key }}\n"
+)
+APT_BLOCK_STEP = (
+    "      - name: Block the Ubuntu archives (test of the apt cache)\n"
+    "        if: inputs.block_ubuntu_mirror\n"
+    "        run: |\n"
+    "          sudo tee -a /etc/hosts >/dev/null <<'HOSTS'\n"
+    "          127.0.0.1 archive.ubuntu.com\n"
+    "          127.0.0.1 azure.archive.ubuntu.com\n"
+    "          127.0.0.1 security.ubuntu.com\n"
+    "          127.0.0.1 ports.ubuntu.com\n"
+    "          HOSTS\n"
+)
+PLAYWRIGHT_LINUX_CACHE_EVIDENCE = (
+    "  'APT::Keep-Downloaded-Packages \"true\";' |\n",
+    'CACHE_DIR="${QUILTOR_APT_CACHE:-$HOME/.cache/quiltor-apt}"\n',
+    'has_cache() {\n  compgen -G "$CACHE_DIR/*.deb" >/dev/null\n}\n',
+    '  has_cache || return 1\n  sudo dpkg --configure -a\n'
+    '  sudo dpkg --skip-same-version --install "$CACHE_DIR"/*.deb\n}\n',
+    "  if has_cache; then\n"
+    '    echo "::warning::apt did not finish within ${FIRST_LIMIT}s; installing the packages of the cache"\n'
+    "    install_from_cache\n"
+    "    npx playwright install chromium\n"
+    "    exit 0\n"
+    "  fi\n",
+)
+
+
+def _bare_steps(job: str) -> list[str]:
+    """The job's steps without blank and comment lines; a key after those still belongs to one."""
+
+    return [
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not line.startswith("      #")
+        )
+        for step in _steps(job)
+    ]
+
+
+def _require_apt_cache_steps(workflow: str, name: str, job: str) -> None:
+    """Name the key, restore, (block,) install, count and save: each whole, in this order."""
+
+    linux = "        if: runner.os == 'Linux'\n"
+    condition = "" if workflow == "test.yml" else linux
+    guard = PLAYWRIGHT_LINUX_SAVE_GUARD
+    if condition:
+        guard = f"runner.os == 'Linux' && {guard}"
+    expected = [
+        "      - name: Name the apt package cache\n        id: apt-cache-key\n"
+        + condition
+        + APT_CACHE_KEY_RUN,
+        "      - name: Restore the apt package cache\n        id: apt-cache\n"
+        + condition
+        + "        uses: actions/cache/restore@PIN\n"
+        + APT_CACHE_WITH,
+        *([APT_BLOCK_STEP] if workflow == "test.yml" else []),
+        f"        run: bash {PLAYWRIGHT_LINUX}\n",
+        "      - name: Count the kept apt packages\n        id: apt-kept\n"
+        + condition
+        + "        run: echo \"count=$(find ~/.cache/quiltor-apt -name '*.deb' 2>/dev/null"
+        ' | wc -l)" >> "$GITHUB_OUTPUT"\n',
+        "      - name: Save the apt package cache\n"
+        f"        if: {guard}\n"
+        "        uses: actions/cache/save@PIN\n" + APT_CACHE_WITH,
+    ]
+    steps = [re.sub(r"@[0-9a-f]{40}[^\n]*", "@PIN", step) for step in _bare_steps(job)]
+    position = 0
+    for wanted in expected:
+        whole = wanted.startswith("      - ")
+        for index in range(position, len(steps)):
+            if steps[index] == wanted if whole else wanted in steps[index]:
+                position = index + 1
+                break
+        else:
+            raise WorkflowContractError(
+                f"{workflow}:{name} must keep the apt package cache steps whole and in order; "
+                f"missing, changed or out of place: {wanted.strip().splitlines()[0]}"
+            )
+
+
 def validate_linux_playwright_install(sources: dict[Path, str], script: str | None = None) -> None:
     """
     On Ubuntu, Chromium's apt packages install with a time limit and exactly one mirror switch.
@@ -825,6 +917,8 @@ def validate_linux_playwright_install(sources: dict[Path, str], script: str | No
                         f"{path.name}:{name} must save the apt package cache only when the "
                         f"install kept packages ({PLAYWRIGHT_LINUX_SAVE_GUARD})"
                     )
+            if path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS and f"bash {PLAYWRIGHT_LINUX}" in job:
+                _require_apt_cache_steps(path.name, name, job)
             steps = _linux_steps(job)
             if steps is None:
                 continue
@@ -839,6 +933,12 @@ def validate_linux_playwright_install(sources: dict[Path, str], script: str | No
         if evidence not in text:
             raise WorkflowContractError(
                 f"{PLAYWRIGHT_LINUX} must bound apt and fail after one mirror switch: "
+                + evidence.strip().splitlines()[0]
+            )
+    for evidence in PLAYWRIGHT_LINUX_CACHE_EVIDENCE:
+        if evidence not in text:
+            raise WorkflowContractError(
+                f"{PLAYWRIGHT_LINUX} must keep apt's packages and install them when apt fails: "
                 + evidence.strip().splitlines()[0]
             )
     if len(re.findall(r'\binstall_deps "\$', text)) != 2:
@@ -2115,16 +2215,7 @@ def validate_brand_tests_run(
     frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
     if re.search(r"^    continue-on-error:", frontend, re.MULTILINE):
         raise WorkflowContractError("the frontend job may not continue on an error")
-    # Blank and comment lines of the job do not belong to a step; a key after them does.
-    steps = (
-        "".join(
-            line
-            for line in step.splitlines(keepends=True)
-            if line.strip() and not line.startswith("      #")
-        )
-        for step in _steps(frontend)
-    )
-    if BRAND_TESTS_STEP not in steps:
+    if BRAND_TESTS_STEP not in _bare_steps(frontend):
         raise WorkflowContractError(
             "the frontend job must run the brand and icon tests in their hash-checked "
             "environment and fail on a failed or skipped test: its step differs from "

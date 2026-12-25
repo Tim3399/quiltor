@@ -1502,6 +1502,112 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_linux_playwright_install(mutated, script)
 
+    def test_the_apt_cache_fallback_can_be_neither_dropped_nor_widened(self):
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        baselines = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+        key_line = "          key: ${{ steps.apt-cache-key.outputs.key }}\n"
+        restore = re.compile(
+            r"      - name: Restore the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
+        )
+        block = re.compile(
+            r"      - name: Block the Ubuntu archives.*?          HOSTS\n", re.DOTALL
+        )
+
+        def changed(path, change):
+            mutated = dict(sources)
+            mutated[path] = change(mutated[path])
+            self.assertNotEqual(mutated[path], sources[path])
+            return mutated
+
+        def after_install(source):
+            step = restore.search(source).group(0)
+            run = "        run: bash tools/dev/playwright-linux.sh\n"
+            return source.replace(step, "", 1).replace(run, run + step, 1)
+
+        workflows = {
+            "restore gone from one job": changed(TEST_WORKFLOW, lambda s: restore.sub("", s, 1)),
+            "restore gone from both jobs": changed(TEST_WORKFLOW, lambda s: restore.sub("", s)),
+            "restore gone from the baselines": changed(baselines, lambda s: restore.sub("", s)),
+            "a fallback key": changed(
+                TEST_WORKFLOW,
+                lambda s: restore.sub(r"\g<0>          restore-keys: apt-debs-v2-\n", s, 1),
+            ),
+            "a fallback key in the baselines": changed(
+                baselines,
+                lambda s: restore.sub(r"\g<0>          restore-keys: apt-debs-\n", s),
+            ),
+            "another restore key": changed(
+                TEST_WORKFLOW,
+                lambda s: restore.sub(
+                    lambda m: m.group(0).replace(key_line, "          key: apt-debs\n"), s, 1
+                ),
+            ),
+            "restore after the install": changed(TEST_WORKFLOW, after_install),
+            "no image version in the key": changed(
+                TEST_WORKFLOW, lambda s: s.replace("-${ImageVersion:-unknown}", "")
+            ),
+            "no architecture in the key": changed(
+                TEST_WORKFLOW, lambda s: s.replace("-${RUNNER_ARCH:-unknown}", "")
+            ),
+            "no way to test the cache": changed(TEST_WORKFLOW, lambda s: block.sub("", s)),
+        }
+        for label, mutated in workflows.items():
+            with self.subTest(mutation=label):
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "apt package cache"
+                ):
+                    workflow_contract.validate_linux_playwright_install(mutated, script)
+
+        for label, original, replacement in (
+            ("dead cache branch", "  if has_cache; then\n", "  if false; then\n"),
+            ("never a cache", 'compgen -G "$CACHE_DIR/*.deb" >/dev/null', "false"),
+            ("downloads not kept", "  'APT::Keep-Downloaded-Packages \"true\";' |", "  'x' |"),
+            ("another directory", "$HOME/.cache/quiltor-apt", "$HOME/.cache/other"),
+            ("dpkg failure swallowed", '"$CACHE_DIR"/*.deb\n', '"$CACHE_DIR"/*.deb || echo x\n'),
+        ):
+            with self.subTest(mutation=label):
+                self.assertIn(original, script)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "install them when apt fails"
+                ):
+                    workflow_contract.validate_linux_playwright_install(
+                        sources, script.replace(original, replacement, 1)
+                    )
+
+    def test_a_run_that_keeps_no_package_of_a_full_archive_still_installs_the_browser(self):
+        # F-257s1-4: `ls | head` under pipefail ended the script with 141.
+        bash = find_bash()
+        if bash is None:
+            self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
+        probe = subprocess.run(
+            [bash, "-c", "find . -maxdepth 0 -printf x"], capture_output=True, check=False
+        )
+        if probe.returncode != 0:
+            self.skipTest("the script runs on Ubuntu and needs GNU find")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "archives").mkdir()
+            for number in range(2000):
+                name = f"already-on-the-image-with-a-long-name-{number}_1.2.3_amd64.deb"
+                (root / "archives" / name).touch()
+            script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+            script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
+            (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
+            # sudo runs what only reads or copies; apt's configuration and apt itself are skipped.
+            stubs = (
+                'sudo() { case "$1" in tee) cat >/dev/null ;; env) return 0 ;; *) "$@" ;; esac; }\n'
+                'npx() { echo "browser: $*"; }\n'
+                "export -f sudo npx\n"
+                "QUILTOR_APT_CACHE=cache bash install.sh\n"
+            )
+            run = subprocess.run(
+                [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
+            )
+        self.assertIn("Kept 0 packages", run.stdout)
+        self.assertEqual(run.returncode, 0, run.stdout[-500:] + run.stderr[-500:])
+        self.assertIn("browser: playwright install chromium", run.stdout)
+
     def test_linux_browser_jobs_never_save_an_empty_apt_package_cache(self):
         # An empty entry blocked its key for good: the first run kept 0 packages (D-257-F1).
         sources = workflow_contract._workflow_sources()

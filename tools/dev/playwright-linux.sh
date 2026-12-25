@@ -18,7 +18,8 @@
 # A mirror that is not reachable at all (archive.ubuntu.com was down for more than 3.5 h on
 # 2026-11-11, D-176) fails both attempts and used to turn every Linux slot red. The .deb files
 # of a successful install are therefore kept in QUILTOR_APT_CACHE, which the workflows restore
-# and save with actions/cache under a key of runner image and Playwright version. When the first
+# and save with actions/cache under a key of runner image (name, version, architecture) and
+# Playwright version. When the first
 # attempt fails and that directory holds packages, they are installed from it with dpkg and no
 # network: the very same files, so the same fonts and the same rendering. Without a cache the
 # mirror switch below still applies. A cache from a different image is never restored, because
@@ -76,7 +77,8 @@ save_to_cache() {
   echo "Kept $kept packages in $CACHE_DIR for the next run"
   if [ "$kept" -eq 0 ]; then
     echo "::warning::no downloaded package was found in $ARCHIVES; the apt cache stays empty"
-    sudo ls -la --time-style=full-iso "$ARCHIVES" | head -20
+    # sed reads all of it: head would close the pipe early, and pipefail would end the script.
+    sudo ls -la --time-style=full-iso "$ARCHIVES" | sed -n '1,20p'
     apt-config dump | grep -iE 'Keep-Downloaded|Clean' || echo "(no clean or keep rule in apt's configuration)"
   fi
 }
