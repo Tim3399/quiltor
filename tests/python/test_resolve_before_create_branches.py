@@ -791,6 +791,59 @@ REFUSED_CANDIDATES = {
     "alias already shared by two": ("z1", "z2"),
 }
 
+# What a refusal names as its subject; a refused case not listed here names nothing.
+REFUSED_MENTIONS = {
+    "Clara": (
+        "element aliases not a list",
+        "element alias a number",
+        "element alias blank",
+        "element alias source unknown",
+        "element alias source not a string",
+        "element type unknown",
+        "element type not a string",
+    ),
+    "Zwilling": ("element name shared by two", "alias already shared by two"),
+    "Frau Brandt": ("element name part shared by two",),
+    "Ada Lovelace": ("element name and alias name two others",),
+    "  -> ben": ("relationship from blank",),
+    "ada -> ben": (
+        "relationship directed a string",
+        "relationship label a number",
+        "relationship style unknown",
+        "relationship style not a string",
+    ),
+    "Zwilling -> ben": ("relationship endpoint ambiguous",),
+    "ada -> Niemand": ("relationship endpoint unknown",),
+    "Ada Lovelace -> Ada": ("relationship to itself",),
+    "hafen -> ben": ("relationship matching two edges",),
+    "turm -> ada": ("relationship matching an edge without id",),
+    "Sturm": (
+        "moment date a number",
+        "moment note a number",
+        "moment time a string",
+        "moment time unsafe",
+        "moment end time a bool",
+        "moment ends before it starts",
+        "moment precision unknown",
+        "moment precision not a string",
+        "moment end precision unknown",
+        "moment end precision not a string",
+    ),
+    "m9": ("moment unknown id without title",),
+    "Fest": ("moment title shared by two",),
+    "Ohne Kennung": ("moment matching one without id",),
+    " @ hafen": ("presence element blank",),
+    "ada @ hafen [ ]": ("presence moment blank",),
+    "Zwilling @ hafen": ("presence element ambiguous",),
+    "ada @ Benedikt": ("presence place is no place",),
+    "ada @ hafen [m9]": ("presence moment unknown",),
+    "ben @ hafen": ("presence matching two rows",),
+    "hafen @ turm": ("presence matching a row without id",),
+    "Adi": ("alias owner blank", "alias source unknown", "alias source not a string"),
+    "Zwei": ("alias owner ambiguous",),
+    "Keiner": ("alias owner unknown",),
+}
+
 
 def decide(target: Any, name: str) -> Any:
     function, candidate, options, *_ = CASES[name]
@@ -832,14 +885,15 @@ class DecisionTests(unittest.TestCase):
                     outcome in {"existing", "unchanged"} and name != "alias naming another entity",
                 )
 
-    def test_every_refusal_hands_over_its_candidates(self) -> None:
+    def test_every_refusal_names_its_subject_and_hands_over_its_candidates(self) -> None:
         refused = {name for name, case in CASES.items() if case[3] in {"invalid", "ambiguous"}}
-        self.assertLessEqual(REFUSED_CANDIDATES.keys(), refused)
+        mentions = {name: mention for mention, names in REFUSED_MENTIONS.items() for name in names}
+        self.assertLessEqual(REFUSED_CANDIDATES.keys() | mentions.keys(), refused)
         for name in refused:
             with self.subTest(name):
-                self.assertEqual(
-                    decide(module, name).proof.candidate_ids, REFUSED_CANDIDATES.get(name, ())
-                )
+                proof = decide(module, name).proof
+                self.assertEqual(proof.mention, mentions.get(name, ""))
+                self.assertEqual(proof.candidate_ids, REFUSED_CANDIDATES.get(name, ()))
 
     def test_canonical_payloads(self) -> None:
         self.assertEqual(
@@ -1019,17 +1073,18 @@ class UnreachableGuardTests(unittest.TestCase):
     def resolved(identifier: str | None) -> Any:
         return SimpleNamespace(status="resolved", resolved_id=identifier, candidates=[])
 
-    def assert_invalid(self, decision: EnsureDecision, operation: str) -> None:
+    def assert_invalid(self, decision: EnsureDecision, operation: str, mention: str) -> None:
+        proof = decision.proof
         self.assertEqual(
-            (decision.operation, decision.outcome, decision.proof.status),
-            (operation, "invalid", "invalid"),
+            (decision.operation, decision.outcome, proof.status, proof.mention),
+            (operation, "invalid", "invalid", mention),
         )
 
     def test_an_element_resolved_to_an_unknown_node_is_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
         with self.patched(lambda *_args, **_kwargs: self.resolved("ghost")):
             decision: EnsureDecision = module.ensure_element(context, {"name": "Ada Lovelace"})
-        self.assert_invalid(decision, "element")
+        self.assert_invalid(decision, "element", "Ada Lovelace")
 
     def test_endpoints_resolved_without_an_id_are_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
@@ -1037,15 +1092,15 @@ class UnreachableGuardTests(unittest.TestCase):
             relationship = module.ensure_relationship(context, {"from": "ada", "to": "ben"})
             presence = module.ensure_presence(context, {"elementId": "ada", "placeId": "hafen"})
             alias = module.ensure_alias(context, {"elementId": "ada", "alias": "Adi"})
-        self.assert_invalid(relationship, "relationship")
-        self.assert_invalid(presence, "presence")
-        self.assert_invalid(alias, "alias")
+        self.assert_invalid(relationship, "relationship", "ada -> ben")
+        self.assert_invalid(presence, "presence", "ada @ hafen")
+        self.assert_invalid(alias, "alias", "Adi")
 
     def test_an_alias_owner_missing_from_the_nodes_is_invalid(self) -> None:
         context = build_resolution_context(world(), REVISION)
         with self.patched(lambda *_args, **_kwargs: self.resolved("ghost")):
             decision = module.ensure_alias(context, {"elementId": "ada", "alias": "Adi"})
-        self.assert_invalid(decision, "alias")
+        self.assert_invalid(decision, "alias", "Adi")
 
 
 if __name__ == "__main__":

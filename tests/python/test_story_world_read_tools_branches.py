@@ -598,6 +598,15 @@ class ReadToolViewsTest(unittest.TestCase):
         self.assertEqual(default["phase"], "at")
         self.assertEqual(default["entities"]["ben"], {"alive": "unknown", "location": "harbor"})
 
+    def test_world_state_is_truncated_by_a_cut_relationship_field(self):
+        world = _world()
+        for length, truncated in ((160, False), (161, True)):
+            with self.subTest(length=length):
+                world["edges"][0]["label"] = "L" * length
+                result = run("get_world_state", {"momentId": "start"}, figures=world)["result"]
+                self.assertEqual(result["relationships"]["bond"]["label"], "L" * 160)
+                self.assertEqual(result["truncated"], truncated)
+
     def test_world_state_marks_more_than_twelve_entities_as_truncated(self):
         world = _world()
         world["nodes"] += [
