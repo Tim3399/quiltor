@@ -1,11 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import type { ButtonHTMLAttributes, ComponentType, ReactNode } from "react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { editorViewOf } from "../../test/editorViewOf";
 import { createDefaultStoryboardState, type StoryboardState } from "./model";
 import { StoryboardWorkspace } from "./StoryboardWorkspace";
 
@@ -75,14 +75,6 @@ function ControlledStoryboard({ onChange }: { onChange: (state: StoryboardState)
   );
 }
 
-function editorView(textbox: HTMLElement) {
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  if (!root) throw new Error("CodeMirror root missing");
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
-
 describe("Storyboard workspace review guards", () => {
   it("creates a visually lean, directly editable Note card", () => {
     const onChange = vi.fn();
@@ -115,7 +107,7 @@ describe("Storyboard workspace review guards", () => {
     );
 
     act(() => {
-      const view = editorView(textbox);
+      const view = editorViewOf(textbox);
       view.dispatch({
         changes: { from: 0, to: view.state.doc.length, insert: "Vielleicht endet es anders" },
         selection: { anchor: "Vielleicht endet es anders".length },

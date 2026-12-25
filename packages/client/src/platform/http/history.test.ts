@@ -3,17 +3,11 @@ import chapterTimeline from "../../../../../contracts/fixtures/application-api/h
 import historyLog from "../../../../../contracts/fixtures/application-api/history/log.v1.json";
 import restoreRequest from "../../../../../contracts/fixtures/application-api/history/restore-request.v1.json";
 import restoreResponse from "../../../../../contracts/fixtures/application-api/history/restore-response.v1.json";
+import { response } from "../../test/response";
 import { createHistoryHttpGateway } from "./history";
 import { createHttpApplicationState } from "./request";
 
 const WORLD_ID = "world with / reserved?";
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 afterEach(() => vi.unstubAllGlobals());
 

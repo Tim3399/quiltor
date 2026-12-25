@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { response } from "../../test/response";
 import { createManuscriptImportHttpGateway } from "./manuscriptImport";
 
 const source = {
@@ -44,13 +45,6 @@ const preview = {
   warnings: [{ code: "comments", count: 2 }],
 };
 
-function json(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
-
 afterEach(() => vi.unstubAllGlobals());
 
 describe("manuscript import HTTP gateway", () => {
@@ -62,7 +56,7 @@ describe("manuscript import HTTP gateway", () => {
   ])("accepts a consistent %s preview", async (fileName, format) => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(json({ ok: true, preview: { ...preview, fileName, format } })),
+      vi.fn().mockResolvedValue(response({ ok: true, preview: { ...preview, fileName, format } })),
     );
 
     await expect(
@@ -73,9 +67,9 @@ describe("manuscript import HTTP gateway", () => {
   it("encodes DOCX bytes and sends the exact reviewed selection and stable request id", async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(json({ ok: true, preview }))
+      .mockResolvedValueOnce(response({ ok: true, preview }))
       .mockResolvedValueOnce(
-        json(
+        response(
           {
             ok: true,
             world: {
@@ -163,7 +157,7 @@ describe("manuscript import HTTP gateway", () => {
   ])("rejects a malformed %s response", async (_name, change) => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(json({ ok: true, preview: { ...preview, ...change } })),
+      vi.fn().mockResolvedValue(response({ ok: true, preview: { ...preview, ...change } })),
     );
 
     await expect(createManuscriptImportHttpGateway().preview(source)).rejects.toMatchObject({
@@ -181,7 +175,7 @@ describe("manuscript import HTTP gateway", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(
-        json({
+        response({
           ok: true,
           preview: {
             ...preview,
@@ -222,7 +216,7 @@ describe("manuscript import HTTP gateway", () => {
       vi
         .fn()
         .mockResolvedValue(
-          json({ error: { code: `manuscript_import.${suffix}`, retryable: false } }, 400),
+          response({ error: { code: `manuscript_import.${suffix}`, retryable: false } }, 400),
         ),
     );
 

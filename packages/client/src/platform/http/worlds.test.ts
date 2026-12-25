@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { response } from "../../test/response";
 import { createPlaceMapsHttpGateway } from "./placeMaps";
 import { createHttpApplicationState } from "./request";
 import { createWorldsHttpGateway } from "./worlds";
@@ -43,13 +44,6 @@ const posts = [
     decoded: false,
   },
 ];
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 afterEach(() => vi.unstubAllGlobals());
 

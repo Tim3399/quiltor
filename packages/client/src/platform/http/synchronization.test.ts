@@ -4,19 +4,13 @@ import storyWorldWire from "../../../../../contracts/fixtures/application-api/st
 import storyboardsWire from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import operatorTarget from "../../../../../contracts/fixtures/application-api/sync-target/operator.v1.json";
 import worldTarget from "../../../../../contracts/fixtures/application-api/sync-target/world.v1.json";
+import { response } from "../../test/response";
 import { createHttpApplicationState } from "./request";
 import { createSynchronizationHttpGateway } from "./synchronization";
 
 const WORLD_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const LOCAL_FINGERPRINT = "b".repeat(64);
 const REMOTE_SNAPSHOT = "a".repeat(64);
-
-function response(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function statusWire(overrides: Record<string, unknown> = {}) {
   return {

@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
+import { editorViewOf } from "../../../test/editorViewOf";
 import type { FigureState } from "../model";
 import { PlaceInspector } from "./PlaceInspector";
 
@@ -22,14 +22,6 @@ const state: FigureState = {
     { id: "presence-later", elementId: "f", placeId: "q", momentId: "later" },
   ],
 };
-
-function noteView(textbox: HTMLElement) {
-  const root = textbox.closest<HTMLElement>(".cm-editor");
-  if (!root) throw new Error("CodeMirror root missing");
-  const view = EditorView.findFromDOM(root);
-  if (!view) throw new Error("CodeMirror view missing");
-  return view;
-}
 
 describe("PlaceInspector", () => {
   it("offers deletion only when its host owns the action", () => {
@@ -284,11 +276,11 @@ describe("PlaceInspector", () => {
     );
 
     const note = screen.getByRole("textbox", { name: "Notizen" });
-    expect(noteView(note).state.doc.toString()).toBe("Nebel");
+    expect(editorViewOf(note).state.doc.toString()).toBe("Nebel");
     expect(note.closest("[data-note-owner]")).toHaveAttribute("data-note-owner", "place:p");
 
     act(() =>
-      noteView(note).dispatch({
+      editorViewOf(note).dispatch({
         changes: { from: 0, to: 5, insert: "Salziger Nebel" },
         userEvent: "input",
       }),
@@ -307,7 +299,7 @@ describe("PlaceInspector", () => {
     const focus = screen.getByRole("dialog", { name: "Notiz · Hafen" });
     expect(focus.querySelector("[data-note-owner]")).toHaveAttribute("data-note-owner", "place:p");
     expect(
-      noteView(screen.getByRole("textbox", { name: "Notiz für Hafen" })).state.doc.toString(),
+      editorViewOf(screen.getByRole("textbox", { name: "Notiz für Hafen" })).state.doc.toString(),
     ).toBe("Nebel");
   });
 
@@ -425,7 +417,7 @@ describe("PlaceInspector note re-render", () => {
     const view = render(inspector());
     const textbox = view.container.querySelector<HTMLElement>(".cm-content");
     if (!textbox) throw new Error("note editor missing");
-    const update = vi.spyOn(noteView(textbox), "update");
+    const update = vi.spyOn(editorViewOf(textbox), "update");
 
     view.rerender(inspector());
     view.rerender(inspector());
