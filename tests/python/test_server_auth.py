@@ -194,14 +194,6 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         """Log in through the callback. `roles=None` sends an ID token that
         carries no `roles` claim at all; any tuple goes into `roles`.
         `extra_claims` are merged into the ID-token claims as they are."""
-        status, headers, _, set_cookies = self._request("GET", "/login")
-        self.assertEqual(status, 302)
-        login_state_cookie = next(c for c in set_cookies if c.startswith("quiltor_login_state="))
-        _, state_cookie_value = _cookie_name_value(login_state_cookie)
-        location = headers["Location"]
-        state = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["state"][0]
-        self.assertEqual(state, state_cookie_value)
-
         claims = {
             "sub": sub,
             "email": email,
@@ -213,6 +205,25 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         if roles is not None:
             claims["roles"] = list(roles)
         claims.update(extra_claims or {})
+        status, _, set_cookies = self._callback(claims, {"access_token": "at"})
+        self.assertEqual(status, 302)
+        session_cookie = next(c for c in set_cookies if c.startswith("quiltor_session="))
+        _, session_value = _cookie_name_value(session_cookie)
+        return session_value
+
+    def _callback(
+        self, claims: dict[str, Any], token_answer: dict[str, Any]
+    ) -> tuple[int, dict, list[str]]:
+        """Start a login and send its callback; the token endpoint answers `token_answer`
+        next to the ID token."""
+        status, headers, _, set_cookies = self._request("GET", "/login")
+        self.assertEqual(status, 302)
+        login_state_cookie = next(c for c in set_cookies if c.startswith("quiltor_login_state="))
+        _, state_cookie_value = _cookie_name_value(login_state_cookie)
+        location = headers["Location"]
+        state = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["state"][0]
+        self.assertEqual(state, state_cookie_value)
+
         # Cryptographic verification is covered with real signed JWTs in
         # test_auth.py and fake_issuer.py. This HTTP-route test replaces the
         # verifier at its injected boundary, so use an explicitly opaque marker
@@ -222,7 +233,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
             patch.object(
                 self.auth,
                 "exchange_code",
-                return_value={"id_token": id_token, "access_token": "at"},
+                return_value={"id_token": id_token, **token_answer},
             ),
             patch.object(self.auth, "verify_id_token", return_value=claims),
         ):
@@ -231,10 +242,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
                 f"/auth/callback?code=abc&state={state}",
                 cookies={"quiltor_login_state": state_cookie_value},
             )
-        self.assertEqual(status, 302)
-        session_cookie = next(c for c in set_cookies if c.startswith("quiltor_session="))
-        _, session_value = _cookie_name_value(session_cookie)
-        return session_value
+        return status, headers, set_cookies
 
 
 class ServerAuthRouteTests(_LiveAuthServerTestCase):
@@ -335,6 +343,28 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         status, headers, _, _ = self._request("GET", "/auth/callback?error=access_denied")
         self.assertEqual(status, 302)
         self.assertEqual(headers["Location"], "/?authError=provider")
+
+    def test_a_refused_token_answer_redirects_and_leaves_no_session(self):
+        claims = {
+            "sub": "user-alice",
+            "iss": self.auth.issuer,
+            "aud": self.auth.client_id,
+            "exp": time.time() + 300,
+        }
+        answers: dict[str, dict[str, Any]] = {
+            "access_token is null": {"access_token": None},
+            "access_token is a number": {"access_token": 7},
+            "access_token is 70 KiB": {"access_token": "a" * (70 * 1024)},
+            # float() raises OverflowError for this, which is no ValueError.
+            "expires_in is beyond a float": {"access_token": "at", "expires_in": 10**400},
+        }
+        for case, answer in answers.items():
+            with self.subTest(case):
+                status, headers, set_cookies = self._callback(claims, answer)
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["Location"], "/?authError=exchange")
+                self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                self.assertEqual(self.auth.session_count, 0)
 
     def test_login_then_whoami_returns_the_session_identity(self):
         session_value = self._login("user-alice", email="alice@example.com", name="Alice")

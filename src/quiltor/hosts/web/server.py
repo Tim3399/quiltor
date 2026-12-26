@@ -950,12 +950,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # Nobody else can reach the session yet; its cookie goes out below.
         session = self.application.identity.auth.get_session(session_id)
         if session is not None:
-            session = self.application.identity.auth.store_session_tokens(
-                session.session_id,
-                tokens,
-                verified_id_token=str(tokens["id_token"]),
-                verified_claims=claims,
-            )
+            try:
+                session = self.application.identity.auth.store_session_tokens(
+                    session.session_id,
+                    tokens,
+                    verified_id_token=str(tokens["id_token"]),
+                    verified_claims=claims,
+                )
+            except Exception as exc:  # noqa: BLE001 - a token answer the store refuses ends the login like a failed exchange
+                # The browser gets no cookie, so the session must not outlive this request.
+                self.application.identity.auth.destroy_session(session_id)
+                self.application.observability.logger.event(
+                    "warning",
+                    "identity.token_exchange_failed",
+                    error_type=type(exc).__name__,
+                )
+                return self.send_redirect("/?authError=exchange")
         if session is not None and not session.roles:
             # Roles come only from the flat `roles` claim of the ID token. Without
             # it every account looks unentitled, so say so once per login. The fix
