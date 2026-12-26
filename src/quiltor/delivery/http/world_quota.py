@@ -219,7 +219,8 @@ def refuse_growth_over_quota(handler, request) -> bool:
     world = getattr(request, "world", None)
     # Read anew: another request may have made this preview a world since it was resolved.
     becomes_a_world = (
-        bool(getattr(world, "preview", False))
+        world is not None
+        and bool(getattr(world, "preview", False))
         and any(preview["id"] == world.id for preview in view.worlds.list_previews(owner))
         and _worlds_full(view, owner)
     )

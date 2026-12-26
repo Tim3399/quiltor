@@ -12,7 +12,7 @@ import contextlib
 import math
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 
 #: How long a refused account counts as waiting, and a finished render as "just had". Longer
 #: than the Retry-After of the refusal, so a client that follows it keeps its turn.
@@ -28,7 +28,7 @@ class RenderSlots:
         self._served: dict[str, float] = {}  # when each account's last render ended
 
     @contextlib.contextmanager
-    def taking(self, owner: str, limit: int) -> Iterator[bool]:
+    def taking(self, owner: str, limit: int) -> Generator[bool]:
         """Whether `owner` got a place; it is free again when the block ends, however it ends."""
         with self._lock:
             taken = self._take(owner, limit)

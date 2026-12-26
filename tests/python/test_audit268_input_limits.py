@@ -14,10 +14,12 @@ import threading
 import time
 import unittest
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import PropertyMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.bootstrap.web import AssistantRouteServices
 from quiltor.delivery.http import world_quota
 from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
@@ -262,7 +264,7 @@ class PreviewQuotaTests(HostedHarness):
             list_previews=lambda owner: [{"id": "p"}] * 9,
         )
         local = SimpleNamespace(syncable=True, worlds=worlds)
-        jobs = self.application.route_services("/api/assistant/jobs")
+        jobs = cast(AssistantRouteServices, self.application.route_services("/api/assistant/jobs"))
 
         with patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}):
             self.assertFalse(world_quota.refuse_over_quota(None, local, "owner"))

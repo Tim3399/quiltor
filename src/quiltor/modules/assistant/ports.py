@@ -152,6 +152,8 @@ class AssistantJobStore(Protocol):
 
     runner: str
 
+    def prune(self) -> None: ...
+
     def finish_success(
         self,
         job_id: str,
