@@ -113,6 +113,16 @@ KNOWN_KEYS: dict[str, str] = {
         "Hosted instances: bytes all worlds of one account may take on disk, backups and history included. "
         "Default: 2 GiB."
     ),
+    "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT": (
+        "Hosted instances: unchanged example worlds one account may have open at once. Default: 5."
+    ),
+    "QUILTOR_MAX_PDF_RENDERS": (
+        "Hosted instances: book PDFs rendered at once, one per account. Default: 1."
+    ),
+    "QUILTOR_MIN_FREE_BYTES": (
+        "Hosted instances: free disk in bytes below which nothing new is taken; saving goes on. "
+        "Default: 512 MB."
+    ),
     "QUILTOR_MAX_HANDLER_THREADS": "Most request-handler threads at once; further connections get 503. Default: 128.",
     "QUILTOR_GRAMMAR_MAX_CONCURRENT": "Grammar checks one account may run at once. Default: 2.",
     "QUILTOR_GRAMMAR_MAX_PER_MINUTE": "Grammar checks one account may start per minute. Default: 30.",
