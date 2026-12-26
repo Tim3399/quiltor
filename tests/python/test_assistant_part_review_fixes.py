@@ -132,6 +132,16 @@ def _brandt(temp_id: str, name: str) -> dict:
     }
 
 
+def _relation(source: str, target: str) -> dict:
+    return {
+        "kind": "create_relationship",
+        "relationship": {
+            "from": source, "to": target, "label": "kennt", "directed": True,
+            "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
+        },
+    }  # fmt: skip
+
+
 class AmbiguousCreateTests(unittest.TestCase):
     def test_an_open_choice_of_one_part_is_no_candidate_in_the_next(self):
         # Probe of F-344-10: a world with Oda Brandt and Karl Brandt.
@@ -190,6 +200,37 @@ class AmbiguousCreateTests(unittest.TestCase):
         ]
         self.assertEqual(
             sorted((r["from"], r["to"]) for r in relations), [("new:b", "iven"), ("new:b", "oda")]
+        )
+
+    def test_each_proposal_shows_its_own_outcome(self):
+        # Oda is in the world already, so her create leaves a decision and no proposal. The next
+        # create showed that decision: "existing", resolved to Oda.
+        proposals = [
+            _brandt("new:o", "Oda Brandt"),
+            _brandt("new:a", "Alma Berg"),
+            _relation("new:a", "oda"),
+        ]
+        manuscript, chapter_id, _ = marked_chapter(300)
+        runtime, _ = _helper().runtime(
+            {"message": "ok", "citations": [], "proposals": proposals}, *[parts.REPLY] * 5
+        )
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertEqual(
+            [
+                (
+                    envelope["proposal"]["kind"],
+                    envelope["resolution"]["operation"],
+                    envelope["resolution"]["outcome"],
+                    envelope["resolution"]["resolvedId"],
+                )
+                for envelope in result["proposalEnvelopes"]
+            ],
+            [
+                ("create_element", "element", "create", None),
+                ("create_relationship", "relationship", "create", None),
+            ],
         )
 
     def test_an_open_choice_of_one_group_is_no_candidate_in_the_next(self):
