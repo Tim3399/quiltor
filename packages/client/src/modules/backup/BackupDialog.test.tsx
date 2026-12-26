@@ -467,9 +467,45 @@ describe("BackupDialog", () => {
     expect(third).not.toBe(first);
   });
 
+  it("holds the host while a restore runs and lets it go when the restore fails", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Laufend"),
+    });
+    const pending = deferred<{ ok: true }>();
+    const restore = vi
+      .spyOn(quiltorClient.application.backup, "restore")
+      .mockReturnValue(pending.promise);
+    const { onBusyChange } = renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Laufend");
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+    vi.useFakeTimers();
+    try {
+      const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+      fireEvent.pointerDown(confirm, { pointerId: 1 });
+      await vi.advanceTimersByTimeAsync(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce());
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+
+    pending.reject(new Error("offline"));
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("reports list failures", async () => {
     vi.spyOn(quiltorClient.application.backup, "list").mockRejectedValue(new Error("offline"));
-    renderDialog();
+    const { onBusyChange } = renderDialog();
     expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 });
