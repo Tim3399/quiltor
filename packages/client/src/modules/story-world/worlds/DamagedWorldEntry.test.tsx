@@ -68,6 +68,9 @@ describe("A damaged world in the world list (T-439-2)", () => {
     expect(props.onOpen).not.toHaveBeenCalled();
     expect(way.sources).toHaveBeenCalledWith("d");
     expect(await within(dialog).findByRole("region", { name: "Versionen" })).toBeVisible();
+    expect(
+      within(dialog).queryByText("Die Versionen dieser Welt lassen sich nicht lesen."),
+    ).toBeNull();
     expect(within(dialog).getByRole("region", { name: "Lokale Sicherungen" })).toBeVisible();
     expect(within(dialog).queryByRole("region", { name: "Backup-Server" })).toBeNull();
   });
