@@ -1,5 +1,13 @@
 import type { ClientEngineExecutor, ClientEngineResult } from "../types";
-import { createGpuWatch, GPU_NOT_BACK, type GpuWatch, latestLoad, pause } from "./gpuReturn";
+import {
+  createGpuWatch,
+  GPU_NO_ANSWER,
+  GPU_NOT_BACK,
+  GPU_SILENT,
+  type GpuWatch,
+  latestLoad,
+  pause,
+} from "./gpuReturn";
 import type { ModelStore } from "./modelStore";
 import type { WebllmCompletionRequest, WebllmEngine } from "./webllmTypes";
 
@@ -60,10 +68,11 @@ function webllmFailure(error: unknown): ClientEngineResult {
  * kinds (`GPUValidationError`, `GPUOutOfMemoryError`, `GPUInternalError`) leave invalid objects
  * behind the same way, and a buffer read on a lost or destroyed device rejects with an
  * `OperationError`. None of them is about the request -- whether a generation or a load meets
- * them.
+ * them. Chrome 158 hands a device lost during a generation over through the worker as "The
+ * current Object has already been disposed" (D-576F-3).
  */
 const BROKEN_ENGINE =
-  /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost|GPU(?:Pipeline|Validation|OutOfMemory|Internal)Error|OperationError|is invalid due to a previous error|\[Invalid [A-Z]\w*/i;
+  /deleted object|BindingError|ModelNotLoaded|not loaded|device (?:was )?lost|GPU(?:Pipeline|Validation|OutOfMemory|Internal)Error|OperationError|has already been disposed|is invalid due to a previous error|\[Invalid [A-Z]\w*/i;
 
 function errorText(error: unknown): string {
   return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
@@ -100,6 +109,42 @@ const RELOAD_PAUSE_MS = 3_000;
 const NO_GPU: ClientEngineResult = {
   error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
 };
+
+/** The same, when the browser never answered the last question about its GPU (T-576). */
+const NO_GPU_ANSWER: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+};
+
+/** The answer for a wait that ended without a GPU, or null to go on and load. */
+function givenUp(found: Awaited<ReturnType<GpuWatch["back"]>>): ClientEngineResult | null {
+  if (found === "gone") return NO_GPU;
+  if (found === "silent") return NO_GPU_ANSWER;
+  return null;
+}
+
+/**
+ * How long one generation may go without an answer (T-576, D-576F-4). A GPU that stops answering
+ * mid-generation (in D-576F-3 a stopped GPU process) leaves web-llm's call pending for good: the
+ * page showed "Liest: ..." until the server ended the ticket after its ~300 s. Below that, so the
+ * ticket gets an answer that names the GPU. A part took about 170 s on an Apple GPU in D-576-1.
+ */
+export const GENERATION_LIMIT_MS = 270_000;
+
+/** The answer for a generation that got none from the GPU within GENERATION_LIMIT_MS. */
+const GPU_SILENT_RESULT: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: GPU_SILENT },
+};
+
+const NO_ANSWER = Symbol("no answer");
+
+/** The answer, or NO_ANSWER once `ms` have passed; leaves no timer behind. */
+function inTime<T>(answer: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<typeof NO_ANSWER>((resolve) => {
+    timer = setTimeout(() => resolve(NO_ANSWER), ms);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+}
 
 /** Only seen when a fresh engine breaks too, under a ticket that waited for both. */
 const ENGINE_DROPPED: ClientEngineResult = {
@@ -197,13 +242,17 @@ export function createWebllmExecutor(
     signal.throwIfAborted();
     let engine: Awaited<ReturnType<ModelStore["engine"]>>;
     // No load before the browser has a GPU again (T-433): it could only fail.
-    if (reload && (await gpu.back(signal, latest)) === "gone") return NO_GPU;
+    if (reload) {
+      const away = givenUp(await gpu.back(signal, latest));
+      if (away) return away;
+    }
     try {
       engine = await engineLoaded();
     } catch (error) {
       note("load failed", error);
       const found = await gpu.back(signal, latest);
-      if (found === "gone") return NO_GPU;
+      const away = givenUp(found);
+      if (away) return away;
       const lostHere = dropped && GPU_GONE.test(errorText(error));
       if (found !== "returned") {
         if (!engineBroken(error) && !lostHere) return webllmFailure(error);
@@ -252,7 +301,19 @@ export function createWebllmExecutor(
     signal.addEventListener("abort", stop, { once: true });
     const unwatch = onProgress && watchProgress(engine, onProgress);
     try {
-      const reply = await engine.chat.completions.create(webllmRequest(payload, grammar));
+      const reply = await inTime(
+        engine.chat.completions.create(webllmRequest(payload, grammar)),
+        GENERATION_LIMIT_MS,
+      );
+      if (reply === NO_ANSWER) {
+        // The call may never return, and an unload on that GPU neither: the engine is given up
+        // without waiting for either, and the next ticket waits for the GPU and loads afresh.
+        engine.interruptGenerate();
+        dead.add(engine);
+        console.warn("webllm: generation got no answer from the GPU");
+        void drop(engine);
+        return GPU_SILENT_RESULT;
+      }
       signal.throwIfAborted();
       const choice = reply.choices?.[0];
       const content = choice?.message?.content;
