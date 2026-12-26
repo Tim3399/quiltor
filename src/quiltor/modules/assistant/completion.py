@@ -1102,9 +1102,11 @@ def _complete_once(
         return json.dumps([chunk.public() for chunk in chunks_], ensure_ascii=False)
 
     def too_large() -> InferenceContextTooLargeError:
+        # Never the chapters: they were cut down to nothing before this is raised (T-317).
         return InferenceContextTooLargeError(
             "The request exceeds the local model's context window before any response tokens "
-            "can be generated. Narrow the request, for example to fewer chapters."
+            "can be generated. Narrow the request, for example to fewer elements, or start a new "
+            "chat."
         )
 
     # One budget per prompt part (T-307): the fixed parts are measured first -- the prompt with an

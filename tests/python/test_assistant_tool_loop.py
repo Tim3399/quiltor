@@ -368,6 +368,29 @@ class AssistantToolLoopTests(unittest.TestCase):
         self.assertIn('"code":"result_too_large"', calls[1][0]["messages"][-1]["content"])
         self.assertEqual(result.trace[0]["status"], "error_returned")
 
+    def test_the_largest_result_of_a_round_gives_way_first(self):
+        # T-317: about 1,000 words of room for three results of 300, 4,000 and 200.
+        texts = ("klein " * 300, "riesig " * 4000, "kurz " * 200)
+
+        def execute(requested):
+            return tuple(
+                envelope(call["name"], {"text": text})
+                for call, text in zip(requested, texts, strict=True)
+            )
+
+        result, calls, _read_tools = self._run(
+            [call_step(count=3), final_step("two of three")],
+            execute=execute,
+            count_tokens=lambda text: len(text.split()) + 6000 * ("System." in text),
+        )
+
+        self.assertIsNone(result.failure)
+        sent = calls[1][0]["messages"][-1]["content"]
+        self.assertEqual(sent.count('"code":"result_too_large"'), 1)
+        self.assertIn("klein klein", sent)
+        self.assertIn("kurz kurz", sent)
+        self.assertNotIn("riesig", sent)
+
     def test_no_room_for_another_round_asks_once_more_for_an_answer_only(self):
         def execute(requested):
             return tuple(envelope(call["name"], {"text": "wort " * 700}) for call in requested)
