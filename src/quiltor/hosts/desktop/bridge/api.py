@@ -115,7 +115,7 @@ def default_directory() -> Path:
 
 
 class NativeBridge:
-    """Strict v1 dispatcher used as pywebview's ``js_api`` object."""
+    """Strict v1 dispatcher behind the page's ``invoke`` (wired in ``page.py``)."""
 
     def __init__(
         self,
@@ -132,7 +132,7 @@ class NativeBridge:
 
     @_internal
     def attach(self, window: Any) -> None:
-        """Attach the window created with this bridge as its ``js_api``."""
+        """Attach the window whose page calls this bridge."""
         self._window = window
 
     @_internal
