@@ -221,10 +221,6 @@ class SandboxSwitchTests(unittest.TestCase):
         self.assertIn("chromiumSandbox: sandbox", script)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _alive(pid: int) -> bool:
     if os.name == "posix":
         try:
@@ -294,3 +290,7 @@ class HangingRendererTests(unittest.TestCase):
                 time.sleep(0.1)
             for pid in pids:
                 self.assertFalse(_alive(pid), f"process {pid} survived the timeout")
+
+
+if __name__ == "__main__":
+    unittest.main()
