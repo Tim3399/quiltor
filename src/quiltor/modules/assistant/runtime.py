@@ -10,7 +10,7 @@ from typing import Any
 from quiltor.modules.assistant.batch import run_batches
 from quiltor.modules.assistant.completion import complete_request
 from quiltor.modules.assistant.config import RUNTIME_CONFIG
-from quiltor.modules.assistant.extraction_run import ExtractionRun
+from quiltor.modules.assistant.extraction_run import ExtractionRun, is_cancelled, is_expected
 from quiltor.modules.assistant.planner import plan
 from quiltor.modules.assistant.ports import (
     AssistantProgressStore,
@@ -69,22 +69,37 @@ class AssistantRuntime:
         return {**self.inference.status(), "contextTokens": MODEL_CONTEXT_TOKENS}
 
     def _invoke_with_growth(self, payload: dict[str, Any], prompt_tokens: int) -> dict[str, Any]:
-        """Retry only truncated structured responses with bounded output headroom."""
+        """Retry only truncated structured responses with bounded output headroom.
+
+        An extraction part cut off at its output limit keeps the whole proposals it wrote before
+        the cut (F-369-1). It is asked again with more room first, unless its list is already
+        full (T-395); what it wrote stands when the longer answer is no better or never comes.
+        """
+        limit = getattr(payload.get("response_format"), "trim_proposals", None)
+
+        def whole(cut: IncompleteInferenceResponse) -> list[dict[str, Any]]:
+            return leading_proposals(cut.raw_content) if isinstance(limit, int) else []
+
         try:
             return self._invoke(payload)
-        except IncompleteInferenceResponse:
-            headroom = MODEL_CONTEXT_TOKENS - prompt_tokens - RUNTIME_CONFIG.template_reserve
-            if headroom <= payload["max_tokens"]:
-                raise InferenceValidationError(
-                    "The local model did not return a valid structured response."
-                ) from None
+        except IncompleteInferenceResponse as exc:
+            kept = whole(exc)
+        headroom = MODEL_CONTEXT_TOKENS - prompt_tokens - RUNTIME_CONFIG.template_reserve
+        full = isinstance(limit, int) and len(kept) >= limit
+        if headroom > payload["max_tokens"] and not full:
             grown = {**payload, "max_tokens": min(headroom, payload["max_tokens"] * 2)}
             try:
                 return self._invoke(grown)
             except IncompleteInferenceResponse as exc:
-                raise InferenceValidationError(
-                    "The local model did not return a valid structured response."
-                ) from exc
+                kept = max(kept, whole(exc), key=len)
+            except Exception as exc:
+                if not kept or is_cancelled(exc) or not is_expected(exc):
+                    raise
+        if not kept:
+            raise InferenceValidationError(
+                "The local model did not return a valid structured response."
+            )
+        return self._checked(payload, {"proposals": kept, "citations": [], "message": ""})
 
     def complete(
         self,
@@ -169,27 +184,23 @@ class AssistantRuntime:
         return forced_proposal(question, context_json, figures)
 
     def _invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return self._checked(payload, self.inference.invoke(payload))
+
+    def _checked(self, payload: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         response_format = payload.get("response_format") or {}
         limit = getattr(response_format, "trim_proposals", None)
-        try:
-            result = self.inference.invoke(payload)
-        except IncompleteInferenceResponse as exc:
-            # An extraction part cut off at its output limit keeps the whole proposals it wrote
-            # before the cut (F-369-1); without one it is truncated as before.
-            kept = leading_proposals(exc.raw_content) if isinstance(limit, int) else []
-            if not kept:
-                raise
-            result = {"proposals": kept, "citations": [], "message": ""}
         metadata = result.pop("_runtime", {})
         proposals = result.get("proposals")
         # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
         # and failed the check (T-369). What fits is kept, the rest is dropped and counted.
-        over = len(proposals) - limit if isinstance(limit, int) and isinstance(proposals, list) else 0
-        if over > 0:
+        over = 0
+        if isinstance(limit, int) and isinstance(proposals, list):
+            over = max(0, len(proposals) - limit)
+        if over:
             result = {**result, "proposals": proposals[:limit]}
         if isinstance(metadata, dict):
             getattr(self, "_invocation_metrics", []).append(
-                {**metadata, "trimmedProposals": over} if over > 0 else metadata
+                {**metadata, "trimmedProposals": over} if over else metadata
             )
         # Every engine is checked against the original schema: the json_object fallback
         # works on a copy, so the payload here still carries it. The full schema is the

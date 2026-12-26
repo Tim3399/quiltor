@@ -20,6 +20,8 @@ from quiltor.modules.assistant.budget import EXTRACTION_PART_PROPOSALS
 from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
+    InferenceTimeoutError,
+    InferenceUnavailableError,
     InferenceValidationError,
 )
 
@@ -302,7 +304,8 @@ class CutAtLimitTests(unittest.TestCase):
         result = runtime.complete(
             EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
         )
-        # Every part was cut, one call each, no growth and no repair (seven or more in a row).
+        # Every part was cut with a full list, one call each, no growth and no repair (seven or
+        # more in a row).
         self.assertGreaterEqual(len(inference.calls), 7)
         self.assertEqual(len({call["max_tokens"] for call in inference.calls}), 1)
         names = {p["element"]["name"] for p in result["proposals"]}
@@ -325,12 +328,60 @@ class CutAtLimitTests(unittest.TestCase):
             "max_tokens": 900,
             "response_format": json_schema_format(reply_schema()),
         }
-        with self.assertRaises(IncompleteInferenceResponse):
-            runtime._invoke(chat)
+        with self.assertRaises(InferenceValidationError):
+            runtime._invoke_with_growth(chat, 8000)
         extraction = json_schema_format(reply_schema(proposals_first=True))
         extraction.trim_proposals = EXTRACTION_PART_PROPOSALS
-        kept = runtime._invoke({**chat, "response_format": extraction})
+        kept = runtime._invoke_with_growth({**chat, "response_format": extraction}, 8000)
         self.assertEqual([p["element"]["name"] for p in kept["proposals"]], NAMES[:3])
+
+    def grow(self, second, prompt_tokens=1000):
+        """The names kept and the output limits asked for, when the first answer is cut after
+        two proposals and ``second`` answers the call with more room."""
+        from quiltor.modules.assistant.schemas import json_schema_format, reply_schema
+
+        runtime, inference = _helper().relay(0.9)
+        answers = iter([IncompleteInferenceResponse(_cut_reply(NAMES[:2]), "length"), second])
+
+        def answer(payload):
+            inference.calls.append(payload)
+            reply = next(answers)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        inference.invoke = answer
+        extraction = json_schema_format(reply_schema(proposals_first=True))
+        extraction.trim_proposals = EXTRACTION_PART_PROPOSALS
+        payload = {"messages": [], "max_tokens": 900, "response_format": extraction}
+        kept = runtime._invoke_with_growth(payload, prompt_tokens)
+        names = [p["element"]["name"] for p in kept["proposals"]]
+        return names, [call["max_tokens"] for call in inference.calls]
+
+    def test_a_cut_part_with_a_short_list_is_asked_again_with_more_room(self):
+        # T-395 (F-369-5): it kept its two proposals although the room for the rest was there.
+        proposals = [_brandt(f"new:{index}", name) for index, name in enumerate(NAMES[:4])]
+        whole = {"proposals": proposals, "citations": [], "message": "ok"}
+        self.assertEqual(self.grow(whole), (NAMES[:4], [900, 1800]))
+
+    def test_a_longer_answer_that_is_no_better_costs_nothing(self):
+        cut = IncompleteInferenceResponse
+        for label, second, names in (
+            ("cut later", cut(_cut_reply(NAMES[:3]), "length"), NAMES[:3]),
+            ("cut earlier", cut(_cut_reply(NAMES[:1]), "length"), NAMES[:2]),
+            ("late", InferenceTimeoutError(30), NAMES[:2]),
+            ("gone", InferenceUnavailableError("no engine"), NAMES[:2]),
+            ("unreadable", InferenceValidationError("schema"), NAMES[:2]),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self.grow(second), (names, [900, 1800]))
+
+    def test_a_cut_part_without_more_room_is_not_asked_again(self):
+        self.assertEqual(self.grow(None, prompt_tokens=8000), (NAMES[:2], [900]))
+
+    def test_a_cancelled_longer_answer_keeps_nothing(self):
+        with self.assertRaises(InferenceUnavailableError):
+            self.grow(InferenceUnavailableError("cancelled"))
 
     def test_a_cut_chat_reply_is_not_read(self):
         from quiltor.modules.assistant.schema_check import leading_proposals
