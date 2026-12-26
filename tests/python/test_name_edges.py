@@ -96,6 +96,54 @@ class ImportedNameEdgeTests(unittest.TestCase):
                 self.repository.preview("Roman.docx", content, blank)
 
 
+class ImportedNameLimitTests(unittest.TestCase):
+    """A length limit counts what the client's `trim()` leaves, not what `str.strip()` leaves."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        paths = SQLitePaths.from_data_directory(Path(self.temporary.name))
+        self.repository = SQLiteManuscriptImportRepository(paths)
+
+    def test_every_title_limit_counts_by_the_white_space_the_client_knows(self) -> None:
+        text_docx = docx(document(paragraph("Text")), styles=STYLES)
+
+        def v1(title: str = "A", chapter: str = "B") -> dict:
+            selection = {
+                "title": title,
+                "chapters": [{"sourceIndexes": [0], "title": chapter}],
+            }
+            return self.repository.preview("Roman.docx", text_docx, selection)
+
+        def v2(title: str = "A", chapter: str = "B", folder: str = "C") -> dict:
+            selection = {
+                "title": title,
+                "chapters": [{"sourceIndexes": [0], "title": chapter, "folderPath": [folder]}],
+            }
+            return self.repository.preview_v2("Roman.md", b"Text", selection)
+
+        def heading(text: str) -> dict:
+            body = paragraph(text, style="Heading1") + paragraph("Text")
+            content = docx(document(body), styles=STYLES)
+            return self.repository.preview_v2("Roman.docx", content)
+
+        places = (
+            ("v1 project title", 100, lambda name: v1(title=name)),
+            ("v1 chapter title", 1000, lambda name: v1(chapter=name)),
+            ("v2 project title", 100, lambda name: v2(title=name)),
+            ("v2 chapter title", 1000, lambda name: v2(chapter=name)),
+            ("heading as chapter title", 1000, heading),
+            ("folder name", 1000, lambda name: v2(folder=name)),
+        )
+        for place, limit, preview in places:
+            with self.subTest(place=place):
+                # U+FEFF is trimmed away, so a name at the limit still fits.
+                preview(BOM + "x" * limit)
+                # U+0085 is kept, so the same name is one character too long.
+                with self.assertRaises(InvalidManuscriptSelection):
+                    preview("\u0085" + "x" * limit)
+
+
 class MadeNameEdgeTests(unittest.TestCase):
     def test_the_book_metadata_loses_an_edge_byte_order_mark(self) -> None:
         metadata = ManuscriptExportUseCases._epub_metadata(
