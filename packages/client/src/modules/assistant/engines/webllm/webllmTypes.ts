@@ -21,6 +21,8 @@ export type WebllmCompletion = {
 /** A loaded engine: an MLCEngine, or its web worker proxy. */
 export interface WebllmEngine {
   chat: { completions: { create(request: WebllmCompletionRequest): Promise<WebllmCompletion> } };
+  /** What the current generation has written so far, or the last one until the next begins. */
+  getMessage(): Promise<string>;
   interruptGenerate(): void;
   unload(): Promise<void>;
 }

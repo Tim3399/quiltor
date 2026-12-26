@@ -111,6 +111,39 @@ function note(event: string, error: unknown) {
   console.warn(`webllm: ${event}:`, errorText(error));
 }
 
+/** How often a generation is asked whether it wrote on (T-585). */
+const PROGRESS_POLL_MS = 15_000;
+
+/**
+ * Reports each time the engine's text has changed since the last look, until the returned function
+ * is called. Only written text counts: a page that merely lives, before a model that hangs, must not
+ * keep its ticket. The first look finds where the text stands, perhaps still the last reply's.
+ */
+function watchProgress(engine: WebllmEngine, onProgress: () => void): () => void {
+  let seen: string | null = null;
+  let asking = false;
+  let over = false;
+  const look = async () => {
+    if (asking) return;
+    asking = true;
+    try {
+      const text = await engine.getMessage();
+      if (over) return;
+      if (seen !== null && text !== seen) onProgress();
+      seen = text;
+    } catch {
+      // No sign then; the generation itself says what is wrong.
+    } finally {
+      asking = false;
+    }
+  };
+  const timer = setInterval(() => void look(), PROGRESS_POLL_MS);
+  return () => {
+    over = true;
+    clearInterval(timer);
+  };
+}
+
 export function createWebllmExecutor(
   store: ModelStore,
   {
@@ -138,14 +171,14 @@ export function createWebllmExecutor(
     return engine;
   };
   return {
-    async execute(payload, signal, limits) {
+    async execute(payload, signal, limits, onProgress) {
       const latest = latestLoad(limits?.answerBySeconds);
-      const first = await attempt(payload, signal, latest);
+      const first = await attempt(payload, signal, latest, onProgress);
       if (!("broken" in first)) return first;
       // One fresh engine per ticket: a model that fails the same way after a reload is reported,
       // not reloaded without end.
       await drop(first.broken);
-      const second = await attempt(payload, signal, latest);
+      const second = await attempt(payload, signal, latest, onProgress);
       if (!("broken" in second)) return second;
       await drop(second.broken);
       return second.result;
@@ -158,6 +191,7 @@ export function createWebllmExecutor(
     payload: Record<string, unknown>,
     signal: AbortSignal,
     latest: number,
+    onProgress?: () => void,
   ): Promise<Attempt> {
     // An abort while a broken engine was being dropped: no loading a fresh one for it (T-411).
     signal.throwIfAborted();
@@ -201,7 +235,7 @@ export function createWebllmExecutor(
     await previous;
     try {
       if (dead.has(engine)) return { broken: engine, result: ENGINE_DROPPED };
-      return await generate(engine, payload, signal);
+      return await generate(engine, payload, signal, onProgress);
     } finally {
       release();
     }
@@ -211,10 +245,12 @@ export function createWebllmExecutor(
     engine: NonNullable<Awaited<ReturnType<ModelStore["engine"]>>>,
     payload: Record<string, unknown>,
     signal: AbortSignal,
+    onProgress?: () => void,
   ): Promise<Attempt> {
     signal.throwIfAborted();
     const stop = () => engine.interruptGenerate();
     signal.addEventListener("abort", stop, { once: true });
+    const unwatch = onProgress && watchProgress(engine, onProgress);
     try {
       const reply = await engine.chat.completions.create(webllmRequest(payload, grammar));
       signal.throwIfAborted();
@@ -255,6 +291,7 @@ export function createWebllmExecutor(
       }
       return result;
     } finally {
+      unwatch?.();
       signal.removeEventListener("abort", stop);
     }
   }

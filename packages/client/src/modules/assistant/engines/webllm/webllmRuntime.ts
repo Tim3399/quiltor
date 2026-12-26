@@ -43,6 +43,7 @@ function withWorker(engine: WebllmEngine, worker: Worker): WebllmEngine {
         },
       },
     },
+    getMessage: () => Promise.race([engine.getMessage(), ended]),
     interruptGenerate: () => engine.interruptGenerate(),
     unload() {
       unloading ??= (async () => {

@@ -114,6 +114,7 @@ describe("a page that was killed while the model worked (T-585)", () => {
     const create = vi.fn(never);
     const engine = {
       chat: { completions: { create } },
+      getMessage: async () => "so far",
       interruptGenerate: vi.fn(),
       unload: vi.fn(async () => {}),
     } as unknown as WebllmEngine;
@@ -136,6 +137,7 @@ describe("a page that was killed while the model worked (T-585)", () => {
     void loaded.chat.completions.create({ messages: [], stream: false });
     expect(create).toHaveBeenCalledTimes(1);
     expect(stored.size).toBe(1);
+    expect(await loaded.getMessage()).toBe("so far");
   });
 });
 

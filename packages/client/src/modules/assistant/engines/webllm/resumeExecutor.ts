@@ -18,14 +18,14 @@ export function createResumeExecutor(
   gpu: typeof gpuAnswer = gpuAnswer,
 ): ClientEngineExecutor {
   return {
-    async execute(payload, signal, limits) {
+    async execute(payload, signal, limits, onProgress) {
       if (platformVerdict(await gpu()) === "too-little-memory") {
         return { error: { code: "engine_unavailable", detail: TOO_LITTLE_MEMORY } };
       }
       if (await guard.check()) {
         return { error: { code: "engine_unavailable", detail: RUN_INTERRUPTED } };
       }
-      return executor.execute(payload, signal, limits);
+      return executor.execute(payload, signal, limits, onProgress);
     },
   };
 }
