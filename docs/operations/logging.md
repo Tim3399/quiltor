@@ -70,6 +70,8 @@ grep '"event": "http.error"' quiltor-server.log
 | `backup.damaged_history_skipped`     | a damaged world's history left out of its recovery list (`reason`)                           |
 | `backup.rotation_failed`             | an old backup could not be removed, kept for the next rotation                               |
 | `storage.failed`                     | the database or the disk failed, with the raw error code                                     |
+| `storage.map_images_removed`         | opening a world removed map images unused for 30 days, with their number                     |
+| `storage.map_images_kept`            | unused map images stay, because a version or backup cannot be read, or on another error      |
 | `logging.configured`                 | once at start                                                                                |
 | `assistant.limits_unset`             | no limits file is set (`QUILTOR_ASSISTANT_LIMITS_FILE`), once                                |
 | `assistant.limits_unavailable`       | the limits file is missing or invalid at start, with its path                                |

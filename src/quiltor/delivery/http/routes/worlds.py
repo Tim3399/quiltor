@@ -208,11 +208,13 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
                 world_id = str(payload.get("id", ""))
                 try:
                     app.worlds.bring_back(world_id)
-                    world = app.worlds.open(world_id, owner).summary.public()
+                    opened = app.worlds.open(world_id, owner)
+                    world = opened.summary.public()
                 except FileNotFoundError as exc:
                     return handler.send_exception(exc)
                 except PermissionError as exc:
                     return handler.send_exception(exc)
+                app.world_opened(opened, owner)
         handler.send_json({"ok": True, "world": world})
     except Exception as exc:
         handler.send_exception(exc)

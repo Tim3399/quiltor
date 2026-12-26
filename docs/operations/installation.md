@@ -507,6 +507,9 @@ processes.
   Quiltor that was alone on the data folder when it started, once it is older than 24 hours. The
   log then says `storage.staging_swept` with the count. Beside another Quiltor, on a drive
   without file locks or in linked subfolders of the data folder it removes nothing.
+- **A map image that nothing uses any more** is removed 30 days later, when its world is opened.
+  It stays as long as a place, the trash, a saved version or an automatic backup in the rotation
+  refers to it. If one version or backup cannot be read, Quiltor removes nothing in that world.
 - If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
   on, but later starts do not see it.
 
