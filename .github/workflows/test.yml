@@ -190,6 +190,21 @@ jobs:
           if [ "$MOUNTED" = "true" ]; then strict=(--fail-on-skip); fi
           node tools/dev/report-skips.mjs "${strict[@]}" "$log" tests.python.test_restore_full_disk
 
+      # Without the jsonschema library the comparison skips itself (T-561). The library is
+      # hash-checked and goes into an environment of its own: the application does not need it.
+      - name: Schema check against jsonschema, not skipped
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/schema-check"
+          python -m venv "$tools"
+          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/schema-check-tests.requirements.txt
+          log="$RUNNER_TEMP/schema-check.log"
+          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_assistant_schema_check.py" -k OracleTests -v 2>&1 | tee "$log"
+          if grep -q "skipped" "$log"; then
+            echo "::error::The comparison with jsonschema was skipped; the library is missing."
+            exit 1
+          fi
+
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
 

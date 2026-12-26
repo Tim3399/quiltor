@@ -2063,24 +2063,61 @@ def validate_brand_tests_run(
             raise WorkflowContractError(
                 f"{BRAND_REQUIREMENTS} must pin the brand tool {name}=={version} with its hashes"
             )
-    frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
-    if re.search(r"^    continue-on-error:", frontend, re.MULTILINE):
-        raise WorkflowContractError("the frontend job may not continue on an error")
-    # Blank and comment lines of the job do not belong to a step; a key after them does.
-    steps = (
-        "".join(
-            line
-            for line in step.splitlines(keepends=True)
-            if line.strip() and not line.startswith("      #")
-        )
-        for step in _steps(frontend)
-    )
-    if BRAND_TESTS_STEP not in steps:
+    if not _has_strict_step(sources, "frontend", BRAND_TESTS_STEP):
         raise WorkflowContractError(
             "the frontend job must run the brand and icon tests in their hash-checked "
             "environment and fail on a failed or skipped test: its step differs from "
             "BRAND_TESTS_STEP"
         )
+
+
+SCHEMA_CHECK_STEP = (
+    "      - name: Schema check against jsonschema, not skipped\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          tools="$RUNNER_TEMP/schema-check"\n'
+    '          python -m venv "$tools"\n'
+    '          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/schema-check-tests.requirements.txt\n'
+    '          log="$RUNNER_TEMP/schema-check.log"\n'
+    '          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_assistant_schema_check.py" -k OracleTests -v 2>&1 | tee "$log"\n'
+    '          if grep -q "skipped" "$log"; then\n'
+    '            echo "::error::The comparison with jsonschema was skipped; the library is missing."\n'
+    "            exit 1\n"
+    "          fi\n"
+)
+
+
+def validate_schema_check_run(sources: dict[Path, str]) -> None:
+    """
+    The backend job compares the assistant's schema check with the jsonschema library, and the
+    step fails when the comparison fails or is skipped (T-561).
+
+    Held as a whole, like the brand step. dependency_lock_contract.py checks the pins.
+    """
+
+    if not _has_strict_step(sources, "backend", SCHEMA_CHECK_STEP):
+        raise WorkflowContractError(
+            "the backend job must compare the schema check with jsonschema in its hash-checked "
+            "environment and fail on a failed or skipped test: its step differs from "
+            "SCHEMA_CHECK_STEP"
+        )
+
+
+def _has_strict_step(sources: dict[Path, str], name: str, expected: str) -> bool:
+    """Whether the job of test.yml has exactly this step; the job may not continue on an error."""
+
+    body = _job_body(sources[WORKFLOW_ROOT / "test.yml"], name)
+    if re.search(r"^    continue-on-error:", body, re.MULTILINE):
+        raise WorkflowContractError(f"the {name} job may not continue on an error")
+    # Blank and comment lines of the job do not belong to a step; a key after them does.
+    return expected in (
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not line.startswith("      #")
+        )
+        for step in _steps(body)
+    )
 
 
 def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None = None) -> None:
@@ -3131,6 +3168,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         lock = toolchain_lock(TOOLCHAIN_LOCK)
         validate_toolchains(sources, lock)
         validate_brand_tests_run(sources, lock)
+        validate_schema_check_run(sources)
         validate_rust_toolchain_steps(sources)
         validate_job_runtime_setups(sources, locked_actions)
         validate_cargo(sources)

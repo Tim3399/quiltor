@@ -1484,6 +1484,53 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_brand_tests_run(sources, lock, changed)
 
+    def test_backend_job_compares_the_schema_check_with_the_pinned_jsonschema(self):
+        # T-561: without the library the comparison skips itself in every job.
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_schema_check_run(sources)
+        for label, original, replacement in (
+            (
+                "no pipefail",
+                '          set -euo pipefail\n          tools="$RUNNER_TEMP/schema',
+                '          tools="$RUNNER_TEMP/schema',
+            ),
+            ("no test run", "-k OracleTests -v", "-k none -v"),
+            (
+                "a skip passes",
+                'grep -q "skipped" "$log"; then\n            echo "::error::The comparison',
+                'false; then\n            echo "::error::The comparison',
+            ),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/schema-check",
+                "-r distribution/schema-check",
+            ),
+            ("no step", workflow_contract.SCHEMA_CHECK_STEP, ""),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "its step differs"
+                ):
+                    workflow_contract.validate_schema_check_run(mutated)
+
+    def test_the_test_lock_holds_exactly_its_reviewed_packages(self):
+        dependency_lock_contract.validate_test_locks()
+        ((path, _),) = dependency_lock_contract.EXPECTED_TEST_LOCKS.items()
+        pins = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for label, changed, message in (
+            ("a package more", pins + f"idna==3.10 --hash=sha256:{'0' * 64}\n", "allowlist drift"),
+            ("no hash", pins + "idna==3.10\n", "unhashed"),
+        ):
+            with self.subTest(mutation=label), tempfile.TemporaryDirectory() as directory:
+                copy = Path(directory) / path
+                copy.parent.mkdir(parents=True)
+                copy.write_text(changed, encoding="utf-8")
+                with self.assertRaisesRegex(dependency_lock_contract.DependencyLockError, message):
+                    dependency_lock_contract.validate_test_locks(Path(directory))
+
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
         script = (REPO_ROOT / workflow_contract.CHROMIUM_STARTS).read_text("utf-8")

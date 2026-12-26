@@ -229,12 +229,13 @@
         "Cargo.lock",
         "distribution/dependency-locks.json",
         "distribution/python-build-bootstrap.lock",
+        "distribution/schema-check-tests.requirements.txt",
         "distribution/desktop/macos/direct/requirements.lock",
         "distribution/desktop/windows/direct/requirements.lock",
         "distribution/web/self-hosted/requirements.lock"
       ],
       "groups": ["lint"],
-      "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, and every lock the lock contract names. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
+      "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, every lock the lock contract names, and the pins of the schema check's CI step. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
     },
     {
       "name": "lint-config",
