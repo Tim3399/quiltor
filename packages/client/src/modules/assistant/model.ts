@@ -115,15 +115,7 @@ export interface ExtractionMissing {
   scope: "chapter" | "from" | "range" | "note";
   /** The author's own first words of the place; for `from` and `range`. */
   startsWith?: string;
-  reason:
-    | "timeout"
-    | "validation"
-    | "engine"
-    | "not_picked_up"
-    | "too_long"
-    | "world_too_large"
-    | "stopped"
-    | "other";
+  reason: "timeout" | "validation" | "engine" | "not_picked_up" | "too_long" | "stopped" | "other";
 }
 
 export interface AssistantReply {

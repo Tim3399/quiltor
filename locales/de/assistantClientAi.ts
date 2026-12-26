@@ -33,8 +33,6 @@ export const assistantClientAi = {
     "Der Anbieter hat die Anfrage abgelehnt. Prüfe deinen Schlüssel und versuche es noch einmal.",
   assistantEngineErrorContextTooLarge:
     "Die Anfrage ist zu groß für das Modell im Browser. Wähle oben unter „KI-Engine“ eine andere Engine.",
-  assistantErrorWorldTooLarge:
-    "Diese Welt ist zu groß, um sie aus dem Manuskript zu aktualisieren: Schon der Weltzustand allein füllt das Fenster des Modells. Die Auswahl der Kapitel ändert daran nichts.",
   assistantErrorChapterTooLong:
     "Dieses Kapitel ist für die Auswertung zu lang. Teile es in mehrere Kapitel, zum Beispiel an Szenenwechseln, und aktualisiere die Welt dann kapitelweise.",
   assistantErrorExtractionIncomplete:
