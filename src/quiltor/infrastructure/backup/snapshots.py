@@ -72,6 +72,7 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.persistence.mirror_adoption import bring_over_refused
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -856,6 +857,9 @@ class SnapshotStore:
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
         current = self._collect(ctx, verify=True)
+        # After the check above, so that a damaged world is left as it is.
+        if self._bring_over_mirrors(ctx):
+            current = self._collect(ctx, verify=True)
         previous_entry = self._resolve(ctx, "HEAD")
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []
@@ -930,6 +934,16 @@ class SnapshotStore:
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
+
+    def _bring_over_mirrors(self, ctx: BackupContext) -> bool:
+        try:
+            return bring_over_refused(ctx.database, ctx.manuscripts, ctx.profiles)
+        except Exception as error:  # noqa: BLE001 - the version itself says what it refuses
+            if self._structured_logger is not None:
+                self._structured_logger.event(
+                    "warning", "backup.mirror_rename_failed", error_type=type(error).__name__
+                )
+            return False
 
     def _push(
         self,
