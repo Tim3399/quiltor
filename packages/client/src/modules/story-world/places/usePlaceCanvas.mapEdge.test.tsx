@@ -82,7 +82,8 @@ describe("the map edge hint", () => {
     const view = mount();
     act(() => view.result.current.onSurfaceResize({ width: 500, height: 400 }));
     expect(view.result.current.minZoom).toBe(0.5);
-    // A surface larger than the sheet: the view opens at 1 and the floor must not exceed it.
+    // Surface 1440 x 778 over the 1000 x 1000 sheet: wider than the sheet, not as tall. Filling
+    // it would take a zoom of 1.44, but the view opens at 1 and the floor must not exceed that.
     act(() => view.result.current.onSurfaceResize({ width: 1440, height: 778 }));
     expect(view.result.current.minZoom).toBe(1);
   });
