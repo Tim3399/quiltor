@@ -29,7 +29,13 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
+from quiltor.hosts.desktop.bridge import (
+    BRIDGE_VERSION,
+    BROWSER_OPEN,
+    FILE_SAVE,
+    INVOKE,
+    NativeBridge,
+)
 from quiltor.hosts.desktop.bridge.page import (
     PAGE_FUNCTIONS,
     SealedApi,
@@ -62,6 +68,7 @@ REFUSED_NAMES = (
     "_window",
     "_open_code",
     "_save_file",
+    "_open_browser",
     "_directory",
     "_capabilities",
     "attach",
@@ -103,6 +110,11 @@ SUCCESS_CASES: dict[str, dict[str, Any]] = {
         "bridge": {"open_code": lambda: "open-code-1", "origin": ORIGIN},
         "payload": {},
         "result": {"code": "open-code-1"},
+    },
+    "browser.open": {
+        "bridge": {"origin": ORIGIN},
+        "payload": {"url": "https://login.example.test/authorize"},
+        "result": {"status": "opened"},
     },
 }
 
@@ -160,7 +172,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
         thread = patch.object(util, "Thread", _Inline)
         thread.start()
         self.addCleanup(thread.stop)
-        self.bridge, self.window = self._bridged()
+        self.bridge, self.window = self._bridged(origin=ORIGIN)
 
     def _bridged(self, **bridge_arguments: Any) -> tuple[NativeBridge, Any]:
         """A bridge and the window create_bridged_window builds for it, effects recorded."""
@@ -236,6 +248,10 @@ class PywebviewDispatcherTests(unittest.TestCase):
         self.assertIs(self.bridge._window, self.window)
 
     def test_every_contract_operation_succeeds_through_the_dispatcher(self):
+        # No browser is started for browser.open.
+        launcher = patch("quiltor.hosts.desktop.bridge.api.webbrowser.open", return_value=True)
+        launcher.start()
+        self.addCleanup(launcher.stop)
         for operation in sorted(_schema_operations()):
             self.answers.clear()
             with self.subTest(operation=operation):
@@ -306,6 +322,30 @@ class PywebviewDispatcherTests(unittest.TestCase):
         )
         self.assertEqual(self.effects, [("bridge.choose_path", ("Kapitel.md",))])
         self.assertEqual(target.read_bytes(), b"# Kapitel\n")
+
+    def test_browser_open_works_through_the_dispatcher(self):
+        address = "https://login.example.test/authorize?a=b"
+        with patch(
+            "quiltor.hosts.desktop.bridge.api.webbrowser.open",
+            side_effect=lambda url: not self.effects.append(("webbrowser", (url,))),
+        ):
+            self._page_calls(
+                INVOKE,
+                [
+                    {
+                        "version": BRIDGE_VERSION,
+                        "id": "browser-open-7",
+                        "operation": BROWSER_OPEN,
+                        "payload": {"url": address},
+                    }
+                ],
+            )
+
+        self.assertEqual(
+            self._answer(),
+            {"version": 1, "id": "browser-open-7", "ok": True, "result": {"status": "opened"}},
+        )
+        self.assertEqual(self.effects, [("webbrowser", (address,))])
 
     def test_an_unknown_operation_is_answered_with_a_structured_refusal(self):
         self._page_calls(

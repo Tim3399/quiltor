@@ -1,6 +1,7 @@
 const NATIVE_BRIDGE_VERSION = 1 as const;
 const FILE_SAVE_OPERATION = "file.save" as const;
 const SESSION_REOPEN_OPERATION = "session.reopen" as const;
+const BROWSER_OPEN_OPERATION = "browser.open" as const;
 
 interface NativeBridgeError {
   code: string;
@@ -44,8 +45,29 @@ export interface SessionReopenRequest {
   payload: Record<string, never>;
 }
 
+export interface BrowserOpenRequest {
+  version: typeof NATIVE_BRIDGE_VERSION;
+  id: string;
+  operation: typeof BROWSER_OPEN_OPERATION;
+  payload: { url: string };
+}
+
+export type BrowserOpenResponse =
+  | {
+      version: typeof NATIVE_BRIDGE_VERSION;
+      id: string;
+      ok: true;
+      result: { status: "opened" };
+    }
+  | {
+      version: typeof NATIVE_BRIDGE_VERSION;
+      id: string;
+      ok: false;
+      error: NativeBridgeError;
+    };
+
 export interface NativeBridgeV1 {
-  invoke(request: FileSaveRequest | SessionReopenRequest): Promise<unknown>;
+  invoke(request: FileSaveRequest | SessionReopenRequest | BrowserOpenRequest): Promise<unknown>;
 }
 
 let requestSequence = 0;
@@ -68,6 +90,15 @@ export function fileSaveRequest(id: string, name: string, content: string): File
 
 export function sessionReopenRequest(id: string): SessionReopenRequest {
   return { version: NATIVE_BRIDGE_VERSION, id, operation: SESSION_REOPEN_OPERATION, payload: {} };
+}
+
+export function browserOpenRequest(id: string, url: string): BrowserOpenRequest {
+  return {
+    version: NATIVE_BRIDGE_VERSION,
+    id,
+    operation: BROWSER_OPEN_OPERATION,
+    payload: { url },
+  };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -150,4 +181,39 @@ export function parseSessionReopenResponse(value: unknown, requestId: string): s
   }
   const { code } = value.result;
   return typeof code === "string" && code.length > 0 && code.length <= 256 ? code : null;
+}
+
+export function parseBrowserOpenResponse(
+  value: unknown,
+  requestId: string,
+): BrowserOpenResponse | null {
+  if (
+    !isObject(value) ||
+    value.version !== NATIVE_BRIDGE_VERSION ||
+    value.id !== requestId ||
+    typeof value.ok !== "boolean"
+  ) {
+    return null;
+  }
+  if (value.ok) {
+    const result = value.result;
+    if (
+      !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
+      !isObject(result) ||
+      !hasOnlyKeys(result, ["status"]) ||
+      result.status !== "opened"
+    ) {
+      return null;
+    }
+    return {
+      version: NATIVE_BRIDGE_VERSION,
+      id: requestId,
+      ok: true,
+      result: { status: "opened" },
+    };
+  }
+  if (!hasOnlyKeys(value, ["version", "id", "ok", "error"]) || !isNativeBridgeError(value.error)) {
+    return null;
+  }
+  return { version: NATIVE_BRIDGE_VERSION, id: requestId, ok: false, error: value.error };
 }
