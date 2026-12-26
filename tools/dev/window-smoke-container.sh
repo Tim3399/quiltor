@@ -4,7 +4,7 @@
 #   node tools/dev/gate.mjs --log <dir> <name> -- bash tools/dev/window-smoke-container.sh [--watch-seconds <n>]
 #
 # What the container needs that a desktop has: a display (Xvfb, started here; `xvfb-run` needs
-# `xauth`, which the Debian image lacks and the Ubuntu image has, so starting Xvfb itself works in
+# `xauth`, which the former Debian image lacked and the Ubuntu image has, so starting Xvfb itself works in
 # both), the desktop venv with PyGObject, WebKitGTK and pywebview
 # (/opt/desktop-venv, see tools/dev/gates.Dockerfile), and pystray's X11 backend, because
 # without an AppIndicator typelib `import pystray` raises ValueError and the app ends.
