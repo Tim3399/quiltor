@@ -25,6 +25,7 @@ import _isolation  # noqa: F401
 
 from quiltor import resources
 from quiltor.infrastructure.inference import engine as engine_module
+from quiltor.infrastructure.inference import installer
 from quiltor.infrastructure.inference.runtimes import llamacpp, mlx
 from quiltor.infrastructure.inference.shared.contract import count_tokens, invoke_chat
 from tests.python import late_body
@@ -250,7 +251,8 @@ class LaunchTests(unittest.TestCase):
         # The rest of the environment is inherited, not replaced.
         self.assertEqual(call["env"].get("PATH"), os.environ.get("PATH"))
 
-    def test_the_mlx_bridge_gets_the_key_in_its_environment_and_not_in_argv(self):
+    def _installed_mlx(self) -> tuple[Path, Path]:
+        """A venv, a bridge and a finished model, enough for mlx.start to spawn."""
         python = self.base / "runtime" / "mlx-venv" / "bin" / "python3"
         bridge = self.base / "bridge.py"
         model = self.base / "models" / "mlx" / "model"
@@ -259,6 +261,10 @@ class LaunchTests(unittest.TestCase):
         python.touch()
         bridge.touch()
         (model / "config.json").write_text(json.dumps({"model_type": "qwen3"}))
+        return bridge, model
+
+    def test_the_mlx_bridge_gets_the_key_in_its_environment_and_not_in_argv(self):
+        bridge, _model = self._installed_mlx()
 
         with patch(
             "quiltor.infrastructure.inference.runtimes.mlx.resources.sidecar_asset",
@@ -269,6 +275,57 @@ class LaunchTests(unittest.TestCase):
         call = self._launched()
         self.assertFalse(any(KEY in part for part in call["argv"]), call["argv"])
         self.assertEqual(call["env"]["QUILTOR_SIDECAR_KEY"], KEY)
+
+    def _assert_no_hub(self, env: dict[str, str]) -> None:
+        self.assertEqual(env.get("USE_HUB_KERNELS"), "0")
+        self.assertEqual(env.get("DISABLE_KERNEL_MAPPING"), "1")
+        self.assertEqual(env.get("HF_HUB_OFFLINE"), "1")
+        # The rest of the environment is inherited, not replaced.
+        self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
+
+    def test_the_mlx_bridge_starts_with_the_hub_switched_off(self):
+        """A start without a key, over the user's own settings (T-646, D-756)."""
+        bridge, _model = self._installed_mlx()
+        os.environ.update(USE_HUB_KERNELS="1", DISABLE_KERNEL_MAPPING="0", HF_HUB_OFFLINE="0")
+
+        with patch(
+            "quiltor.infrastructure.inference.runtimes.mlx.resources.sidecar_asset",
+            return_value=bridge,
+        ):
+            mlx.start(self.base, self.base / "data", "http://127.0.0.1:8124", None, None)
+
+        self._assert_no_hub(self._launched()["env"])
+
+    def test_the_mlx_bridge_starts_with_the_hub_switched_off_when_it_has_a_key(self):
+        """The engine's start, always with a key, over the user's own settings (F-646-2)."""
+        bridge, _model = self._installed_mlx()
+        os.environ.update(USE_HUB_KERNELS="1", DISABLE_KERNEL_MAPPING="0", HF_HUB_OFFLINE="0")
+
+        with patch(
+            "quiltor.infrastructure.inference.runtimes.mlx.resources.sidecar_asset",
+            return_value=bridge,
+        ):
+            mlx.start(self.base, self.base / "data", "http://127.0.0.1:8124", None, None, KEY)
+
+        env = self._launched()["env"]
+        self.assertEqual(env.get("QUILTOR_SIDECAR_KEY"), KEY)
+        self._assert_no_hub(env)
+
+    def test_the_installers_smoke_test_starts_the_bridge_with_the_hub_switched_off(self):
+        _bridge, model = self._installed_mlx()
+        os.environ.update(USE_HUB_KERNELS="1", DISABLE_KERNEL_MAPPING="0", HF_HUB_OFFLINE="0")
+
+        class Stop(Exception):
+            pass
+
+        with (
+            patch.object(installer.subprocess, "Popen", side_effect=Stop) as popen,
+            contextlib.redirect_stdout(io.StringIO()),
+            self.assertRaises(Stop),
+        ):
+            installer.smoke_test_mlx(model, paths=installer.installer_paths(self.base))
+
+        self._assert_no_hub(popen.call_args.kwargs["env"])
 
     def test_without_a_key_the_runtime_inherits_the_environment_unchanged(self):
         binary = self.base / "runtime" / llamacpp.binary_name()
