@@ -52,6 +52,18 @@ describe("identity HTTP boundary", () => {
     await expect(application.identity.logout()).resolves.toEqual({});
   });
 
+  it.each([
+    { ok: false, logoutUrl: "https://identity.example.test/logout" },
+    { logoutUrl: "https://identity.example.test/logout" },
+    {},
+  ])("does not take a logout answer that does not say ok as a sign-out: %o", async (answer) => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(answer)));
+
+    await expect(application.identity.logout()).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+
   it("rejects malformed logout responses with a stable application code", async () => {
     vi.stubGlobal(
       "fetch",

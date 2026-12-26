@@ -246,6 +246,7 @@ def main() -> None:
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
     from quiltor.hosts.desktop.bridge import NativeBridge
+    from quiltor.hosts.desktop.bridge.page import create_bridged_window
     from quiltor.hosts.desktop.window_storage import window_storage
 
     keep_pywebview_downloads_off(webview)
@@ -265,15 +266,17 @@ def main() -> None:
     # A one-time open code in the first URL (S269-4, F-269-11): the server answers with
     # its cookie and a redirect to the same path without the code. Nothing else on this
     # machine knows it, so the loopback port alone no longer opens the worlds.
-    window = webview.create_window(
+    # The page reaches the bridge by the contract's function names only, never by an
+    # attribute path through it (T-644, F-278s2-1).
+    window = create_bridged_window(
+        webview.create_window,
+        native_bridge,
         APP_NAME,
         owner_url(port, web_application.identity),
         width=1280,
         height=860,
         min_size=(960, 640),
-        js_api=native_bridge,
     )
-    native_bridge.attach(window)
 
     from quiltor.hosts.desktop.tray import start_tray_icon
 

@@ -589,7 +589,7 @@ class WiringTests(unittest.TestCase):
         self.assertEqual([ast.unparse(node.value) for node in settings], ["storage.kept"])
         (server,) = self.calls("_start_server")
         (chosen,) = self.calls("window_storage")
-        (window,) = self.calls("webview.create_window")
+        (window,) = self.calls("create_bridged_window")
         self.assertLess(server.lineno, chosen.lineno)
         self.assertLess(chosen.lineno, settings[0].lineno)
         self.assertLess(settings[0].lineno, window.lineno)
