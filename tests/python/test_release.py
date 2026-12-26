@@ -2336,6 +2336,104 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ):
                 workflow_contract.validate_type_check_extras(sources, drifted)
 
+    def test_core_runs_the_desktop_bridge_tests_with_pywebview_required(self):
+        """T-644-F1: the only CI place that holds F-278s2-1 cannot be dropped or skipped."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_desktop_bridge_tests(sources)
+        workflow = sources[TEST_WORKFLOW]
+        command = workflow_contract.DESKTOP_BRIDGE_TESTS
+        required = workflow_contract.DESKTOP_BRIDGE_REQUIRED
+        self.assertIn(command, workflow)
+        start = workflow.index("      - name: Desktop bridge dispatcher\n")
+        end = workflow.index("      - name: Desktop window\n")
+        step = workflow[start:end]
+        install = workflow.index("      - name: Install the desktop packages\n")
+        cases = {
+            "the step removed": (workflow.replace(step, "", 1), "run the desktop bridge"),
+            "the skip tolerated": (
+                workflow.replace(f"          {required}\n", "", 1),
+                "must not tolerate a skip",
+            ),
+            "another variable value": (
+                workflow.replace(required, required.replace('"1"', '"0"'), 1),
+                "must not tolerate a skip",
+            ),
+            "another module": (
+                workflow.replace(command, command.replace("bridge_page", "bridge_pag*"), 1),
+                "run the desktop bridge",
+            ),
+            "before the install": (
+                workflow[:install] + step + workflow[install:].replace(step, "", 1),
+                "after the desktop packages",
+            ),
+            "without the desktop condition": (
+                workflow.replace(
+                    step,
+                    step.replace("needs.plan.outputs.run_desktop", "needs.plan.outputs.run_rust"),
+                    1,
+                ),
+                "desktop group's condition",
+            ),
+            "the command commented out and another run": (
+                workflow.replace(
+                    f"        run: {command}\n",
+                    f"        # run: {command}\n        run: echo skipped\n",
+                    1,
+                ),
+                "exactly this command",
+            ),
+            "the failure swallowed": (
+                workflow.replace(command, f"{command} || true", 1),
+                "exactly this command",
+            ),
+            "another suffix": (
+                workflow.replace(command, f"{command}; exit 0", 1),
+                "exactly this command",
+            ),
+            "the variable overridden in the command": (
+                workflow.replace(command, f"QUILTOR_TEST_REQUIRE_PYWEBVIEW=0 {command}", 1),
+                "exactly this command",
+            ),
+            "the whole step commented out": (
+                workflow.replace(step, "".join(f"#{line}\n" for line in step.splitlines()), 1),
+                "exactly this command",
+            ),
+            "the variable commented out": (
+                workflow.replace(f"          {required}\n", f"          # {required}\n", 1),
+                "must not tolerate a skip",
+            ),
+            "continuing on error": (
+                workflow.replace(
+                    step,
+                    step.replace(
+                        "        env:\n", "        continue-on-error: true\n        env:\n"
+                    ),
+                    1,
+                ),
+                "continue on error",
+            ),
+        }
+        for label, (mutated_workflow, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_desktop_bridge_tests(mutated)
+
+    def test_the_repository_check_runs_the_desktop_bridge_contract(self):
+        """F-644-3: `workflow_contract.py check` must not lose the dispatcher step's contract."""
+        with patch.object(
+            workflow_contract,
+            "validate_desktop_bridge_tests",
+            side_effect=workflow_contract.WorkflowContractError("desktop bridge contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "desktop bridge contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
+
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
         design = (REPO_ROOT / "playwright.design.config.ts").read_text(encoding="utf-8")

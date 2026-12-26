@@ -367,8 +367,11 @@ cuts the suites finer:
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
   the release's locked desktop packages and starts the real app six times in the system's web view
   (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
-  never loads is red. The two steps run only when the plan selects the `desktop` group (desktop
-  host, PDF renderers, sign-in, the book's pagination, `package-lock.json`); `dist/` alone does not
+  never loads is red. Before the window, the same packages run the desktop bridge's dispatcher
+  tests (`tests/python/test_desktop_bridge_page.py`, T-644) with `QUILTOR_TEST_REQUIRE_PYWEBVIEW=1`,
+  so they fail instead of skipping; the backend suite has no pywebview and skips them. The desktop
+  steps run only when the plan selects the `desktop` group (desktop host, PDF renderers, sign-in,
+  the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
   select it. Under Windows the book PDF must come out with more than one page; under macOS it is
   reported only until a runner has printed (T-459).
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
