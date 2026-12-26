@@ -695,6 +695,15 @@ jobs:
         with:
           python-version: "3.12.10"
 
+      # Node and the packages for the tools tests, the last step. Set up before the first test
+      # step, so a red suite cannot leave them out.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+
+      - run: npm ci
+
       # The components belong to the action, not to rustup. Without them the first `cargo`
       # call installs the toolchain, then reads rust-toolchain.toml and adds clippy after the
       # fact -- on macos-15 that collides with the bin/cargo-clippy the runner image already
@@ -751,6 +760,13 @@ jobs:
         if: needs.plan.outputs.run_desktop == 'true'
         timeout-minutes: 15
         run: python tests/desktop/window_smoke.py
+
+      # The only CI run of the tools tests on macOS and Windows (T-669); Linux runs them inside
+      # `npm run check`. `!cancelled()`: a red step before does not hide them.
+      # workflow_contract.py holds this step and the setup it needs.
+      - name: Tools tests
+        if: ${{ !cancelled() }}
+        run: npm run test:tools
 
   # The full Windows and macOS matrix: the complete product and design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
@@ -1008,13 +1024,6 @@ jobs:
           path: |
             test-results/**
             ${{ runner.temp }}/quiltor-server.log
-
-      # The only CI run of the tools tests on Windows (T-669). `!cancelled()`: a red step before
-      # does not hide it. Last, because one of the tests starts Playwright, which empties
-      # test-results/ before the uploads above could read it. workflow_contract.py holds this step.
-      - name: Tools tests on Windows
-        if: ${{ !cancelled() && matrix.slot == 1 && runner.os == 'Windows' }}
-        run: npm run test:tools
 
   # The reduced matrix's stand-in for the job above: on a pull request, one runner per system
   # runs the unit tests and the product specs where the systems differ most -- the pixel

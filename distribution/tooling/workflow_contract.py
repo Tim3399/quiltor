@@ -1990,11 +1990,12 @@ STEP_CONDITIONS = (
 UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")
 
 
-WINDOWS_TOOLS_STEP = (
-    "      - name: Tools tests on Windows\n"
-    "        if: ${{ !cancelled() && matrix.slot == 1 && runner.os == 'Windows' }}\n"
+TOOLS_STEP = (
+    "      - name: Tools tests\n"
+    "        if: ${{ !cancelled() }}\n"
     "        run: npm run test:tools"
 )
+TOOLS_SYSTEMS = "        os: [macos-15, windows-2025]\n"
 
 
 def _without_comments(step: str) -> str:
@@ -2002,20 +2003,32 @@ def _without_comments(step: str) -> str:
     return re.sub(r"^ *(?:#.*)?\n", "", step + "\n", flags=re.MULTILINE).rstrip()
 
 
-def validate_windows_tools_tests(sources: dict[Path, str]) -> None:
+def validate_tools_tests(sources: dict[Path, str]) -> None:
     """
-    The full matrix runs the tools tests on Windows (T-669); no other CI run does.
+    Core on macos-15 and windows-2025 runs the tools tests (T-669); no other CI job does there.
 
-    The step is exactly WINDOWS_TOOLS_STEP, in slot 1 of the Windows browser slots. It runs
-    after a red step, and it is the job's last: one tools test starts Playwright, which empties
-    test-results/, and the uploads read that folder.
+    The step is exactly TOOLS_STEP, so it runs after a red step. Node and `npm ci` are set up
+    without a condition before the first test step: a red suite cannot leave them out.
     """
 
-    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-browser"))
-    if not steps or _without_comments(steps[-1]) != WINDOWS_TOOLS_STEP:
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    if TOOLS_SYSTEMS not in job or "    runs-on: ${{ matrix.os }}\n" not in job:
+        raise WorkflowContractError("the tools tests must run on macos-15 and on windows-2025")
+    steps = [_without_comments(step) for step in _steps(job)]
+    if steps.count(TOOLS_STEP) != 1:
         raise WorkflowContractError(
-            "cross-platform-browser must end with the tools tests on Windows, exactly:\n"
-            + WINDOWS_TOOLS_STEP
+            "cross-platform-native must run the tools tests once, exactly:\n" + TOOLS_STEP
+        )
+    first_test = next(
+        (i for i, step in enumerate(steps) if step.startswith("      - name: Backend suite\n")),
+        0,
+    )
+    before = steps[:first_test]
+    node = [step for step in before if step.startswith("      - uses: actions/setup-node@")]
+    if len(node) != 1 or "if:" in node[0] or "      - run: npm ci" not in before:
+        raise WorkflowContractError(
+            "the tools tests need setup-node and `npm ci`, unconditional and before the "
+            "Backend suite of cross-platform-native"
         )
 
 
@@ -2037,8 +2050,8 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
             for condition in re.findall(r"^(?:        )?if:[ ]*([^\n]*)$", step, re.MULTILINE):
                 if any(pattern.fullmatch(condition) for pattern in STEP_CONDITIONS):
                     continue
-                # It only adds a run after a red step; validate_windows_tools_tests holds it.
-                if _without_comments("      - " + step.rstrip()) == WINDOWS_TOOLS_STEP:
+                # It only adds a run after a red step; validate_tools_tests holds it.
+                if _without_comments("      - " + step.rstrip()) == TOOLS_STEP:
                     continue
                 if condition in UPLOAD_CONDITIONS and re.search(
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
@@ -3207,7 +3220,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_dry_run_skips_secrets(sources)
         validate_type_check_extras(sources)
         validate_desktop_bridge_tests(sources)
-        validate_windows_tools_tests(sources)
+        validate_tools_tests(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)
