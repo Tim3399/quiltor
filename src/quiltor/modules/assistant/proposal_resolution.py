@@ -284,6 +284,15 @@ def _element_update(decision: EnsureDecision, candidate: dict[str, Any]) -> dict
     return {"kind": "update_element", "elementId": decision.resolved_id, "patch": patch}
 
 
+def _next_free_id(temp_id: str, taken: set[str]) -> str:
+    """The first numbered form of ``temp_id`` that nothing uses yet; it is taken from then on."""
+    number = 2
+    while f"{temp_id}-{number}" in taken:
+        number += 1
+    taken.add(f"{temp_id}-{number}")
+    return f"{temp_id}-{number}"
+
+
 def resolve_proposals(
     value: Any,
     figures: dict[str, Any],
@@ -297,7 +306,11 @@ def resolve_proposals(
     With ``keep_ambiguous`` (world extraction, T-344) an ambiguous element stays a proposal of
     its own, with the elements it may be, for the author to choose; any other ambiguous
     proposal is dropped alone. Without it, the first ambiguity turns the whole reply into a
-    clarification, as a chat question needs."""
+    clarification, as a chat question needs.
+
+    The proposals of an extraction's earlier parts stand in ``figures`` under their tempIds. The
+    model numbers each part anew: a tempId used again for something else gets one of its own
+    (T-382), and one used again for another form of the same open name stays that card (T-397)."""
 
     if not isinstance(value, list):
         return ProposalResolutionResult([], frozenset(), (), None, 0)
@@ -314,6 +327,14 @@ def resolve_proposals(
     resolved_temporary_moments: dict[str, str] = {}
     ambiguous: dict[str, list[dict[str, str]]] = {}
     discarded = max(0, len(value) - 20)
+    earlier = {
+        str(item.get("id"))
+        for collection in ("nodes", "timeline")
+        for item in figures.get(collection) or []
+        if isinstance(item, dict)
+    }
+    # What the model itself still uses in this reply is no free id either.
+    taken = earlier | {str(raw.get("tempId")) for raw in value if isinstance(raw, dict)}
 
     for index, raw in enumerate(value[:20]):
         if not isinstance(raw, dict):
@@ -350,18 +371,25 @@ def resolve_proposals(
             if decision.resolved_id is not None:
                 resolved_temporary_elements[temp_id] = decision.resolved_id
             if decision.outcome == "ambiguous" and keep_ambiguous:
+                if temp_id in earlier and temp_id in decision.proof.candidate_ids:
+                    # The same tempId and a name that may be the earlier one's: that card.
+                    resolved_temporary_elements[temp_id] = temp_id
+                    satisfied.add(kind)
+                    continue
                 # Nothing is created until the author has chosen; what hangs on the tempId
                 # keeps pointing at it.
-                resolved_temporary_elements[temp_id] = temp_id
-                ambiguous[temp_id] = _clarification_candidates(
+                own_id = _next_free_id(temp_id, taken) if temp_id in earlier else temp_id
+                resolved_temporary_elements[temp_id] = own_id
+                ambiguous[own_id] = _clarification_candidates(
                     context.story_world, decision.proof.candidate_ids
                 )
-                proposal = {"kind": kind, "tempId": temp_id, "element": candidate}
+                proposal = {"kind": kind, "tempId": own_id, "element": candidate}
             elif decision.outcome == "create" and decision.canonical is not None:
-                resolved_temporary_elements[temp_id] = temp_id
+                own_id = _next_free_id(temp_id, taken) if temp_id in earlier else temp_id
+                resolved_temporary_elements[temp_id] = own_id
                 proposal = {
                     "kind": kind,
-                    "tempId": temp_id,
+                    "tempId": own_id,
                     "element": _element_candidate(decision.canonical),
                 }
             elif decision.outcome == "update":
@@ -383,10 +411,11 @@ def resolve_proposals(
             if decision.resolved_id is not None:
                 resolved_temporary_moments[temp_id] = decision.resolved_id
             if decision.outcome == "create" and decision.canonical is not None:
-                resolved_temporary_moments[temp_id] = temp_id
+                own_id = _next_free_id(temp_id, taken) if temp_id in earlier else temp_id
+                resolved_temporary_moments[temp_id] = own_id
                 proposal = {
                     "kind": kind,
-                    "tempId": temp_id,
+                    "tempId": own_id,
                     "moment": _moment_candidate(decision.canonical),
                 }
         elif kind == "create_relationship":

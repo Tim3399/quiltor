@@ -134,6 +134,16 @@ def _brandt(temp_id: str, name: str) -> dict:
     }
 
 
+def _relation(source: str, target: str) -> dict:
+    return {
+        "kind": "create_relationship",
+        "relationship": {
+            "from": source, "to": target, "label": "kennt", "directed": True,
+            "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
+        },
+    }  # fmt: skip
+
+
 class AmbiguousCreateTests(unittest.TestCase):
     def test_an_open_choice_of_one_part_is_no_candidate_in_the_next(self):
         # Probe of F-344-10: a world with Oda Brandt and Karl Brandt.
@@ -164,17 +174,10 @@ class AmbiguousCreateTests(unittest.TestCase):
         figures["nodes"].append({"id": "x-karl", "type": "person", "name": "Karl Brandt"})
 
         def part(other):
-            relation = {
-                "kind": "create_relationship",
-                "relationship": {
-                    "from": "new:b", "to": other, "label": "kennt", "directed": True,
-                    "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
-                },
-            }  # fmt: skip
             return {
                 "message": "ok",
                 "citations": [],
-                "proposals": [_brandt("new:b", "Herr Brandt"), relation],
+                "proposals": [_brandt("new:b", "Herr Brandt"), _relation("new:b", other)],
             }
 
         manuscript, chapter_id, _ = marked_chapter(2000)
@@ -193,6 +196,75 @@ class AmbiguousCreateTests(unittest.TestCase):
         self.assertEqual(
             sorted((r["from"], r["to"]) for r in relations), [("new:b", "iven"), ("new:b", "oda")]
         )
+
+    def two_parts(self, first, second, figures=FIGURES):
+        """The proposals of an extraction whose first two parts answer with these."""
+        replies = [{"message": "ok", "citations": [], "proposals": part} for part in (first, second)]
+        manuscript, chapter_id, _ = marked_chapter(2000)
+        runtime, inference = _helper().runtime(
+            *replies, *[parts.REPLY] * 20, tokens_per_char=0.9 * 1.1 / 3
+        )
+        result = runtime.complete(
+            EXTRACTION, manuscript, figures, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertGreaterEqual(len(inference.calls), 2)
+        return result["proposals"]
+
+    def test_a_tempid_used_again_for_someone_else_becomes_one_of_its_own(self):
+        # T-382 (F-330-7): each part numbers its proposals anew.
+        def part(name):
+            return [_brandt("new:p", name), _relation("new:p", "oda")]
+
+        proposals = self.two_parts(part("Alma Berg"), part("Bruno Kahl"))
+        creates = {
+            p["tempId"]: p["element"]["name"] for p in proposals if p["kind"] == "create_element"
+        }
+        self.assertEqual(creates, {"new:p": "Alma Berg", "new:p-2": "Bruno Kahl"})
+        ends = [
+            (p["relationship"]["from"], p["relationship"]["to"])
+            for p in proposals
+            if p["kind"] == "create_relationship"
+        ]
+        self.assertEqual(ends, [("new:p", "oda"), ("new:p-2", "oda")])
+
+    def test_a_moments_tempid_used_again_becomes_one_of_its_own(self):
+        def part(title):
+            moment = {"title": title, "date": "", "note": ""}
+            return [{"kind": "create_timeline_moment", "tempId": "new:m", "moment": moment}]
+
+        proposals = self.two_parts(part("Brand der Mühle"), part("Fund des Siegels"))
+        self.assertEqual(
+            [(p["tempId"], p["moment"]["title"]) for p in proposals],
+            [("new:m", "Brand der Mühle"), ("new:m-2", "Fund des Siegels")],
+        )
+
+    def test_a_new_number_is_free_in_the_part_and_before_it(self):
+        first = [_brandt("new:p", "Alma Berg"), _brandt("new:p-2", "Bruno Kahl")]
+        second = [_brandt("new:p", "Cilly Dorn"), _brandt("new:p-3", "Detlef Ruh")]
+        proposals = self.two_parts(first, second)
+        self.assertEqual(
+            [(p["tempId"], p["element"]["name"]) for p in proposals],
+            [
+                ("new:p", "Alma Berg"),
+                ("new:p-2", "Bruno Kahl"),
+                ("new:p-4", "Cilly Dorn"),
+                ("new:p-3", "Detlef Ruh"),
+            ],
+        )
+
+    def test_another_form_of_an_open_name_under_its_tempid_is_one_card(self):
+        # T-397 (F-344-14): "Herr Brandt", then "Brandt", both as new:b.
+        figures = copy.deepcopy(FIGURES)
+        figures["nodes"].append({"id": "x-karl", "type": "person", "name": "Karl Brandt"})
+        proposals = self.two_parts(
+            [_brandt("new:b", "Herr Brandt")],
+            [_brandt("new:b", "Brandt"), _relation("new:b", "iven")],
+            figures,
+        )
+        creates = [p for p in proposals if p["kind"] == "create_element"]
+        self.assertEqual([p["element"]["name"] for p in creates], ["Herr Brandt"])
+        relations = [p["relationship"] for p in proposals if p["kind"] == "create_relationship"]
+        self.assertEqual([(r["from"], r["to"]) for r in relations], [("new:b", "iven")])
 
     def test_an_open_choice_of_one_group_is_no_candidate_in_the_next(self):
         runtime, _ = runtime_tests.AssistantRuntimeCompleteTests()._runtime(
