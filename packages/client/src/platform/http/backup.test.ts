@@ -298,6 +298,20 @@ describe("backup HTTP port", () => {
     expect(dropped.storage).not.toHaveProperty("keep");
   });
 
+  it("rejects a storage location that is not the application host's", async () => {
+    const storage = {
+      databasePath: "/quiltor/world.sqlite3",
+      backupDirectory: "/quiltor/backups",
+      lastSuccessfulBackup: null,
+      scope: "this-device",
+      canOpenFolder: false,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, storage })));
+    const backup = createBackupHttpGateway(createHttpApplicationState());
+
+    await expect(backup.location()).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("rejects malformed storage and preview success payloads", async () => {
     const fetchMock = vi
       .fn()
