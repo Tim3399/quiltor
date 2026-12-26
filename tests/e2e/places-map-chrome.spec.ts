@@ -125,6 +125,42 @@ test("Expanded header keeps crop, lock, enter and collapse actions on the same m
   await expect(await placeCardCommand(page, "x-weltkarte", "Weltkarte aufklappen")).toBeVisible();
 });
 
+test("A held sheet smaller than the canvas opens at life size and zooms from there (T-623)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "Only the wide canvas is larger than the sheet");
+  await mockExpandedMapWorld(page);
+  await openExpandedMapWorld(page);
+  await page
+    .locator(".place-map-chrome")
+    .getByRole("button", { name: "Weltkarte öffnen", exact: true })
+    .click();
+  await expect(page.locator(".place-level-trail")).toContainText("Weltkarte");
+  await waitForMapViewport(page);
+  const zoom = () =>
+    page.locator(".places-flow-area .react-flow__viewport").evaluate((viewport) => {
+      return new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a;
+    });
+  const pane = await page.locator(".places-flow-area .react-flow__pane").boundingBox();
+  const sheet = await page.locator(".react-flow__node-placeGround").boundingBox();
+  if (!pane || !sheet) throw new Error("Held map has no geometry");
+  expect(await zoom()).toBe(1);
+  expect(sheet.width).toBeLessThan(pane.width);
+  expect(sheet.height).toBeLessThan(pane.height);
+
+  // Zooming out from the opening changes nothing: life size is as far out as it goes.
+  await page.mouse.move(pane.x + pane.width / 2, pane.y + pane.height / 2);
+  await page.mouse.wheel(0, 100);
+  await waitForMapViewport(page);
+  expect(await zoom()).toBe(1);
+
+  // The first gesture inwards is one step from 1, not a jump to where the sheet fills the view.
+  await page.mouse.wheel(0, -100);
+  await expect.poll(zoom).toBeGreaterThan(1);
+  await waitForMapViewport(page);
+  expect(await zoom()).toBeLessThan(pane.width / sheet.width);
+});
+
 test("Footer scale edits persist through the map state and update map measurements", async ({
   page,
 }) => {
