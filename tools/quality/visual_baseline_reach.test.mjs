@@ -1,20 +1,30 @@
 /* biome-ignore-all lint/suspicious/noTemplateCurlyInString: the strings are GitHub Actions expressions such as `${{ matrix.os }}`, not template literals. */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { checkVisualBaselineReach, suitePlatforms } from "./visual_baseline_reach.mjs";
 
 const fixtureRoot = mkdtempSync(join(tmpdir(), "quiltor-baseline-reach-"));
 
 after(() => rmSync(fixtureRoot, { recursive: true, force: true }));
 
-function world(name, { runner, runsSuite, images = ["a-darwin.png"] }) {
+const repositoryRoot = resolve(fileURLToPath(import.meta.url), "../../..");
+const SPEC = "tests/e2e/visual-baseline.spec.ts";
+const SNAPSHOTS = "tests/e2e/visual-baseline.spec.ts-snapshots";
+
+function specNaming(...names) {
+  return names.map((name) => `await expect(page).toHaveScreenshot("${name}.png");`).join("\n");
+}
+
+function world(name, { runner, runsSuite, images = ["a-wide-darwin.png"], spec = specNaming("a") }) {
   const root = resolve(fixtureRoot, name);
   mkdirSync(resolve(root, ".github/workflows"), { recursive: true });
   mkdirSync(resolve(root, "tests/e2e/visual-baseline.spec.ts-snapshots"), { recursive: true });
-  writeFileSync(resolve(root, "tests/e2e/visual-baseline.spec.ts"), "// spec", "utf8");
+  writeFileSync(resolve(root, SPEC), spec, "utf8");
+  writeFileSync(resolve(root, "playwright.config.ts"), 'projects: [{ name: "wide" }]', "utf8");
   for (const image of images) {
     writeFileSync(resolve(root, "tests/e2e/visual-baseline.spec.ts-snapshots", image), "", "utf8");
   }
@@ -66,7 +76,6 @@ test("stays silent when every comparing platform has its set", () => {
   const root = world("complete", {
     runner: "macos-15",
     runsSuite: true,
-    images: ["a-darwin.png"],
   });
 
   assert.deepEqual(checkVisualBaselineReach(root), []);
@@ -79,7 +88,8 @@ test("names the images a platform is missing next to the others", () => {
   const root = world("half-a-set", {
     runner: "${{ matrix.os }}",
     runsSuite: true,
-    images: ["a-darwin.png", "b-darwin.png", "a-win32.png"],
+    images: ["a-wide-darwin.png", "b-wide-darwin.png", "a-wide-win32.png"],
+    spec: specNaming("a", "b"),
   });
   writeFileSync(
     resolve(root, ".github/workflows/test.yml"),
@@ -99,8 +109,96 @@ test("names the images a platform is missing next to the others", () => {
   const violations = checkVisualBaselineReach(root);
 
   assert.equal(violations.length, 1);
-  assert.match(violations[0], /^win32: 1 image\(s\) missing/);
-  assert.ok(violations[0].includes("(b)"), violations[0]);
+  assert.match(violations[0], /^win32: 1 image\(s\) the spec names are missing/);
+  assert.ok(violations[0].includes("(b-wide)"), violations[0]);
+});
+
+test("reports an image the spec names and no platform has, for each platform", () => {
+  // The way a design change is accepted: the images are deleted everywhere (5c9df1ee).
+  const root = world("gone-everywhere", {
+    runner: "${{ matrix.os }}",
+    runsSuite: true,
+    images: ["a-wide-darwin.png", "a-wide-linux.png", "a-wide-win32.png"],
+    spec: specNaming("a", "b"),
+  });
+  writeFileSync(
+    resolve(root, ".github/workflows/test.yml"),
+    [
+      "jobs:",
+      "  browser:",
+      "    runs-on: ${{ matrix.os }}",
+      "    strategy:",
+      "      matrix:",
+      "        os: [macos-15, ubuntu-24.04, windows-2025]",
+      "    steps:",
+      "      - run: npx playwright test",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+  const violations = checkVisualBaselineReach(root);
+
+  assert.deepEqual(
+    violations.map((line) => line.split(" The ")[0]),
+    ["darwin", "linux", "win32"].map(
+      (platform) => `${platform}: 1 image(s) the spec names are missing (b-wide).`,
+    ),
+  );
+});
+
+test("reads every view, theme and project from the repository's own spec and config", () => {
+  const root = world("real-spec", { runner: "ubuntu-24.04", runsSuite: true, images: [] });
+  copyFileSync(resolve(repositoryRoot, SPEC), resolve(root, SPEC));
+  copyFileSync(
+    resolve(repositoryRoot, "playwright.config.ts"),
+    resolve(root, "playwright.config.ts"),
+  );
+  const views = [
+    "assistant",
+    "dialog",
+    "expanded-map",
+    "figures",
+    "manuscript",
+    "overview-favourites",
+    "places",
+    "timeline",
+    "world-gate",
+  ];
+  const images = ["light", "dark"].flatMap((theme) =>
+    views.flatMap((view) =>
+      ["wide", "regular", "compact"].map((project) => `${theme}-${view}-${project}-linux.png`),
+    ),
+  );
+  for (const image of images) writeFileSync(resolve(root, SNAPSHOTS, image), "", "utf8");
+
+  assert.deepEqual(checkVisualBaselineReach(root), []);
+  // Nothing committed may be unknown to the reader, or the list above has drifted.
+  const committed = readdirSync(resolve(repositoryRoot, SNAPSHOTS)).filter((name) =>
+    name.endsWith("-linux.png"),
+  );
+  assert.deepEqual(
+    committed.filter((name) => !images.includes(name)),
+    [],
+  );
+
+  for (const image of images) {
+    rmSync(resolve(root, SNAPSHOTS, image));
+    const violations = checkVisualBaselineReach(root);
+    assert.equal(violations.length, 1, image);
+    writeFileSync(resolve(root, SNAPSHOTS, image), "", "utf8");
+  }
+});
+
+test("reports a screenshot name it cannot read instead of passing over it", () => {
+  const root = world("unreadable-name", {
+    runner: "macos-15",
+    runsSuite: true,
+    spec: `${specNaming("a")}\nawait expect(page).toHaveScreenshot(\`\${view}.png\`);`,
+  });
+  const violations = checkVisualBaselineReach(root);
+
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /cannot be read/);
 });
 
 test("reports when no job runs the suite at all", () => {
