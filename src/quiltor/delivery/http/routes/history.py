@@ -24,16 +24,22 @@ def diff(handler, request: Request, app) -> None:
     include_all = request.param("all", "0")
     if include_all not in {"0", "1"}:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "all"}))
-    all_files = include_all == "1"
-    with app.lock:
-        handler.send_json(
-            app.history.diff(
-                request.world.backup,
-                request.param("ref", "WORK"),
-                all_files=all_files,
-                mode=mode,
+    context = request.world.backup
+    # Saves and versions wait for the reading only, never for the comparison itself (T-549).
+    with app.history.comparison_slot():
+        with app.lock:
+            inputs = app.history.diff_inputs(
+                context, request.param("ref", "WORK"), all_files=include_all == "1"
             )
-        )
+        try:
+            answer = app.history.render_diff(context, inputs, mode=mode)
+        except BackupContractError:
+            # A world deleted for good meanwhile has lost its blobs: it is gone, not damaged.
+            # The lookup waits for that removal and answers 404 itself.
+            if handler._resolve_world_or_respond(request.session, request.world.id) is None:
+                return
+            raise
+    handler.send_json(answer)
 
 
 @get("/api/history/chapter-text", world=True)

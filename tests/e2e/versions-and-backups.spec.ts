@@ -22,10 +22,9 @@ async function openWorld(page: Page, title: string, body = "Der Morgen lag still
 }
 
 // Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
-// notice only follows the read. Those run behind the dialog's own reads, which share the server's
-// one lock: on a slow runner the comparison alone took 4.9 s, so the test waits for the server's
-// answers instead of a fixed 5 s window and then expects the notice straight away
-// (D-CI-49641840292-1, T-243).
+// notice only follows the read. All of it takes as long as the world is big and the runner is
+// slow, so the test waits for the server's answers instead of a fixed 5 s window and then expects
+// the notice straight away (D-CI-49641840292-1, T-243).
 async function holdVersion(page: Page, dialog: Locator) {
   const snapshot = page.waitForResponse(
     (response) =>

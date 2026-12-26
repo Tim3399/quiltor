@@ -67,7 +67,7 @@ from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.backups.types import CopyCheck
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
-from quiltor.application.history.types import HistoryContext
+from quiltor.application.history.types import DiffFile, DiffInputs, HistoryContext
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
@@ -756,7 +756,9 @@ class SnapshotStore:
         return restore_staging(COPY_PREFIX)
 
     def _resolve(self, ctx: HistoryContext, ref: str) -> dict[str, Any] | None:
-        entries = self.entries(ctx)
+        return self._find(self.entries(ctx), ref)
+
+    def _find(self, entries: list[dict[str, Any]], ref: str) -> dict[str, Any] | None:
         if not entries:
             return None
         if ref in ("", "WORK", "HEAD", None):
@@ -774,12 +776,14 @@ class SnapshotStore:
             )
         return WorldDamaged()
 
-    def _collect(self, ctx: HistoryContext, *, verify: bool = False) -> dict[str, bytes]:
+    def _collect(
+        self, ctx: HistoryContext, *, verify: bool = False, database: bool = True
+    ) -> dict[str, bytes]:
         """The world exactly as it stands right now: the database plus the
         human-readable mirrors, read straight from where they live. There is no
         staging copy to keep in sync."""
         files: dict[str, bytes] = {}
-        if ctx.database.exists():
+        if database and ctx.database.exists():
             # sqlite3's backup API, not a file copy: the database may have
             # in-flight WAL content that a plain read would miss or tear.
             with self.world_copy_staging() as folder:
@@ -846,8 +850,12 @@ class SnapshotStore:
 
     # -------------------------------------------------------------- public API
 
-    def status(self, ctx: BackupContext) -> dict[str, Any]:
-        current = self._collect(ctx)
+    def status(
+        self, ctx: BackupContext, *, current: dict[str, bytes] | None = None
+    ) -> dict[str, Any]:
+        """What changed since the last version; `current` spares a second read of the world."""
+        if current is None:
+            current = self._collect(ctx)
         previous = self._manifest_of(self._resolve(ctx, "HEAD"))
         changes = self._changes(current, previous)
         transfer = self._transfer_status(ctx)
@@ -898,7 +906,7 @@ class SnapshotStore:
                 # history head: another tab may have moved it in between (T-167).
                 "created": False,
                 "log": log or ["Everything is already backed up."],
-                "status": self.status(ctx),
+                "status": self.status(ctx, current=current),
             }
             if warning is not None:
                 result["warnings"] = [warning]
@@ -947,7 +955,12 @@ class SnapshotStore:
         if push:
             warning = self._push(ctx, entry, authorization, snapshot_created=True)
             log.append("Snapshot uploaded to the backup endpoint.")
-        result = {"ok": True, "created": True, "log": log, "status": self.status(ctx)}
+        result = {
+            "ok": True,
+            "created": True,
+            "log": log,
+            "status": self.status(ctx, current=current),
+        }
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
@@ -1053,37 +1066,54 @@ class SnapshotStore:
         chapters, profiles = _changed_names(changes)
         return {"chapters": chapters, "profiles": profiles}
 
-    def diff(
-        self, ctx: HistoryContext, ref: str, text_only: bool = True, word_diff: bool = True
-    ) -> dict[str, Any]:
+    def diff_inputs(self, ctx: HistoryContext, ref: str, text_only: bool = True) -> DiffInputs:
+        """What differs between a version and its parent, or the world as it stands and the last
+        version. Only the world as it stands is read here; a blob never changes."""
+        entries = self.entries(ctx)
+        current: dict[str, bytes] = {}
         if ref in ("", "WORK", None):
-            new_files = {path: payload for path, payload in self._collect(ctx).items()}
-            base = self._manifest_of(self._resolve(ctx, "HEAD"))
+            current = self._collect(ctx, database=not text_only)
+            new = {path: hashlib.sha256(payload).hexdigest() for path, payload in current.items()}
+            base = self._manifest_of(self._find(entries, "HEAD"))
         else:
-            entry = self._resolve(ctx, ref)
+            entry = self._find(entries, ref)
             if entry is None:
                 raise HistoryRevisionNotFound(params={"operation": "diff"})
-            manifest = _manifest_digests(entry, ctx.root.name)
-            new_files = {path: self._read_blob(ctx, digest) for path, digest in manifest.items()}
-            parent = self._resolve(ctx, entry["parent"]) if entry.get("parent") else None
+            new = _manifest_digests(entry, ctx.root.name)
+            parent = self._find(entries, entry["parent"]) if entry.get("parent") else None
             base = self._manifest_of(parent)
 
-        paths = sorted(set(new_files) | set(base))
+        return DiffInputs(
+            tuple(
+                DiffFile(path, base.get(path), new.get(path), current.get(path))
+                for path in sorted(set(new) | set(base))
+                if (not text_only or path.startswith(TEXT_DIRS)) and base.get(path) != new.get(path)
+            )
+        )
+
+    def render_diff(
+        self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool = True
+    ) -> dict[str, Any]:
+        """The comparison of `inputs`. Needs no lock: it reads blobs only."""
         chunks = []
-        for path in paths:
-            if text_only and not path.startswith(TEXT_DIRS):
-                continue
-            old_bytes = self._read_blob(ctx, base[path]) if path in base else b""
-            new_bytes = new_files.get(path, b"")
-            if old_bytes == new_bytes:
-                continue
-            chunks.append(self._render(path, old_bytes, new_bytes, word_diff))
+        for file in inputs.files:
+            old_bytes = self._read_blob(ctx, file.old) if file.old else b""
+            new_bytes = file.payload
+            if new_bytes is None:
+                new_bytes = self._read_blob(ctx, file.new) if file.new else b""
+            if old_bytes != new_bytes:
+                chunks.append(self._render(file.path, old_bytes, new_bytes, word_diff))
         return {
             "ok": True,
             "diff": "\n".join(chunk for chunk in chunks if chunk),
             "newFiles": [],
             "mode": "word" if word_diff else "line",
         }
+
+    def diff(
+        self, ctx: HistoryContext, ref: str, text_only: bool = True, word_diff: bool = True
+    ) -> dict[str, Any]:
+        return self.render_diff(ctx, self.diff_inputs(ctx, ref, text_only), word_diff)
 
     def _render(self, path: str, old_bytes: bytes, new_bytes: bytes, word_diff: bool) -> str:
         header = f"diff --git a/{path} b/{path}"
