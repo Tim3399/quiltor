@@ -7,6 +7,7 @@ import io
 import json
 import os
 import socket
+import stat
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -24,6 +25,7 @@ from quiltor.hosts.desktop.bridge import (
     SESSION_REOPEN,
     NativeBridge,
 )
+from quiltor.infrastructure.platform import system
 from quiltor.modules.identity.service import LocalIdentity
 
 
@@ -254,6 +256,78 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(response["error"]["code"], "file.write_failed")
         self.assertEqual(target.read_bytes(), b"previous complete export")
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
+
+    def _umask(self, mask: int) -> None:
+        self.addCleanup(os.umask, os.umask(mask))
+
+    @unittest.skipIf(system.os_name() == "windows", "Windows has no permission bits")
+    def test_a_new_export_gets_the_permissions_of_an_ordinary_write(self):
+        self._umask(0o022)
+        target = self.home / "Buch.pdf"
+        self._answer(target)
+
+        self._save("Buch.pdf", b"export")
+
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+
+    @unittest.skipIf(system.os_name() == "windows", "Windows has no permission bits")
+    def test_a_replaced_export_keeps_its_permissions(self):
+        self._umask(0o022)
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous")
+        target.chmod(0o664)
+        self._answer(target)
+
+        self._save("Buch.pdf", b"export")
+
+        self.assertEqual(target.read_bytes(), b"export")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o664)
+
+    def test_a_file_system_that_refuses_the_permissions_still_gets_the_export(self):
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous")
+        self._answer(target)
+
+        with patch("os.chmod", side_effect=PermissionError(errno.EPERM, "Not permitted")):
+            response = self._save("Buch.pdf", b"export")
+
+        self.assertEqual(response["result"], {"status": "saved"})
+        self.assertEqual(target.read_bytes(), b"export")
+
+    def test_a_failed_replace_of_a_read_only_export_leaves_no_temporary_file(self):
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous")
+        target.chmod(0o444)
+        self.addCleanup(target.chmod, 0o644)
+        self._answer(target)
+        real_unlink = os.unlink
+
+        def unlink_as_windows_does(path, *args, **kwargs):
+            if not os.stat(path).st_mode & stat.S_IWUSR:
+                raise PermissionError(errno.EACCES, "Access is denied")
+            real_unlink(path, *args, **kwargs)
+
+        with (
+            patch("os.replace", side_effect=PermissionError(errno.EACCES, "Access is denied")),
+            patch("os.unlink", unlink_as_windows_does),
+        ):
+            response = self._save("Buch.pdf", b"export")
+
+        self.assertEqual(response["error"]["code"], "file.write_failed")
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
+
+    def test_the_longest_file_name_can_be_exported(self):
+        target = self.home / ("a" * 251 + ".pdf")
+        try:
+            target.write_bytes(b"previous")
+        except OSError as error:
+            self.skipTest(f"this file system refuses the name itself: {error}")
+        self._answer(target)
+
+        response = self._save(target.name, b"export")
+
+        self.assertEqual(response["result"], {"status": "saved"})
+        self.assertEqual(target.read_bytes(), b"export")
 
     def test_broken_base64_is_rejected(self):
         target = self.home / "Buch.pdf"
