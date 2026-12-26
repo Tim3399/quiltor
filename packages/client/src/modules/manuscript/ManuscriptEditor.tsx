@@ -16,7 +16,11 @@ import { createPortal } from "react-dom";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
-import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
+import {
+  nativeSelection,
+  pendingSelection,
+  withPendingSelection,
+} from "../../shared/pendingSelection";
 import type { VersionDiffProjection } from "../history";
 import type { FigureNode } from "../story-world";
 import { EntityMentionCard, type EntityMentionDescription } from "./EntityMentionCard";
@@ -55,6 +59,13 @@ export const NO_SEARCH_MATCHES: Array<{ from: number; to: number }> = [];
 // transaction carries a native selection the view has not read yet (T-161).
 function decorate(instance: EditorView | null, effects: StateEffect<unknown>) {
   instance?.dispatch(withPendingSelection(instance, { effects }));
+}
+
+function sameRange(
+  a: { anchor: number; head: number },
+  b: { anchor: number; head: number } | null,
+) {
+  return b !== null && a.anchor === b.anchor && a.head === b.head;
 }
 
 export type EditorTextSelection = {
@@ -96,6 +107,7 @@ export type EditorViewSelection = {
 
 export type ManuscriptEditorHandle = {
   focus: () => void;
+  /** The caret the author sees; a native one CodeMirror has not read yet is taken over first. */
   getPosition: () => ManuscriptEditorPosition;
   restorePosition: (position: ManuscriptEditorPosition) => void;
   /** Run after CodeMirror has completed its pending geometry measurement and scroll anchoring. */
@@ -343,6 +355,10 @@ export function ManuscriptEditor({
         );
     };
     const clampPosition = (position: number) => Math.max(0, Math.min(position, value.length));
+    // The native selection as it stood when the view last set or took over a selection. A
+    // view that is not focused does not write its selection into the DOM, so a native
+    // selection that has not moved since then is an old one, not one the view has yet to read.
+    let settledSelection: { anchor: number; head: number } | null = null;
     const startSelection =
       typeof initialSelection === "function" ? initialSelection() : initialSelection;
     const instance = new EditorView({
@@ -505,7 +521,10 @@ export function ManuscriptEditor({
             },
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged || update.selectionSet) reportViewSelection(update.view);
+            if (update.docChanged || update.selectionSet) {
+              settledSelection = nativeSelection(update.view);
+              reportViewSelection(update.view);
+            }
             if (update.docChanged) {
               const range = update.state.selection.main;
               setCompletion(
@@ -572,13 +591,30 @@ export function ManuscriptEditor({
       }),
     });
     view.current = instance;
+    settledSelection = nativeSelection(instance);
+    // An arrow key moves the browser's caret at once; CodeMirror takes it over on a later
+    // selectionchange, key or measure, and drops a selectionchange that arrives after focus
+    // has left the editor (T-570). A position saved for later (the print preview) is the one
+    // the author sees: a native selection that moved since the view last settled one is
+    // handed to the view first, so its state, and the session reported from it, agree.
+    const takeUnreadSelection = () => {
+      const native = nativeSelection(instance);
+      if (!native || sameRange(native, settledSelection)) return;
+      if (sameRange(native, instance.state.selection.main)) return;
+      // A composition or a held Android key is still CodeMirror's to finish.
+      if (instance.compositionStarted || instance.plugin(pendingSelection)?.held) return;
+      instance.dispatch({
+        selection: EditorSelection.single(native.anchor, native.head),
+        userEvent: "select",
+      });
+    };
     editorRef.current = {
       focus: () => instance.focus(),
-      getPosition: () => ({
-        anchor: instance.state.selection.main.anchor,
-        head: instance.state.selection.main.head,
-        focused: instance.hasFocus,
-      }),
+      getPosition: () => {
+        takeUnreadSelection();
+        const { anchor, head } = instance.state.selection.main;
+        return { anchor, head, focused: instance.hasFocus };
+      },
       restorePosition: ({ anchor, head, focused }) => {
         const length = instance.state.doc.length;
         const safeAnchor = Math.max(0, Math.min(anchor, length));

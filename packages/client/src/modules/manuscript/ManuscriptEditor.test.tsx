@@ -211,6 +211,37 @@ describe("ManuscriptEditor selection", () => {
     expect(editor.hasFocus).toBe(true);
   });
 
+  // jsdom drops the native selection when focus leaves, so these put it back by hand, where a
+  // browser keeps it in the editor while a menu has the focus.
+  it("saves the caret the browser shows before CodeMirror has read it (T-570)", () => {
+    const { editor, handle, onViewSelectionChange } = renderEditor();
+    editor.focus();
+    editor.dispatch({ selection: EditorSelection.cursor(3) });
+    editor.contentDOM.blur();
+    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
+    // An arrow key moves the native caret at once; CodeMirror reads it a task later.
+    document.getSelection()?.collapse(text, 4);
+    expect(editor.state.selection.main.head).toBe(3);
+
+    expect(handle.current?.getPosition()).toEqual({ anchor: 4, head: 4, focused: false });
+    expect(editor.state.selection.main).toMatchObject({ anchor: 4, head: 4 });
+    expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
+  });
+
+  it("keeps a caret set while the editor was not focused over the native one left behind", () => {
+    const { editor, handle } = renderEditor();
+    editor.focus();
+    editor.dispatch({ selection: EditorSelection.cursor(3) });
+    editor.contentDOM.blur();
+    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
+    document.getSelection()?.collapse(text, 3);
+    // Not focused, the view does not write this selection into the DOM.
+    editor.dispatch({ selection: EditorSelection.cursor(8) });
+    expect(document.getSelection()?.anchorOffset).toBe(3);
+
+    expect(handle.current?.getPosition()).toEqual({ anchor: 8, head: 8, focused: false });
+  });
+
   it("creates the editor with its initial cursor and reports it", () => {
     const { editor, onSelection, onViewSelectionChange } = renderEditor({
       initialSelection: { anchor: 3, head: 3 },
