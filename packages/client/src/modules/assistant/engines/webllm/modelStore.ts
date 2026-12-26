@@ -61,14 +61,16 @@ export function createModelStore(
 
   const quiet = () => state.phase === "cached" && state.quiet;
 
+  // Asks once per load to keep the download of a few gigabytes. A wish, not a condition: a refusal
+  // changes nothing, and nobody waits for the answer, which Firefox gives only once the author has
+  // answered its prompt (T-585).
+  const askToPersist = () => {
+    void (async () => storage?.persist?.())().catch(() => {});
+  };
+
   const load = () => {
     loading ??= (async () => {
-      // Ask once to keep the download of a few gigabytes; a refusal changes nothing.
-      try {
-        await storage?.persist?.();
-      } catch {
-        // Persistence is a wish, not a condition.
-      }
+      askToPersist();
       set({ phase: "downloading", progress: 0 });
       try {
         const engine = await runtime.load(({ progress }) =>

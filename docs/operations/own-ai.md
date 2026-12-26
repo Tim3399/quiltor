@@ -70,6 +70,10 @@ job's world is open again. The server then hands the open call out anew, at most
 job and never beyond the time of the part or the job. Only the session that started the job may
 go on with it.
 
+If the page crashes while the in-browser AI loads or computes, for instance because the device has
+too little memory, the next page does not load the model again by itself. It ends the open job,
+says why and offers another try.
+
 ## Content Security Policy and the model download
 
 The in-browser AI downloads its model from Hugging Face the first time, and its model

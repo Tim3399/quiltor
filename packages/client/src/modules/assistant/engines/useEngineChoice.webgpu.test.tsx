@@ -63,14 +63,49 @@ describe("the in-browser engine needs a hardware WebGPU adapter (T-61 part 7)", 
     await waitFor(() => expect(result.current.available).toEqual(["webllm"]));
   });
 
-  it.each(["missing", "software", "none"] as const)("does not offer it when %s", async (state) => {
-    gpu = state;
+  it("offers it while the browser owes an answer beyond the limit (T-585)", async () => {
+    gpu = "silent";
     const { result } = renderHook(() => useEngineChoice(false, SLOTS), {
       wrapper: provider(HOSTED),
     });
-    await waitFor(() => expect(result.current.browserUnsupported).toBe(true));
-    expect(result.current.available).toEqual([]);
+    await waitFor(() => expect(result.current.available).toEqual(["webllm"]));
+    expect(result.current.unsendable).toBe(false);
   });
+
+  it("holds every request back until the device was checked (T-585)", async () => {
+    vi.mocked(currentGpuState).mockImplementation(() => new Promise(() => {}));
+    quiltorClient.platform.preferences.set("quiltor-assistant-engine", "webllm");
+    for (const serverAi of [true, false]) {
+      const { result } = renderHook(() => useEngineChoice(false, SLOTS), {
+        wrapper: provider(HOSTED, serverAi),
+      });
+      expect(result.current.current().unsendable).toBe(true);
+    }
+  });
+
+  it("names too little memory as the reason, and leaves the server AI usable (T-585)", async () => {
+    gpu = "small";
+    const { result } = renderHook(() => useEngineChoice(false, SLOTS), {
+      wrapper: provider(HOSTED, true),
+    });
+    await waitFor(() => expect(result.current.tooLittleMemory).toBe(true));
+    expect(result.current.browserUnsupported).toBe(true);
+    expect(result.current.available).toEqual(["server"]);
+    expect(result.current.current()).toMatchObject({ engine: "server", unsendable: false });
+  });
+
+  it.each(["missing", "software", "none", "small"] as const)(
+    "does not offer it when %s",
+    async (state) => {
+      gpu = state;
+      const { result } = renderHook(() => useEngineChoice(false, SLOTS), {
+        wrapper: provider(HOSTED),
+      });
+      await waitFor(() => expect(result.current.browserUnsupported).toBe(true));
+      expect(result.current.available).toEqual([]);
+      expect(result.current.current().unsendable).toBe(true);
+    },
+  );
 });
 
 describe("a GPU that comes back is offered again (T-448)", () => {

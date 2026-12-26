@@ -40,6 +40,7 @@ const EMPTY_CHAPTER_STATUSES = new Map<string, "set_aside" | "deleted">();
 export function AssistantConversation({
   entries,
   sending,
+  unsendable = false,
   batchProgress,
   batchProgressId,
   figures,
@@ -59,6 +60,8 @@ export function AssistantConversation({
 }: {
   entries: AssistantEntry[];
   sending: boolean;
+  /** Nothing can be sent here (T-585): what would send is disabled, and the panel says why. */
+  unsendable?: boolean;
   batchProgress: AssistantBatchProgress | null;
   batchProgressId: string;
   figures: FigureState;
@@ -106,6 +109,7 @@ export function AssistantConversation({
           figures={figures}
           chapterStatuses={chapterStatuses}
           sending={sending}
+          unsendable={unsendable}
           onRetry={onRetry}
           onSendExplicit={onSendExplicit}
           onRunBatch={onRunBatch}
@@ -163,6 +167,7 @@ function AssistantExchange({
   figures,
   chapterStatuses,
   sending,
+  unsendable,
   onRetry,
   onSendExplicit,
   onRunBatch,
@@ -178,6 +183,7 @@ function AssistantExchange({
   figures: FigureState;
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
   sending: boolean;
+  unsendable: boolean;
   onRetry: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
@@ -210,7 +216,7 @@ function AssistantExchange({
               appearance="ghost"
               tone="danger"
               size="compact"
-              disabled={sending}
+              disabled={sending || unsendable}
               icon={<RotateCw />}
               onClick={() => onRetry(entry.id)}
             >
@@ -241,7 +247,7 @@ function AssistantExchange({
                   <Button
                     className="assistant-broadscope-action"
                     size="compact"
-                    disabled={sending}
+                    disabled={sending || unsendable}
                     key={candidate.id}
                     aria-label={candidate.name}
                     onClick={() =>
@@ -271,7 +277,7 @@ function AssistantExchange({
                   className="assistant-broadscope-action"
                   size="compact"
                   labelOverflow="wrap"
-                  disabled={sending}
+                  disabled={sending || unsendable}
                   onClick={() => onRunBatch(entry.id)}
                 >
                   {t("readAllChaptersInParts")}

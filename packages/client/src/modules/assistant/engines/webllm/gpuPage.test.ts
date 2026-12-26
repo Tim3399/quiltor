@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetGpuPage, gpuOccasion, gpuSeen, gpuSnapshot, watchGpu } from "./gpuPage";
+import {
+  ASK_LIMIT_MS,
+  forgetGpuPage,
+  gpuAnswer,
+  gpuOccasion,
+  gpuSeen,
+  gpuSnapshot,
+  watchGpu,
+} from "./gpuPage";
 import { createGpuWatch } from "./gpuReturn";
 import { currentGpuState, type GpuState } from "./webgpu";
 
@@ -112,6 +120,39 @@ describe("opening the assistant asks while the GPU is missing (T-448)", () => {
     await vi.waitFor(() => expect(gpuSnapshot()).toBe("ready"));
     gpuOccasion();
     expect(asked()).toBe(1);
+    stop();
+  });
+});
+
+describe("a question the browser does not answer (T-585)", () => {
+  it("ends as silent after the limit, and a late answer still counts", async () => {
+    vi.useFakeTimers();
+    let answer: (state: GpuState) => void = () => {};
+    vi.mocked(currentGpuState).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const stop = watchGpu();
+    let told: GpuState | null = null;
+    void gpuAnswer().then((state) => (told = state));
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS - 1);
+    expect([gpuSnapshot(), told]).toEqual([null, null]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([gpuSnapshot(), told]).toEqual(["silent", "silent"]);
+    answer("small");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gpuSnapshot()).toBe("small");
+    expect(asked()).toBe(1);
+    stop();
+  });
+
+  it("leaves a GPU that was missing before missing", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(currentGpuState).mockImplementation(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(15_000 + ASK_LIMIT_MS);
+    expect(asked()).toBe(2);
+    expect(gpuSnapshot()).toBe("missing");
     stop();
   });
 });

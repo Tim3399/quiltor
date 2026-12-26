@@ -1,5 +1,8 @@
+import { quiltorClient } from "../../../../platform";
 import type { ClientEngineSlot } from "../registry";
 import { createModelStore } from "./modelStore";
+import { createResumeExecutor } from "./resumeExecutor";
+import { createRunGuard, guardedRuntime } from "./runGuard";
 import { createWebllmExecutor } from "./webllmExecutor";
 import { createWebllmRuntime } from "./webllmRuntime";
 import type { WebllmPackage, WebllmRuntime } from "./webllmTypes";
@@ -17,17 +20,32 @@ function loaded(): Promise<WebllmRuntime> {
   return runtime;
 }
 
-const store = createModelStore({
-  load: async (onProgress) => (await loaded()).load(onProgress),
-  isCached: async () => (await loaded()).isCached(),
-  remove: async () => (await loaded()).remove(),
-});
+/** `randomUUID` exists on secure origins only, and this module loads on every one. */
+function pageId(): string {
+  return Array.from(crypto.getRandomValues(new Uint32Array(4)), (part) => part.toString(36)).join(
+    "",
+  );
+}
+
+const guard = createRunGuard(quiltorClient.platform.preferences, pageId());
+const store = createModelStore(
+  guardedRuntime(
+    {
+      load: async (onProgress) => (await loaded()).load(onProgress),
+      isCached: async () => (await loaded()).isCached(),
+      remove: async () => (await loaded()).remove(),
+    },
+    guard,
+  ),
+);
+const executor = createWebllmExecutor(store, { grammar: true });
 
 /** The in-browser engine, registered when the server reports instance.clientAi. */
 export const WEBLLM_SLOT: ClientEngineSlot = {
-  executor: createWebllmExecutor(store, { grammar: true }),
+  executor,
+  resumeExecutor: createResumeExecutor(executor, guard),
   wire: () => ({ kind: "webllm", grammar: true }),
-  Panel: createWebllmPanel(store),
+  Panel: createWebllmPanel(store, guard),
   waiting: {
     subscribe: (listener) => store.subscribe(listener),
     get: () => store.getState().phase === "waiting",

@@ -48,6 +48,9 @@ TOKENIZER_FILES = {
 # Padded vocabulary of Qwen3-4B (config.json `vocab_size`), what WebLLM passes as `fullVocabSize`.
 VOCAB_SIZE = 151936
 END_OF_TURN = "<|im_end|>"
+# A copy of schema_check.TEMP_ID_PATTERN (this script runs without the project); a test keeps
+# the two equal.
+TEMP_ID_PATTERN = r'^new:[^"\\\x00-\x1f]*$'
 
 Json = Any
 
@@ -87,7 +90,7 @@ def minimal(schema: Json) -> Json:
     if kind == "array":
         return [minimal(schema["items"]) for _ in range(schema.get("minItems", 0))]
     if kind == "string":
-        if schema.get("pattern") == "^new:.*$":
+        if schema.get("pattern") == TEMP_ID_PATTERN:
             return "new:a"
         return "a" * schema.get("minLength", 0)
     if kind == "integer":

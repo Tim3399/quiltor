@@ -191,8 +191,9 @@ class AssistantRuntime:
         if schema is None:
             schema = (response_format.get("json_schema") or {}).get("schema")
         if isinstance(limit, int) and isinstance(result.get("proposals"), list):
-            # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
-            # and failed the check (T-369). What fits is kept, the rest is dropped.
+            # Not every reply holds maxItems: a part wrote more proposals than allowed and failed
+            # the check (T-369; WebLLM then, behind a tempId its grammar never closed, T-585).
+            # What fits is kept, the rest is dropped.
             result = {**result, "proposals": result["proposals"][:limit]}
         if isinstance(schema, dict):
             result = drop_repeated_strings(result, schema)

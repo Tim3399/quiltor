@@ -38,6 +38,30 @@ describe("WebLLM panel (T-61 part 7)", () => {
     expect(screen.queryByRole("button", { name: "Modell entfernen" })).not.toBeInTheDocument();
   });
 
+  it("says that the page ended at work and loads only on a click (T-585)", () => {
+    const guard = {
+      check: vi.fn(async () => true),
+      interrupted: () => true,
+      subscribe: () => () => {},
+    };
+    const text = translateUiMessage("de", "webllmInterrupted");
+    const cached = storeIn({ phase: "cached" });
+    const absent = storeIn({ phase: "absent" });
+    for (const [store, name] of [
+      [cached, "Erneut versuchen"],
+      [absent, "Modell herunterladen"],
+    ] as const) {
+      const Panel = createWebllmPanel(store, guard);
+      render(<Panel />, { wrapper: I18nProvider });
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(guard.check).toHaveBeenCalled();
+      expect(store.download).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(store.download).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+  });
+
   it("shows the download's progress", () => {
     renderPanel(storeIn({ phase: "downloading", progress: 0.42 }));
     expect(screen.getByText("42%")).toBeInTheDocument();

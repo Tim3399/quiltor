@@ -1291,6 +1291,39 @@ describe("webllm model store", () => {
     expect(phases).toEqual(["absent", "downloading", "downloading", "ready"]);
   });
 
+  it("loads without waiting for the answer about persistent storage (T-585)", async () => {
+    // Firefox leaves the question open until the author answers its prompt.
+    const persist = vi.fn(() => new Promise<boolean>(() => {}));
+    const runtime = {
+      ...runtimeWith(engineAnswering({})),
+      load: vi.fn(() => new Promise<never>(() => {})),
+    };
+    const store = createModelStore(runtime, { persist });
+    void store.download();
+    // Microtasks only: a test before may have left the clock stopped.
+    for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+    expect(store.getState().phase).toBe("downloading");
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["is refused", async () => false],
+    ["rejects", () => Promise.reject(new Error("denied"))],
+    [
+      "throws",
+      () => {
+        throw new Error("denied");
+      },
+    ],
+  ])("loads the model when persistent storage %s", async (_, answer: () => Promise<boolean>) => {
+    const persist = vi.fn(answer);
+    const store = createModelStore(runtimeWith(engineAnswering({})), { persist });
+    await store.download();
+    expect(store.getState()).toEqual({ phase: "ready" });
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
   it("removes the model: unloads the engine and deletes it from the cache", async () => {
     const engine = engineAnswering({});
     const runtime = runtimeWith(engine);

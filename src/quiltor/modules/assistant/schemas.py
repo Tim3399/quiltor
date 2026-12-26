@@ -11,6 +11,7 @@ from quiltor.modules.assistant.relationship_appearance import (
     LINE_STYLES,
     RELATIONSHIP_KINDS,
 )
+from quiltor.modules.assistant.schema_check import TEMP_ID_PATTERN
 from quiltor.modules.assistant.schema_lint import assert_clean
 
 # The tool step's two alternatives sit under this key: lac-schema-v1 wants an object at the
@@ -99,7 +100,7 @@ PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = {
         ["kind", "tempId", "element"],
         {
             "kind": {"enum": ["create_element"]},
-            "tempId": {"type": "string", "pattern": "^new:.*$"},
+            "tempId": {"type": "string", "pattern": TEMP_ID_PATTERN},
             "element": _object(
                 ["name"],
                 {
@@ -146,7 +147,7 @@ PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = {
         ["kind", "tempId", "moment"],
         {
             "kind": {"enum": ["create_timeline_moment"]},
-            "tempId": {"type": "string", "pattern": "^new:.*$"},
+            "tempId": {"type": "string", "pattern": TEMP_ID_PATTERN},
             "moment": _object(
                 ["title"],
                 {

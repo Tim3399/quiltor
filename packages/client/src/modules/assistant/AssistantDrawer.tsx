@@ -251,6 +251,7 @@ export function AssistantDrawer({
       <AssistantConversation
         entries={entries}
         sending={sending}
+        unsendable={engineChoice.unsendable}
         batchProgress={batchProgress}
         batchProgressId={batchProgressId}
         figures={figures}
