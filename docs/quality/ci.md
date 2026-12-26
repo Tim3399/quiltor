@@ -243,11 +243,12 @@ test.yml with GitHub's comparison rules for these cases:
 | Jobs                                                                | Full (main, dispatch, call) | Reduced (pull request) |
 | ------------------------------------------------------------------- | --------------------------- | ---------------------- |
 | plan, backend, portable-core, frontend, lint, visual-baseline-reach | 6                           | 6                      |
+| OIDC browser sessions (on a pull request only when it reaches them) | 1                           | 1                      |
 | Core on macOS and Windows                                           | 2                           | 2                      |
 | Linux browser slots + `browser-e2e` aggregator                      | 6 + 1                       | 6 + 1                  |
 | Browser on Windows (14 slots) and macOS (4 slots)                   | 18                          | --                     |
 | Smoke on Windows and macOS                                          | --                          | 2                      |
-| **Total**                                                           | **33** (was 23)             | **15** (was 23)        |
+| **Total**                                                           | **34** (was 23)             | **18** (was 23)        |
 
 Why this cut:
 
@@ -268,7 +269,7 @@ Why this cut:
   cross-platform product jobs; they now run once per system.
 - **Pull requests leave the expensive runners free.** A pull request runs everything on Linux,
   the backend and Rust suites on all three systems, and one smoke runner per system (below). That
-  is 15 jobs instead of 23, and 4 instead of 13 on Windows and macOS.
+  is at most 18 jobs instead of 23, and 4 instead of 13 on Windows and macOS.
 - **Concurrent jobs on a main push.** The full matrix starts one Windows/macOS job fewer than
   before (10 instead of 11) plus the seconds-long `plan` job. Peak after `frontend`: the 4 Linux slots, the 10
   Windows/macOS slots and Core on windows-2025 (still running), about 15; with the 2–3 Release
