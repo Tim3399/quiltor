@@ -987,8 +987,12 @@ class SnapshotStore:
         return self._push(ctx, entry, authorization, snapshot_created=False)
 
     def kinds(self, ctx: HistoryContext, entries: list[dict[str, Any]]) -> list[str]:
-        """Whether each entry was made by Quiltor or by the author, as `history` words it."""
-        labels = self._labels(ctx)
+        """"automatic" for a writing backup Quiltor made on its own; every other version is
+        "manual", also one Quiltor named for a restore or a sync."""
+        try:
+            labels = self._labels(ctx)
+        except OSError:
+            labels = {}  # the labels only word the list, which is the way back (F-N3s3-3)
         return [
             "automatic"
             if (labels.get(entry["id"]) or message_kind(entry.get("message", ""))) == "automatic"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -55,10 +56,10 @@ class SaveIntoADeletedWorld(unittest.TestCase):
 
     def test_the_writers_below_refuse_to_make_the_file_too(self) -> None:
         database = self.root / "gone.sqlite3"
-        with self.assertRaises(Exception):  # noqa: B017 - sqlite3 says it in its own words
+        with self.assertRaises(sqlite3.OperationalError):
             revisions.save_with_revision("storyboards", {"boards": [], "nodes": []}, 0, database)
         self.assertFalse(database.exists())
-        with self.assertRaises(Exception):  # noqa: B017
+        with self.assertRaises(sqlite3.OperationalError):
             restore.backup_if_due(force=True, db_path=database, backups_dir=self.root / "copies")
         self.assertFalse(database.exists())
 

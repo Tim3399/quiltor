@@ -119,6 +119,34 @@
       ]
     },
     {
+      "name": "application.damaged-world-sources",
+      "version": 2,
+      "owner": "quiltor/application",
+      "compatibility": {
+        "policy": "major-versioned",
+        "rule": "The answer is strict; a new field or source requires a new version."
+      },
+      "schema": "application-api/damaged-world-sources/v2.schema.json",
+      "reference": "application-api/README.md",
+      "fixtures": [
+        {
+          "path": "fixtures/application-api/damaged-world-sources/with-server.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/damaged-world-sources/history-unreadable.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/damaged-world-sources/signed-out-only.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
       "name": "application.capabilities",
       "version": 1,
       "owner": "quiltor/application",

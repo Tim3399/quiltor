@@ -68,6 +68,9 @@ describe("A damaged world in the world list (T-439-2)", () => {
     expect(props.onOpen).not.toHaveBeenCalled();
     expect(way.sources).toHaveBeenCalledWith("d");
     expect(await within(dialog).findByRole("region", { name: "Versionen" })).toBeVisible();
+    expect(
+      within(dialog).queryByText("Die Versionen dieser Welt lassen sich nicht lesen."),
+    ).toBeNull();
     expect(within(dialog).getByRole("region", { name: "Lokale Sicherungen" })).toBeVisible();
     expect(within(dialog).queryByRole("region", { name: "Backup-Server" })).toBeNull();
   });
@@ -199,5 +202,24 @@ describe("An automatic version of a damaged world in another zone than the serve
     expect(versions).not.toHaveTextContent("Writing backup");
     expect(versions).not.toHaveTextContent("11:04");
     expect(versions).toHaveTextContent("12:04");
+  });
+});
+
+describe("A version the author named like an automatic one (T-565)", () => {
+  it("is shown as typed: the kind decides, never the wording", async () => {
+    const typed = "Writing backup 2026-01-01 10:00";
+    const named: DamagedWorldSources = {
+      ...sources,
+      versions: [
+        { id: "v-typed", created: "2026-11-10T11:04:00+00:00", message: typed, kind: "manual" },
+      ],
+      local: [],
+    };
+    renderGate([damaged], actions({ sources: vi.fn().mockResolvedValue(named) }));
+    fireEvent.click(screen.getByRole("button", { name: /Kaputte Welt – Beschädigt/ }));
+
+    const versions = await screen.findByRole("region", { name: "Versionen" });
+    await waitFor(() => expect(versions).toHaveTextContent(typed));
+    expect(versions).not.toHaveTextContent("Automatische Sicherung");
   });
 });

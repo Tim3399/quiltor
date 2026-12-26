@@ -150,6 +150,7 @@ class RecoveryAnswersInUtcTest(unittest.TestCase):
         local.list_local.return_value = []
         history = Mock()
         history.entries.return_value = entries
+        history.kinds.return_value = ["manual"] * len(entries)
         remote = Mock()
         remote.snapshots.return_value = snapshots
         return DamagedWorldRecovery(worlds, Mock(), Mock(), local, history, remote, Mock())
@@ -161,6 +162,7 @@ class RecoveryAnswersInUtcTest(unittest.TestCase):
             result, _context, _error = recovery.local_sources("w", "owner", "")
             remote = recovery.remote_section(Mock(), "http://server", lambda: Mock())
         self.assertEqual(result["versions"][0]["created"], UTC_ANSWER)
+        self.assertEqual(result["versions"][0]["kind"], "manual")
         self.assertEqual(remote["snapshots"][0]["created"], UTC_ANSWER)
 
     def test_the_dated_restore_answer_carries_the_offset(self):
