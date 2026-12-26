@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,6 +18,7 @@ from quiltor import resources, start_stop
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.render_slots import RenderSlots
 from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.application.worlds.types import OpenedWorld
@@ -35,9 +36,11 @@ from quiltor.bootstrap.application import (
     build_writing_assistance_service,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
+from quiltor.delivery.http.world_quota import disk_low
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
+from quiltor.infrastructure.observability.metered_lock import MeteredLock
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.assistant_usage import (
     AssistantUsageLedger,
@@ -91,7 +94,7 @@ class WebWorldContext:
 @dataclass(frozen=True, slots=True)
 class WorldRouteServices:
     worlds: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     syncable: bool = True
     example_worlds: Any = None
     # A preview a save is on its way to is not discarded (T-430).
@@ -105,7 +108,7 @@ class WorldRouteServices:
 @dataclass(frozen=True, slots=True)
 class DocumentRouteServices:
     documents: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     render_pdf: Callable[[str], bytes]
     issue_render_token: Callable[[str], str]
     # A preview's first saved change makes it a real world with a title of its own.
@@ -117,12 +120,15 @@ class DocumentRouteServices:
     # No token without a renderer, and none kept after a failed render (N2, D-667).
     render_available: bool = True
     release_render_token: Callable[[str], object] = lambda _token: None
+    # A hosted server renders only a few books at once (T-550).
+    hosted: bool = False
+    render_slots: RenderSlots = field(default_factory=RenderSlots)
 
 
 @dataclass(frozen=True, slots=True)
 class ManuscriptExportRouteServices:
     manuscript_export: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -133,7 +139,7 @@ class AssistantRouteServices:
     assistant: Any
     assistant_jobs: Any
     assistant_installation: AssistantInstallation
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     identity: Identity
     # None where one person owns the server: the limit only protects a shared one.
     max_open_jobs: int | None
@@ -142,6 +148,8 @@ class AssistantRouteServices:
     client_ai: bool = True
     # Hands the model calls of client-engine jobs to the browser (T-61).
     relay_tickets: Any = None
+    # A nearly full disk of a hosted server takes no new job (T-553).
+    disk_low: Callable[[], bool] = lambda: False
 
 
 class BackupAuthorizationSource(Protocol):
@@ -156,7 +164,7 @@ class BackupRouteServices:
     worlds: Any
     identity: Identity
     observability: ObservabilityServices
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     syncable: bool = True
     # After a successful restore: damage met later is new and is logged again (D-536).
@@ -170,7 +178,7 @@ class BackupRouteServices:
 @dataclass(frozen=True, slots=True)
 class SynchronizationRouteServices:
     synchronization: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     worlds: Any = None
     default_endpoint: Callable[[], str] = lambda: ""
@@ -180,14 +188,14 @@ class SynchronizationRouteServices:
 class PlaceMapRouteServices:
     place_maps: Any
     observability: ObservabilityServices
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectTransferRouteServices:
     project_transfer: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     worlds: Any = None  # the world limit of a hosted account (S268-9)
     syncable: bool = True
 
@@ -195,7 +203,7 @@ class ProjectTransferRouteServices:
 @dataclass(frozen=True, slots=True)
 class ManuscriptImportRouteServices:
     manuscript_import: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     worlds: Any = None  # the world limit of a hosted account (S268-9)
     syncable: bool = True
 
@@ -203,7 +211,7 @@ class ManuscriptImportRouteServices:
 @dataclass(frozen=True, slots=True)
 class HistoryRouteServices:
     history: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     # The one write the history routes have (T-87 B): putting a version back. Only
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
@@ -393,8 +401,11 @@ def writing_data_installable(app: WebApplication) -> bool:
 
 
 def grammar_installable(app: WebApplication) -> bool:
-    """Whether a request may install LanguageTool (T-101, T-102)."""
-    return app.installable
+    """Whether a request may install LanguageTool (T-101, T-102).
+
+    Without the grammar feature the installed program would check nothing (T-216).
+    """
+    return app.installable and app.capabilities.is_available(Feature.WRITING_ASSISTANCE_GRAMMAR)
 
 
 @dataclass(slots=True)
@@ -414,7 +425,7 @@ class WebApplication:
     version: str
     public_url: str
     bound_to_loopback: bool
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     operation_profile: str = LOCAL
     # How many queued or running assistant jobs one account may have (OIDC only).
     assistant_max_open_jobs: int = DEFAULT_ASSISTANT_MAX_OPEN_JOBS
@@ -427,6 +438,7 @@ class WebApplication:
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    render_slots: RenderSlots = field(default_factory=RenderSlots)
     # One lock per world, held while it is looked up and while a route removes, replaces or
     # sets aside its files (T-501, T-502). Order: always taken BEFORE `lock`, never while
     # `lock` is held, and never two worlds' at once.
@@ -640,6 +652,8 @@ class WebApplication:
                 render_available=self.render_pdf is not unavailable.render,
                 # Redeeming takes the token out of the store: what a release needs.
                 release_render_token=self.redeem_render_token,
+                hosted=not self.syncable,
+                render_slots=self.render_slots,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
@@ -655,6 +669,7 @@ class WebApplication:
                 assistant_installable(self),
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
+                lambda: not self.syncable and disk_low(self.application.worlds.data_directory),
             )
         if path.startswith("/api/sync"):
             return SynchronizationRouteServices(
@@ -818,7 +833,7 @@ def build_web_application(
     ):
         selected_identity.require_token()
     public_url = _validated_public_url(selected_identity)
-    lock = threading.Lock()
+    lock = MeteredLock(observability.metrics)
     # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
     # Across processes too, on the same data folder (T-536).
     world_lifecycle = WorldLifecycleLocks(across=application.world_locks.hold)

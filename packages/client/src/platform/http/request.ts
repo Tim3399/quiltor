@@ -138,6 +138,7 @@ function localizedStructuredErrorMessage(
   if (code === "world.example_failed") return messages.errorExampleWorldFailed;
   // A hosted server bounds the worlds of one account, by count and by size (S268-9).
   if (code === "world.quota") return messages.errorWorldQuota;
+  if (code === "world.preview_quota") return messages.errorPreviewQuota;
   // An earlier attempt of the same request did not finish and blocks this one (T-431).
   if (code === "world.request_claimed") return messages.errorWorldRequestClaimed;
   if (code === "server.busy") return messages.errorServerBusy;

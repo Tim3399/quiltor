@@ -10,6 +10,7 @@ limit can always get back under it. The logic lives in this one place.
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -26,6 +27,14 @@ MAX_WORLDS_ENV = "QUILTOR_MAX_WORLDS_PER_ACCOUNT"
 MAX_BYTES_ENV = "QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT"
 DEFAULT_MAX_WORLDS = 50
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
+# Previews of the example world are files like any other, but are no world yet: they have a
+# small limit of their own and their bytes count with the worlds (T-551).
+MAX_PREVIEWS_ENV = "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT"
+DEFAULT_MAX_PREVIEWS = 5
+# Below this much free space a hosted server takes nothing new: no world, import, preview or
+# assistant job. What authors have already written can still be saved (T-553).
+MIN_FREE_ENV = "QUILTOR_MIN_FREE_BYTES"
+DEFAULT_MIN_FREE = 512 * 1024 * 1024
 
 
 # Counting the bytes walks every mirror, backup and history file of every world, which a save
@@ -44,6 +53,15 @@ def positive_env_int(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def disk_low(directory: Path) -> bool:
+    """Whether the disk holding `directory` is nearly full. One that cannot be asked is not."""
+    try:
+        free = shutil.disk_usage(directory).free
+    except OSError:
+        return False
+    return free < positive_env_int(MIN_FREE_ENV, DEFAULT_MIN_FREE)
 
 
 def _tree_bytes(root: Path, leave_out: Path | None = None) -> int:
@@ -79,9 +97,18 @@ def _world_bytes(app, world_id: str) -> int:
     return total
 
 
-def _over_bytes(app, owned: list) -> bool:
+def _over_bytes(app, owner: str, worlds: list) -> bool:
+    owned = [*worlds, *app.worlds.list_previews(owner)]
     limit = positive_env_int(MAX_BYTES_ENV, DEFAULT_MAX_BYTES)
     return sum(_world_bytes(app, world["id"]) for world in owned) >= limit
+
+
+def _count_full(owned: list) -> bool:
+    return len(owned) >= positive_env_int(MAX_WORLDS_ENV, DEFAULT_MAX_WORLDS)
+
+
+def _worlds_full(app, owner: str) -> bool:
+    return _count_full([*app.worlds.list(owner), *app.worlds.list_trash(owner)])
 
 
 def over_quota(app, owner: str) -> bool:
@@ -89,9 +116,9 @@ def over_quota(app, owner: str) -> bool:
     if app.syncable:  # not hosted (the one place that rule lives): one user, their own disk
         return False
     owned = [*app.worlds.list(owner), *app.worlds.list_trash(owner)]
-    if len(owned) >= positive_env_int(MAX_WORLDS_ENV, DEFAULT_MAX_WORLDS):
+    if _count_full(owned):
         return True
-    return _over_bytes(app, owned)
+    return _over_bytes(app, owner, owned)
 
 
 def over_bytes(app, owner: str) -> bool:
@@ -107,7 +134,7 @@ def over_bytes(app, owner: str) -> bool:
         if _room_until.get(key, 0.0) > now:
             return False
     owned = [*app.worlds.list(owner), *app.worlds.list_trash(owner)]
-    if _over_bytes(app, owned):
+    if _over_bytes(app, owner, owned):
         with _room_lock:
             _room_until.pop(key, None)
         return True
@@ -120,12 +147,36 @@ def refuse_over_quota(handler, app, owner: str) -> bool:
     """Answer 403 `world.quota` and return True when `owner` may not add a world.
 
     Call under `app.lock`, before anything is created. `app` needs `worlds` and `syncable`.
+    A nearly full disk refuses it too, as `storage.full`.
     """
+    if not app.syncable and disk_low(app.worlds.data_directory):
+        error = http_errors.for_status(503, code="storage.full")
+        handler.send_json(error.payload(), error.status)
+        return True
     if not over_quota(app, owner):
         return False
-    error = http_errors.for_status(403, code="world.quota", retryable=False)
-    handler.send_json(error.payload(), error.status)
+    _send_refusal(handler, "world.quota")
     return True
+
+
+def refuse_over_preview_quota(handler, app, owner: str) -> bool:
+    """Answer 403 `world.preview_quota` when `owner` has its full number of previews open.
+
+    Call under `app.lock`, before anything is created, so parallel requests are counted one
+    after the other.
+    """
+    if app.syncable:
+        return False
+    limit = positive_env_int(MAX_PREVIEWS_ENV, DEFAULT_MAX_PREVIEWS)
+    if len(app.worlds.list_previews(owner)) < limit:
+        return False
+    _send_refusal(handler, "world.preview_quota")
+    return True
+
+
+def _send_refusal(handler, code: str) -> None:
+    error = http_errors.for_status(403, code=code, retryable=False)
+    handler.send_json(error.payload(), error.status)
 
 
 def refuse_growth_over_quota(handler, request) -> bool:
@@ -145,17 +196,22 @@ def refuse_growth_over_quota(handler, request) -> bool:
     if not owner:
         return False
     view = SimpleNamespace(syncable=web.syncable, worlds=web.application.worlds)
-    if not over_bytes(view, owner):
+    # The first saved change makes a preview a world, in the write itself: the number of
+    # worlds is asked before it, or previews would add worlds past the limit (T-551).
+    world = getattr(request, "world", None)
+    becomes_a_world = bool(getattr(world, "preview", False)) and _worlds_full(view, owner)
+    if not becomes_a_world and not over_bytes(view, owner):
         return False
-    error = http_errors.for_status(403, code="world.quota", retryable=False)
-    handler.send_json(error.payload(), error.status)
+    _send_refusal(handler, "world.quota")
     return True
 
 
 __all__ = [
+    "disk_low",
     "over_bytes",
     "over_quota",
     "positive_env_int",
     "refuse_growth_over_quota",
+    "refuse_over_preview_quota",
     "refuse_over_quota",
 ]

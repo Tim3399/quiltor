@@ -16,7 +16,7 @@ from quiltor.application.worlds.example import ExampleWorldFailed
 from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_over_quota
+from quiltor.delivery.http.world_quota import refuse_over_preview_quota, refuse_over_quota
 
 
 @get("/api/worlds")
@@ -68,7 +68,10 @@ def open_example(handler, request: Request, app) -> None:
     try:
         # Without a lifecycle lock: nobody knows the new world's id before the answer.
         with app.lock:
-            if refuse_over_quota(handler, app, request.session.sub):
+            owner = request.session.sub
+            if refuse_over_preview_quota(handler, app, owner) or refuse_over_quota(
+                handler, app, owner
+            ):
                 return
             world = app.example_worlds.open(request.session.sub, lang)
     except ExampleWorldFailed:

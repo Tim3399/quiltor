@@ -132,6 +132,18 @@ class SingleUserCapabilitiesTest(_InstallStubs):
                 # The other installs do not hang on the assistant's axes.
                 self.assertIs(body["instance"]["writingDataInstall"], True)
 
+    def test_without_the_grammar_feature_neither_answer_offers_to_install_it(self):
+        with patch.object(
+            self.application.capabilities,
+            "is_available",
+            side_effect=lambda feature: feature is not Feature.WRITING_ASSISTANCE_GRAMMAR,
+        ):
+            _, _, body = self.capabilities()
+            _, _, writing = self.request("GET", "/api/writing-assistance/status")
+
+        self.assertIs(body["instance"]["grammarInstall"], False)
+        self.assertIs(json.loads(writing)["grammar"]["installable"], False)
+
     def test_locally_the_server_ai_is_always_allowed(self):
         _, _, body = self.capabilities()
         self.assertEqual(body["user"], {"serverAi": True})

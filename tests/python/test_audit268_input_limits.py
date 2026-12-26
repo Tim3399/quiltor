@@ -119,6 +119,76 @@ class WorldQuotaTests(HostedHarness):
             self.assertEqual(document["error"]["code"], "world.quota")
 
 
+class PreviewQuotaTests(HostedHarness):
+    """T-551: previews of the example world have a limit of their own and count in bytes."""
+
+    def setUp(self) -> None:
+        env = patch.dict(
+            "os.environ",
+            {"QUILTOR_MAX_PREVIEWS_PER_ACCOUNT": "2", "QUILTOR_MAX_WORLDS_PER_ACCOUNT": "2"},
+        )
+        env.start()
+        self.addCleanup(env.stop)
+        super().setUp()
+        self.alice = self.login("alice")
+
+    def _preview(self, session: str):
+        return self.json_request(
+            "POST", "/api/worlds/open-example", {"lang": "de"}, cookies={SESSION_COOKIE: session}
+        )
+
+    def _files(self) -> int:
+        return len(list(self.application.worlds.data_directory.rglob("*.sqlite3")))
+
+    def test_a_preview_over_the_limit_is_refused_and_makes_no_file(self) -> None:
+        self.assertEqual([self._preview(self.alice)[0] for _ in range(2)], [200, 200])
+        files = self._files()
+
+        status, document, _, _ = self._preview(self.alice)
+
+        self.assertEqual((status, document["error"]["code"]), (403, "world.preview_quota"))
+        self.assertEqual(self._files(), files)
+        self.assertEqual(self._preview(self.login("bob"))[0], 200)
+
+    def test_parallel_requests_stay_within_the_limit(self) -> None:
+        answers: list[int] = []
+        threads = [
+            threading.Thread(target=lambda: answers.append(self._preview(self.alice)[0]))
+            for _ in range(6)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=60)
+
+        self.assertEqual(sorted(answers), [200, 200, 403, 403, 403, 403])
+
+    def test_the_bytes_of_a_preview_count_for_the_account(self) -> None:
+        self.assertEqual(self._preview(self.alice)[0], 200)
+
+        with patch.dict("os.environ", {"QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT": "1"}):
+            status, document, _, _ = self._preview(self.alice)
+
+        self.assertEqual((status, document["error"]["code"]), (403, "world.quota"))
+
+    def test_a_preview_does_not_become_a_world_over_the_number_limit(self) -> None:
+        self.create_world(self.alice)
+        preview = self._preview(self.alice)[1]["world"]["id"]
+        self.create_world(self.alice)
+        path = f"/api/manuscript?world={preview}"
+        cookies = {SESSION_COOKIE: self.alice}
+        _, envelope, headers, _ = self.json_request("GET", path, cookies=cookies)
+        envelope["payload"]["chapters"][0]["body"] += " Ein neuer Satz."
+
+        status, document, _, _ = self.json_request(
+            "POST", path, envelope, headers={"If-Match": headers["etag"]}, cookies=cookies
+        )
+
+        self.assertEqual((status, document["error"]["code"]), (403, "world.quota"))
+        _, listed, _, _ = self.json_request("GET", "/api/worlds", cookies=cookies)
+        self.assertNotIn(preview, [world["id"] for world in listed["worlds"]])
+
+
 class ThreadLimitTests(HostedHarness):
     def _second_server(self, limit: int) -> tuple[server.Server, threading.Thread]:
         with patch.object(server, "MAX_HANDLER_THREADS", limit):

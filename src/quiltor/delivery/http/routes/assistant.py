@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 from typing import Any
 
 from quiltor.application.errors import RequestInvalid
@@ -292,6 +293,13 @@ def create_job(handler, request: Request, app) -> None:
 
         meter = None if engine.is_client else _usage_meter(app)
         sub = request.session.sub
+
+        def admit() -> Exception | None:
+            if app.disk_low():
+                # Answered 503 storage.full by the central mapping (T-553).
+                return OSError(errno.ENOSPC, "The server's disk is nearly full.")
+            return None if meter is None else meter.check_admission(sub)
+
         job, created = app.assistant_jobs.submit(
             owner_sub=sub,
             world_id=world.id,
@@ -303,7 +311,7 @@ def create_job(handler, request: Request, app) -> None:
             engine_kind=engine.kind,
             # After the key lookup: a retry gets its job, not a 429 (T-584). Client engines
             # are the user's own and never limited.
-            admit=None if meter is None else (lambda: meter.check_admission(sub)),
+            admit=admit,
         )
         if engine.is_client and created:
             # The session that submitted the job is the one browser that computes it; a

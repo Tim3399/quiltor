@@ -60,6 +60,9 @@ def runs_in_parts(payload: dict[str, Any]) -> bool:
     return bool(payload.get("runBatches"))
 
 
+PRUNE_EVERY_SECONDS = 24 * 60 * 60
+
+
 class _DeadlineInference:
     """The server engine for one job: before each call it checks the job's deadline.
 
@@ -304,6 +307,8 @@ class AssistantJobRunner:
         self._store: AssistantJobStore | None = None
         self._store_lock = threading.Lock()
         self._wake = threading.Event()
+        # The store prunes when it is opened; a server that runs for weeks does it daily (T-553).
+        self._next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
         self._client_wake = threading.Event()
         self._stop = threading.Event()
         self._start_lock = threading.Lock()
@@ -482,6 +487,7 @@ class AssistantJobRunner:
 
     def _run(self) -> None:
         while not self._stop.is_set():
+            self._prune_when_due()
             job = self._claim(self.store.claim_next_server, "server")
             if job is None:
                 self._wake.wait(timeout=0.5)
@@ -489,6 +495,14 @@ class AssistantJobRunner:
                 continue
             self._execute_guarded(job, self.assistant, gated=True)
             self._wake.set()
+
+    def _prune_when_due(self) -> None:
+        if time.monotonic() < self._next_prune:
+            return
+        self._next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
+        # A held or full disk must not end the worker; the next day tries again.
+        with suppress(Exception):
+            self.store.prune()
 
     def _run_clients(self) -> None:
         while not self._stop.is_set():

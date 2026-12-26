@@ -313,6 +313,10 @@ class SQLiteWorldRepository:
         records, _, held = self._read_list(owner_sub, deleted=True)
         return [_summary(record) for record in (*records, *held)]
 
+    def list_previews(self, owner_sub: str) -> builtins.list[WorldSummary]:
+        records = world_catalog.list_worlds(owner_sub, paths=self.paths, preview=True)
+        return [_summary(record) for record in records]
+
     def create(
         self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
     ) -> WorldSummary:
@@ -408,9 +412,12 @@ class SQLiteWorldRepository:
                 world
                 # None: a preview of the example world is opened by its id too, and says so.
                 for world in world_catalog.list_worlds(
-                    owner_sub=owner_sub, paths=self.paths, preview=None, unreadable=unreadable
+                    owner_sub=owner_sub,
+                    paths=self.paths,
+                    preview=None,
+                    unreadable=unreadable,
+                    only=frozenset({world_id}),  # the other worlds are not read (T-552)
                 )
-                if world["id"] == world_id
             ),
             None,
         )
