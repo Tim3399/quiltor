@@ -34,6 +34,7 @@ from quiltor.bootstrap.application import (
     build_observability,
     build_writing_assistance_service,
 )
+from quiltor.delivery.http.world_quota import disk_low
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
@@ -143,6 +144,8 @@ class AssistantRouteServices:
     client_ai: bool = True
     # Hands the model calls of client-engine jobs to the browser (T-61).
     relay_tickets: Any = None
+    # A nearly full disk of a hosted server takes no new job (T-553).
+    disk_low: Callable[[], bool] = lambda: False
 
 
 class BackupAuthorizationSource(Protocol):
@@ -649,6 +652,7 @@ class WebApplication:
                 assistant_installable(self),
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
+                lambda: not self.syncable and disk_low(self.application.worlds.data_directory),
             )
         if path.startswith("/api/sync"):
             return SynchronizationRouteServices(

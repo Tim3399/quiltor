@@ -1395,6 +1395,37 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         self.assertEqual(body["error"]["params"], {"limit": 3})
         self.assertTrue(body["error"]["retryable"])
 
+    def test_a_nearly_full_disk_takes_no_new_job_or_world_but_saves_go_on(self):
+        session = self._login("user-paid")
+        world_id = self._create_world(session)
+        status, body = self._job(session, world_id, "accepted")
+        self.assertEqual(status, 202, body)
+        cookies = {"quiltor_session": session}
+        path = f"/api/manuscript?world={world_id}"
+        status, headers, document, _ = self._request("GET", path, cookies=cookies)
+        self.assertEqual(status, 200)
+
+        with patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}):
+            status, body = self._job(session, world_id, "new")
+            self.assertEqual((status, body["error"]["code"]), (503, "storage.full"))
+            status, body = self._job(session, world_id, "accepted")
+            self.assertEqual(status, 200, body)
+            status, _, refused, _ = self._request(
+                "POST",
+                "/api/worlds/create",
+                body={"title": "Neu", "backupUrl": ""},
+                cookies=cookies,
+            )
+            self.assertEqual((status, json.loads(refused)["error"]["code"]), (503, "storage.full"))
+            status, _, saved, _ = self._request(
+                "POST",
+                path,
+                body=json.loads(document),
+                headers={"If-Match": headers.get("ETag") or headers["etag"]},
+                cookies=cookies,
+            )
+            self.assertEqual(status, 200, saved)
+
     def test_a_retry_of_an_accepted_job_is_no_429_at_the_limit(self):
         session = self._login("user-paid")
         world_id = self._create_world(session)

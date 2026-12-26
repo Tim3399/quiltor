@@ -352,6 +352,7 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
 | `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Worlds per account, trash included; default `50`                                        |
 | `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`    | Unchanged example worlds open at once per account; default `5`                          |
 | `QUILTOR_MAX_PDF_RENDERS`             | Book PDFs rendered at once, one per account; default `1`                                |
+| `QUILTOR_MIN_FREE_BYTES`              | Free disk below which nothing new is taken (saving goes on); default 512 MB             |
 | `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                            |
 | `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                         |
 | `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                     |

@@ -10,6 +10,7 @@ limit can always get back under it. The logic lives in this one place.
 from __future__ import annotations
 
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -30,6 +31,10 @@ DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
 # small limit of their own and their bytes count with the worlds (T-551).
 MAX_PREVIEWS_ENV = "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT"
 DEFAULT_MAX_PREVIEWS = 5
+# Below this much free space a hosted server takes nothing new: no world, import, preview or
+# assistant job. What authors have already written can still be saved (T-553).
+MIN_FREE_ENV = "QUILTOR_MIN_FREE_BYTES"
+DEFAULT_MIN_FREE = 512 * 1024 * 1024
 
 
 # Counting the bytes walks every mirror, backup and history file of every world, which a save
@@ -48,6 +53,15 @@ def positive_env_int(name: str, default: int) -> int:
     except ValueError:
         return default
     return value if value > 0 else default
+
+
+def disk_low(directory: Path) -> bool:
+    """Whether the disk holding `directory` is nearly full. One that cannot be asked is not."""
+    try:
+        free = shutil.disk_usage(directory).free
+    except OSError:
+        return False
+    return free < positive_env_int(MIN_FREE_ENV, DEFAULT_MIN_FREE)
 
 
 def _tree_bytes(root: Path, leave_out: Path | None = None) -> int:
@@ -133,7 +147,12 @@ def refuse_over_quota(handler, app, owner: str) -> bool:
     """Answer 403 `world.quota` and return True when `owner` may not add a world.
 
     Call under `app.lock`, before anything is created. `app` needs `worlds` and `syncable`.
+    A nearly full disk refuses it too, as `storage.full`.
     """
+    if not app.syncable and disk_low(app.worlds.data_directory):
+        error = http_errors.for_status(503, code="storage.full")
+        handler.send_json(error.payload(), error.status)
+        return True
     if not over_quota(app, owner):
         return False
     _send_refusal(handler, "world.quota")
@@ -188,6 +207,7 @@ def refuse_growth_over_quota(handler, request) -> bool:
 
 
 __all__ = [
+    "disk_low",
     "over_bytes",
     "over_quota",
     "positive_env_int",
