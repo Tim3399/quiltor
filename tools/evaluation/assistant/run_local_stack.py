@@ -83,11 +83,12 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def installed_runtime() -> Path:
-    """The installer's own folder, or the flat layout of an older install."""
-    name = "llama-server.exe" if os.name == "nt" else "llama-server"
-    current = ROOT / "runtime" / "llamacpp" / name
-    return current if current.is_file() else ROOT / "runtime" / name
+def shipped_runtime() -> Path:
+    """`llama-server` of the pin the product ships; see pinned_runtime.py."""
+    sys.path.insert(0, str(EVALUATION_ROOT))
+    from pinned_runtime import pinned_runtime
+
+    return pinned_runtime()
 
 
 def wait_for(url: str, process: subprocess.Popen[str], timeout: int, label: str) -> None:
@@ -148,7 +149,7 @@ def main() -> int:
     parser.add_argument(
         "--runtime",
         type=Path,
-        default=installed_runtime(),
+        help="Another llama-server; the default is the shipped pin, downloaded on first use.",
     )
     parser.add_argument(
         "--report-dir",
@@ -188,7 +189,13 @@ def main() -> int:
         help=argparse.SUPPRESS,
     )
     args = parser.parse_args()
-    if not args.runtime.is_file() or not args.model.is_file():
+    if args.runtime is None and args.model.is_file():
+        try:
+            args.runtime = shipped_runtime()
+        except Exception as error:  # noqa: BLE001 - any failed fetch ends the run the same way
+            print(f"Pinned llama.cpp runtime not fetched: {error}", file=sys.stderr)
+            return EXIT_TOOL_ERROR
+    if args.runtime is None or not args.runtime.is_file() or not args.model.is_file():
         print(
             "Bundled llama.cpp runtime/model missing. Run: python3 -m quiltor.infrastructure.inference.installer --runtime llamacpp",
             file=sys.stderr,
