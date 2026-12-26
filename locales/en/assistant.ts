@@ -55,7 +55,7 @@ export const assistant = {
   assistantJobErrorRuntimeUnavailable:
     "The language model cannot be reached right now. Try again in a moment.",
   assistantJobErrorContextTooLarge:
-    "The request is too large for the language model. Choose fewer chapters or start a new chat.",
+    "The request is too large for the language model. Ask a narrower question or start a new chat.",
   assistantJobErrorTruncated:
     "The answer grew too long and was cut off. Ask a narrower question or choose fewer chapters.",
   assistantJobErrorValidation:

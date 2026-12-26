@@ -57,7 +57,7 @@ export const assistant = {
   assistantJobErrorRuntimeUnavailable:
     "Das Sprachmodell ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
   assistantJobErrorContextTooLarge:
-    "Die Anfrage ist zu groß für das Sprachmodell. Wähle weniger Kapitel oder beginne einen neuen Chat.",
+    "Die Anfrage ist zu groß für das Sprachmodell. Stelle eine engere Frage oder beginne einen neuen Chat.",
   assistantJobErrorTruncated:
     "Die Antwort wurde zu lang und brach ab. Stelle eine engere Frage oder wähle weniger Kapitel.",
   assistantJobErrorValidation:
