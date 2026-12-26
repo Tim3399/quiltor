@@ -126,14 +126,12 @@ class StoryboardIdentifierEdgeTests(unittest.TestCase):
             return document
 
         # The spare board and node are referenced nowhere, so only their own rule judges them.
+        # boardId and the endpoints are left out: a reference can only name an id that already
+        # passed this rule, and any other value is refused by membership, rule or no rule.
         fields = (
             ("boards", -1, "id"),
             ("nodes", -1, "id"),
             ("edges", 0, "id"),
-            ("nodes", -1, "boardId"),
-            ("edges", 0, "boardId"),
-            ("edges", 0, "sourceNodeId"),
-            ("edges", 0, "targetNodeId"),
         )
         self.assertTrue(valid_storyboard_document(payload()))
         for collection, index, field in fields:

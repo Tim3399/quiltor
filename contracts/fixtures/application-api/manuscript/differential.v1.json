@@ -771,6 +771,20 @@
       "expect": "reject"
     },
     {
+      "id": "trash-story-time",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter/storyTime",
+      "value": { "startMomentId": "arrival" },
+      "expect": "accept"
+    },
+    {
+      "id": "trash-story-time-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter/storyTime",
+      "value": { "startMomentId": "\ufeffarrival" },
+      "expect": "reject"
+    },
+    {
       "id": "unknown-envelope-key",
       "operation": "set",
       "path": "/worldId",

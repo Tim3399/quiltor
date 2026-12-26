@@ -17,6 +17,7 @@ from quiltor.application.manuscript_export import (
     InvalidExportContent,
     word_count,
 )
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 from quiltor.infrastructure.exporting._utf16 import _python_indexes, _utf16_boundary, _utf16_len
 from quiltor.infrastructure.exporting.docx import ExportChapter
 
@@ -139,7 +140,7 @@ def _options(
         if not isinstance(value, str):
             raise InvalidExportContent("EPUB export options are invalid.")
     if (
-        not options.title.strip()
+        not options.title.strip(ECMASCRIPT_WHITESPACE)
         or len(options.title) > 1_000
         or len(options.author) > 1_000
         or len(options.language) > 64
