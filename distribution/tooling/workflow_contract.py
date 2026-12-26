@@ -1990,6 +1990,35 @@ STEP_CONDITIONS = (
 UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")
 
 
+WINDOWS_TOOLS_STEP = (
+    "      - name: Tools tests on Windows\n"
+    "        if: ${{ !cancelled() && matrix.slot == 1 && runner.os == 'Windows' }}\n"
+    "        run: npm run test:tools"
+)
+
+
+def _without_comments(step: str) -> str:
+    # A comment above the next step or job belongs to this one's text; it changes nothing.
+    return re.sub(r"^ *(?:#.*)?\n", "", step + "\n", flags=re.MULTILINE).rstrip()
+
+
+def validate_windows_tools_tests(sources: dict[Path, str]) -> None:
+    """
+    The full matrix runs the tools tests on Windows (T-669); no other CI run does.
+
+    The step is exactly WINDOWS_TOOLS_STEP, in slot 1 of the Windows browser slots. It runs
+    after a red step, and it is the job's last: one tools test starts Playwright, which empties
+    test-results/, and the uploads read that folder.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-browser"))
+    if not steps or _without_comments(steps[-1]) != WINDOWS_TOOLS_STEP:
+        raise WorkflowContractError(
+            "cross-platform-browser must end with the tools tests on Windows, exactly:\n"
+            + WINDOWS_TOOLS_STEP
+        )
+
+
 def validate_required_step_conditions(sources: dict[Path, str]) -> None:
     """
     C-20: no step condition in a gated job can skip a test in full mode.
@@ -2007,6 +2036,9 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
         for step in re.split(r"^      - ", body, flags=re.MULTILINE)[1:]:
             for condition in re.findall(r"^(?:        )?if:[ ]*([^\n]*)$", step, re.MULTILINE):
                 if any(pattern.fullmatch(condition) for pattern in STEP_CONDITIONS):
+                    continue
+                # It only adds a run after a red step; validate_windows_tools_tests holds it.
+                if _without_comments("      - " + step.rstrip()) == WINDOWS_TOOLS_STEP:
                     continue
                 if condition in UPLOAD_CONDITIONS and re.search(
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
@@ -3175,6 +3207,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_dry_run_skips_secrets(sources)
         validate_type_check_extras(sources)
         validate_desktop_bridge_tests(sources)
+        validate_windows_tools_tests(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)

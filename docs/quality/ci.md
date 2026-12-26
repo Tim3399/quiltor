@@ -279,6 +279,21 @@ Why this cut:
   **That no longer holds since the slots grew:** with 6 Linux, 14 Windows and 4 macOS slots plus Core,
   the full matrix asks for more than 20 jobs at once, so three to five of them wait for a runner.
 
+### Tools tests on Windows
+
+The last step of `cross-platform-browser`, "Tools tests on Windows", runs `npm run test:tools`
+in slot 1 on windows-2025 (T-669). Linux runs the same tests inside `npm run check`; this is the
+only CI run on Windows. It exists only in the full matrix.
+
+- **Not hidden by a red step.** Its condition is `!cancelled() && matrix.slot == 1 &&
+  runner.os == 'Windows'`, the one step condition outside the uploads that uses a status
+  function.
+- **Last in the job.** `tools/dev/design-port.test.mjs` starts Playwright, which empties
+  `test-results/` when it starts; the uploads above it have read that folder by then.
+- **Cheap to add.** The slot already has Node, `npm ci` and Python.
+- **Contract.** `validate_windows_tools_tests` in `workflow_contract.py` holds the step word for
+  word.
+
 ### Shards by duration
 
 Since T-38 no browser slot uses `--shard`. `tools/dev/test-shards.mjs select` lists both suites

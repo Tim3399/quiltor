@@ -2155,6 +2155,69 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow_contract.validate_repository()
         validator.assert_called_once()
 
+    def test_the_windows_slots_run_the_tools_tests_after_a_red_step(self):
+        """T-669: the only CI run of the tools tests on Windows cannot be dropped or hidden."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_windows_tools_tests(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.WINDOWS_TOOLS_STEP
+        self.assertEqual(workflow.count(step), 1)
+        condition = "if: ${{ !cancelled() && matrix.slot == 1 && runner.os == 'Windows' }}"
+        upload = "      - name: Upload test durations\n"
+        cases = {
+            "the step removed": workflow.replace(step, "", 1),
+            "hidden by a red step": workflow.replace(f"        {condition}\n", "", 1),
+            "another system": workflow.replace(condition, condition.replace("Windows", "macOS"), 1),
+            "a slot that does not exist": workflow.replace(
+                condition, condition.replace("slot == 1", "slot == 15"), 1
+            ),
+            "another command": workflow.replace(step, f"{step} || true", 1),
+            "continuing on error": workflow.replace(
+                step, f"{step}\n        continue-on-error: true", 1
+            ),
+            "commented out": workflow.replace(
+                step, "".join(f"#{line}\n" for line in step.splitlines()).rstrip(), 1
+            ),
+            "before the uploads": workflow.replace(step, "", 1).replace(
+                upload, f"{step}\n{upload}", 1
+            ),
+        }
+        for label, mutated_workflow in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "tools tests on Windows"
+                ):
+                    workflow_contract.validate_windows_tools_tests(mutated)
+
+    def test_the_repository_check_runs_the_windows_tools_contract(self):
+        with patch.object(
+            workflow_contract,
+            "validate_windows_tools_tests",
+            side_effect=workflow_contract.WorkflowContractError("windows tools contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "windows tools contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
+
+    def test_the_contract_step_condition_is_allowed_for_that_step_only(self):
+        sources = workflow_contract._workflow_sources()
+        condition = "${{ !cancelled() && matrix.slot == 1 && runner.os == 'Windows' }}"
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
+            "      - name: Unit tests\n        if: matrix.slot == 1\n",
+            f"      - name: Unit tests\n        if: {condition}\n",
+            1,
+        )
+        self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "could skip a test"):
+            workflow_contract.validate_required_step_conditions(mutated)
+
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
         design = (REPO_ROOT / "playwright.design.config.ts").read_text(encoding="utf-8")

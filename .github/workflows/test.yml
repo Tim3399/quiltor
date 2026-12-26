@@ -1009,6 +1009,13 @@ jobs:
             test-results/**
             ${{ runner.temp }}/quiltor-server.log
 
+      # The only CI run of the tools tests on Windows (T-669). `!cancelled()`: a red step before
+      # does not hide it. Last, because one of the tests starts Playwright, which empties
+      # test-results/ before the uploads above could read it. workflow_contract.py holds this step.
+      - name: Tools tests on Windows
+        if: ${{ !cancelled() && matrix.slot == 1 && runner.os == 'Windows' }}
+        run: npm run test:tools
+
   # The reduced matrix's stand-in for the job above: on a pull request, one runner per system
   # runs the unit tests and the product specs where the systems differ most -- the pixel
   # comparison against this system's baselines, opening a world and a chapter, and manuscript
