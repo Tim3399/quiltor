@@ -191,15 +191,12 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
+  // A reference or storyboard card is called what its title line says (T-662).
   const name =
-    item.kind === "storyboard"
-      ? (data.boardTitle ?? item.label ?? t("storyboardBoardKind"))
+    item.kind === "reference" || item.kind === "storyboard"
+      ? cardTitle(data, t("untitled"))
       : (item.label ??
-        (item.kind === "reference"
-          ? t("storyboardReferenceKind")
-          : item.kind === "group"
-            ? t("storyboardGroupKind")
-            : t("storyboardNoteKind")));
+        (item.kind === "group" ? t("storyboardGroupKind") : t("storyboardNoteKind")));
   const editorLabel = isNoteCard
     ? t("storyboardNoteEditorLabel")
     : t("storyboardNodeNoteEditorLabel", { name });
@@ -271,10 +268,16 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   );
 }
 
+/** What a reference or storyboard card is called, never blank (T-662). */
+function cardTitle({ item, boardTitle }: StoryboardFlowNodeData, untitled: string): string {
+  const own = item.kind === "storyboard" ? boardTitle?.trim() || item.label : item.label;
+  return own?.trim() || untitled;
+}
+
 /** The title line of a reference or storyboard card; the tooltip reads out a cut one (T-662). */
-function StoryboardNodeTitle({ title }: { title: string | undefined }) {
+function StoryboardNodeTitle({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
-  const text = title?.trim() || t("untitled");
+  const text = cardTitle(data, t("untitled"));
   return (
     <strong className="storyboard-node__title" title={text}>
       {text}
@@ -324,7 +327,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
           </span>
         </header>
         <StoryboardNodeBody>
-          <StoryboardNodeTitle title={item.label} />
+          <StoryboardNodeTitle data={data} />
           <StoryboardNodeNoteEditor data={data} />
           <Button
             className="storyboard-node__open nodrag nopan"
@@ -352,7 +355,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
           </span>
         </header>
         <StoryboardNodeBody>
-          <StoryboardNodeTitle title={data.boardTitle?.trim() || item.label} />
+          <StoryboardNodeTitle data={data} />
           <StoryboardNodeNoteEditor data={data} />
           <Button
             className="storyboard-node__open nodrag nopan"

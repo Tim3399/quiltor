@@ -178,6 +178,17 @@ describe("the title of a reference or storyboard card", () => {
     ]);
   });
 
+  it("is the card's stored label when its board's title is blank", () => {
+    const { container } = renderCards([board("Alt", " ")]);
+    expect(titles(container)).toEqual([["Alt", "Alt"]]);
+  });
+
+  it("names the note field too", () => {
+    const untitled = data({ ...card("a", "b1"), label: " " }, note(""));
+    renderCards([untitled, board(undefined, "")]);
+    expect(screen.getAllByRole("textbox", { name: "Notiz zu Ohne Titel" })).toHaveLength(2);
+  });
+
   it("is the chapter list's word when the card has none", () => {
     const untitled = data({ ...card("a", "b1"), label: " " }, note(""));
     const { container } = renderCards([untitled, board(undefined, "")]);
