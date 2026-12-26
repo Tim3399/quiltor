@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import {
   ApplicationGatewayError,
   NetworkFailure,
@@ -60,6 +60,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
   vi.restoreAllMocks();
 });
 
@@ -239,6 +240,27 @@ describe("BackupDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
     expect(screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" })).toBeVisible();
     expect(restore).not.toHaveBeenCalled();
+  });
+
+  it.each(["de", "en"])("writes its three dates the way the %s interface does", async (locale) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Gesicherter Prolog"),
+    });
+    renderDialog();
+
+    const created = new Date(backups[0].created).toLocaleString(locale);
+    const backup = await screen.findByRole("button", { name: /2 KB/ });
+    expect(backup).toHaveTextContent(created);
+    fireEvent.click(backup);
+    expect(await screen.findByRole("heading", { name: created })).toBeVisible();
+    const lastSuccessful = new Date("2026-08-24T09:00:00Z").toLocaleString(locale);
+    expect(screen.getByText(lastSuccessful)).toBeInTheDocument();
   });
 
   it("keeps restore unavailable after preview or flush failure", async () => {

@@ -869,7 +869,7 @@ export function App() {
               n: (words / 250).toFixed(1).replace(".", ","),
             })}
           </StatusBarItem>
-          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString() })}</StatusBarItem>
+          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString(locale) })}</StatusBarItem>
         </>
       );
     }
@@ -888,7 +888,7 @@ export function App() {
         <StatusBarItem>{t("nRelationships", { n: figures?.edges.length ?? 0 })}</StatusBarItem>
       </>
     );
-  }, [workspace.workspace, manuscript, figures, storyboards, t]);
+  }, [workspace.workspace, manuscript, figures, storyboards, t, locale]);
   const flushAll = useCallback(async () => {
     do {
       await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);
