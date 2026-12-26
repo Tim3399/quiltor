@@ -1,3 +1,5 @@
+import type { Translate, UiLocale } from "../../../i18n";
+
 export function momentDateDiffDays(from?: string, to?: string): number | undefined {
   if (!from || !to) return undefined;
   const start = new Date(`${from}T00:00:00`),
@@ -6,14 +8,14 @@ export function momentDateDiffDays(from?: string, to?: string): number | undefin
   return Math.round((end.getTime() - start.getTime()) / 86400000);
 }
 
-export function formatMomentDate(value: string): string {
+export function formatMomentDate(value: string, locale: UiLocale): string {
   const date = new Date(`${value}T00:00:00`);
   return Number.isNaN(date.getTime())
     ? value
-    : date.toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric" });
+    : date.toLocaleDateString(locale, { day: "2-digit", month: "2-digit", year: "numeric" });
 }
 
-export function formatDuration(days: number): string {
-  if (days === 0) return "am selben Tag";
-  return days === 1 ? "1 Tag" : `${days} Tage`;
+export function formatDuration(days: number, t: Translate): string {
+  if (days === 0) return t("durationSameDay");
+  return days === 1 ? t("durationOneDay") : t("durationDays", { days });
 }

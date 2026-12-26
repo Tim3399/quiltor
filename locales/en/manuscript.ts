@@ -43,6 +43,7 @@ export const manuscript = {
   pageSetup: "Page and margins",
   pageFormat: "Page format",
   pageFormatA5: "A5",
+  pageFormatDigest: "5.5 × 8.5″",
   customPageFormat: "Custom format",
   pageWidthMm: "Page width (mm)",
   pageHeightMm: "Page height (mm)",

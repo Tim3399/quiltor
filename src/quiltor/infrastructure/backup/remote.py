@@ -159,6 +159,18 @@ def resource_metadata(base_url: str) -> dict[str, Any]:
     return parsed
 
 
+def _error_answer(error: urllib.error.HTTPError) -> Any:
+    """The JSON a refusal carries; {} when it is too large or not valid JSON."""
+    try:
+        body = error.read(MAX_METADATA_BYTES + 1)
+    except (OSError, http.client.HTTPException) as broken:
+        raise SyncGatewayFailure("sync.unavailable", status=502) from broken
+    try:
+        return strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
+    except BackupContractError:
+        return {}
+
+
 def _request(
     method: str,
     base: str,
@@ -194,24 +206,16 @@ def _request(
                 raise BackupServerAnswer("Backup endpoint response is too large.")
             return body
     except urllib.error.HTTPError as exc:
-        try:
-            body = exc.read(MAX_METADATA_BYTES + 1)
-        except (OSError, http.client.HTTPException) as broken:
-            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
-        if len(body) <= MAX_METADATA_BYTES:
-            try:
-                value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
-            except BackupContractError:
-                value = {}
-            if isinstance(value, dict):
-                code = value.get("code")
-                if isinstance(code, str) and code.startswith(("cloud.", "auth.", "sync.")):
-                    head = value.get("head")
-                    raise SyncGatewayFailure(
-                        code,
-                        status=exc.code,
-                        head=head if isinstance(head, dict) else None,
-                    ) from exc
+        value = _error_answer(exc)
+        if isinstance(value, dict):
+            code = value.get("code")
+            if isinstance(code, str) and code.startswith(("cloud.", "auth.", "sync.")):
+                head = value.get("head")
+                raise SyncGatewayFailure(
+                    code,
+                    status=exc.code,
+                    head=head if isinstance(head, dict) else None,
+                ) from exc
         refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
         raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
     except (OSError, http.client.HTTPException) as exc:
@@ -251,16 +255,7 @@ def _sync_json_request(
                 raise SyncGatewayFailure("sync.invalid_response", status=502)
             value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
     except urllib.error.HTTPError as exc:
-        try:
-            body = exc.read(MAX_METADATA_BYTES + 1)
-        except (OSError, http.client.HTTPException) as broken:
-            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
-        value: Any = {}
-        try:
-            if len(body) <= MAX_METADATA_BYTES:
-                value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
-        except BackupContractError:
-            value = {}
+        value = _error_answer(exc)
         error = value.get("error", {}) if isinstance(value, dict) else {}
         code = error.get("code") if isinstance(error, dict) else None
         if not isinstance(code, str) and isinstance(value, dict):

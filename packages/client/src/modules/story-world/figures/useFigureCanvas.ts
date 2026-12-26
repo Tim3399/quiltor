@@ -171,8 +171,9 @@ export function useFigureCanvas({
         presence,
         activeMomentId,
         journeyOverlayOpen,
+        t,
       }),
-    [state, selected, timeline, presence, activeMomentId, journeyOverlayOpen],
+    [state, selected, timeline, presence, activeMomentId, journeyOverlayOpen, t],
   );
   // A relationship to a map can exist -- it is not drawn here, or one of its ends would
   // hang in nothing.

@@ -51,7 +51,7 @@ export function BackupDialog({
   /** What is known after a restore or sync without a confirmation (T-447). */
   outcome?: OutcomeTracking;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [items, setItems] = useState<BackupItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [storage, setStorage] = useState<BackupStorageLocation | null>(null);
@@ -234,7 +234,7 @@ export function BackupDialog({
                 <dt>{t("backupLastSuccessful")}</dt>
                 <dd>
                   {storage.lastSuccessfulBackup
-                    ? new Date(storage.lastSuccessfulBackup).toLocaleString()
+                    ? new Date(storage.lastSuccessfulBackup).toLocaleString(locale)
                     : t("backupNever")}
                 </dd>
               </div>
@@ -262,7 +262,7 @@ export function BackupDialog({
                 onClick={() => void selectBackup(item.name)}
               >
                 <span className="backup-list-item-copy">
-                  <strong>{new Date(item.created).toLocaleString()}</strong>
+                  <strong>{new Date(item.created).toLocaleString(locale)}</strong>
                   <small>{(item.size / 1024).toFixed(0)} KB</small>
                 </span>
               </Button>
@@ -284,7 +284,7 @@ export function BackupDialog({
             {selectedItem && readyPreview && manuscript && (
               <>
                 <Archive />
-                <h3>{new Date(selectedItem.created).toLocaleString()}</h3>
+                <h3>{new Date(selectedItem.created).toLocaleString(locale)}</h3>
                 <p>
                   {t("backupPreviewDescription", {
                     size: `${(selectedItem.size / 1024).toFixed(0)} KB`,

@@ -6,7 +6,7 @@ import type { TimelineMoment, TimeSystem } from "../story-world";
 import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
 import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
-import { wordCount } from "./wordCount";
+import { standardPages, wordCount } from "./wordCount";
 import "./ChapterInspector.css";
 
 export interface ChapterInspectorProps {
@@ -47,7 +47,7 @@ export function ChapterInspector({
         </div>
         <div>
           <dt>{t("standardPages")}</dt>
-          <dd>{(words / 250).toFixed(1).replace(".", ",")}</dd>
+          <dd>{standardPages(words, locale)}</dd>
         </div>
       </dl>
 

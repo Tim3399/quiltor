@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import {
   ApplicationGatewayError,
   NetworkFailure,
@@ -61,6 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
   vi.restoreAllMocks();
 });
 
@@ -245,6 +246,31 @@ describe("BackupDialog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
     expect(screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" })).toBeVisible();
     expect(restore).not.toHaveBeenCalled();
+  });
+
+  it.each(["de", "en"])("writes its three dates the way the %s interface does", async (locale) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Gesicherter Prolog"),
+    });
+    renderDialog();
+
+    // English puts a narrow no-break space before AM/PM; the matchers read it as a plain one.
+    const plainSpaces = (text: string) => text.replace(/\s+/g, " ");
+    const shown = (moment: string) => plainSpaces(new Date(moment).toLocaleString(locale));
+    const created = shown(backups[0].created);
+    const backup = await screen.findByRole("button", { name: /2 KB/ });
+    expect(backup).toHaveTextContent(created);
+    fireEvent.click(backup);
+    expect(
+      await screen.findByRole("heading", { name: (name) => plainSpaces(name) === created }),
+    ).toBeVisible();
+    expect(screen.getByText(shown("2026-08-24T09:00:00Z"))).toBeInTheDocument();
   });
 
   it("keeps restore unavailable after preview or flush failure", async () => {

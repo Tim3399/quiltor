@@ -3,15 +3,15 @@
 # icon tests use; the environment `npm run check` runs in does not have them (T-262).
 #
 # The versions must match distribution/toolchains.json (brandTools), which
-# workflow_contract.validate_brand_tests_run holds. Listed are the CPython 3.12 Linux wheels
-# for x86_64 (the CI runner) and aarch64 (the gate container). Hashes are sha256 of the
-# wheels PyPI serves.
-fonttools==4.55.8 \
-    --hash=sha256:e72a7816ff8a759be9ca36ca46934f8ccf4383711ef597d9240306fe1878cb8d \
-    --hash=sha256:03c2b50b54e6e8b3564b232e57e8f58be217cf441cf0155745d9e44a76f9c30f
+# workflow_contract.validate_brand_tests_run holds, and osv-scanner reads this file
+# (tools/dev/lint-tool.mjs). Listed are the CPython 3.12 Linux wheels for x86_64 (the CI
+# runner) and aarch64 (the gate container). Hashes are sha256 of the wheels PyPI serves.
+fonttools==4.60.2 \
+    --hash=sha256:98d0719f1b11c2817307d2da2e94296a3b2a3503f8d6252a101dca3ee663b917 \
+    --hash=sha256:9d3ea26957dd07209f207b4fff64c702efe5496de153a54d3b91007ec28904dd
 numpy==1.26.4 \
     --hash=sha256:9fad7dcb1aac3c7f0584a5a8133e3a43eeb2fe127f47e3632d43d677c66c102b \
     --hash=sha256:675d61ffbfa78604709862923189bad94014bef562cc35cf61d3a07bba02a7ed
-Pillow==11.3.0 \
-    --hash=sha256:97f07ed9f56a3b9b5f49d3661dc9607484e85c67e27f3e8be2c7d28ca032fec7 \
-    --hash=sha256:676b2815362456b5b3216b4fd5bd89d362100dc6f4945154ff172e206a22c024
+Pillow==13.0.0 \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca \
+    --hash=sha256:8bf295fe459343bc6093c8e5e0df60bfa189e0fcb775a22e2c2488fdeccc6c0d

@@ -1,4 +1,5 @@
 import type { Edge } from "@xyflow/react";
+import type { Translate } from "../../../i18n";
 import {
   GRAPH_RELATIONSHIP_EDGE_TYPE,
   type GraphEdgeLabelBadge,
@@ -153,6 +154,7 @@ export function createJourneyFlowEdges({
   presence,
   activeMomentId,
   journeyOverlayOpen,
+  t,
 }: {
   state: FigureState;
   selected: FigureNode | null;
@@ -160,6 +162,7 @@ export function createJourneyFlowEdges({
   presence: PresenceEntry[];
   activeMomentId: string | null;
   journeyOverlayOpen: boolean;
+  t: Translate;
 }): Edge[] {
   if (
     !journeyOverlayOpen ||
@@ -186,7 +189,7 @@ export function createJourneyFlowEdges({
       label: leg.to.momentId
         ? [
             timeline.find((moment) => moment.id === leg.to.momentId)?.title,
-            stopDateDiff(leg.from, leg.to, timeline, state.timeSystem).label,
+            stopDateDiff(leg.from, leg.to, timeline, t, state.timeSystem).label,
           ]
             .filter(Boolean)
             .join(" · ")

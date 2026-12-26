@@ -9,6 +9,7 @@ a self-hoster actually has to reimplement.
 import errno
 import hashlib
 import http.server
+import io
 import json
 import os
 import socket
@@ -18,6 +19,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from email.message import Message
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -492,6 +494,65 @@ class BackupProtocolTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "trusted OIDC origin"),
         ):
             self.reference.discover()
+
+
+class RefusalBodyTests(unittest.TestCase):
+    """What a refusal of the server becomes, by the body it carries."""
+
+    ENDPOINT = "https://backup.example.test"
+    HEAD = {"generation": 3, "snapshotId": "a" * 64}
+
+    def failure(self, call, status, body):
+        refusal = urllib.error.HTTPError(self.ENDPOINT, status, "no", Message(), io.BytesIO(body))
+        opener = MagicMock()
+        opener.open.side_effect = refusal
+        authorization = BackupAuthorization(endpoint=self.ENDPOINT, bearer_token=TOKEN)
+        with (
+            patch.object(remote.urllib.request, "build_opener", return_value=opener),
+            self.assertRaises((SyncGatewayFailure, remote.BackupServerAnswer)) as caught,
+        ):
+            call(authorization)
+        error = caught.exception
+        if isinstance(error, SyncGatewayFailure):
+            return error.code, error.status, error.head
+        return type(error).__name__
+
+    def test_a_refusal_keeps_its_code_and_head_or_falls_back(self):
+        too_large = b'{"code":"sync.conflict","pad":"' + b"x" * remote.MAX_METADATA_BYTES + b'"}'
+        named = json.dumps({"code": "sync.conflict", "head": self.HEAD}).encode()
+        nested = json.dumps(
+            {"error": {"code": "sync.conflict", "params": {"head": self.HEAD}}}
+        ).encode()
+        conflict = ("sync.conflict", 409, self.HEAD)
+        unavailable = ("sync.unavailable", 409, None)
+        for label, status, body, blob, document in (
+            ("code", 409, named, conflict, conflict),
+            ("nested code", 409, nested, "BackupServerAnswer", conflict),
+            ("no JSON", 409, b"<html>", "BackupServerAnswer", unavailable),
+            ("a list", 409, b"[]", "BackupServerAnswer", unavailable),
+            ("too large", 409, too_large, "BackupServerAnswer", unavailable),
+            (
+                "no sign-in",
+                401,
+                b"",
+                "BackupServerRefusedSignIn",
+                ("auth.unauthenticated", 401, None),
+            ),
+        ):
+            with self.subTest(body=label, request="blob"):
+                answer = self.failure(
+                    lambda login: remote._request("GET", self.ENDPOINT, "/x", None, "", 5, login),
+                    status,
+                    body,
+                )
+                self.assertEqual(answer, blob)
+            with self.subTest(body=label, request="document"):
+                answer = self.failure(
+                    lambda login: remote._sync_json_request("GET", self.ENDPOINT, "/x", login),
+                    status,
+                    body,
+                )
+                self.assertEqual(answer, document)
 
 
 class ResponseIntegerLimitTests(unittest.TestCase):

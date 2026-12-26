@@ -20,6 +20,13 @@ const singleViewportSpecs = [
   // world list and one bar; no viewport changes what is sent or kept. The narrow layouts of
   // the world list are covered by world-gate-responsive.spec.ts.
   "**/example-world-preview.spec.ts",
+  // The helper that seeds saved versions, checked by one request (T-561): no page is looked at.
+  "**/example-world-history.spec.ts",
+  // The cleanup of the shared world fixture (T-561): what the server still has after a test does
+  // not depend on the viewport.
+  "**/world-cleanup.spec.ts",
+  // The CSP guard in a spec without the world fixture (T-561): one blocked request, no layout.
+  "**/csp-guard-base.spec.ts",
   // Sync against a real endpoint is a flow between processes (browser, a second Quiltor, the
   // backup server); no viewport changes what is sent. Each project would start all three again.
   "**/cloud-sync-real-endpoint.spec.ts",

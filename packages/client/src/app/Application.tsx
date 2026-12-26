@@ -12,7 +12,7 @@ import { PageState, StatusBarItem } from "../design";
 import { useI18n } from "../i18n";
 import { GettingStartedDialog } from "../modules/getting-started";
 import { loginUrl } from "../modules/identity";
-import { chaptersInBook, type Manuscript, wordCount } from "../modules/manuscript";
+import { chaptersInBook, type Manuscript, standardPages, wordCount } from "../modules/manuscript";
 import {
   type ElementNoteTarget,
   NoteReferenceProvider,
@@ -866,10 +866,10 @@ export function App() {
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
-              n: (words / 250).toFixed(1).replace(".", ","),
+              n: standardPages(words, locale),
             })}
           </StatusBarItem>
-          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString() })}</StatusBarItem>
+          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString(locale) })}</StatusBarItem>
         </>
       );
     }
@@ -888,7 +888,7 @@ export function App() {
         <StatusBarItem>{t("nRelationships", { n: figures?.edges.length ?? 0 })}</StatusBarItem>
       </>
     );
-  }, [workspace.workspace, manuscript, figures, storyboards, t]);
+  }, [workspace.workspace, manuscript, figures, storyboards, t, locale]);
   const flushAll = useCallback(async () => {
     do {
       await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);

@@ -1,11 +1,14 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import { BookLayoutInspector } from "./BookLayoutInspector";
 import { type BookLayoutSettings, resolveBookLayout } from "./bookLayout";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
+});
 
 function InspectorHarness({ initial = resolveBookLayout() }: { initial?: BookLayoutSettings }) {
   const [settings, setSettings] = useState(initial);
@@ -23,6 +26,15 @@ describe("BookLayoutInspector", () => {
     fireEvent.change(screen.getByLabelText("Seitenformat"), { target: { value: "a5" } });
     const settings = JSON.parse(screen.getByTestId("settings").textContent || "{}");
     expect(settings).toMatchObject({ pageFormat: "a5", pageWidthMm: 148, pageHeightMm: 210 });
+  });
+
+  it.each([
+    ["de", "5,5 × 8,5″"],
+    ["en", "5.5 × 8.5″"],
+  ])("names the digest format with the decimal mark of the %s interface", (locale, name) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    render(<InspectorHarness />);
+    expect(screen.getByRole("option", { name })).toHaveValue("5.5x8.5");
   });
 
   it("keeps metadata when a preset is applied", () => {

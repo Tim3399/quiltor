@@ -326,9 +326,12 @@ a comment saying so.
 Checks every lockfile a release depends on against the OSV advisory database:
 `package-lock.json`, `Cargo.lock`, the hash-locked Python release locks listed in
 `distribution/dependency-locks.json` (read from there, so a new lock is scanned without a
-code change) and the optional MLX runtime's pins,
-`src/quiltor/resources/sidecars/inference/mlx/requirements.lock` (a fixed entry in
-`tools/dev/lint-tool.mjs`, because the lock contract does not list it). Any known vulnerability fails the gate, whatever its severity.
+code change), and three fixed entries in `tools/dev/lint-tool.mjs`, because
+`distribution/dependency-locks.json` does not list them: the optional MLX runtime's pins,
+`src/quiltor/resources/sidecars/inference/mlx/requirements.lock`, those of the backend
+job's schema check, `distribution/schema-check-tests.requirements.txt`, and those of the
+frontend job's brand tests, `distribution/brand-tools.requirements.txt`. Any known
+vulnerability fails the gate, whatever its severity.
 
 - **Version:** 2.7.0, pinned with download URL and SHA-256 in `distribution/toolchains.json`
   (`lintTools["osv-scanner"]`).
@@ -377,11 +380,13 @@ code change) and the optional MLX runtime's pins,
 Exceptions (`osv-scanner.toml` in the root, passed with `--config` so it covers every lock,
 including the Python locks under `distribution/`):
 
-- `GHSA-rr9w-vmjp-9cg9` (Pillow 13.0.0, both desktop locks), until 2027-01-15. No fix is
+- `GHSA-rr9w-vmjp-9cg9` (Pillow 13.0.0, both desktop locks and the brand tools), until 2027-01-15. No fix is
   released; it comes with Pillow 13.1.0. The flaw needs `ImageMath` divide or modulo on an
   untrusted image. Quiltor uses no `ImageMath`: the tray icon and the brand and icon tools
   open only the project's own images. Moving to 13.1.0 also means updating
-  `generator.excludeNewerPackages.pillow` and `EXPECTED_PACKAGE_EXCEPTIONS`.
+  `generator.excludeNewerPackages.pillow`, `EXPECTED_PACKAGE_EXCEPTIONS` and the brand tools'
+  pin (`distribution/brand-tools.requirements.txt` and `brandTools` in
+  `distribution/toolchains.json`).
 
 ## cargo-deny
 
