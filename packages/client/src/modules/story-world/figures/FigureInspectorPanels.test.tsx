@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../../i18n";
 import { NoteReferenceProvider } from "../../notes";
 import type { WorldReferenceBacklinkIndex } from "../../world-references";
 import type { FigureState } from "../model";
@@ -10,7 +10,10 @@ import { FigureCardPanel } from "./FigureCardPanel";
 import { FigureProfilePanel } from "./FigureProfilePanel";
 import { FigureRelationshipsPanel } from "./FigureRelationshipsPanel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
+});
 
 const state: FigureState = {
   nodes: [
@@ -400,6 +403,41 @@ describe("FigureInspector panels", () => {
       kind: "storyboard",
       id: "reference-ada",
     });
+  });
+
+  it("quotes the mentioned text with the marks of the interface language", () => {
+    localStorage.setItem(uiLocaleStorageKey, "en");
+    const backlinks: WorldReferenceBacklinkIndex = new Map([
+      [
+        "entity:ada",
+        [
+          {
+            id: "chapter-note:c1:ada:0",
+            origin: "text",
+            target: { kind: "entity", id: "ada" },
+            source: {
+              target: { kind: "chapter", id: "c1" },
+              workspace: "text",
+              label: "Die Ankunft",
+              detail: "Akt I",
+              kind: "chapter-note",
+            },
+            surface: "Ada",
+            from: 4,
+            to: 7,
+          },
+        ],
+      ],
+    ]);
+    render(
+      <I18nProvider>
+        <NoteReferenceProvider candidates={[]} backlinks={backlinks} onOpenReference={vi.fn()}>
+          <FigureProfilePanel figure={state.nodes[0]} onPatch={vi.fn()} />
+        </NoteReferenceProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: /Die Ankunft/ })).toHaveTextContent("“Ada”");
   });
 
   it("keeps the profile backlink empty state calm and explicit", () => {
