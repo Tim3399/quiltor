@@ -12,7 +12,7 @@ import { PageState, StatusBarItem } from "../design";
 import { useI18n } from "../i18n";
 import { GettingStartedDialog } from "../modules/getting-started";
 import { loginUrl } from "../modules/identity";
-import { chaptersInBook, type Manuscript, wordCount } from "../modules/manuscript";
+import { chaptersInBook, type Manuscript, standardPages, wordCount } from "../modules/manuscript";
 import {
   type ElementNoteTarget,
   NoteReferenceProvider,
@@ -866,7 +866,7 @@ export function App() {
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
-              n: (words / 250).toFixed(1).replace(".", ","),
+              n: standardPages(words, locale),
             })}
           </StatusBarItem>
           <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString(locale) })}</StatusBarItem>

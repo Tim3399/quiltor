@@ -36,10 +36,14 @@ afterEach(() => {
 });
 
 it.each([
-  ["de", "1.234 Wörter gesamt"],
-  ["en", "1,234 words in total"],
-])("groups the digits of the word total the way the %s interface does", async (locale, total) => {
-  localStorage.setItem(uiLocaleStorageKey, locale);
-  renderApp();
-  expect(await screen.findByText(total)).toBeInTheDocument();
-});
+  ["de", "1.234 Wörter gesamt", "4,9 Normseiten"],
+  ["en", "1,234 words in total", "4.9 standard pages"],
+])(
+  "writes the word total and the page count the way the %s interface does",
+  async (locale, total, pages) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    renderApp();
+    expect(await screen.findByText(total)).toBeInTheDocument();
+    expect(screen.getByText(pages)).toBeInTheDocument();
+  },
+);

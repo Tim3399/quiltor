@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { uiLocaleStorageKey } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import { editorViewOf } from "../../test/editorViewOf";
 import type { Manuscript } from "./model";
@@ -39,6 +40,26 @@ describe("TextWorkspace chapter binder", () => {
         chapters: [expect.objectContaining({ id: "c1", note: "Die Unruhe nur andeuten." })],
       }),
     );
+  });
+
+  it("writes the standard pages of a chapter with a decimal point in English", () => {
+    localStorage.setItem(uiLocaleStorageKey, "en");
+    try {
+      const view = renderWorkspace({
+        manuscript,
+        figures,
+        onChange: vi.fn(),
+        focus: false,
+        onFocus: vi.fn(),
+        viewportMode: "wide",
+        binderOpen: true,
+        inspectorOpen: true,
+      });
+      const pages = within(view.container).getByText("Standard pages");
+      expect(pages.nextSibling).toHaveTextContent("0.0");
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
   });
 
   it("shows words, characters and standard pages in the chapter section", async () => {
