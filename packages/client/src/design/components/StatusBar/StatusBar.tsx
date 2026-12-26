@@ -1,4 +1,5 @@
 import type { HTMLAttributes, ReactNode } from "react";
+import { classNames } from "../../internal/classNames";
 import "./StatusBar.css";
 
 export type StatusBarTone = "neutral" | "info" | "success" | "warning" | "danger";
@@ -10,10 +11,6 @@ export interface StatusBarProps extends Omit<HTMLAttributes<HTMLElement>, "child
   start?: ReactNode;
   /** What the application is doing: saving, thinking, waiting. */
   end?: ReactNode;
-}
-
-function classes(...values: Array<string | false | undefined>) {
-  return values.filter(Boolean).join(" ");
 }
 
 /**
@@ -31,7 +28,7 @@ export function StatusBar({ label, start, end, className, ...props }: StatusBarP
       // contentinfo while it sits outside sectioning content, and the shell must not lose
       // its status region if the frame is ever nested.
       role="contentinfo"
-      className={classes("status-bar", className)}
+      className={classNames("status-bar", className)}
       aria-label={label}
     >
       <div className="status-bar__group">{start}</div>
@@ -53,7 +50,7 @@ export function StatusBarItem({
   ...props
 }: StatusBarItemProps) {
   return (
-    <span {...props} className={classes("status-bar__item", className)} data-tone={tone}>
+    <span {...props} className={classNames("status-bar__item", className)} data-tone={tone}>
       {icon && (
         <span className="status-bar__icon" aria-hidden="true">
           {icon}
