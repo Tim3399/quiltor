@@ -32,6 +32,7 @@ from quiltor.infrastructure.persistence.sqlite.restore_receipts import RECEIPTS_
 from tests.python import test_restore_crash as crash
 from tests.python import test_restore_prepare as prepare
 from tests.python import test_two_processes as processes
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.restore_stops import services
 
 KEY = "first-click-key"
@@ -511,7 +512,7 @@ class PromotionReceiptTests(ReceiptCase):
 
 
 def post(
-    port: int, path: str, body: Any, key: str | None, timeout: float = 60
+    port: int, path: str, body: Any, key: str | None, timeout: float = REQUEST_TIMEOUT
 ) -> tuple[int, dict[str, Any]]:
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
@@ -530,7 +531,7 @@ def post(
 class RealServersTests(processes.TwoProcessTestCase):
     def put(self, port: int, world: str, text: str) -> None:
         url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
-        with urllib.request.urlopen(url, timeout=30) as answer:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT) as answer:
             document, etag = json.load(answer), answer.headers["ETag"]
         chapter = document["payload"]["chapters"][0]
         chapter.update(title="Kapitel", body=text)
@@ -541,16 +542,16 @@ class RealServersTests(processes.TwoProcessTestCase):
             {"Content-Type": "application/json", "If-Match": etag},
             method="PUT",
         )
-        urllib.request.urlopen(request, timeout=30).close()
+        urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT).close()
 
     def text(self, port: int, world: str) -> str:
         url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
-        with urllib.request.urlopen(url, timeout=30) as answer:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT) as answer:
             return json.load(answer)["payload"]["chapters"][0]["body"]
 
     def revision(self, port: int, world: str) -> int:
         url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
-        with urllib.request.urlopen(url, timeout=30) as answer:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT) as answer:
             return int("".join(c for c in answer.headers["ETag"] if c.isdigit()))
 
     def prepared(self) -> tuple[Any, Any, str, dict[str, tuple[str, dict[str, Any]]]]:
@@ -664,7 +665,9 @@ class HardEndTests(crash.CrashMatrixTests):
                 process = self._start(home, "http", "never", crash.subprocess.DEVNULL, port=port)
                 try:
                     self._wait_for(port)
-                    with urllib.request.urlopen(self._request(port), timeout=60) as answer:
+                    with urllib.request.urlopen(
+                        self._request(port), timeout=REQUEST_TIMEOUT
+                    ) as answer:
                         self.assertEqual(json.load(answer)["restored"], self.entry)
                 finally:
                     process.kill()

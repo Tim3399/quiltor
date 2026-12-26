@@ -19,6 +19,7 @@ import _isolation  # noqa: F401
 
 from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 
 CHECK = "/api/writing-assistance/check"
@@ -132,11 +133,11 @@ class ThreadLimitTests(HostedHarness):
     def test_a_full_handler_pool_answers_503_with_retry_after(self) -> None:
         httpd, thread = self._second_server(1)
         port = httpd.server_address[1]
-        holder = socket.create_connection(("127.0.0.1", port), timeout=5)
+        holder = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
         try:
             holder.sendall(b"GET /api/version HTTP/1.1\r\nHost: 127.0.0.1\r\n")  # never finished
             time.sleep(0.3)
-            probe = socket.create_connection(("127.0.0.1", port), timeout=5)
+            probe = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
             try:
                 reply = probe.recv(4096)
             finally:
@@ -154,7 +155,7 @@ class ThreadLimitTests(HostedHarness):
         port = httpd.server_address[1]
         try:
             for _ in range(3):
-                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                conn = http.client.HTTPConnection("127.0.0.1", port, timeout=REQUEST_TIMEOUT)
                 conn.request("GET", "/api/version", headers={"Connection": "close"})
                 conn.getresponse().read()
                 conn.close()
@@ -184,7 +185,7 @@ class BodyTimeoutTests(HostedHarness):
         alice = self.login("alice")
         world = self.create_world(alice)
         with patch.object(server, "BODY_RECV_TIMEOUT_SECONDS", 0.4):
-            sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=REQUEST_TIMEOUT)
             try:
                 sock.sendall(
                     (

@@ -19,6 +19,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.hosts.web import server
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 from tests.python.test_example_world_preview import _Server as LocalServer
 
@@ -78,7 +79,7 @@ class StaticCacheControlTests(HostedHarness):
     def test_a_keep_alive_connection_does_not_leak_the_policy_into_the_next_answer(self) -> None:
         import http.client
 
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         try:
             connection.request("GET", "/index.html")
             connection.getresponse().read()

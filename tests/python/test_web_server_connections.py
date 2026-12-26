@@ -39,6 +39,7 @@ from quiltor.hosts.web import server, stop_signals
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity import service as identity
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[2]
 # A web server that takes a free port itself and reports it once it listens. It installs
@@ -227,7 +228,7 @@ class ServerConnectionTests(unittest.TestCase):
             thread.join(timeout=2)
 
         self.addCleanup(stop)
-        connection = http.client.HTTPConnection(*_address(httpd), timeout=2)
+        connection = http.client.HTTPConnection(*_address(httpd), timeout=REQUEST_TIMEOUT)
         self.addCleanup(connection.close)
 
         connection.request("GET", "/asset.js")
@@ -247,7 +248,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     def test_bodyless_http11_gets_reuse_one_connection_for_static_and_api(self):
         httpd = self.start_probe_server()
-        connection = http.client.HTTPConnection(*_address(httpd), timeout=2)
+        connection = http.client.HTTPConnection(*_address(httpd), timeout=REQUEST_TIMEOUT)
         self.addCleanup(connection.close)
 
         connection.request("GET", "/asset.js")
@@ -279,7 +280,7 @@ class ServerConnectionTests(unittest.TestCase):
         for method, headers in cases:
             with self.subTest(method=method, headers=headers):
                 httpd = self.start_probe_server()
-                connection = http.client.HTTPConnection(*_address(httpd), timeout=2)
+                connection = http.client.HTTPConnection(*_address(httpd), timeout=REQUEST_TIMEOUT)
                 connection.request(method, "/probe", headers=headers)
                 response = connection.getresponse()
                 response.read()
@@ -290,7 +291,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     def test_http10_get_explicitly_closes(self):
         httpd = self.start_probe_server()
-        with socket.create_connection(_address(httpd), timeout=2) as client:
+        with socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT) as client:
             client.sendall(b"GET /probe HTTP/1.0\r\nHost: localhost\r\n\r\n")
             response = self._read_to_close(client)
 
@@ -299,7 +300,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     def test_expect_continue_only_advertises_close_on_the_final_response(self):
         httpd = self.start_probe_server()
-        with socket.create_connection(_address(httpd), timeout=2) as client:
+        with socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT) as client:
             client.sendall(
                 b"POST /reject HTTP/1.1\r\n"
                 b"Host: localhost\r\n"
@@ -315,7 +316,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     def test_connection_header_tracking_is_scoped_to_one_header_block(self):
         httpd = self.start_probe_server()
-        with socket.create_connection(_address(httpd), timeout=2) as client:
+        with socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT) as client:
             client.sendall(
                 b"POST /header-blocks HTTP/1.1\r\n"
                 b"Host: localhost\r\n"
@@ -331,7 +332,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     def test_rejected_post_does_not_parse_unread_body_as_a_second_request(self):
         httpd = self.start_probe_server()
-        with socket.create_connection(_address(httpd), timeout=2) as client:
+        with socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT) as client:
             client.sendall(
                 b"POST /reject HTTP/1.1\r\n"
                 b"Host: localhost\r\n"
@@ -346,7 +347,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     def test_request_state_is_reset_before_head_and_malformed_requests(self):
         httpd = self.start_probe_server()
-        connection = http.client.HTTPConnection(*_address(httpd), timeout=2)
+        connection = http.client.HTTPConnection(*_address(httpd), timeout=REQUEST_TIMEOUT)
         self.addCleanup(connection.close)
         connection.request("GET", "/prime-state")
         first = connection.getresponse()
@@ -361,7 +362,7 @@ class ServerConnectionTests(unittest.TestCase):
         self.assertIsNone(head.getheader("X-Probe-Redirect"))
         self.assertEqual(ProbeHandler.state_before_head, [([], None, 0)])
 
-        with socket.create_connection(_address(httpd), timeout=2) as client:
+        with socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT) as client:
             client.sendall(
                 b"GET /prime-state HTTP/1.1\r\nHost: localhost\r\n\r\n"
                 b"GET /bad HTTP/1.1\r\nHost: localhost\r\nX-Long: " + (b"x" * 65537) + b"\r\n\r\n"
@@ -383,7 +384,7 @@ class ServerConnectionTests(unittest.TestCase):
                         client.settimeout(1)
                         self.assertEqual(client.recv(1), b"")
 
-            connection = http.client.HTTPConnection(*_address(httpd), timeout=2)
+            connection = http.client.HTTPConnection(*_address(httpd), timeout=REQUEST_TIMEOUT)
             self.addCleanup(connection.close)
             connection.request("GET", "/probe")
             response = connection.getresponse()
@@ -460,7 +461,7 @@ class ServerConnectionTests(unittest.TestCase):
 
     @staticmethod
     def _read_to_close(client: socket.socket) -> bytes:
-        client.settimeout(2)
+        client.settimeout(REQUEST_TIMEOUT)
         chunks = []
         while chunk := client.recv(65536):
             chunks.append(chunk)
@@ -527,7 +528,7 @@ class InterruptedAcceptTests(unittest.TestCase):
         def out_of_threads(thread: threading.Thread) -> None:
             raise RuntimeError("can't start new thread")
 
-        with socket.create_connection(_address(httpd), timeout=10):
+        with socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT):
             with patch.object(threading.Thread, "start", out_of_threads):
                 try:
                     httpd.handle_request()
@@ -537,7 +538,7 @@ class InterruptedAcceptTests(unittest.TestCase):
         self.assertIn("RuntimeError", log.getvalue())
         self.assert_slots(httpd, before)
 
-        connection = http.client.HTTPConnection(*_address(httpd), timeout=10)
+        connection = http.client.HTTPConnection(*_address(httpd), timeout=REQUEST_TIMEOUT)
         self.addCleanup(connection.close)
         connection.request("GET", "/probe")
         httpd.handle_request()
@@ -731,7 +732,7 @@ class InterruptedAcceptTests(unittest.TestCase):
 
         Says whether there was such an opcode.
         """
-        client = socket.create_connection(_address(httpd), timeout=10)
+        client = socket.create_connection(_address(httpd), timeout=REQUEST_TIMEOUT)
         self.addCleanup(client.close)
         client.sendall(b"GET / HTTP/1.0\r\n\r\n")
         seen = 0

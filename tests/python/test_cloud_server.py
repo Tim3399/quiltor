@@ -19,6 +19,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import build_manifest_files, manifest_identifier
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 TOKEN = "cloud-token"
@@ -79,7 +80,7 @@ class CloudServerTest(unittest.TestCase):
         if body is not None:
             request.add_header("Content-Type", content_type)
         try:
-            with urllib.request.urlopen(request, timeout=10) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 payload = response.read()
                 return response.status, json.loads(payload) if payload else {}
         except urllib.error.HTTPError as error:
@@ -400,7 +401,7 @@ class CloudServerTest(unittest.TestCase):
 
     def test_truncated_request_is_rejected_without_a_write(self) -> None:
         connection = socket.create_connection(("127.0.0.1", self.httpd.server_address[1]))
-        connection.settimeout(5)
+        connection.settimeout(REQUEST_TIMEOUT)
         try:
             connection.sendall(
                 (

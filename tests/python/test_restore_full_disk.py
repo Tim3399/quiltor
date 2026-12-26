@@ -24,6 +24,8 @@ from typing import Any
 
 import _isolation  # noqa: F401
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[2]
 SMALL_DISK = "QUILTOR_TEST_SMALL_DISK"
 SIZE_MB = 24
@@ -63,7 +65,7 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as answer:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
                 return answer.status, json.loads(answer.read() or b"{}"), answer.headers.get("ETag")
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read() or b"{}"), None

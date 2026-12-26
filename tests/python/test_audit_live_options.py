@@ -25,6 +25,7 @@ from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from quiltor.infrastructure.platform.ports import AppDirectories
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 api_routes.load()
 
@@ -75,7 +76,7 @@ class OptionsPreflightTests(unittest.TestCase):
         self.temp.cleanup()
 
     def preflight(self, path: str) -> tuple[int, dict[str, str], bytes]:
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         try:
             connection.request(
                 "OPTIONS",
