@@ -146,6 +146,28 @@ class PegFormatErrorTests(unittest.TestCase):
         self.assertEqual(caught.exception.status, 500)
 
 
+class UnavailableServerTests(unittest.TestCase):
+    def test_a_503_is_an_unavailable_runtime_and_no_other_status_is(self):
+        # T-245: for a chat and for the tokenizer; the status stays for callers that branch on it.
+        body = {"error": {"message": "Loading model", "type": "unavailable_error"}}
+        for ask in (
+            lambda: invoke_chat("http://mock", {"messages": []}),
+            lambda: count_tokens("http://mock", "hallo"),
+        ):
+            for status, expected in ((503, "runtime_unavailable"), (502, "assistant_error")):
+                with (
+                    self.subTest(status=status),
+                    patch(
+                        "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                        side_effect=http_error(status, body),
+                    ),
+                    self.assertRaises(InferenceHTTPError) as caught,
+                ):
+                    ask()
+                self.assertEqual(caught.exception.status, status)
+                self.assertEqual(classify_assistant_error(caught.exception), expected)
+
+
 class InvokeChatTests(unittest.TestCase):
     def test_invalid_runtime_payload_preserves_the_validation_failure_code(self):
         for body in (

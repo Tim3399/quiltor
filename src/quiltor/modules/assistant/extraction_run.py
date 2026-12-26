@@ -22,6 +22,7 @@ from quiltor.modules.assistant.ports import (
     ExtractionIncompleteError,
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
+    InferenceBusyError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
     InferenceTimeoutError,
@@ -62,7 +63,9 @@ def may_retry(exc: Exception) -> bool:
 
 def ends_job(exc: Exception) -> bool:
     """Nothing after this part can go better: the engine is gone, or the usage limit
-    reached (T-584: the run ends with what it has read)."""
+    reached (T-584: the run ends with what it has read). A busy engine is not gone (T-245)."""
+    if isinstance(exc, InferenceBusyError):
+        return False
     if isinstance(exc, ClientEngineFailure):
         return exc.code in {"engine_unavailable", "client_unavailable"}
     return isinstance(exc, (InferenceUnavailableError, UsageRefused))

@@ -11,6 +11,7 @@ from typing import Any
 
 from quiltor.modules.assistant.ports import (
     IncompleteInferenceResponse,
+    InferenceBusyError,
     InferenceContextTooLargeError,
     InferenceTimeoutError,
     InferenceUnavailableError,
@@ -61,6 +62,10 @@ class InferenceHTTPError(RuntimeError):
         self.param = param
         self.upstream_code = upstream_code
         self.inside_success = inside_success
+
+
+class InferenceHTTPUnavailableError(InferenceHTTPError, InferenceBusyError):
+    """HTTP 503: the server is there and says that it cannot take the request now (T-245)."""
 
 
 @dataclass(frozen=True)
@@ -191,7 +196,8 @@ def _http_error(exc: urllib.error.HTTPError, api_key: str | None, what: str) -> 
         return InferenceValidationError(
             "The local model's answer did not match its server's output format (peg-native)."
         )
-    return InferenceHTTPError(
+    failure = InferenceHTTPUnavailableError if exc.code == 503 else InferenceHTTPError
+    return failure(
         message,
         exc.code,
         detail,

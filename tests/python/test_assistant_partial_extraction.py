@@ -38,6 +38,7 @@ from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
     ExtractionPartFailedError,
+    InferenceBusyError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
     InferenceTimeoutError,
@@ -284,6 +285,7 @@ class PerFailureTests(unittest.TestCase):
             ("timeout", late, 2),
             ("validation", lambda: InferenceValidationError("schema: $"), 2 * PART_CALLS),
             ("engine", lambda: ClientEngineFailure("provider_error", "401"), 2),
+            ("engine", lambda: InferenceBusyError("HTTP 503"), 2),
             ("other", lambda: ClientEngineFailure("gpu_on_fire"), 2),
             ("other", lambda: RuntimeError("unexpected"), 2),
         ]
