@@ -306,7 +306,7 @@ export function CloudDialog({
         </section>
       )}
       {login?.configured && !login.signedIn && (
-        <Alert tone="info">
+        <Alert tone="info" role="note">
           <p>{t("backupSignInHint")}</p>
           <Button
             appearance="secondary"

@@ -458,6 +458,21 @@ describe("CloudDialog", () => {
     expect(quiltorClient.platform.externalNavigation.open).toHaveBeenCalledTimes(2);
   });
 
+  it("presents the standing sign-in hint as a note, not as an alert", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    renderDialog();
+
+    const note = await screen.findByRole("note");
+
+    expect(note.textContent).toContain("noch nicht angemeldet");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("takes the sentence away at the next click, also when that one fails earlier", async () => {
     vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
       ok: true,
