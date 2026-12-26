@@ -45,7 +45,7 @@ class KeptCopyUnreadable(RuntimeError):
 class RemovedImages(NamedTuple):
     """What a sweep removed, and what kept the synchronization from taking note of it."""
 
-    count: int
+    removed: int
     sync_error: Exception | None = None
 
 

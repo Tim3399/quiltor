@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 
 from quiltor.application.observability import StructuredLogger
@@ -16,7 +17,7 @@ from quiltor.application.worlds.types import OpenedWorld
 class MapImageSweeps:
     sweep: MapImageSweep
     open_world: Callable[[str, str], OpenedWorld | None]
-    lock: threading.Lock
+    lock: AbstractContextManager[object]
     lifecycle: WorldLifecycleLocks
     logger: StructuredLogger
     stop: threading.Event = field(default_factory=threading.Event)
@@ -58,17 +59,17 @@ class MapImageSweeps:
                 now = self.open_world(world_id, owner_sub)
                 if now is None:
                     return
-                removed = self.sweep.remove(now, unkept)
-            if removed.count:
+                outcome = self.sweep.remove(now, unkept)
+            if outcome.removed:
                 self.logger.event(
-                    "info", "storage.map_images_removed", world_id=world_id, removed=removed.count
+                    "info", "storage.map_images_removed", world_id=world_id, removed=outcome.removed
                 )
-            if removed.sync_error is not None:
+            if outcome.sync_error is not None:
                 self.logger.event(
                     "warning",
                     "sync.baseline_not_saved",
                     world_id=world_id,
-                    error_type=type(removed.sync_error).__name__,
+                    error_type=type(outcome.sync_error).__name__,
                 )
         except Exception as error:  # noqa: BLE001 -- housekeeping never ends a server
             self._failed(world_id, error)
