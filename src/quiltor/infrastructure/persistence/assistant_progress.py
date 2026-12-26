@@ -31,8 +31,8 @@ class SQLiteAssistantProgressStore:
         retry_colliding_start(self._create)
 
     def _create(self) -> None:
-        with self._connection() as connection:
-            connection.execute(
+        with self._connection() as conn:
+            conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS assistant_progress (
                   owner_sub TEXT NOT NULL,
@@ -57,17 +57,15 @@ class SQLiteAssistantProgressStore:
         if not owner_sub or not world_id or not progress_id or len(progress_id) > 64:
             raise ValueError("Invalid assistant progress scope.")
 
-    def _prune(self, connection: sqlite3.Connection, now: float) -> None:
-        connection.execute(
-            "DELETE FROM assistant_progress WHERE updated_at < ?", (now - self._ttl,)
-        )
+    def _prune(self, conn: sqlite3.Connection, now: float) -> None:
+        conn.execute("DELETE FROM assistant_progress WHERE updated_at < ?", (now - self._ttl,))
 
     def start(self, owner_sub: str, world_id: str, progress_id: str, total: int) -> None:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
-        with self._connection() as connection:
-            self._prune(connection, now)
-            connection.execute(
+        with self._connection() as conn:
+            self._prune(conn, now)
+            conn.execute(
                 """
                 INSERT INTO assistant_progress(
                   owner_sub, world_id, progress_id, total, done,
@@ -95,9 +93,9 @@ class SQLiteAssistantProgressStore:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
         encoded = json.dumps(label_params, ensure_ascii=False, separators=(",", ":"))
-        with self._connection() as connection:
-            self._prune(connection, now)
-            connection.execute(
+        with self._connection() as conn:
+            self._prune(conn, now)
+            conn.execute(
                 """
                 UPDATE assistant_progress
                 SET done=?, total=COALESCE(?, total), label_key=?, label_params_json=?,
@@ -109,8 +107,8 @@ class SQLiteAssistantProgressStore:
 
     def finish(self, owner_sub: str, world_id: str, progress_id: str) -> None:
         self._scope(owner_sub, world_id, progress_id)
-        with self._connection() as connection:
-            connection.execute(
+        with self._connection() as conn:
+            conn.execute(
                 """
                 UPDATE assistant_progress SET updated_at=?
                 WHERE owner_sub=? AND world_id=? AND progress_id=?
@@ -121,9 +119,9 @@ class SQLiteAssistantProgressStore:
     def read(self, owner_sub: str, world_id: str, progress_id: str) -> dict[str, Any] | None:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
-        with self._connection() as connection:
-            self._prune(connection, now)
-            row = connection.execute(
+        with self._connection() as conn:
+            self._prune(conn, now)
+            row = conn.execute(
                 """
                 SELECT * FROM assistant_progress
                 WHERE owner_sub=? AND world_id=? AND progress_id=?
