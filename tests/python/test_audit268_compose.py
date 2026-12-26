@@ -5,7 +5,10 @@ read in the code but missing there cannot be set by anyone who deploys with this
 Read as text: the file is the contract, and no container needs to run for it.
 """
 
+import os
 import re
+import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -30,6 +33,13 @@ BACKUP_VARIABLES = (
     "QUILTOR_BACKUP_BODY_BASE_DEADLINE_SECONDS",
     "QUILTOR_BACKUP_BODY_MIN_RATE_BYTES_PER_SECOND",
     "QUILTOR_BACKUP_MAX_CONCURRENT_UPLOADS",
+)
+# Without one of these the backup server refuses to start.
+REQUIRED_BACKUP_VARIABLES = (
+    "QUILTOR_BACKUP_OIDC_ISSUER",
+    "QUILTOR_BACKUP_OIDC_CLIENT_ID",
+    "QUILTOR_BACKUP_OIDC_CLIENT_SECRET",
+    "QUILTOR_BACKUP_PUBLIC_URL",
 )
 
 
@@ -79,6 +89,32 @@ class ComposePassesTheOperatorVariables(unittest.TestCase):
         for variable in (*APP_VARIABLES, *BACKUP_VARIABLES, "QUILTOR_BACKUP_CLIENT_ID"):
             with self.subTest(variable=variable):
                 self.assertIn(variable, text)
+
+
+class TheAppStartsWithoutTheBackupVariables(unittest.TestCase):
+    """T-617: compose fills in `${NAME:?...}` for every service, whatever its profile."""
+
+    def test_no_backup_variable_is_required_by_compose(self):
+        required = re.findall(r"\$\{(\w+):?\?", COMPOSE.read_text(encoding="utf-8"))
+        self.assertIn("QUILTOR_OIDC_ISSUER", required)
+        self.assertEqual([name for name in required if name.startswith("QUILTOR_BACKUP_")], [])
+
+    def test_the_backup_server_names_each_missing_variable_and_does_not_start(self):
+        """With the profile on and the variables empty, as compose now passes them."""
+        passed = environment("backup")
+        for variable in REQUIRED_BACKUP_VARIABLES:
+            self.assertEqual(passed[variable], f"${{{variable}:-}}")
+        result = subprocess.run(
+            [sys.executable, str(REPO_ROOT / "services/backup-server/server.py"), "--port", "0"],
+            env={**os.environ, **dict.fromkeys(REQUIRED_BACKUP_VARIABLES, "")},
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        for variable in REQUIRED_BACKUP_VARIABLES:
+            with self.subTest(variable=variable):
+                self.assertIn(variable, result.stderr)
 
 
 class PdfShellSandbox(unittest.TestCase):
