@@ -1,5 +1,6 @@
 import dataclasses
 import http.client
+import io
 import json
 import os
 import re
@@ -19,10 +20,12 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
+    MAX_SESSIONS_PER_SUB,
     ProviderUnavailable,
     StdlibIdentityGateway,
     TokenEndpointRejected,
 )
+from quiltor.infrastructure.observability.stdlib import StdlibStructuredLogger
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore
 from quiltor.infrastructure.persistence.sqlite import config
@@ -344,27 +347,97 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         self.assertEqual(status, 302)
         self.assertEqual(headers["Location"], "/?authError=provider")
 
-    def test_a_refused_token_answer_redirects_and_leaves_no_session(self):
-        claims = {
-            "sub": "user-alice",
+    def _claims(self, sub: str) -> dict[str, Any]:
+        return {
+            "sub": sub,
             "iss": self.auth.issuer,
             "aud": self.auth.client_id,
             "exp": time.time() + 300,
         }
-        answers: dict[str, dict[str, Any]] = {
-            "access_token is null": {"access_token": None},
-            "access_token is a number": {"access_token": 7},
-            "access_token is 70 KiB": {"access_token": "a" * (70 * 1024)},
+
+    def _log_lines(self) -> io.StringIO:
+        buffer = io.StringIO()
+        StdlibStructuredLogger(stream=buffer)
+        return buffer
+
+    def _assert_signed_in(self, *sessions: str) -> None:
+        self.assertEqual(self.auth.session_count, len(sessions))
+        for number, session in enumerate(sessions):
+            status, _, _, _ = self._request(
+                "GET", "/api/whoami", cookies={"quiltor_session": session}
+            )
+            self.assertEqual(status, 200, f"session {number}")
+
+    def test_a_refused_token_answer_redirects_and_ends_no_session(self):
+        held = [self._login("user-bob"), self._login("user-alice")]
+        answers: dict[str, tuple[dict[str, Any], str]] = {
+            "access_token is null": ({"access_token": None}, "ValueError"),
+            "access_token is a number": ({"access_token": 7}, "ValueError"),
+            "access_token is 70 KiB": ({"access_token": "a" * (70 * 1024)}, "ValueError"),
+            "refresh_token is a number": ({"refresh_token": 7}, "ValueError"),
             # float() raises OverflowError for this, which is no ValueError.
-            "expires_in is beyond a float": {"access_token": "at", "expires_in": 10**400},
+            "expires_in is beyond a float": ({"expires_in": 10**400}, "OverflowError"),
         }
-        for case, answer in answers.items():
+        for case, (answer, error_type) in answers.items():
             with self.subTest(case):
-                status, headers, set_cookies = self._callback(claims, answer)
+                log = self._log_lines()
+                status, headers, set_cookies = self._callback(self._claims("user-alice"), answer)
                 self.assertEqual(status, 302)
                 self.assertEqual(headers["Location"], "/?authError=exchange")
                 self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                lines = [json.loads(line) for line in log.getvalue().splitlines()]
+                refusals = [
+                    line for line in lines if line["event"] == "identity.token_exchange_failed"
+                ]
+                self.assertEqual(len(refusals), 1, lines)
+                self.assertEqual(
+                    set(refusals[0]),
+                    {"timestamp", "level", "event", "error_type", "request_id"},
+                )
+                self.assertEqual(refusals[0]["error_type"], error_type)
+                self._assert_signed_in(*held)
+
+    def test_a_refused_login_of_an_account_at_its_session_limit_ends_no_session(self):
+        held = [self._login("user-alice") for _ in range(MAX_SESSIONS_PER_SUB)]
+        status, headers, _ = self._callback(self._claims("user-alice"), {"access_token": None})
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["Location"], "/?authError=exchange")
+        self._assert_signed_in(*held)
+
+    def test_a_defect_in_the_session_store_is_unhandled_and_leaves_no_session(self):
+        for method in ("check_token_answer", "store_session_tokens"):
+            with self.subTest(method):
+                log = self._log_lines()
+                with patch.object(self.auth, method, side_effect=AttributeError("defect")):
+                    status, _, set_cookies = self._callback(
+                        self._claims("user-alice"), {"access_token": "at"}
+                    )
+                self.assertEqual(status, 500)
+                self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                events = [json.loads(line)["event"] for line in log.getvalue().splitlines()]
+                self.assertIn("http.unhandled", events)
+                self.assertNotIn("identity.token_exchange_failed", events)
                 self.assertEqual(self.auth.session_count, 0)
+
+    def test_a_callback_state_that_is_not_ascii_is_refused_without_an_error_line(self):
+        cases = {
+            "the state": ("%C3%A4", "x"),
+            # A quoted octal escape is how a cookie header carries such a character.
+            "the cookie": ("x", '"\\344"'),
+            "both, equal": ("%C3%A4", '"\\344"'),
+        }
+        for case, (state, cookie) in cases.items():
+            with self.subTest(case):
+                log = self._log_lines()
+                status, headers, _, _ = self._request(
+                    "GET",
+                    f"/auth/callback?code=abc&state={state}",
+                    cookies={"quiltor_login_state": cookie},
+                )
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["Location"], "/?authError=state")
+                levels = [json.loads(line)["level"] for line in log.getvalue().splitlines()]
+                self.assertNotIn("error", levels)
 
     def test_login_then_whoami_returns_the_session_identity(self):
         session_value = self._login("user-alice", email="alice@example.com", name="Alice")
