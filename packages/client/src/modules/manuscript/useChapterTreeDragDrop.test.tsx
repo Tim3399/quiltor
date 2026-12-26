@@ -53,6 +53,59 @@ describe("useChapterTreeDragDrop", () => {
     expect(onStructureChange).not.toHaveBeenCalled();
   });
 
+  it("also carries the item id as plain text", () => {
+    const { result } = renderHook(() =>
+      useChapterTreeDragDrop({ structure, onStructureChange: vi.fn() }),
+    );
+    const event = dragEvent();
+
+    act(() => result.current.beginDrag(event, "chapter-item"));
+
+    expect(event.dataTransfer.getData("text/plain")).toBe("chapter-item");
+  });
+
+  it("announces a move for an allowed target and nothing for a refused one", () => {
+    const { result } = renderHook(() =>
+      useChapterTreeDragDrop({ structure, onStructureChange: vi.fn() }),
+    );
+    const event = dragEvent();
+
+    act(() => result.current.beginDrag(event, "part-item"));
+    act(() => {
+      result.current.allowDrop(event, { key: "root" });
+    });
+    expect(event.dataTransfer.dropEffect).toBe("move");
+
+    // The browser keeps what the last target set, so a refusal has to take it back.
+    act(() => {
+      result.current.allowDrop(event, { key: "folder:arc", parentFolderId: "arc" });
+    });
+    expect(event.dataTransfer.dropEffect).toBe("none");
+  });
+
+  it("takes the item from the carried data when the drag did not begin here", () => {
+    const onStructureChange = vi.fn();
+    const { result } = renderHook(() => useChapterTreeDragDrop({ structure, onStructureChange }));
+    const event = dragEvent();
+    event.dataTransfer.setData(CHAPTER_TREE_DRAG_TYPE, "chapter-item");
+
+    act(() => {
+      expect(result.current.allowDrop(event, { key: "folder:arc", parentFolderId: "arc" })).toBe(
+        true,
+      );
+    });
+    act(() => {
+      expect(result.current.drop(event, { key: "folder:arc", parentFolderId: "arc" })).toBe(true);
+    });
+    expect(onStructureChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        items: expect.arrayContaining([
+          expect.objectContaining({ id: "chapter-item", parentFolderId: "arc" }),
+        ]),
+      }),
+    );
+  });
+
   it("applies a valid move and resets its visible drag state", () => {
     const onStructureChange = vi.fn();
     const { result } = renderHook(() => useChapterTreeDragDrop({ structure, onStructureChange }));

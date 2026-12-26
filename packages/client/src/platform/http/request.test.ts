@@ -205,6 +205,19 @@ describe("HTTP application errors", () => {
     },
   );
 
+  it.each([
+    [404, false],
+    [409, false],
+    [500, true],
+    [503, true],
+  ])(
+    "offers a retry of an answer without an error of its own, here %i, only if the server failed: %s",
+    async (status, retryable) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status })));
+      await expect(requestJson("/api/test")).rejects.toMatchObject({ retryable });
+    },
+  );
+
   it("carries the server request id from the error body", async () => {
     await expect(
       failing(
