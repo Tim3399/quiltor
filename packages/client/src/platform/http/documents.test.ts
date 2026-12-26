@@ -780,6 +780,15 @@ describe("document HTTP v1 boundary", () => {
     });
   });
 
+  it("takes the revision from the ETag when the envelope carries none", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response(envelopeWithoutRevision(), 200, { ETag: '"7"' })),
+    );
+
+    await expect(application.manuscript.peek()).resolves.toMatchObject({ revision: 7 });
+  });
+
   it("rejects a save response whose ETag disagrees with its revision", async () => {
     vi.stubGlobal(
       "fetch",

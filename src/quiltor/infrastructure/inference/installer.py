@@ -67,7 +67,7 @@ from quiltor.infrastructure.inference.install_manifest import (
     safe_relative_path,
 )
 from quiltor.infrastructure.inference.model_store import ModelsDirError, model_store
-from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llamacpp
+from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llamacpp, mlx
 from quiltor.infrastructure.inference.transfer import download, read_json, read_json_page
 from quiltor.infrastructure.platform import capabilities, system
 from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
@@ -717,6 +717,7 @@ def smoke_test_mlx(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        env={**os.environ, **mlx.SIDECAR_ENV},
     )
     try:
         deadline = time.monotonic() + timeout
