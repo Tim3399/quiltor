@@ -1,4 +1,5 @@
 import type { Edge } from "@xyflow/react";
+import type { Translate } from "../../../i18n";
 import {
   GRAPH_RELATIONSHIP_EDGE_TYPE,
   type GraphEdgeLabelBadge,
@@ -160,6 +161,7 @@ export function createJourneyFlowEdges({
   presence: PresenceEntry[];
   activeMomentId: string | null;
   journeyOverlayOpen: boolean;
+  t: Translate;
 }): Edge[] {
   if (
     !journeyOverlayOpen ||
