@@ -346,18 +346,18 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
 
 ### Reverse proxy and limits per account (from 3.26)
 
-| Variable                              | Purpose                                                                                 |
-| ------------------------------------- | --------------------------------------------------------------------------------------- |
-| `QUILTOR_TRUSTED_PROXIES`             | IP addresses of the reverse proxies in front of Quiltor, comma-separated; default: none |
-| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Worlds per account, trash included; default `50`                                        |
-| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`    | Unchanged example worlds open at once per account; default `5`                          |
-| `QUILTOR_MAX_PDF_RENDERS`             | Book PDFs rendered at once, one per account; default `1`                                |
-| `QUILTOR_MIN_FREE_BYTES`              | Free disk below which nothing new is taken (saving goes on); default 512 MB             |
-| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                            |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                         |
-| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                     |
-| `QUILTOR_MAX_HANDLER_THREADS`         | Request threads of the web server; default `128`                                        |
-| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense    |
+| Variable                              | Purpose                                                                                                    |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_TRUSTED_PROXIES`             | IP addresses of the reverse proxies in front of Quiltor, comma-separated; default: none                    |
+| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Worlds per account, trash included; default `50`                                                           |
+| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`    | Unchanged example worlds open at once per account; default `5`                                             |
+| `QUILTOR_MAX_PDF_RENDERS`             | Book PDFs rendered at once, one per account; default `1`                                                   |
+| `QUILTOR_MIN_FREE_BYTES`              | Free disk below which nothing new is taken, no map or kept version either (saving goes on); default 512 MB |
+| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                                               |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                                            |
+| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                                        |
+| `QUILTOR_MAX_HANDLER_THREADS`         | Request threads of the web server; default `128`                                                           |
+| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense                       |
 
 - **Every deployment behind a proxy needs `QUILTOR_TRUSTED_PROXIES`.** Quiltor believes
   `X-Forwarded-For` only from these addresses. Without it every request counts as one from

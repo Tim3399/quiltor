@@ -124,6 +124,12 @@ class PdfRenderBusy(ApplicationUnavailable):
     code = "pdf.render_busy"
 
 
+class ServerStorageLow(ApplicationUnavailable):
+    """A hosted server keeps what disk is left for saving: nothing new is taken (T-553)."""
+
+    code = "server.storage_low"
+
+
 #: The only things a failed PDF render may say about itself. Chosen by the renderer from
 #: stderr, never copied from it: stderr can carry the render URL with its one-shot token.
 PDF_FAILURE_CATEGORIES = (

@@ -7,6 +7,8 @@ through the same strict document boundary without sharing persistence state.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from functools import partial
 
 from quiltor.application import (
     MAX_SAFE_REVISION,
@@ -158,6 +160,10 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     payload = wire.payload
 
     with app.lock:
+        # Asked again at the write: the body took its time, and another preview of the
+        # account may have become a world meanwhile (T-551).
+        if getattr(request.world, "preview", False) and refuse_growth_over_quota(handler, request):
+            return
         try:
             saved = app.documents.save_with_status(
                 kind,
@@ -256,7 +262,7 @@ def book_pdf(handler, request: Request, app) -> None:
             PdfExportUnavailable("PDF export is unavailable on this server.")
         )
     if not app.hosted:  # one user, their own machine: nobody to keep the place from
-        return _render_book(handler, request, app, port, world)
+        return _render_book(handler, request, app, port, world)()
     limit = positive_env_int(MAX_PDF_RENDERS_ENV, DEFAULT_MAX_PDF_RENDERS)
     with app.render_slots.taking(request.session.sub, limit) as taken:
         if not taken:
@@ -265,15 +271,18 @@ def book_pdf(handler, request: Request, app) -> None:
             return handler.send_json(
                 busy.payload(), busy.status, headers={"Retry-After": PDF_RETRY_AFTER_SECONDS}
             )
-        _render_book(handler, request, app, port, world)
+        answer = _render_book(handler, request, app, port, world)
+    # Sent with the place free again: a client that does not read holds nobody up.
+    answer()
 
 
-def _render_book(handler, request: Request, app, port: int, world) -> None:
+def _render_book(handler, request: Request, app, port: int, world) -> Callable[[], None]:
+    """Render the book; returns what sends the answer."""
     try:
         token = app.issue_render_token(request.session.sub)
     except PdfRenderBusy as busy:
         # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
-        return handler.send_exception(busy)
+        return partial(handler.send_exception, busy)
     target = f"http://127.0.0.1:{port}/?world={world.id}&renderToken={token}&bookRender=1"
     failed: PdfRendererError | PdfExportUnavailable | None = None
     body = b""
@@ -307,5 +316,5 @@ def _render_book(handler, request: Request, app, port: int, world) -> None:
         # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
         # The same for a forbidden helper process, answered 501 pdf.unavailable.
         # Sent after keep_signed_in, so the answer carries the window's cookie (T-458).
-        return handler.send_exception(failed)
-    handler.send_pdf(body)
+        return partial(handler.send_exception, failed)
+    return partial(handler.send_pdf, body)

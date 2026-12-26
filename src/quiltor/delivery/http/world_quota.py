@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from quiltor.application.errors import ServerStorageLow
 from quiltor.delivery.http import errors as http_errors
 
 # A hosted server shares one disk between all accounts, and every world is a SQLite file
@@ -147,11 +148,10 @@ def refuse_over_quota(handler, app, owner: str) -> bool:
     """Answer 403 `world.quota` and return True when `owner` may not add a world.
 
     Call under `app.lock`, before anything is created. `app` needs `worlds` and `syncable`.
-    A nearly full disk refuses it too, as `storage.full`.
+    A nearly full disk refuses it too, as `server.storage_low`.
     """
     if not app.syncable and disk_low(app.worlds.data_directory):
-        error = http_errors.for_status(503, code="storage.full")
-        handler.send_json(error.payload(), error.status)
+        _send_storage_low(handler)
         return True
     if not over_quota(app, owner):
         return False
@@ -172,6 +172,24 @@ def refuse_over_preview_quota(handler, app, owner: str) -> bool:
         return False
     _send_refusal(handler, "world.preview_quota")
     return True
+
+
+def refuse_on_full_disk(handler) -> bool:
+    """Answer 503 `server.storage_low` when a hosted server's disk is nearly full.
+
+    For what grows a world but is no save of its text: a map upload, a kept version. Saving
+    stays open.
+    """
+    web = getattr(handler, "application", None)
+    if web is None or web.syncable or not disk_low(web.application.worlds.data_directory):
+        return False
+    _send_storage_low(handler)
+    return True
+
+
+def _send_storage_low(handler) -> None:
+    error = http_errors.from_exception(ServerStorageLow("The server's disk is nearly full."))
+    handler.send_json(error.payload(), error.status)
 
 
 def _send_refusal(handler, code: str) -> None:
@@ -199,7 +217,12 @@ def refuse_growth_over_quota(handler, request) -> bool:
     # The first saved change makes a preview a world, in the write itself: the number of
     # worlds is asked before it, or previews would add worlds past the limit (T-551).
     world = getattr(request, "world", None)
-    becomes_a_world = bool(getattr(world, "preview", False)) and _worlds_full(view, owner)
+    # Read anew: another request may have made this preview a world since it was resolved.
+    becomes_a_world = (
+        bool(getattr(world, "preview", False))
+        and any(preview["id"] == world.id for preview in view.worlds.list_previews(owner))
+        and _worlds_full(view, owner)
+    )
     if not becomes_a_world and not over_bytes(view, owner):
         return False
     _send_refusal(handler, "world.quota")
@@ -212,6 +235,7 @@ __all__ = [
     "over_quota",
     "positive_env_int",
     "refuse_growth_over_quota",
+    "refuse_on_full_disk",
     "refuse_over_preview_quota",
     "refuse_over_quota",
 ]

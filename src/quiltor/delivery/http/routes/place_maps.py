@@ -15,7 +15,7 @@ import binascii
 
 from quiltor.application.place_maps import MapImageRejected
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+from quiltor.delivery.http.world_quota import refuse_growth_over_quota, refuse_on_full_disk
 
 
 def _reject_upload(handler, app, error_code: str, error: Exception | None = None) -> None:
@@ -28,6 +28,8 @@ def _reject_upload(handler, app, error_code: str, error: Exception | None = None
 
 @save("/api/place-maps", world=True)
 def upload_place_map(handler, request: Request, app) -> None:
+    if refuse_on_full_disk(handler):
+        return
     with app.lock:
         if refuse_growth_over_quota(handler, request):
             return
@@ -46,6 +48,11 @@ def upload_place_map(handler, request: Request, app) -> None:
 
     try:
         with app.lock:
+            # Asked again at the write, as for a document save (T-551).
+            if getattr(request.world, "preview", False) and refuse_growth_over_quota(
+                handler, request
+            ):
+                return
             image = app.place_maps.store(content, request.db_path)
             if getattr(request.world, "preview", False):
                 # A map the author uploads is a change: the preview becomes a real world.

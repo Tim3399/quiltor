@@ -25,3 +25,12 @@ class PruningTests(unittest.TestCase):
         AssistantJobRunner._prune_when_due(runner)
 
         store.prune.assert_called_once_with()
+
+    def test_the_worker_loop_prunes(self) -> None:
+        runner = MagicMock()
+        runner._stop.is_set.side_effect = [False, True]
+        runner._claim.return_value = None
+
+        AssistantJobRunner._run(runner)
+
+        runner._prune_when_due.assert_called_once_with()

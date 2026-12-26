@@ -33,6 +33,8 @@ export const common = {
     "Quiltor kann gerade nicht auf seine Dateien zugreifen. Versuche es gleich erneut.",
   errorStorageSchemaNewer:
     "Diese Daten stammen aus einer neueren Quiltor-Version. Aktualisiere Quiltor und versuche es erneut. Dein aktueller Stand bleibt unverändert.",
+  errorServerStorageLow:
+    "Auf diesem Server kann gerade nichts Neues angelegt werden, weil der Speicherplatz knapp ist. Deine Welten kannst du weiter bearbeiten und speichern. Versuche es später noch einmal.",
   errorPdfRenderBusy:
     "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
   errorBackupPreviewFailed:
