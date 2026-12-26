@@ -326,8 +326,8 @@ a comment saying so.
 Checks every lockfile a release depends on against the OSV advisory database:
 `package-lock.json`, `Cargo.lock`, the hash-locked Python release locks listed in
 `distribution/dependency-locks.json` (read from there, so a new lock is scanned without a
-code change), and two fixed entries in `tools/dev/lint-tool.mjs`, because that file does not
-list them: the optional MLX runtime's pins,
+code change), and two fixed entries in `tools/dev/lint-tool.mjs`, because
+`distribution/dependency-locks.json` does not list them: the optional MLX runtime's pins,
 `src/quiltor/resources/sidecars/inference/mlx/requirements.lock`, and those of the backend
 job's schema check, `distribution/schema-check-tests.requirements.txt`. Any known vulnerability fails the gate, whatever its severity.
 

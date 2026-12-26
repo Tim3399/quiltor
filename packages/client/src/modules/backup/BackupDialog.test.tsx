@@ -254,13 +254,17 @@ describe("BackupDialog", () => {
     });
     renderDialog();
 
-    const created = new Date(backups[0].created).toLocaleString(locale);
+    // English puts a narrow no-break space before AM/PM; the matchers read it as a plain one.
+    const plainSpaces = (text: string) => text.replace(/\s+/g, " ");
+    const shown = (moment: string) => plainSpaces(new Date(moment).toLocaleString(locale));
+    const created = shown(backups[0].created);
     const backup = await screen.findByRole("button", { name: /2 KB/ });
     expect(backup).toHaveTextContent(created);
     fireEvent.click(backup);
-    expect(await screen.findByRole("heading", { name: created })).toBeVisible();
-    const lastSuccessful = new Date("2026-08-24T09:00:00Z").toLocaleString(locale);
-    expect(screen.getByText(lastSuccessful)).toBeInTheDocument();
+    expect(
+      await screen.findByRole("heading", { name: (name) => plainSpaces(name) === created }),
+    ).toBeVisible();
+    expect(screen.getByText(shown("2026-08-24T09:00:00Z"))).toBeInTheDocument();
   });
 
   it("keeps restore unavailable after preview or flush failure", async () => {

@@ -325,7 +325,8 @@ describe("duration", () => {
     const start = { placeId: "arcene", index: -1 };
     const betrayal = { placeId: "hafen", momentId: "betrayal", index: 1 };
     const after = { placeId: "arcene", momentId: "after", index: 2 };
-    // Without a time system, with one that cannot count days, and with moments that have no time.
+    // The first stop is the base state and has no moment: unknown without a time system and with
+    // one. The third call has two moments, but neither has a time.
     expect(stopDateDiff(start, betrayal, datedTimeline, tEnglish).label).toBe("Duration unknown");
     expect(stopDateDiff(start, betrayal, datedTimeline, tEnglish, timeSystem).label).toBe(
       "Duration unknown",
