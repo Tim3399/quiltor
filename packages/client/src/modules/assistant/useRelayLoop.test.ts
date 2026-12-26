@@ -404,6 +404,25 @@ describe("answer size", () => {
     });
   });
 
+  it("shortens a provider's error that would be larger than the server takes (T-241)", () => {
+    const fits = relayAnswerFor(ticket(1, 1000), {
+      error: { code: "provider_error", status: 500, detail: "x".repeat(100) },
+    });
+    expect(fits).toEqual({
+      ticket: "t1",
+      seq: 1,
+      error: { code: "provider_error", status: 500, detail: "x".repeat(100) },
+    });
+    const large = relayAnswerFor(ticket(1, 1000), {
+      error: { code: "provider_error", status: 500, detail: "x".repeat(2000) },
+    });
+    expect(large).toEqual({
+      ticket: "t1",
+      seq: 1,
+      error: { code: "provider_error", status: 500, detail: "error too large" },
+    });
+  });
+
   it("counts bytes, not characters, at the real limit of 256 KiB", async () => {
     // 100 000 umlauts are 200 000 bytes and fit; 140 000 are 280 000 bytes and do not.
     const { relay, sent } = scriptedRelay([
