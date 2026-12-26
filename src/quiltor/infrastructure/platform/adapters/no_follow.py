@@ -41,8 +41,8 @@ class DescriptorFolders:
     def __call__(self, path: Path) -> None:
         flags = (
             getattr(os, self.search)
-            | os.O_DIRECTORY
-            | os.O_NOFOLLOW
+            | getattr(os, "O_DIRECTORY", 0)
+            | getattr(os, "O_NOFOLLOW", 0)
             | getattr(os, "O_CLOEXEC", 0)
         )
         anchor, *names = Path(os.path.abspath(path)).parts

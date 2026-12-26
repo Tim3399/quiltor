@@ -187,9 +187,10 @@ class ContractCompletenessTests(unittest.TestCase):
             passable = Path(folder).resolve()
             data = passable / "data"
             data.mkdir()
-            as_root = os.geteuid() == 0
+            # The Windows stubs have neither; the test skips there.
+            as_root = os.geteuid() == 0  # pyright: ignore[reportAttributeAccessIssue]
             if as_root:
-                os.chown(data, 65534, 65534)
+                os.chown(data, 65534, 65534)  # pyright: ignore[reportAttributeAccessIssue]
             target = data / "history" / "world-a"
             passable.chmod(0o711 if as_root else 0o311)
             try:
