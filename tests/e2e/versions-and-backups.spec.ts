@@ -47,19 +47,23 @@ async function holdVersion(page: Page, dialog: Locator) {
   expect(read?.ok()).toBeTruthy();
 }
 
-async function openFromMenu(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
-  await expect(dialog).toBeVisible();
-  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
-  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
-  // came to rest near y=670, and nothing was selected.
+// On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
+// below the target: the macOS run clicked a state at y=840 of 844, which then came to rest near
+// y=670, and nothing was selected. A click on the close button can miss the same way (T-647).
+async function settled(dialog: Locator) {
   await dialog.evaluate((sheet) =>
     Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
   );
   // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
   expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
+}
+
+async function openFromMenu(page: Page) {
+  await page.getByRole("button", { name: "Mehr", exact: true }).click();
+  await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  await expect(dialog).toBeVisible();
+  await settled(dialog);
   return dialog;
 }
 
@@ -260,6 +264,7 @@ test("Palette entries open their tab and the shortcut lands in the note field", 
       "aria-selected",
       "true",
     );
+    await settled(dialog);
     await dialog.getByRole("button", { name: "Dialog schließen", exact: true }).click();
     await expect(dialog).toHaveCount(0);
   }
