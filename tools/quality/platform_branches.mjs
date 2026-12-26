@@ -67,14 +67,18 @@ const NODE_OS_QUERIES = new Map([
 ]);
 // A cheap textual superset of the queries, built from the tables above; the AST decides. Files
 // that only pass on or import a constant are added later, by the constant's name.
-const word = (names) => new RegExp(`\\b(?:${[...new Set(names)].join("|")})\\b`);
-const QUERY_OBJECT = word(QUERY_OBJECTS);
-const QUERY_PROPERTY = word([...PROPERTY_QUERIES.keys()].map((query) => query.split(".")[1]));
-const NODE_MODULE = new RegExp(
-  `["'](?:${[...NODE_OS_MODULES, ...NODE_PROCESS_MODULES].join("|")})["']`,
+const either = (names) => `(?:${[...new Set(names)].join("|")})`;
+const QUERY_OBJECT = new RegExp(`\\b${either(QUERY_OBJECTS)}\\b`);
+const PROPERTIES = either([...PROPERTY_QUERIES.keys()].map((query) => query.split(".")[1]));
+// `….platform`, also behind a cast, or `{ platform } = process`.
+const PROPERTY_READ = new RegExp(`\\.\\s*${PROPERTIES}\\b`);
+const DESTRUCTURING = new RegExp(
+  `\\}\\s*(?::[^=;]*)?=[(\\s]*(?:(?:globalThis|window)\\s*\\??\\.\\s*)?${either(QUERY_OBJECTS)}\\b`,
 );
+const NODE_MODULE = new RegExp(`["']${either([...NODE_OS_MODULES, ...NODE_PROCESS_MODULES])}["']`);
 const mayBranch = (text) =>
-  (QUERY_OBJECT.test(text) && QUERY_PROPERTY.test(text)) ||
+  (QUERY_OBJECT.test(text) && PROPERTY_READ.test(text)) ||
+  DESTRUCTURING.test(text) ||
   NODE_MODULE.test(text) ||
   /\bpywebview\b/.test(text);
 
@@ -209,7 +213,10 @@ const ANSWER_METHODS = new Set([
 function isAnswer(node, findings, sourceFile) {
   const current = unwrapExpression(node);
   const start = current.getStart(sourceFile);
-  if (findings.some((finding) => finding.position === start)) return true;
+  // The whole expression is the query; one that only starts with it is judged by its form.
+  if (findings.some((finding) => finding.position === start && finding.end === current.end)) {
+    return true;
+  }
   switch (current.kind) {
     case SyntaxKind.BinaryExpression:
     case SyntaxKind.PrefixUnaryExpression:
@@ -259,6 +266,7 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
       pattern,
       line: sourceFile.getLineAndCharacterOfPosition(position).line + 1,
       position,
+      end: node.end,
     });
   };
 
@@ -332,7 +340,11 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
         } else if (nodeProcess.names.has(node.text) && isValueIdentifier(node)) {
           const query = nodeProcess.names.get(node.text);
           add(node, PROPERTY_QUERIES.get(query), query);
-        } else if (constants.has(node.text) && node.text !== at.defining && isValueIdentifier(node)) {
+        } else if (
+          constants.has(node.text) &&
+          node.text !== at.defining &&
+          isValueIdentifier(node)
+        ) {
           const { kind, name } = constants.get(node.text);
           add(node, kind, `ref:${name}`);
         }
@@ -426,26 +438,19 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function scanScripts(root, files, timings = {}) {
   const texts = new Map(files.map((file) => [file, readFileSync(resolve(root, file), "utf8")]));
   const chosen = new Set(files.filter((file) => mayBranch(texts.get(file))));
-  const parsers = [];
-  const startParser = () => {
-    const parser = createSourceParser({
-      cwd: root,
-      notParsed: "TypeScript did not parse",
-      syntaxErrors: "TypeScript reported syntax errors in",
-    });
-    parsers.push(parser);
-    return parser;
-  };
+  const parser = createSourceParser({
+    cwd: root,
+    notParsed: "TypeScript did not parse",
+    syntaxErrors: "TypeScript reported syntax errors in",
+  });
   try {
     const parseStarted = performance.now();
     const sources = new Map();
     const exportedByFile = new Map();
     let paths = [...chosen];
-    // Parse, collect the constants, and go on while their names lead to further files. Each
-    // round has its own parser: a new snapshot would dispose the trees parsed before.
+    // Parse, collect the constants, and go on while their names lead to further files.
+    parser.begin(paths.map((file) => resolve(root, file)));
     while (paths.length) {
-      const parser = startParser();
-      parser.begin(paths.map((file) => resolve(root, file)));
       for (const file of paths) {
         const sourceFile = parser.parse(resolve(root, file), texts.get(file));
         sources.set(file, sourceFile);
@@ -476,6 +481,7 @@ export function scanScripts(root, files, timings = {}) {
           paths.push(file);
         }
       }
+      if (paths.length) parser.extend(paths.map((file) => resolve(root, file)));
     }
     timings.typescriptParse = performance.now() - parseStarted;
 
@@ -487,13 +493,13 @@ export function scanScripts(root, files, timings = {}) {
       const imported = importedConstants(file, sourceFile, exportedByFile);
       const constants = new Map([...own, ...imported.constants]);
       for (const finding of scanScriptSource(file, sourceFile, constants, imported.namespaces)) {
-        const { position: _position, ...rest } = finding;
+        const { position: _position, end: _end, ...rest } = finding;
         findings.push(rest);
       }
     }
     return findings;
   } finally {
-    for (const parser of parsers) parser.close();
+    parser.close();
   }
 }
 

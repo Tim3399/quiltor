@@ -251,7 +251,10 @@ test("a file name that is not UTF-8 is an error", { skip: process.platform === "
   for (const withRepository of [false, true]) {
     const root = tree({ "src/a.py": "x\n" });
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    writeFileSync(Buffer.concat([Buffer.from(`${root}/src/bad`), Buffer.from([0xff, 0x2e, 0x70, 0x79])]), "x\n");
+    writeFileSync(
+      Buffer.concat([Buffer.from(`${root}/src/bad`), Buffer.from([0xff, 0x2e, 0x70, 0x79])]),
+      "x\n",
+    );
     if (withRepository) git(root, ["init", "-q"]);
     assert.throws(() => listRegisterFiles(root, scope), /not valid UTF-8/);
   }

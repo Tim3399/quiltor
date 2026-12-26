@@ -1,7 +1,23 @@
 {
   "version": 1,
   "scope": {
-    "extensions": [".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".sh", ".bash", ".ps1", ".cmd", ".bat"],
+    "extensions": [
+      ".py",
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts",
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".cjs",
+      ".rs",
+      ".sh",
+      ".bash",
+      ".ps1",
+      ".cmd",
+      ".bat"
+    ],
     "exempt": [
       {
         "path": "tests/",

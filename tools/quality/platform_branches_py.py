@@ -14,7 +14,7 @@ import json
 import re
 import sys
 from collections.abc import Sequence
-from functools import lru_cache
+from functools import cache
 from pathlib import Path
 
 # Calls of the platform adapter's OS answers. A finding wherever they are called outside the
@@ -93,7 +93,12 @@ STAR_IMPORT = re.compile(r"\bimport \*")
 #   ("members", enum)         a tuple of enum members, comparing with it is a finding
 #   ("strings", values)       a tuple of strings, comparing a target field with it is one
 Entry = tuple
+Span = tuple[int, int, int | None, int | None]
 RawImports = dict[str, tuple[str, str]]
+
+
+def _span(node: ast.expr | ast.stmt | ast.pattern) -> Span:
+    return node.lineno, node.col_offset, node.end_lineno, node.end_col_offset
 
 
 def _enum_member(node: ast.AST) -> str | None:
@@ -124,15 +129,17 @@ def _strings(node: ast.AST) -> set[str] | None:
     items = _items(node) if not isinstance(node, ast.Constant) else [node]
     if not items:
         return None
-    values = {item.value for item in items if isinstance(item, ast.Constant)}
-    if len(values) != len({ast.dump(item) for item in items}):
-        return None
-    return values if all(isinstance(value, str) for value in values) else None
+    values = [
+        item.value
+        for item in items
+        if isinstance(item, ast.Constant) and isinstance(item.value, str)
+    ]
+    return set(values) if len(values) == len(items) else None
 
 
-def _enum_values(strings: set[str] | None) -> bool:
+def _enum_values(strings: set[str]) -> bool:
     """Only values of one enum can turn a comparison with them into a finding."""
-    return bool(strings) and any(strings <= values for values in ENUM_VALUES.values())
+    return any(strings <= values for values in ENUM_VALUES.values())
 
 
 def _dotted(node: ast.AST) -> str | None:
@@ -146,9 +153,9 @@ def _dotted(node: ast.AST) -> str | None:
 
 def _field(node: ast.AST) -> tuple[str, bool] | None:
     """(enum, read through `.value`) for a read of a target's platform, host or architecture."""
-    by_value = isinstance(node, ast.Attribute) and node.attr == "value"
-    if by_value:
-        node = node.value
+    by_value = False
+    if isinstance(node, ast.Attribute) and node.attr == "value":
+        node, by_value = node.value, True
     if not isinstance(node, ast.Attribute) or node.attr not in FIELD_ENUMS:
         return None
     if isinstance(node.value, ast.Name) and node.value.id in NOT_A_TARGET:
@@ -187,7 +194,7 @@ class Scanner(ast.NodeVisitor):
         self.in_adapter = file.startswith(ADAPTER_PACKAGE)
         self.scope: list[str] = []
         self.findings: list[dict] = []
-        self.positions: set[tuple[int, int]] = set()
+        self.positions: set[Span] = set()
         self.defining: str | None = None
 
     def symbol(self) -> str:
@@ -195,8 +202,8 @@ class Scanner(ast.NodeVisitor):
             return ".".join(self.scope)
         return self.defining or "<module>"
 
-    def add(self, node: ast.AST, kind: str, pattern: str) -> None:
-        self.positions.add((node.lineno, node.col_offset))
+    def add(self, node: ast.expr | ast.stmt | ast.pattern, kind: str, pattern: str) -> None:
+        self.positions.add(_span(node))
         self.findings.append(
             {
                 "file": self.file,
@@ -258,7 +265,7 @@ class Scanner(ast.NodeVisitor):
             self.add(node, ADAPTER_QUERIES[name], f"{name}()")
         self.generic_visit(node)
 
-    def _use(self, node: ast.AST, entry: Entry | None) -> None:
+    def _use(self, node: ast.expr, entry: Entry | None) -> None:
         if entry and entry[0] == "constant":
             self.add(node, entry[1], f"ref:{entry[2]}")
 
@@ -349,10 +356,10 @@ class Scanner(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def _is_answer(node: ast.AST, scanner: Scanner) -> bool:
+def _is_answer(node: ast.expr, scanner: Scanner) -> bool:
     """The module-constant rule, the same as for JS (platform_branches.mjs): the value is the
     answer itself. A table or the result of another call is not."""
-    if (node.lineno, node.col_offset) in scanner.positions:
+    if _span(node) in scanner.positions:
         return True
     if isinstance(node, (ast.Compare, ast.BoolOp, ast.IfExp, ast.BinOp, ast.JoinedStr)):
         return True
@@ -390,7 +397,7 @@ def _own_entries(
             enum = next(filter(None, map(_enum_member, items)), None)
             if enum:
                 found[name] = ("members", enum)
-            elif _enum_values(strings := _strings(value)):
+            elif (strings := _strings(value)) and _enum_values(strings):
                 found[name] = ("strings", frozenset(strings))
             continue
         probe = Scanner(file, raw_names=raw[0], raw_calls=raw[1])
@@ -400,7 +407,7 @@ def _own_entries(
     return found
 
 
-@lru_cache(maxsize=None)
+@cache
 def _module_candidates(file: str, level: int, module: str | None) -> list[str]:
     """Scanned files an import can name: relative to the file, or absolute from src/ or root."""
     parts = module.split(".") if module else []
@@ -511,7 +518,9 @@ def scan(root: Path, files: list[str]) -> list[dict]:
         for file in chosen:
             trees[file] = ast.parse(texts[file], filename=file)
             nodes[file] = [
-                node for node in ast.walk(trees[file]) if isinstance(node, (ast.Import, ast.ImportFrom))
+                node
+                for node in ast.walk(trees[file])
+                if isinstance(node, (ast.Import, ast.ImportFrom))
             ]
             raw[file] = _raw_imports(nodes[file])
         exported = _collect(trees, raw)
