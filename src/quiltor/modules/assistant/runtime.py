@@ -181,8 +181,16 @@ class AssistantRuntime:
                 raise
             result = {"proposals": kept, "citations": [], "message": ""}
         metadata = result.pop("_runtime", {})
+        proposals = result.get("proposals")
+        # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
+        # and failed the check (T-369). What fits is kept, the rest is dropped and counted.
+        over = len(proposals) - limit if isinstance(limit, int) and isinstance(proposals, list) else 0
+        if over > 0:
+            result = {**result, "proposals": proposals[:limit]}
         if isinstance(metadata, dict):
-            getattr(self, "_invocation_metrics", []).append(metadata)
+            getattr(self, "_invocation_metrics", []).append(
+                {**metadata, "trimmedProposals": over} if over > 0 else metadata
+            )
         # Every engine is checked against the original schema: the json_object fallback
         # works on a copy, so the payload here still carries it. The full schema is the
         # check_schema json_schema_format attached; the wire form lacks lengths and
@@ -190,10 +198,6 @@ class AssistantRuntime:
         schema = getattr(response_format, "check_schema", None)
         if schema is None:
             schema = (response_format.get("json_schema") or {}).get("schema")
-        if isinstance(limit, int) and isinstance(result.get("proposals"), list):
-            # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
-            # and failed the check (T-369). What fits is kept, the rest is dropped.
-            result = {**result, "proposals": result["proposals"][:limit]}
         if isinstance(schema, dict):
             result = drop_repeated_strings(result, schema)
             # Only an extraction part is repaired; chat and planner replies fail as a whole.

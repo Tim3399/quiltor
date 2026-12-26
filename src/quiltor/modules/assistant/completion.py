@@ -1512,11 +1512,17 @@ def _complete_once(
         parsed["proposalEnvelopes"] = _proposal_envelopes(
             parsed["proposals"], parsed["sources"], resolution_decisions, ambiguous_choices
         )
-    if discarded_proposals or discarded_citations:
+    calls = list(getattr(runtime, "_invocation_metrics", []))
+    # Only the last answer counts: an earlier one was asked for again as a whole.
+    trimmed_proposals = int(calls[-1].get("trimmedProposals") or 0) if calls else 0
+    if discarded_proposals or discarded_citations or trimmed_proposals:
         trace.append(
             {
                 "step": "discard",
-                "proposalReasons": {"semantic_validation": discarded_proposals},
+                "proposalReasons": {
+                    "semantic_validation": discarded_proposals,
+                    **({"over_part_limit": trimmed_proposals} if trimmed_proposals else {}),
+                },
                 "citationReasons": {"unknown_or_duplicate": discarded_citations},
             }
         )
@@ -1569,7 +1575,6 @@ def _complete_once(
             params={"n": proposal_count},
         )
     trace.append({"step": "verify", **verification})
-    calls = list(getattr(runtime, "_invocation_metrics", []))
     trace.append(
         {
             "step": "metrics",
@@ -1592,7 +1597,7 @@ def _complete_once(
             "finishReason": calls[-1].get("finishReason", "unknown") if calls else "unknown",
             "runtimeCalls": calls,
             "tokenCache": runtime.token_cache.stats(),
-            "discardedProposals": discarded_proposals,
+            "discardedProposals": discarded_proposals + trimmed_proposals,
             "discardedCitations": discarded_citations,
         }
     )
