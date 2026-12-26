@@ -19,7 +19,10 @@ function specNaming(...names) {
   return names.map((name) => `await expect(page).toHaveScreenshot("${name}.png");`).join("\n");
 }
 
-function world(name, { runner, runsSuite, images = ["a-wide-darwin.png"], spec = specNaming("a") }) {
+function world(
+  name,
+  { runner, runsSuite, images = ["a-wide-darwin.png"], spec = specNaming("a") },
+) {
   const root = resolve(fixtureRoot, name);
   mkdirSync(resolve(root, ".github/workflows"), { recursive: true });
   mkdirSync(resolve(root, "tests/e2e/visual-baseline.spec.ts-snapshots"), { recursive: true });
