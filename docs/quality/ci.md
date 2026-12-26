@@ -302,11 +302,13 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
 - **Other work** counts as offset: the unit tests in slot 1 of Windows (3.1 min) and macOS
   (2.5 min), the audit rules in Linux slot 6 (9 s), measured in the run on 15e0b43.
 - **Windows** keeps its cap: at most 100 product tests per slot (the network buffers ran out
-  above 115). Eight slots hold at most 800 and the product suite reached 803 tests with T-220's drag spec, so Windows got nine slots. Nine hold at most 900 and the suites reached 917 tests with T-61, so
-  Windows got ten slots with T-266 (D-188). Ten hold at most 1000, and the suite passed that in v3.26.3
-  (1013 tests), then 1100 as well, so Windows got twelve slots (D-392, D-443); twelve hold at most 1200,
-  and the suites reached 1203 tests with T-439-2, so Windows got thirteen slots (D-590); thirteen hold at most 1300, and the suites reach 1301 with T-528, so Windows has fourteen slots (D-661); the cap stays at 100, because it is measured, not
-  chosen. macOS has no cap and stays at four. With eight slots the busiest slot got 78.
+  above 115). The slots grew with the suite: eight, then nine (T-220), ten (T-266, D-188),
+  twelve (D-392, D-443), thirteen (T-439-2, D-590) and fourteen (T-528, D-661), each time because
+  the product suite no longer fitted the slots below it at the cap. The cap stays at 100, because
+  it is measured, not chosen. No count of tests is kept here: the planner refuses a suite that
+  does not fit (`N tests do not fit S slots of at most 100`), and `tools/dev/test-shards.test.mjs`
+  plans the live suites with the shape test.yml passes, so the next slot comes when that test
+  goes red. macOS has no cap and stays at four.
 - **macOS** runs four slots (T-160); with two, slot 1 took 13.5 minutes, with three 9 to 10.7.
 
 Contracts: `tools/dev/test-shards.test.mjs` (in `npm run check` through `test:tools`)
@@ -465,18 +467,21 @@ plan or get any job-level `if:` other than the path filter's browser group (see 
 On Windows and macOS a pull request runs `npx vitest run` and these product specs (test.yml,
 `cross-platform-smoke`, "Product smoke specs"):
 
-| Spec                                      | Tests | Why this one shows a system difference                                                                                                |
-| ----------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `tests/e2e/visual-baseline.spec.ts`       | 15    | Compares pixels against that system's own baseline set -- font rasterisation and native controls differ per system.                   |
-| `tests/e2e/world-gate-responsive.spec.ts` | 6     | Creates and opens a world: file creation, locks and paths in the data directory, at several window sizes.                             |
-| `tests/e2e/chapter-navigation.spec.ts`    | 3     | Opens and switches chapters, which writes and reads the manuscript files.                                                             |
-| `tests/e2e/manuscript-import.spec.ts`     | 9     | Imports manuscript files: file pickers, path separators and text encodings, where Windows differs most.                               |
-| `tests/e2e/manuscript-export.spec.ts`     | 18    | Exports to files: file names, line endings and encodings of what is written.                                                          |
-| `tests/e2e/editor-session-state.spec.ts`  | 15    | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
-| `tests/e2e/chapter-version-diff.spec.ts`  | 21    | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
-| **Total**                                 | 87    | Windows ran out of network buffers above 115 product tests in one process                                                             |
+| Spec                                      | Why this one shows a system difference                                                                                                |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `tests/e2e/visual-baseline.spec.ts`       | Compares pixels against that system's own baseline set -- font rasterisation and native controls differ per system.                   |
+| `tests/e2e/world-gate-responsive.spec.ts` | Creates and opens a world: file creation, locks and paths in the data directory, at several window sizes.                             |
+| `tests/e2e/chapter-navigation.spec.ts`    | Opens and switches chapters, which writes and reads the manuscript files.                                                             |
+| `tests/e2e/manuscript-import.spec.ts`     | Imports manuscript files: file pickers, path separators and text encodings, where Windows differs most.                               |
+| `tests/e2e/manuscript-export.spec.ts`     | Exports to files: file names, line endings and encodings of what is written.                                                          |
+| `tests/e2e/editor-session-state.spec.ts`  | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
+| `tests/e2e/chapter-version-diff.spec.ts`  | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
 
-Left out on purpose: `workspaces.spec.ts` (126 tests, more than the Windows limit on its own) and
+The specs share one process per system, so together they must stay below the Windows limit
+(above 115 product tests in one process the network buffers ran out). No count is kept here:
+`npx playwright test --list` with these paths prints it.
+
+Left out on purpose: `workspaces.spec.ts` (more tests than the Windows limit on its own) and
 the design suite, whose system differences the visual baseline already samples. Everything left
 out runs on main in the full matrix.
 

@@ -760,10 +760,11 @@ jobs:
   # tests run once per system, in slot 1, which the assignment counts as offset: 3.1 minutes on
   # Windows and 2.5 on macOS, measured in the run on 15e0b43.
   #
-  # Windows runs fourteen slots and at most 100 product tests per slot (thirteen slots hold at most
-  # 1300 tests, and the suites reach 1301 with T-528, D-661): Chromium exhausted the
-  # runner's network buffers after more than 115 product tests even with serialized browser
-  # contexts. macOS runs four slots, the most the free plan's five concurrent macOS jobs allow next to
+  # Windows runs fourteen slots and at most 100 product tests per slot (--max-tests below):
+  # Chromium exhausted the runner's network buffers after more than 115 product tests even with
+  # serialized browser contexts. The planner refuses a suite that does not fit the slots, and
+  # tools/dev/test-shards.test.mjs plans the live suites with this shape: a slot is added when
+  # that goes red, not when someone counts. macOS runs four slots, the most the free plan's five concurrent macOS jobs allow next to
   # Core on macos-15 (T-160); with two its first slot took 13.5 minutes, with three 9 to 10.7.
   cross-platform-browser:
     name: Browser on ${{ matrix.label }}
@@ -1012,7 +1013,7 @@ jobs:
   # The reduced matrix's stand-in for the job above: on a pull request, one runner per system
   # runs the unit tests and the product specs where the systems differ most -- the pixel
   # comparison against this system's baselines, opening a world and a chapter, and manuscript
-  # import and export, which read and write files. About 50 of the 531 product tests, well under
+  # import and export, which read and write files. A small part of the product suite, far under
   # the count where Windows ran out of network buffers. A Windows- or macOS-only failure in the
   # rest of the suites shows up on main, which always runs the full matrix.
   cross-platform-smoke:
