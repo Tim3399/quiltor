@@ -408,9 +408,12 @@ class SQLiteWorldRepository:
                 world
                 # None: a preview of the example world is opened by its id too, and says so.
                 for world in world_catalog.list_worlds(
-                    owner_sub=owner_sub, paths=self.paths, preview=None, unreadable=unreadable
+                    owner_sub=owner_sub,
+                    paths=self.paths,
+                    preview=None,
+                    unreadable=unreadable,
+                    only=frozenset({world_id}),  # the other worlds are not read (T-552)
                 )
-                if world["id"] == world_id
             ),
             None,
         )

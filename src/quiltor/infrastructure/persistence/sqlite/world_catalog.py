@@ -466,9 +466,8 @@ def finish_promotion(world_id: str, *, paths: config.SQLitePaths) -> dict[str, s
             database.execute(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)", (title,)
             )
-    for world in list_worlds(owner, paths=paths, preview=None):
-        if world["id"] == world_id:
-            return world
+    for world in list_worlds(owner, paths=paths, preview=None, only=frozenset({world_id})):
+        return world
     raise world_held()  # written a moment ago, and another program holds it since (T-522)
 
 
