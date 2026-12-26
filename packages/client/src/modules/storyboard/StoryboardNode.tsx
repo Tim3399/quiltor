@@ -271,6 +271,17 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   );
 }
 
+/** The title line of a reference or storyboard card; the tooltip reads out a cut one (T-662). */
+function StoryboardNodeTitle({ title }: { title: string | undefined }) {
+  const { t } = useI18n();
+  const text = title?.trim() || t("untitled");
+  return (
+    <strong className="storyboard-node__title" title={text}>
+      {text}
+    </strong>
+  );
+}
+
 function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>) {
   const { t } = useI18n();
   const { item } = data;
@@ -313,7 +324,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
           </span>
         </header>
         <StoryboardNodeBody>
-          <strong className="storyboard-node__title">{item.label}</strong>
+          <StoryboardNodeTitle title={item.label} />
           <StoryboardNodeNoteEditor data={data} />
           <Button
             className="storyboard-node__open nodrag nopan"
@@ -341,7 +352,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
           </span>
         </header>
         <StoryboardNodeBody>
-          <strong className="storyboard-node__title">{data.boardTitle ?? item.label}</strong>
+          <StoryboardNodeTitle title={data.boardTitle?.trim() || item.label} />
           <StoryboardNodeNoteEditor data={data} />
           <Button
             className="storyboard-node__open nodrag nopan"

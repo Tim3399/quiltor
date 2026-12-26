@@ -80,6 +80,9 @@
 
 .storyboard-node__title {
   min-width: 0;
+  /* A short card takes its room from the note, never from the title (T-662): with overflow
+     hidden the title has no minimum height of its own and would shrink to nothing. */
+  flex: none;
   overflow: hidden;
   font: 600 var(--font-size-body-emphasis) / 1.3 var(--prose);
   text-overflow: ellipsis;
