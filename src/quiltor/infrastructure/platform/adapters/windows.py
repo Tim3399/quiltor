@@ -19,7 +19,8 @@ from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
 # os.rename onto an existing file fails (WinError 183) instead of replacing it.
 RENAME_REFUSES_EXISTING_TARGET = True
-# Python has no dir_fd here: a folder is made by path (T-642).
+# Python has no dir_fd here: a folder is made by path, and a junction swapped in between the
+# caller's checks still gets it. T-642 does not close this on Windows (F-642s2-2).
 MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS = False
 make_directories_no_follow = make_directories_by_path
 # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION

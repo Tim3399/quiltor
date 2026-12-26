@@ -5,8 +5,14 @@ place of a parent in between, and `mkdir` then makes the folder behind it. On PO
 is therefore opened relative to the one before it with `O_NOFOLLOW`, and the next one is made in
 that descriptor: what was looked at is what the folder is made in.
 
-Windows has no `dir_fd` in Python; there the folder is made by path, and the caller's checks
-before and after are all there is.
+The walk starts at the root, not at a folder the caller trusts: every part is opened for search
+only (`O_PATH` on Linux, `O_SEARCH` on macOS), which needs no more right than mkdir by path
+needed, so no ancestor has to be readable and none has to be trusted.
+
+Not on Windows. T-642 closes the window on Linux and macOS only. Windows has no `dir_fd` in
+Python, so there the folder is made by path: a junction or link put in place of a part between the
+caller's checks still gets the folder in its target, and the caller's second check refuses only
+afterwards (F-642s2-2, not fixed).
 """
 
 from __future__ import annotations
