@@ -6,6 +6,7 @@ import {
   NetworkFailure,
   type OutcomeTracking,
   quiltorClient,
+  RestoreKeys,
 } from "../../platform";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
@@ -85,7 +86,12 @@ function renderDialog({
     onBusyChange,
     ...render(
       <I18nProvider>
-        <BackupDialog onDocumentsReplaced={vi.fn()} flush={flush} onBusyChange={onBusyChange} />
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={flush}
+          onBusyChange={onBusyChange}
+          restoreKeys={new RestoreKeys()}
+        />
       </I18nProvider>,
     ),
   };
@@ -120,6 +126,7 @@ describe("BackupDialog", () => {
           onDocumentsReplaced={vi.fn()}
           flush={flush}
           outcome={{ ...outcomeStub, loads }}
+          restoreKeys={new RestoreKeys()}
         />
       </I18nProvider>
     );
@@ -400,6 +407,7 @@ describe("BackupDialog", () => {
           onDocumentsReplaced={onDocumentsReplaced}
           flush={vi.fn().mockResolvedValue(undefined)}
           outcome={{ ...outcomeStub, failed, notice: unclear && <p>Ausgang unklar</p> }}
+          restoreKeys={new RestoreKeys()}
         />
       </I18nProvider>,
     );
