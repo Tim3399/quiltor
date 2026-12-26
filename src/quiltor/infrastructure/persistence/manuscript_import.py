@@ -26,7 +26,7 @@ from quiltor.application.worlds import WorldSummary
 from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.domain.manuscript.tree import flatten_tree, validate_tree
 from quiltor.domain.text_offsets import utf16_length
-from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
+from quiltor.domain.white_space import trimmed_name
 from quiltor.infrastructure.importing.docx import parse_docx, parse_docx_units
 from quiltor.infrastructure.importing.text_formats import parse_markdown_units, parse_text_units
 from quiltor.infrastructure.persistence.sqlite import (
@@ -353,11 +353,7 @@ def _selection(parsed: ParsedManuscript, value: Any, *, require_selection: bool 
         raise InvalidManuscriptSelection("The import selection fields are invalid.")
     title = value["title"]
     groups = value["chapters"]
-    if (
-        not isinstance(title, str)
-        or not title.strip(ECMASCRIPT_WHITESPACE)
-        or len(title.strip(ECMASCRIPT_WHITESPACE)) > 100
-    ):
+    if not isinstance(title, str) or not trimmed_name(title) or len(trimmed_name(title)) > 100:
         raise InvalidManuscriptSelection("The project title is invalid.")
     if not isinstance(groups, list) or not groups:
         raise InvalidManuscriptSelection("At least one chapter is required.")
@@ -372,8 +368,8 @@ def _selection(parsed: ParsedManuscript, value: Any, *, require_selection: bool 
             not isinstance(indexes, list)
             or not indexes
             or not isinstance(chapter_title, str)
-            or not chapter_title.strip(ECMASCRIPT_WHITESPACE)
-            or len(chapter_title.strip(ECMASCRIPT_WHITESPACE)) > 1000
+            or not trimmed_name(chapter_title)
+            or len(trimmed_name(chapter_title)) > 1000
             or any(type(index) is not int for index in indexes)
             or indexes != list(range(expected, expected + len(indexes)))
             or expected + len(indexes) > len(parsed.chapters)
@@ -382,10 +378,10 @@ def _selection(parsed: ParsedManuscript, value: Any, *, require_selection: bool 
                 "Chapter source indexes must be contiguous and ordered."
             )
         expected += len(indexes)
-        result.append(_merge_group(parsed, indexes, chapter_title.strip(ECMASCRIPT_WHITESPACE)))
+        result.append(_merge_group(parsed, indexes, trimmed_name(chapter_title)))
     if expected != len(parsed.chapters):
         raise InvalidManuscriptSelection("Chapter source indexes must partition the preview.")
-    return title.strip(ECMASCRIPT_WHITESPACE), result
+    return trimmed_name(title), result
 
 
 def _merge_group(parsed: ParsedManuscript, indexes: list[int], title: str) -> dict:
@@ -499,11 +495,7 @@ def _selection_v2(parsed: ParsedUnitManuscript, value: Any, *, require_selection
         raise InvalidManuscriptSelection("The import selection fields are invalid.")
     title = value["title"]
     groups = value["chapters"]
-    if (
-        not isinstance(title, str)
-        or not title.strip(ECMASCRIPT_WHITESPACE)
-        or len(title.strip(ECMASCRIPT_WHITESPACE)) > 100
-    ):
+    if not isinstance(title, str) or not trimmed_name(title) or len(trimmed_name(title)) > 100:
         raise InvalidManuscriptSelection("The project title is invalid.")
     if not isinstance(groups, list) or not groups:
         raise InvalidManuscriptSelection("At least one chapter is required.")
@@ -526,8 +518,8 @@ def _selection_v2(parsed: ParsedUnitManuscript, value: Any, *, require_selection
             or indexes != list(range(expected, expected + len(indexes)))
             or expected + len(indexes) > len(parsed.units)
             or not isinstance(chapter_title, str)
-            or not chapter_title.strip(ECMASCRIPT_WHITESPACE)
-            or len(chapter_title.strip(ECMASCRIPT_WHITESPACE)) > 1000
+            or not trimmed_name(chapter_title)
+            or len(trimmed_name(chapter_title)) > 1000
             or not _valid_folder_path(folder_path)
         ):
             raise InvalidManuscriptSelection(
@@ -538,28 +530,28 @@ def _selection_v2(parsed: ParsedUnitManuscript, value: Any, *, require_selection
             _merge_units(
                 parsed,
                 indexes,
-                chapter_title.strip(ECMASCRIPT_WHITESPACE),
-                [component.strip(ECMASCRIPT_WHITESPACE) for component in folder_path],
+                trimmed_name(chapter_title),
+                [trimmed_name(component) for component in folder_path],
             )
         )
     if expected != len(parsed.units):
         raise InvalidManuscriptSelection("Chapter source indexes must partition the preview.")
     _validate_folder_sequence(result)
-    return title.strip(ECMASCRIPT_WHITESPACE), result
+    return trimmed_name(title), result
 
 
 def _default_unit_title(parsed: ParsedUnitManuscript, start: int, chapter_index: int) -> str:
     unit = parsed.units[start]
-    if unit.is_heading and unit.text.strip(ECMASCRIPT_WHITESPACE):
-        if len(unit.text.strip(ECMASCRIPT_WHITESPACE)) > 1000:
+    if unit.is_heading and trimmed_name(unit.text):
+        if len(trimmed_name(unit.text)) > 1000:
             raise InvalidManuscriptSelection("A source heading exceeds the title limit.")
-        return unit.text.strip(ECMASCRIPT_WHITESPACE)
+        return trimmed_name(unit.text)
     return parsed.title if chapter_index == 0 else f"Kapitel {chapter_index + 1}"
 
 
 def _merge_units(parsed, indexes, title, folder_path):
     first = parsed.units[indexes[0]]
-    represented_heading = first.is_heading and bool(first.text.strip(ECMASCRIPT_WHITESPACE))
+    represented_heading = first.is_heading and bool(trimmed_name(first.text))
     body_units = [parsed.units[index] for index in indexes[1 if represented_heading else 0 :]]
     body_parts = []
     marks = []
@@ -633,8 +625,8 @@ def _valid_folder_path(value):
         and len(value) <= 8
         and all(
             isinstance(component, str)
-            and bool(component.strip(ECMASCRIPT_WHITESPACE))
-            and len(component.strip(ECMASCRIPT_WHITESPACE)) <= 1000
+            and bool(trimmed_name(component))
+            and len(trimmed_name(component)) <= 1000
             for component in value
         )
     )

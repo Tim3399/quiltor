@@ -12,7 +12,7 @@ from quiltor.application.manuscript_import import (
     UnsupportedManuscriptContent,
 )
 from quiltor.domain.text_offsets import utf16_length
-from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
+from quiltor.domain.white_space import trimmed_name
 
 MAX_PARAGRAPHS = 100_000
 MAX_TEXT_CHARS = 10_000_000
@@ -187,8 +187,7 @@ def _token_count(tokens) -> int:
 
 def _result(format_name, file_name, units, warnings):
     stem = PurePath(file_name).name.rsplit(".", 1)[0]
-    title = stem.strip(ECMASCRIPT_WHITESPACE) or "Manuskript"
-    title = title[:100]
+    title = trimmed_name(stem, 100) or "Manuskript"
     return ParsedUnitManuscript(
         format=format_name,
         title=title,

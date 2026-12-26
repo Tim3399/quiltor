@@ -1,31 +1,52 @@
-"""Names the server makes or takes are trimmed by the white space the client knows.
+"""Names the server makes or takes are trimmed by the client's white space and by Python's.
 
-The client refuses a title that its `trim()` would still shorten. `str.strip()` leaves a
-U+FEFF at the edge, so the server has to trim by the ECMAScript set.
+The client refuses a title that its `trim()` would still shorten, and `str.strip()` leaves a
+U+FEFF at the edge. The archive and EPUB readers go by `str.strip()`, which also takes U+0085
+and U+001C to U+001F.
 """
 
 from __future__ import annotations
 
+import copy
+import hashlib
 import io
+import json
 import tempfile
 import unittest
+import uuid
 import zipfile
 from pathlib import Path
+from unittest.mock import Mock
 
 import _isolation  # noqa: F401
 
 from quiltor.application.errors import RequestInvalid
-from quiltor.application.manuscript_export import ManuscriptExportUseCases
+from quiltor.application.manuscript_export import InvalidExportContent, ManuscriptExportUseCases
 from quiltor.application.manuscript_import import InvalidManuscriptSelection
 from quiltor.infrastructure.exporting.docx import ExportChapter
 from quiltor.infrastructure.exporting.epub import EpubExportOptions, serialize_epub
 from quiltor.infrastructure.importing.docx import parse_docx_units
+from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
 from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscriptImportRepository
+from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.world_creation import normalize_create_arguments
+from tests.python.test_manuscript_export_routes import manuscript
 from tests.python.test_manuscript_import import STYLES, document, docx, paragraph
 
 BOM = "\ufeff"
+# White space to `str.strip()` only.
+PYTHON_ONLY = ("\u0085", "\u001f", "\u001c\u001d")
+WIRE = Path(__file__).resolve().parents[2] / "contracts/fixtures/application-api"
+
+
+def core_title(title: str) -> dict[str, bytes]:
+    return {
+        "docProps/core.xml": (
+            '<cp:coreProperties xmlns:cp="urn:x" xmlns:dc="http://purl.org/dc/elements/1.1/">'
+            f"<dc:title>{title}</dc:title></cp:coreProperties>"
+        ).encode()
+    }
 
 
 class ImportedNameEdgeTests(unittest.TestCase):
@@ -48,16 +69,18 @@ class ImportedNameEdgeTests(unittest.TestCase):
         self.assertIn(BOM, preview["chapters"][0]["body"])
 
     def test_the_titles_of_a_docx_lose_an_edge_byte_order_mark(self) -> None:
-        core = (
-            '<cp:coreProperties xmlns:cp="urn:x" xmlns:dc="http://purl.org/dc/elements/1.1/">'
-            f"<dc:title>{BOM}Roman</dc:title></cp:coreProperties>"
-        ).encode()
         body = paragraph(f"{BOM}Hafen{BOM}", style="Heading1") + paragraph("Text")
-        content = docx(document(body), styles=STYLES, extras={"docProps/core.xml": core})
+        content = docx(document(body), styles=STYLES, extras=core_title(f"{BOM}Roman"))
         preview = self.repository.preview("Roman.docx", content)
         self.assertEqual(preview["title"], "Roman")
         self.assertEqual(preview["chapters"][0]["title"], "Hafen")
         self.assertEqual(parse_docx_units("Roman.docx", content).title, "Roman")
+
+    def test_a_docx_whose_own_title_is_blank_is_named_by_its_file(self) -> None:
+        for blank in (BOM, "\u0085"):
+            with self.subTest(blank=blank):
+                content = docx(document(paragraph("Text")), styles=STYLES, extras=core_title(blank))
+                self.assertEqual(parse_docx_units("Roman.docx", content).title, "Roman")
 
     def test_a_docx_named_by_its_file_loses_an_edge_byte_order_mark(self) -> None:
         content = docx(document(paragraph("Text")), styles=STYLES)
@@ -95,9 +118,77 @@ class ImportedNameEdgeTests(unittest.TestCase):
             with self.subTest(selection=blank), self.assertRaises(InvalidManuscriptSelection):
                 self.repository.preview("Roman.docx", content, blank)
 
+    def test_a_title_cut_to_its_limit_does_not_end_in_white_space(self) -> None:
+        body = docx(document(paragraph("Text")), styles=STYLES)
+        name = "x" * 99
+        titled = docx(document(paragraph("Text")), styles=STYLES, extras=core_title(f"{name} y"))
+        for file_name, content in (
+            (f"{name} y.md", b"Text"),
+            (f"{name} y.txt", b"Text"),
+            (f"{name} y.docx", body),
+            ("Roman.docx", titled),
+        ):
+            with self.subTest(file=file_name[-6:]):
+                self.assertEqual(self.repository.preview_v2(file_name, content)["title"], name)
+
+
+class ImportedWorldRoundTripTests(unittest.TestCase):
+    """A world made by an import can be imported again from its own export."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        paths = SQLitePaths.from_data_directory(Path(self.temporary.name))
+        SQLiteWorldRepository(paths).prepare()
+        self.repository = SQLiteManuscriptImportRepository(paths)
+        self.transfer = SQLiteProjectTransferRepository(paths)
+
+    def round_trip(self, publish, file_name: str, content: bytes, title: str, chapters) -> str:
+        world = publish(
+            file_name,
+            content,
+            hashlib.sha256(content).hexdigest(),
+            title,
+            chapters,
+            [],
+            str(uuid.uuid4()),
+            "alice",
+        )
+        _title, archive = self.transfer.export(world["id"], "alice")
+        return self.transfer.import_archive(archive, "alice").title
+
+    def test_a_world_named_by_a_blank_file_name_comes_back_from_its_archive(self) -> None:
+        text = docx(document(paragraph("Text")), styles=STYLES)
+        for name in PYTHON_ONLY:
+            with self.subTest(version=2, name=name):
+                file_name = f"{name}.md"
+                title = self.repository.preview_v2(file_name, b"Text")["title"]
+                chapters = [{"sourceIndexes": [0], "title": "Eins", "folderPath": []}]
+                back = self.round_trip(
+                    self.repository.publish_v2, file_name, b"Text", title, chapters
+                )
+                self.assertEqual(back, "Manuskript")
+            with self.subTest(version=1, name=name):
+                title = self.repository.preview(name, text)["title"]
+                chapters = [{"sourceIndexes": [0], "title": "Eins"}]
+                back = self.round_trip(self.repository.publish, name, text, title, chapters)
+                self.assertEqual(back, "Manuskript")
+
+    def test_a_chosen_title_is_the_same_before_and_after_the_archive(self) -> None:
+        chapters = [{"sourceIndexes": [0], "title": "Eins", "folderPath": []}]
+        for edge in PYTHON_ONLY:
+            with self.subTest(edge=edge):
+                back = self.round_trip(
+                    self.repository.publish_v2, "a.md", b"Text", f"{edge}Roman{edge}", chapters
+                )
+                self.assertEqual(back, "Roman")
+                selection = {"title": edge, "chapters": chapters}
+                with self.assertRaisesRegex(InvalidManuscriptSelection, "project title"):
+                    self.repository.preview_v2("a.md", b"Text", selection)
+
 
 class ImportedNameLimitTests(unittest.TestCase):
-    """A length limit counts what the client's `trim()` leaves, not what `str.strip()` leaves."""
+    """A length limit counts what is left after both sets of white space are trimmed away."""
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
@@ -105,7 +196,7 @@ class ImportedNameLimitTests(unittest.TestCase):
         paths = SQLitePaths.from_data_directory(Path(self.temporary.name))
         self.repository = SQLiteManuscriptImportRepository(paths)
 
-    def test_every_title_limit_counts_by_the_white_space_the_client_knows(self) -> None:
+    def test_every_title_limit_counts_the_trimmed_name(self) -> None:
         text_docx = docx(document(paragraph("Text")), styles=STYLES)
 
         def v1(title: str = "A", chapter: str = "B") -> dict:
@@ -137,11 +228,10 @@ class ImportedNameLimitTests(unittest.TestCase):
         )
         for place, limit, preview in places:
             with self.subTest(place=place):
-                # U+FEFF is trimmed away, so a name at the limit still fits.
-                preview(BOM + "x" * limit)
-                # U+0085 is kept, so the same name is one character too long.
+                # U+FEFF and U+0085 are trimmed away, so a name at the limit still fits.
+                preview(f"{BOM}\u0085{BOM}" + "x" * limit)
                 with self.assertRaises(InvalidManuscriptSelection):
-                    preview("\u0085" + "x" * limit)
+                    preview("x" * (limit + 1))
 
 
 class MadeNameEdgeTests(unittest.TestCase):
@@ -153,12 +243,33 @@ class MadeNameEdgeTests(unittest.TestCase):
         blank = ManuscriptExportUseCases._epub_metadata({"bookLayout": {"bookTitle": BOM}})
         self.assertEqual(blank["title"], "Manuskript")
 
-    def test_a_book_title_the_client_takes_as_text_still_builds(self) -> None:
-        state = {"bookLayout": {"bookTitle": "\u0085"}}
-        metadata = ManuscriptExportUseCases._epub_metadata(state)
-        self.assertEqual(metadata["title"], "\u0085")
-        book = serialize_epub([ExportChapter("Eins", "Text")], EpubExportOptions(**metadata))
-        self.assertTrue(zipfile.is_zipfile(io.BytesIO(book.content)))
+    def test_a_stored_book_title_and_author_with_a_control_character_at_the_edge_export(self):
+        fixture = json.loads((WIRE / "manuscript/wire.v1.json").read_text(encoding="utf-8"))
+        state = {**manuscript(), "bookLayout": fixture["payload"]["bookLayout"]}
+        documents = Mock()
+        documents.load.side_effect = lambda *_: copy.deepcopy(state)
+        documents.revision.return_value = 1
+
+        def write(chapters, metadata, _digest):
+            return serialize_epub(chapters, EpubExportOptions(**metadata)).content
+
+        service = ManuscriptExportUseCases(documents, Mock(), write)
+        for title, shown in (("Buch\u001f", "Buch"), ("\u001f", "Manuskript")):
+            with self.subTest(title=title):
+                state["bookLayout"].update(bookTitle=title, author="Mara\u001f")
+                preview = service.preview(Path("owned.sqlite"), "epub")
+                self.assertEqual(
+                    (preview["metadata"]["title"], preview["metadata"]["author"]), (shown, "Mara")
+                )
+                payload = {key: preview[key] for key in ("preset", "revision", "sourceSha256")}
+                payload["acknowledgedWarnings"] = [item["code"] for item in preview["warnings"]]
+                _name, book = service.export(Path("owned.sqlite"), payload)
+                self.assertTrue(zipfile.is_zipfile(io.BytesIO(book)))
+
+    def test_the_epub_writer_refuses_a_title_that_is_blank_by_either_set(self) -> None:
+        for title in (BOM, "\u0085"):
+            with self.subTest(title=title), self.assertRaises(InvalidExportContent):
+                serialize_epub([ExportChapter("Eins", "Text")], EpubExportOptions(title=title))
 
     def test_a_new_world_is_not_named_by_a_byte_order_mark(self) -> None:
         self.assertEqual(normalize_create_arguments(f"{BOM} Hafen {BOM}", ""), ("Hafen", ""))
