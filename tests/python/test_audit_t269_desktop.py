@@ -737,7 +737,9 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(self.asked, [".."])
         self.assertEqual(self.target.read_bytes(), b"x")
 
-    def test_only_invoke_is_published_to_the_page(self):
+    def test_the_bridge_class_marks_everything_but_invoke_as_host_plumbing(self):
+        # A second line only since T-644: what the page reaches is proven in
+        # test_desktop_bridge_page, through pywebview's dispatcher.
         published = {
             name
             for name in dir(NativeBridge)

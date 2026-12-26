@@ -189,6 +189,7 @@ class ConfigTests(unittest.TestCase):
             "src/quiltor/infrastructure/pdf/webview2.py",
             "src/quiltor/modules/identity/service.py",
             "tests/desktop/window_smoke.py",
+            "tests/python/test_desktop_bridge_page.py",
             "packages/client/src/modules/manuscript/BookDocument.tsx",
             "packages/client/src/modules/manuscript/BookContent.tsx",
             "packages/client/src/modules/manuscript/bookPagination.ts",
