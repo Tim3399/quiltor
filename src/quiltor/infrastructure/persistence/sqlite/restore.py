@@ -161,7 +161,7 @@ def keep_damaged_world(db_path: Path, backups_dir: Path) -> None:
 
 def _copy(db_path: Path | None, target: Path) -> None:
     with (
-        closing(connect(db_path)) as source,
+        closing(connect(db_path, must_exist=True)) as source,
         closing(sqlite3.connect(target)) as destination,
         source,
         destination,

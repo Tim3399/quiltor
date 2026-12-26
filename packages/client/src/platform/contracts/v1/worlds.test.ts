@@ -4,7 +4,9 @@ import { decodeDamagedWorldSourcesV1, decodeWorldInfoV1 } from "./worlds";
 
 const sources: DamagedWorldSources = {
   title: "Kaputte Welt",
-  versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug" }],
+  versions: [
+    { id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug", kind: "manual" },
+  ],
   historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-08-21T10:00:00", size: 4096 }],
 };

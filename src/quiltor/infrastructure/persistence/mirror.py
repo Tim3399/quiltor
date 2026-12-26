@@ -16,16 +16,22 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backup_manifest import MAX_FILENAME_BYTES, portable_name
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
 MIRROR_RE = re.compile(r"^\d{2,} - .*\.md$")  # writer uses f"{i:02d} - ...", unbounded above 99
 
 
+# What the number and the suffix of a mirror may take, up to the manifest's 20 000 files.
+_AROUND_NAME_BYTES = len("20000 - .md")
+
+
 def safe_name(title: str) -> str:
-    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title or "").strip()
-    name = re.sub(r"\s+", " ", name)
-    return (name or "Ohne Titel")[:70]
+    """A title as part of a mirror's name, one a version of the world accepts (T-296)."""
+    name = portable_name(title or "").strip()
+    name = re.sub(r"\s+", " ", name) or "Ohne Titel"
+    return portable_name(name[:70], MAX_FILENAME_BYTES - _AROUND_NAME_BYTES)
 
 
 def markdown_body(body: str, marks) -> str:
@@ -239,9 +245,6 @@ LEDGER_DIRECTORY = "mirror-state"
 TEMP_PREFIX = ".quiltor-mirror-"
 TEMP_SUFFIX = ".tmp"
 HAND_PREFIX = "Von Hand"
-# `MAX_FILENAME_BYTES` of the backup manifest: a longer name would keep every version of the
-# world from being made, because a version takes along every `*.md` of the mirror folders.
-_MAX_NAME_BYTES = 240
 
 
 class MirrorIncomplete(OSError):
@@ -509,8 +512,6 @@ def hand_name(stamp: str, name: str, attempt: int = 1) -> str:
     """
     suffix = (f" ({attempt})" if attempt > 1 else "") + ".md"
     stem = f"{HAND_PREFIX} {stamp} - {name.removesuffix('.md')}"
-    stem = unicodedata.normalize("NFC", stem)
-    room = _MAX_NAME_BYTES - len(suffix.encode("utf-8"))
-    while len(stem.encode("utf-8")) > room:
-        stem = stem[:-1]
+    # A version takes along every `*.md` of the mirror folders, this one too.
+    stem = portable_name(stem, MAX_FILENAME_BYTES - len(suffix.encode("utf-8")))
     return stem.rstrip(" .") + suffix

@@ -19,7 +19,9 @@ const damaged: WorldInfo = {
 
 const sources: DamagedWorldSources = {
   title: "Kaputte Welt",
-  versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug" }],
+  versions: [
+    { id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug", kind: "manual" as const },
+  ],
   historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-08-21T10:00:00", size: 4096 }],
 };
@@ -144,6 +146,8 @@ describe("A damaged world in the world list (T-439-2)", () => {
     expect(
       screen.queryByText("Für diese Welt gibt es keinen Stand zum Wiederherstellen."),
     ).toBeNull();
+    // Left out is not "none": the dialog says why no version is listed (T-548).
+    expect(screen.getByText("Die Versionen dieser Welt lassen sich nicht lesen.")).toBeVisible();
   });
 
   it("removes it for good after a held confirmation that names what goes", async () => {
@@ -182,6 +186,7 @@ describe("An automatic version of a damaged world in another zone than the serve
           id: "v-auto",
           created: "2026-11-10T11:04:00+00:00",
           message: "Writing backup 2026-11-10 11:04",
+          kind: "automatic",
         },
       ],
       local: [],
