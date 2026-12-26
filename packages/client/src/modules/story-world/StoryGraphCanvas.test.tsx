@@ -4,24 +4,15 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { createBoardZoom } from "./boardZoom";
 import { StoryGraphCanvas } from "./StoryGraphCanvas";
+import { storyNodeZoomStyle } from "./StoryNodeCard";
 
 vi.mock("@xyflow/react", () => ({
   BackgroundVariant: { Lines: "lines" },
   Background: () => <div data-testid="background" />,
-  Controls: ({
-    children,
-    onInteractiveChange,
-  }: {
-    children?: ReactNode;
-    onInteractiveChange?: (interactive: boolean) => void;
-  }) => (
-    <div data-testid="controls">
-      {children}
-      <button type="button" onClick={() => onInteractiveChange?.(false)}>
-        Testschloss
-      </button>
-    </div>
+  Controls: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="controls">{children}</div>
   ),
   ControlButton: ({ children, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) => (
     <button type="button" {...props}>
@@ -29,8 +20,40 @@ vi.mock("@xyflow/react", () => ({
     </button>
   ),
   MiniMap: () => <div data-testid="minimap" />,
-  ReactFlow: ({ children, nodesDraggable }: { children: ReactNode; nodesDraggable?: boolean }) => (
-    <div data-testid="react-flow" data-nodes-draggable={String(nodesDraggable)}>
+  ReactFlow: ({
+    children,
+    nodesDraggable,
+    nodesConnectable,
+    elementsSelectable,
+    zoomOnScroll,
+    zoomOnPinch,
+    zoomOnDoubleClick,
+    panOnDrag,
+    panOnScroll,
+  }: {
+    children: ReactNode;
+    nodesDraggable?: boolean;
+    nodesConnectable?: boolean;
+    elementsSelectable?: boolean;
+    zoomOnScroll?: boolean;
+    zoomOnPinch?: boolean;
+    zoomOnDoubleClick?: boolean;
+    panOnDrag?: boolean;
+    panOnScroll?: boolean;
+  }) => (
+    <div
+      data-testid="react-flow"
+      data-nodes-draggable={String(nodesDraggable)}
+      data-nodes-connectable={String(nodesConnectable)}
+      data-elements-selectable={String(elementsSelectable)}
+      data-navigation={JSON.stringify([
+        zoomOnScroll,
+        zoomOnPinch,
+        zoomOnDoubleClick,
+        panOnDrag,
+        panOnScroll,
+      ])}
+    >
       {children}
     </div>
   ),
@@ -39,6 +62,78 @@ vi.mock("@xyflow/react", () => ({
 afterEach(cleanup);
 
 describe("StoryGraphCanvas", () => {
+  it("writes the cards' zoom variables onto the surface on a zoom step, without a render", () => {
+    const zoom = createBoardZoom();
+    zoom.set(0.2);
+    let renders = 0;
+    function Counted() {
+      renders += 1;
+      return null;
+    }
+    const view = render(
+      <I18nProvider>
+        <StoryGraphCanvas
+          nodes={[]}
+          edges={[]}
+          zoomTier="overview"
+          nodeZoom={zoom}
+          gridSize={20}
+          flowProps={{}}
+          flowChildren={<Counted />}
+        />
+      </I18nProvider>,
+    );
+    const surface = view.container.querySelector<HTMLElement>(".flow-area");
+    if (!surface) throw new Error("no surface");
+    const expected = (zoom: number) =>
+      render(<div style={storyNodeZoomStyle("overview", zoom)} />).container
+        .firstElementChild as HTMLElement;
+    expect(surface.style.getPropertyValue("--node-compact-width")).toBe(
+      expected(0.2).style.getPropertyValue("--node-compact-width"),
+    );
+    const rendered = renders;
+
+    zoom.set(0.22);
+
+    expect(surface.style.getPropertyValue("--node-compact-width")).toBe(
+      expected(0.22).style.getPropertyValue("--node-compact-width"),
+    );
+    expect(surface.style.getPropertyValue("--semantic-scale")).toBe(
+      expected(0.22).style.getPropertyValue("--semantic-scale"),
+    );
+    expect(renders).toBe(rendered);
+    view.unmount();
+    zoom.set(0.3);
+    expect(surface.style.getPropertyValue("--node-compact-width")).toBe(
+      expected(0.22).style.getPropertyValue("--node-compact-width"),
+    );
+  });
+
+  it("opens with the variables of the tier its cards show, just under a tier boundary", () => {
+    // 0.337 is the overview; rounded it would be 0.34, the compact tier (F-372-1).
+    const zoom = createBoardZoom();
+    zoom.set(0.337);
+    const view = render(
+      <I18nProvider>
+        <StoryGraphCanvas
+          nodes={[]}
+          edges={[]}
+          zoomTier="overview"
+          nodeZoom={zoom}
+          gridSize={20}
+          flowProps={{}}
+        />
+      </I18nProvider>,
+    );
+    const surface = view.container.querySelector<HTMLElement>(".flow-area");
+    const expected = render(<div style={storyNodeZoomStyle("overview", 0.337)} />).container
+      .firstElementChild as HTMLElement;
+
+    expect(surface?.style.getPropertyValue("--semantic-scale")).toBe(
+      expected.style.getPropertyValue("--semantic-scale"),
+    );
+  });
+
   it("provides graph chrome and suppresses the overview grid", () => {
     const view = render(
       <I18nProvider>
@@ -132,7 +227,33 @@ describe("whether the surface lets nodes be dragged", () => {
 
   it("keeps nodes still under a closed lock, whatever the caller says", () => {
     canvas({ nodesDraggable: true });
-    fireEvent.click(screen.getByRole("button", { name: "Testschloss" }));
+    fireEvent.click(screen.getByRole("button", { name: "Anordnen sperren" }));
     expect(screen.getByTestId("react-flow")).toHaveAttribute("data-nodes-draggable", "false");
+  });
+
+  it("locks dragging, connecting and selecting under a closed lock and leaves zoom and pan alone", () => {
+    canvas({});
+    const flow = screen.getByTestId("react-flow");
+    const navigation = flow.getAttribute("data-navigation");
+    fireEvent.click(screen.getByRole("button", { name: "Anordnen sperren" }));
+    expect(flow).toHaveAttribute("data-nodes-draggable", "false");
+    expect(flow).toHaveAttribute("data-nodes-connectable", "false");
+    expect(flow).toHaveAttribute("data-elements-selectable", "false");
+    expect(flow).toHaveAttribute("data-navigation", navigation);
+    fireEvent.click(screen.getByRole("button", { name: "Anordnen freigeben" }));
+    expect(flow).toHaveAttribute("data-nodes-draggable", "true");
+    expect(flow).toHaveAttribute("data-nodes-connectable", "true");
+    expect(flow).toHaveAttribute("data-elements-selectable", "true");
+  });
+
+  it("names the dock padlock by what it does and shows its state", () => {
+    canvas({});
+    const lock = screen.getByRole("button", { name: "Anordnen sperren" });
+    expect(lock).toHaveAttribute("aria-pressed", "false");
+    expect(lock).toHaveAttribute("title", "Anordnen sperren");
+    fireEvent.click(lock);
+    const locked = screen.getByRole("button", { name: "Anordnen freigeben" });
+    expect(locked).toHaveAttribute("aria-pressed", "true");
+    expect(locked).toHaveAttribute("title", "Anordnen freigeben");
   });
 });

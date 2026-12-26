@@ -47,25 +47,25 @@ target-specific locks under `distribution/`.
 
 Run commands from the repository root, not its parent workspace container.
 
-| Operation                | Command                                                                                                            | Scope                                                                                                              |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| JavaScript setup         | `npm ci`                                                                                                           | Committed npm dependency graph                                                                                     |
-| Python development setup | `python -m pip install -e . ruff==0.16.4`                                                                          | Selected Python 3.12 environment; see README setup instructions                                                    |
-| Browser setup            | `npx playwright install chromium`                                                                                  | Product/design browser tests and source PDF renderer                                                               |
-| Diagnostics              | `npm run doctor`                                                                                                   | Exact release runtime versions                                                                                     |
-| Complete local start     | `npm start`                                                                                                        | Python API and Vite, no implicit installation or build                                                             |
-| Frontend development     | `npm run dev`                                                                                                      | Vite only; API must already run on the configured target                                                           |
-| Format / check           | `npm run format` / `npm run check:format`                                                                          | Web, Python, documentation and Rust, matching scopes                                                               |
-| Rust format / check      | `npm run format:rust` / `npm run check:format:rust`                                                                | `cargo fmt --all` / `cargo fmt --all -- --check`                                                                   |
-| Static gates             | `npm run check`                                                                                                    | Contracts, architecture, design, design system, i18n, platform boundaries, formatting; includes quality-tool tests |
-| Production frontend      | `npm run build`                                                                                                    | Project static gates, TypeScript and Vite; writes tracked `dist/`                                                  |
-| Client unit tests        | `npm test`                                                                                                         | Vitest; separate from static gates                                                                                 |
-| Python tests             | `node tools/dev/python.mjs --needs quiltor -m unittest discover -s tests/python -t tests/python`                   | Set `PYTHONPATH=src`; use an interpreter with project dependencies                                                 |
-| Rust lint / tests        | `cargo clippy --locked --workspace --all-targets -- -D warnings` / `cargo test --locked --workspace --all-targets` | Native core, separate from `npm run check`                                                                         |
-| Product and design tests | `npm run test:e2e`                                                                                                 | Build first, start a fresh Python server on 8010; design suite starts its own Vite server                          |
-| Distribution contracts   | `npm run check:distribution`                                                                                       | Release profiles and source configuration                                                                          |
-| Release preflight        | `npm run release:preflight`                                                                                        | Exact toolchains and full applicable release gates, including packaging and containers                             |
-| Version preparation      | `npm run set-version -- patch`                                                                                     | Also `minor`, `major` or explicit increasing stable version; clean tree and preflight required                     |
+| Operation                | Command                                                                                                            | Scope                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| JavaScript setup         | `npm ci`                                                                                                           | Committed npm dependency graph                                                                                            |
+| Python development setup | `python -m pip install -e . ruff==0.16.4`                                                                          | Selected Python 3.12 environment; see README setup instructions                                                           |
+| Browser setup            | `npx playwright install chromium`                                                                                  | Product/design browser tests and source PDF renderer                                                                      |
+| Diagnostics              | `npm run doctor`                                                                                                   | Exact release runtime versions                                                                                            |
+| Complete local start     | `npm start`                                                                                                        | Python API and Vite, no implicit installation or build                                                                    |
+| Frontend development     | `npm run dev`                                                                                                      | Vite only; API must already run on the configured target                                                                  |
+| Format / check           | `npm run format` / `npm run check:format`                                                                          | Web, Python, documentation and Rust, matching scopes                                                                      |
+| Rust format / check      | `npm run format:rust` / `npm run check:format:rust`                                                                | `cargo fmt --all` / `cargo fmt --all -- --check`                                                                          |
+| Static gates             | `npm run check`                                                                                                    | Contracts, architecture, design, design system, i18n, platform boundaries, types, formatting; includes quality-tool tests |
+| Production frontend      | `npm run build`                                                                                                    | Project static gates, TypeScript and Vite; writes tracked `dist/`                                                         |
+| Client unit tests        | `npm test`                                                                                                         | Vitest; separate from static gates                                                                                        |
+| Python tests             | `node tools/dev/python.mjs --needs quiltor -m unittest discover -s tests/python -t tests/python`                   | Set `PYTHONPATH=src`; use an interpreter with project dependencies                                                        |
+| Rust lint / tests        | `cargo clippy --locked --workspace --all-targets -- -D warnings` / `cargo test --locked --workspace --all-targets` | Native core, separate from `npm run check`                                                                                |
+| Product and design tests | `npm run test:e2e`                                                                                                 | Build first, start a fresh Python server on 8010; design suite starts its own Vite server                                 |
+| Distribution contracts   | `npm run check:distribution`                                                                                       | Release profiles and source configuration                                                                                 |
+| Release preflight        | `npm run release:preflight`                                                                                        | Exact toolchains and full applicable release gates, including packaging and containers                                    |
+| Version preparation      | `npm run set-version -- patch`                                                                                     | Also `minor`, `major` or explicit increasing stable version; clean tree and preflight required                            |
 
 `npm run check` does not run client, backend, Rust or browser suites or the production build.
 Contributor gates are `npm run build` and `npm test`; add checks relevant to changed behavior.
@@ -125,10 +125,31 @@ after frontend source changes. CI compares tracked output; detecting newly gener
 assets remains pending. `/api/version` identifies the backend product version, not the loaded
 frontend. Deterministic frontend source-content metadata is not implemented yet.
 
-A version change reaching `main` triggers release building; an eligible successful build can
-trigger automatic publication. Release publication verifies the exact revision and artifact
+A push to `main` whose `VERSION` has no tag `v<VERSION>` triggers release building, with or
+without a version change; an eligible successful build can trigger automatic publication. Release publication verifies the exact revision and artifact
 digests and promotes existing artifacts without rebuilding. See
 [the release workflow boundary](../.github/workflows/README.md).
+
+### Before every release
+
+- [ ] **Run the llama conformance run** on the release branch and wait for it to pass:
+
+  ```bash
+  gh workflow run test.yml --ref <branch> -f llama_conformance=true -f full_matrix=false
+  ```
+
+  It fetches the pinned llama.cpp runtime with the product's own installer and, the same way, a
+  small test model (`bartowski/SmolLM2-135M-Instruct-GGUF`, about 145 MB, plus the 20 MB
+  runtime), not the model an author's setup loads. So it notices when GitHub or Hugging Face
+  serve these two from a host the allow-list in `install_manifest.py` does not name; a host used
+  only for the product's own model repository passes unseen. A release built against an outdated
+  list fails new installations with "the provider changed its download server".
+
+  Start it only with the user's approval. `test.yml` never starts it on its own;
+  `llama-conformance.yml` also starts by itself for a pull request that touches the paths it
+  lists. It is not a required check of any workflow and no workflow reads its result: this
+  checklist is what requires it. More in
+  [llama-server conformance](../.github/workflows/README.md#llama-server-conformance).
 
 ## Exceptions and pending work
 

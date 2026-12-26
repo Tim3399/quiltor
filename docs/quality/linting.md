@@ -7,18 +7,20 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs the 17 links that used to be one
-`&&` chain side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 24 links, once a single
+`&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
 
-- **Output.** Buffered per link and printed at the end in the fixed order of `LINKS`: a header
-  with status and duration for every link, the output of the red ones, and a summary naming
-  all red links. The exit code is 1 when any link is red; a red link no longer hides the ones
-  behind it.
-- **Why parallel is safe.** No link writes into the tree: the format links only check, ruff
-  and biome do not fix, and the `node --test` links write nothing. eslint, pyright and knip
-  keep their caches in separate places. The shared resource is the CPU, hence the cap.
+- **Output.** One line when a link starts and one when it ends, printed at once, so a link that
+  hangs can be named while it runs. The links' own output is buffered and printed at the end in
+  the fixed order of `LINKS`: a header with status and duration for every link, the output of
+  the red ones, and a summary naming all red links. The exit code is 1 when any
+  link is red; a red link no longer hides the ones behind it.
+- **Why parallel is safe.** No link writes into the sources: the format links only check, ruff
+  and biome do not fix, and the `node --test` links write nothing. eslint, pyright, knip and
+  tsc keep their caches in separate places (`tsc -b` emits nothing but its ignored
+  `*.tsbuildinfo`). The shared resource is the CPU, hence the cap.
 - **Tests.** `tools/dev/run-check.test.mjs` (fake links: all green, one red, several red, the
   cap) and a contract that `LINKS` equals the former chain, each link once, and that every
   link is an npm script. It runs with `test:tools`, which gained `tools/dev/*.test.mjs`:
@@ -33,8 +35,13 @@ overrides). Each link is still an npm script of its own, so one can be run alone
 
 **What it checks.** `biome lint` with Biome's `recommended` preset, on every file the `files`
 section of `biome.json` admits: TypeScript, JavaScript and CSS in `packages/`, `apps/`,
-`tests/`, `tools/` and `team/`. Warnings fail the gate as much as errors do
+`tests/` and `tools/`. Warnings fail the gate as much as errors do
 (`--error-on-warnings`); infos are reported and should be fixed too.
+
+**Files that are not checked.** `files.includes` in `biome.json` leaves out `team` and
+`docs/standards`: agent-team ships and generates those files (`team/.agent-team.json`), so a
+finding in them is fixed in agent-team, not here. `.prettierignore` leaves out the same two
+folders; `CLAUDE.md` is formatted like any other file.
 
 **How to run it.**
 
@@ -90,9 +97,11 @@ Exceptions, each with its reason where it is made:
 
 | Where                                                                | Audit                | Why                                                                                                                                                                                                         |
 | -------------------------------------------------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `release-publish.yml`, `workflow_run` trigger                        | `dangerous-triggers` | The hand-off from Release Build. The job re-reads the run through the API, requires `release.yml` on main at the current head, and only then checks out that SHA.                                           |
+| `release-publish.yml`, `workflow_run` trigger                        | `dangerous-triggers` | The hand-off from Release Build. The job re-reads the run through the API, requires `release.yml` on main at the current head, then checks out the event's own ref and fails unless it is that SHA.         |
 | `release.yml`, `release-context` checkout                            | `artipacked`         | Keeps the token to fetch `origin/main`; the job uploads no artifact. Written as `persist-credentials: true`.                                                                                                |
 | `visual-baselines-bootstrap.yml`, `bootstrap` checkout               | `artipacked`         | Pushes the generated baselines with that token; its upload takes only test results and the Vite log.                                                                                                        |
+| `test.yml`, `llama-conformance` call                                 | `self-repository`    | The pinned actionlint does not know the `$/` form zizmor suggests, and `workflow_contract.py` holds the job to exactly this call.                                                                           |
+| `release.yml`, `tests` call of `test.yml`                            | `self-repository`    | The same reason; `workflow_contract.py` (C-4) holds the call to exactly this path. Both ignores stand at the call, so moving it keeps them.                                                                 |
 | `.github/zizmor.yml`, seven lines of the Release Build manifest step | `template-injection` | `tests/python/test_release.py` asserts those `${{ }}` expressions literally. The values are this workflow's own validated job outputs. The ignores are by line, so moving the step makes zizmor fail again. |
 
 Everywhere else the findings were fixed: `persist-credentials: false` on every other
@@ -138,7 +147,7 @@ Rules switched off:
 ## shellcheck
 
 Lints every tracked `*.sh` (today the two macOS release scripts in
-`distribution/desktop/macos/direct/`).
+`distribution/desktop/macos/direct/` and two developer scripts in `tools/dev/`).
 
 - **Version:** 0.11.0, pinned with download URL and SHA-256 in `distribution/toolchains.json`.
 - **Run:** `npm run lint:shellcheck`. Local and CI behaviour as for actionlint.
@@ -289,18 +298,19 @@ No rule is switched off in the configuration.
 
 ### Suppressions
 
-There are nine, all `reportMissingImports`, all for imports of optional platform packages
-that are not installed where the check runs:
+In `src/quiltor` there are nine, all `reportMissingImports`, all for imports of optional
+platform packages that are not installed where the check runs:
 
 - Per line: `webview` in `hosts/desktop/app.py`, `hosts/desktop/bridge/api.py` and
   `infrastructure/pdf/hidden_window.py` (the `desktop` extra); `playwright` in
-  `infrastructure/pdf/system_browser.py` (the `browser-pdf` extra); `AppKit` in
+  `infrastructure/pdf/system_browser.py` (the `browser-pdf` extra); `System` in
+  `infrastructure/pdf/webview2.py` (Windows, pythonnet); `AppKit` in
   `infrastructure/platform/adapters/macos.py` (macOS only).
 - Per file, with `# pyright: reportMissingImports=false` and the reason above it, for
-  modules that are platform code throughout: `infrastructure/pdf/wkwebview.py` and
-  `infrastructure/pdf/page_numbers.py` (macOS, pyobjc), `infrastructure/pdf/webkitgtk.py`
-  (Linux, PyGObject), and `resources/sidecars/inference/mlx/bridge.py`, which runs only
-  inside the MLX sidecar's own environment.
+  modules that are platform code throughout: `infrastructure/pdf/wkwebview.py`
+  (macOS, pyobjc), `infrastructure/pdf/webkitgtk.py` (Linux, PyGObject), and
+  `resources/sidecars/inference/mlx/bridge.py`, which runs only inside the MLX sidecar's
+  own environment.
 
 ### In tests
 
@@ -348,12 +358,13 @@ code change) and the optional MLX runtime's pins,
   renderer calls `katex.renderToString`, and markdownlint never calls the renderer, so the
   major jump cannot change lint results. Remove the entry once micromark-extension-math accepts a
   fixed katex.
-  Also `minimatch` 11.0.1 (GHSA-g3hv-75wg-m249), pulled in by eslint 10.13.0 and
+  Also `minimatch` 11.0.10 (GHSA-g3hv-75wg-m249, later GHSA-3924-r96c-gp9w), pulled in by eslint 10.13.0 and
   @eslint/config-array, which declare `^10`; and `re2js` 2.8.7 (GHSA-gg6h-894w-4m9c), pulled
   in by markdownlint, which pins 2.8.6. eslint 10.14.0 and markdownlint-cli2 0.24.0 are the
   newest releases and still ask for the vulnerable ranges, so a bump cannot help. Both
   packages are dev-only (dist/ is unaffected); eslint and markdownlint results are compared
   before and after. Remove each entry once its parent accepts the fixed version.
+  `semver@6.3.1` is overridden to 6.3.2 (GHSA-rfgr-cjwv-66j6) in the same way.
 - **npm 10.9.8 and vitest:** npm 10.9.8 cannot resolve vitest 4.1.x (an Arborist
   `#loadPeerSet` error), so `npm install vitest@<version>` fails. The lock entries were set
   by hand; `npm ci`, `npm ls --all` and `npm install` accept the lock unchanged. It is an npm
@@ -553,7 +564,9 @@ It is part of `npm run check` and of the `frontend` CI job. Configuration is in
 
 **Files that are not linted.** `.claude/agents`, `.claude/output-styles` and `team/roles`:
 `team/sync.mjs` generates them from role sources, and `.prettierignore` skips them for the same
-reason. `tests/fixtures/manuscript-import/**` is excluded as well: German manuscripts the
+reason. `docs/standards/**` is shipped by agent-team (`team/.agent-team.json`) and fixed there, not
+here. `CLAUDE.md` is linted; only MD041 is off for it, in the file itself, because it opens with
+the generated `@AGENTS.md` import line instead of a heading. `tests/fixtures/manuscript-import/**` is excluded as well: German manuscripts the
 importer tests feed in as input, whose structure (a second `#` chapter, say) is deliberate.
 Nothing else is excluded; German texts pass because the rules look at structure, not at
 language.
@@ -587,6 +600,31 @@ the list is empty. When it was introduced it found two: an e-mail address in
 `COMMERCIAL.md` without `mailto:`, and a link into the ignored local `ai/` folder from
 `packages/client/src/design/README.md`, now a plain path.
 
+## Guards of the Python side
+
+`check:python-guards` runs two checks of the backend suite that a
+new file can break without touching a test: `path_filter.py check` (every tracked file falls in
+a group of `.github/test-paths.json` or is listed there as untested) and the isolation guard of
+`tests/python/test_isolation.py` (every module that `unittest discover` loads imports
+`_isolation` first). Both also run in the backend suite; here they are red before a merge that
+runs only the changed modules.
+
+## Local paths
+
+**No user paths in tracked files: `check:local-paths`.** The repository is public.
+`tools/quality/check_local_paths.mjs` reads every file `git ls-files` lists, binary files
+too (their bytes as latin1, reported per file), and fails on a user's home directory and on a
+link to a claude.ai page. A home directory is `Users` below a drive letter, an administrative
+share or a drive folder (`/c/Users`, also behind `/mnt`, `/cygdrive` or a Docker Desktop
+mount), `/Users/<name>` or `/home/<name>` at the start of a path or below `/Volumes/<disk>`,
+`/var` or `/export`, and `home/<name>` behind a WSL share; `Users` and `home` folders further
+down a path pass in text files; a binary file packs strings back to back and has no path
+start, so there every home marker counts. A test runs the check and the grep of the T-573
+brief over one corpus of spellings: whatever the grep finds, the check must report. Write
+`<repo>`, `<name>` or a path outside any home instead.
+Single lines that may match stand in `ALLOWLIST` in `tools/quality/local_paths.mjs`, each with
+its file, exact text and reason; an entry whose line is gone is red. Part of `npm run check`.
+
 ## knip
 
 [knip](https://knip.dev) 6 finds unused files, unused exports and exported types, and
@@ -615,7 +653,8 @@ audit configs to their `testDir`, `testMatch` and global setup files.
 | `playwright*.config.ts`, `vite*.config.ts`                               | A pattern, not a list, so a new config (for example an audit config) is covered without an edit.                                                                                           |
 | `packages/client/src/design/{primitives,components,patterns}/*/index.ts` | The design-system Public API. `check_design_public_api.mjs` requires every runtime export of a component in its `index.ts`, so these exports stay even when no product code uses them yet. |
 
-**Ignored.** `dist/**` is build output. The dependency `playwright` is resolved by the PDF
+**Ignored.** `dist/**` is build output. `team/mod/**` (`ignoreFiles`) is agent-team's team
+panel mod: the Claude app loads it from its `plugin.json`, so no import reaches it. The dependency `playwright` is resolved by the PDF
 sidecar from the runtime image's own lockfile (see the `Dockerfile`), not from this package.
 
 **Exports kept on purpose.** An export knip would report but something needs carries a
@@ -671,9 +710,9 @@ through the English typo it resembles (a German "style" is one keystroke from "s
    built-in `py`, `ts` or `json` only through file-name globs (`test_*.py`, `*.test.tsx`,
    `*.spec.ts`, `*.v[0-9].json`, ...); a path glob such as `tests/**` never matches.
 4. **`[files] extend-exclude`, whole files.** `locales/de/**` (the interface), `dist/**`
-   (build output), the generated agent files (`.claude/agents`, `.claude/output-styles`,
-   `team/roles`, the same list as `.prettierignore`), `team/**` (the agent-team tooling is
-   written in German), German documents (`README.md`, `DESIGN.md`, `docs/ERSTE-SCHRITTE.md`,
+   (build output), the generated agent files (`.claude/agents`, `.claude/output-styles`),
+   `team/**` and `docs/standards/**` (shipped
+   and generated by agent-team, fixed there), German documents (`README.md`, `DESIGN.md`, `docs/ERSTE-SCHRITTE.md`,
    `docs/design/FRONTEND_STYLEGUIDE.md`, `docs/plans/**`, `packages/client/src/design/README.md`),
    the German manuscripts under `tools/documentation` and `tools/evaluation`,
    `tests/fixtures/**`, the German texts of the test world (`tests/world/texts/*.de.mjs`) and

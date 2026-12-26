@@ -1,6 +1,7 @@
 /* The in-browser engine's panel in the assistant status view (T-61 part 7). */
+/* The same gap below as above: the sources section under it has no margin of its own (T-577). */
 .webllm-panel {
-  margin: var(--space-10) var(--space-12) 0;
+  margin: var(--space-10) var(--space-12);
 }
 .webllm-panel p {
   margin: var(--space-3) 0;

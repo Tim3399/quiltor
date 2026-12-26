@@ -17,6 +17,12 @@ class UnsupportedManuscriptContent(InvalidManuscriptFile):
     code = "manuscript_import.unsupported_content"
 
 
+class TrackedMoveManuscriptContent(UnsupportedManuscriptContent):
+    """A tracked move in the Word file, which the author can settle in Word itself."""
+
+    code = "manuscript_import.tracked_move"
+
+
 class InvalidManuscriptSelection(InvalidApplicationInput):
     code = "manuscript_import.invalid_selection"
 
@@ -45,5 +51,6 @@ __all__ = [
     "ManuscriptPreviewMismatch",
     "ManuscriptPublicationFailed",
     "ManuscriptWarningsUnacknowledged",
+    "TrackedMoveManuscriptContent",
     "UnsupportedManuscriptContent",
 ]

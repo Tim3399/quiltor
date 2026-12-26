@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
 import { toolbarRowFindings } from "../audit/support/toolbar-row";
-import { mockExampleWorld } from "./support/example-world";
+import { WORLD } from "../world/ids.generated";
+import type { WorldPart } from "../world/index.mjs";
+import { fulfillStoryWorld } from "./support/application-api";
+import { exampleWorldDocuments, mockExampleWorld } from "./support/example-world";
 import {
   closePlaceSheet,
   mockExpandedMapWorld,
@@ -8,10 +11,9 @@ import {
   selectMapChild,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { waitForSettledLayout } from "./support/layout-settled";
 import { expect, test } from "./support/transient-network";
-import { WORLD } from "../world/ids.generated";
-import type { WorldPart } from "../world/index.mjs";
 
 /*
  * Geometry invariants.
@@ -37,10 +39,7 @@ async function openWorld(
   page: Page,
   { theme = "light", include }: { theme?: "light" | "dark"; include?: readonly WorldPart[] } = {},
 ) {
-  await page.addInitScript((chosen) => {
-    localStorage.setItem("quiltor-theme", chosen);
-    localStorage.setItem("quiltor-interface-language", "de");
-  }, theme);
+  await presetGermanInterface(page, theme);
   await mockExampleWorld(page, include ? { include } : {});
   await page.goto("/?world=example-world");
   await expect(page.getByRole("contentinfo", { name: "Arbeitsstand" })).toBeVisible();
@@ -457,6 +456,41 @@ for (const workspace of workspaces) {
 }
 
 /*
+ * T-148 without a calendar (T-302): the test below carries the world's own calendar, whose
+ * long name fills the toolbar differently from the label of relative time. The toolbar is
+ * also measured without one, which is what a fresh world opens with. The calendar is taken
+ * out of the mocked world document only; the world itself stays as it is.
+ */
+test("Timeline: the toolbar without a calendar stays one row with a wider font", async ({
+  page,
+}) => {
+  await openWorld(page);
+  const { storyWorld } = exampleWorldDocuments();
+  await page.route("**/api/state*", (route) =>
+    route.request().method() === "GET"
+      ? fulfillStoryWorld(route, { ...storyWorld, timeSystem: undefined })
+      : route.fallback(),
+  );
+  await page.reload();
+  await expect(page.getByRole("contentinfo", { name: "Arbeitsstand" })).toBeVisible();
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  await expect(page.locator(".timeline-toolbar")).toBeVisible();
+  await expect(page.locator(".timeline-toolbar")).not.toContainText("Gezeitenrechnung");
+  // Test-only: roughly 15 percent wider text than Segoe UI, more than the macOS difference.
+  await page.addStyleTag({ content: WIDER_FONT });
+  const start = page.viewportSize() ?? { width: 1440, height: 900 };
+  const messages: string[] = [];
+  for (const width of TOOLBAR_WIDTHS.filter((candidate) => candidate <= start.width)) {
+    await page.setViewportSize({ width, height: start.height });
+    await waitForSettledLayout(page);
+    for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
+      messages.push(`${width}px: ${finding.message}`);
+    }
+  }
+  expect(messages).toEqual([]);
+});
+
+/*
  * T-148: the timeline toolbar was one row at 768px on Windows and Linux and two on macOS,
  * whose system font runs wider. A fix tuned to one font's widths breaks on the next, so this
  * forces text wider than macOS's onto the toolbar and asks for one row all the same.
@@ -721,11 +755,26 @@ test("Storyboard: a connection inside a group can be reached", async ({ page }) 
       `.react-flow__edge[data-id="${id}"] .react-flow__edge-interaction`,
     );
     if (!path) return null;
-    const point = path.getPointAtLength(path.getTotalLength() / 2);
     const screen = path.getScreenCTM();
     if (!screen) return null;
-    const at = point.matrixTransform(screen);
-    const hit = document.elementFromPoint(at.x, at.y);
+    // From the middle outwards, the first point where the connection itself is on top. A card's
+    // handle lies on the path at the card's own edge (the cards are small when the whole board
+    // is fitted onto a phone), and the middle of a short path can fall right on it: a handle is
+    // not what hides a connection. A group that covered the connection would hide every point,
+    // so no point would be found and the middle is measured, as before.
+    const total = path.getTotalLength();
+    let at = path.getPointAtLength(total / 2).matrixTransform(screen);
+    let hit = document.elementFromPoint(at.x, at.y);
+    for (let step = 0; step <= 16; step += 1) {
+      const fraction = 0.5 + (step % 2 === 0 ? 1 : -1) * Math.ceil(step / 2) * 0.04;
+      const candidate = path.getPointAtLength(total * fraction).matrixTransform(screen);
+      const element = document.elementFromPoint(candidate.x, candidate.y);
+      if (element?.closest(".react-flow__edge") && !element.closest(".react-flow__node")) {
+        at = candidate;
+        hit = element;
+        break;
+      }
+    }
     return {
       x: at.x,
       y: at.y,

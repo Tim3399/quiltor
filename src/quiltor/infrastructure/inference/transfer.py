@@ -19,6 +19,8 @@ from quiltor.infrastructure.inference.install_manifest import ArtifactManifest
 
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 MAX_REDIRECTS = 3
+# The longest a DNS name can be; what a redirect claims beyond that is cut.
+MAX_HOST_CHARS = 253
 MEGABYTE = 1024 * 1024
 
 # A bar that only exists while a terminal redraws it tells a `docker logs`
@@ -40,9 +42,38 @@ class TransferError(OSError):
     """
 
 
+class DownloadHostChangedError(ValueError):
+    """A download was redirected to a host the manifest does not trust.
+
+    Only for a host that is not on the list: every other refused redirect (too
+    many hops, no TLS, another port, credentials) is a plain ValueError.
+
+    Usually the provider moved its download servers (Hugging Face changed its
+    CDN host twice). Only an update of Quiltor's allow-list fixes that, so the
+    message says so instead of a bare policy violation. A ValueError still, so
+    existing callers keep treating it as a rejected artifact.
+    """
+
+    error_code = "download_host_changed"
+
+    def __init__(self, destination: str) -> None:
+        # Only the host leaves this class: path and query may hold a signature.
+        self.host = (urlsplit(destination).hostname or "")[:MAX_HOST_CHARS]
+        super().__init__(
+            "The provider's download server changed and Quiltor does not use it for "
+            "security reasons. Updating Quiltor fixes this. "
+            f"(Artifact redirect left its trusted HTTPS origins: {self.host})"
+        )
+
+
 def _describe(url: str, error: Exception) -> str:
     if not isinstance(error, urllib.error.HTTPError):
         return f"{url} is unreachable: {getattr(error, 'reason', error)}"
+    # urllib refuses a redirect to a scheme such as javascript: itself and quotes
+    # the whole target in its reason; the target and that response stay out.
+    reason, refused_redirect, _ = str(error.reason).partition(" - Redirection to url ")
+    if refused_redirect:
+        return f"HTTP {error.code} {reason} from {url} -- redirect to an unsupported URL"
     try:
         body = error.read(MAX_ERROR_DETAIL_BYTES).decode("utf-8", "replace")
     except Exception:  # noqa: BLE001 - a failed error body must not mask the failure
@@ -104,6 +135,9 @@ class _ArtifactRedirect(urllib.request.HTTPRedirectHandler):
             or parsed.password
             or _origin(destination) not in self._allowed
         ):
+            host = (parsed.hostname or "").rstrip(".")
+            if host and host not in {allowed for _, allowed, _ in self._allowed}:
+                raise DownloadHostChangedError(destination)
             raise ValueError("Artifact redirect left its trusted HTTPS origins.")
         return super().redirect_request(req, fp, code, msg, headers, destination)
 

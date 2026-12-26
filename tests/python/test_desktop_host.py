@@ -3,15 +3,34 @@
 import ast
 import base64
 import json
+import os
+import socket
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from typing import Any, cast
-from unittest.mock import MagicMock
+from typing import Any, ClassVar, cast
+from unittest.mock import MagicMock, patch
+
+import _isolation  # noqa: F401
 
 from quiltor.hosts.desktop import app
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
+from quiltor.hosts.desktop.bridge import (
+    BRIDGE_VERSION,
+    FILE_SAVE,
+    INVOKE,
+    SESSION_REOPEN,
+    NativeBridge,
+)
+from quiltor.modules.identity.service import LocalIdentity
+
+
+def _local_identity() -> LocalIdentity:
+    """The identity the desktop window runs with, minus the database."""
+    return LocalIdentity(
+        cast(Any, SimpleNamespace(local_owner_id="owner")), MagicMock(), MagicMock(), "T0KEN"
+    )
+
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 APP_SOURCE = REPO_ROOT / "src" / "quiltor" / "hosts" / "desktop" / "app.py"
@@ -122,7 +141,7 @@ class NativeBridgeTests(unittest.TestCase):
 
         self.assertEqual(NATIVE_BRIDGE_CONTRACT["version"], BRIDGE_VERSION)
         self.assertEqual(request["properties"]["version"]["const"], BRIDGE_VERSION)
-        self.assertEqual(request["properties"]["operation"]["const"], FILE_SAVE)
+        self.assertEqual(request["properties"]["operation"]["enum"], [FILE_SAVE, SESSION_REOPEN])
         self.assertEqual(set(request["required"]), {"version", "id", "operation", "payload"})
 
     def test_registered_request_and_success_fixtures_are_executable(self):
@@ -252,6 +271,160 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(unsupported["error"]["code"], "native_bridge.unsupported_operation")
         self.assertEqual(malformed["error"]["code"], "file.invalid_payload")
 
+    ORIGIN = "http://127.0.0.1:8843"
+
+    def _reopen(self, bridge: NativeBridge, payload: Any = None, **request: Any):
+        return bridge.invoke(
+            {
+                **_fixture("session-reopen-request.v1.json"),
+                "payload": {} if payload is None else payload,
+                **request,
+            }
+        )
+
+    def _home_bridge(self, open_code=lambda: "code", address: Any = ..., **keywords: Any):
+        """A bridge whose window shows `address` (the app's own page unless said otherwise)."""
+        bridge = NativeBridge(
+            self.capabilities, open_code=open_code, origin=self.ORIGIN, **keywords
+        )
+        shown = f"{self.ORIGIN}/" if address is ... else address
+        bridge.attach(SimpleNamespace(get_current_url=lambda: shown))
+        return bridge
+
+    def test_a_window_without_a_session_gets_a_fresh_open_code(self):
+        # T-460: the sign-in button of a window whose cookie is gone asks for this.
+        issued = iter(["first-code", "second-code"])
+        bridge = self._home_bridge(open_code=lambda: next(issued))
+
+        first = self._reopen(bridge)
+        second = self._reopen(bridge)
+
+        self.assertEqual(
+            first, _fixture("session-reopen-success.v1.json") | {"result": {"code": "first-code"}}
+        )
+        self.assertEqual(second["result"], {"code": "second-code"})
+
+    def test_session_reopen_refuses_a_payload_that_is_not_an_empty_object(self):
+        bridge = self._home_bridge()
+
+        for payload in ({"code": "x"}, [], "", 0, False):
+            with self.subTest(payload=payload):
+                response = bridge.invoke(
+                    {**_fixture("session-reopen-request.v1.json"), "payload": payload}
+                )
+                self.assertEqual(response["error"]["code"], "session.invalid_payload")
+        missing = _fixture("session-reopen-request.v1.json")
+        del missing["payload"]
+        self.assertEqual(bridge.invoke(missing)["error"]["code"], "native_bridge.invalid_request")
+        self.assertEqual(
+            bridge.invoke({**missing, "payload": None})["error"]["code"], "session.invalid_payload"
+        )
+
+    def test_session_reopen_has_its_own_version_check(self):
+        response = self._reopen(self._home_bridge(), version=2)
+
+        self.assertEqual(response["error"]["code"], "native_bridge.unsupported_version")
+        self.assertEqual(response["id"], _fixture("session-reopen-request.v1.json")["id"])
+
+    def test_session_reopen_without_a_source_of_codes_is_unavailable(self):
+        window = SimpleNamespace(get_current_url=lambda: f"{self.ORIGIN}/")
+        for bridge in (
+            NativeBridge(self.capabilities, origin=self.ORIGIN),
+            NativeBridge(self.capabilities, open_code=lambda: "", origin=self.ORIGIN),
+            NativeBridge(self.capabilities, open_code=lambda: "code"),
+        ):
+            bridge.attach(window)
+            self.assertEqual(
+                self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
+            )
+
+    def test_session_reopen_waits_for_the_window(self):
+        bridge = NativeBridge(self.capabilities, open_code=lambda: "code", origin=self.ORIGIN)
+
+        response = self._reopen(bridge)
+
+        self.assertEqual(response["error"]["code"], "native_bridge.not_ready")
+        self.assertTrue(response["error"]["retryable"])
+
+    def test_session_reopen_gives_no_code_to_a_foreign_document(self):
+        # F-460s1-3: pywebview injects the bridge into whatever the window loads.
+        issued: list[str] = []
+
+        def issue() -> str:
+            issued.append("code")
+            return "code"
+
+        for address in (
+            "https://example.org/",
+            "http://127.0.0.1:9999/",
+            "http://127.0.0.1:8843.example.org/",
+            "http://127.0.0.1:8843@example.org/",
+            "https://127.0.0.1:8843/",
+            "file:///tmp/dropped.html",
+            "about:blank",
+            "",
+            None,
+        ):
+            with self.subTest(address=address):
+                response = self._reopen(self._home_bridge(open_code=issue, address=address))
+                self.assertEqual(response["error"]["code"], "native_bridge.capability_unavailable")
+        self.assertEqual(issued, [], "a code was issued before the address was checked")
+
+    def test_session_reopen_gives_no_code_when_the_window_cannot_say_where_it_is(self):
+        def broken() -> str:
+            raise RuntimeError("no web view yet")
+
+        bridge = NativeBridge(self.capabilities, open_code=lambda: "code", origin=self.ORIGIN)
+        bridge.attach(SimpleNamespace(get_current_url=broken))
+
+        self.assertEqual(
+            self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
+        )
+        bridge.attach(SimpleNamespace())
+        self.assertEqual(
+            self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
+        )
+
+    def test_session_reopen_answers_from_any_page_of_the_app(self):
+        for address in (f"{self.ORIGIN}/", f"{self.ORIGIN}/#/figures", f"{self.ORIGIN}/?x=1"):
+            with self.subTest(address=address):
+                response = self._reopen(self._home_bridge(address=address))
+                self.assertEqual(response["result"], {"code": "code"})
+
+    def test_the_bridge_of_the_window_is_built_from_the_running_identity(self):
+        # F-460-1: what main() passes, pinned by what it calls; the code itself is proven below
+        # with the real identity, and the whole way in the window smoke (tests/desktop).
+        create = next(
+            node
+            for node in ast.walk(_main_function())
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "NativeBridge"
+        )
+        given = {keyword.arg: ast.unparse(keyword.value) for keyword in create.keywords}
+        self.assertEqual(given["open_code"], "bridge_open_code(web_application.identity)")
+        self.assertEqual(given["origin"], "bridge_origin(port)")
+
+    def test_the_open_code_of_the_bridge_is_one_the_identity_will_redeem_once(self):
+        identity = _local_identity()
+        source = app.bridge_open_code(identity)
+
+        assert source is not None
+        code = source()
+
+        self.assertNotEqual(code, identity.token, "the process token must not leave the process")
+        self.assertTrue(code)
+        self.assertTrue(identity._redeem_open_code(code))
+        self.assertFalse(identity._redeem_open_code(code))
+        self.assertNotEqual(source(), code)
+
+    def test_an_identity_without_codes_gives_the_bridge_none(self):
+        self.assertIsNone(app.bridge_open_code(SimpleNamespace()))
+
+    def test_the_origin_is_the_loopback_page_of_the_chosen_port(self):
+        self.assertEqual(app.bridge_origin(8843), self.ORIGIN)
+        self.assertTrue(app.owner_url(8843, SimpleNamespace()).startswith(f"{self.ORIGIN}/"))
+
     def test_the_next_export_starts_where_the_last_one_landed(self):
         folder = self.home / "Manuskripte"
         folder.mkdir()
@@ -271,3 +444,151 @@ class NativeBridgeTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _RecordingSocket:
+    """A socket that binds wherever it is asked and remembers its options."""
+
+    made: ClassVar[list["_RecordingSocket"]] = []
+
+    def __init__(self, *_args) -> None:
+        self.options: list[tuple[int, int, int]] = []
+        self.port = 0
+        _RecordingSocket.made.append(self)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        return None
+
+    def setsockopt(self, level, option, value) -> None:
+        self.options.append((level, option, value))
+
+    def bind(self, address) -> None:
+        self.port = address[1]
+
+    def getsockname(self):
+        return ("127.0.0.1", self.port)
+
+
+class UsualPortTests(unittest.TestCase):
+    """T-458: the usual port is asked for the way the server binds it, or it looks taken."""
+
+    def ask(self, os_name: str) -> list[tuple[int, int, int]]:
+        _RecordingSocket.made = []
+        with (
+            patch.object(app.os, "name", os_name),
+            patch.object(app.socket, "socket", _RecordingSocket),
+        ):
+            self.assertEqual(app._free_port(), app.DEFAULT_PORT)
+        return _RecordingSocket.made[0].options
+
+    def test_posix_asks_beside_the_last_windows_connections(self):
+        reuse = (socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.assertEqual(self.ask("posix"), [reuse])
+
+    def test_windows_does_not_share_the_port(self):
+        self.assertEqual(self.ask("nt"), [])
+
+    def test_it_matches_how_the_server_binds(self):
+        from quiltor.hosts.web.server import Server
+
+        self.assertEqual(Server.allow_reuse_address, os.name != "nt")
+
+    @unittest.skipIf(os.name == "nt", "TIME_WAIT beside a bind is a POSIX matter")
+    def test_a_port_with_connections_in_time_wait_is_still_the_usual_one(self):
+        """The server ends the connection first, as Quiltor's does, and so keeps TIME_WAIT."""
+        server = socket.socket()
+        server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        client = socket.create_connection(("127.0.0.1", port))
+        accepted, _ = server.accept()
+        accepted.close()
+        client.recv(1)
+        client.close()
+        server.close()
+        self.assertEqual(app._free_port(port), port)
+
+
+class _SystemPorts:
+    """Stands in for the system: names the given ports in turn when asked for port 0."""
+
+    def __init__(self, *named: int, taken: tuple[int, ...] = ()) -> None:
+        self.named = list(named)
+        self.taken = taken
+        self.held: set[int] = set()
+        self.held_at_request: list[set[int]] = []
+        self.sockets = 0
+        self.closed = 0
+
+    def socket(self, *_args) -> "_SystemPortSocket":
+        self.sockets += 1
+        return _SystemPortSocket(self)
+
+
+class _SystemPortSocket:
+    def __init__(self, system: _SystemPorts) -> None:
+        self.system = system
+        self.port = 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        self.system.closed += 1
+        self.system.held.discard(self.port)
+
+    def setsockopt(self, *_args) -> None:
+        return None
+
+    def bind(self, address) -> None:
+        port = address[1]
+        if port in self.system.taken:
+            raise OSError("in use")
+        if port == 0:
+            self.system.held_at_request.append(set(self.system.held))
+            port = self.system.named.pop(0)
+        self.port = port
+        self.system.held.add(port)
+
+    def getsockname(self):
+        return ("127.0.0.1", self.port)
+
+
+class BlockedPortTests(unittest.TestCase):
+    """T-509: a port the Fetch standard blocks never reaches the window."""
+
+    def ask(self, system: _SystemPorts, *preferred: int) -> int:
+        with patch.object(app.socket, "socket", system.socket):
+            return app._free_port(*preferred)
+
+    def test_a_blocked_port_is_passed_over_when_the_usual_one_is_taken(self):
+        system = _SystemPorts(10080, 50123, taken=(app.DEFAULT_PORT,))
+        self.assertEqual(self.ask(system), 50123)
+        self.assertEqual(system.closed, system.sockets)
+
+    def test_a_blocked_port_is_passed_over_on_a_retry(self):
+        system = _SystemPorts(10080, 50123)
+        self.assertEqual(self.ask(system, 0), 50123)
+        self.assertEqual(system.closed, system.sockets)
+
+    def test_rejected_ports_stay_bound_until_another_is_found(self):
+        system = _SystemPorts(6668, 6669, 50123)
+        self.assertEqual(self.ask(system, 0), 50123)
+        self.assertEqual(system.held_at_request, [set(), {6668}, {6668, 6669}])
+        self.assertEqual(system.held, set())
+
+    def test_the_search_ends_with_an_error_and_every_probe_closed(self):
+        blocked = sorted(app.BLOCKED_PORTS)
+        system = _SystemPorts(*blocked, taken=(app.DEFAULT_PORT,))
+        with self.assertRaisesRegex(RuntimeError, "Could not find a free local port"):
+            self.ask(system)
+        self.assertEqual(len(system.held_at_request), app.FREE_PORT_PROBES)
+        self.assertEqual(system.closed, system.sockets)
+        self.assertEqual(system.held, set())
+
+    def test_the_usual_port_is_not_blocked(self):
+        self.assertNotIn(app.DEFAULT_PORT, app.BLOCKED_PORTS)

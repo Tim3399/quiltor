@@ -17,7 +17,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -31,6 +30,7 @@ from typing import Any
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 sys.path.insert(0, str(HERE))
+from run_local_stack import free_port  # noqa: E402
 from run_scenarios import request  # noqa: E402
 
 FALLBACK = "Der sichere Leseschritt konnte nicht abgeschlossen werden."
@@ -90,12 +90,6 @@ def assistant_request(base: str, world_id: str, payload: dict, seconds: float) -
         job = request(base, path).get("job") or {}
 
 
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 def example_world(checkout: Path, generated: int) -> dict[str, Any]:
     world = json.loads(
         (checkout / "src/quiltor/resources/example_world/de.json").read_text(encoding="utf-8")
@@ -153,8 +147,24 @@ def summarize(result: dict[str, Any], stored: dict[str, Any], seconds: float) ->
             old = profile_text((stored.get(ident) or {}).get("profile"))
             if new:
                 shorter.append({"elementId": ident, "shorter": len(new) < len(old)})
+    extraction = result.get("extraction") or {}
     return {
         "seconds": round(seconds, 1),
+        # A world extraction that read only a part is no success (T-416). What is missing goes
+        # into the report without the author's text.
+        **(
+            {
+                "incomplete": True,
+                # The field every failed run carries, so no reader counts it as a success.
+                "error": "The extraction is incomplete.",
+                "missing": [
+                    {key: value for key, value in item.items() if key != "startsWith"}
+                    for item in extraction.get("missing") or []
+                ],
+            }
+            if extraction.get("complete") is False
+            else {}
+        ),
         "fallback": FALLBACK in message,
         "messageHead": message[:200],
         "budget": budget,

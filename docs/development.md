@@ -50,9 +50,9 @@ Among other things, the gates check:
 - architecture and platform boundaries and the public design-system API
 
 `npm run check` validates contracts, architecture, design rules, i18n, platform boundaries,
-and formatting. It runs the quality tools' own tests, but **does not run the client unit,
-Python backend, or browser suites**. `npm run build` additionally checks TypeScript and
-produces the web client; `npm test` runs the client unit tests.
+TypeScript types (`tsc -b`) and formatting. It runs the quality tools' own tests, but **does
+not run the client unit, Python backend, or browser suites**. `npm run build` repeats the type
+check and produces the web client; `npm test` runs the client unit tests.
 
 The product browser suite needs a Python server on **8010**:
 
@@ -85,7 +85,7 @@ Browser/E2E tests cover core workspaces, desktop/compact layouts, light/dark mod
 | `npm run check`                                         | All gates in a row, without building.                                                                                                                 |
 | `npm run doctor`                                        | Shows which of the four pinned runtimes deviates from `distribution/toolchains.json`. Without them, `npm run set-version` refuses the version change. |
 | `npm run probe -- "<expression>"`                       | Evaluates an expression in the running application and returns the result as JSON. Optional `--places`, `--storyboard`, `--compact` …                 |
-| `npm run mutate -- <file> --from X --to Y -- <command>` | Undoes a fix and checks whether the test notices. Success means the command fails.                                                                    |
+| `npm run mutate -- <file> --from X --to Y -- <command>` | Undoes a fix and checks whether the test notices. Success means the command passes without the change and fails with it.                              |
 
 `probe` measures through Playwright on purpose, not in the embedded browser window: a hidden
 window does not paint, no `ResizeObserver` fires there, and measurements taken there look like
@@ -102,8 +102,9 @@ node tools/dev/mutate.mjs <file> --from "<fixed text>" --to "<previous text>" --
 node tools/dev/baseline-sheet.mjs
 ```
 
-The mutation helper restores the file afterwards and succeeds only if the test command
-fails. The baseline contact sheet serves on port 4180. Platform-specific screenshots are
+The mutation helper runs the test command twice, first without the change, where it must pass
+(exit 5 if it does not), then with it, where it must fail. It restores the file afterwards.
+`--no-baseline` leaves the first run out; the verdict then says so. The baseline contact sheet serves on port 4180. Platform-specific screenshots are
 kept separately because font rasterisation differs; changed baselines need visual review.
 
 ## Language and internationalization
@@ -129,7 +130,7 @@ entry in [`locales/index.ts`](../locales/index.ts). No other registry or UI code
 the i18n check automatically enforces directory-to-registry parity. See
 [`CONTRIBUTING.md`](../CONTRIBUTING.md).
 
-The seven README screenshots come from a fixed example world at 1440 × 900 pixels, taken in German and in English, each language with its own interface and its own example world: the base of the test world in `tests/world/`, as shipped in `src/quiltor/resources/example_world/` (`npm run world:update` writes it). They are retaken automatically with every release: `npm run set-version` starts an isolated server for it and writes `docs/screenshots/<language>/manifest.json` per language (version, a checksum per image, a checksum of the script and demo data); the release preflight and `npm run check` refuse images that do not match `VERSION`. By hand:
+The eleven README screenshots come from a fixed example world at 1440 × 900 pixels, taken in German and in English, each language with its own interface and its own example world: the base of the test world in `tests/world/`, as shipped in `src/quiltor/resources/example_world/` (`npm run world:update` writes it). They are retaken automatically with every release: `npm run set-version` starts an isolated server for it and writes `docs/screenshots/<language>/manifest.json` per language (version, a checksum per image, a checksum of the script and demo data); the release preflight and `npm run check` refuse images that do not match `VERSION`. By hand:
 
 ```bash
 npm run screenshots:readme

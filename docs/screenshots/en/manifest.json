@@ -1,22 +1,22 @@
 {
-  "version": "3.26.0",
-  "platform": "win32",
+  "version": "3.26.3",
+  "platform": "linux",
   "viewport": {
     "width": 1440,
     "height": 900
   },
-  "inputs": "51b76b7acbd6ec18b796d644425e50e5a0c24dcad98dccba00c8de254be6cf31",
+  "inputs": "bbb4414b40767e03bd9349506a438c5ac01da798389ee0796c59b9ddedeb8630",
   "images": {
-    "manuscript.png": "c5c67cef800af8969634bbdb2e7f210f4bfc082c625dbe13d84e6b328c99ad09",
-    "world-graph.png": "5c4124fbd23172635ef7a9708008305d3306df0bb99de6baad10f177da4b6ab2",
-    "timeline-playback.png": "8c42a798adac3f83d668e76f0162c30cae62fa1655a6f0836427e6975d944ae9",
-    "timeline-manager.png": "0583d3222bacd698cece064322f3c62e8c8137ec32ec8f9954ecce43afd870ba",
-    "timeline-calendar.png": "45d5d04a852863f5c2c816e9b1d5070bd8bc0ae73efa320f8592e44ea10b3e11",
-    "places.png": "d414656c2e2c19b944856b3535a896d0e7a23991c53924ae235f22acc52fd215",
-    "places-map.png": "b6646b835aa786de7ca146521fb4e5539aaf21a92352f0fddd16f53a824833c8",
-    "storyboard.png": "0ee8677005b481bf20eb2cd277cd56f35de48d0267f0754883cbbadb8342b86e",
-    "shared-notes.png": "5157560406fb373a16c84f8e51eaf0c0fe08f07b3cfeeb828815f56776909bbd",
-    "search.png": "b5994e7afdc3ff339977489f0a7eaf8bef889765540afa205248ca3a87443817",
-    "versions.png": "827530293d39f83e249a8c8e356fcda05c811c13dde4dda06fd0c8962bbf4576"
+    "manuscript.png": "e5b9690705ab1be02c157c753cacd203a9e459f3202161072aec10d53489381a",
+    "world-graph.png": "b7a22d4774660142f52b9d925c27069e8f3afabd7185b74d3810c68628e62644",
+    "timeline-playback.png": "2d6f4efc3373603ac48c2c0998aa9b273ce6b01af97e7d54b16e38eddeaca1ed",
+    "timeline-manager.png": "ccad84815c62f8a19332f58048c1ba2628aa22d444504e45de6c8a29a6a073b7",
+    "timeline-calendar.png": "60dc239dce4360816356643dfdd3c5a536e88e67d6b7792564b338f0ecaeea14",
+    "places.png": "69e1a27bad3f42607b5860a238ea5b23afa6ebd41b9ac23dd6238d912b280f2c",
+    "places-map.png": "d5295d7f3246c5eac81122c7a3480c0cbc6ed8491fb9235a34ae46bd15e18c79",
+    "storyboard.png": "54c81620381be2a6527b182ca163e7ab5b3404dc39674325efce57c2d5d7d2c6",
+    "shared-notes.png": "8c297836f9fa62d2c14ace205212dc6a485992771320f228db50810db6099222",
+    "search.png": "03320e61c41e03166aa44a409b59dfd0ae1b7d2351717da9b40656d6886cfb4c",
+    "versions.png": "3fb73d5fe4aa36652acce9cb413560bc4f4c63232ed9fefea932ca471dc46183"
   }
 }

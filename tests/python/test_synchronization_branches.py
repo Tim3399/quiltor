@@ -16,6 +16,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupGatewayError, WorldBackupContext
 from quiltor.application.backups.errors import BackupEndpointNotConfigured
 from quiltor.application.synchronization import (
@@ -120,7 +122,11 @@ class Harness:
         return copy.deepcopy(source[kind])
 
     def _restore(
-        self, context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None
+        self,
+        context: WorldBackupContext,
+        entry: dict[str, Any],
+        fetch: Any = None,
+        **_options: Any,
     ) -> dict[str, Any]:
         if context.database != LOCAL_DATABASE:
             # Staging reads one blob twice; the second read must come from the cache.
@@ -304,6 +310,16 @@ class PendingAcknowledgementTests(unittest.TestCase):
         harness.worlds.finalize_restore.assert_called_once_with(
             "harbour", "owner", {"manuscript": 4}
         )
+
+    def test_a_pull_this_version_wrote_is_acknowledged_without_finalizing_again(self) -> None:
+        for restored, calls in ((True, 0), (False, 1)):
+            with self.subTest(restored=restored):
+                harness = Harness()
+                harness.worlds.is_restored.return_value = restored
+                self.pending_pull(harness, restoreId="pull-1")
+                self.assertEqual(harness.status()["state"], "synced")
+                harness.worlds.is_restored.assert_called_once_with("harbour", "pull-1")
+                self.assertEqual(harness.worlds.finalize_restore.call_count, calls)
 
     def test_a_pull_whose_content_differs_stays_pending(self) -> None:
         harness = Harness()
@@ -532,8 +548,11 @@ class PullTests(unittest.TestCase):
     def test_an_invalid_remote_document_is_refused_before_any_change(self) -> None:
         harness = self.remote_pending()
         harness.remote_documents["figures"] = {"nodes": "not a list", "edges": []}
-        with self.assertRaises(ValueError):
+        # An invalid answer of the server since F-538-4, for what the document check refused.
+        with self.assertRaises(SyncGatewayFailure) as caught:
             harness.sync()
+        self.assertEqual(caught.exception.code, "sync.invalid_response")
+        self.assertIsInstance(caught.exception.__cause__, ValueError)
         harness.history.commit.assert_not_called()
 
     def test_no_safety_snapshot_is_a_gateway_failure(self) -> None:
@@ -553,7 +572,7 @@ class PullTests(unittest.TestCase):
     def test_restored_content_that_differs_is_rolled_back(self) -> None:
         harness = self.remote_pending()
         before = copy.deepcopy(harness.local)
-        harness.history.restore.side_effect = lambda context, entry, fetch=None: (
+        harness.history.restore.side_effect = lambda context, entry, fetch=None, **_options: (
             harness._restore(context, entry, fetch),
             context.database == LOCAL_DATABASE
             and entry is REMOTE_ENTRY
@@ -567,14 +586,16 @@ class PullTests(unittest.TestCase):
 
     def test_a_failed_rollback_with_the_target_content_needs_a_reload(self) -> None:
         harness = self.remote_pending()
-        harness.worlds.finalize_restore.side_effect = RuntimeError("finalize")
 
         def restore(
-            context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None
+            context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None, **_options: Any
         ) -> dict[str, Any]:
             if context.database == LOCAL_DATABASE and entry is SAFETY_ENTRY:
                 raise RuntimeError("rollback")
-            return harness._restore(context, entry, fetch)
+            result = harness._restore(context, entry, fetch)
+            if context.database == LOCAL_DATABASE and entry is REMOTE_ENTRY:
+                raise RuntimeError("after the world was written")
+            return result
 
         harness.history.restore.side_effect = restore
         result = harness.sync()
@@ -585,16 +606,17 @@ class PullTests(unittest.TestCase):
 
     def test_a_failed_rollback_with_other_content_requires_recovery(self) -> None:
         harness = self.remote_pending()
-        harness.worlds.finalize_restore.side_effect = lambda *_: (
-            harness.edit_locally() or (_ for _ in ()).throw(RuntimeError("finalize"))
-        )
 
         def restore(
-            context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None
+            context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None, **_options: Any
         ) -> dict[str, Any]:
             if context.database == LOCAL_DATABASE and entry is SAFETY_ENTRY:
                 raise RuntimeError("rollback")
-            return harness._restore(context, entry, fetch)
+            result = harness._restore(context, entry, fetch)
+            if context.database == LOCAL_DATABASE and entry is REMOTE_ENTRY:
+                harness.edit_locally()
+                raise RuntimeError("after the world was written")
+            return result
 
         harness.history.restore.side_effect = restore
         with self.assertRaises(SyncGatewayFailure) as caught:
@@ -605,15 +627,17 @@ class PullTests(unittest.TestCase):
 
     def test_a_failed_rollback_that_cannot_be_verified_requires_recovery(self) -> None:
         harness = self.remote_pending()
-        harness.worlds.finalize_restore.side_effect = RuntimeError("finalize")
 
         def restore(
-            context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None
+            context: WorldBackupContext, entry: dict[str, Any], fetch: Any = None, **_options: Any
         ) -> dict[str, Any]:
             if context.database == LOCAL_DATABASE and entry is SAFETY_ENTRY:
                 harness.docs.load.side_effect = OSError("database gone")
                 raise RuntimeError("rollback")
-            return harness._restore(context, entry, fetch)
+            result = harness._restore(context, entry, fetch)
+            if context.database == LOCAL_DATABASE and entry is REMOTE_ENTRY:
+                raise RuntimeError("after the world was written")
+            return result
 
         harness.history.restore.side_effect = restore
         with self.assertRaises(SyncGatewayFailure) as caught:

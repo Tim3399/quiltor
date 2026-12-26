@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sqlite3
 import uuid
 from datetime import UTC, datetime
@@ -24,7 +23,9 @@ from quiltor.application.manuscript_import import (
     ParsedUnitManuscript,
 )
 from quiltor.application.worlds import WorldSummary
+from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.domain.manuscript.tree import flatten_tree, validate_tree
+from quiltor.domain.text_offsets import utf16_length
 from quiltor.infrastructure.importing.docx import parse_docx, parse_docx_units
 from quiltor.infrastructure.importing.text_formats import parse_markdown_units, parse_text_units
 from quiltor.infrastructure.persistence.sqlite import (
@@ -36,6 +37,7 @@ from quiltor.infrastructure.persistence.sqlite import (
 )
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
 
 class SQLiteManuscriptImportRepository:
@@ -47,6 +49,19 @@ class SQLiteManuscriptImportRepository:
         parsed = parse_docx(file_name, content)
         chosen_title, chosen = _selection(parsed, selection)
         return _public_preview(file_name, digest, parsed, chosen_title, chosen)
+
+    def exists(self, request_id: str, owner_sub: str) -> bool:
+        """Whether the world of this request id is already there, for this account.
+
+        Only a yes or no: `publish` decides what to do with it, with the data in hand. A
+        request id that is no UUID has no world; `publish` refuses it.
+        """
+        try:
+            normalized = _normalize_request_id(request_id)
+        except ValueError:
+            return False
+        world_id = _world_id_of_request(owner_sub, normalized)
+        return world_catalog.world_db_path(world_id, paths=self.paths).exists()
 
     def preview_v2(self, file_name: str, content: bytes, selection: Any = None) -> dict:
         digest = hashlib.sha256(content).hexdigest()
@@ -66,26 +81,12 @@ class SQLiteManuscriptImportRepository:
         request_id: str,
         owner_sub: str,
     ) -> dict[str, str]:
-        digest = hashlib.sha256(content).hexdigest()
-        if not isinstance(source_sha256, str) or source_sha256 != digest:
-            raise ManuscriptPreviewMismatch("The source digest differs from the reviewed preview.")
-        try:
-            normalized_request_id = str(uuid.UUID(request_id))
-        except (AttributeError, TypeError, ValueError) as error:
-            raise InvalidManuscriptSelection("The request id must be a UUID string.") from error
+        digest, normalized_request_id = _reviewed_request(content, source_sha256, request_id)
         parsed = parse_docx(file_name, content)
         selected_title, selected = _selection(
             parsed, {"title": title, "chapters": chapters}, require_selection=True
         )
-        acknowledged = _acknowledgments(acknowledged_warnings)
-        warning_codes = {warning["code"] for warning in parsed.warnings}
-        missing = sorted(warning_codes - acknowledged)
-        unexpected = sorted(acknowledged - warning_codes)
-        if missing or unexpected:
-            raise ManuscriptWarningsUnacknowledged(
-                "Warning acknowledgments do not match the preview.",
-                params={"warnings": missing, "unexpected": unexpected},
-            )
+        acknowledged = _acknowledgments(acknowledged_warnings, parsed.warnings)
         preview = _public_preview(file_name, digest, parsed, selected_title, selected)
         fingerprint = _fingerprint(
             {
@@ -93,7 +94,7 @@ class SQLiteManuscriptImportRepository:
                 "sourceSha256": digest,
                 "title": selected_title,
                 "chapters": chapters,
-                "acknowledgedWarnings": sorted(acknowledged),
+                "acknowledgedWarnings": acknowledged,
             }
         )
         return self._publish_selected(
@@ -121,27 +122,13 @@ class SQLiteManuscriptImportRepository:
         request_id: str,
         owner_sub: str,
     ) -> dict[str, str]:
-        digest = hashlib.sha256(content).hexdigest()
-        if not isinstance(source_sha256, str) or source_sha256 != digest:
-            raise ManuscriptPreviewMismatch("The source digest differs from the reviewed preview.")
-        try:
-            normalized_request_id = str(uuid.UUID(request_id))
-        except (AttributeError, TypeError, ValueError) as error:
-            raise InvalidManuscriptSelection("The request id must be a UUID string.") from error
+        digest, normalized_request_id = _reviewed_request(content, source_sha256, request_id)
         parsed = _parse_v2(file_name, content)
         selected_title, selected = _selection_v2(
             parsed, {"title": title, "chapters": chapters}, require_selection=True
         )
         _build_structure(selected, [f"preview-{index}" for index in range(len(selected))])
-        acknowledged = _acknowledgments(acknowledged_warnings)
-        warning_codes = {warning["code"] for warning in parsed.warnings}
-        missing = sorted(warning_codes - acknowledged)
-        unexpected = sorted(acknowledged - warning_codes)
-        if missing or unexpected:
-            raise ManuscriptWarningsUnacknowledged(
-                "Warning acknowledgments do not match the preview.",
-                params={"warnings": missing, "unexpected": unexpected},
-            )
+        acknowledged = _acknowledgments(acknowledged_warnings, parsed.warnings)
         preview = _public_preview_v2(file_name, digest, parsed, selected_title, selected)
         fingerprint = _fingerprint(
             {
@@ -150,7 +137,7 @@ class SQLiteManuscriptImportRepository:
                 "sourceSha256": digest,
                 "title": selected_title,
                 "chapters": chapters,
-                "acknowledgedWarnings": sorted(acknowledged),
+                "acknowledgedWarnings": acknowledged,
             }
         )
         return self._publish_selected(
@@ -182,7 +169,7 @@ class SQLiteManuscriptImportRepository:
         protocol_version,
         format_name,
     ):
-        world_id = hashlib.sha256(f"{owner_sub}\0{normalized_request_id}".encode()).hexdigest()[:32]
+        world_id = _world_id_of_request(owner_sub, normalized_request_id)
         self.paths.worlds.mkdir(parents=True, exist_ok=True)
         final = world_catalog.world_db_path(world_id, paths=self.paths)
         if final.exists():
@@ -231,6 +218,7 @@ class SQLiteManuscriptImportRepository:
                 )
                 database.execute("DELETE FROM meta WHERE key='backup_endpoint'")
                 database.execute("DELETE FROM meta WHERE key='deleted_at'")
+                database.execute("DELETE FROM meta WHERE key='purge_started'")
                 integrity = database.execute("PRAGMA quick_check").fetchall()
                 if [row[0] for row in integrity] != ["ok"]:
                     raise RuntimeError("Staged manuscript database failed integrity validation.")
@@ -264,11 +252,20 @@ class SQLiteManuscriptImportRepository:
                 or (protocol_version == 2 and loaded.get("structure") != state.get("structure"))
             ):
                 raise RuntimeError("Staged manuscript did not round trip.")
+            # A hard link where there is one; where there is none a rename or an exclusive
+            # claim (`world_request`). Never a write onto a world that exists.
             try:
-                os.link(staged, final)
-            except FileExistsError:
+                published = publish_exclusively(staged, final)
+            except WorldRequestClaimed:
+                # Without hard links another publisher holds the claim; it may have finished
+                # meanwhile, so look for its world before giving up.
+                if not final.exists():
+                    raise
+                published = False
+            if not published:
                 return self._existing(final, owner_sub, normalized_request_id, fingerprint).public()
         except (
+            WorldRequestClaimed,
             ConflictingManuscriptRequest,
             InvalidManuscriptSelection,
             ManuscriptPreviewMismatch,
@@ -293,7 +290,8 @@ class SQLiteManuscriptImportRepository:
                     database.execute(
                         "SELECT key,value FROM meta WHERE key IN ("
                         "'world_title','owner_sub','manuscript_import_request_id',"
-                        "'manuscript_import_fingerprint','manuscript_import_created_at')"
+                        "'manuscript_import_fingerprint','manuscript_import_created_at',"
+                        "'deleted_at')"
                     ).fetchall()
                 )
         except sqlite3.Error as error:
@@ -308,11 +306,40 @@ class SQLiteManuscriptImportRepository:
             raise ConflictingManuscriptRequest(
                 "This request id was already used for different import data."
             )
+        if values.get("deleted_at"):
+            # The author has put the world in the trash since: answering with it would hand
+            # back a world that cannot be opened. The client takes a new request id (T-431).
+            raise WorldRequestClaimed("The world of this request is in the trash.")
         updated = (
             values.get("manuscript_import_created_at")
             or datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat()
         )
         return WorldSummary(path.stem, values.get("world_title", ""), "", updated)
+
+
+def _normalize_request_id(request_id: Any) -> str:
+    """The one spelling of a request id, which is a UUID: ValueError when it is none."""
+    try:
+        return str(uuid.UUID(request_id))
+    except (AttributeError, TypeError, ValueError) as error:
+        raise ValueError("The request id must be a UUID string.") from error
+
+
+def _reviewed_request(content: bytes, source_sha256: Any, request_id: Any) -> tuple[str, str]:
+    """The digest of the source, which is the one the preview showed, and the request's id."""
+    digest = hashlib.sha256(content).hexdigest()
+    if not isinstance(source_sha256, str) or source_sha256 != digest:
+        raise ManuscriptPreviewMismatch("The source digest differs from the reviewed preview.")
+    try:
+        return digest, _normalize_request_id(request_id)
+    except ValueError as error:
+        raise InvalidManuscriptSelection("The request id must be a UUID string.") from error
+
+
+def _world_id_of_request(owner_sub: str, normalized_request_id: str) -> str:
+    """The id of the world a request makes. exists and publish both ask here, so they cannot
+    drift apart (T-431)."""
+    return hashlib.sha256(f"{owner_sub}\0{normalized_request_id}".encode()).hexdigest()[:32]
 
 
 def _selection(parsed: ParsedManuscript, value: Any, *, require_selection: bool = False):
@@ -385,7 +412,7 @@ def _merge_group(parsed: ParsedManuscript, indexes: list[int], title: str) -> di
                         "kind": mark["kind"],
                     }
                 )
-            offset += _utf16_len(text)
+            offset += utf16_length(text)
     body = "".join(body_parts)
     return {
         "sourceIndexes": list(indexes),
@@ -541,7 +568,7 @@ def _merge_units(parsed, indexes, title, folder_path):
             }
             for mark in unit.marks
         )
-        offset += _utf16_len(unit.text)
+        offset += utf16_length(unit.text)
     return {
         "sourceIndexes": list(indexes),
         "title": title,
@@ -667,14 +694,23 @@ def _build_structure(chapters, chapter_ids):
     return structure
 
 
-def _acknowledgments(value: Any) -> set[str]:
+def _acknowledgments(value: Any, warnings) -> list[str]:
+    """The acknowledged codes, sorted: exactly those of the warnings the preview showed."""
     if (
         not isinstance(value, list)
         or any(not isinstance(code, str) or code not in WARNING_CODES for code in value)
         or len(value) != len(set(value))
     ):
         raise ManuscriptWarningsUnacknowledged("Warning acknowledgments are invalid.")
-    return set(value)
+    warning_codes = {warning["code"] for warning in warnings}
+    missing = sorted(warning_codes - set(value))
+    unexpected = sorted(set(value) - warning_codes)
+    if missing or unexpected:
+        raise ManuscriptWarningsUnacknowledged(
+            "Warning acknowledgments do not match the preview.",
+            params={"warnings": missing, "unexpected": unexpected},
+        )
+    return sorted(value)
 
 
 def _canonical_marks(marks: list[dict]) -> list[dict]:
@@ -691,10 +727,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
 def _fingerprint(value: dict) -> str:
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _utf16_len(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
 
 
 def _word_count(value: str) -> int:

@@ -9,6 +9,7 @@ import {
   formatPrelude,
   formatReport,
   LINKS,
+  main,
   planPrelude,
   RUST_LINKS,
   RUST_PRELUDE,
@@ -21,7 +22,9 @@ const pkg = JSON.parse(
 );
 
 // The chain `check` was before it became a runner: v3.22.1, 17 links; check:readme-screenshots joined
-// in v3.25.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens in v3.26.0 (T-175).
+// in v3.25.0, check:icons in v3.26.0, check:markdown-links in v3.26.0 (T-173), check:keycloak-tokens
+// in v3.26.0 (T-175), check:local-paths in v3.27.0 (T-573), check:types in v3.27.0 (T-375),
+// check:python-guards in v3.27.0 (T-636).
 const FORMER_CHAIN = [
   "check:contracts",
   "check:architecture",
@@ -31,6 +34,8 @@ const FORMER_CHAIN = [
   "check:i18n",
   "check:readme-screenshots",
   "check:platform",
+  "check:python-guards",
+  "check:types",
   "check:icons",
   "lint:biome",
   "lint:eslint",
@@ -41,6 +46,7 @@ const FORMER_CHAIN = [
   "lint:stylelint",
   "lint:markdown",
   "check:markdown-links",
+  "check:local-paths",
   "lint:knip",
   "lint:typos",
   "test:tools",
@@ -105,6 +111,55 @@ test("never runs more links at once than allowed", async () => {
   assert.equal(peak, 2);
 });
 
+test("every step is named when it starts and when it ends, not only at the end (T-511)", async () => {
+  const said = [];
+  let finishB;
+  const b = new Promise((resolve) => {
+    finishB = resolve;
+  });
+  const running = runCheck(["a", "b", ...RUST_LINKS], {
+    runStep: async () => ({ code: 0, output: "" }),
+    runLink: async (link) => {
+      if (link === "b") await b;
+      return { code: link === "a" ? 1 : 0, output: `${link} output\n` };
+    },
+    jobs: 2,
+    say: (line) => said.push(line.replace(/\d+\.\d+s/, "0.0s")),
+  });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  // b still runs: it is the one link with a start and no end.
+  assert.deepEqual(said, [
+    "check: start prelude: rust toolchain",
+    "check: end   prelude: rust toolchain -- ok (0.0s)",
+    "check: start a",
+    "check: start b",
+    "check: end   a -- FAILED (0.0s)",
+    "check: start check:format",
+    "check: end   check:format -- ok (0.0s)",
+  ]);
+  finishB();
+  const { results, prelude } = await running;
+  assert.equal(said.at(-1), "check: end   b -- ok (0.0s)");
+  // The report and the exit code are the same as without the lines.
+  assert.equal(exitCode(results, prelude), 1);
+  assert.match(formatReport(results, 0), /^=== a -- FAILED .*\na output\n=== b -- ok/);
+});
+
+test("main prints every start and end before the report and returns the exit code (T-511)", async () => {
+  const printed = [];
+  const code = await main({
+    links: ["a", "b"],
+    runLink: fake({ b: 1 }),
+    runStep: () => assert.fail("no cargo link, no prelude"),
+    print: (text) => printed.push(text),
+  });
+  assert.equal(code, 1);
+  assert.equal(printed[0], "check: start a");
+  const count = (start) => printed.filter((text) => text.startsWith(start)).length;
+  assert.deepEqual([count("check: start "), count("check: end ")], [2, 2]);
+  assert.match(printed.at(-1), /^=== a -- ok[\s\S]*b broke[\s\S]*1 of 2 links red/);
+});
+
 test("QUILTOR_CHECK_JOBS overrides the default job count", () => {
   assert.equal(defaultJobs({ QUILTOR_CHECK_JOBS: "3" }), 3);
   assert.ok(defaultJobs({}) >= 1);
@@ -113,6 +168,20 @@ test("QUILTOR_CHECK_JOBS overrides the default job count", () => {
 test("LINKS are the former chain, each exactly once", () => {
   assert.deepEqual(LINKS, FORMER_CHAIN);
   assert.equal(new Set(LINKS).size, LINKS.length);
+});
+
+test("check type-checks every TypeScript project, as the build does (T-375)", () => {
+  assert.ok(LINKS.includes("check:types"), "check:types is not a link of check");
+  assert.equal(pkg.scripts["check:types"], "tsc -b");
+  assert.match(pkg.scripts.build, /&& tsc -b &&/);
+});
+
+test("check:python-guards runs the path coverage and the isolation guard (T-636)", () => {
+  const python = "node tools/dev/python.mjs --needs quiltor";
+  assert.deepEqual(pkg.scripts["check:python-guards"].split(" && "), [
+    `${python} distribution/tooling/path_filter.py check`,
+    `${python} -m unittest tests.python.test_isolation.EveryModuleIsIsolatedTests`,
+  ]);
 });
 
 test("package.json: `check` is the runner and every link is an npm script", () => {

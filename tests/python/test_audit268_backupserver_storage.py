@@ -23,6 +23,8 @@ import unittest.mock
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backup_manifest import (
     BackupContractError,
     build_manifest_files,

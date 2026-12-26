@@ -5,6 +5,7 @@ import { BookContent } from "./BookContent";
 import { loadBookFont } from "./bookFonts";
 import { resolveBookLayout } from "./bookLayout";
 import { annotateBookPages, type BookPage, bookStyles } from "./bookPagination";
+import { framesWhileHidden } from "./framesWhileHidden";
 import type { Manuscript } from "./model";
 import "./BookDocument.css";
 import "./PrintDocument.css";
@@ -89,8 +90,19 @@ export function BookDocument({
             stage.setAttribute("aria-hidden", "true");
             stage.style.width = `${settings.pageWidthMm}mm`;
             document.body.append(stage);
-            previewer = new Previewer();
-            await previewer.preview(source, [{ [document.baseURI]: bookStyles(settings) }], stage);
+            // A hidden page gets no animation frames, and Paged.js waits for them; it reads
+            // the function when the Previewer is built (T-459, the desktop's print window).
+            const restoreFrames = framesWhileHidden();
+            try {
+              previewer = new Previewer();
+              await previewer.preview(
+                source,
+                [{ [document.baseURI]: bookStyles(settings) }],
+                stage,
+              );
+            } finally {
+              restoreFrames();
+            }
             if (cancelled || !host.current) {
               cleanup();
               return;

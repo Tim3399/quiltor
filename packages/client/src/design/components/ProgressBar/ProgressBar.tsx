@@ -7,6 +7,8 @@ export interface ProgressBarProps extends Omit<HTMLAttributes<HTMLDivElement>, "
   max?: number;
   showValue?: boolean;
   valueLabel?: string;
+  /** Work goes on between two steps of a determinate value: a quiet sweep shows it (T-530). */
+  active?: boolean;
 }
 
 export function ProgressBar({
@@ -15,6 +17,7 @@ export function ProgressBar({
   max = 100,
   showValue = false,
   valueLabel,
+  active = false,
   className = "",
   ...props
 }: ProgressBarProps) {
@@ -39,6 +42,7 @@ export function ProgressBar({
         aria-valuenow={safeValue}
         aria-valuetext={valueLabel}
         data-indeterminate={!determinate || undefined}
+        data-active={(active && determinate) || undefined}
       >
         <span
           className="progress-component__value"

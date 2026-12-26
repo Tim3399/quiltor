@@ -9,9 +9,17 @@ export type {
   AssistantProposalEnvelope,
   AssistantReply,
   AssistantSource,
+  AssistantUsage,
+  AssistantUsageShare,
+  ExtractionMissing,
 } from "./model";
 export { applyAssistantProposalsWithResult } from "./proposals";
-export { removeAllAssistantHistory, writeAssistantHistory } from "./historyStore";
+export {
+  openJob,
+  readAssistantHistory,
+  removeAllAssistantHistory,
+  writeAssistantHistory,
+} from "./historyStore";
 export type { AssistantEngineWire } from "./engines/types";
 
 export const loadAssistantDrawer = () =>

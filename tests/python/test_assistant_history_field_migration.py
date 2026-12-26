@@ -12,6 +12,8 @@ import sqlite3
 import unittest
 from contextlib import closing
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.persistence.sqlite import migrations, schema
 
 

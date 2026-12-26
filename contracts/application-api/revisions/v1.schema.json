@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/application-api/revisions/v1.schema.json",
+  "title": "Quiltor document revisions v1",
+  "description": "The answer of GET /api/revisions: the stored revision of each document of one world, read together under one lock (T-447).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "revisions"],
+  "properties": {
+    "ok": { "const": true },
+    "revisions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manuscript", "figures", "storyboards"],
+      "properties": {
+        "manuscript": { "$ref": "#/$defs/revision" },
+        "figures": { "$ref": "#/$defs/revision" },
+        "storyboards": { "$ref": "#/$defs/revision" }
+      }
+    }
+  },
+  "$defs": {
+    "revision": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 }
+  }
+}

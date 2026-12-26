@@ -6,10 +6,12 @@ private interpretation of the protocol and still pass; together they pin the thi
 a self-hoster actually has to reimplement.
 """
 
+import errno
 import hashlib
 import http.server
 import json
 import os
+import socket
 import sqlite3
 import tempfile
 import threading
@@ -19,7 +21,10 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupAuthorization, BackupGatewayError
+from quiltor.application.synchronization import SyncGatewayFailure
 from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
@@ -208,6 +213,55 @@ class BackupProtocolTest(unittest.TestCase):
         self.assertEqual(
             len(self.store.history(ctx)), 1, "local history must survive a failed upload"
         )
+
+    def test_a_blocked_connection_never_passes_for_a_refused_file(self):
+        # What a firewall does on Linux and macOS: no WinError tells it from a refused file, so
+        # no PermissionError may leave these calls (T-518). urllib wraps only the connecting.
+        def blocked(*_arguments, **_options):
+            raise PermissionError(errno.EPERM, "Operation not permitted")
+
+        own = threading.get_ident()
+        read = socket.SocketIO.readinto
+        seen = {"headers": 0}
+
+        def read_headers_only(stream, buffer):
+            if threading.get_ident() != own:
+                return read(stream, buffer)
+            # The status line and the headers arrive; the body is what cannot be read.
+            if seen["headers"]:
+                blocked()
+            seen["headers"] = 1
+            head = f"HTTP/1.1 {seen['status']} X\r\nContent-Length: 9\r\n\r\n".encode()
+            buffer[: len(head)] = head
+            return len(head)
+
+        authorization = BackupAuthorization(self.endpoint, TOKEN)
+        calls = (
+            (
+                "bytes",
+                lambda: remote._request("GET", self.endpoint, "/x", None, "", 5, authorization),
+            ),
+            (
+                "json",
+                lambda: remote._sync_json_request("GET", self.endpoint, "/x", authorization),
+            ),
+        )
+        for name, call in calls:
+            with (
+                self.subTest(name, phase="connect"),
+                patch.object(socket, "create_connection", blocked),
+                self.assertRaises(SyncGatewayFailure),
+            ):
+                call()
+            for status in (200, 503):
+                seen.update(headers=0, status=status)
+                with (
+                    self.subTest(name, phase="body", status=status),
+                    patch.object(socket.SocketIO, "readinto", read_headers_only),
+                    self.assertRaises(SyncGatewayFailure) as caught,
+                ):
+                    call()
+                self.assertIsInstance(caught.exception.__cause__, PermissionError)
 
     def test_the_server_refuses_content_that_does_not_match_its_digest(self):
         """Content addressing is only a guarantee if the server enforces it."""
@@ -438,6 +492,41 @@ class BackupProtocolTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "trusted OIDC origin"),
         ):
             self.reference.discover()
+
+
+class ResponseIntegerLimitTests(unittest.TestCase):
+    """The largest integer JSON readers hold exactly is the last one a server may answer with."""
+
+    LARGEST = 9_007_199_254_740_991
+
+    def test_an_account_beyond_the_safe_integers_is_refused(self):
+        def read_account(**changes):
+            answer = {
+                "accountId": ACCOUNT,
+                "access": "read-write",
+                "usedBytes": 0,
+                "limitBytes": None,
+                "deleteAfter": None,
+            }
+            with patch.object(remote, "_sync_json_request", return_value=answer | changes):
+                return remote.account("https://backup.example.test", MagicMock())
+
+        for key in ("usedBytes", "limitBytes"):
+            with self.subTest(key=key):
+                self.assertEqual(read_account(**{key: self.LARGEST})[key], self.LARGEST)
+                with self.assertRaises(SyncGatewayFailure):
+                    read_account(**{key: self.LARGEST + 1})
+
+    def test_a_generation_beyond_the_safe_integers_is_refused(self):
+        def read_generation(generation):
+            answer = {"generation": generation, "snapshotId": "a" * 64}
+            context = MagicMock(endpoint_url="https://backup.example.test")
+            with patch.object(remote, "_sync_json_request", return_value=answer):
+                return remote.sync_head(context, MagicMock())["generation"]
+
+        self.assertEqual(read_generation(self.LARGEST), self.LARGEST)
+        with self.assertRaises(SyncGatewayFailure):
+            read_generation(self.LARGEST + 1)
 
 
 if __name__ == "__main__":

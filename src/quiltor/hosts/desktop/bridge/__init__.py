@@ -7,6 +7,6 @@ native panel gets shown) is pywebview's job, not ours.
 
 from __future__ import annotations
 
-from .api import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
+from .api import BRIDGE_VERSION, FILE_SAVE, INVOKE, SESSION_REOPEN, NativeBridge
 
-__all__ = ["BRIDGE_VERSION", "FILE_SAVE", "INVOKE", "NativeBridge"]
+__all__ = ["BRIDGE_VERSION", "FILE_SAVE", "INVOKE", "SESSION_REOPEN", "NativeBridge"]

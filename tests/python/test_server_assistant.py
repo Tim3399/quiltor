@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import AssistantServices, build_identity, build_web_application
 from quiltor.bootstrap.web import (
     AssistantRouteServices,
@@ -78,7 +80,6 @@ class _LiveServerTestCase(unittest.TestCase):
 
         self.app = build_web_application(
             identity=build_identity(False),
-            ensure_assistant_installed=False,
             inference=_UnavailableInference(),
             app_directories=self.directories,
         )
@@ -612,7 +613,6 @@ class AssistantClientAiSettingTests(unittest.TestCase):
             with patch.dict(os.environ, environment, clear=True):
                 app = build_web_application(
                     identity=build_identity(False),
-                    ensure_assistant_installed=False,
                     inference=_UnavailableInference(),
                     app_directories=directories,
                 )

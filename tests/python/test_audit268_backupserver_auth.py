@@ -13,6 +13,8 @@ import threading
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from tests.python.test_audit268_backupserver_support import (
     BackupServerCase,
     FakeClock,

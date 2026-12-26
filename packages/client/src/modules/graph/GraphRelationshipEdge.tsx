@@ -6,18 +6,20 @@ import {
   getSmoothStepPath,
   type Node,
   Position,
-  useStore,
+  useStoreApi,
 } from "@xyflow/react";
 import { Clock3, GitFork } from "lucide-react";
-import type { CSSProperties, ReactNode } from "react";
+import { type CSSProperties, type ReactNode, useLayoutEffect, useRef } from "react";
 import { Button } from "../../design";
 import { GRAPH_CONNECTION_HANDLES } from "./connectionModel";
 import {
+  type GraphEdgeLabelMetrics,
+  type GraphEdgeRouteShape,
   type GraphPoint,
   type GraphRect,
   type GraphSize,
+  graphEdgeRouteShape,
   placeGraphEdgeLabels,
-  sampleGraphSmoothStepPath,
 } from "./edgeLabelPlacement";
 import { GRAPH_RELATIONSHIP_EDGE_TYPE } from "./edgePresentation";
 import "./GraphRelationshipEdge.css";
@@ -153,9 +155,15 @@ function graphEdgeRoute(edge: Edge, sourceRect: GraphRect, targetRect: GraphRect
     target: target.point,
     idealCenter: { x: labelX, y: labelY },
     pathData,
-    pathPoints: sampleGraphSmoothStepPath(pathData),
   };
 }
+
+/**
+ * The route shapes of every edge of a full pass, keyed by the pass's result. A drag keeps that
+ * result (`keep.positioned`); an edge that touches no moved card keeps its course, so its
+ * shape is taken from here instead of being routed again on every frame (T-579).
+ */
+const routeShapesOfPass = new WeakMap<readonly Edge[], ReadonlyMap<string, GraphEdgeRouteShape>>();
 
 export function graphEdgeLabelSize(label: string, badgeCount = 0): GraphSize {
   const normalizedLength = Array.from(label.trim().replace(/\s+/g, " ")).length;
@@ -177,8 +185,42 @@ export function graphEdgeLabelSize(label: string, badgeCount = 0): GraphSize {
 export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   nodes: readonly GraphLabelNode[],
   edges: readonly EdgeType[],
-  options: { onLabelClick?: (edgeId: string) => void } = {},
+  options: {
+    onLabelClick?: (edgeId: string) => void;
+    /**
+     * A previous result for the same edges, and the nodes that moved since. Labels of edges
+     * that touch none of those nodes stay as they were placed; only the others are placed
+     * again, around them. Meant for the frames of a drag -- the full pass after it settles
+     * every label once more.
+     */
+    keep?: { positioned: readonly EdgeType[]; movedNodeIds: ReadonlySet<string> };
+    /** Work counters for tests: see GraphEdgeLabelMetrics. */
+    metrics?: GraphEdgeLabelMetrics;
+  } = {},
 ): EdgeType[] {
+  const kept = new Map<string, EdgeType>();
+  const reserved: GraphRect[] = [];
+  if (options.keep) {
+    const { movedNodeIds } = options.keep;
+    for (const previous of options.keep.positioned) {
+      const data = previous.data as GraphRelationshipEdgeData | undefined;
+      if (!data?.labelPlacement || !data.labelSize) continue;
+      if (movedNodeIds.has(previous.source) || movedNodeIds.has(previous.target)) continue;
+      kept.set(previous.id, previous);
+      const width = options.onLabelClick
+        ? Math.max(data.labelSize.width, INTERACTIVE_TARGET_SIZE)
+        : data.labelSize.width;
+      const height = options.onLabelClick
+        ? Math.max(data.labelSize.height, INTERACTIVE_TARGET_SIZE)
+        : data.labelSize.height;
+      reserved.push({
+        x: data.labelPlacement.x - width / 2,
+        y: data.labelPlacement.y - height / 2,
+        width,
+        height,
+      });
+    }
+  }
   const nodeRects = new Map(
     nodes.map((node) => {
       const size = nodeSize(node);
@@ -190,54 +232,91 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   );
   const obstacles = nodes.map(nodeObstacle);
   const routes = new Map<string, ReturnType<typeof graphEdgeRoute>>();
+  const route = (edge: Edge, sourceRect: GraphRect, targetRect: GraphRect) => {
+    if (options.metrics) options.metrics.routes += 1;
+    return graphEdgeRoute(edge, sourceRect, targetRect);
+  };
+  const settledShapes = options.keep ? routeShapesOfPass.get(options.keep.positioned) : undefined;
+  const movedNodeIds = options.keep?.movedNodeIds;
+  const shapes = new Map<string, GraphEdgeRouteShape>();
+  // Edges drawn without a label of their own in this pass still share trunks with the
+  // labelled ones; the placement needs their routes to find each label's own part (T-579).
+  const otherRoutes: GraphEdgeRouteShape[] = [];
   const requests = edges.flatMap((edge) => {
+    if (edge.type !== GRAPH_RELATIONSHIP_EDGE_TYPE) return [];
+    const sourceRect = nodeRects.get(edge.source);
+    const targetRect = nodeRects.get(edge.target);
+    if (!sourceRect || !targetRect) return [];
     const label = typeof edge.label === "string" ? edge.label.trim() : "";
     const badges = ((edge.data as GraphRelationshipEdgeData | undefined)?.labelBadges ?? []).filter(
       (badge): badge is GraphEdgeLabelBadge => badge === "kinship" || badge === "temporal",
     );
-    if (edge.type !== GRAPH_RELATIONSHIP_EDGE_TYPE || (!label && !badges.length)) return [];
-    const sourceRect = nodeRects.get(edge.source);
-    const targetRect = nodeRects.get(edge.target);
-    if (!sourceRect || !targetRect) return [];
-    const route = graphEdgeRoute(edge, sourceRect, targetRect);
-    routes.set(edge.id, route);
+    if ((!label && !badges.length) || kept.has(edge.id)) {
+      const unmoved =
+        movedNodeIds && !movedNodeIds.has(edge.source) && !movedNodeIds.has(edge.target);
+      const shape =
+        (unmoved ? settledShapes?.get(edge.id) : undefined) ??
+        graphEdgeRouteShape(route(edge, sourceRect, targetRect), options.metrics);
+      if (shape) {
+        otherRoutes.push(shape);
+        shapes.set(edge.id, shape);
+      }
+      return [];
+    }
+    const edgeRoute = route(edge, sourceRect, targetRect);
+    const shape = graphEdgeRouteShape(edgeRoute, options.metrics);
+    routes.set(edge.id, edgeRoute);
+    if (shape) shapes.set(edge.id, shape);
     return [
       {
         id: edge.id,
-        source: route.source,
-        target: route.target,
-        idealCenter: route.idealCenter,
+        source: edgeRoute.source,
+        target: edgeRoute.target,
+        idealCenter: edgeRoute.idealCenter,
         size: graphEdgeLabelSize(label, badges.length),
         // The rendered target is 44 screen pixels; at zoom 1 that is 44 canvas units.
         ...(options.onLabelClick
           ? { hitTarget: { width: INTERACTIVE_TARGET_SIZE, height: INTERACTIVE_TARGET_SIZE } }
           : {}),
-        pathPoints: route.pathPoints,
+        pathData: edgeRoute.pathData,
+        ...(shape ? { shape } : {}),
       },
     ];
   });
-  if (!requests.length) return [...edges];
+  const settle = (result: EdgeType[]) => {
+    if (!options.keep) routeShapesOfPass.set(result, shapes);
+    return result;
+  };
+  if (!requests.length) return settle(edges.map((edge) => kept.get(edge.id) ?? edge));
 
-  const placements = placeGraphEdgeLabels(requests, obstacles);
-  return edges.map((edge) => {
-    const placement = placements.get(edge.id);
-    const route = routes.get(edge.id);
-    if (!placement || !route) return edge;
-    return {
-      ...edge,
-      data: {
-        ...(edge.data ?? {}),
-        labelPlacement: placement.center,
-        labelSize: { width: placement.bounds.width, height: placement.bounds.height },
-        labelCollisionFallback: placement.collides,
-        labelPathRatio: placement.pathRatio,
-        pathData: route.pathData,
-        ...(edge.selectable === false || !options.onLabelClick
-          ? {}
-          : { onLabelClick: options.onLabelClick }),
-      },
-    } as EdgeType;
+  const placements = placeGraphEdgeLabels(requests, obstacles, {
+    reserved,
+    otherRoutes,
+    ...(options.metrics ? { metrics: options.metrics } : {}),
   });
+  return settle(
+    edges.map((edge) => {
+      const keptEdge = kept.get(edge.id);
+      if (keptEdge) return keptEdge;
+      const placement = placements.get(edge.id);
+      const route = routes.get(edge.id);
+      if (!placement || !route) return edge;
+      return {
+        ...edge,
+        data: {
+          ...(edge.data ?? {}),
+          labelPlacement: placement.center,
+          labelSize: { width: placement.bounds.width, height: placement.bounds.height },
+          labelCollisionFallback: placement.collides,
+          labelPathRatio: placement.pathRatio,
+          pathData: route.pathData,
+          ...(edge.selectable === false || !options.onLabelClick
+            ? {}
+            : { onLabelClick: options.onLabelClick }),
+        },
+      } as EdgeType;
+    }),
+  );
 }
 
 function cssToken(value: unknown, fallback: string): string {
@@ -260,6 +339,14 @@ type InteractiveGraphEdgeLabelProps = {
   children: ReactNode;
 };
 
+function labelHitTargetSize(labelSize: GraphSize, viewportZoom: number): GraphSize {
+  const safeViewportZoom = viewportZoom > 0 ? viewportZoom : 1;
+  return {
+    width: Math.max(labelSize.width, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
+    height: Math.max(labelSize.height, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
+  };
+}
+
 function InteractiveGraphEdgeLabel({
   id,
   className,
@@ -269,13 +356,14 @@ function InteractiveGraphEdgeLabel({
   onLabelClick,
   children,
 }: InteractiveGraphEdgeLabelProps) {
-  const viewportZoom = useStore((state) => state.transform[2]);
-  const safeViewportZoom = viewportZoom > 0 ? viewportZoom : 1;
+  // The zoom is read from the store, not subscribed to through React: a subscription rendered
+  // every label of the board again on every step of the wheel (T-372). The listener below
+  // writes the new hit area straight onto the button; a render for any other reason reads
+  // the zoom of that moment, so both always agree.
+  const store = useStoreApi();
+  const button = useRef<HTMLButtonElement>(null);
   const hitTargetSize = labelSize
-    ? {
-        width: Math.max(labelSize.width, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
-        height: Math.max(labelSize.height, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
-      }
+    ? labelHitTargetSize(labelSize, store.getState().transform[2])
     : undefined;
   const hitTargetStyle = hitTargetSize
     ? {
@@ -286,9 +374,27 @@ function InteractiveGraphEdgeLabel({
         minHeight: `${hitTargetSize.height}px`,
       }
     : positionStyle;
+  const labelWidth = labelSize?.width;
+  const labelHeight = labelSize?.height;
+  useLayoutEffect(() => {
+    if (labelWidth === undefined || labelHeight === undefined) return;
+    let zoom = store.getState().transform[2];
+    return store.subscribe((state) => {
+      if (state.transform[2] === zoom) return;
+      zoom = state.transform[2];
+      const element = button.current;
+      if (!element) return;
+      const size = labelHitTargetSize({ width: labelWidth, height: labelHeight }, zoom);
+      element.style.width = `${size.width}px`;
+      element.style.height = `${size.height}px`;
+      element.style.minWidth = `${size.width}px`;
+      element.style.minHeight = `${size.height}px`;
+    });
+  }, [store, labelWidth, labelHeight]);
 
   return (
     <Button
+      ref={button}
       appearance="ghost"
       size="compact"
       labelOverflow="visible"

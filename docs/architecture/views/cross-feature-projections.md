@@ -127,9 +127,9 @@ The current client candidate index includes Storyboard boards, so global
 search, `@` completion and Storyboard drag/drop share stable targets. The
 derived backlink index now also reads Storyboard note references and direct
 reference cards, retaining board and node IDs so navigation can select the
-exact source card. Storyboard planning text is still not part of canonical
-Assistant context until a later, explicitly labelled planning-context use case
-is implemented.
+exact source card. Storyboard planning text is not part of canonical
+Assistant context. Read-only Assistant questions retrieve it as explicitly
+labelled `planning` context; mutation and extraction paths leave it out.
 
 ## Draft navigation update sequence
 
@@ -212,7 +212,7 @@ events are not exposed as a public client protocol.
 | Current code                                                                                    | Target class/responsibility                                     |
 | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | `buildWorldReferenceCandidates` and `buildWorldReferenceBacklinks` over all three loaded drafts | client `DraftReferenceOverlay` plus canonical reference reader  |
-| separate candidate building in Search                                                           | canonical index plus affected client `DraftSearchOverlay`       |
+| Search reusing `buildWorldReferenceCandidates` over the loaded drafts                           | canonical index plus affected client `DraftSearchOverlay`       |
 | `NoteReferenceProvider` with aggregate-derived values                                           | Notes consuming merged canonical/draft reference views          |
 | `KnowledgeChunk` rebuilding in Assistant backend                                                | `CanonicalAssistantContextBuilder` over committed read models   |
 | any client-built Assistant context                                                              | removed; flush or pass an explicit `DraftContext`               |

@@ -6,6 +6,8 @@ import copy
 import unittest
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.manuscript.tree import (
     ManuscriptTreeError,
     breadcrumb_for_chapter,

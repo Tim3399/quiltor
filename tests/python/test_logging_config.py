@@ -17,6 +17,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import build_observability, logging_config_from_env
 from quiltor.hosts.desktop import app as desktop_app
 from quiltor.infrastructure.observability import StdlibStructuredLogger

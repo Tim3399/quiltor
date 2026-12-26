@@ -2,7 +2,7 @@
 
 The Node renderer's stderr can quote the render URL with its one-shot token, so a
 failure leaves the renderer as a category and an exit code and nothing else. No real
-Chromium runs here: `subprocess.run` is patched.
+Chromium runs here: the renderer's `_run` is patched.
 """
 
 import io
@@ -14,7 +14,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from quiltor.application import PdfRendererError
+import _isolation  # noqa: F401
+
+from quiltor.application import PdfExportUnavailable, PdfRendererError
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request
 from quiltor.delivery.http.routes.documents import book_pdf
@@ -49,9 +51,7 @@ def _failing_run(stderr: str, returncode: int = 1):
 
 def _render(stderr: str, returncode: int = 1):
     rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
-    with patch(
-        "quiltor.infrastructure.pdf.node_chromium.subprocess.run", _failing_run(stderr, returncode)
-    ):
+    with patch("quiltor.infrastructure.pdf.node_chromium._run", _failing_run(stderr, returncode)):
         rendered(URL)
 
 
@@ -69,7 +69,7 @@ class CategoryTests(unittest.TestCase):
             raise subprocess.TimeoutExpired(argv, 90, stderr=URL)
 
         rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
-        with patch("quiltor.infrastructure.pdf.node_chromium.subprocess.run", run):
+        with patch("quiltor.infrastructure.pdf.node_chromium._run", run):
             with self.assertRaises(PdfRendererError) as caught:
                 rendered(URL)
         self.assertEqual(caught.exception.category, "timeout")
@@ -80,10 +80,22 @@ class CategoryTests(unittest.TestCase):
             raise FileNotFoundError(2, "No such file", "node")
 
         rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
-        with patch("quiltor.infrastructure.pdf.node_chromium.subprocess.run", run):
+        with patch("quiltor.infrastructure.pdf.node_chromium._run", run):
             with self.assertRaises(PdfRendererError) as caught:
                 rendered(URL)
         self.assertEqual(caught.exception.category, "browser_launch_failed")
+
+    def test_a_helper_process_the_system_forbids_makes_the_export_unavailable(self):
+        def run(argv, **kwargs):
+            raise PermissionError(13, "Permission denied", "node")
+
+        rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
+        with patch("quiltor.infrastructure.pdf.node_chromium._run", run):
+            with self.assertRaises(PdfExportUnavailable) as caught:
+                rendered(URL)
+        answer = http_errors.from_exception(caught.exception)
+        self.assertEqual((answer.status, answer.code), (501, "pdf.unavailable"))
+        self.assertEqual(answer.log_fields, {}, "no storage failed")
 
     def test_only_the_sandbox_category_asks_the_operator_to_act(self):
         sandbox = PdfRendererError("sandbox_unavailable", 1)
@@ -103,7 +115,7 @@ class CategoryTests(unittest.TestCase):
             )
 
         rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
-        with patch("quiltor.infrastructure.pdf.node_chromium.subprocess.run", run):
+        with patch("quiltor.infrastructure.pdf.node_chromium._run", run):
             with self.assertRaises(PdfRendererError):
                 rendered(URL)
         self.assertEqual(len(calls), 1)
@@ -119,6 +131,9 @@ class NoUrlOrTokenTests(unittest.TestCase):
         logger = StdlibStructuredLogger(name="quiltor.test.pdf", stream=stream)
         return SimpleNamespace(
             issue_render_token=lambda sub: TOKEN,
+            release_render_token=lambda token: None,
+            render_available=True,
+            keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
             observability=SimpleNamespace(logger=logger),
         )
@@ -136,6 +151,10 @@ class NoUrlOrTokenTests(unittest.TestCase):
             def send_pdf(self, data):
                 raise AssertionError("a failed render sends no PDF")
 
+            def send_exception(self, error):
+                # A failed render is answered, not raised (T-538): keep what was sent.
+                self.sent = error
+
         return Handler
 
     def test_category_log_event_and_response_carry_neither_url_nor_token(self):
@@ -145,9 +164,10 @@ class NoUrlOrTokenTests(unittest.TestCase):
                 stream = io.StringIO()
                 app = self._app(stream)
                 request = Request("/api/book.pdf", session=SimpleNamespace(sub="author"))
-                with self.assertRaises(PdfRendererError) as caught:
-                    book_pdf(self._handler_class(stream)(), request, app)
-                error = caught.exception
+                handler = self._handler_class(stream)()
+                book_pdf(handler, request, app)
+                error = handler.sent
+                self.assertIsInstance(error, PdfRendererError)
                 response = http_errors.from_exception(error).payload()
                 traceback = web_server._safe_traceback(error)
                 everything = "\n".join(
@@ -203,3 +223,74 @@ class SandboxSwitchTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _alive(pid: int) -> bool:
+    if os.name == "posix":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        # A killed child of ours may linger as a zombie until reaped; ask ps.
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False
+        ).stdout.strip()
+        return bool(state) and not state.startswith("Z")
+    listing = (
+        subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            check=False,
+        ).stdout
+        or ""
+    )
+    return any(str(pid) in line.split()[1:2] for line in listing.splitlines())
+
+
+HANGING_RENDERER = """
+import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
+// Stands in for Chromium, started the way Playwright starts it: detached, so it is
+// in a process group of its own and outlives a plain kill of its parent.
+const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+  stdio: "ignore",
+  detached: true,
+});
+writeFileSync(process.env.PID_FILE, `${process.pid} ${child.pid}`);
+setInterval(() => {}, 1000);
+"""
+
+
+class HangingRendererTests(unittest.TestCase):
+    """T-370: a renderer that never finishes ends at the limit, and leaves nothing running."""
+
+    def test_a_hanging_renderer_ends_with_a_timeout_and_its_whole_tree_is_gone(self):
+        import shutil
+        import tempfile
+        import time
+
+        if shutil.which("node") is None:
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as root:
+            script = Path(root) / "hang.mjs"
+            script.write_text(HANGING_RENDERER, encoding="utf-8")
+            pid_file = Path(root) / "pids"
+            rendered = node_chromium.renderer(script, Path(root))
+            started = time.monotonic()
+            with patch.dict(os.environ, {"PID_FILE": str(pid_file)}):
+                with self.assertRaises(PdfRendererError) as caught:
+                    rendered(URL, timeout=3)
+            self.assertEqual(caught.exception.category, "timeout")
+            self.assertLess(time.monotonic() - started, 15)
+            pids = [int(pid) for pid in pid_file.read_text().split()]
+            self.assertEqual(len(pids), 2)
+            for _ in range(50):
+                if not any(_alive(pid) for pid in pids):
+                    break
+                time.sleep(0.1)
+            for pid in pids:
+                self.assertFalse(_alive(pid), f"process {pid} survived the timeout")

@@ -8,9 +8,14 @@ selected by configuration or an explicit per-endpoint login.
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Protocol
 
 from quiltor.application.backups import BackupAuthorization
 from quiltor.infrastructure.backup import remote
+
+
+class EndpointToken(Protocol):
+    def __call__(self, endpoint: str, /, *, retry_now: bool = False) -> str: ...
 
 
 class EndpointBoundBackupAuthorizer:
@@ -19,11 +24,11 @@ class EndpointBoundBackupAuthorizer:
         *,
         default_endpoint: str | Callable[[], str],
         environment_token: str | Callable[[], str] = "",
-        endpoint_token: Callable[[str], str] | None = None,
+        endpoint_token: EndpointToken | None = None,
     ) -> None:
         self._default_endpoint_source = default_endpoint
         self._environment_token = environment_token
-        self._endpoint_token = endpoint_token or (lambda _endpoint: "")
+        self._endpoint_token = endpoint_token or (lambda _endpoint, *, retry_now=False: "")
 
     @property
     def default_endpoint(self) -> str:
@@ -34,9 +39,10 @@ class EndpointBoundBackupAuthorizer:
         )
         return remote.canonical_endpoint(configured) if configured else ""
 
-    def authorize_local(self, endpoint: str) -> BackupAuthorization:
+    def authorize_local(self, endpoint: str, *, retry_now: bool = False) -> BackupAuthorization:
+        """`retry_now`: see BackupLoginRuntime.access_token."""
         canonical = remote.canonical_endpoint(endpoint)
-        endpoint_token = self._endpoint_token(canonical)
+        endpoint_token = self._endpoint_token(canonical, retry_now=retry_now)
         if endpoint_token:
             return BackupAuthorization(canonical, endpoint_token)
         if canonical == self.default_endpoint:

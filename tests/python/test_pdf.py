@@ -13,6 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.errors import PdfExportUnavailable
 from quiltor.delivery.http.routes import Request
 from quiltor.delivery.http.routes.documents import book_pdf
@@ -21,7 +23,6 @@ from quiltor.infrastructure.pdf import (
     book_document,
     hidden_window,
     node_chromium,
-    page_numbers,
     system_browser,
     webkitgtk,
     webview2,
@@ -138,7 +139,7 @@ class DesktopRendererSelectionTests(unittest.TestCase):
         script = Path("renderer") / "render.mjs"
         base = Path("project")
         rendered = node_chromium.renderer(script, base)
-        with patch("quiltor.infrastructure.pdf.node_chromium.subprocess.run", fake_run):
+        with patch("quiltor.infrastructure.pdf.node_chromium._run", fake_run):
             with self.assertRaises(RuntimeError):
                 rendered("http://127.0.0.1:8843/")
         self.assertEqual(captured["argv"][:2], ["node", str(script)])
@@ -157,50 +158,86 @@ class DesktopRendererSelectionTests(unittest.TestCase):
             self.assertIs(pdf.python_package_renderer(), system_browser.render)
 
 
-class PageNumberTests(unittest.TestCase):
-    """The geometry, which is pure arithmetic and checkable anywhere. The
-    drawing itself needs Quartz and is verified against Chromium's output on a
-    Mac -- the numbers below are what that measurement produced."""
+class _WindowThread:
+    """A form whose WebView2 refuses every use outside its own thread, as the real one does."""
 
-    def test_the_title_page_carries_no_number(self):
-        """@page:first suppresses it, but the counter still counts the page --
-        which is why the second page reads "2" and not "1"."""
-        labels = page_numbers.numbers_for(5)
-        self.assertIsNone(labels[0])
-        self.assertEqual(labels[1:], ["2", "3", "4", "5"])
+    def __init__(self, core) -> None:
+        self.here = False
+        self.webview = self._Control(self, core)
 
-    def test_a_one_page_book_gets_no_numbers_at_all(self):
-        self.assertEqual(page_numbers.numbers_for(1), [None])
+    class _Control:
+        def __init__(self, form, core) -> None:
+            self._form = form
+            self._core = core
 
-    def test_the_number_is_centred_on_the_text_block_not_the_page(self):
-        """The left and right margins are mirrored for binding (.68in outer,
-        .78in spine), so the centre alternates. Chromium puts its numbers at
-        212.2 and 219.6 on a 432 pt page; the page centre is 216, and using it
-        would put every number visibly off."""
-        self.assertAlmostEqual(page_numbers.centre_for(2), 212.4, places=1)
-        self.assertAlmostEqual(page_numbers.centre_for(3), 219.6, places=1)
-        self.assertNotAlmostEqual(page_numbers.centre_for(2), 216.0, places=1)
+        @property
+        def CoreWebView2(self):
+            if not self._form.here:
+                raise RuntimeError("CoreWebView2 can only be accessed from the UI thread.")
+            return self._core
 
-    def test_recto_and_verso_mirror_each_other(self):
-        page_centre = page_numbers.PAGE_WIDTH / 2
-        recto, verso = page_numbers.centre_for(3), page_numbers.centre_for(2)
-        self.assertAlmostEqual(recto - page_centre, page_centre - verso, places=6)
+    def Invoke(self, work):
+        self.here = True
+        try:
+            return work()
+        finally:
+            self.here = False
 
-    def test_all_odd_pages_agree_and_all_even_pages_agree(self):
-        self.assertEqual(len({page_numbers.centre_for(n) for n in (1, 3, 5, 21)}), 1)
-        self.assertEqual(len({page_numbers.centre_for(n) for n in (2, 4, 6, 22)}), 1)
 
-    def test_the_number_sits_inside_the_bottom_margin(self):
-        """The CSS reserves .82in at the foot; the number has to land in that
-        band, not in the text area above it."""
-        self.assertLess(page_numbers.BASELINE_FROM_FOOT, 0.82 * 72)
-        self.assertGreater(page_numbers.BASELINE_FROM_FOOT, 0)
+class WebView2ThreadTests(unittest.TestCase):
+    """T-459: every call into WebView2 on the window's own thread, measured on a runner."""
 
-    def test_stamping_never_loses_the_document(self):
-        """An unnumbered book is worth shipping; a failed export is not. Fed
-        something that is not a PDF, stamp() has to hand back what it was
-        given rather than raise into the request."""
-        self.assertEqual(page_numbers.stamp(b"not a pdf at all"), b"not a pdf at all")
+    def setUp(self) -> None:
+        delegate = patch.object(webview2, "_delegate", lambda run: run)
+        delegate.start()
+        self.addCleanup(delegate.stop)
+        self.printed: list[str] = []
+        self.task = SimpleNamespace(IsCompleted=True, IsFaulted=False, Result=True)
+
+        def print_to_pdf(target, _settings):
+            self.printed.append(target)
+            return self.task
+
+        self.core = SimpleNamespace(
+            Environment=SimpleNamespace(CreatePrintSettings=SimpleNamespace),
+            PrintToPdfAsync=print_to_pdf,
+        )
+
+    def test_it_prints_on_the_windows_thread(self):
+        form = _WindowThread(self.core)
+        webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+        self.assertEqual(self.printed, ["book.pdf"])
+
+    def test_a_missing_component_is_reported_from_the_windows_thread(self):
+        form = _WindowThread(None)
+        with self.assertRaisesRegex(RuntimeError, "not ready"):
+            webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+
+    def test_an_error_on_the_windows_thread_reaches_the_caller(self):
+        def refused(_target, _settings):
+            raise ValueError("the printer said no")
+
+        self.core.PrintToPdfAsync = refused
+        form = _WindowThread(self.core)
+        with self.assertRaisesRegex(RuntimeError, "the printer said no"):
+            webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+
+    def test_the_task_is_waited_for_outside_the_windows_thread(self):
+        form = _WindowThread(self.core)
+        polls: list[bool] = []
+
+        class Task:
+            Result = True
+            IsFaulted = False
+
+            @property
+            def IsCompleted(self):
+                polls.append(form.here)
+                return len(polls) > 1
+
+        self.task = Task()
+        webview2._print(SimpleNamespace(native=form), Path("book.pdf"), 1, (148.0, 210.0))
+        self.assertEqual(polls, [False, False])
 
 
 class BookDocumentContractTests(unittest.TestCase):
@@ -238,9 +275,10 @@ class BookDocumentContractTests(unittest.TestCase):
             Environment=environment,
             PrintToPdfAsync=lambda _target, configured: task,
         )
-        window = SimpleNamespace(native=SimpleNamespace(webview=SimpleNamespace(CoreWebView2=core)))
+        window = SimpleNamespace(native=_WindowThread(core))
 
-        webview2._print(window, Path("unused.pdf"), 1, (148.0, 210.0))
+        with patch.object(webview2, "_delegate", lambda run: run):
+            webview2._print(window, Path("unused.pdf"), 1, (148.0, 210.0))
 
         self.assertAlmostEqual(settings.PageWidth, 148.0 / 25.4)
         self.assertAlmostEqual(settings.PageHeight, 210.0 / 25.4)
@@ -267,6 +305,9 @@ class BookDocumentContractTests(unittest.TestCase):
 
         app = SimpleNamespace(
             issue_render_token=lambda sub: f"token-for-{sub}",
+            release_render_token=lambda token: None,
+            render_available=True,
+            keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
         )
         request = Request("/api/book.pdf", session=SimpleNamespace(sub="author"))

@@ -7,13 +7,11 @@ import {
   selectMapChild,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/transient-network";
 
 test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "light");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page);
 });
 
 test("Expanded map identity survives child selection and clearing the selection", async ({
@@ -73,6 +71,19 @@ test("Expanded header keeps crop, lock, enter and collapse actions on the same m
   await chrome.getByRole("button", { name: "Weltkarte öffnen", exact: true }).click();
   await expect(page.locator(".place-level-trail")).toContainText("Weltkarte");
   await expect(chrome).toHaveCount(0);
+  // Entering a held map fits it onto its zoom floor. That is where the view opens, not an
+  // arrival the user made, so no edge hint comes up (T-605). One read, not a retry: the hint
+  // would leave by itself after six seconds.
+  await waitForMapViewport(page);
+  expect(await page.locator(".place-map-edge-hint").count()).toBe(0);
+  // The held sheet is fitted across the whole canvas, with no strip kept for the minimap: as
+  // much of the canvas stays free above it as below (T-622).
+  const pane = await page.locator(".places-flow-area .react-flow__pane").boundingBox();
+  const sheet = await page.locator(".react-flow__node-placeGround").boundingBox();
+  if (!pane || !sheet) throw new Error("Held map has no geometry");
+  const above = sheet.y - pane.y;
+  const below = pane.y + pane.height - (sheet.y + sheet.height);
+  expect(Math.abs(above - below), `free above ${above}, below ${below}`).toBeLessThanOrEqual(1);
   await page
     .locator(".place-level-trail")
     .getByRole("button", { name: "Welt", exact: true })

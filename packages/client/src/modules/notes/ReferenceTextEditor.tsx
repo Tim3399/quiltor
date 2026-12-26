@@ -13,6 +13,7 @@ import {
   type RefObject,
   useEffect,
   useId,
+  useInsertionEffect,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,6 +22,8 @@ import {
 import { Button, DropdownMenu, Field, IconButton, MenuItem, Popover } from "../../design";
 import { useI18n } from "../../i18n";
 import type { NoteHeadingLevel, NoteMark, NoteReference } from "../../shared";
+import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
+import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
 import {
@@ -273,8 +276,17 @@ export function ReferenceTextEditor({
   const changeRef = useLatest(onChange);
   const openReferenceRef = useLatest(onOpenReference);
   const candidatesRef = useLatest(candidates);
-  // Written by publishMarks and the editor listener too: each moves it ahead to the marks it passes on.
-  const marksRef = useLatest(normalizeNoteMarks(value, marks));
+  // What this editor has reported and has not got back as `value` yet (T-454).
+  const guardRef = useRef(new EchoGuard());
+  const renderedRef = useRef(value);
+  const reportAgainTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Counts the pauses in which an open report settled without a new `value`.
+  const [settled, setSettled] = useState(0);
+  useInsertionEffect(() => {
+    if (renderedRef.current === value) return;
+    renderedRef.current = value;
+    guardRef.current.settle(value);
+  }, [value]);
   const completionRef = useRef<CompletionState | null>(null);
   const [completion, setCompletionState] = useState<CompletionState | null>(null);
   const [renderedReferences, setRenderedReferences] = useState(() =>
@@ -289,7 +301,6 @@ export function ReferenceTextEditor({
   const publishMarks = (nextMarks: NoteMark[], view = viewRef.current) => {
     if (!view) return false;
     if (sameNoteMarks(view.state.field(noteMarkState).marks, nextMarks)) return false;
-    marksRef.current = nextMarks;
     view.dispatch({ effects: setNoteMarks.of(nextMarks) });
     changeRef.current(
       view.state.doc.toString(),
@@ -400,6 +411,25 @@ export function ReferenceTextEditor({
   // biome-ignore lint/correctness/useExhaustiveDependencies: CodeMirror owns one editor instance; changing props are synchronized through refs and the controlled-value effect.
   useLayoutEffect(() => {
     if (!host.current) return;
+    // Once per pause: the owner may have missed a report, or the text went there and back.
+    // The second look only settles: a text reported twice can leave an entry open that the
+    // repeated report came back for.
+    const checkArrival = (current: EditorView, look: "first" | "second") => {
+      if (!guardRef.current.pending) return;
+      const text = current.state.doc.toString();
+      if (text === renderedRef.current) {
+        guardRef.current.clear();
+        setSettled((count) => count + 1);
+        return;
+      }
+      if (look === "second") return;
+      changeRef.current(
+        text,
+        [...current.state.field(referenceState).references],
+        [...current.state.field(noteMarkState).marks],
+      );
+      reportAgainTimer.current = setTimeout(() => checkArrival(current, "second"), REPORT_AGAIN_MS);
+    };
     const instance = new EditorView({
       parent: host.current,
       state: EditorState.create({
@@ -419,6 +449,7 @@ export function ReferenceTextEditor({
           placeholderExtension(placeholder),
           referenceState,
           noteMarkState,
+          keymap.of(editorNavigationKeymap),
           keymap.of([
             {
               key: "Mod-b",
@@ -515,13 +546,19 @@ export function ReferenceTextEditor({
             if (update.docChanged) {
               const nextReferences = [...update.state.field(referenceState).references];
               const nextMarks = [...update.state.field(noteMarkState).marks];
-              marksRef.current = nextMarks;
               setRenderedReferences(nextReferences);
               const controlled = update.transactions.some((transaction) =>
                 transaction.annotation(controlledUpdate),
               );
               if (!controlled) {
-                changeRef.current(update.state.doc.toString(), nextReferences, nextMarks);
+                const text = update.state.doc.toString();
+                guardRef.current.report(text);
+                changeRef.current(text, nextReferences, nextMarks);
+                clearTimeout(reportAgainTimer.current);
+                reportAgainTimer.current = setTimeout(
+                  () => checkArrival(update.view, "first"),
+                  REPORT_AGAIN_MS,
+                );
               }
             }
             if (update.docChanged || update.selectionSet || update.focusChanged || marksChanged) {
@@ -536,14 +573,20 @@ export function ReferenceTextEditor({
     instance.dispatch({ effects: [setReferences.of(references), setNoteMarks.of(marks)] });
     if (autoFocus) queueMicrotask(() => instance.focus());
     return () => {
+      // No last report here: owners build their document from the render, and by now another
+      // world may be loaded.
+      clearTimeout(reportAgainTimer.current);
       viewRef.current = null;
       instance.destroy();
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: settled is a trigger: an open report may settle without a new value
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
+    // While a report is on its way, the props belong to an older text of the author's own.
+    if (guardRef.current.pending) return;
     const nextReferences = reconcileNoteReferences(value, references);
     const currentText = view.state.doc.toString();
     setRenderedReferences(nextReferences);
@@ -555,7 +598,7 @@ export function ReferenceTextEditor({
         annotations: controlledUpdate.of(true),
       }),
     );
-  }, [marks, references, value]);
+  }, [marks, references, settled, value]);
 
   useEffect(() => {
     const content = viewRef.current?.contentDOM;

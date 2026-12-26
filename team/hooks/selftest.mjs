@@ -1,356 +1,1515 @@
 #!/usr/bin/env node
-// Selbsttest der Team-Hooks gegen eine Wegwerf-Knowledgebase: node team/hooks/selftest.mjs
-// Spielt die Rechtematrix aus AGENTS.md durch, ohne die echte Registry anzufassen.
+// Self-test of the team hooks against a throw-away knowledge base: node team/hooks/selftest.mjs
+// Plays through the rights matrix from AGENTS.md without touching the real registry.
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { chatOf, userLevelTeamStylesWarning } from "./lib.mjs";
+import { leadsOf, workStateDir } from "./pools.mjs";
+import { SEND_TOOLS } from "./sends.mjs";
+import { COMPACT_LOG } from "./context.mjs";
+import { idleConfig } from "./idle.mjs";
 
 const HOOKS = path.dirname(fileURLToPath(import.meta.url));
 const kb = fs.mkdtempSync(path.join(os.tmpdir(), "team-kb-"));
+// Own home for the hook child processes: the user's global configuration is never touched.
+const home = fs.mkdtempSync(path.join(os.tmpdir(), "team-home-"));
+const appdata = path.join(home, "AppData", "Roaming");
 let failed = 0;
 
-function run(script, host, input) {
-  const r = spawnSync(process.execPath, [path.join(HOOKS, script)], {
-    input: JSON.stringify(input),
-    encoding: "utf8",
-    env: { ...process.env, TEAM_KB_OVERRIDE: kb, CLAUDE_CODE_HOST_SESSION_ID: host },
-  });
-  if (r.status !== 0) throw new Error(`${script} beendet mit ${r.status}: ${r.stderr}`);
-  return r.stdout ? JSON.parse(r.stdout) : null;
+// Hooks that run: this folder, for the pool cases a copy with its own roles.json (see below).
+let hooksDir = HOOKS;
+
+// block: exit 2 (hook blocks with a message on stderr) is an expected result and comes back as { blocked }
+function run(script, host, input, { block = false } = {}) {
+    const r = spawnSync(process.execPath, [path.join(hooksDir, script)], {
+        input: JSON.stringify(input),
+        encoding: "utf8",
+        env: {
+            ...process.env,
+            TEAM_KB_OVERRIDE: kb,
+            CLAUDE_CODE_HOST_SESSION_ID: host,
+            HOME: home,
+            USERPROFILE: home,
+            APPDATA: appdata,
+        },
+    });
+    if (block && r.status === 2) return { blocked: r.stderr.trim() };
+    if (r.status !== 0) throw new Error(`${script} exited with ${r.status}: ${r.stderr}`);
+    return r.stdout ? JSON.parse(r.stdout) : null;
 }
 
 const start = (host, title, model = "claude-opus-5-5", source = "startup") =>
-  run("session-start.mjs", host, {
-    source,
-    session_title: title,
-    model,
-    session_id: `cli-${host}`,
-  });
+    run("session-start.mjs", host, {
+        source,
+        session_title: title,
+        model,
+        session_id: `cli-${host}`,
+    });
 
 function tool(host, name, input) {
-  const out = run("policy.mjs", host, { tool_name: name, tool_input: input });
-  return out?.hookSpecificOutput?.permissionDecision === "deny"
-    ? `deny: ${out.hookSpecificOutput.permissionDecisionReason}`
-    : "allow";
+    const out = run("policy.mjs", host, { tool_name: name, tool_input: input }, { block: true });
+    if (out?.blocked !== undefined) return `block (Exit 2): ${out.blocked}`;
+    return out?.hookSpecificOutput?.permissionDecision === "deny"
+        ? `deny: ${out.hookSpecificOutput.permissionDecisionReason}`
+        : "allow";
 }
 const mgmt = (host, action, input) => tool(host, `mcp__ccd_session_mgmt__${action}`, input);
-
-function expect(name, actual, wanted) {
-  const ok = wanted === "allow" ? actual === "allow" : actual.startsWith("deny");
-  if (!ok) failed++;
-  console.log(`${ok ? "ok  " : "FEHL"} ${name}  →  ${actual}`);
+// T-167: a call of a subagent (hook input with agent_type) of the chat host
+function subTool(host, agentType, name, input) {
+    const out = run(
+        "policy.mjs",
+        host,
+        { tool_name: name, tool_input: input, agent_type: agentType },
+        { block: true },
+    );
+    if (out?.blocked !== undefined) return `block (Exit 2): ${out.blocked}`;
+    return out?.hookSpecificOutput?.permissionDecision === "deny"
+        ? `deny: ${out.hookSpecificOutput.permissionDecisionReason}`
+        : "allow";
 }
 
-// Chats anlegen
+// wanted: 'allow', 'deny' (deny JSON, exit 0) or 'block' (exit 2)
+function expect(name, actual, wanted) {
+    const ok = wanted === "allow" ? actual === "allow" : actual.startsWith(wanted);
+    if (!ok) failed++;
+    console.log(`${ok ? "ok  " : "FAIL"} ${name}  →  ${actual}`);
+}
+
+// create chats
 start("local_orch", "Orchestrator");
 start("local_impl", "Implementer");
 start("local_crit", "Critic");
 start("local_res", "Researcher", "claude-sonnet-5-5");
-start("local_new", "Neuer Chat");
-start("local_new2", "Noch ein Chat");
-start("local_misc", "Agent prompts für Orchestrator-System");
+start("local_new", "New chat");
+start("local_new2", "Another chat");
+start("local_misc", "Agent prompts for the orchestrator system");
 
-// Start-Hinweise
+// start hints
 const hint = start("local_orch", "Orchestrator", "claude-haiku-5-5", "compact").hookSpecificOutput
-  .additionalContext;
+    .additionalContext;
 expect(
-  "Startup: Rolle erkannt",
-  hint.includes("Rolle orchestrator") ? "allow" : `deny: ${hint}`,
-  "allow",
+    "Startup: role recognized",
+    hint.includes("role orchestrator") ? "allow" : "deny: " + hint,
+    "allow",
 );
 expect(
-  "Startup: nach compact Arbeitsstand lesen",
-  hint.includes("komprimiert") && hint.includes("arbeitsstand.md") ? "allow" : "deny",
-  "allow",
+    "Startup: after compact read the work state",
+    hint.includes(
+        `The context was compacted. Read your work state (${kb.replace(/\\/g, "/")}/orchestrator/work-state.md)`,
+    )
+        ? "allow"
+        : "deny: " + hint,
+    "allow",
 );
-expect("Startup: Modellwarnung bei Haiku", hint.includes("Achtung") ? "allow" : "deny", "allow");
-const noRole = start("local_misc", "Agent prompts für Orchestrator-System").hookSpecificOutput
-  .additionalContext;
+expect("Startup: model warning on Haiku", hint.includes("Attention") ? "allow" : "deny", "allow");
 expect(
-  "Startup: Chat ohne Rolle erkannt",
-  noRole.includes("keine Team-Rolle") ? "allow" : "deny",
-  "allow",
+    "Startup: language rule and plain send count",
+    hint.includes("Language: Talk to the user in the user's language") &&
+        !hint.includes("Send limit") &&
+        /^Sends since user input: \d+ \(counted by the send-counter hook\)\.$/m.test(hint)
+        ? "allow"
+        : "deny: " + hint,
+    "allow",
+);
+const noRole = start("local_misc", "Agent prompts for the orchestrator system").hookSpecificOutput
+    .additionalContext;
+expect(
+    "Startup: chat without a role recognized",
+    noRole.includes("no team role") ? "allow" : "deny",
+    "allow",
 );
 
-// Teamaufbau: neuer Chat benennt sich selbst
+// team setup: a new chat names itself
 expect(
-  "neuer Chat nennt sich Dev 3",
-  mgmt("local_new", "set_session_title", { session_id: "self", title: "Dev 3" }),
-  "allow",
+    "new chat calls itself Dev 3",
+    mgmt("local_new", "set_session_title", { session_id: "self", title: "Dev 3" }),
+    "allow",
 );
 run("registry-title.mjs", "local_new", {
-  tool_input: { session_id: "self", title: "Dev 3" },
-  tool_response: "renamed",
+    tool_input: { session_id: "self", title: "Dev 3" },
+    tool_response: "renamed",
 });
 expect(
-  "zweiter Chat will auch Dev 3 heißen",
-  mgmt("local_new2", "set_session_title", { session_id: "self", title: "Dev 3" }),
-  "deny",
+    "second chat also wants to be Dev 3",
+    mgmt("local_new2", "set_session_title", { session_id: "self", title: "Dev 3" }),
+    "deny",
 );
 expect(
-  "neuer Chat will Critic heißen (schon vergeben)",
-  mgmt("local_new2", "set_session_title", { session_id: "self", title: "Critic" }),
-  "deny",
+    "new chat wants to be Critic (already taken)",
+    mgmt("local_new2", "set_session_title", { session_id: "self", title: "Critic" }),
+    "deny",
 );
 expect(
-  "neuer Chat will Orchestrator heißen (schon vergeben)",
-  mgmt("local_new2", "set_session_title", { session_id: "self", title: "Orchestrator" }),
-  "deny",
+    "new chat wants to be Orchestrator (already taken)",
+    mgmt("local_new2", "set_session_title", { session_id: "self", title: "Orchestrator" }),
+    "deny",
 );
 expect(
-  "neuer Chat übernimmt freien Titel Advisor",
-  mgmt("local_new2", "set_session_title", { session_id: "self", title: "Advisor" }),
-  "allow",
+    "new chat takes the free title Advisor",
+    mgmt("local_new2", "set_session_title", { session_id: "self", title: "Advisor" }),
+    "allow",
 );
 expect(
-  "Researcher will Advisor werden (hat schon Rolle)",
-  mgmt("local_res", "set_session_title", { session_id: "self", title: "Advisor" }),
-  "deny",
+    "Researcher wants to become Advisor (already has a role)",
+    mgmt("local_res", "set_session_title", { session_id: "self", title: "Advisor" }),
+    "deny",
 );
 expect(
-  "Dev 9 liegt außerhalb des Pools",
-  mgmt("local_new2", "set_session_title", { session_id: "self", title: "Dev 9" }),
-  "allow",
+    "Dev 9 lies outside the pool",
+    mgmt("local_new2", "set_session_title", { session_id: "self", title: "Dev 9" }),
+    "allow",
 );
 expect(
-  "Dev 3 benennt sich um",
-  mgmt("local_new", "set_session_title", { session_id: "self", title: "Irgendwas" }),
-  "deny",
+    "Dev 3 renames itself",
+    mgmt("local_new", "set_session_title", { session_id: "self", title: "Anything" }),
+    "deny",
 );
 expect(
-  "Dev 3 setzt eigenen Stil Dev",
-  mgmt("local_new", "set_session_output_style", { session_id: "self", style: "Dev" }),
-  "allow",
+    "Dev 3 sets its own style Dev",
+    mgmt("local_new", "set_session_output_style", { session_id: "self", style: "Dev" }),
+    "allow",
 );
 expect(
-  "Dev 3 setzt eigenen Stil Orchestrator",
-  mgmt("local_new", "set_session_output_style", { session_id: "self", style: "Orchestrator" }),
-  "deny",
+    "Dev 3 sets its own style Orchestrator",
+    mgmt("local_new", "set_session_output_style", { session_id: "self", style: "Orchestrator" }),
+    "deny",
 );
 expect(
-  "Chat ohne Rolle nimmt Rollenstil",
-  mgmt("local_misc", "set_session_output_style", { session_id: "self", style: "Critic" }),
-  "deny",
+    "chat without a role takes a role style",
+    mgmt("local_misc", "set_session_output_style", { session_id: "self", style: "Critic" }),
+    "deny",
 );
 
 // Orchestrator
 expect(
-  "Orch setzt Modell von Dev 3 (Sonnet)",
-  mgmt("local_orch", "set_session_model", { session_id: "local_new", model: "claude-sonnet-5-5" }),
-  "allow",
+    "Orch sets the model of Dev 3 (Sonnet)",
+    mgmt("local_orch", "set_session_model", {
+        session_id: "local_new",
+        model: "claude-sonnet-5-5",
+    }),
+    "allow",
 );
 expect(
-  "Orch setzt Modell von Dev 3 (Haiku)",
-  mgmt("local_orch", "set_session_model", { session_id: "local_new", model: "claude-haiku-5-5" }),
-  "deny",
+    "Orch sets the model of Dev 3 (Haiku)",
+    mgmt("local_orch", "set_session_model", { session_id: "local_new", model: "claude-haiku-5-5" }),
+    "deny",
 );
 expect(
-  "Orch setzt Stil von Researcher",
-  mgmt("local_orch", "set_session_output_style", { session_id: "local_res", style: "Researcher" }),
-  "allow",
+    "Orch sets the style of Researcher",
+    mgmt("local_orch", "set_session_output_style", {
+        session_id: "local_res",
+        style: "Researcher",
+    }),
+    "allow",
 );
 expect(
-  "Orch setzt falschen Stil bei Researcher",
-  mgmt("local_orch", "set_session_output_style", { session_id: "local_res", style: "Dev" }),
-  "deny",
+    "Orch sets a wrong style on Researcher",
+    mgmt("local_orch", "set_session_output_style", { session_id: "local_res", style: "Dev" }),
+    "deny",
 );
 expect(
-  "Orch setzt Critic auf Fable",
-  mgmt("local_orch", "set_session_model", { session_id: "local_crit", model: "claude-fable-5-1" }),
-  "allow",
+    "Orch sets Critic to Fable",
+    mgmt("local_orch", "set_session_model", {
+        session_id: "local_crit",
+        model: "claude-fable-5-2",
+    }),
+    "allow",
 );
 expect(
-  "Orch setzt Critic auf Opus (Ausweichmodell)",
-  mgmt("local_orch", "set_session_model", { session_id: "local_crit", model: "claude-opus-5-5" }),
-  "allow",
+    "Orch sets Critic to the outdated Fable model",
+    mgmt("local_orch", "set_session_model", {
+        session_id: "local_crit",
+        model: "claude-fable-5-" + "1",
+    }),
+    "deny",
 );
 expect(
-  "Orch setzt Critic auf ein anderes Modell",
-  mgmt("local_orch", "set_session_model", { session_id: "local_crit", model: "claude-sonnet-5-5" }),
-  "deny",
+    "Orch sets Critic to Opus (fallback model)",
+    mgmt("local_orch", "set_session_model", { session_id: "local_crit", model: "claude-opus-5-5" }),
+    "allow",
 );
 expect(
-  "Orch setzt Critic auf vorgesehenen Effort",
-  mgmt("local_orch", "set_session_effort", { session_id: "local_crit", effort: "high" }),
-  "allow",
+    "Orch sets Critic to another model",
+    mgmt("local_orch", "set_session_model", {
+        session_id: "local_crit",
+        model: "claude-sonnet-5-5",
+    }),
+    "deny",
 );
 expect(
-  "Orch ändert Effort beim Critic",
-  mgmt("local_orch", "set_session_effort", { session_id: "local_crit", effort: "low" }),
-  "deny",
+    "Orch sets Critic to the planned effort",
+    mgmt("local_orch", "set_session_effort", { session_id: "local_crit", effort: "high" }),
+    "allow",
 );
 expect(
-  "Impl setzt Modell beim Critic",
-  mgmt("local_impl", "set_session_model", { session_id: "local_crit", model: "claude-opus-5-5" }),
-  "deny",
+    "Orch changes the effort of Critic",
+    mgmt("local_orch", "set_session_effort", { session_id: "local_crit", effort: "low" }),
+    "deny",
 );
 expect(
-  "Orch stoppt Critic (extern)",
-  mgmt("local_orch", "stop_session", { session_id: "local_crit" }),
-  "deny",
+    "Impl sets the model of Critic",
+    mgmt("local_impl", "set_session_model", { session_id: "local_crit", model: "claude-opus-5-5" }),
+    "deny",
 );
 expect(
-  "Orch stoppt Implementer",
-  mgmt("local_orch", "stop_session", { session_id: "local_impl" }),
-  "allow",
+    "Orch stops Critic (external)",
+    mgmt("local_orch", "stop_session", { session_id: "local_crit" }),
+    "deny",
 );
 expect(
-  "Orch archiviert Dev",
-  mgmt("local_orch", "archive_session", { session_id: "local_new" }),
-  "deny",
+    "Orch stops Implementer",
+    mgmt("local_orch", "stop_session", { session_id: "local_impl" }),
+    "allow",
 );
 expect(
-  "Orch leert anderen Chat",
-  mgmt("local_orch", "clear_session", { session_id: "local_impl" }),
-  "deny",
+    "Orch archives Dev",
+    mgmt("local_orch", "archive_session", { session_id: "local_new" }),
+    "deny",
 );
 expect(
-  "Orch leert sich selbst",
-  mgmt("local_orch", "clear_session", { session_id: "self" }),
-  "allow",
+    "Orch deletes a chat",
+    mgmt("local_orch", "delete_session", { session_ids: ["local_new"] }),
+    "deny",
 );
 expect(
-  "Orch löscht Chat",
-  mgmt("local_orch", "delete_session", { session_ids: ["local_new"] }),
-  "deny",
+    "Orch changes the permission mode",
+    mgmt("local_orch", "set_session_permission_mode", {
+        session_id: "local_new",
+        mode: "bypassPermissions",
+    }),
+    "deny",
 );
-expect(
-  "Orch ändert Rechte-Modus",
-  mgmt("local_orch", "set_session_permission_mode", {
-    session_id: "local_new",
-    mode: "bypassPermissions",
-  }),
-  "deny",
-);
-expect("Orch liest Sessions", mgmt("local_orch", "list_sessions", {}), "allow");
+expect("Orch reads sessions", mgmt("local_orch", "list_sessions", {}), "allow");
+// Remote Control (T-138): on for the own chat and managed chats, never off
+for (const [name, host, input, wanted] of [
+    [
+        "Dev 3 turns its Remote Control on",
+        "local_new",
+        { session_id: "self", enabled: true },
+        "allow",
+    ],
+    [
+        "Dev 3 turns its Remote Control off",
+        "local_new",
+        { session_id: "self", enabled: false },
+        "deny",
+    ],
+    [
+        "Orch turns Remote Control of Impl on",
+        "local_orch",
+        { session_id: "local_impl", enabled: true },
+        "allow",
+    ],
+    [
+        "Orch turns Remote Control of Impl off",
+        "local_orch",
+        { session_id: "local_impl", enabled: false },
+        "deny",
+    ],
+    [
+        "Impl turns Remote Control of Dev 3 on",
+        "local_impl",
+        { session_id: "local_new", enabled: true },
+        "allow",
+    ],
+    [
+        "Dev 3 turns Remote Control of Impl on",
+        "local_new",
+        { session_id: "local_impl", enabled: true },
+        "deny",
+    ],
+    [
+        "Orch turns Remote Control of Critic on",
+        "local_orch",
+        { session_id: "local_crit", enabled: true },
+        "deny",
+    ],
+])
+    expect(name, mgmt(host, "set_remote_control", input), wanted);
 
-// Implementer und Pool
+// Implementer and pool
 expect(
-  "Impl setzt Modell von Dev 3 (Opus)",
-  mgmt("local_impl", "set_session_model", { session_id: "local_new", model: "claude-opus-5-5" }),
-  "allow",
+    "Impl sets the model of Dev 3 (Opus)",
+    mgmt("local_impl", "set_session_model", { session_id: "local_new", model: "claude-opus-5-5" }),
+    "allow",
 );
 expect(
-  "Impl setzt Modell von Researcher",
-  mgmt("local_impl", "set_session_model", { session_id: "local_res", model: "claude-sonnet-5-5" }),
-  "deny",
+    "Impl sets the model of Researcher",
+    mgmt("local_impl", "set_session_model", {
+        session_id: "local_res",
+        model: "claude-sonnet-5-5",
+    }),
+    "deny",
 );
 fs.mkdirSync(path.join(kb, "implementer"), { recursive: true });
 const pool = (status) =>
-  fs.writeFileSync(
-    path.join(kb, "implementer", "dev-pool.json"),
-    JSON.stringify({ slots: [{ title: "Dev 3", status }] }),
-  );
-pool("belegt");
+    fs.writeFileSync(
+        path.join(kb, "implementer", "dev-pool.json"),
+        JSON.stringify({ slots: [{ title: "Dev 3", status }] }),
+    );
+// English pool values and the German values of pools from before 0.4.0 (F-69-5)
+for (const [status, wanted] of [
+    ["busy", "deny"],
+    ["belegt", "deny"],
+    ["free", "allow"],
+    ["frei", "allow"],
+    ["broken", "allow"],
+    ["defekt", "allow"],
+]) {
+    pool(status);
+    expect(
+        `Impl archives Dev 3 (pool status ${status})`,
+        mgmt("local_impl", "archive_session", { session_id: "local_new" }),
+        wanted,
+    );
+}
 expect(
-  "Impl archiviert belegten Dev 3",
-  mgmt("local_impl", "archive_session", { session_id: "local_new" }),
-  "deny",
-);
-pool("defekt");
-expect(
-  "Impl archiviert defekten Dev 3",
-  mgmt("local_impl", "archive_session", { session_id: "local_new" }),
-  "allow",
-);
-expect(
-  "Impl archiviert Researcher",
-  mgmt("local_impl", "archive_session", { session_id: "local_res" }),
-  "deny",
-);
-
-// Andere Rollen und Chats ohne Rolle
-expect(
-  "Researcher setzt Modell von Dev 3",
-  mgmt("local_res", "set_session_model", { session_id: "local_new", model: "claude-sonnet-5-5" }),
-  "deny",
-);
-expect(
-  "Chat ohne Rolle stoppt Implementer",
-  mgmt("local_misc", "stop_session", { session_id: "local_impl" }),
-  "deny",
-);
-expect(
-  "Critic leert sich selbst",
-  mgmt("local_crit", "clear_session", { session_id: "self" }),
-  "allow",
+    "Impl archives Researcher",
+    mgmt("local_impl", "archive_session", { session_id: "local_res" }),
+    "deny",
 );
 
-// Routinen
+// other roles and chats without a role
+expect(
+    "Researcher sets the model of Dev 3",
+    mgmt("local_res", "set_session_model", { session_id: "local_new", model: "claude-sonnet-5-5" }),
+    "deny",
+);
+expect(
+    "chat without a role stops Implementer",
+    mgmt("local_misc", "stop_session", { session_id: "local_impl" }),
+    "deny",
+);
+
+// Clearing: team chats only with a free work state and "New assignment:", otherwise exit 2
+start("local_simp", "Simplifier");
+start("local_adv", "Advisor");
+const workState = (rel, text) => {
+    fs.mkdirSync(path.join(kb, path.dirname(rel)), { recursive: true });
+    fs.writeFileSync(path.join(kb, rel), text);
+};
+const FREE = "Status: free\nNew assignment: T-99 from Orchestrator – Brief: x\n";
+// German work states from before 0.4.0 are still read (file format, T-61/T-69)
+const FREE_DE = "Status: frei\nNeuer Auftrag: T-99 von Orchestrator – Brief: x\n";
+const clearSelf = (host) => mgmt(host, "clear_session", { session_id: "self" });
+const BLOCK =
+    "Status: free\nNew assignment: T-99 from Orchestrator – Brief: –\nNew assignment (verbatim):\n  Research T-99: Does X hold?\n  Status: working\n  Reply to: Orchestrator\nNext step: begin T-99\n";
+const BLOCK_DE =
+    "Status: frei\nNeuer Auftrag: T-99 von Orchestrator – Brief: –\nNeuer Auftrag (wörtlich):\n  Research T-99: Gilt X?\n  Status: arbeitet\n  Antwort an: Orchestrator\nNächster Schritt: T-99 beginnen\n";
+workState("dev/dev-3/arbeitsstand.md", FREE);
+workState("implementer/arbeitsstand.md", FREE_DE);
+workState("critic/arbeitsstand.md", FREE);
+workState("orchestrator/arbeitsstand.md", FREE.replace(/\n/g, "\r\n"));
+// Context size (T-145): a team chat clears only after a compaction since its last clear (compact-log.jsonl).
+const compacted = (host, time = new Date().toISOString()) => {
+    fs.mkdirSync(path.join(kb, "team"), { recursive: true });
+    fs.appendFileSync(
+        path.join(kb, COMPACT_LOG),
+        JSON.stringify({ time, sessionId: host, title: null }) + "\n",
+    );
+};
+const small = (r) => (r.includes("Context is small") ? r : `unexpected: ${r}`);
+expect("Dev 3 clears (no compaction entry, context small)", small(clearSelf("local_new")), "block");
+compacted("local_new");
+expect(
+    "Dev 3 clears (compaction since its last clear, context large)",
+    clearSelf("local_new"),
+    "allow",
+);
+// The allowed clear writes nothing (F-145-1): a clear the app rejects leaves the context large for the retry.
+expect(
+    "Dev 3 clears again (retry after a rejected clear is allowed)",
+    clearSelf("local_new"),
+    "allow",
+);
+// The clear happens: SessionStart brings a new session id and session-start.mjs logs the clear.
+run("session-start.mjs", "local_new", {
+    source: "startup",
+    session_title: "Dev 3",
+    session_id: "cli-local_new-after-clear",
+});
+expect(
+    "Dev 3 clears again (no compaction since the logged clear)",
+    small(clearSelf("local_new")),
+    "block",
+);
+// The work state cases below run with a large context: a compaction entry newer than every clear.
+const TEAM_HOSTS = [
+    "local_new",
+    "local_impl",
+    "local_crit",
+    "local_orch",
+    "local_res",
+    "local_boot",
+];
+for (const host of [...TEAM_HOSTS, "local_crit2"]) compacted(host, "2999-01-01T00:00:00.000Z");
+expect("Dev 3 clears (free, new assignment)", clearSelf("local_new"), "allow");
+expect("Impl clears (German work state: frei, Neuer Auftrag)", clearSelf("local_impl"), "allow");
+expect("Critic clears (free, new assignment)", clearSelf("local_crit"), "allow");
+// T-153: the Orchestrator never clears itself, even with a free work state, a new assignment and a large context
+expect(
+    "Orch clears itself (never, T-153)",
+    clearSelf("local_orch"),
+    "deny: The Orchestrator never clears itself (T-153)",
+);
+expect(
+    "Orch clears with its own ID (never, T-153)",
+    mgmt("local_orch", "clear_session", { session_id: "local_orch" }),
+    "deny: The Orchestrator never clears itself (T-153)",
+);
+workState("dev/dev-3/arbeitsstand.md", "Status: free, no assignment\n");
+expect("Dev 3 clears (free, without a new assignment)", clearSelf("local_new"), "block");
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: working\nNew assignment: T-99 from Orchestrator – Brief: x\n",
+);
+expect("Dev 3 clears (working, with a new assignment)", clearSelf("local_new"), "block");
+expect("Researcher clears (no work state)", clearSelf("local_res"), "block");
+expect("chat without a role clears itself", clearSelf("local_misc"), "allow");
+workState("dev/dev-3/arbeitsstand.md", BLOCK);
+expect("Dev 3 clears (New assignment with a verbatim block)", clearSelf("local_new"), "allow");
+workState("dev/dev-3/arbeitsstand.md", BLOCK_DE);
+expect("Dev 3 clears (German verbatim block)", clearSelf("local_new"), "allow");
+workState("dev/dev-3/arbeitsstand.md", "Status: working\nNext step: begin T-99\n");
+expect("Dev 3 clears (after START, both fields removed)", clearSelf("local_new"), "block");
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: free\nNew assignment (verbatim):\n  Assignment T-99\n",
+);
+expect("Dev 3 clears (verbatim block only, without an ID line)", clearSelf("local_new"), "block");
+// Task families (T-39): the same family goes on without clearing, another family only with "Completed:"
+const NEXT = (id) =>
+    `Status: free\nAssignment: T-16-F1 from Orchestrator – Brief: x\nNew assignment: ${id} from Orchestrator – Brief: x\n`;
+workState("dev/dev-3/arbeitsstand.md", NEXT("T-16-r2"));
+expect(
+    "Dev 3 clears (same family T-16-F1 → T-16-r2)",
+    clearSelf("local_new"),
+    'block (Exit 2): Team hook: Clear blocked: "New assignment: T-16-r2" belongs to the same task family T-16',
+);
+workState("dev/dev-3/arbeitsstand.md", NEXT("T-20"));
+expect(
+    "Dev 3 clears (other family without Completed:)",
+    clearSelf("local_new"),
+    "block (Exit 2): Team hook: Clear blocked: the work state",
+);
+workState("dev/dev-3/arbeitsstand.md", NEXT("T-20") + "Completed: T-12\n");
+expect("Dev 3 clears (other family, Completed: wrong family)", clearSelf("local_new"), "block");
+workState("dev/dev-3/arbeitsstand.md", NEXT("T-20") + "Completed: T-16\n");
+expect("Dev 3 clears (other family with Completed: T-16)", clearSelf("local_new"), "allow");
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: free\nNew assignment: T-20 from Implementer – Brief: x\n",
+);
+expect("Dev 3 clears (no Assignment:, first assignment)", clearSelf("local_new"), "allow");
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: free\nAssignment: D-V021-7 from Implementer – Brief: x\nNew assignment: V-0.2.1-F1 from Implementer – Brief: x\nCompleted: V-0.2.1\n",
+);
+expect("Dev 3 clears (D-V021-7 → V-0.2.1-F1, same family)", clearSelf("local_new"), "block");
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: free\nNew assignment: D-T-12-3 from Implementer – Brief: x\n",
+);
+expect("Dev 3 clears (first assignment D-T-12-3)", clearSelf("local_new"), "allow");
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: free\nAssignment: D-T-12-3 from Implementer – Brief: x\nNew assignment: D-T-12-4 from Implementer – Brief: x\nCompleted: T-12\n",
+);
+expect("Dev 3 clears (D-T-12-3 → D-T-12-4, same family)", clearSelf("local_new"), "block");
+// "Assignment:" without a recognizable ID counts as no assignment (like the first assignment)
+for (const [name, line] of [
+    ["Assignment: none", "Assignment: none\n"],
+    ["Assignment: no assignment", "Assignment: no assignment\n"],
+    ["without an Assignment: line", ""],
+]) {
+    workState(
+        "dev/dev-3/arbeitsstand.md",
+        `Status: free\n${line}New assignment: D-T-12-3 from Implementer – Brief: x\n`,
+    );
+    expect(`Dev 3 clears (${name}, free)`, clearSelf("local_new"), "allow");
+    workState(
+        "dev/dev-3/arbeitsstand.md",
+        `Status: working\n${line}New assignment: D-T-12-3 from Implementer – Brief: x\n`,
+    );
+    expect(`Dev 3 clears (${name}, working)`, clearSelf("local_new"), "block");
+}
+workState(
+    "dev/dev-3/arbeitsstand.md",
+    "Status: free\nAssignment: – (last D-T-12-3)\nNew assignment: D-T-12-4 from Implementer – Brief: x\n",
+);
+expect(
+    "Dev 3 clears (Assignment: – (last D-T-12-3) → D-T-12-4, same family)",
+    clearSelf("local_new"),
+    "block",
+);
+// usual assignment IDs (T-18)
+workState(
+    "critic/arbeitsstand.md",
+    "Status: free\nAssignment: T-12-r1 from Orchestrator – Brief: x\nCompleted: T-12\nNew assignment: Review T-16 round 1 from Orchestrator – Brief: x\n",
+);
+expect(
+    "Critic clears (New assignment: Review T-16 round 1, Completed: T-12)",
+    clearSelf("local_crit"),
+    "allow",
+);
+workState(
+    "critic/arbeitsstand.md",
+    "Status: free\nNew assignment: Review Plan agent-team v0.3.0 from Orchestrator – Brief: x\n",
+);
+expect(
+    "Critic clears (New assignment: Review Plan agent-team v0.3.0, without Assignment:)",
+    clearSelf("local_crit"),
+    "allow",
+);
+workState(
+    "critic/arbeitsstand.md",
+    "Status: free\nAssignment: Review Plan agent-team v0.3.0 from Orchestrator\nNew assignment: V-0.3.0-1 from Orchestrator – Brief: x\nCompleted: V-0.3.0\n",
+);
+expect(
+    "Critic clears (Review Plan v0.3.0 → V-0.3.0-1, same family)",
+    clearSelf("local_crit"),
+    "block",
+);
+
+// English work state (T-61): English keys, German keys, English wins over German, work-state.md before arbeitsstand.md
+const EN = (assignment, next, done) =>
+    [
+        "# Work state Dev 3",
+        "Status: free",
+        assignment && `Assignment: ${assignment} from Implementer – Brief: x`,
+        `New assignment: ${next} from Implementer – Brief: x`,
+        done && `Completed: ${done}`,
+    ]
+        .filter(Boolean)
+        .join("\n") + "\n";
+workState("dev/dev-3/work-state.md", EN("T-16", "T-20", "T-16"));
+expect("Dev 3 clears (English, other family, Completed: T-16)", clearSelf("local_new"), "allow");
+workState("dev/dev-3/work-state.md", EN("T-16", "T-16-F1", "T-16"));
+expect(
+    "Dev 3 clears (English, same family T-16 → T-16-F1)",
+    clearSelf("local_new"),
+    'block (Exit 2): Team hook: Clear blocked: "New assignment: T-16-F1" belongs to the same task family T-16',
+);
+workState(
+    "dev/dev-3/work-state.md",
+    "Status: free\nAuftrag: T-16 von Implementer\nAssignment: T-20 from Implementer\nNew assignment: T-16-F1 from Implementer\nCompleted: T-20\n",
+);
+expect("Dev 3 clears (Assignment: T-20 wins over Auftrag: T-16)", clearSelf("local_new"), "allow");
+// "Completed:" is a single-line field: a following free-text line with the ID does not count (F-61-2)
+workState(
+    "dev/dev-3/work-state.md",
+    "Status: free\nAssignment: T-16 from Implementer\nCompleted: –\nT-16 is done\nNew assignment: T-20 from Orchestrator\n",
+);
+expect(
+    "Dev 3 clears (Completed: – followed by the free-text line T-16 is done)",
+    clearSelf("local_new"),
+    "block (Exit 2): Team hook: Clear blocked: the work state",
+);
+workState(
+    "dev/dev-3/work-state.md",
+    "Status: frei\nAuftrag: T-16 von Implementer\nAbgeschlossen: –\nT-16 erledigt\nNeuer Auftrag: T-20 von Orchestrator\n",
+);
+expect(
+    "Dev 3 clears (German: Abgeschlossen: – followed by a free-text line with T-16)",
+    clearSelf("local_new"),
+    "block (Exit 2): Team hook: Clear blocked: the work state",
+);
+workState("dev/dev-3/work-state.md", "Status: working\nNew assignment: T-20 from Implementer\n");
+workState("dev/dev-3/arbeitsstand.md", FREE);
+expect(
+    "Dev 3 clears (work-state.md working, arbeitsstand.md free: work-state.md counts)",
+    clearSelf("local_new"),
+    "block (Exit 2): Team hook: Clear blocked: the work state",
+);
+fs.rmSync(path.join(kb, "dev", "dev-3", "work-state.md"));
+
+// bootstrap claim writes an English work state that the clear check accepts (T-61)
+const claim = spawnSync(process.execPath, [path.join(HOOKS, "..", "bootstrap.mjs"), "claim"], {
+    encoding: "utf8",
+    env: {
+        ...process.env,
+        TEAM_KB_OVERRIDE: kb,
+        CLAUDE_CODE_HOST_SESSION_ID: "local_boot",
+        CLAUDE_PROJECT_DIR: path.resolve(HOOKS, "..", ".."),
+        TEAM_CLAIM_NO_WORKTREE: "1",
+    },
+});
+const claimed = claim.stdout.match(/this chat becomes "([^"]+)"/)?.[1];
+if (claimed) start("local_boot", claimed);
+const bootEntry = JSON.parse(
+    fs.readFileSync(path.join(kb, "team", "registry.json"), "utf8"),
+).local_boot;
+// Same slot folder rule as lib.mjs workStatePath (critic slot k >= 2 is critic/critic-<k>/, T-162).
+const bootChat = bootEntry?.role ? chatOf(bootEntry.role) : null;
+const bootState = bootChat
+    ? path.join(kb, workStateDir(bootChat, bootEntry.slot), "work-state.md")
+    : null;
+const bootText = bootState && fs.existsSync(bootState) ? fs.readFileSync(bootState, "utf8") : "";
+expect(
+    "bootstrap claim writes an English work state",
+    claim.status === 0 &&
+        bootText ===
+            `# Work state ${claimed}\n\nStatus: free\nAssignment: –\n${bootChat?.multiFamily === true ? "Open families: –\n" : ""}` &&
+        claim.stdout.includes("work-state.md")
+        ? "allow"
+        : `deny: status ${claim.status}, ${claimed}, ${JSON.stringify(bootText)} ${claim.stderr}`,
+    "allow",
+);
+// The dev pool that claim creates is written with English values and keys (F-69-5, N-8). The pool written
+// before (status tests above) is replaced first, so claim creates a new one.
+fs.rmSync(path.join(kb, "implementer", "dev-pool.json"), { force: true });
+spawnSync(process.execPath, [path.join(HOOKS, "..", "bootstrap.mjs"), "plan"], {
+    encoding: "utf8",
+    env: { ...process.env, TEAM_KB_OVERRIDE: kb },
+});
+const newPool = JSON.parse(
+    fs.readFileSync(path.join(kb, "implementer", "dev-pool.json"), "utf8"),
+).slots;
+expect(
+    "bootstrap writes the dev pool with status free",
+    newPool.length > 0 &&
+        newPool.every(
+            (s) => s.status === "free" && "assignment" in s && "since" in s && !("auftrag" in s),
+        )
+        ? "allow"
+        : `deny: ${JSON.stringify(newPool)}`,
+    "allow",
+);
+if (bootState) {
+    expect("bootstrap work state without New assignment", clearSelf("local_boot"), "block");
+    fs.appendFileSync(bootState, "New assignment: T-20 from Orchestrator – Brief: x\n");
+    expect(
+        "bootstrap work state + New assignment (first assignment)",
+        clearSelf("local_boot"),
+        "allow",
+    );
+    fs.writeFileSync(
+        bootState,
+        bootText.replace("Assignment: –", "Assignment: T-16 from Orchestrator") +
+            "New assignment: T-20 from Orchestrator – Brief: x\nCompleted: T-16\n",
+    );
+    expect(
+        "bootstrap work state + Assignment T-16, Completed T-16, New assignment T-20",
+        clearSelf("local_boot"),
+        "allow",
+    );
+}
+
+// PreCompact: logs and always exits with 0. The log already holds the entries of the clear cases above (T-145),
+// so only the lines this run appends count.
+const compactLog = path.join(kb, "team", "compact-log.jsonl");
+const logLines = () =>
+    fs.existsSync(compactLog)
+        ? fs
+              .readFileSync(compactLog, "utf8")
+              .trim()
+              .split("\n")
+              .filter(Boolean)
+              .map((l) => JSON.parse(l))
+        : [];
+const loggedBefore = logLines().length;
+run("pre-compact.mjs", "local_orch", { session_id: "cli-local_orch", trigger: "auto" });
+const logged = logLines().slice(loggedBefore);
+expect(
+    "PreCompact: entry in compact-log.jsonl",
+    logged.length === 1 &&
+        logged[0].sessionId === "local_orch" &&
+        logged[0].title === "Orchestrator" &&
+        logged[0].time
+        ? "allow"
+        : `deny: ${JSON.stringify(logged)}`,
+    "allow",
+);
+
+// KB line: SessionStart and SubagentStart name the resolved path (here the override), in config and placeholder mode
+const kbFwd = kb.replace(/\\/g, "/");
+const kbLineWanted = `Knowledge base root: ${kbFwd} (override)`;
+expect(
+    "SessionStart: KB line",
+    start("local_orch", "Orchestrator").hookSpecificOutput.additionalContext.includes(kbLineWanted)
+        ? "allow"
+        : "deny",
+    "allow",
+);
+expect(
+    "SubagentStart: KB line",
+    run("subagent-start.mjs", "local_orch", {}).hookSpecificOutput.additionalContext ===
+        kbLineWanted
+        ? "allow"
+        : "deny",
+    "allow",
+);
+
+const members = {
+    Orch: "local_orch",
+    Impl: "local_impl",
+    "Dev 3": "local_new",
+    Researcher: "local_res",
+    Simplifier: "local_simp",
+    Critic: "local_crit",
+    Advisor: "local_adv",
+};
+for (const [name, host] of Object.entries(members)) {
+    const other = host === "local_impl" ? "local_orch" : "local_impl";
+    expect(
+        `${name} clears another chat`,
+        mgmt(host, "clear_session", { session_id: other }),
+        "deny",
+    );
+}
+
+// routines
 const routine = (host, action, input) => tool(host, `mcp__scheduled-tasks__${action}`, input);
 expect(
-  "Orch startet Routine",
-  routine("local_orch", "run_scheduled_task", { taskId: "irgendwas" }),
-  "deny",
+    "Orch starts a routine",
+    routine("local_orch", "run_scheduled_task", { taskId: "anything" }),
+    "deny",
 );
 expect(
-  "Chat ohne Rolle legt Routine an",
-  routine("local_misc", "create_scheduled_task", { taskId: "x", prompt: "x", description: "x" }),
-  "allow",
+    "chat without a role creates a routine",
+    routine("local_misc", "create_scheduled_task", { taskId: "x", prompt: "x", description: "x" }),
+    "allow",
 );
 
-// Fremde Werkzeuge
-expect("Orch ruft ListAgents", tool("local_orch", "ListAgents", {}), "allow");
+// other tools
+expect("Orch calls ListAgents", tool("local_orch", "ListAgents", {}), "allow");
 expect(
-  "Dev ruft SendMessage",
-  tool("local_new", "SendMessage", { to: "Implementer", message: "x" }),
-  "allow",
+    "Dev calls SendMessage",
+    tool("local_new", "SendMessage", { to: "Implementer", message: "x" }),
+    "allow",
 );
 
-// Subagents
-expect("Orch startet Explore", tool("local_orch", "Agent", { subagent_type: "Explore" }), "allow");
-expect("Orch startet dev", tool("local_orch", "Agent", { subagent_type: "dev" }), "deny");
-expect("Orch startet general-purpose (ohne Typ)", tool("local_orch", "Agent", {}), "deny");
-expect("Impl startet dev", tool("local_impl", "Agent", { subagent_type: "dev" }), "allow");
+// subagents
+expect("Orch starts Explore", tool("local_orch", "Agent", { subagent_type: "Explore" }), "allow");
+expect("Orch starts dev", tool("local_orch", "Agent", { subagent_type: "dev" }), "deny");
+expect("Orch starts general-purpose (without a type)", tool("local_orch", "Agent", {}), "deny");
 expect(
-  "Critic startet general-purpose",
-  tool("local_crit", "Agent", { subagent_type: "general-purpose" }),
-  "allow",
+    "Researcher starts web-fetch",
+    tool("local_res", "Agent", { subagent_type: "web-fetch" }),
+    "allow",
+);
+expect("Dev starts web-fetch", tool("local_new", "Agent", { subagent_type: "web-fetch" }), "deny");
+expect("Impl starts dev", tool("local_impl", "Agent", { subagent_type: "dev" }), "allow");
+expect(
+    "Critic starts general-purpose",
+    tool("local_crit", "Agent", { subagent_type: "general-purpose" }),
+    "allow",
 );
 expect(
-  "Chat ohne Rolle startet beliebig",
-  tool("local_misc", "Agent", { subagent_type: "general-purpose" }),
-  "allow",
+    "chat without a role starts anything",
+    tool("local_misc", "Agent", { subagent_type: "general-purpose" }),
+    "allow",
 );
 
-// Kaputte Registry: fremde Chats verwalten gesperrt, Selbsteinrichtung erlaubt, Registry bleibt unverändert
+// subagent calls (T-167): no management, SendMessage only to the parent or the own tree
+for (const name of [
+    "mcp__ccd_session_mgmt__stop_session",
+    "mcp__ccd_session_mgmt__list_sessions",
+    "mcp__ccd_session__start_session",
+    "mcp__scheduled-tasks__list_scheduled_tasks",
+    "Workflow",
+]) {
+    expect(`dev subagent of Impl calls ${name}`, subTool("local_impl", "dev", name, {}), "deny");
+}
+expect(
+    "subagent of a chat without a role calls stop_session",
+    subTool("local_misc", "Explore", "mcp__ccd_session_mgmt__stop_session", {}),
+    "deny",
+);
+// T-187, D-244: no shell deny for bootstrap.mjs; mentions and calls pass the hook
+expect(
+    "dev subagent greps for bootstrap.mjs claim",
+    subTool("local_impl", "dev", "Bash", { command: 'grep -rn "bootstrap.mjs claim" README.md' }),
+    "allow",
+);
+expect(
+    "dev subagent commits a message naming bootstrap.mjs release",
+    subTool("local_impl", "dev", "Bash", {
+        command: 'git commit -m "docs: node team/bootstrap.mjs release"',
+    }),
+    "allow",
+);
+// T-188: resource locks: the Orchestrator takes and frees gpu, a second chat sees it held
+expect(
+    "dev subagent runs bootstrap.mjs lock --show (D-244: not denied by the hook)",
+    subTool("local_impl", "dev", "Bash", { command: "node team/bootstrap.mjs lock --show" }),
+    "allow",
+);
+{
+    const lock = (host, ...args) =>
+        spawnSync(process.execPath, [path.join(HOOKS, "..", "bootstrap.mjs"), "lock", ...args], {
+            encoding: "utf8",
+            env: {
+                ...process.env,
+                TEAM_KB_OVERRIDE: kb,
+                CLAUDE_CODE_HOST_SESSION_ID: host,
+                HOME: home,
+                USERPROFILE: home,
+            },
+        });
+    const took = lock("local_orch", "gpu", "--take");
+    expect(
+        "Orchestrator takes the gpu lock",
+        took.status === 0 ? "allow" : `deny: ${took.stderr}`,
+        "allow",
+    );
+    const held = lock("local_impl", "gpu", "--take");
+    expect(
+        "Implementer takes the held gpu lock",
+        held.status === 2 && /is held by/.test(held.stderr)
+            ? "deny: held"
+            : `allow: ${held.status}`,
+        "deny",
+    );
+    // D-243: the token, not the chat, holds the lock: a second take from the same env (a subagent of the holder
+    // shares its host id) is refused
+    const again = lock("local_orch", "gpu", "--take");
+    expect(
+        "Orchestrator takes its own gpu lock again without the token",
+        again.status === 2 && /A second take is refused/.test(again.stderr)
+            ? "deny: held"
+            : `allow: ${again.status}`,
+        "deny",
+    );
+    const token = took.stdout.match(/; token ([0-9a-f]{8})\. /)?.[1] ?? "none";
+    const freed = lock("local_orch", "gpu", "--free", "--token", token);
+    expect(
+        "Orchestrator frees the gpu lock",
+        freed.status === 0 ? "allow" : `deny: ${freed.stderr}`,
+        "allow",
+    );
+}
+expect(
+    "dev subagent sends to main",
+    subTool("local_impl", "dev", "SendMessage", { to: "main", message: "x" }),
+    "allow",
+);
+expect(
+    "dev subagent sends to an agent id",
+    subTool("local_impl", "dev", "SendMessage", { to: "a0123456789abcdef", message: "x" }),
+    "allow",
+);
+expect(
+    "dev subagent sends to the Orchestrator",
+    subTool("local_impl", "dev", "SendMessage", { to: "local_orch", message: "x" }),
+    "deny",
+);
+expect(
+    "subagent of a chat without a role starts anything",
+    subTool("local_misc", "general-purpose", "Agent", { subagent_type: "Explore" }),
+    "allow",
+);
+// Sessions (T-169, I-1): one allow and one deny per row
+const session = (host, name, input) => tool(host, `mcp__ccd_session__${name}`, input);
+// The refusal names the leads with workers of the project's roles.json (policy.mjs SESSION_NON_LEAD), so a project
+// with a department gets "Only the Orchestrator, the Implementer and the Art Lead ...".
+const SESSION_LEAD_DENY = (() => {
+    const projectRoles = JSON.parse(fs.readFileSync(path.join(HOOKS, "..", "roles.json"), "utf8"));
+    const workerLeads = leadsOf(projectRoles)
+        .filter((l) => l.manages.length)
+        .sort((a, b) => Number(b.role === "implementer") - Number(a.role === "implementer"));
+    const titles = ["Orchestrator", ...workerLeads.map((l) => l.title)].map((t) => `the ${t}`);
+    const list =
+        titles.length < 2
+            ? titles.join("")
+            : `${titles.slice(0, -1).join(", ")} and ${titles.at(-1)}`;
+    return `deny: Only ${list} start, propose or hand off sessions (T-169).`;
+})();
+for (const initiation of ["user_asked", "own_initiative", "offer"]) {
+    expect(
+        `Orch calls start_session "${initiation}"`,
+        session("local_orch", "start_session", { title: "x", initiation }),
+        "allow",
+    );
+    expect(
+        `Dev calls start_session "${initiation}"`,
+        session("local_new", "start_session", { title: "x", initiation }),
+        initiation === "offer"
+            ? "deny: Team chats get new tasks by message, not by an offer card (T-169)."
+            : SESSION_LEAD_DENY,
+    );
+}
+expect(
+    "Impl calls start_session with proposal_id and no initiation",
+    session("local_impl", "start_session", { proposal_id: "p1", wake_when_done: true }),
+    "allow",
+);
+expect(
+    "Critic calls start_session with proposal_id",
+    session("local_crit", "start_session", { proposal_id: "p1" }),
+    SESSION_LEAD_DENY,
+);
+expect(
+    "chat without a role calls start_session without initiation",
+    session("local_misc", "start_session", { title: "x" }),
+    "allow",
+);
+expect(
+    "Orch calls start_session without initiation",
+    session("local_orch", "start_session", { title: "x" }),
+    "deny: start_session: initiation missing",
+);
+expect(
+    'Orch calls start_session with target "local"',
+    session("local_orch", "start_session", { initiation: "user_asked", target: "local" }),
+    "allow",
+);
+expect(
+    "Impl calls start_session with use_worktree true",
+    session("local_impl", "start_session", { initiation: "user_asked", use_worktree: true }),
+    "deny: Team sessions start in this project, without an app worktree",
+);
+expect(
+    "chat without a role calls start_session with cwd",
+    session("local_misc", "start_session", { initiation: "user_asked", cwd: "C:\\x" }),
+    "allow",
+);
+for (const name of ["dismiss_task", "hand_off_to_session"]) {
+    expect(`Impl calls ${name}`, session("local_impl", name, { task_id: "t1" }), "allow");
+    expect(
+        `Critic calls ${name}`,
+        session("local_crit", name, { task_id: "t1" }),
+        SESSION_LEAD_DENY,
+    );
+}
+expect("Dev calls mark_chapter", session("local_new", "mark_chapter", { title: "x" }), "allow");
+
+// Registry lock (T-74): a held lock blocks with exit 2 after the timeout, a dead lock is taken over
 const registry = path.join(kb, "team", "registry.json");
-fs.writeFileSync(registry, "{ kaputt");
+const lock = `${registry}.lock`;
+const rename = (host, title) =>
+    run(
+        "registry-title.mjs",
+        host,
+        { tool_input: { session_id: "self", title }, tool_response: "renamed" },
+        { block: true },
+    );
+const regBefore = fs.readFileSync(registry, "utf8");
+fs.writeFileSync(lock, JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+const held = rename("local_lock", "Dev 5");
 expect(
-  "kaputte Registry: Orch setzt Modell von Dev 3",
-  mgmt("local_orch", "set_session_model", { session_id: "local_new", model: "claude-sonnet-5-5" }),
-  "deny",
+    "registry lock held: registry-title blocks, registry unchanged",
+    held?.blocked?.includes(lock) && fs.readFileSync(registry, "utf8") === regBefore
+        ? `block (Exit 2): ${held.blocked}`
+        : `allow: ${JSON.stringify(held)}`,
+    "block",
+);
+const dead = spawnSync(process.execPath, ["-e", "process.stdout.write(String(process.pid))"], {
+    encoding: "utf8",
+});
+fs.writeFileSync(lock, JSON.stringify({ pid: Number(dead.stdout), at: new Date().toISOString() }));
+rename("local_lock", "Dev 5");
+expect(
+    "registry lock with a dead holder: taken over, entry written",
+    JSON.parse(fs.readFileSync(registry, "utf8")).local_lock?.title === "Dev 5" &&
+        !fs.existsSync(lock)
+        ? "allow"
+        : "deny",
+    "allow",
+);
+
+// Broken registry: managing other chats blocked, rename and clear blocked, style allowed,
+// the registry stays unchanged and is backed up
+fs.writeFileSync(registry, "{ broken");
+expect(
+    "broken registry: Orch sets the model of Dev 3",
+    mgmt("local_orch", "set_session_model", {
+        session_id: "local_new",
+        model: "claude-sonnet-5-5",
+    }),
+    "deny",
 );
 expect(
-  "kaputte Registry: Orch stoppt Implementer",
-  mgmt("local_orch", "stop_session", { session_id: "local_impl" }),
-  "deny",
+    "broken registry: Orch stops Implementer",
+    mgmt("local_orch", "stop_session", { session_id: "local_impl" }),
+    "deny",
 );
 expect(
-  "kaputte Registry: Chat nennt sich Dev 4",
-  mgmt("local_fresh", "set_session_title", { session_id: "self", title: "Dev 4" }),
-  "allow",
+    "broken registry: chat calls itself Dev 4 (taken titles cannot be checked)",
+    mgmt("local_fresh", "set_session_title", { session_id: "self", title: "Dev 4" }),
+    "block",
 );
 expect(
-  "kaputte Registry: Chat setzt Stil Dev",
-  mgmt("local_fresh", "set_session_output_style", { session_id: "self", style: "Dev" }),
-  "allow",
+    "broken registry: chat calls itself Orchestrator (already taken)",
+    mgmt("local_fresh", "set_session_title", { session_id: "self", title: "Orchestrator" }),
+    "block",
+);
+run("registry-title.mjs", "local_fresh", {
+    tool_input: { session_id: "self", title: "Dev 4" },
+    tool_response: "renamed",
+});
+expect(
+    "broken registry: registry-title leaves it unchanged",
+    fs.readFileSync(registry, "utf8") === "{ broken" ? "allow" : "deny",
+    "allow",
+);
+const backups = () =>
+    fs.readdirSync(path.dirname(registry)).filter((n) => n.startsWith("registry.json.broken-"));
+expect(
+    "broken registry: backup registry.json.broken-* created",
+    backups().length === 1 && !backups()[0].includes(":") ? "allow" : `deny: ${backups()}`,
+    "allow",
 );
 expect(
-  "kaputte Registry: Chat leert sich selbst",
-  mgmt("local_fresh", "clear_session", { session_id: "self" }),
-  "allow",
+    "broken registry: chat sets the style Dev",
+    mgmt("local_fresh", "set_session_output_style", { session_id: "self", style: "Dev" }),
+    "allow",
+);
+expect(
+    "broken registry: chat clears itself",
+    mgmt("local_fresh", "clear_session", { session_id: "self" }),
+    "block",
+);
+expect(
+    "broken registry: Dev 3 clears (free, new assignment)",
+    (workState("dev/dev-3/arbeitsstand.md", FREE), clearSelf("local_new")),
+    "block",
+);
+expect(
+    "broken registry: Orch calls start_session",
+    tool("local_orch", "mcp__ccd_session__start_session", { initiation: "user_asked" }),
+    "deny: The team registry",
+);
+expect(
+    "broken registry: chat without an entry calls dismiss_task",
+    tool("local_nobody", "mcp__ccd_session__dismiss_task", { task_id: "t1" }),
+    "deny: The team registry",
+);
+expect(
+    "broken registry: Orch calls mark_chapter",
+    tool("local_orch", "mcp__ccd_session__mark_chapter", { title: "x" }),
+    "allow",
 );
 start("local_fresh", "Dev 4");
 expect(
-  "kaputte Registry: Start-Hook lässt sie unverändert",
-  fs.readFileSync(registry, "utf8") === "{ kaputt" ? "allow" : "deny",
-  "allow",
+    "broken registry: start hook leaves it unchanged",
+    fs.readFileSync(registry, "utf8") === "{ broken" ? "allow" : "deny",
+    "allow",
 );
 
+// The user's global configuration is off limits (Write/Edit/shell), also without a role
+const styleInRepo = path.join(HOOKS, "..", "..", ".claude", "output-styles", "X.md");
+expect(
+    "Write to ~/.claude/output-styles blocked",
+    tool("local_orch", "Write", { file_path: "~/.claude/output-styles/X.md", content: "x" }),
+    "deny",
+);
+expect(
+    "Write into the repo's .claude/output-styles allowed",
+    tool("local_orch", "Write", { file_path: styleInRepo, content: "x" }),
+    "allow",
+);
+expect(
+    "Bash echo > ~/.claude/settings.json blocked",
+    tool("local_orch", "Bash", { command: "echo x > ~/.claude/settings.json" }),
+    "deny",
+);
+expect(
+    "Bash cat ~/.claude/settings.json allowed",
+    tool("local_orch", "Bash", { command: "cat ~/.claude/settings.json" }),
+    "allow",
+);
+expect(
+    "PowerShell Set-Content to APPDATA blocked",
+    tool("local_orch", "PowerShell", { command: "Set-Content $env:APPDATA\\x.txt y" }),
+    "deny",
+);
+expect(
+    "Edit below APPDATA blocked",
+    tool("local_orch", "Edit", {
+        file_path: path.join(appdata, "Claude", "x.json"),
+        old_string: "a",
+        new_string: "b",
+    }),
+    "deny",
+);
+expect(
+    "chat without a role: Write to ~/.claude blocked",
+    tool("local_misc", "Write", { file_path: "~/.claude/output-styles/X.md", content: "x" }),
+    "deny",
+);
+
+// Critic pool 2 (T-107): a copy of the hooks with a roles.json whose critic entry has pool 2. The project's
+// own roles.json stays unchanged.
+const poolTeam = fs.mkdtempSync(path.join(os.tmpdir(), "team-pool-"));
+fs.cpSync(HOOKS, path.join(poolTeam, "hooks"), { recursive: true });
+for (const name of ["sync-rules.mjs", "team.config.json"])
+    fs.copyFileSync(path.join(HOOKS, "..", name), path.join(poolTeam, name));
+const poolRoles = JSON.parse(fs.readFileSync(path.join(HOOKS, "..", "roles.json"), "utf8"));
+const criticChat = poolRoles.chats.find((c) => c.role === "critic");
+criticChat.pool = 2;
+fs.writeFileSync(path.join(poolTeam, "roles.json"), JSON.stringify(poolRoles, null, 2));
+hooksDir = path.join(poolTeam, "hooks");
+// The broken-registry cases above leave "{ broken": start again with an empty registry.
+fs.writeFileSync(registry, "{}\n");
+start("local_orch", "Orchestrator");
+start("local_adv", "Advisor");
+
+const crit2Hint = start("local_crit2", "Critic 2", criticChat.model).hookSpecificOutput
+    .additionalContext;
+expect(
+    "Startup: Critic 2 has role critic and its own work state",
+    crit2Hint.includes("role critic") &&
+        crit2Hint.includes(`${kb.replace(/\\/g, "/")}/critic/critic-2/work-state.md`)
+        ? "allow"
+        : "deny: " + crit2Hint,
+    "allow",
+);
+// T-168: a slot above the pool gets its role only with the claim file of the chat (claims/<slug>.json)
+{
+    const claims = path.join(kb, "team", "claims");
+    fs.mkdirSync(claims, { recursive: true });
+    const claimFor = (slug, host) =>
+        fs.writeFileSync(
+            path.join(claims, `${slug}.json`),
+            JSON.stringify({ host, at: new Date().toISOString() }),
+        );
+    const roleOf = (host) => JSON.parse(fs.readFileSync(registry, "utf8"))[host] ?? {};
+    start("local_d9", "New chat");
+    expect(
+        "Dev 9 without claim: the rename passes, no role, style denied",
+        (() => {
+            mgmt("local_d9", "set_session_title", { session_id: "self", title: "Dev 9" });
+            run("registry-title.mjs", "local_d9", {
+                tool_input: { session_id: "self", title: "Dev 9" },
+                tool_response: { ok: true },
+            });
+            return roleOf("local_d9").role === null
+                ? mgmt("local_d9", "set_session_output_style", { session_id: "self", style: "Dev" })
+                : `allow (role ${roleOf("local_d9").role})`;
+        })(),
+        "deny",
+    );
+    claimFor("dev-9", "local_d9");
+    run("registry-title.mjs", "local_d9", {
+        tool_input: { session_id: "self", title: "Dev 9" },
+        tool_response: { ok: true },
+    });
+    expect(
+        "Dev 9 with its claim: role dev slot 9, style Dev passes",
+        roleOf("local_d9").role === "dev" && roleOf("local_d9").slot === 9
+            ? mgmt("local_d9", "set_session_output_style", { session_id: "self", style: "Dev" })
+            : `deny: ${JSON.stringify(roleOf("local_d9"))}`,
+        "allow",
+    );
+    // W-6: work-state paths of the requested slots
+    const kbFwd = kb.replace(/\\/g, "/");
+    for (const [slug, title, dir] of [
+        ["critic-4", "Critic 4", "critic/critic-4"],
+        ["dev-7", "Dev 7", "dev/dev-7"],
+        ["researcher-2", "Researcher 2", "researcher/researcher-2"],
+    ]) {
+        const host = `local_${slug}`;
+        claimFor(slug, host);
+        const h = start(host, title).hookSpecificOutput.additionalContext;
+        expect(
+            `Startup: claimed ${title} has its role and work state ${dir}/work-state.md`,
+            h.includes(`Your work state: ${kbFwd}/${dir}/work-state.md`) &&
+                h.includes("is a requested slot above the pool")
+                ? "allow"
+                : `deny: ${h}`,
+            "allow",
+        );
+    }
+}
+expect(
+    "Orch sets Critic 2 to the planned model",
+    mgmt("local_orch", "set_session_model", { session_id: "local_crit2", model: criticChat.model }),
+    "allow",
+);
+expect(
+    "Orch sets Critic 2 to another model",
+    mgmt("local_orch", "set_session_model", {
+        session_id: "local_crit2",
+        model: "claude-sonnet-5-5",
+    }),
+    "deny",
+);
+expect(
+    "Orch sets Critic 2 to the planned effort",
+    mgmt("local_orch", "set_session_effort", {
+        session_id: "local_crit2",
+        effort: criticChat.effort,
+    }),
+    "allow",
+);
+expect(
+    "Orch stops Critic 2 (external)",
+    mgmt("local_orch", "stop_session", { session_id: "local_crit2" }),
+    "deny: " + '"Critic 2" is external. Only the user changes external chats (Critic…, Advisor).',
+);
+workState("critic/critic-2/work-state.md", EN("T-12", "Review T-16 round 1"));
+expect(
+    "Critic 2 clears without completion note (Assignment: T-12)",
+    clearSelf("local_crit2"),
+    "block",
+);
+workState("critic/critic-2/work-state.md", EN("T-12", "Review T-16 round 1", "T-12"));
+expect("Critic 2 clears with completion note (Completed: T-12)", clearSelf("local_crit2"), "allow");
+hooksDir = HOOKS;
+fs.rmSync(poolTeam, { recursive: true, force: true });
+
+// Departments (T-147, decisions 7 and 8): a copy of the hooks with a roles.json that has an art department (Art Lead
+// manages artist, multi-family) built from the Implementer and Dev entries; a registry role without a roles.json entry.
+let deptRolesWithArt;
+const deptTeam = fs.mkdtempSync(path.join(os.tmpdir(), "team-dept-"));
+fs.cpSync(HOOKS, path.join(deptTeam, "hooks"), { recursive: true });
+for (const name of ["sync-rules.mjs", "team.config.json"])
+    fs.copyFileSync(path.join(HOOKS, "..", name), path.join(deptTeam, name));
+{
+    const deptRoles = JSON.parse(fs.readFileSync(path.join(HOOKS, "..", "roles.json"), "utf8"));
+    const like = (role) => deptRoles.chats.find((c) => c.role === role);
+    // a project with its own art department: the art entries are replaced by the ones of this case
+    deptRoles.chats = deptRoles.chats.filter((c) => !["art-lead", "artist"].includes(c.role));
+    deptRoles.chats.push(
+        {
+            ...like("implementer"),
+            role: "art-lead",
+            title: "Art Lead",
+            style: "Art Lead",
+            department: "art",
+            lead: true,
+            manages: ["artist"],
+            multiFamily: true,
+        },
+        { ...like("dev"), role: "artist", title: "Artist {n}", style: "Artist", department: "art" },
+    );
+    fs.writeFileSync(path.join(deptTeam, "roles.json"), JSON.stringify(deptRoles, null, 2));
+    deptRolesWithArt = deptRoles;
+    const reg = JSON.parse(fs.readFileSync(registry, "utf8"));
+    reg.local_lead = { title: "Art Lead", role: "art-lead" };
+    reg.local_art1 = { title: "Artist 1", role: "artist", slot: 1 };
+    reg.local_dev1 = { title: "Dev 1", role: "dev", slot: 1 };
+    reg.local_impl = { title: "Implementer", role: "implementer" };
+    reg.local_ghost = { title: "Ghost", role: "ghost" };
+    fs.writeFileSync(registry, JSON.stringify(reg, null, 2));
+}
+hooksDir = path.join(deptTeam, "hooks");
+expect(
+    "Art Lead stops Artist 1",
+    mgmt("local_lead", "stop_session", { session_id: "local_art1" }),
+    "allow",
+);
+expect(
+    "Art Lead stops Dev 1",
+    mgmt("local_lead", "stop_session", { session_id: "local_dev1" }),
+    "deny",
+);
+expect(
+    "Implementer stops Artist 1",
+    mgmt("local_impl", "stop_session", { session_id: "local_art1" }),
+    "deny",
+);
+expect(
+    "Implementer stops Dev 1 (as before)",
+    mgmt("local_impl", "stop_session", { session_id: "local_dev1" }),
+    "allow",
+);
+expect(
+    "Orchestrator stops Artist 1",
+    mgmt("local_orch", "stop_session", { session_id: "local_art1" }),
+    "allow",
+);
+expect(
+    "Art Lead starts a session (lead with workers)",
+    session("local_lead", "start_session", { initiation: "user_asked" }),
+    "allow",
+);
+expect(
+    "Artist 1 starts a session",
+    session("local_art1", "start_session", { initiation: "user_asked" }),
+    "deny",
+);
+expect(
+    "Ghost (role not in roles.json) manages a routine",
+    routine("local_ghost", "list_scheduled_tasks", {}),
+    "deny: The role ghost is not in team/roles.json",
+);
+expect(
+    "Ghost starts a session",
+    session("local_ghost", "start_session", { initiation: "user_asked" }),
+    "deny: The role ghost is not in team/roles.json",
+);
+expect(
+    "Ghost starts a subagent",
+    tool("local_ghost", "Agent", { prompt: "p", subagent_type: "Explore" }),
+    "deny: The role ghost is not in team/roles.json",
+);
+expect(
+    "Ghost stops Artist 1",
+    mgmt("local_ghost", "stop_session", { session_id: "local_art1" }),
+    "deny: The role ghost is not in team/roles.json",
+);
+expect(
+    "Orchestrator stops Ghost (unknown target, no crash)",
+    mgmt("local_orch", "stop_session", { session_id: "local_ghost" }),
+    'deny: "Ghost" has the role ghost, which is not in team/roles.json',
+);
+compacted("local_lead");
+const LEAD_STATE =
+    "Status: free\nAssignment: T-20\nNew assignment: T-30 from Orchestrator – Brief: x\n";
+workState("art-lead/work-state.md", LEAD_STATE);
+expect("Art Lead clears without Open families", clearSelf("local_lead"), "block");
+workState("art-lead/work-state.md", `${LEAD_STATE}Open families: T-20\n`);
+expect("Art Lead clears with an open family", clearSelf("local_lead"), "block");
+workState("art-lead/work-state.md", `${LEAD_STATE}Open families: –\n`);
+expect("Art Lead clears with no open family", clearSelf("local_lead"), "allow");
+// F-147s3-1: back on a roles.json without an art department the Art Lead's role is gone: no clear. The copy drops
+// the art entries, so the case does not depend on whether the project's own roles.json has them.
+fs.writeFileSync(
+    path.join(deptTeam, "roles.json"),
+    JSON.stringify(
+        {
+            ...deptRolesWithArt,
+            chats: deptRolesWithArt.chats.filter((c) => !["art-lead", "artist"].includes(c.role)),
+        },
+        null,
+        2,
+    ),
+);
+workState("art-lead/work-state.md", `${LEAD_STATE}Open families: T-20\n`);
+expect(
+    "Art Lead clears after its department was switched off",
+    clearSelf("local_lead"),
+    "deny: The role art-lead is not in team/roles.json",
+);
+hooksDir = HOOKS;
+fs.rmSync(deptTeam, { recursive: true, force: true });
+
+// Send counter (T-38): sync registers send-counter.mjs for PreToolUse and PostToolUse of the send tools and for
+// UserPromptSubmit in the project's .claude/settings.json.
+const sendGroups = (() => {
+    try {
+        const { hooks } = JSON.parse(
+            fs.readFileSync(path.join(HOOKS, "..", "..", ".claude", "settings.json"), "utf8"),
+        );
+        const has = (event, matcher) =>
+            (hooks?.[event] ?? []).some(
+                (g) =>
+                    g.matcher === matcher &&
+                    g.hooks?.some((h) => h.command?.includes("team/hooks/send-counter.mjs")),
+            );
+        const sends = `^(${SEND_TOOLS.join("|")})$`;
+        const missing = [
+            ["PreToolUse", sends],
+            ["PostToolUse", sends],
+            ["UserPromptSubmit", undefined],
+        ].filter(([event, matcher]) => !has(event, matcher));
+        return missing.length ? `deny: missing ${missing.map(([e]) => e).join(", ")}` : "allow";
+    } catch (e) {
+        return `deny: ${e.message}`;
+    }
+})();
+expect("settings.json registers send-counter.mjs (3 groups)", sendGroups, "allow");
+
+// Idle monitor (T-108): sync registers idle-watch.mjs on SessionStart and Stop (async, asyncRewake, timeout
+// watchSeconds + 60 from team.config.json "idle") and stop-guard.mjs on Stop (sync). A wrong timeout is drift
+// after a config change: run node team/sync.mjs.
+const idleHooks = (() => {
+    try {
+        const { hooks } = JSON.parse(
+            fs.readFileSync(path.join(HOOKS, "..", "..", ".claude", "settings.json"), "utf8"),
+        );
+        const cfg = JSON.parse(fs.readFileSync(path.join(HOOKS, "..", "team.config.json"), "utf8"));
+        const timeout = idleConfig(cfg).watchSeconds + 60;
+        const entries = (event, script) =>
+            (hooks?.[event] ?? []).flatMap((g) =>
+                (g.hooks ?? []).filter((h) => h.command?.includes(`team/hooks/${script}`)),
+            );
+        const problems = [];
+        for (const event of ["SessionStart", "Stop"]) {
+            const found = entries(event, "idle-watch.mjs");
+            if (found.length !== 1)
+                problems.push(`${event}: ${found.length} idle-watch.mjs entries`);
+            else if (!(found[0].async === true && found[0].asyncRewake === true))
+                problems.push(`${event}: idle-watch.mjs not async + asyncRewake`);
+            else if (found[0].timeout !== timeout)
+                problems.push(
+                    `${event}: idle-watch.mjs timeout ${found[0].timeout}, config wants ${timeout} (run node team/sync.mjs)`,
+                );
+        }
+        const guard = entries("Stop", "stop-guard.mjs");
+        if (guard.length !== 1 || guard[0].async)
+            problems.push("Stop: stop-guard.mjs not one sync entry");
+        return problems.length ? `deny: ${problems.join("; ")}` : "allow";
+    } catch (e) {
+        return `deny: ${e.message}`;
+    }
+})();
+expect("settings.json registers idle-watch.mjs and stop-guard.mjs (T-108)", idleHooks, "allow");
+
+// stop-guard.mjs: blocks once while the Implementer's work state says working and background tasks run, only with
+// the idle monitor on in this project's team.config.json (T-156, D-186); with it off the guard always allows
+const guardOn = (() => {
+    try {
+        return idleConfig(
+            JSON.parse(fs.readFileSync(path.join(HOOKS, "..", "team.config.json"), "utf8")),
+        ).enabled;
+    } catch {
+        return false;
+    }
+})();
+const guard = (host, input) => {
+    const out = run("stop-guard.mjs", host, input);
+    return out?.decision === "block" ? `block: ${out.reason}` : "allow";
+};
+const TASKS = [{ id: "b1", type: "shell", status: "running", description: "sleep 90" }];
+start("local_impl", "Implementer"); // the registry cases above replaced the registry
+workState("implementer/work-state.md", "# Work state Implementer\nStatus: working\n");
+expect(
+    guardOn
+        ? "stop-guard: working + background task → block"
+        : "stop-guard: idle monitor off, working + background task → allow",
+    guard("local_impl", { stop_hook_active: false, background_tasks: TASKS }),
+    guardOn ? "block" : "allow",
+);
+expect(
+    "stop-guard: stop_hook_active → allow",
+    guard("local_impl", { stop_hook_active: true, background_tasks: TASKS }),
+    "allow",
+);
+expect(
+    "stop-guard: no background tasks → allow",
+    guard("local_impl", { stop_hook_active: false, background_tasks: [] }),
+    "allow",
+);
+workState("implementer/work-state.md", "# Work state Implementer\nStatus: free\n");
+expect(
+    "stop-guard: not working → allow",
+    guard("local_impl", { stop_hook_active: false, background_tasks: TASKS }),
+    "allow",
+);
+
+// idle-watch.mjs: a chat that is not Orchestrator or Implementer exits 0 at once and writes nothing
+const idleRun = spawnSync(process.execPath, [path.join(hooksDir, "idle-watch.mjs")], {
+    input: "{}",
+    encoding: "utf8",
+    timeout: 20000,
+    env: {
+        ...process.env,
+        TEAM_KB_OVERRIDE: kb,
+        CLAUDE_CODE_HOST_SESSION_ID: "local_res",
+        HOME: home,
+        USERPROFILE: home,
+    },
+});
+expect(
+    "idle-watch: Researcher exits 0 without a lock",
+    idleRun.status === 0 && !fs.existsSync(path.join(kb, "team", "idle"))
+        ? "allow"
+        : `deny: exit ${idleRun.status}`,
+    "allow",
+);
+
+// team styles in the user home are only reported; the exit code stays the same
+const userStyleWarning = userLevelTeamStylesWarning();
+if (userStyleWarning) process.stderr.write(userStyleWarning);
+
 fs.rmSync(kb, { recursive: true, force: true });
-console.log(failed ? `\n${failed} Test(s) fehlgeschlagen.` : "\nAlle Tests bestanden.");
+fs.rmSync(home, { recursive: true, force: true });
+console.log(failed ? `\n${failed} test(s) failed.` : "\nAll tests passed.");
 process.exit(failed ? 1 : 0);

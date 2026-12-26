@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore
@@ -49,16 +51,6 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
             runtime, cast(AssistantJobRunner, self.jobs)
         )
 
-    def _world(self, session: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
-
     def _submit(self, session: str, world: str, engine=None):
         body = {"worldId": world, "question": "Wer ist Tarek?", "mode": "chat"}
         if engine is not None:
@@ -74,7 +66,7 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
 
     def test_account_without_role_gets_403_and_nothing_is_stored(self):
         session = self._login("user-free", roles=())
-        world = self._world(session)
+        world = self._create_world(session)
         for engine in (None, {"kind": "server"}):
             status, body = self._submit(session, world, engine)
             self.assertEqual(status, 403, body)
@@ -85,7 +77,7 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
 
     def test_spellings_of_the_engine_never_fall_back_to_the_server(self):
         session = self._login("user-free", roles=())
-        world = self._world(session)
+        world = self._create_world(session)
         for engine in ("server", "Server", {"kind": "Server"}, {"kind": "server", "x": 1}, []):
             status, body = self._submit(session, world, engine)
             self.assertIn(status, {400, 403}, (engine, body))
@@ -110,7 +102,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
                 sub, "premium"
             ),
         )
-        self.addCleanup(self.runner.close)
+        self.close_before_teardown(self.runner.close)
 
     # S268-100: the role used to be checked only when the job was submitted. The worker
     # now asks the identity port (premium_confirmed) before it computes a server job.
@@ -166,7 +158,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
             metrics=TestMetrics(),
             server_job_gate=lambda sub: gateway.premium_confirmed(sub, "gold"),
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         for sub, roles, expected in (
             ("user-gold", ("gold",), "completed"),
             ("user-plain", ("premium",), "failed"),
@@ -191,7 +183,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
             structured_logger=SilentLogger(),
             metrics=TestMetrics(),
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         job, _ = runner.submit(
             owner_sub="local",
             world_id="a" * 32,
@@ -214,7 +206,7 @@ class QueuedJobAfterPremiumWithdrawnTests(_LiveAuthServerTestCase):
             client_runtime_factory=lambda job, request: self.assistant,
             server_job_gate=lambda sub: gate_calls.append(sub) or False,
         )
-        self.addCleanup(runner.close)
+        self.close_before_teardown(runner.close)
         job, _ = runner.submit(
             owner_sub="user-premium",
             world_id="a" * 32,

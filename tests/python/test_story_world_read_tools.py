@@ -3,13 +3,14 @@ import json
 import unittest
 from typing import Any, cast
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world import (
     MAX_READ_TOOL_CALLS,
     MAX_READ_TOOL_OUTPUT_BYTES,
     READ_TOOL_NAMES,
     StoryWorldReadTools,
     execute_read_tool,
-    execute_read_tools,
     read_tool_catalog,
 )
 from quiltor.application.story_world.read_tools import (
@@ -253,7 +254,7 @@ class ReadToolExecutionTests(unittest.TestCase):
             {"name": "get_world_state", "arguments": {"momentId": "break"}},
             {"name": "search_manuscript", "arguments": {"query": "Karte"}},
         ]
-        results = execute_read_tools(
+        results = StoryWorldReadTools().execute_many(
             calls,
             manuscript=self.manuscript,
             figures=self.figures,
@@ -281,7 +282,7 @@ class ReadToolExecutionTests(unittest.TestCase):
             {"name": "get_entity", "arguments": {"elementId": "ada"}}
             for _ in range(MAX_READ_TOOL_CALLS + 1)
         ]
-        too_many = execute_read_tools(
+        too_many = StoryWorldReadTools().execute_many(
             calls,
             manuscript=self.manuscript,
             figures=self.figures,

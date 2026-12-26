@@ -28,4 +28,8 @@ export const WEBLLM_SLOT: ClientEngineSlot = {
   executor: createWebllmExecutor(store, { grammar: true }),
   wire: () => ({ kind: "webllm", grammar: true }),
   Panel: createWebllmPanel(store),
+  waiting: {
+    subscribe: (listener) => store.subscribe(listener),
+    get: () => store.getState().phase === "waiting",
+  },
 };

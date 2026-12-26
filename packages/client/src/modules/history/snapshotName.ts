@@ -1,12 +1,6 @@
 import type { Translate } from "../../i18n";
+import { formatMoment } from "../../shared/formatMoment";
 import type { SnapshotInfo } from "./model";
-
-/** A snapshot's moment in the reader's locale, to the minute: "28.10.2026, 12:20". */
-function formatSnapshotDate(date: string, locale: string): string {
-  const moment = new Date(date);
-  if (Number.isNaN(moment.getTime())) return date;
-  return moment.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
-}
 
 /** "Kapitel „Der Hafen“ bearbeitet", "2 Kapitel, 1 Profil bearbeitet", or no names. */
 function changesName(snapshot: SnapshotInfo, t: Translate, date: string): string {
@@ -37,7 +31,7 @@ function changesName(snapshot: SnapshotInfo, t: Translate, date: string): string
  * product's own wording; an author's name is shown as written, after its date.
  */
 export function snapshotName(snapshot: SnapshotInfo, t: Translate, locale: string): string {
-  const date = formatSnapshotDate(snapshot.date, locale);
+  const date = formatMoment(snapshot.date, locale);
   switch (snapshot.kind) {
     case "automatic":
       return t("automaticBackupName", { date });

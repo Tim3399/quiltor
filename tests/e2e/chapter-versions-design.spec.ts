@@ -1,27 +1,10 @@
-import type { Page } from "@playwright/test";
-import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { seedExampleWorldWithHistory } from "./support/example-world";
+import { saveText } from "./support/manuscript-text";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // F-85-3: the chapter panel "Versionen" in both themes, over a real snapshot. The images are
 // written to the test output for a person to look at; baselines are part E's (CLAUDE.md).
-
-async function saveText(page: Page, world: string, body: string) {
-  const endpoint = `/api/manuscript?world=${world}`;
-  const current = await page.request.get(endpoint);
-  expect(current.ok()).toBe(true);
-  const revision = current.headers().etag;
-  expect(revision).toBeTruthy();
-  const saved = await page.request.put(endpoint, {
-    headers: { "If-Match": revision },
-    data: encodeManuscriptV1(
-      { chapters: [{ id: "anfang", title: "Ankunft am Hafen", body, note: "" }] },
-      Number(revision.replaceAll('"', "")),
-    ),
-  });
-  expect(saved.ok(), await saved.text()).toBe(true);
-}
 
 for (const theme of ["light", "dark"] as const) {
   test(`The chapter versions panel names versions by date and stays readable in ${theme} mode`, async ({

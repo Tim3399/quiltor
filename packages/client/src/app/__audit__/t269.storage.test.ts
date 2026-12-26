@@ -5,7 +5,13 @@
  */
 import { beforeEach, describe, expect, it } from "vitest";
 import { writeAssistantHistory } from "../../modules/assistant";
-import { forgetAccountOnDevice, removeAllDrafts, writeDraft } from "../workspace/draftStore";
+import {
+  forgetAccountOnDevice,
+  keepPageDraft,
+  listDrafts,
+  removeAllDrafts,
+} from "../workspace/draftStore";
+import { draftKeys, seedV1Draft } from "../workspace/draftTestSupport";
 
 const ADA = { sub: "ada", worldId: "world-a" };
 const QUESTION = [{ question: "Wer verrät Mara im dritten Kapitel?" }] as never[];
@@ -14,15 +20,18 @@ beforeEach(() => localStorage.clear());
 
 describe("T-269 5.6 browser storage", () => {
   it("signing out removes the user's drafts", () => {
-    expect(writeDraft(ADA, "manuscript", { chapters: [] }, 1)).toBe(true);
+    seedV1Draft(ADA, "manuscript", { chapters: [] }, 1);
+    const holder = { kind: "user" as const, sub: "ada" };
+    const slot = { holder, worldId: "world-a", family: "manuscript" as const, page: "page-1" };
+    expect(keepPageDraft(slot, { value: { chapters: [] } }, { isAlive: () => false })).toBe(true);
+    expect(listDrafts(holder)).toHaveLength(2);
+    expect(draftKeys()).toHaveLength(2);
     removeAllDrafts("ada");
-    expect(Object.keys(localStorage).filter((key) => key.startsWith("quiltor.draft.v1"))).toEqual(
-      [],
-    );
+    expect(draftKeys()).toEqual([]);
   });
 
   it("signing out also removes the assistant history of the user's worlds", () => {
-    writeDraft(ADA, "manuscript", { chapters: [] }, 1);
+    seedV1Draft(ADA, "manuscript", { chapters: [] }, 1);
     writeAssistantHistory("ada", "world-a", QUESTION);
     writeAssistantHistory("ada", "world-b", QUESTION);
     forgetAccountOnDevice("ada");

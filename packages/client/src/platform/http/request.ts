@@ -1,6 +1,8 @@
 import type { ApplicationErrorCategory } from "../../shared";
-import { ApplicationGatewayError } from "../application";
+import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { currentMessages } from "./locale";
+
+export { newRequestKey } from "../application/requestKeys";
 
 export type HttpApplicationState = {
   activeWorldId: string;
@@ -112,17 +114,32 @@ function localizedStructuredErrorMessage(
   if (code === "sync.conflict" || code === "sync.stale_comparison")
     return messages.cloudStaleComparison;
   if (code === "storage.full") return messages.errorStorageFull;
+  if (code === "pdf.render_busy") return messages.errorPdfRenderBusy;
   if (code === "storage.locked") return messages.errorStorageLocked;
+  if (code === "storage.unavailable") return messages.errorStorageUnavailable;
   if (code === "storage.schema_newer") return messages.errorStorageSchemaNewer;
   if (code === "backup.preview_failed") return messages.errorBackupPreviewFailed;
   if (code === "backup_content_integrity") return messages.errorBackupContentIntegrity;
   if (code === "backup_content_unavailable") return messages.errorBackupContentUnavailable;
+  // A 409 of a restore has nothing to compare, unlike a save: its own advice (T-472).
+  if (code === "backup.conflicting_request") return messages.errorBackupConflictingRequest;
+  if (code === "backup.restore_target_changed") return messages.errorBackupRestoreTargetChanged;
+  if (code === "backup.sign_out_failed") return messages.errorBackupSignOutFailed;
   if (code === "sync.forbidden_hosted") return messages.errorSyncForbiddenHosted;
+  // Retrying cannot help: the file of the world is broken (T-439).
+  if (code === "world.damaged") {
+    if (params.operation === "save") return messages.errorWorldDamagedSave;
+    if (params.operation === "version") return messages.errorWorldDamagedVersion;
+    if (params.operation === "open") return messages.errorWorldDamagedOpen;
+    return messages.errorWorldDamaged;
+  }
   // A preview of the example world is not synced or backed up until it is the author's.
   if (code === "world.preview") return messages.errorWorldPreview;
   if (code === "world.example_failed") return messages.errorExampleWorldFailed;
   // A hosted server bounds the worlds of one account, by count and by size (S268-9).
   if (code === "world.quota") return messages.errorWorldQuota;
+  // An earlier attempt of the same request did not finish and blocks this one (T-431).
+  if (code === "world.request_claimed") return messages.errorWorldRequestClaimed;
   if (code === "server.busy") return messages.errorServerBusy;
   // A hosted server refuses operator-only routes such as installing the assistant (T-184).
   if (code === "install.forbidden_hosted") return messages.errorInstallForbiddenHosted;
@@ -143,6 +160,7 @@ function localizedStructuredErrorMessage(
     return messages.errorManuscriptImportLimitExceeded;
   if (code === "manuscript_import.unsupported_content")
     return messages.errorManuscriptImportUnsupportedContent;
+  if (code === "manuscript_import.tracked_move") return messages.errorManuscriptImportTrackedMove;
   if (code === "manuscript_import.invalid_selection")
     return messages.errorManuscriptImportInvalidSelection;
   if (code === "manuscript_import.preview_mismatch")
@@ -221,6 +239,7 @@ export function httpResponseError(response: Response, data: unknown): Applicatio
       params: withRetryAfter(response, structured?.params),
       retryable: structured?.retryable ?? response.status >= 500,
       requestId: bodyRequestId(data) ?? validRequestId(response.headers?.get("X-Request-Id")),
+      status: response.status,
     },
   );
 }
@@ -233,21 +252,49 @@ export async function readJson(response: Response): Promise<unknown> {
 export function postJson<T>(
   url: string,
   body: unknown,
-  ...optional: [signal?: AbortSignal]
+  ...optional: [signal?: AbortSignal, headers?: Readonly<Record<string, string>>]
 ): Promise<T> {
   const init: RequestInit = {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...optional[1] },
     body: JSON.stringify(body),
   };
   // Preserve the caller's distinction between omitted and explicitly undefined signals.
-  if (optional.length > 0) init.signal = optional[0];
+  if (optional.length === 1 || optional[0]) init.signal = optional[0];
   return requestJson<T>(url, init);
 }
 
 /** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, { cache: "no-store", ...init });
+  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+}
+
+/** A TypeError of the network call itself becomes a `NetworkFailure`; an abort passes as it is. */
+async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new NetworkFailure(currentMessages().errorUnreachable, error);
+    }
+    throw error;
+  }
+}
+
+/**
+ * `fetch` for every call whose failure the author may read: a lost connection comes out as a
+ * `NetworkFailure` (T-425). `networkCalls.test.ts` names the few calls that may go without it.
+ */
+export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
+  return orNetworkFailure(() => fetch(input, init));
+}
+
+/** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
+export function readBlob(response: Response): Promise<Blob> {
+  return orNetworkFailure(() => response.blob());
+}
+
+async function decodedJson<T>(response: Response): Promise<T> {
   const data = await readJson(response);
   if (!response.ok) throw httpResponseError(response, data);
   return data as T;

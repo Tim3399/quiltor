@@ -14,6 +14,8 @@ import unittest
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.domain.storyboard import valid_storyboard_document
@@ -418,6 +420,26 @@ class MoveReferenceNotesOnDocumentsTests(unittest.TestCase):
             moved_figures["nodes"][0]["profile"]["notes"], "— Aus Storyboard „Main“ —\nFigur."
         )
         self.assertTrue(valid_storyboard_document(moved_storyboards))
+        self.assertEqual(discarded, ())
+
+    def test_a_card_on_a_moment_moves_onto_the_moment_note(self) -> None:
+        figures = {"nodes": [], "edges": [], "timeline": [{"id": "storm", "note": "Nacht."}]}
+        card = {
+            "id": "c1",
+            "boardId": MAIN,
+            "kind": "reference",
+            "target": {"kind": "timeline", "id": "storm"},
+            "text": "Karte.",
+        }
+        storyboards = {"boards": [{"id": MAIN, "title": "Main"}], "nodes": [card], "edges": []}
+
+        _, moved_figures, _, discarded = move_reference_notes(
+            {"chapters": []}, figures, storyboards
+        )
+
+        self.assertEqual(
+            moved_figures["timeline"][0]["note"], "Nacht.\n\n— Aus Storyboard „Main“ —\nKarte."
+        )
         self.assertEqual(discarded, ())
 
     def test_the_offset_counts_utf16_units(self) -> None:

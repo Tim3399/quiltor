@@ -1,13 +1,11 @@
 """
 Installs the local LLM runtime (llama.cpp or MLX) for Quiltor's assistant.
 
-Used two ways:
-  - Automatically: server.py calls ensure_installed() once at startup. If
-    nothing is installed yet and the console is interactive, it asks once
-    before downloading anything; if declined, or the console isn't
-    interactive (piped, a service, CI), it stays silent and the assistant
-    simply reports itself unavailable, same as today.
-  - Directly, for explicit control (CI, troubleshooting, picking a non-
+Nothing is installed at startup: without a runtime the assistant reports
+itself unavailable. The installation is started
+  - by `quiltor install`, which asks first;
+  - from the assistant in the app;
+  - directly, for explicit control (CI, troubleshooting, picking a non-
     default model, forcing a backend):
         python3 -m quiltor.infrastructure.inference.installer
         python3 -m quiltor.infrastructure.inference.installer --runtime mlx
@@ -32,6 +30,9 @@ never imports mlx/mlx-lm/llguidance directly.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import functools
+import hashlib
 import json
 import os
 import re
@@ -48,6 +49,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor import resources
+from quiltor.infrastructure.inference import mlx_payload, runtime_payload
 from quiltor.infrastructure.inference.archive import extract_archive, locate_expected_files
 from quiltor.infrastructure.inference.install_manifest import (
     LLAMA_CPP_RELEASE,
@@ -68,6 +70,12 @@ from quiltor.infrastructure.inference.model_store import ModelsDirError, model_s
 from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llamacpp
 from quiltor.infrastructure.inference.transfer import download, read_json, read_json_page
 from quiltor.infrastructure.platform import capabilities, system
+from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
+from quiltor.infrastructure.platform.restore_staging import (
+    MIN_AGE_SECONDS,
+    process_start,
+    process_start_unpinned,
+)
 from quiltor.infrastructure.platform.runtime_target import is_store_distribution
 from quiltor.infrastructure.platform.system import force_utf8_streams, is_apple_silicon
 
@@ -80,6 +88,9 @@ DEFAULT_MLX_MODEL_REPO = "mlx-community/Qwen3-4B-4bit"
 # bundle must still import this module (T-235).
 MLX_REQUIREMENTS_ASSET = "inference/mlx/requirements.lock"
 MLX_BRIDGE_ASSET = "inference/mlx/bridge.py"
+# Waits before another try at a file something else holds for a moment, such as a virus scanner.
+FILE_RETRY_WAITS = (0.2, 0.5, 1.0, 2.0)
+WORKSPACE_NAME = re.compile(r"\.llamacpp-([0-9]+)-([0-9a-f]{12})-[0-9a-f]{8}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,50 +145,11 @@ def is_configured(home: Path | None = None) -> bool:
         paths = installer_paths(home)
     except ModelsDirError:
         return False
-    if llamacpp.resolve_binary(paths.home).exists() and list(paths.models.glob("*.gguf")):
+    if llamacpp.installed_binary(paths.home) is not None and list(paths.models.glob("*.gguf")):
         return True
-    return bool(_venv_python(paths.mlx_venv).exists())
-
-
-def ensure_installed(home: Path | None = None) -> None:
-    """Called by server.py at startup. Prompts once, interactively, if nothing is set up yet."""
-    try:
-        installer_paths(home)
-    except ModelsDirError as exc:
-        print(f"  ! {exc}")
-        return
-    if is_configured(home):
-        return
-    if sys.stdin is None or not sys.stdin.isatty():
-        return  # non-interactive context (piped, a service, CI, a windowed desktop build) -- stay silent
-    runtime = resolve_runtime("auto")
-    size = "~2.4 GB" if runtime == "mlx" else "~2.5 GB"
-    print()
-    print("  No local AI assistant found.")
-    try:
-        answer = (
-            input(f"  Set it up now ({runtime} runtime, {size} download)? [y/N] ")
-            .strip()
-            .casefold()
-        )
-    except (EOFError, KeyboardInterrupt):
-        print()
-        answer = ""
-    if answer not in ("j", "ja", "y", "yes"):
-        print(
-            "  Skipped. Quiltor will run without the assistant. Set it up later with: python3 -m quiltor.infrastructure.inference.installer"
-        )
-        print()
-        return
-    try:
-        install(runtime, home=home)
-    except (SystemExit, Exception) as exc:  # noqa: BLE001 - a flaky download must not take the server down
-        # Also catches network/subprocess failures (URLError, OSError,
-        # CalledProcessError, ...) from download()/install_mlx_runtime() -- a
-        # flaky connection during setup must not take the whole server down.
-        print(f"  ! Setup failed: {exc}")
-        print("  Quiltor will start; the assistant remains inactive until setup succeeds.")
-    print()
+    if not _venv_python(paths.mlx_venv).exists() or mlx_payload.missing_packages(paths.mlx_venv):
+        return False
+    return bool(os.environ.get("QUILTOR_AI_MODEL") or mlx_payload.finished_models(paths.mlx_models))
 
 
 def install(
@@ -286,7 +258,7 @@ def _runtime_payload_files(directory: Path, binary_name: str) -> list[Path]:
     os_name = system.os_name()
     patterns = {
         "windows": re.compile(
-            r"(?:llama-server\.exe|(?:ggml|llama|mtmd)[A-Za-z0-9_.-]*\.dll)",
+            r"(?:llama-server\.exe|(?:ggml|llama|mtmd|libomp)[A-Za-z0-9_.-]*\.dll)",
             re.IGNORECASE,
         ),
         "macos": re.compile(
@@ -309,6 +281,124 @@ def _runtime_payload_files(directory: Path, binary_name: str) -> list[Path]:
     return sorted(payload, key=lambda item: item.name.casefold())
 
 
+def _with_retries(action: Callable[[], object]) -> None:
+    for wait in FILE_RETRY_WAITS:
+        try:
+            action()
+            return
+        except OSError:
+            time.sleep(wait)
+    action()
+
+
+def _runtime_failure(what: str, exc: OSError | None = None) -> SystemExit:
+    # The settings show this sentence as it is, so it names the file and the reason but no path.
+    reason = f" ({exc.strerror or type(exc).__name__})" if exc is not None else ""
+    return SystemExit(f"The assistant runtime was not installed: {what}{reason}. Please try again.")
+
+
+def _process_token(pid: int) -> str | None:
+    return _token_of(process_start(pid))
+
+
+def _token_of(started: str | None) -> str | None:
+    if started is None or started == PROCESS_START_UNREADABLE:
+        return started
+    return hashlib.sha256(started.encode()).hexdigest()[:12]
+
+
+def _create_workspace(runtime: Path) -> Path:
+    """A folder beside the target, its name saying which process works in it."""
+    token = _process_token(os.getpid())
+    if token is None or token == PROCESS_START_UNREADABLE:
+        token = "0" * 12
+    workspace = runtime / f".llamacpp-{os.getpid()}-{token}-{os.urandom(4).hex()}"
+    workspace.mkdir()
+    return workspace
+
+
+def _sweep_workspaces(runtime: Path) -> None:
+    """Remove what a killed installation left; one that still runs keeps its folder.
+
+    While its pid runs, nothing younger than a day goes: a process of another version may name
+    itself differently.
+    """
+    for item in list(runtime.iterdir()):
+        owner = WORKSPACE_NAME.fullmatch(item.name)
+        if owner is None or item.is_symlink():
+            continue
+        try:
+            age = time.time() - item.stat().st_mtime
+        except OSError:
+            continue
+        pid = int(owner[1])
+        running = _process_token(pid)
+        if running is not None and age < MIN_AGE_SECONDS:
+            continue
+        unknown = running == PROCESS_START_UNREADABLE or owner[2] == "0" * 12
+        if running is None or (
+            running != owner[2]
+            and not unknown
+            and _token_of(process_start_unpinned(pid)) not in (PROCESS_START_UNREADABLE, owner[2])
+        ):
+            shutil.rmtree(item, ignore_errors=True)
+
+
+def _stage_runtime(payload: list[Path], stage: Path, binary_name: str) -> None:
+    """Copy the whole payload into ``stage``; every file of it is required."""
+    stage.mkdir()
+    sizes: dict[str, int] = {}
+    for item in payload:
+        try:
+            sizes[item.name] = item.stat().st_size
+            _with_retries(functools.partial(shutil.copy2, item, stage / item.name))
+        except OSError as exc:
+            raise _runtime_failure(f"{item.name} could not be copied", exc) from None
+    if system.os_name() != "windows":
+        binary = stage / binary_name
+        binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
+    system.strip_quarantine(stage)
+    runtime_payload.write_note(stage, sizes)
+    missing = runtime_payload.missing_files(stage, binary_name)
+    missing = missing or runtime_payload.missing_libraries(stage, binary_name)
+    if missing:
+        raise _runtime_failure(f"{', '.join(missing)} is missing")
+
+
+def _publish_runtime(stage: Path, target: Path, aside: Path, binary_name: str) -> Path | None:
+    """Put the finished folder in place in one rename; on failure the old one is back.
+
+    An old folder holding only Quiltor's own files goes to ``aside`` and is removed with the
+    workspace. One the user changed is kept beside the new one; its place is returned.
+    """
+    moved = False
+    kept: Path | None = None
+    try:
+        if target.exists():
+            if not runtime_payload.missing_files(target, binary_name):
+                return None  # another installation finished first
+            if runtime_payload.foreign_changes(target):
+                kept = _free_name(target.with_name(f"{target.name}.previous"))
+                aside = kept
+            _with_retries(lambda: target.rename(aside))
+            moved = True
+        _with_retries(lambda: stage.rename(target))
+    except OSError as exc:
+        if moved:
+            with contextlib.suppress(OSError):
+                _with_retries(lambda: aside.rename(target))
+        raise _runtime_failure("its folder could not be put in place", exc) from None
+    return kept
+
+
+def _free_name(path: Path) -> Path:
+    candidate, number = path, 1
+    while candidate.exists() or candidate.is_symlink():
+        number += 1
+        candidate = path.with_name(f"{path.name}-{number}")
+    return candidate
+
+
 def install_runtime(
     on_progress: Callable[[str, int], None] | None = None,
     *,
@@ -327,9 +417,10 @@ def install_runtime(
         return
 
     selected.runtime.mkdir(parents=True, exist_ok=True)
-    target = selected.runtime / binary_name
-    if target.exists():
-        print(f"runtime already present at {target}, skipping")
+    _sweep_workspaces(selected.runtime)
+    present = runtime_payload.installed_binary(selected.runtime, binary_name)
+    if present is not None:
+        print(f"runtime already present at {present}, skipping")
         if on_progress:
             on_progress("Runtime", 100)
         return
@@ -366,22 +457,28 @@ def install_runtime(
         # the wrong (non-executable) file depending on directory order.
         expected = locate_expected_files(extract_dir, artifact.expected_files)
         found = expected[binary_name]
-        # Copy every file next to the binary, not just the binary itself —
+        # Copy every library next to the binary, not just the binary itself —
         # llama-server is a thin launcher that depends on sibling shared
-        # libraries (ggml*/llama* .dll/.so files) to run at all. Copying
-        # only the executable produces a file that looks installed but
-        # can't start. Skip files that fail to copy (e.g. an antivirus
-        # transiently locking a freshly extracted .exe) rather than aborting
-        # the whole install over an unrelated debug/bench tool.
-        for item in _runtime_payload_files(found.parent, binary_name):
-            try:
-                shutil.copy2(item, selected.runtime / item.name)
-            except OSError as exc:
-                print(f"  ! skipped {item.name}: {exc}")
-        if system.os_name() != "windows":
-            target.chmod(target.stat().st_mode | stat.S_IEXEC)
-        system.strip_quarantine(selected.runtime)
-    print(f"Installed {target}")
+        # libraries (ggml*/llama* .dll/.so files) to run at all. The copy is
+        # finished beside the target and renamed into place, so a half-copied
+        # folder is never mistaken for an installed one, and an older install
+        # (whose files a running server may hold) is not touched.
+        payload = _runtime_payload_files(found.parent, binary_name)
+        target = selected.runtime / runtime_payload.FOLDER
+        try:
+            workspace = _create_workspace(selected.runtime)
+        except OSError as exc:
+            raise _runtime_failure("its folder could not be created", exc) from None
+        try:
+            _stage_runtime(payload, workspace / "new", binary_name)
+            kept = _publish_runtime(workspace / "new", target, workspace / "old", binary_name)
+        except OSError as exc:
+            raise _runtime_failure("its files could not be prepared", exc) from None
+        finally:
+            shutil.rmtree(workspace, ignore_errors=True)
+    if kept is not None:
+        print(f"Kept the previous runtime folder, which held changed files, at {kept}")
+    print(f"Installed {target / binary_name}")
 
 
 def install_model(
@@ -433,7 +530,9 @@ def install_mlx_runtime(
             "MLX is only supported on Apple Silicon Macs. Use --runtime llamacpp instead."
         )
     venv_python = _venv_python(selected.mlx_venv)
-    if venv_python.exists():
+    # An interrupted pip run leaves the interpreter without its packages; both steps below
+    # then run again over the folder and add what is missing.
+    if venv_python.exists() and not mlx_payload.missing_packages(selected.mlx_venv):
         print(f"MLX runtime already present at {venv_python}, skipping")
         if on_progress:
             on_progress("Runtime", 100)
@@ -442,6 +541,7 @@ def install_mlx_runtime(
         on_progress("Runtime", 0)
     print(f"Creating MLX virtual environment at {selected.mlx_venv} ...")
     subprocess.run([sys.executable, "-m", "venv", str(selected.mlx_venv)], check=True)
+    _set_unrecorded_aside(selected.mlx_venv)
     print("Installing MLX runtime packages (mlx, mlx-lm, llguidance) ...")
     # One install from the lock, pip itself included: --require-hashes binds every
     # package to the hashes in the repository, so a replaced upload on PyPI fails
@@ -461,9 +561,77 @@ def install_mlx_runtime(
         ],
         check=True,
     )
+    _repair_mlx_packages(venv_python, selected.mlx_venv)
     print(f"Installed MLX runtime at {selected.mlx_venv}")
     if on_progress:
         on_progress("Runtime", 100)
+
+
+def _set_unrecorded_aside(venv: Path) -> None:
+    """Move the dist-info of a package pip left without RECORD out of the environment.
+
+    pip cannot uninstall such a package, so an install of a newer version from the lock would
+    fail on every try. Without its dist-info pip installs over it; the folder is kept, not
+    deleted, and nothing else in the environment is touched.
+    """
+    for info in mlx_payload.unrecorded(venv):
+        aside = _free_name(venv / "unrecorded-dist-info" / info.name)
+        aside.parent.mkdir(exist_ok=True)
+        print(f"Setting aside {info.name}, which pip left without RECORD, at {aside}")
+        info.rename(aside)
+
+
+def _repair_mlx_packages(venv_python: Path, venv: Path) -> None:
+    """Reinstall what pip calls present but left unrecorded; fail if it is still missing."""
+    missing = mlx_payload.missing_packages(venv)
+    if not missing:
+        return
+    # pip answers "already satisfied" for a package without RECORD, and refuses to uninstall
+    # it for --force-reinstall ("no RECORD file was found"). --ignore-installed writes the
+    # package over the old one without uninstalling, from the same hash-bound lock, and
+    # leaves one dist-info with its RECORD.
+    print(f"Reinstalling incomplete MLX packages: {', '.join(missing)} ...")
+    lock = resources.sidecar_asset(MLX_REQUIREMENTS_ASSET).read_text(encoding="utf-8")
+    with tempfile.TemporaryDirectory() as folder:
+        requirements = Path(folder) / "repair.txt"
+        requirements.write_text(_lock_entries(lock, missing), encoding="utf-8")
+        subprocess.run(
+            [
+                str(venv_python),
+                "-m",
+                "pip",
+                "install",
+                "--require-hashes",
+                "--only-binary=:all:",
+                "--ignore-installed",
+                "--no-deps",
+                "-r",
+                str(requirements),
+            ],
+            check=True,
+        )
+    still = mlx_payload.missing_packages(venv)
+    if still:
+        raise SystemExit(
+            f"The MLX runtime was not installed: {', '.join(still)} is incomplete. Please try again."
+        )
+
+
+def _lock_entries(lock: str, packages: list[str]) -> str:
+    """The entries of the lock, hashes included, that install the named packages."""
+
+    def normal(name: str) -> str:
+        return re.sub(r"[-_.]+", "_", name).casefold()
+
+    wanted = {normal(name) for name in packages}
+    entries: list[str] = []
+    keep = False
+    for line in lock.splitlines():
+        if line and not line[0].isspace() and not line.startswith("#"):
+            keep = normal(re.split(r"[=<>!~ ;\\[]", line, maxsplit=1)[0]) in wanted
+        if keep and not line.startswith("#"):
+            entries.append(line)
+    return "\n".join(entries) + "\n"
 
 
 def install_mlx_model(
@@ -477,7 +645,11 @@ def install_mlx_model(
     # mutable branch name to a concrete commit before any file URL is built.
     repository_leaf = safe_relative_path(repo.split("/")[-1]).name
     target_dir = selected.mlx_models / repository_leaf
-    if target_dir.exists() and any(target_dir.iterdir()):
+    if (
+        target_dir.exists()
+        and any(target_dir.iterdir())
+        and not mlx_payload.model_unfinished(target_dir)
+    ):
         print(f"MLX model already present at {target_dir}, skipping")
         if on_progress:
             on_progress("Model", 100)
@@ -486,6 +658,8 @@ def install_mlx_model(
     artifacts = _model_artifacts(repo)
     files = sorted(artifacts)
     target_dir.mkdir(parents=True, exist_ok=True)
+    unfinished = target_dir / mlx_payload.UNFINISHED
+    unfinished.touch()
     for index, filename in enumerate(files):
         relative = safe_relative_path(filename)
         dest = target_dir.joinpath(*relative.parts)
@@ -502,6 +676,16 @@ def install_mlx_model(
             (lambda label, pct, base=base_pct: on_progress(label, base + pct // len(files)))
             if on_progress
             else None,
+        )
+    unfinished.unlink(missing_ok=True)
+    # The repository may not publish what the folder still waits for (an index of an older,
+    # split upload beside a whole file); then installing again would not help either.
+    left = mlx_payload.unfinished_files(target_dir)
+    if left:
+        raise SystemExit(
+            f"The MLX model {repository_leaf} is still incomplete: {', '.join(left)} is missing "
+            f"and is not published by {repo}. Move the folder {repository_leaf} out of the MLX "
+            "models folder and install again."
         )
     print(f"Installed MLX model at {target_dir}")
 

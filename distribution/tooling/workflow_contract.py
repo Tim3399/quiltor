@@ -95,6 +95,12 @@ def toolchain_lock(path: Path = TOOLCHAIN_LOCK) -> dict[str, object]:
     for name, value in tools.items():
         if not isinstance(value, str) or tool_version.fullmatch(value) is None:
             raise WorkflowContractError(f"Python build tool {name} is not exactly pinned")
+    brand_tools = document.get("brandTools")
+    if not isinstance(brand_tools, dict) or set(brand_tools) != {"fonttools", "numpy", "Pillow"}:
+        raise WorkflowContractError("the brand generator tool lock is incomplete")
+    for name, value in brand_tools.items():
+        if not isinstance(value, str) or tool_version.fullmatch(value) is None:
+            raise WorkflowContractError(f"brand tool {name} is not exactly pinned")
     if not isinstance(artifact_runtimes, dict) or set(artifact_runtimes) != {
         "pythonPackage",
         "webOci",
@@ -708,7 +714,7 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     }
     if len(entries) != len(expected) or set(entries) != expected:
         raise WorkflowContractError(
-            "the full cross-platform matrix must run slots 1..4 on macOS and 1..9 on Windows, "
+            "the full cross-platform matrix must run slots 1..4 on macOS and 1..14 on Windows, "
             "each with both suites, one entry per slot, with unique diagnostics"
         )
     if "--shard=" in browser:
@@ -987,7 +993,7 @@ SLOT_RUN_EVIDENCE = (
     "path: test-results/reports/*.json",
 )
 # (runner, the system name tools/dev/test-shards.mjs takes, slots)
-CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 10))
+CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 14))
 LINUX_BROWSER_GUARD = "    if: needs.plan.outputs.run_browser == 'true'"
 FULL_MATRIX_GUARD = (
     "if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'"
@@ -1086,7 +1092,7 @@ PATH_FILTER_COMMAND = (
     '            python "$base/distribution/tooling/path_filter.py" plan --repository .'
     ' --merge HEAD --output "$GITHUB_OUTPUT" || {\n'
     '              echo "::warning::the path filter failed, running everything"\n'
-    "              for group in checks python rust client browser lint oidc; do\n"
+    "              for group in checks python rust client browser lint oidc desktop; do\n"
     '                echo "run_$group=true" >> "$GITHUB_OUTPUT"\n'
     "              done\n"
     "            }\n"
@@ -1161,7 +1167,8 @@ OPTIONAL_JOBS = {
             "    if: inputs.llama_conformance == true\n"
             "    permissions:\n"
             "      contents: read\n"
-            "    uses: ./.github/workflows/llama-conformance.yml\n"
+            "    uses: ./.github/workflows/llama-conformance.yml"
+            " # zizmor: ignore[self-repository]\n"
             "    with:\n"
             "      spike: ${{ inputs.llama_spike == true }}\n"
         ),
@@ -1577,6 +1584,32 @@ def validate_frontend_gates_once(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the frontend job must not run the check gates twice")
 
 
+CONTRACT_STEPS = {
+    "Workflow contract": "workflow_contract.py",
+    "Container contract": "container_contract.py",
+    "Dependency lock contract": "dependency_lock_contract.py",
+}
+
+
+def validate_contract_steps(sources: dict[Path, str]) -> None:
+    """
+    The backend job runs each distribution contract as a step of its own, unconditionally.
+
+    The step is exactly its name and its command: an `if:` could skip it, and
+    `continue-on-error` would let it fail unseen.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "backend"))
+    # A comment above the next step or job belongs to this one's text; it changes nothing.
+    present = {re.sub(r"^ *(?:#.*)?\n", "", step, flags=re.MULTILINE).rstrip() for step in steps}
+    for step, script in CONTRACT_STEPS.items():
+        expected = f"      - name: {step}\n        run: python distribution/tooling/{script} check"
+        if expected not in present:
+            raise WorkflowContractError(
+                f"the backend job must run the step {step!r} exactly as:\n{expected}"
+            )
+
+
 def validate_test_caches(sources: dict[Path, str]) -> None:
     """
     test.yml caches npm and nothing else.
@@ -1949,7 +1982,9 @@ def validate_full_mode_runs_everything(sources: dict[Path, str]) -> None:
 STEP_CONDITIONS = (
     re.compile(r"matrix\.[a-z_]+ == (?:\d+|'[^'\n]*')"),
     re.compile(r"matrix\.[a-z_]+ != ''"),
-    re.compile(r"runner\.os [!=]= 'Windows'"),
+    # Fixed per runner: Windows and macOS each run in every full matrix, so a step bound to one
+    # of them still runs in full mode (D-T-527-6). Linux is not named: no step needs it.
+    re.compile(r"runner\.os [!=]= '(?:Windows|macOS)'"),
 )
 # Status functions are for collecting results after a test step, so only uploads may use them.
 UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")
@@ -1986,6 +2021,66 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                     f"test.yml:{name} has a step condition that could skip a test in full mode: "
                     f"if: {condition}"
                 )
+
+
+BRAND_REQUIREMENTS = "distribution/brand-tools.requirements.txt"
+BRAND_TESTS_STEP = (
+    "      - name: Brand and icon tests, none skipped\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          tools="$RUNNER_TEMP/brand-tools"\n'
+    '          python -m venv "$tools"\n'
+    '          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/brand-tools.requirements.txt\n'
+    '          log="$RUNNER_TEMP/brand-tests.log"\n'
+    '          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"\n'
+    '          if grep -q "skipped" "$log"; then\n'
+    '            echo "::error::A brand or icon test was skipped; the generator tools are missing."\n'
+    "            exit 1\n"
+    "          fi\n"
+)
+
+
+def validate_brand_tests_run(
+    sources: dict[Path, str], contract: dict[str, object], requirements: str | None = None
+) -> None:
+    """
+    The brand and icon tests run in the frontend job with the pinned generator tools, and the
+    step fails when one of them fails or is skipped (T-262).
+
+    Without fontTools, numpy and Pillow both modules skip themselves, and a test that is
+    skipped everywhere protects nothing. The step is held as a whole: dropping pipefail or the
+    failing exit, or adding continue-on-error, would let it pass with a red or skipped test.
+    The tools are the hash-checked pins of BRAND_REQUIREMENTS, at the versions of
+    toolchains.json (`brandTools`).
+    """
+
+    if requirements is None:
+        requirements = (REPO_ROOT / BRAND_REQUIREMENTS).read_text("utf-8")
+    tools = cast(dict[str, str], contract["brandTools"])
+    for name, version in tools.items():
+        pin = rf"^{re.escape(name)}=={re.escape(version)} \\\n +--hash=sha256:[0-9a-f]{{64}}"
+        if not re.search(pin, requirements, re.MULTILINE):
+            raise WorkflowContractError(
+                f"{BRAND_REQUIREMENTS} must pin the brand tool {name}=={version} with its hashes"
+            )
+    frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
+    if re.search(r"^    continue-on-error:", frontend, re.MULTILINE):
+        raise WorkflowContractError("the frontend job may not continue on an error")
+    # Blank and comment lines of the job do not belong to a step; a key after them does.
+    steps = (
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not line.startswith("      #")
+        )
+        for step in _steps(frontend)
+    )
+    if BRAND_TESTS_STEP not in steps:
+        raise WorkflowContractError(
+            "the frontend job must run the brand and icon tests in their hash-checked "
+            "environment and fail on a failed or skipped test: its step differs from "
+            "BRAND_TESTS_STEP"
+        )
 
 
 def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None = None) -> None:
@@ -2375,6 +2470,12 @@ def validate_release_no_continue_on_error(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(f"{name} may not use continue-on-error")
 
 
+# A quoted path and a trailing comment, such as zizmor's inline ignore, are a call all the same.
+TEST_CALL = re.compile(
+    r"""^    uses: +["']?\./\.github/workflows/test\.yml["']?(?: +#.*)? *$""", re.MULTILINE
+)
+
+
 def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
     """C-4: release.yml calls test.yml once, in tests, with a literal full_matrix: true."""
 
@@ -2382,7 +2483,7 @@ def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
         (path.name, name)
         for path, source in sources.items()
         for name, body in _job_blocks(source)
-        if re.search(r"^    uses: \./\.github/workflows/test\.yml$", body, re.MULTILINE)
+        if TEST_CALL.search(body)
     ]
     if calls != [("release.yml", "tests")]:
         raise WorkflowContractError(
@@ -2455,11 +2556,10 @@ def validate_artifact_edges(sources: dict[Path, str]) -> None:
 
 
 RELEASE_PLAN_EVIDENCE = (
-    '          if [[ ! "$BEFORE" =~ ^[0-9a-f]{40}$ ]] \\\n'
-    '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n'
-    '            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then\n'
-    '            echo "release=true" >> "$GITHUB_OUTPUT"\n',
-    '          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then\n'
+    # Without the tags every push would look unreleased.
+    "          fetch-depth: 0\n          fetch-tags: true\n",
+    """          VERSION="$(tr -d '[:space:]' < VERSION)"\n"""
+    '          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then\n'
     '            echo "release=false" >> "$GITHUB_OUTPUT"\n'
     "          else\n"
     '            echo "release=true" >> "$GITHUB_OUTPUT"\n',
@@ -2470,8 +2570,8 @@ def validate_single_entry(sources: dict[Path, str]) -> None:
     """
     C-7, release half: every push to main enters release.yml, and only release-plan decides.
 
-    Unknown history counts as a release candidate; doubt never costs tests, which hang on
-    nothing.
+    A push releases exactly when VERSION has no tag yet (T-574); doubt never costs tests,
+    which hang on nothing.
     """
 
     build = sources[WORKFLOW_ROOT / "release.yml"]
@@ -2575,7 +2675,7 @@ def validate_publish_selection(sources: dict[Path, str]) -> None:
         '[ "$CONCLUSION" = success ]',
         "is already published",
         "existing draft points at another revision",
-        '--json isDraft --jq .isDraft)" = true ]',
+        '[ "$DRAFT" = true ]',
         "  group: release-publish\n  cancel-in-progress: false\n",
     ):
         if evidence not in publish:
@@ -2584,6 +2684,87 @@ def validate_publish_selection(sources: dict[Path, str]) -> None:
             )
     if publish.count('commits/main" --jq .sha') != 3:
         raise WorkflowContractError("release-publish must check the main head three times")
+
+
+PUBLISH_CHECKOUT_GUARD = (
+    "          BUILD_SHA: ${{ steps.build.outputs.sha }}\n",
+    "          set -euo pipefail\n",
+    '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+    '          [ "$HEAD_SHA" = "$BUILD_SHA" ] \\\n',
+    '            || { echo "::error::checkout $HEAD_SHA is not the verified build $BUILD_SHA";'
+    " exit 1; }\n",
+)
+PUBLISH_CHECKOUT_GUARD_STEP = (
+    "      - name: Require the checkout to be the verified build revision\n"
+    "        env:\n"
+    + PUBLISH_CHECKOUT_GUARD[0]
+    + "        run: |\n"
+    + "".join(PUBLISH_CHECKOUT_GUARD[1:])
+)
+# Keys that skip a step or change how its script runs; neither the checkout nor its guard may
+# carry one (F-581s2-1).
+PUBLISH_CHECKOUT_STEP_KEYS = re.compile(
+    r"^        (if|continue-on-error|shell|working-directory):", re.MULTILINE
+)
+# A ref key in any YAML spelling: bare, quoted, or inside a flow mapping (F-581-1).
+PUBLISH_CHECKOUT_REF = re.compile(r"""(?:^|[{,\s])["']?ref["']?\s*:""", re.MULTILINE)
+# Everything after the checkout's `uses:` line; no other input (ref, repository, path) (F-581-1).
+PUBLISH_CHECKOUT_WITH = (
+    "        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
+)
+# A default shell or directory changes how the guard's script runs (F-581-2).
+PUBLISH_DEFAULTS = re.compile(r"^ *defaults:", re.MULTILINE)
+
+
+def validate_publish_checkout(sources: dict[Path, str]) -> None:
+    """
+    C-10 (T-581): the privileged publish job checks out the event's own ref, never a ref a
+    step computed from the triggering run, and the step right after the checkout fails unless
+    HEAD is the build revision the job verified.
+    """
+
+    publish = sources[WORKFLOW_ROOT / "release-publish.yml"]
+    if PUBLISH_DEFAULTS.search(publish):
+        raise WorkflowContractError(
+            "release-publish.yml may not set defaults: a default shell or directory changes "
+            "how the checkout guard runs"
+        )
+    steps = _steps(_job_body(publish, "publish"))
+    checkouts = [i for i, step in enumerate(steps) if "uses: actions/checkout@" in step]
+    if len(checkouts) != 1:
+        raise WorkflowContractError("release-publish publish must check out exactly once")
+    index = checkouts[0]
+    if not any(step.startswith("      - id: build\n") for step in steps[:index]):
+        raise WorkflowContractError("release-publish must verify the build run before its checkout")
+    if PUBLISH_CHECKOUT_REF.search(steps[index]):
+        raise WorkflowContractError(
+            "release-publish publish may not pass a ref to its checkout: it checks out the "
+            "event's default ref"
+        )
+    guard = steps[index + 1] if index + 1 < len(steps) else ""
+    for step in (steps[index], guard):
+        key = PUBLISH_CHECKOUT_STEP_KEYS.search(step)
+        if key is not None:
+            raise WorkflowContractError(
+                "the release-publish checkout and its guard step may not set "
+                f"{key.group(1)}: the guard must always run, and fail the job"
+            )
+    if steps[index].partition("\n")[2] != PUBLISH_CHECKOUT_WITH:
+        raise WorkflowContractError(
+            "the release-publish checkout may take only persist-credentials: false and "
+            "fetch-depth: 0"
+        )
+    for evidence in PUBLISH_CHECKOUT_GUARD:
+        if evidence not in guard:
+            raise WorkflowContractError(
+                "the step after the release-publish checkout must compare HEAD with the "
+                f"verified build: missing {evidence.strip()}"
+            )
+    if guard != PUBLISH_CHECKOUT_GUARD_STEP:
+        raise WorkflowContractError(
+            "the step after the release-publish checkout must compare HEAD with the verified "
+            "build and hold nothing else: an added line can exit early or soften the comparison"
+        )
 
 
 def validate_release_cache_boundary(sources: dict[Path, str]) -> None:
@@ -2871,7 +3052,9 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         sources = _workflow_sources(WORKFLOW_ROOT)
         locked_actions = action_lock(ACTION_LOCK)
         validate_actions(sources, locked_actions)
-        validate_toolchains(sources, toolchain_lock(TOOLCHAIN_LOCK))
+        lock = toolchain_lock(TOOLCHAIN_LOCK)
+        validate_toolchains(sources, lock)
+        validate_brand_tests_run(sources, lock)
         validate_rust_toolchain_steps(sources)
         validate_job_runtime_setups(sources, locked_actions)
         validate_cargo(sources)
@@ -2888,6 +3071,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_full_matrix_switch(sources)
         validate_path_filter(sources)
         validate_frontend_gates_once(sources)
+        validate_contract_steps(sources)
         validate_preflight_coverage(sources)
         validate_test_caches(sources)
         validate_full_matrix_coverage(sources)
@@ -2905,6 +3089,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_release_concurrency(sources)
         validate_dry_run_boundary(sources)
         validate_publish_selection(sources)
+        validate_publish_checkout(sources)
         validate_release_cache_boundary(sources)
         validate_rerun_rechecks(sources)
         validate_ci_release_scope(sources)

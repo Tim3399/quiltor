@@ -46,7 +46,6 @@ class IdentityGateway(Protocol):
         redirect_uri: str,
         *,
         issuer: str | None = None,
-        client_id: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
     ) -> tuple[str, str]: ...
@@ -103,9 +102,14 @@ class IdentityGateway(Protocol):
 
     def refresh_session(self, session_id: str, *, leeway: float = 30) -> SessionData | None: ...
 
-    def session_access_token(self, session_id: str, *, leeway: float = 30) -> str: ...
-
     def destroy_session(self, session_id: str | None) -> None: ...
+
+    def sign_out(self, session_id: str | None) -> str | None:
+        """End the session and return its ID token, the hint the provider's own sign-out needs.
+
+        Asked again for a moment after that, it returns the same hint: the first answer may have
+        been lost, and the provider's session is still open then."""
+        ...
 
     def premium_confirmed(self, sub: str, role: str) -> bool:
         """True only while a session of `sub` holds `role`, confirmed by the provider

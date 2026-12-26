@@ -3,6 +3,8 @@ import re
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 TYPER_AVAILABLE = importlib.util.find_spec("typer") is not None
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE = REPO_ROOT / "src" / "quiltor"
@@ -15,11 +17,16 @@ NOT_PERSISTED = {
     # Handed from one Quiltor process to its own sidecar.
     "QUILTOR_SIDECAR_KEY",
     "QUILTOR_RENDER_URL",
+    "QUILTOR_RENDER_DEADLINE_MS",
     # Set by the host or the build, not by the user.
     "QUILTOR_RUNTIME_HOST",
     "QUILTOR_BUILD_PROFILE",
     # Test-only switch.
     "QUILTOR_TEST_HOOKS",
+    # A way out for one start of the desktop window whose folder is damaged. The desktop app
+    # never reads config.env, and saved there for good it would throw away what every window
+    # keeps.
+    "QUILTOR_WINDOW_STORAGE",
 }
 
 

@@ -12,7 +12,8 @@ permissions:
 # the known deviations in tools/ci/llama-conformance-pins.json.
 #
 # Not a required check: it needs the network and a few hundred megabytes. It runs when a pull
-# request touches what it measures, and by hand. The first run of a new model needs
+# request touches what it measures, and by hand; the release checklist
+# (docs/PROJECT_PROFILE.md) asks for a run by hand before every release. The first run of a new model needs
 # `spike: true`, which allows a model whose digest is not pinned yet and prints the digest.
 # See docs/architecture/local-ai-conformance.md.
 on:

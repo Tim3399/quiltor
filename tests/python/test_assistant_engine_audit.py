@@ -14,6 +14,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import relay_deadlines
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.sqlite import assistant_history, migrations, schema

@@ -21,7 +21,9 @@
       "!!**/runtime",
       "!!**/models",
       "!!**/test-results",
-      "!!**/playwright-report"
+      "!!**/playwright-report",
+      "!team",
+      "!docs/standards"
     ],
     "ignoreUnknown": true
   },
@@ -42,7 +44,6 @@
       "**/*.json",
       "**/*.jsonc",
       "**/*.css",
-      "!team/roles.json",
       "!src/quiltor/resources/example_world/*.json",
       "!tests/world/world.lock.json",
       "!.claude/settings.json"

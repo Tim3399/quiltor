@@ -3,17 +3,11 @@ import chapterTimeline from "../../../../../contracts/fixtures/application-api/h
 import historyLog from "../../../../../contracts/fixtures/application-api/history/log.v1.json";
 import restoreRequest from "../../../../../contracts/fixtures/application-api/history/restore-request.v1.json";
 import restoreResponse from "../../../../../contracts/fixtures/application-api/history/restore-response.v1.json";
+import { response } from "../../test/response";
 import { createHistoryHttpGateway } from "./history";
 import { createHttpApplicationState } from "./request";
 
 const WORLD_ID = "world with / reserved?";
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -88,12 +82,16 @@ describe("history HTTP port", () => {
     state.activeWorldId = WORLD_ID;
 
     await expect(
-      createHistoryHttpGateway(state).restore(restoreRequest.id),
+      createHistoryHttpGateway(state).restore(restoreRequest.id, "click-0001"),
     ).resolves.toBeUndefined();
 
     expect(fetchMock).toHaveBeenCalledWith(
       `/api/history/restore?world=${encodeURIComponent(WORLD_ID)}`,
-      expect.objectContaining({ method: "POST", body: JSON.stringify(restoreRequest) }),
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": "click-0001" },
+        body: JSON.stringify(restoreRequest),
+      }),
     );
   });
 

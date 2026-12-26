@@ -10,7 +10,8 @@ from pathlib import Path
 
 from quiltor.application.errors import SchemaNewerThanSupported
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connection, reading_uri
+from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 
 SCHEMA_VERSION = 16
 
@@ -281,8 +282,7 @@ def _stored_version(path: Path) -> tuple[int, bool]:
 
     if not path.exists() or path.stat().st_size == 0:
         return 0, False
-    uri = f"{path.resolve().as_uri()}?mode=ro"
-    with closing(sqlite3.connect(uri, uri=True)) as database:
+    with closing(sqlite3.connect(reading_uri(path), uri=True)) as database:
         has_tables = database.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1"
         ).fetchone()
@@ -361,6 +361,10 @@ def initialize(path: Path | None = None) -> bool:
 
     database_path = path or config.DB
     database_path.parent.mkdir(parents=True, exist_ok=True)
+    return retry_colliding_start(lambda: _initialize_once(database_path))
+
+
+def _initialize_once(database_path: Path) -> bool:
     version, existing = _stored_version(database_path)
     if version < 0:
         raise ValueError(f"Database schema version {version} is invalid.")

@@ -19,6 +19,8 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
     useEffect(() => {
       void store.refresh();
     }, []);
+    const loaded = state.phase === "downloading" ? Math.round(state.progress * 100) : 0;
+    const percent = loaded > 0 && loaded < 100 ? loaded : undefined;
     const download = () => void store.download().catch(() => {});
     const remove = () => void store.remove();
     const removeButton = (
@@ -55,8 +57,20 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         </div>
       );
     }
+    // Told once per absence: a later wait, and the time between two, are shown and not told.
+    const silent =
+      (state.phase === "waiting" && state.again) || (state.phase === "cached" && state.quiet);
     return (
-      <Alert className="webllm-panel" tone="info" icon={<Cpu />} title={t("webllmTitle")}>
+      <Alert
+        className="webllm-panel"
+        tone="info"
+        icon={<Cpu />}
+        title={t("webllmTitle")}
+        // Waiting asks nothing of the author, so it is told politely.
+        role={state.phase === "waiting" || silent ? "status" : "alert"}
+        aria-live={silent ? "off" : undefined}
+      >
+        {state.phase === "waiting" && <p>{t("webllmWaiting")}</p>}
         {state.phase === "unknown" && <p>{t("webllmChecking")}</p>}
         {state.phase === "absent" && (
           <>
@@ -72,8 +86,10 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
           <ProgressBar
             id={progressId}
             label={t("webllmDownloading")}
-            value={Math.round(state.progress * 100)}
-            valueLabel={`${Math.round(state.progress * 100)}%`}
+            // No number before the first piece is loaded, and none while the GPU is prepared
+            // after the last one: the bar moves instead of standing empty or full (T-530).
+            value={percent}
+            valueLabel={percent === undefined ? undefined : `${percent}%`}
             showValue
           />
         )}

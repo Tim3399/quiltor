@@ -2,9 +2,10 @@
 
 `release.yml` is the single entry point for every push to `main`. It always
 calls `test.yml` at the same commit with `full_matrix: true`; its release jobs
-run only when `release-plan` finds a changed `VERSION` (or on a manual
-dispatch). It creates immutable, named outputs and a canonical release
-manifest. Every enabled image/package/installer job has the same-workflow
+run only when `release-plan` finds no tag `v<VERSION>` (or on a manual
+dispatch). A push whose `VERSION` is already tagged runs the tests only. It
+creates immutable, named outputs and a canonical release manifest. Every
+enabled image/package/installer job has the same-workflow
 release gate and the called full test matrix as hard dependencies: the matrix's
 `browser-e2e` job reports `full-success` only if every required job, including
 every matrix expansion, succeeded. A skipped required job is a failure. A prior
@@ -60,18 +61,36 @@ fast-forward `main` to that branch head. The bootstrap never runs on `main`: it
 ignores pushes to `main` and refuses a dispatch that targets it, because a
 commit it pushed there would trigger no workflow and so carry no tests. If `main`
 still lacks images, fill them in on a branch off `main` and bring that branch
-back; release with a manual dispatch of `release.yml` if `VERSION` did not change
-in that push.
+back; that push releases on its own, without a dispatch, as long as the tag
+`v<VERSION>` does not exist.
+
+### An untagged `VERSION` stays armed
+
+As long as `VERSION` on `main` has no tag `v<VERSION>`, the next push to `main`,
+a docs-only one included, builds a release, and it is published once the full
+test matrix and the release gate are green. To hold a release back, return
+`VERSION` on `main` to a tagged version.
 
 ### Re-running a red release
 
-"Re-run failed jobs" continues the same run at the same commit: the called test
-matrix, the artifact jobs that waited for it and `release-manifest` run again,
-and `release-manifest` re-checks the `main` head and the version tag first. The
-publisher re-checks both once more. A re-run uses the privileges of the actor who
-first triggered the run; for a release that is the person who pushed or
-dispatched, which is no problem here, but it is the reason a re-run cannot
-widen what a job may do. Re-runs end after 30 days and after 50 attempts.
+A fix pushed to `main` after a red release releases again without a dispatch,
+because the tag `v<VERSION>` does not exist yet. If the stopped publisher left a
+draft release behind, delete that draft before you push the fix: it names the old
+commit and blocks the publisher of the new one.
+
+Without a new commit, "Re-run failed jobs" continues a red run at the same
+commit. On a red Release Publish run keep the draft: only the publisher runs
+again, resumes the draft and uploads the assets once more. It stops if the draft
+holds a file that the manifest does not name, or if several releases are named
+`v<VERSION>`; delete what is too much first. On a red Release Build run the
+called test matrix, the artifact jobs that waited for it and `release-manifest`
+run again, and `release-manifest` re-checks the `main` head and the version tag
+first. The publisher re-checks both once more. If it stops because `v<VERSION>`
+is tagged on another revision, delete the wrong tag, then re-run. A re-run uses
+the privileges of the actor who first triggered the run; for a release that is
+the person who pushed or dispatched, which is no problem here, but it is the
+reason a re-run cannot widen what a job may do. Re-runs end after 30 days and
+after 50 attempts.
 
 ### Orphaned hand-off images
 
@@ -104,23 +123,28 @@ runs every step. The flag refuses to run outside `release.yml` on GitHub Actions
 
 `release-publish.yml` starts with a read-only `select` job. Only a successful
 `main` run of Release Build that built a `release-manifest` artifact is
-published; a push without a version change has none and is skipped. A manual
+published; a push whose `VERSION` is already tagged has none and is skipped,
+while a push that finds no tag `v<VERSION>` builds one, with or without a version
+change. A manual
 dispatch for a run without a manifest is an error. The publish job needs
 `select`, so it cannot run on any other path. A second run for a version that is
 already released stops at the existing checks: a published release, or a draft
 that points at another revision, is refused before anything is promoted.
 
-`release-publish.yml` accepts one successful build run, checks out its exact SHA,
-and resolves the same source-controlled release targets. It always downloads the
-manifest and Python package group and downloads a native group only when its
-marker was present at that revision. It then verifies every selected file against
-the manifest digest, checks every selected native signature/notarization record
-against the exact desktop artifact digest, and promotes without rebuilding.
-Release asset names come from the verified manifest, never hard-coded paths or
-globs. Automatic publication runs only for a successful `main` build; manual
-recovery requires the explicit build run ID and verifies the workflow
-ID/name/path, successful conclusion, `main` branch and that the run revision is
-still the exact current `main` head. Both workflows reject `VERSION` unless it is
+`release-publish.yml` accepts one successful build run, checks out the event's
+own ref (never a SHA taken from the run) and stops unless that checkout is
+exactly the verified build SHA, and then resolves the same source-controlled
+release targets. It always downloads the manifest and Python package group and
+downloads a native group only when its marker was present at that revision. It
+then verifies every selected file against the manifest digest, checks every
+selected native signature/notarization record against the exact desktop artifact
+digest, and promotes without rebuilding. Release asset names come from the
+verified manifest, never hard-coded paths or globs. Automatic publication runs
+only for a successful `main` build; manual recovery requires the explicit build
+run ID and verifies the workflow ID/name/path, successful conclusion, `main`
+branch and that the run revision is still the exact current `main` head. Start
+that dispatch from `main`: a dispatch from any other branch or tag checks out
+that ref and stops at the guard. Both workflows reject `VERSION` unless it is
 newer than every published stable release and every semantic-version tag, so an
 older build can never become the GitHub `latest` release.
 OCI entries in the manifest are `repository@sha256:...` references returned by
@@ -189,8 +213,9 @@ committed 550 MiB budget in
 `distribution/containers/image-size-budgets.json`; provenance and SBOM
 attestations are not counted as runtime payload.
 
-`distribution-contracts.yml` validates every supported and scaffold profile on
-pull requests. Scaffold targets do not get empty build jobs: their adjacent README
+The `backend` job of `test.yml` validates every supported and scaffold profile
+(`profile_contract.py check-release`), the workflows, the container locks and the
+dependency locks. Scaffold targets do not get empty build jobs: their adjacent README
 states the concrete activation gates.
 
 Store credentials and signing material are repository/environment secrets. Build
@@ -219,7 +244,9 @@ duplicate or ambiguous target assets remain release errors.
 
 `llama-conformance.yml` runs the local-AI conformance suite against a real
 llama-server. It is the only workflow that downloads a llama-server binary and a
-model; it is not a required check and no release reads its result. It has three
+model; it is not a required check and no release workflow reads its result, but the
+[release checklist](../../docs/PROJECT_PROFILE.md#before-every-release) asks a person
+to run it before every release. It has three
 triggers: a manual dispatch, `workflow_call` (so another workflow can offer it as
 an optional job), and a pull request that touches the manifest, `llamacpp.py`,
 `shared/contract.py`, the suite or its own files. It reads the repository only and

@@ -13,7 +13,10 @@ import {
 import { type MessageKey, useI18n } from "../../i18n";
 import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
+import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
+import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import { useEngineWaiting } from "./engines/useEngineWaiting";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -52,6 +55,7 @@ export function AssistantConversation({
   onDismiss,
   onStartEdit,
   onClassifyClaim,
+  onChooseCandidate = () => {},
 }: {
   entries: AssistantEntry[];
   sending: boolean;
@@ -70,8 +74,10 @@ export function AssistantConversation({
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
+  onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
+  const waiting = useEngineWaiting();
   return (
     <div className="assistant-messages">
       {!entries.length && (
@@ -109,31 +115,42 @@ export function AssistantConversation({
           onDismiss={onDismiss}
           onStartEdit={onStartEdit}
           onClassifyClaim={onClassifyClaim}
+          onChooseCandidate={onChooseCandidate}
         />
       ))}
       {sending && batchProgress && (
         <ProgressBar
           id={batchProgressId}
           className="assistant-progress"
-          label={`${
+          label={
             batchProgress.labelKey
               ? t(batchProgress.labelKey, batchProgress.labelParams)
               : t("processingChapterGroups")
-          }${batchProgress.total ? ` (${batchProgress.done}/${batchProgress.total})` : ""}`}
-          value={batchProgress.total ? batchProgress.done : undefined}
+          }
+          // Nothing finished yet: the moving bar, not an empty one (T-530).
+          // The fill is the held share; what is read out is the report's count (F-530-1).
+          value={
+            batchProgress.done
+              ? (batchProgress.share ?? batchProgress.done / batchProgress.total) *
+                batchProgress.total
+              : undefined
+          }
           max={batchProgress.total || undefined}
           valueLabel={
-            batchProgress.total ? `${batchProgress.done}/${batchProgress.total}` : undefined
+            batchProgress.done
+              ? t("chapterPartsDone", { done: batchProgress.done, total: batchProgress.total })
+              : undefined
           }
-          showValue
+          active
         />
       )}
-      {sending && !batchProgress && (
+      {/* No live region here: the engine's panel announces the wait and says more about it. */}
+      {sending && (waiting || !batchProgress) && (
         <div className="assistant-thinking">
           <span />
           <span />
           <span />
-          {t("assistantSearchingWorld")}
+          {t(waiting ? "webllmWaitingShort" : "assistantSearchingWorld")}
         </div>
       )}
       <div ref={endRef} />
@@ -155,6 +172,7 @@ function AssistantExchange({
   onDismiss,
   onStartEdit,
   onClassifyClaim,
+  onChooseCandidate = () => {},
 }: {
   entry: AssistantEntry;
   figures: FigureState;
@@ -169,12 +187,20 @@ function AssistantExchange({
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
+  onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
+      <ExtractionMissingAnnouncement reply={reply} />
+      {/* Only while the job can be cancelled: the composer's button stands there as long. */}
+      {sending && entry.jobNotice && entry.jobId && !reply && !entry.error && (
+        <Alert tone="warning" role="status">
+          {t(entry.jobNotice)}
+        </Alert>
+      )}
       {entry.error && (
         <Alert
           className="assistant-error"
@@ -206,6 +232,7 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
+          <ExtractionMissingNotice reply={reply} />
           <p>{resolveAssistantMessage(reply, t)}</p>
           {!!reply.clarification?.candidates.length && (
             <div className="assistant-broadscope">
@@ -235,6 +262,7 @@ function AssistantExchange({
                 <Button
                   className="assistant-broadscope-action"
                   size="compact"
+                  labelOverflow="wrap"
                   onClick={onOpenChapterPicker}
                 >
                   {t("pickChaptersIndividually")}
@@ -242,10 +270,11 @@ function AssistantExchange({
                 <Button
                   className="assistant-broadscope-action"
                   size="compact"
+                  labelOverflow="wrap"
                   disabled={sending}
                   onClick={() => onRunBatch(entry.id)}
                 >
-                  {t("runInChapterGroups")}
+                  {t("readAllChaptersInParts")}
                 </Button>
               </div>
             </div>
@@ -266,12 +295,14 @@ function AssistantExchange({
               dismissedIndices={entry.dismissed || []}
               proposalEdits={entry.proposalEdits || {}}
               claimStatuses={entry.claimStatuses || {}}
+              candidateChoices={entry.candidateChoices || {}}
               proposalErrors={entry.proposalErrors || {}}
               onNavigate={onNavigate}
               onApply={onApply}
               onDismiss={onDismiss}
               onStartEdit={onStartEdit}
               onClassifyClaim={onClassifyClaim}
+              onChooseCandidate={onChooseCandidate}
             />
           )}
           {!!reply.agentTrace?.length && (
@@ -355,12 +386,14 @@ function ProposalList({
   dismissedIndices,
   proposalEdits,
   claimStatuses,
+  candidateChoices = {},
   proposalErrors,
   onNavigate,
   onApply,
   onDismiss,
   onStartEdit,
   onClassifyClaim,
+  onChooseCandidate = () => {},
 }: {
   entryId: string;
   reply: AssistantReply;
@@ -369,12 +402,14 @@ function ProposalList({
   dismissedIndices: number[];
   proposalEdits: Record<number, AssistantProposal>;
   claimStatuses: Record<number, AssistantClaimStatus>;
+  candidateChoices?: Record<number, string>;
   proposalErrors: Record<number, AssistantProposalSkipReason>;
   onNavigate: (target: { workspace: Workspace; id: string }) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
+  onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
   const proposals = reply.proposals;
@@ -387,8 +422,12 @@ function ProposalList({
     claimStatuses[index] || reply.proposalEnvelopes?.[index]?.claimStatus || "unresolved";
   const pending = (indices: number[]) =>
     indices.filter((index) => !appliedIndices.includes(index) && !dismissedIndices.includes(index));
+  const blocked = (index: number) =>
+    candidateBlock(reply, candidateChoices, index, proposals[index]);
   const applicable = (indices: number[]) =>
-    pending(indices).filter((index) => !extraction || claimStatus(index) === "objective_fact");
+    pending(indices).filter(
+      (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
+    );
   const groupTitle = (id: string) => {
     if (id === "elements") return t("proposalGroupElements");
     if (id === "updates") return t("proposalGroupUpdates");
@@ -438,7 +477,9 @@ function ProposalList({
               const applied = appliedIndices.includes(index);
               const dismissed = dismissedIndices.includes(index);
               const envelope = reply.proposalEnvelopes?.[index];
-              const canApply = !extraction || claimStatus(index) === "objective_fact";
+              const block = blocked(index);
+              const candidates = envelope?.resolution?.candidates;
+              const canApply = (!extraction || claimStatus(index) === "objective_fact") && !block;
               return (
                 <div
                   className={`assistant-proposal ${applied ? "is-applied" : ""} ${dismissed ? "is-dismissed" : ""}`}
@@ -471,6 +512,30 @@ function ProposalList({
                           ))}
                         </ChipList>
                       </Disclosure>
+                    )}
+                    {extraction && !applied && !dismissed && !!candidates?.length && (
+                      <div className="assistant-claim-review">
+                        <span>{t("candidateChoiceLabel")}</span>
+                        <ListboxSelect
+                          label={t("candidateChoiceLabel")}
+                          value={candidateChoices[index] || ""}
+                          options={[
+                            { value: "", label: t("candidateUnchosen") },
+                            ...candidates.map((candidate) => ({
+                              value: candidate.id,
+                              label: candidate.name,
+                            })),
+                            { value: CREATE_NEW, label: t("candidateCreateNew") },
+                          ]}
+                          onChange={(choice) => {
+                            if (choice) onChooseCandidate(entryId, index, choice);
+                          }}
+                        />
+                        {block === "choose" && <small>{t("candidateChoiceHint")}</small>}
+                      </div>
+                    )}
+                    {extraction && !applied && !dismissed && block === "dependent" && (
+                      <small>{t("candidateDependentHint")}</small>
                     )}
                     {extraction && !applied && !dismissed && (
                       <div className="assistant-claim-review">
@@ -524,11 +589,15 @@ function ProposalList({
                       icon={applied ? <Check /> : undefined}
                       disabled={applied || dismissed || grouped || !canApply}
                       title={
-                        !canApply
-                          ? t("classifyObjectiveBeforeApply")
-                          : grouped
-                            ? t("packageOnlyTogetherHelp")
-                            : undefined
+                        block === "choose"
+                          ? t("candidateChoiceHint")
+                          : block === "dependent"
+                            ? t("candidateDependentHint")
+                            : !canApply
+                              ? t("classifyObjectiveBeforeApply")
+                              : grouped
+                                ? t("packageOnlyTogetherHelp")
+                                : undefined
                       }
                       onClick={() => onApply(entryId, [proposal], [index])}
                     >

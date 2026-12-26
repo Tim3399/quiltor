@@ -42,12 +42,14 @@ QUILTOR_AI_MODEL_NAME as the model and QUILTOR_AI_JSON_MODE=json_object for prov
 that ignore json_schema. See the README for all of them.
 """
 
+import errno
 import hmac
 import http.cookies
 import http.server
 import ipaddress
 import json
 import os
+import re
 import socket
 import socketserver
 import sqlite3
@@ -56,16 +58,27 @@ import threading
 import time
 import traceback
 import webbrowser
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from typing import Any, Literal, cast
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from quiltor.application import ApplicationError, PdfRendererError
+from quiltor import start_stop
+from quiltor.application import (
+    ApplicationError,
+    PdfRendererError,
+    RequestInvalid,
+    WorldDamaged,
+)
+from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
-from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from quiltor.hosts.web import stop_signals
+from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
-from quiltor.infrastructure.platform.system import force_utf8_streams
+from quiltor.infrastructure.platform.ports import ProcessLockTimeout
+from quiltor.infrastructure.platform.system import force_utf8_streams, who_refuses
 from quiltor.modules.identity import service as identity
 from quiltor.modules.identity.service import SESSION_COOKIE
 
@@ -81,6 +94,7 @@ BODY_READ_DEADLINE_SECONDS = 180.0
 MAX_HANDLER_THREADS = int(os.environ.get("QUILTOR_MAX_HANDLER_THREADS", "128") or "128")
 # The relay long polls hold a thread for up to 25 s each; they get their own smaller pool
 # out of the total, so they cannot use up the threads everything else needs.
+_DOCUMENT_PATHS = frozenset({"/api/manuscript", "/api/state", "/api/storyboards"})
 RELAY_POLL_PATH = "/api/assistant/relay/next"
 MAX_RELAY_POLL_THREADS = 16
 SERVER_BUSY_RETRY_AFTER_SECONDS = 5
@@ -109,7 +123,7 @@ RequestBodyRejectionReason = Literal[
 ]
 
 
-class RequestBodyRejected(ValueError):
+class RequestBodyRejected(RequestInvalid):
     """A JSON request the server can refuse without logging its contents."""
 
     def __init__(self, reason: RequestBodyRejectionReason) -> None:
@@ -235,6 +249,15 @@ def _note_session(session) -> None:
 _LOGGED_ATTR = "_quiltor_logged_unhandled"
 
 
+def _client_gone(exc: BaseException) -> bool:
+    """The browser closed the connection (a cancelled upload, a closed tab): no defect.
+
+    On Windows, WSAECONNABORTED and WSAECONNRESET (10053, 10054) arrive as the
+    ConnectionAbortedError and ConnectionResetError named here.
+    """
+    return isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError))
+
+
 def _exception_text(exc: BaseException) -> str:
     """What an exception may say about itself in a log line.
 
@@ -281,6 +304,25 @@ def _safe_traceback(exc: BaseException) -> str:
 api_routes.load()
 
 
+# Vite names its bundles `<name>-<8 chars of hash>.<ext>` under /assets/. A name like that
+# changes whenever the content does, so the browser may keep it for good.
+HASHED_ASSET = re.compile(r"^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
+CACHE_REVALIDATE = "no-cache"
+CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
+
+
+def static_cache_control(path: str) -> str:
+    """The Cache-Control of a file served out of dist/ (T-354).
+
+    Without it a browser may cache index.html heuristically and keep running the previous
+    client after a deploy. index.html and every file whose name carries no content hash
+    (favicon, theme-boot.js, icons) are revalidated on each use -- they answer 304 from
+    Last-Modified, so it costs a round trip, not a download. Only a hashed bundle is
+    immutable.
+    """
+    return CACHE_IMMUTABLE if HASHED_ASSET.match(path) else CACHE_REVALIDATE
+
+
 def is_html(content_type: str) -> bool:
     return content_type.strip().lower().startswith("text/html")
 
@@ -308,6 +350,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._pending_cookies = []
         setattr(self, identity.REDIRECT_ATTR, None)
         self._response_status = 0
+        self._client_gone_type = ""
         self._sent_connection_header = False
         self._content_type = ""
         self._error_code = None
@@ -396,13 +439,80 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         error = http_errors.for_status(code, code=error_code, retryable=retryable)
         self.send_json(error.payload(), error.status)
 
+    def _damaged_operation(self) -> dict[str, str]:
+        """What a damaged world kept the author from; the client words the answer by it."""
+        path = self.path.split("?", 1)[0]
+        if path in _DOCUMENT_PATHS:
+            return {"operation": "open" if self.command == "GET" else "save"}
+        operation = {"/api/worlds/open": "open", "/api/backup": "version"}.get(path)
+        return {"operation": operation} if operation and self.command == "POST" else {}
+
+    def _is_held(self, error: Exception) -> bool:
+        """Whether a refusal that looks like "read-only" is another program holding the file.
+
+        open() reports both with the same errno and no WinError, and SQLite falls back to
+        reading a held world, so its first write finds the database read-only (T-518).
+        """
+        if isinstance(error, PermissionError):
+            unclear = error.errno is not None and getattr(error, "winerror", None) is None
+            # Free again by now: it was held a moment ago.
+            return (
+                unclear
+                and isinstance(error.filename, str)
+                and who_refuses(error.filename) != "rights"
+            )
+        code = getattr(error, "sqlite_errorcode", None)
+        if code not in {sqlite3.SQLITE_READONLY, sqlite3.SQLITE_CANTOPEN} or not self._world_id:
+            return False
+        paths = self.application.application.worlds.paths_for(self._world_id)
+        refusal = who_refuses(str(paths.documents.database))
+        # What cannot be opened may be another file, such as a new backup: only a holder counts.
+        return refusal == "holder" or (refusal == "nobody" and code == sqlite3.SQLITE_READONLY)
+
+    def names_world(self, world_id: str) -> None:
+        """The world whose file a refusal by SQLite is about, which its errors never name."""
+        assistant = self.path.startswith("/api/assistant")  # with a database of its own
+        if not assistant and self.application.application.worlds.is_valid_id(world_id):
+            self._world_id = world_id
+
     def send_exception(self, error: Exception) -> None:
-        response = http_errors.from_exception(error)
+        if _client_gone(error):
+            # Nobody is left to answer: no 500, no storage.failed, no http.unhandled for a
+            # closed tab, whichever way the error came (D-F-R2-4, F-R2-4-1). The route
+            # returns normally afterwards; the dispatcher still counts a failure (F-R2-4-3).
+            self._client_gone_type = type(error).__name__
+            self.close_connection = True
+            return
+        if isinstance(error, WorldDamaged):
+            error = WorldDamaged(params=self._damaged_operation())
+        response = http_errors.from_exception(error, held=self._is_held(error))
         if response.log_fields:
             self.application.observability.logger.event(
                 "error", "storage.failed", **response.log_fields
             )
+        if (
+            response.status == 500
+            and not isinstance(error, ApplicationError)
+            and not getattr(error, _LOGGED_ATTR, False)
+        ):
+            # A defect a route caught and passed on is logged like one that reached the
+            # dispatcher; without the line it would be a silent 500 (T-538, F-538-1).
+            self._log_unhandled(error)
         self.send_json(response.payload(), response.status)
+
+    def _log_unhandled(self, error: Exception) -> None:
+        request = log_schema.current_request.get()
+        self.application.observability.logger.event(
+            "error",
+            "http.unhandled",
+            method=request.method if request is not None else None,
+            route=request.route if request is not None else None,
+            status=self._response_status or None,
+            error_type=type(error).__name__,
+            message=_exception_text(error) or None,
+            traceback=_safe_traceback(error),
+        )
+        setattr(error, _LOGGED_ATTR, True)
 
     def send_pdf(self, body: bytes) -> None:
         self.send_response(200)
@@ -473,7 +583,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise RequestBodyRejected("utf8") from error
         try:
             return json.loads(decoded)
-        except json.JSONDecodeError as error:
+        except ValueError as error:
+            # Not only JSONDecodeError: an integer of more than 4300 digits is a plain
+            # ValueError from json.loads, and since T-538 a plain one answers 500.
             raise RequestBodyRejected("json") from error
 
     def reject_foreign_request(self) -> bool:
@@ -520,8 +632,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not origin:
             return False
         if origin == "null" or _origin_of(origin, allow_path=False) != public_origin:
+            if self._is_own_render_request(origin):
+                return False
             return self._refuse_untrusted_origin()
         return False
+
+    def _is_own_render_request(self, origin: str) -> bool:
+        """The PDF render's own page, writing from the loopback origin book_pdf sent it to.
+
+        Not an exception for loopback: the origin must be exactly the render URL's
+        `http://127.0.0.1:<this port>` *and* the request must carry a session that a
+        one-shot render token redeemed into (T-370). A browser elsewhere has neither."""
+        port = cast(tuple[str, int], self.server.server_address)[1]
+        render_origin = f"http://127.0.0.1:{port}"
+        if _origin_of(origin, allow_path=False) != _origin_of(render_origin, allow_path=False):
+            return False
+        return self.application.identity.is_render_session(self.get_cookie(SESSION_COOKIE))
 
     def _refuse_untrusted_origin(self) -> bool:
         """Answer 403 `request.untrusted_origin`, after dropping the unread body (D-38)."""
@@ -600,6 +726,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # otherwise frame the local server and steer the author's clicks.
             if html:
                 self.send_header("X-Frame-Options", "DENY")
+            # Only on a file that is actually being sent: an error page or a redirect
+            # must not be remembered as if it were the asset.
+            cache_control = getattr(self, "_static_cache_control", None)
+            if cache_control is not None and self._response_status in (200, 304):
+                self.send_header("Cache-Control", cache_control)
             # Any Set-Cookie headers queued by the auth routes ride along on whatever
             # response actually gets sent (send_json/send_pdf/redirect/static fallback).
             for key, value in getattr(self, "_pending_cookies", None) or []:
@@ -693,8 +824,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return primary
         return "de"
 
-    def send_login_unavailable(self, language: str) -> None:
-        """A readable 503 page: the browser is on /login with nothing else to show."""
+    def send_login_unavailable(self, language: str, *, status: int = 503) -> None:
+        """A readable page: the browser is on /login with nothing else to show."""
         title, message, retry = LOGIN_UNAVAILABLE_PAGES[language]
         body = (
             f'<!doctype html><html lang="{language}"><head><meta charset="utf-8">'
@@ -705,11 +836,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             f'<h1 style="font-size:1.25rem">{title}</h1><p>{message}</p>'
             f'<p><a href="/login?ui_locales={language}">{retry}</a></p></body></html>'
         ).encode()
-        self.send_response(503)
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
-        self.send_header("Retry-After", "5")
+        if status == 503:
+            self.send_header("Retry-After", "5")
         self.end_headers()
         self.wfile.write(body)
 
@@ -748,12 +880,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 ui_locales=ui_locale if ui_locale in LOGIN_UI_LOCALES else None,
                 client=self.login_client_address(),
             )
-        except ProviderUnavailable as exc:
+        except (ProviderUnavailable, ProviderAnswerInvalid) as exc:
             self.application.observability.logger.event(
                 "warning", "identity.login_unavailable", error_type=type(exc).__name__
             )
             return self.send_login_unavailable(
-                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language()
+                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language(),
+                # A provider that answers nonsense is its fault, and waiting does not help (T-538).
+                status=502 if isinstance(exc, ProviderAnswerInvalid) else 503,
             )
         self._pending_cookies.append(self.cookie_header(LOGIN_STATE_COOKIE, state, max_age=600))
         return self.send_redirect(authorize_url)
@@ -808,11 +942,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "warning", "identity.login_unavailable", error_type="RuntimeError"
             )
             return self.send_login_unavailable(self.accepted_login_language())
-        # Keep the provider's own tokens on the session. In this deployment the
-        # backup endpoint is guarded by the very issuer this login just went
-        # through, so the access token that came back is already the one that
-        # endpoint asks for -- _backup_token hands it straight on and a hosted
-        # user never sees a second login. Set here rather than passed into
+        # Keep two of the provider's tokens on the session: the refresh token renews
+        # it, the ID token ends it at the provider. The access token is not kept.
+        # Set here rather than passed into the session's creation.
         # The injected identity gateway owns the session store; whether provider
         # tokens are worth keeping is this host's judgement, not the store's.
         # Nobody else can reach the session yet; its cookie goes out below.
@@ -848,10 +980,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def handle_logout(self) -> None:
         session_id = self.get_cookie(SESSION_COOKIE)
-        session = self.application.identity.auth.get_session(session_id)
+        # The session ends first, whatever the provider's discovery takes. A repeated request
+        # with the same cookie -- its first answer was lost -- gets the same hint (F-425-3).
+        id_token_hint = self.application.identity.auth.sign_out(session_id)
         logout_url = (
             self.application.identity.auth.end_session_url(
-                id_token_hint=session.id_token if session is not None else None,
+                id_token_hint=id_token_hint,
                 post_logout_redirect_uri=(
                     f"{self.application.public_url}/" if self.application.public_url else None
                 ),
@@ -859,7 +993,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if self.application.identity.multi_user
             else None
         )
-        self.application.identity.auth.destroy_session(session_id)
         self._pending_cookies.append(self.cookie_header(SESSION_COOKIE, "", max_age=0))
         self._pending_cookies.append(self.cookie_header(LOGIN_STATE_COOKIE, "", max_age=0))
         return self.send_json({"ok": True, "logoutUrl": logout_url or ""})
@@ -870,18 +1003,35 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
         reason: str
+        self.names_world(world_id)
         try:
-            world = self.application.resolve_world(session, world_id)
-        except ValueError as exc:
+            # Under the lock every removal of this world's files takes: opening migrates and so
+            # creates a database that is missing, and a preview discarded in between came back
+            # as a real, listed world (T-501). Never under app.lock (WebApplication.lock): the lock order.
+            # Shared across processes: a lookup in one never waits for one in another (T-536).
+            with self.application.world_lifecycle.looking_up(world_id):
+                world = self.application.resolve_world(session, world_id)
+        except RequestInvalid as exc:
+            # An id of the wrong form. Any other ValueError while opening is a defect and
+            # goes to the dispatcher, which logs it (T-538).
             reason = "invalid"
             self.send_exception(exc)
         except PermissionError as exc:
-            reason = "forbidden"
+            reason = "forbidden" if http_errors.is_own_refusal(exc) else "storage"
             self.send_exception(exc)
         except FileNotFoundError as exc:
-            reason = "not_found"
+            # A share that is gone reads as a missing file, but names itself by its Win32
+            # code: the disk's state, not a world that is gone (F-547-6).
+            reason = "storage" if is_drive_gone(exc) else "not_found"
+            self.send_exception(exc)
+        except OSError as exc:
+            if exc.errno != errno.EBUSY and not is_drive_gone(exc):
+                raise
+            # There, but another program holds its file (T-522), or its drive is gone (T-547).
+            reason = "storage"
             self.send_exception(exc)
         else:
+            self._acts_on_world = True
             # Only now is this the world the request acts on; a world the query or the
             # body merely names never reaches the context.
             request = log_schema.current_request.get()
@@ -922,7 +1072,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         Vite client out of dist/. The fallback for anything not an API route."""
         if self.path.split("?")[0] == "/":
             self.path = "/index.html"
-        super().do_GET()
+        self._static_cache_control = static_cache_control(unquote(self.path.split("?", 1)[0]))
+        try:
+            super().do_GET()
+        finally:
+            self._static_cache_control = None
 
     def _dispatch(self, table: dict, *, on_miss) -> None:
         started = time.monotonic()
@@ -930,6 +1084,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._error_code = None
         self._bytes_out = 0
         self._request_body_read = False
+        self._acts_on_world = False
+        self._world_id = ""
+        self._client_gone_type = ""
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
         # whatever the client sent.
@@ -963,6 +1120,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     outcome="failure",
                     error_type=type(exc).__name__,
                 )
+                if _client_gone(exc):
+                    # The browser walked away mid-request (D-F-R2-4): nobody is left to
+                    # answer and nothing failed here, so no http.unhandled line.
+                    setattr(exc, _LOGGED_ATTR, True)
+                    if self._response_status:
+                        raise
+                    self.close_connection = True
+                    return
                 fields: dict[str, Any] = {
                     "method": context.method,
                     "route": route,
@@ -978,6 +1143,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     )
                 if (
                     isinstance(exc, ApplicationError)
+                    # A body the parser refused keeps its line with the reason (T-538).
+                    and not isinstance(exc, RequestBodyRejected)
                     and not self._response_status
                     and http_errors.from_exception(exc).status < 500
                 ):
@@ -986,21 +1153,57 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     # application error wraps a failure and keeps its traceback.
                     self.send_exception(exc)
                     return
+                if http_errors.is_own_refusal(exc) and not self._response_status:
+                    # Quiltor's own "you may not" (a world of another account, T-545): an
+                    # expected refusal like the one above, answered 403 and logged as
+                    # http.error. A refusal of the operating system carries an errno and
+                    # stays a failure.
+                    self.send_exception(exc)
+                    return
+                if isinstance(exc, ProcessLockTimeout) and not self._response_status:
+                    # Another Quiltor process is at work on this world (T-536): a state to
+                    # wait out, answered 503 like a file another program holds, no failure.
+                    self.log_rejection(
+                        "world.command_held",
+                        operation="across_processes",
+                        world_id=self._world_id or None,
+                    )
+                    self.send_exception(exc)
+                    return
+                if not self._response_status and http_errors.is_storage_state(
+                    exc, http_errors.from_exception(exc)
+                ):
+                    # A full, read-only, held or unreachable disk: a state of the machine,
+                    # answered 503 and logged as storage.failed, no defect (T-547, D-674).
+                    self.send_exception(exc)
+                    return
                 logger.event("error", "http.unhandled", **fields)
                 if self._response_status:
                     # Logged here, with the request's id; Server.handle_error must not
                     # write the same failure a second time without it.
                     setattr(exc, _LOGGED_ATTR, True)
                     raise
+                setattr(exc, _LOGGED_ATTR, True)
                 self.send_exception(exc)
             else:
-                self.application.observability.metrics.increment(
-                    "http_requests_total",
-                    method=self.command,
-                    route=route,
-                    outcome=("failure" if self._response_status >= 400 else "success"),
-                    status=str(self._response_status),
-                )
+                if self._client_gone_type:
+                    # A route caught the walked-away browser and handed it to
+                    # send_exception: counted like the same error raised (F-R2-4-3).
+                    self.application.observability.metrics.increment(
+                        "http_requests_total",
+                        method=self.command,
+                        route=route,
+                        outcome="failure",
+                        error_type=self._client_gone_type,
+                    )
+                else:
+                    self.application.observability.metrics.increment(
+                        "http_requests_total",
+                        method=self.command,
+                        route=route,
+                        outcome=("failure" if self._response_status >= 400 else "success"),
+                        status=str(self._response_status),
+                    )
             finally:
                 elapsed = time.monotonic() - started
                 self.application.observability.metrics.observe(
@@ -1072,7 +1275,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
-        session = self.application.identity.resolve(self)
+        resolve = (
+            self.application.identity.resolve_passive
+            if registration is not None and registration.passive
+            else self.application.identity.resolve
+        )
+        session = resolve(self)
         _note_session(session)
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
@@ -1120,6 +1328,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
 
         request = api_routes.Request(path=path, query=query, session=session)
+        if registration.world and table is api_routes.SAVE:
+            # Announced before the world is looked up, so leaving a preview cannot remove
+            # it under a save whose body is still arriving (T-430).
+            world_id = (query.get("world") or [""])[0]
+            with self.application.active_writes.writing(world_id):
+                return self._run_route(registration, request, path, query)
+        return self._run_route(registration, request, path, query)
+
+    def _run_route(self, registration, request, path: str, query: dict[str, list[str]]) -> None:
+        session = request.session
         if registration.world:
             # Resolved before the route runs, so a refusal here leaves the body unread.
             # The discard comes after the answer: it is the close that resets, and the
@@ -1143,7 +1361,28 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             finally:
                 slots.release()
         else:
-            registration.handler(self, request, self.application.route_services(path))
+            try:
+                registration.handler(self, request, self.application.route_services(path))
+            except sqlite3.Error as exc:
+                # Only where the route acts on one world: other databases (the lexicon, the
+                # assistant's jobs) can be broken too, and that is not the world's damage.
+                if (
+                    self._acts_on_world
+                    and not path.startswith("/api/assistant")
+                    and self.application.is_world_damage(exc)
+                ):
+                    world_id = getattr(log_schema.current_request.get(), "world_id", None)
+                    if self.application.first_world_damage(world_id, "route"):
+                        self.application.observability.logger.event(
+                            "warning",
+                            "world.damaged",
+                            reason="route",
+                            world_id=world_id,
+                            error_type=type(exc).__name__,
+                            sqlite_code=getattr(exc, "sqlite_errorcode", None),
+                        )
+                    raise WorldDamaged from exc
+                raise
         if not self._request_body_read:
             # A route may refuse without reading the body (POST /api/backup/login in
             # multi-user mode answers 409 straight away). The connection closes after
@@ -1171,7 +1410,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
 
 class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
+    # On Windows SO_REUSEADDR lets a second server bind a port that is already served.
+    allow_reuse_address = os.name != "nt"
     daemon_threads = True
 
     # How many connections may wait before the operating system refuses the next one.
@@ -1184,11 +1424,33 @@ class Server(socketserver.ThreadingTCPServer):
     # four tests, a dead port, and a server with nothing wrong with it.
     request_queue_size = 128
 
+    # Set by request_stop, read by the serving loop.
+    stop_requested = False
+
     def __init__(self, server_address, handler_class, application: WebApplication):
         self.application = application
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
+        # The accepted requests that still hold one of those slots.
+        self._slot_holders: set[object] = set()
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
         super().__init__(server_address, handler_class)
+
+    def server_bind(self) -> None:
+        exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)  # Windows only
+        if exclusive is not None:
+            # Nobody else binds this port either, an older Quiltor with SO_REUSEADDR included.
+            self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        super().server_bind()
+
+    def request_stop(self, *_signal: object) -> None:
+        """Ask the serving loop to end. Safe as a signal handler: it only sets a flag."""
+        self.stop_requested = True
+
+    def service_actions(self) -> None:
+        # serve_forever calls this every round, between two requests and outside the
+        # handling that logs an exception and serves on (T-451).
+        if self.stop_requested:
+            raise KeyboardInterrupt
 
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
@@ -1207,17 +1469,31 @@ class Server(socketserver.ThreadingTCPServer):
                 pass
             self.shutdown_request(request)
             return
+        self._slot_holders.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
-            self._thread_slots.release()
+        except BaseException as exc:
+            # The handler thread may already run, or even have finished (T-602).
+            self._release_slot(request)
+            # Ctrl+C inside Thread.start() can come out as the RuntimeError of a lock that
+            # was not taken back; socketserver would log that and serve on.
+            if isinstance(exc.__context__, KeyboardInterrupt):
+                raise KeyboardInterrupt from exc
             raise
 
     def process_request_thread(self, request, client_address) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._thread_slots.release()
+            self._release_slot(request)
+
+    def _release_slot(self, request) -> None:
+        """Give back the slot of an accepted request once, whichever thread asks first."""
+        try:
+            self._slot_holders.remove(request)
+        except KeyError:
+            return
+        self._thread_slots.release()
 
     def handle_error(self, request, client_address) -> None:
         """Do not report a browser that walked away as a server error.
@@ -1228,7 +1504,7 @@ class Server(socketserver.ThreadingTCPServer):
         """
 
         exc = sys.exc_info()[1]
-        if isinstance(exc, (BrokenPipeError, ConnectionAbortedError, ConnectionResetError)):
+        if exc is not None and _client_gone(exc):
             return
         if exc is None or getattr(exc, _LOGGED_ATTR, False):
             return
@@ -1243,77 +1519,131 @@ class Server(socketserver.ThreadingTCPServer):
         )
 
 
+class PortUnavailable(SystemExit):
+    """The port could not be bound; the desktop tries another one."""
+
+
+@contextmanager
+def _stop_on_signals(server: Server) -> Iterator[None]:
+    """Ctrl+C and SIGTERM (`docker stop`) ask the serving loop to end (T-451).
+
+    The handler raises nothing: an exception would land wherever the main thread is, in the
+    start of a handler thread, in a weak reference callback that drops it or in the cleanup.
+    A further signal therefore does not cut the cleanup short either. A signal that came
+    after the last step boundary of the start is passed on (T-615).
+    """
+    stop_signals.end_watch()
+    previous = stop_signals.catch(server.request_stop)
+    try:
+        if start_stop.asked():
+            server.request_stop()
+        yield
+    finally:
+        stop_signals.restore(previous)
+
+
+@stop_signals.held()
 def run(
     port: int = 8000,
     no_open: bool = False,
     print_token: bool = False,
     *,
     application: WebApplication | None = None,
+    on_listening: Callable[[], None] = lambda: None,
 ) -> None:
     force_utf8_streams()
-    app = application or build_web_application()
-    app.prepare()
-    app.assistant_jobs.start()
-    url = f"http://localhost:{port}/"
+    app = application
+    browser: threading.Timer | None = None
+    # The server's handler stays until the cleanup is through, so it is left last (T-451).
+    with ExitStack() as server_signals:
+        try:
+            app = app or build_web_application()
+            with app.starting():
+                app.prepare()
+                start_stop.checkpoint()
+                app.assistant_jobs.prepare_store()
+            start_stop.checkpoint()
+            url = f"http://localhost:{port}/"
 
-    print()
-    print(f"  Quiltor · Writing workspace · v{app.version}")
-    print("  " + "─" * 52)
-    print(f"  Address    {url}")
-    # The worlds directory, not a single database file: there is no process-wide
-    # open world any more, so "the" database is not a thing this process has.
-    print(f"  Worlds      {app.application.worlds.worlds_directory}")
-    print(f"  Backups     {app.backups_directory}")
-    # Always printed: there is always an identity, and which one is in force is
-    # the single most useful thing to know about a running instance. Never the
-    # token -- a secret on a terminal is a secret in a scrollback buffer.
-    if app.identity.multi_user:
-        print(f"  Identity    Keycloak ({app.identity.auth.issuer})")
-    else:
-        print("  Identity    local (one user)")
-        if no_open and not getattr(app.identity, "trust_loopback", True):
-            # Nothing was opened, and the port alone no longer signs anyone in (S269-4).
-            print("  Sign-in     open the address with ?token=<token> (see --print-token)")
-    if print_token:
-        # Only ever on request (--print-token), and only for this process: the
-        # token dies with it, so a copied line is not a lasting credential.
-        token = getattr(app.identity, "token", "")
-        print(
-            f"  Token       {token}"
-            if token
-            else "  Token       — this instance has no local identity"
-        )
-    print("  Stop        Ctrl+C")
-    print("  " + "─" * 52)
-    print()
+            print()
+            print(f"  Quiltor · Writing workspace · v{app.version}")
+            print("  " + "─" * 52)
+            print(f"  Address    {url}")
+            # The worlds directory, not a single database file: there is no process-wide
+            # open world any more, so "the" database is not a thing this process has.
+            print(f"  Worlds      {app.application.worlds.worlds_directory}")
+            print(f"  Backups     {app.backups_directory}")
+            # Always printed: there is always an identity, and which one is in force is
+            # the single most useful thing to know about a running instance. Never the
+            # token -- a secret on a terminal is a secret in a scrollback buffer.
+            if app.identity.multi_user:
+                print(f"  Identity    Keycloak ({app.identity.auth.issuer})")
+            else:
+                print("  Identity    local (one user)")
+                if no_open and not getattr(app.identity, "trust_loopback", True):
+                    # Nothing was opened, and the port alone no longer signs anyone in (S269-4).
+                    print("  Sign-in     open the address with ?token=<token> (see --print-token)")
+            if print_token:
+                # Only ever on request (--print-token), and only for this process: the
+                # token dies with it, so a copied line is not a lasting credential.
+                token = getattr(app.identity, "token", "")
+                print(
+                    f"  Token       {token}"
+                    if token
+                    else "  Token       — this instance has no local identity"
+                )
+            print("  Stop        Ctrl+C")
+            print("  " + "─" * 52)
+            print()
 
-    if not no_open:
-        # Opened with a one-time open code, never the process token (S269-4, F-269-11):
-        # the launched browser's command line is visible to every account on the
-        # machine, and the code is spent on the first request and short-lived anyway.
-        # --print-token is there for whoever needs the token itself.
-        opened = url
-        if not getattr(app.identity, "trust_loopback", True):
-            issue = getattr(app.identity, "issue_open_code", None)
-            code = str(issue()) if callable(issue) else ""
-            opened = f"{url}?code={quote(code, safe='')}"
-        threading.Timer(0.6, lambda: webbrowser.open(opened)).start()
+            if not no_open:
+                # Opened with a one-time open code, never the process token (S269-4, F-269-11):
+                # the launched browser's command line is visible to every account on the
+                # machine, and the code is spent on the first request and short-lived anyway.
+                # --print-token is there for whoever needs the token itself.
+                opened = url
+                if not getattr(app.identity, "trust_loopback", True):
+                    issue = getattr(app.identity, "issue_open_code", None)
+                    code = str(issue()) if callable(issue) else ""
+                    opened = f"{url}?code={quote(code, safe='')}"
+                browser = threading.Timer(0.6, lambda: webbrowser.open(opened))
+                browser.start()
 
-    try:
-        # Defaults to loopback-only, matching the local single-user tool's security
-        # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
-        # loopback interface isn't reachable through Docker's port forwarding at all
-        # — the reverse proxy in front of it is what actually restricts exposure.
-        with Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app) as httpd:
-            httpd.serve_forever()
-    except OSError as exc:
-        print(f"  ! Port {port} is unavailable ({exc}).")
-        print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
-        sys.exit(1)
-    except KeyboardInterrupt:
-        print("\n  Stopped. Your work is stored in data/\n")
-    finally:
-        app.close()
+            try:
+                # Defaults to loopback-only, matching the local single-user tool's security
+                # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
+                # loopback interface isn't reachable through Docker's port forwarding at all
+                # — the reverse proxy in front of it is what actually restricts exposure.
+                httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
+            except OSError as exc:
+                print(f"  ! Port {port} is unavailable ({exc}).")
+                print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
+                raise PortUnavailable(1) from None
+            with httpd as listening:
+                start_stop.checkpoint()
+                # Only a process that has its port touches jobs an earlier one left (T-437).
+                try:
+                    app.assistant_jobs.start()
+                except (OSError, sqlite3.Error) as exc:
+                    print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
+                    sys.exit(1)
+                start_stop.checkpoint()
+                app.sweep_staging()
+                on_listening()
+                server_signals.enter_context(_stop_on_signals(httpd))
+                listening.serve_forever()
+        except start_stop.StartStopped:
+            stop_signals.let_the_stop_run()
+            if browser is not None:
+                browser.cancel()
+            stop_signals.report_stopped()
+        except KeyboardInterrupt:
+            if browser is not None:
+                browser.cancel()
+            stop_signals.report_stopped()
+        finally:
+            if app is not None:
+                app.close()
 
 
 def main(*, application: WebApplication | None = None) -> None:

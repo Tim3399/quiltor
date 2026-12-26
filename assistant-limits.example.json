@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "host": "quiltor-main",
+  "periodAnchorDay": 4,
+  "retention": { "detailPeriods": 2, "keepTotalsMonths": 13 },
+  "userDefaults": {
+    "dayMicro": 500000,
+    "monthMicro": 5000000,
+    "overrunAllowanceMicro": 50000
+  },
+  "hostLimits": { "admissionMicro": 170000000, "hardMicro": 180000000 },
+  "accounts": {},
+  "prices": {
+    "local": {
+      "version": "local-free-1",
+      "inputMicroPerMTok": 0,
+      "outputMicroPerMTok": 0,
+      "cacheReadMicroPerMTok": 0,
+      "cacheWriteMicroPerMTok": 0,
+      "inputSafetyFactor": 1
+    }
+  }
+}

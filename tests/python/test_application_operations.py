@@ -7,6 +7,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.documents import RevisionConflict
 from quiltor.bootstrap import (
     build_application_services,

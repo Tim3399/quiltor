@@ -82,6 +82,7 @@ jobs:
       run_browser: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_browser == 'false' && 'false' || 'true') }}
       run_lint: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_lint == 'false' && 'false' || 'true') }}
       run_oidc: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_oidc == 'false' && 'false' || 'true') }}
+      run_desktop: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_desktop == 'false' && 'false' || 'true') }}
     steps:
       - id: decide
         env:
@@ -121,7 +122,7 @@ jobs:
             # itself stays green; later lines of $GITHUB_OUTPUT win over earlier ones.
             python "$base/distribution/tooling/path_filter.py" plan --repository . --merge HEAD --output "$GITHUB_OUTPUT" || {
               echo "::warning::the path filter failed, running everything"
-              for group in checks python rust client browser lint oidc; do
+              for group in checks python rust client browser lint oidc desktop; do
                 echo "run_$group=true" >> "$GITHUB_OUTPUT"
               done
             }
@@ -154,17 +155,52 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # test_restore_full_disk needs a small disk to fill (T-436). Ubuntu 24.04 forbids the
+      # user namespace it would otherwise mount one in, so the job mounts it and names it.
+      # A failed mount ends nothing here: the test then skips, and the report below warns.
+      - name: Mount a small disk for the full-disk restore test
+        id: small-disk
+        run: |
+          set -uo pipefail
+          disk="$RUNNER_TEMP/small-disk"
+          mkdir -p "$disk"
+          if sudo mount -t tmpfs -o "size=24m,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs "$disk"; then
+            echo "QUILTOR_TEST_SMALL_DISK=$disk" >> "$GITHUB_ENV"
+            echo "mounted=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=No small disk::the tmpfs for test_restore_full_disk could not be mounted"
+            echo "- :warning: the tmpfs for test_restore_full_disk could not be mounted" >> "$GITHUB_STEP_SUMMARY"
+            echo "mounted=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python -v
+
+      # A skipped test is no evidence (T-479): the module runs once more on its own. With the
+      # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
+      # a skip is a warning and a line in the step summary.
+      - name: Report a skipped full-disk restore test
+        env:
+          MOUNTED: ${{ steps.small-disk.outputs.mounted }}
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/full-disk.log"
+          python -m unittest tests.python.test_restore_full_disk -v 2>&1 | tee "$log"
+          strict=()
+          if [ "$MOUNTED" = "true" ]; then strict=(--fail-on-skip); fi
+          node tools/dev/report-skips.mjs "${strict[@]}" "$log" tests.python.test_restore_full_disk
 
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
 
-      - name: Cross-runtime contract registry
-        run: node tools/quality/check_contracts.mjs
+      - name: Workflow contract
+        run: python distribution/tooling/workflow_contract.py check
 
-      - name: CLI host with declared dependencies
-        run: python -m unittest discover -s tests/python -t tests/python -p "test_cli_*.py" -v
+      - name: Container contract
+        run: python distribution/tooling/container_contract.py check
+
+      - name: Dependency lock contract
+        run: python distribution/tooling/dependency_lock_contract.py check
 
   portable-core:
     needs: plan
@@ -242,13 +278,33 @@ jobs:
       # Pillow and hatchling are optional packages that tray.py, make_icons.py and
       # hatch_build.py import for real, so they are installed too. pywebview is left out on
       # purpose: its imports carry a reportMissingImports suppression (docs/quality/linting.md).
-      - name: Install the project for the type check
+      # check:python-guards imports quiltor through the same install.
+      - name: Install the project for the type check and the Python guards
         run: python -m pip install --quiet -e . "pystray>=0.19" "Pillow>=10" "hatchling==1.31.0"
+
+      # make_brand.py and make_icons.py draw the brand files, and test_make_brand and
+      # test_make_icons compare the checked-in ones with a fresh drawing. Both modules skip
+      # themselves when fontTools, numpy or Pillow is missing, so this step installs them,
+      # hash-checked, and fails on any skip: a test skipped everywhere protects nothing
+      # (T-262). They go into an environment of their own, so `npm run check` below type
+      # checks against the same packages as everywhere else.
+      - name: Brand and icon tests, none skipped
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/brand-tools"
+          python -m venv "$tools"
+          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/brand-tools.requirements.txt
+          log="$RUNNER_TEMP/brand-tests.log"
+          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"
+          if grep -q "skipped" "$log"; then
+            echo "::error::A brand or icon test was skipped; the generator tools are missing."
+            exit 1
+          fi
 
       # The whole local gate, not a list of its parts: every linter that `npm run check`
       # chains (formatting, zizmor, and whatever lint:* joins it later) runs here without
       # this file having to name it. The job has what check needs -- npm ci, Python with
-      # ruff, zizmor and the project for pyright, Rust with rustfmt.
+      # ruff, zizmor and the project for pyright and the Python guards, Rust with rustfmt.
       - name: Check gates, formatting and linters
         run: npm run check
 
@@ -360,6 +416,15 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+      # T-338: runners on image 20261116.376.1 ran out of root disk ("Free space left: 0 MB")
+      # six to seven minutes into the design shard, while 20261116.133.1 runners on the same SHA
+      # stayed green. Drop preinstalled toolsets this job never uses before anything is installed.
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
+          df -h /
       - run: npm ci
       # apt with a time limit and one mirror switch; red if both attempts fail.
       - name: Install Chromium
@@ -418,6 +483,7 @@ jobs:
               --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
             design_status=$?
           fi
+          df -h . 2>&1
 
           if [ "$select_status" -ne 0 ] || [ "$product_status" -ne 0 ] || [ "$design_status" -ne 0 ]; then
             echo "::error::Browser slot failures: select=$select_status product=$product_status design=$design_status"
@@ -646,9 +712,36 @@ jobs:
       - name: Backend suite
         run: python -m unittest discover -s tests/python -t tests/python
 
+      # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
+      # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never
+      # skips, when the venv does not end up with that pip.
+      - name: MLX repair with the pip of the MLX lock
+        if: runner.os == 'macOS'
+        env:
+          QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"
+        run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests
+
       # Formatting and clippy are platform independent and run once, on Linux.
       - name: Portable core
         run: cargo --locked test --workspace --all-targets
+
+      # Last, because the lock replaces the packages the steps above installed. The same two
+      # commands as the release jobs, so the web view's packages are exactly what ships. Not a
+      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
+      # the desktop group is selected: the window costs minutes, and most changes do not reach it.
+      - name: Install the desktop packages
+        if: needs.plan.outputs.run_desktop == 'true'
+        shell: bash
+        env:
+          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
+        run: |
+          python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
+          python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+
+      - name: Desktop window
+        if: needs.plan.outputs.run_desktop == 'true'
+        timeout-minutes: 15
+        run: python tests/desktop/window_smoke.py
 
   # The full Windows and macOS matrix: the complete product and design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
@@ -658,8 +751,8 @@ jobs:
   # tests run once per system, in slot 1, which the assignment counts as offset: 3.1 minutes on
   # Windows and 2.5 on macOS, measured in the run on 15e0b43.
   #
-  # Windows runs nine slots and at most 100 product tests per slot (eight slots hold at most 800 tests, and
-  # the suite reached 803 with T-220's drag spec): Chromium exhausted the
+  # Windows runs fourteen slots and at most 100 product tests per slot (thirteen slots hold at most
+  # 1300 tests, and the suites reach 1301 with T-528, D-661): Chromium exhausted the
   # runner's network buffers after more than 115 product tests even with serialized browser
   # contexts. macOS runs four slots, the most the free plan's five concurrent macOS jobs allow next to
   # Core on macos-15 (T-160); with two its first slot took 13.5 minutes, with three 9 to 10.7.
@@ -698,64 +791,88 @@ jobs:
             diagnostics: macos-15-4-of-4
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 1 of 10
+            label: windows-2025 / slot 1 of 14
             slot: 1
-            slots: 10
-            diagnostics: windows-2025-1-of-10
+            slots: 14
+            diagnostics: windows-2025-1-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 2 of 10
+            label: windows-2025 / slot 2 of 14
             slot: 2
-            slots: 10
-            diagnostics: windows-2025-2-of-10
+            slots: 14
+            diagnostics: windows-2025-2-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 3 of 10
+            label: windows-2025 / slot 3 of 14
             slot: 3
-            slots: 10
-            diagnostics: windows-2025-3-of-10
+            slots: 14
+            diagnostics: windows-2025-3-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 4 of 10
+            label: windows-2025 / slot 4 of 14
             slot: 4
-            slots: 10
-            diagnostics: windows-2025-4-of-10
+            slots: 14
+            diagnostics: windows-2025-4-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 5 of 10
+            label: windows-2025 / slot 5 of 14
             slot: 5
-            slots: 10
-            diagnostics: windows-2025-5-of-10
+            slots: 14
+            diagnostics: windows-2025-5-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 6 of 10
+            label: windows-2025 / slot 6 of 14
             slot: 6
-            slots: 10
-            diagnostics: windows-2025-6-of-10
+            slots: 14
+            diagnostics: windows-2025-6-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 7 of 10
+            label: windows-2025 / slot 7 of 14
             slot: 7
-            slots: 10
-            diagnostics: windows-2025-7-of-10
+            slots: 14
+            diagnostics: windows-2025-7-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 8 of 10
+            label: windows-2025 / slot 8 of 14
             slot: 8
-            slots: 10
-            diagnostics: windows-2025-8-of-10
+            slots: 14
+            diagnostics: windows-2025-8-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 9 of 10
+            label: windows-2025 / slot 9 of 14
             slot: 9
-            slots: 10
-            diagnostics: windows-2025-9-of-10
+            slots: 14
+            diagnostics: windows-2025-9-of-14
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 10 of 10
+            label: windows-2025 / slot 10 of 14
             slot: 10
-            slots: 10
-            diagnostics: windows-2025-10-of-10
+            slots: 14
+            diagnostics: windows-2025-10-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 11 of 14
+            slot: 11
+            slots: 14
+            diagnostics: windows-2025-11-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 12 of 14
+            slot: 12
+            slots: 14
+            diagnostics: windows-2025-12-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 13 of 14
+            slot: 13
+            slots: 14
+            diagnostics: windows-2025-13-of-14
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 14 of 14
+            slot: 14
+            slots: 14
+            diagnostics: windows-2025-14-of-14
     env:
       PYTHONPATH: src
     steps:
@@ -857,6 +974,7 @@ jobs:
               --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
             design_status=$?
           fi
+          df -h . 2>&1
 
           if [ "$select_status" -ne 0 ] || [ "$product_status" -ne 0 ] || [ "$design_status" -ne 0 ]; then
             echo "::error::Browser slot failures: select=$select_status product=$product_status design=$design_status"
@@ -988,14 +1106,18 @@ jobs:
             test-results/**
             ${{ runner.temp }}/quiltor-server.log
 
-  # The llama-server conformance, on request only (T-179, D-167). It is not a required check:
+  # The llama-server conformance, on request only (T-179, D-167); the release checklist
+  # (docs/PROJECT_PROFILE.md) asks for that request before every release. It is not a required check:
   # browser-e2e does not need it, so a run that does not ask for it skips it on purpose and the
   # gate never sees it. Its verdict is the called workflow's own. The called file grants
   # contents: read; this job grants nothing beyond that.
+  # zizmor's self-repository audit suggests the `$/` form, which the pinned actionlint
+  # (distribution/toolchains.json) does not know, and workflow_contract.py (OPTIONAL_JOBS) holds
+  # the job to exactly this call. The exception stands at the call, so moved lines keep it.
   llama-conformance:
     if: inputs.llama_conformance == true
     permissions:
       contents: read
-    uses: ./.github/workflows/llama-conformance.yml
+    uses: ./.github/workflows/llama-conformance.yml # zizmor: ignore[self-repository]
     with:
       spike: ${{ inputs.llama_spike == true }}

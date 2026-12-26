@@ -1,35 +1,28 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { loadVersionsDialog } from "../../modules/history";
 import type { Manuscript } from "../../modules/manuscript";
-import { ApplicationGatewayError, quiltorClient } from "../../platform";
-import { App } from "../Application";
+import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { deferred } from "../../test/deferred";
+import { capabilitiesStub, renderApp, themeStub } from "./Application.testSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 const shell = vi.hoisted(() => ({ syncAvailable: true as boolean | null }));
 vi.mock("../shell/useShellStatus", () => ({
   useShellStatus: () => ({
+    askAgain: () => undefined,
     account: { email: "author@example.org" },
     logout: vi.fn(),
   }),
 }));
 // Device sync comes from the capabilities since T-102; null is "not answered yet".
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance:
-      shell.syncAvailable === null
-        ? null
-        : { multiUser: true, signOut: true, deviceSync: shell.syncAvailable },
-  }),
+  useCapabilities: () =>
+    shell.syncAvailable === null
+      ? { instance: null }
+      : capabilitiesStub({ deviceSync: shell.syncAvailable }),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
     manuscript,
@@ -38,34 +31,39 @@ vi.mock("./WorkspaceSurface", () => ({
     manuscript: Manuscript;
     manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
   }) => (
-    <button
-      type="button"
-      onClick={() =>
-        manuscriptHistory.change({
-          ...manuscript,
-          chapters: manuscript.chapters.map((chapter, index) =>
-            index === 0 ? { ...chapter, body: "Entwurf in A" } : chapter,
-          ),
-        })
-      }
-    >
-      {manuscript.chapters[0]?.body}
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          manuscriptHistory.change({
+            ...manuscript,
+            chapters: manuscript.chapters.map((chapter, index) =>
+              index === 0 ? { ...chapter, body: "Entwurf in A" } : chapter,
+            ),
+          })
+        }
+      >
+        {manuscript.chapters[0]?.body}
+      </button>
+      {/* Undo and redo without the keyboard: no shortcut reaches the page behind a dialog. */}
+      <button type="button" onClick={manuscriptHistory.undo}>
+        Test-Rückgängig
+      </button>
+      <button type="button" onClick={manuscriptHistory.redo}>
+        Test-Wiederholen
+      </button>
+    </>
   ),
 }));
 
 const worldA = { id: "world-a", title: "Welt A", backupUrl: "", updated: "2026-10-31T10:00:00Z" };
 const worldB = { id: "world-b", title: "Welt B", backupUrl: "", updated: "2026-10-31T10:05:00Z" };
 
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
-
-const wait = (ms: number) => act(() => new Promise<void>((done) => setTimeout(done, ms)));
+// Time passes on a virtual clock (T-475). The autosave debounce (800 ms) and the pauses that
+// prove "nothing was saved" used to be slept in real time, which was 2 to 3.6 s of a test that
+// otherwise needs a few hundred ms. `shouldAdvanceTime` keeps the clock moving with real time,
+// so findBy and waitFor still poll as before; `wait` jumps it forward and fires every timer due.
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 // The world the gateway pointed at when each save left; "" means no world was selected.
 let saves: { family: string; world: string; body?: string }[];
@@ -73,6 +71,7 @@ let selected: string;
 let holdManuscriptB: ReturnType<typeof deferred<void>> | null;
 
 beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
   saves = [];
   selected = "";
   holdManuscriptB = null;
@@ -120,6 +119,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   history.replaceState(null, "", "/");
 });
@@ -127,11 +127,7 @@ afterEach(() => {
 describe("documents stay bound to the world they were loaded for", () => {
   it("never saves a closed world's undo into the next world (P-R2)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Welt A – Welt öffnen" }));
     fireEvent.click(await screen.findByRole("button", { name: "Anfang in A" }));
     await wait(1000);
@@ -164,26 +160,21 @@ describe("documents stay bound to the world they were loaded for", () => {
 });
 
 async function openWorldAndSaveOnce() {
-  render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
+  renderApp();
   fireEvent.click(await screen.findByRole("button", { name: "Welt A – Welt öffnen" }));
   fireEvent.click(await screen.findByRole("button", { name: "Anfang in A" }));
   await wait(1000);
   expect(saves).toHaveLength(1);
 }
 
-async function undoAndSaveBehind(focused: HTMLElement) {
-  focused.focus();
+// The dialog asking for the reload stays open. Shortcuts do not reach the page behind it
+// (T-462), so the edits are made there directly: the save must be refused all the same.
+async function undoAndSaveBehind() {
   // Undo and redo are both edits at the released binding; each save attempt must be refused.
-  fireEvent.keyDown(focused, { key: "z", ctrlKey: true });
+  fireEvent.click(screen.getByRole("button", { name: "Test-Rückgängig" }));
   await wait(50);
-  fireEvent.keyDown(focused, { key: "z", ctrlKey: true, shiftKey: true });
-  await wait(1000);
-  fireEvent.keyDown(focused, { key: "s", ctrlKey: true });
-  await wait(100);
+  fireEvent.click(screen.getByRole("button", { name: "Test-Wiederholen" }));
+  await wait(1100);
 }
 
 function mockBackupRestore() {
@@ -217,6 +208,13 @@ function mockBackupRestore() {
     .mockResolvedValue({ ok: true, warnings: ["backup.mirror_failed"] });
 }
 
+// The versions dialog is a lazy chunk. Its first import transforms a whole module graph,
+// which under load outlasts findByRole's wait and reads as a missing tab (T-356). Waiting
+// for the module itself, once, leaves the tab queries waiting only on the render.
+beforeAll(async () => {
+  await loadVersionsDialog();
+});
+
 // The menu has one entry for versions, backups and sync; each is a tab of the dialog it opens.
 async function openVersionsTab(name: string) {
   fireEvent.click(screen.getByRole("menuitem", { name: "Versionen & Sicherungen" }));
@@ -228,17 +226,16 @@ async function restoreBackupBehindReload() {
   await openVersionsTab("Automatische Sicherungen");
   fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
   await screen.findByText("Sicherung");
+  await confirmBackupRestore();
+  return screen.findByRole("button", { name: "Quiltor neu laden" });
+}
+
+async function confirmBackupRestore() {
   fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
   const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
-  vi.useFakeTimers();
-  try {
-    const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
-    fireEvent.pointerDown(confirm, { pointerId: 1 });
-    await vi.advanceTimersByTimeAsync(3000);
-  } finally {
-    vi.useRealTimers();
-  }
-  return screen.findByRole("button", { name: "Quiltor neu laden" });
+  const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+  fireEvent.pointerDown(confirm, { pointerId: 1 });
+  await vi.advanceTimersByTimeAsync(3000);
 }
 
 const refusedSave = (warn: { mock: { calls: unknown[][] } }) =>
@@ -256,31 +253,54 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     await screen.findByText("Sicherung");
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
     const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
-    vi.useFakeTimers();
-    try {
-      const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
-      fireEvent.pointerDown(confirm, { pointerId: 1 });
-      await vi.advanceTimersByTimeAsync(3000);
-    } finally {
-      vi.useRealTimers();
-    }
-    const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
+    const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+    fireEvent.pointerDown(confirm, { pointerId: 1 });
+    await vi.advanceTimersByTimeAsync(3000);
+    await screen.findByRole("button", { name: "Quiltor neu laden" });
     expect(restore).toHaveBeenCalledOnce();
 
-    await undoAndSaveBehind(reload);
+    await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
+  });
+
+  it("stops looking once the restore worked at the second try (F-447-13)", async () => {
+    const restore = mockBackupRestore().mockRejectedValueOnce(
+      new NetworkFailure("connection lost", new TypeError("Failed to fetch")),
+    );
+    const { documents, manuscript, storyWorld, storyboards } = quiltorClient.application;
+    const own = {
+      manuscript: manuscript.revision() ?? 0,
+      figures: storyWorld.revision() ?? 0,
+      storyboards: storyboards.revision() ?? 0,
+    };
+    const look = vi.spyOn(documents, "storedRevisions").mockResolvedValue(own);
+    const unclear = /Es ist unklar, ob wiederhergestellt wurde/;
+    await openWorldAndSaveOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
+    await openVersionsTab("Automatische Sicherungen");
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Sicherung");
+    await confirmBackupRestore();
+    expect(await screen.findByText(unclear)).toBeVisible();
+
+    await confirmBackupRestore();
+    expect(await screen.findByRole("button", { name: "Quiltor neu laden" })).toBeVisible();
+    expect(restore).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(unclear)).toBeNull();
+    const looks = look.mock.calls.length;
+    await wait(3 * 60_000);
+    expect(look).toHaveBeenCalledTimes(looks);
   });
 
   it("asks before unloading after a single edit behind the restore dialog (O1, T-100)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     mockBackupRestore();
     await openWorldAndSaveOnce();
-    const reload = await restoreBackupBehindReload();
+    await restoreBackupBehindReload();
 
     // One edit only: the documents stay on screen, so it is a change, not a fresh load.
-    reload.focus();
-    fireEvent.keyDown(reload, { key: "z", ctrlKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "Test-Rückgängig" }));
     await wait(1000);
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
@@ -333,9 +353,9 @@ describe("a world replaced on the server is never saved over (P-Q4)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
     await openVersionsTab("Mit anderen Geräten abgleichen");
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
-    const reload = await screen.findByRole("button", { name: "Quiltor neu laden" });
+    await screen.findByRole("button", { name: "Quiltor neu laden" });
 
-    await undoAndSaveBehind(reload);
+    await undoAndSaveBehind();
     expect(saves).toHaveLength(1);
     expect(refusedSave(warn)).toBe(true);
   });
@@ -352,11 +372,7 @@ describe("a server without device sync (D-61)", () => {
   ] as const) {
     it(`offers no sync tab, command or address field while it ${label}`, async () => {
       shell.syncAvailable = value;
-      render(
-        <I18nProvider>
-          <App />
-        </I18nProvider>,
-      );
+      renderApp();
       fireEvent.click(await screen.findByRole("button", { name: "Neue Welt" }));
       expect(await screen.findByLabelText("Titel der Welt oder des Buches")).toBeVisible();
       expect(screen.queryByLabelText("Cloud-Backup (optional)")).not.toBeInTheDocument();
@@ -373,11 +389,7 @@ describe("a server without device sync (D-61)", () => {
   }
 
   it("offers the address field when it syncs", async () => {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Neue Welt" }));
     expect(await screen.findByLabelText("Cloud-Backup (optional)")).toBeVisible();
   });
@@ -393,11 +405,7 @@ describe("a world opened from the address (P-URL)", () => {
         retryable: true,
       }),
     );
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Anfang in A" }));
     await wait(1000);
     fireEvent.click(await screen.findByRole("button", { name: "Entwurf retten" }));

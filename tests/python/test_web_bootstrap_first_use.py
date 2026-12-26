@@ -5,21 +5,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_identity
 from quiltor.bootstrap.web import build_web_application
 from quiltor.infrastructure.persistence.sqlite import config
-from quiltor.infrastructure.platform.ports import AppDirectories
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root / "data",
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
+from tests.python.web_support import make_directories
 
 
 class WebBootstrapFirstUseTests(unittest.TestCase):
@@ -35,10 +26,10 @@ class WebBootstrapFirstUseTests(unittest.TestCase):
             app = build_web_application(
                 identity=build_identity(oidc_enabled=False, master_token="a" * 64),
                 inference=MagicMock(),
-                app_directories=_directories(Path(temporary)),
+                app_directories=make_directories(Path(temporary), "data"),
             )
             try:
-                installation.ensure_installed.assert_not_called()
+                self.assertEqual(installation.mock_calls, [])
                 app.prepare()
                 created = app.application.worlds.create("First project", "", config.LOCAL_OWNER)
                 opened = app.application.worlds.open(created["id"], config.LOCAL_OWNER)

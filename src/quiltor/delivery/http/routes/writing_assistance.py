@@ -2,15 +2,16 @@
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 import time
 from collections import defaultdict, deque
 
-from quiltor.application.errors import ApplicationError
+from quiltor.application.errors import ApplicationError, RequestInvalid
 from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.routes import Request, get, save
+from quiltor.delivery.http.world_quota import positive_env_int
 
 # The grammar check runs on one LanguageTool that every account of a hosted server shares,
 # and a single request may cost it minutes of CPU (S268-103). Each account therefore gets
@@ -32,14 +33,6 @@ def grammar_key(session_key: str, tab: str | None) -> str:
     """The key under which only the newest check counts: the session and the tab."""
     tab = (tab or "").strip()
     return f"{session_key}\n{tab if _TAB_ID.fullmatch(tab) else ''}"
-
-
-def _env_int(name: str, default: int) -> int:
-    try:
-        value = int(os.environ.get(name, "") or default)
-    except ValueError:
-        return default
-    return value if value > 0 else default
 
 
 class GrammarSlot:
@@ -78,11 +71,13 @@ class GrammarLimiter:
             starts = self._starts[sub]
             while starts and now - starts[0] >= GRAMMAR_RATE_WINDOW_SECONDS:
                 starts.popleft()
-            if self._running[sub] >= _env_int(
+            if self._running[sub] >= positive_env_int(
                 GRAMMAR_MAX_CONCURRENT_ENV, DEFAULT_GRAMMAR_MAX_CONCURRENT
             ):
                 return 5
-            if len(starts) >= _env_int(GRAMMAR_MAX_PER_MINUTE_ENV, DEFAULT_GRAMMAR_MAX_PER_MINUTE):
+            if len(starts) >= positive_env_int(
+                GRAMMAR_MAX_PER_MINUTE_ENV, DEFAULT_GRAMMAR_MAX_PER_MINUTE
+            ):
                 return max(1, int(GRAMMAR_RATE_WINDOW_SECONDS - (now - starts[0])) + 1)
             older = self._latest.get((sub, key))
             if older is not None:
@@ -135,7 +130,7 @@ def install_grammar(handler, request: Request, app) -> None:
 @save("/api/writing-assistance/lookup")
 def lookup(handler, request: Request, app) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
         handler.send_json(
             app.writing_assistance.lookup(
                 str(payload.get("language", "")),
@@ -149,8 +144,6 @@ def lookup(handler, request: Request, app) -> None:
             error_code="writing_assistance.not_installed",
             retryable=False,
         )
-    except ValueError as exc:
-        handler.send_exception(exc)
     except Exception as exc:
         handler.send_exception(exc)
 
@@ -191,10 +184,10 @@ def _superseded(handler) -> None:
 
 def _check(handler, app, slot: GrammarSlot | None = None) -> None:
     try:
-        payload = handler._read_json_body()
+        payload = json_object(handler._read_json_body())
         words = payload.get("customWords", [])
         if not isinstance(words, list):
-            raise ValueError("invalid project dictionary")
+            raise RequestInvalid("invalid project dictionary")
         result = app.writing_assistance.check(
             str(payload.get("language", "")), str(payload.get("text", "")), words[:5000]
         )
@@ -203,7 +196,10 @@ def _check(handler, app, slot: GrammarSlot | None = None) -> None:
             # code of its own rather than hand back text the editor has moved past.
             return _superseded(handler)
         handler.send_json(result)
-    except PermissionError:
+    except PermissionError as exc:
+        if not http_errors.is_own_refusal(exc):
+            # The system refused the port or the Java process of the local grammar server.
+            return handler.send_api_error(503, error_code="writing_assistance.grammar_unavailable")
         handler.send_api_error(
             403,
             error_code="writing_assistance.external_opt_in_required",
@@ -215,9 +211,10 @@ def _check(handler, app, slot: GrammarSlot | None = None) -> None:
             error_code="writing_assistance.not_installed",
             retryable=False,
         )
-    except (ApplicationError, ValueError) as exc:
+    except ApplicationError as exc:
         # ApplicationError carries its own code (Java missing, server would not
-        # start); the catch-all below would flatten it to grammar_unavailable.
+        # start, an invalid request); the catch-all below would flatten it to
+        # grammar_unavailable. So does a grammar server that answers nonsense (T-538).
         handler.send_exception(exc)
     except Exception:
         # 503 rather than 500: the usual cause is the grammar server not being

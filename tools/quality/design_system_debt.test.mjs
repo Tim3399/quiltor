@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
+import { API } from "typescript/unstable/sync";
 import {
   analyzeDesignSystemDebtSource,
   closeDesignSystemDebtParser,
@@ -152,6 +153,80 @@ test("discovers productive TS and TSX files below app, modules and shared", () =
     "packages/client/src/app/App.tsx": { controls: { button: 1 } },
     "packages/client/src/shared/Outside.tsx": { controls: { button: 1 } },
   });
+});
+
+/** Count the snapshots that files are read from; the one that only closes files holds none. */
+function openedSnapshots(t) {
+  const updates = t.mock.method(API.prototype, "updateSnapshot");
+  return () => updates.mock.calls.filter((call) => !call.arguments[0].closeFiles).length;
+}
+
+test("one scan reads every file from one snapshot and a later scan sees the files as they are then", (t) => {
+  const root = resolve(fixtureRoot, "scan-run");
+  const source = (name) => `scan-run/packages/client/src/${name}`;
+  write(source("app/First.tsx"), "export const First = () => <button />;");
+  write(source("modules/editor/Clean.tsx"), "export const Clean = () => <p />;");
+  write(source("modules/editor/Middle.tsx"), "export const Middle = () => <input />;");
+  write(source("shared/Last.tsx"), 'export const Last = () => <p className="toast" />;');
+  const updates = openedSnapshots(t);
+
+  assert.deepEqual(scanDesignSystemDebt(root).files, {
+    "packages/client/src/app/First.tsx": { controls: { button: 1 } },
+    "packages/client/src/modules/editor/Middle.tsx": { controls: { input: 1 } },
+    "packages/client/src/shared/Last.tsx": { legacyClasses: { toast: 1 } },
+  });
+  assert.equal(updates(), 1);
+
+  write(source("app/First.tsx"), "export const First = () => <select />;");
+  write(source("modules/editor/New.tsx"), "export const New = () => <textarea />;");
+  rmSync(resolve(fixtureRoot, source("modules/editor/Middle.tsx")));
+  assert.deepEqual(scanDesignSystemDebt(root).files, {
+    "packages/client/src/app/First.tsx": { controls: { select: 1 } },
+    "packages/client/src/modules/editor/New.tsx": { controls: { textarea: 1 } },
+    "packages/client/src/shared/Last.tsx": { legacyClasses: { toast: 1 } },
+  });
+  assert.equal(updates(), 2);
+
+  // Only a changed text, no new file: TypeScript would keep the text of a file left open.
+  write(source("app/First.tsx"), "export const First = () => <p />;");
+  assert.equal(scanDesignSystemDebt(root).files["packages/client/src/app/First.tsx"], undefined);
+});
+
+test("a scan fails on a broken file among valid ones and on a file the snapshot does not hold", (t) => {
+  const root = resolve(fixtureRoot, "scan-broken");
+  const source = (name) => `scan-broken/packages/client/src/${name}`;
+  write(source("app/First.tsx"), "export const First = () => <p />;");
+  write(source("modules/Middle.tsx"), "export const Middle = () => <button>;");
+  write(source("shared/Last.tsx"), "export const Last = () => <p />;");
+  assert.throws(() => scanDesignSystemDebt(root), /syntax errors in .*Middle\.tsx/);
+
+  write(source("modules/Middle.tsx"), "export const Middle = () => <p />;");
+  const updateSnapshot = API.prototype.updateSnapshot;
+  t.mock.method(API.prototype, "updateSnapshot", function (params) {
+    const snapshot = updateSnapshot.call(this, params);
+    const find = snapshot.getDefaultProjectForFile.bind(snapshot);
+    snapshot.getDefaultProjectForFile = (file) =>
+      file.endsWith("Middle.tsx") ? undefined : find(file);
+    return snapshot;
+  });
+  assert.throws(() => scanDesignSystemDebt(root), /did not parse the current .*Middle\.tsx/);
+});
+
+test("a scan fails when a file changes after the snapshot was taken", (t) => {
+  const root = resolve(fixtureRoot, "scan-stale");
+  const source = (name) => `scan-stale/packages/client/src/${name}`;
+  write(source("app/First.tsx"), "export const First = () => <p />;");
+  write(source("modules/Middle.tsx"), "export const Middle = () => <p />;");
+  write(source("shared/Last.tsx"), "export const Last = () => <p />;");
+  const updateSnapshot = API.prototype.updateSnapshot;
+  t.mock.method(API.prototype, "updateSnapshot", function (params) {
+    const snapshot = updateSnapshot.call(this, params);
+    if (params.openFiles) {
+      write(source("modules/Middle.tsx"), "export const Middle = () => <button />;");
+    }
+    return snapshot;
+  });
+  assert.throws(() => scanDesignSystemDebt(root), /did not parse the current .*Middle\.tsx/);
 });
 
 test("allows the exact checked-in per-file ceiling", () => {

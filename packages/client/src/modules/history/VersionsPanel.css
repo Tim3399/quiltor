@@ -1,11 +1,13 @@
 .history-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   padding-bottom: var(--space-10);
 }
 .history-toolbar > div {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-5);
 }
 .history-layout {

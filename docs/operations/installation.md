@@ -137,6 +137,15 @@ On Windows, use `py -3.12 apps/web/server.py 8010 --no-open`.
 `QUILTOR_API_PORT` and `QUILTOR_DEV_PORT` override the development launcher ports;
 `PLAYWRIGHT_BASE_URL` overrides the product test target.
 
+### One data folder, one process
+
+Quiltor expects one running process per data folder. Permanently deleting a world is safe against a
+stop at any point (a crash, a closed window): the world stays in the trash with its text and the
+next attempt finishes the job. With two processes on the same folder one window remains: a world
+that the second process restores in the few milliseconds between the last check and the removal of
+the database can still be removed. On Windows a file the second process holds open prevents this;
+elsewhere nothing does. That setup is not supported.
+
 ## Desktop app
 
 Quiltor can be built as a standalone macOS or Windows desktop application, with a native window and no separate Python installation required on the target machine. Direct build profiles currently target macOS arm64 and Windows x86_64.
@@ -192,6 +201,47 @@ QUILTOR_SIGN_IDENTITY
 QUILTOR_NOTARY_PROFILE
 ```
 
+### What the window keeps
+
+The desktop window keeps its local storage -- appearance, language, panel layout, the assistant's
+history in the window -- between starts:
+
+| System  | Where                                                                             |
+| ------- | --------------------------------------------------------------------------------- |
+| Windows | `%LOCALAPPDATA%\Quiltor\webview`                                                  |
+| macOS   | the application's own WebKit data under `~/Library`; not a folder Quiltor chooses |
+| Linux   | `~/.local/state/quiltor/webview`                                                  |
+
+With `QUILTOR_HOME` set it is `<QUILTOR_HOME>/webview`. The folder is not part of Quiltor's backups
+and exports, holds text unencrypted like any browser profile, and stays when Quiltor is uninstalled.
+Do not put `QUILTOR_HOME` on a network share or into a synchronised folder: the web view does not
+support shares, and what the window keeps would be copied along.
+
+The same goes for the data folder itself. Two Quiltor processes on one data folder keep each
+other from removing or restoring a world the other one uses through byte locks in
+`<data>/lifecycle.lock`. Many network shares do not honour such locks, or not between machines;
+where the system refuses them, Quiltor goes on without and logs `process_lock.unavailable` once.
+
+Do not delete, move or rename `lifecycle.lock` or `lifecycle-moves.lock` while Quiltor runs. The
+locks belong to the open file: a process that opens the name anew gets a lock of its own, and the
+two no longer keep each other out. Quiltor itself never removes them.
+
+The storage belongs to port 8843. If that port is taken -- a second Quiltor, another program -- the
+window runs on another port and does not see what is kept for 8843, and nothing it keeps itself is
+found by a later start, so it puts down no draft at all. What is kept for 8843 is not lost: it is
+there again with the next start on 8843. Two Quiltor at the same time on macOS share one sign-in and
+are not supported.
+
+A window that stays empty may have a damaged folder: `QUILTOR_WINDOW_STORAGE=temporary` starts it
+with one that is thrown away (Windows and Linux). Such folders are deleted when the window closes;
+what a killed window leaves is deleted by a later start that needs one. Where files cannot be locked
+(some network shares), a killed window's folder `quiltor-window-…` stays in the system's temporary
+folder for good.
+
+The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
+(checked in CI), on macOS WKWebView. On Linux the desktop app's PDF export has never run and is a
+known limit; `QUILTOR_PDF_RENDERER=system_browser` uses an installed Chrome instead.
+
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
 More details and the complete target matrix: [`distribution/README.md`](../../distribution/README.md)
@@ -234,6 +284,66 @@ Environment variables:
 | `QUILTOR_PREMIUM_ROLE`            | Role for the AI assistant; default `premium`               |
 | `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Open assistant jobs per account (1–100); default `3`       |
 
+### Usage limits of the server engine (from 3.27)
+
+`QUILTOR_ASSISTANT_LIMITS_FILE` names a JSON file with the limits, blocks and prices of the
+server engine on a hosted Quiltor: a day and a month limit per account with a small overrun
+allowance for a running job, an admission and a hard limit for the whole host, blocked
+accounts and accounts with their own limits, and the price of each model in micro-dollars
+per million tokens (1 $ = 1000000 micro-dollars). `assistant-limits.example.json` next to
+`docker-compose.yml` is a start: 0.50 $ a day and 5 $ a month per account, 0.05 $ overrun,
+new jobs refused from 170 $ a month on the host and running ones stopped at 180 $, the
+period starting on the 4th (UTC), and the bundled local model at price 0. The format is
+described in `contracts/operations/assistant-limits/v1.md`.
+
+- Quiltor checks the file's modification time before each check and reads it again when it
+  changed: a new limit, block or price applies without a restart. A read that failed, for
+  example for a missing permission, is tried again at every check.
+- **Unset:** nothing is limited. Calls of the server engine are recorded at cost 0, and the
+  log says `assistant.limits_unset` once at start.
+- **Set, but missing or invalid at start:** the server engine is refused for every hosted
+  account until the file is valid; the browser engine still works. The log says
+  `assistant.limits_unavailable` with the path, the first wrong field and the number of
+  errors.
+- **Invalid or missing after a valid read:** the previous limits, blocks and prices stay.
+  The log says `assistant.limits_invalid` once per change of the file. A file with one
+  error is refused whole, so a typo never lifts a limit. A key written twice, such as a
+  second entry for the same account, is an error too.
+- Change `host` only when a period starts: the host limits count only the calls recorded
+  under the current label, so a new one starts the host budget at 0 again. The usage report
+  warns when cost of the running period stands under another label.
+- A model without a price entry is refused. Money is written without a decimal point.
+- In Docker, mount the folder of the file (for example `./config:/config:ro`), not the file
+  itself: an editor that replaces the file would leave a single-file mount on the old one.
+
+### Usage report (from 3.27)
+
+Every call of the server engine is recorded per account in `assistant-usage.sqlite3` in the
+data folder. The report shows the top accounts of the running period by cost, today's total
+(UTC day), the period's total per model with its tokens, and each account's share of its
+month limit; accounts above 50 % are marked with `*`. It opens the file read-only and can run
+while the server is serving:
+
+```bash
+docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
+```
+
+Outside Docker the same report is `quiltor usage report`. Options: `--top N` (default 10),
+`--data DIR` (default: the data folder of the server in the same environment) and `--limits FILE` (default:
+`QUILTOR_ASSISTANT_LIMITS_FILE`). Amounts are dollars; open calls count with their hold.
+
+- Exit 0: the report. Without a limits file it says that no month limit applies.
+- Exit 1, `No usage ledger at …`: no call of the server engine has been recorded yet.
+- Exit 2, `Limits file … is missing`, `… cannot be read: …`, `… is larger than …` or
+  `… is not valid: <field>: …`: fix the file first; a server that starts with it refuses the
+  server engine.
+
+**Restore.** The ledger is part of the data folder. Restoring the data folder from an older
+backup winds the ledger back to that backup: every call since then is forgotten, and each
+account and the host get that share of their limits back. Until the period ends, only the
+spend limits at the provider bound the overspend. Where you can, keep the current
+`assistant-usage.sqlite3` when you restore the rest (with the container stopped).
+
 ### Reverse proxy and limits per account (from 3.26)
 
 | Variable                              | Purpose                                                                                 |
@@ -257,7 +367,7 @@ Environment variables:
 The limits per account apply to a hosted instance only. For every world of the account,
 including those in the trash, they count the world database, its automatic backups, the
 mirror folders and the saved versions (`data/history`). Once an account is at the limit,
-Quiltor refuses creating, importing, saving, "Keep version", map images and restoring with
+Quiltor refuses creating, importing, saving, "Save version", map images and restoring with
 `403 world.quota`. Unsaved text stays on the device as a draft. Reading and deleting stay
 allowed. Only one thing makes room: delete a world and empty the trash ("Delete permanently" in the trash). A deleted world still
 counts while it sits in the trash; emptying the trash removes it for good, and with it its
@@ -325,13 +435,14 @@ deliberately the operator's call; try them in this order, narrowest first:
 2. **An AppArmor profile for the PDF sidecar's Chromium only.** It lets that one program
    use `userns` while everything else stays restricted. The path is that of Playwright's
    Chromium Headless Shell; `~/.cache/ms-playwright/` shows it. Example
-   `/etc/apparmor.d/quiltor-chromium` (adjust path and user name):
+   `/etc/apparmor.d/quiltor-chromium` (adjust the path and replace
+   `<service-user>` with the user name of the account that runs Quiltor):
 
    ```text
    abi <abi/4.0>,
    include <tunables/global>
 
-   profile quiltor-chromium /home/quiltor/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
+   profile quiltor-chromium /home/<service-user>/.cache/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell flags=(unconfined) {
      userns,
 
      include if exists <local/quiltor-chromium>
@@ -369,6 +480,35 @@ the renderer's own text, which can contain the render URL and its token.
 Sessions live in process memory. Restarting the container therefore signs web users out.
 
 Where the server log lives, how to find an error ID in it and how to set the log level and log file is described in [`docs/operations/logging.md`](logging.md).
+
+### Two Quiltor processes on one data folder
+
+Two Quiltor processes on the same data folder are not supported; if in doubt, end all of them
+and start one. That includes the desktop app beside a server and a new container that starts
+while the old one still runs. A second start destroys no running jobs and takes no port in use,
+but saving, restoring and deleting at the same time is not protected everywhere between two
+processes.
+
+- **If one crashes while another runs, its AI jobs stay behind** until a Quiltor starts again; a
+  start beside the living one frees them too. Until then they block: a running job of the server
+  AI stops the server AI of **all** accounts, and cancelling it does not free it. A running job of
+  the in-browser AI blocks only its own account, for a little over two hours at most. The message
+  that the other job ends on its own after a few minutes is not true in this case. A server AI job
+  freed this way runs once more; if that process crashes as well, the job fails. An orderly end
+  counts as a retry too, even when Quiltor runs alone: quit it twice during the same server AI
+  job and the job fails (`runtime_unavailable`).
+- **If you always start the new Quiltor before ending the old one** (rolling update): the next
+  start frees a job left behind; without a restart it stays.
+- **An older version beside it** does not know this rule. When it starts, it aborts running jobs.
+- Quiltor recognises the others by lock files in `data/.quiltor-processes`. On a drive without
+  file locks the rule does not apply: every start aborts the running jobs there. Do not delete
+  the folder while a Quiltor runs.
+- **What interrupted imports and backups leave behind** is removed in the background by a
+  Quiltor that was alone on the data folder when it started, once it is older than 24 hours. The
+  log then says `storage.staging_swept` with the count. Beside another Quiltor, on a drive
+  without file locks or in linked subfolders of the data folder it removes nothing.
+- If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
+  on, but later starts do not see it.
 
 ### Prebuilt container images
 

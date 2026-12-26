@@ -5,10 +5,7 @@
     "baseRef": "head"
   },
   "permissions": {
-    "defaultMode": "auto",
-    "additionalDirectories": [
-      "C:/Users/timra/git/quiltor-kb"
-    ],
+    "additionalDirectories": [],
     "allow": [
       "mcp__ccd_session_mgmt__list_sessions",
       "mcp__ccd_session_mgmt__get_session",
@@ -31,7 +28,6 @@
       "mcp__ccd_session_mgmt__delete_session",
       "mcp__ccd_session_mgmt__set_session_permission_mode",
       "mcp__ccd_session_mgmt__set_session_fast_mode",
-      "mcp__ccd_session_mgmt__set_remote_control",
       "mcp__ccd_session__move_to_cloud"
     ]
   },
@@ -44,15 +40,35 @@
             "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/session-start.mjs\""
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/idle-watch.mjs\"",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 3360
+          }
+        ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "^(mcp__ccd_session_mgmt__.*|mcp__scheduled-tasks__.*|Agent)$",
+        "matcher": "^(mcp__ccd_session_mgmt__.*|mcp__ccd_session__.*|mcp__scheduled-tasks__.*|Agent|Workflow|SendMessage|Write|Edit|NotebookEdit|Bash|PowerShell)$",
         "hooks": [
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/policy.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "^(SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session__start_session)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/send-counter.mjs\""
           }
         ]
       }
@@ -66,11 +82,72 @@
             "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/registry-title.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "^(SendMessage|mcp__ccd_session_mgmt__send_message|mcp__ccd_session__start_session)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/send-counter.mjs\""
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/stop-guard.mjs\""
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/idle-watch.mjs\"",
+            "async": true,
+            "asyncRewake": true,
+            "timeout": 3360
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/subagent-start.mjs\""
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/send-counter.mjs\""
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/team/hooks/pre-compact.mjs\""
+          }
+        ]
       }
     ]
   },
   "env": {
     "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "3",
-    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0"
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "0",
+    "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS": "10"
   }
 }

@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.document_wire_v1 import (
     InvalidDocumentWireV1,
     decode_document_v1,

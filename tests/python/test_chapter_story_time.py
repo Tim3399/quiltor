@@ -7,10 +7,12 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
+
+import _isolation  # noqa: F401
+from document_fakes import NullObserver, RecordingBackups
 
 from quiltor.application.backups import BackupRepository
 from quiltor.application.documents import (
@@ -27,38 +29,26 @@ from quiltor.infrastructure.persistence.sqlite.connection import connect, connec
 from tests.python.narrowing import present
 
 
-class _Observer:
-    def observe(self, *_args, **_kwargs):
-        return nullcontext()
-
-
-class _Backups:
-    def backup_if_due(self, *_args, **_kwargs):
-        return False
-
-    def mirror_manuscript(self, *_args, **_kwargs):
-        return None
-
-    def mirror_story_world(self, *_args, **_kwargs):
-        return None
-
-
 class _CoordinatedRepository(SQLiteDocumentRepository):
     def __init__(self, first: str):
         self._first = first
         self._ready = threading.Barrier(2)
         self._first_committed = threading.Event()
 
-    def save(self, kind, state, expected_revision, database, *, promote=True):
+    def save(self, kind, state, expected_revision, database, *, promote=True, writer=None):
         self._ready.wait(timeout=5)
         if kind == self._first:
             try:
-                return super().save(kind, state, expected_revision, database, promote=promote)
+                return super().save(
+                    kind, state, expected_revision, database, promote=promote, writer=writer
+                )
             finally:
                 self._first_committed.set()
         if not self._first_committed.wait(timeout=5):
             raise TimeoutError("The first concurrent document save did not finish.")
-        return super().save(kind, state, expected_revision, database, promote=promote)
+        return super().save(
+            kind, state, expected_revision, database, promote=promote, writer=writer
+        )
 
 
 def _timeline() -> dict:
@@ -200,8 +190,8 @@ class ChapterStoryTimePersistenceTests(unittest.TestCase):
         story_world.save(_timeline(), db_path=self.database)
         self.documents = DocumentUseCases(
             SQLiteDocumentRepository(),
-            cast(BackupRepository, _Backups()),
-            cast(UseCaseObserver, _Observer()),
+            cast(BackupRepository, RecordingBackups()),
+            cast(UseCaseObserver, NullObserver()),
             SQLitePlaceMapRepository(),
         )
 
@@ -294,8 +284,8 @@ class ChapterStoryTimePersistenceTests(unittest.TestCase):
 
                 documents = DocumentUseCases(
                     _CoordinatedRepository(first),
-                    cast(BackupRepository, _Backups()),
-                    cast(UseCaseObserver, _Observer()),
+                    cast(BackupRepository, RecordingBackups()),
+                    cast(UseCaseObserver, NullObserver()),
                     SQLitePlaceMapRepository(),
                 )
                 with ThreadPoolExecutor(max_workers=2) as pool:

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
 from test_assistant_runtime import FIGURES
 from test_assistant_runtime import _Progress as RuntimeProgress
 from test_assistant_runtime import _ReadTools as RuntimeReadTools

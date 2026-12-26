@@ -1,6 +1,6 @@
 # Bundled local model
 
-`python3 apps/web/server.py` downloads the default model into this directory automatically on first launch, after asking once. To trigger it explicitly: `PYTHONPATH=src python3 -m quiltor.infrastructure.inference.installer`.
+Starting the server downloads no model. To install the default model: `PYTHONPATH=src python3 -m quiltor.infrastructure.inference.installer`. It goes to `<home>/models`, where `<home>` is `QUILTOR_HOME`, or the repository root in a source checkout without it (so this directory). If `QUILTOR_MODELS_DIR` names a directory, the GGUF file goes to its `gguf/` subdirectory and MLX models to `mlx/` instead.
 
 Quiltor release packages place one model here per runtime it ships: a GGUF file for llama.cpp directly in this directory, and an MLX model directory under `mlx/` for Apple Silicon. Both pair the same base weights, `Qwen3-4B` (`Qwen3-4B-Q4_K_M.gguf` for llama.cpp, `mlx-community/Qwen3-4B-4bit` for MLX) — the quantization method differs, but not the underlying model, to keep Windows/Linux and Mac behaviour as close as one variable allows.
 

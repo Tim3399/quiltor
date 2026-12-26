@@ -69,6 +69,8 @@ export const manuscriptImport = {
     "The manuscript file exceeds the allowed size or contains too much data.",
   errorManuscriptImportUnsupportedContent:
     "The manuscript file contains a structure Quiltor cannot import safely. Simplify it and try again.",
+  errorManuscriptImportTrackedMove:
+    "The manuscript file contains passages that were moved and are still marked as changes in Word. Open the file in Word, accept or reject the changes, save it and try again.",
   errorManuscriptImportInvalidSelection:
     "The selected chapter split or folder order is invalid. Chapters in the same folder must stay together; check paragraphs and folder paths.",
   errorManuscriptImportPreviewMismatch:

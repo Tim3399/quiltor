@@ -9,6 +9,14 @@ class CredentialVaultError(RuntimeError):
     """A platform credential store could not complete an operation."""
 
 
+class CredentialVaultBroken(CredentialVaultError):
+    """What is stored is there and was read, but cannot be understood or decrypted.
+
+    Not a read error: waiting does not help, except where the system refuses to decrypt only for
+    now. So whoever reads may go on without it, but nobody may delete or overwrite it.
+    """
+
+
 @runtime_checkable
 class CredentialVault(Protocol):
     """Smallest useful keychain contract.
@@ -24,4 +32,4 @@ class CredentialVault(Protocol):
     def delete(self, service: str, account: str) -> None: ...
 
 
-__all__ = ["CredentialVault", "CredentialVaultError"]
+__all__ = ["CredentialVault", "CredentialVaultBroken", "CredentialVaultError"]

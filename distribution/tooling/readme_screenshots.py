@@ -43,6 +43,9 @@ def refresh_readme_screenshots(repo_root: Path, version: str) -> None:
     try:
         server_environment = os.environ.copy()
         server_environment["QUILTOR_DATA_DIR"] = str(data_directory)
+        # Settings and sign-ins too; a model folder of this machine is not the run's to touch.
+        server_environment["QUILTOR_HOME"] = str(data_directory)
+        server_environment.pop("QUILTOR_MODELS_DIR", None)
         # The screenshots never call a model; an explicit endpoint keeps an installed one idle.
         server_environment["QUILTOR_AI_URL"] = "http://127.0.0.1:1"
         try:

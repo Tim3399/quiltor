@@ -1,22 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
-import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
+import { saveText } from "./support/manuscript-text";
 import { createTestWorld, expect, test } from "./support/world-fixture";
-
-async function saveText(page: Page, world: string, body: string) {
-  const endpoint = `/api/manuscript?world=${world}`;
-  const current = await page.request.get(endpoint);
-  expect(current.ok()).toBe(true);
-  const revision = current.headers().etag;
-  expect(revision).toBeTruthy();
-  const saved = await page.request.put(endpoint, {
-    headers: { "If-Match": revision },
-    data: encodeManuscriptV1(
-      { chapters: [{ id: "anfang", title: "Ankunft am Hafen", body, note: "" }] },
-      Number(revision.replaceAll('"', "")),
-    ),
-  });
-  expect(saved.ok(), await saved.text()).toBe(true);
-}
 
 async function openHistory(page: Page, world: string) {
   await page.goto(`/?world=${world}`);

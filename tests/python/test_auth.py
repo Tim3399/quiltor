@@ -8,10 +8,12 @@ import time
 import unittest
 import urllib.parse
 from contextlib import contextmanager, suppress
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -24,7 +26,6 @@ from quiltor.infrastructure.identity.runtime import (
 from quiltor.modules.identity.auth import (
     PENDING_LOGIN_TTL,
     IdentityConfiguration,
-    decode_id_token_claims,
     validate_claims,
 )
 
@@ -268,6 +269,58 @@ class IdentityRuntimeTests(unittest.TestCase):
             self.runtime.create_session("two", "", "")
             with self.assertRaises(RuntimeError):
                 self.runtime.create_session("three", "", "")
+
+    def test_a_signed_out_session_keeps_its_hint_for_a_moment_only(self) -> None:
+        self.assertIsNone(self.runtime.sign_out(None))
+        self.assertIsNone(self.runtime.sign_out("unknown"))
+        first = self.runtime.create_session("one", "", "")
+        held = self.runtime._sessions[first]
+        self.runtime._sessions[first] = replace(held, id_token="token-one")
+        self.assertEqual(self.runtime.sign_out(first), "token-one")
+        self.assertIsNone(self.runtime.get_session(first))
+        self.assertEqual(self.runtime.sign_out(first), "token-one")
+        self.now += 121
+        self.assertIsNone(self.runtime.sign_out(first))
+        self.assertEqual(self.runtime._ended_hints, {})
+
+    def test_a_session_that_ended_otherwise_leaves_no_hint(self) -> None:
+        first = self.runtime.create_session("one", "", "")
+        self.runtime._sessions[first] = replace(self.runtime._sessions[first], id_token="t")
+        self.runtime.destroy_session(first)
+        self.assertIsNone(self.runtime.sign_out(first))
+
+    def test_the_kept_hints_have_a_hard_cap(self) -> None:
+        with patch("quiltor.infrastructure.identity.runtime.MAX_ENDED_HINTS", 2):
+            ids = []
+            for sub in ("one", "two", "three"):
+                session = self.runtime.create_session(sub, "", "")
+                held = self.runtime._sessions[session]
+                self.runtime._sessions[session] = replace(held, id_token=sub)
+                self.runtime.sign_out(session)
+                ids.append(session)
+            self.assertEqual([self.runtime.sign_out(i) for i in ids], [None, "two", "three"])
+
+    def test_the_logout_url_names_the_client_only_where_nothing_else_does(self) -> None:
+        endpoint = "https://issuer.test/logout"
+        app = "post_logout_redirect_uri=https%3A%2F%2Fapp.test"
+        url = self.runtime.end_session_url
+        # With the hint it is what it always was, to the byte.
+        self.assertEqual(url("hint", "https://app.test/"), f"{endpoint}?id_token_hint=hint&{app}")
+        self.assertEqual(url("hint"), f"{endpoint}?id_token_hint=hint")
+        for missing in (None, ""):
+            self.assertEqual(
+                url(missing, "https://app.test/"), f"{endpoint}?{app}&client_id=quiltor-demo"
+            )
+        # No address to come back to, none that is allowed, a hint out of bounds: unchanged.
+        self.assertEqual(url(), endpoint)
+        self.assertIsNone(url(None, "http://app.test/"))
+        self.assertIsNone(url("x" * (64 * 1024 + 1), "https://app.test/"))
+
+    def test_a_provider_without_a_logout_has_no_logout_url(self) -> None:
+        with patch.object(self.runtime, "discover", return_value={}):
+            self.assertIsNone(self.runtime.end_session_url(None, "https://app.test/"))
+        with patch.object(self.runtime, "discover", side_effect=ValueError):
+            self.assertIsNone(self.runtime.end_session_url(None, "https://app.test/"))
 
     def test_logout_url_comes_from_discovery(self) -> None:
         url = self.runtime.end_session_url(post_logout_redirect_uri="https://app.test/")
@@ -594,18 +647,8 @@ class DiscoveryTrustTests(unittest.TestCase):
 
 
 class PureClaimTests(unittest.TestCase):
-    @staticmethod
-    def _token(claims: dict) -> str:
-        def encoded(value: dict) -> str:
-            return base64.urlsafe_b64encode(json.dumps(value).encode()).rstrip(b"=").decode()
-
-        return f"{encoded({'alg': 'RS256'})}.{encoded(claims)}.signature"
-
-    def test_decode_and_validate_matching_claims(self) -> None:
-        claims = decode_id_token_claims(
-            self._token({"sub": "alice", "iss": "issuer", "aud": ["app"], "exp": 20, "iat": 5})
-        )
-        self.assertEqual(claims["sub"], "alice")
+    def test_matching_claims_are_valid(self) -> None:
+        claims = {"sub": "alice", "iss": "issuer", "aud": ["app"], "exp": 20, "iat": 5}
         validate_claims(claims, issuer="issuer", client_id="app", now=10)
 
     def test_claim_validation_rejects_each_security_boundary(self) -> None:
@@ -618,10 +661,6 @@ class PureClaimTests(unittest.TestCase):
         for claims, _ in cases:
             with self.subTest(claims=claims), self.assertRaises(ValueError):
                 validate_claims(claims, issuer="issuer", client_id="app", now=10)
-
-    def test_malformed_id_token_is_rejected(self) -> None:
-        with self.assertRaises(ValueError):
-            decode_id_token_claims("not-a-token")
 
 
 if __name__ == "__main__":

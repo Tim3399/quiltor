@@ -3,7 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext } from "@playwright/test";
-import { freePort, pythonCommand, ROOT, terminate, waitFor } from "./python-process";
+import {
+  freePort,
+  isolatedEnvironment,
+  pythonCommand,
+  ROOT,
+  terminate,
+  waitFor,
+} from "./python-process";
 
 /**
  * A Quiltor instance of its own with QUILTOR_TEST_HOOKS=1 and QUILTOR_CSP=enforce, serving
@@ -39,12 +46,10 @@ export async function startTestHooksServer(
     {
       cwd: ROOT,
       env: {
-        ...process.env,
+        ...isolatedEnvironment(join(scratch, "quiltor")),
         PYTHONUNBUFFERED: "1",
-        QUILTOR_HOME: join(scratch, "quiltor"),
         ...(testHooks ? { QUILTOR_TEST_HOOKS: "1" } : {}),
         QUILTOR_CSP: "enforce",
-        QUILTOR_CREDENTIAL_BACKEND: "memory",
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -54,7 +59,8 @@ export async function startTestHooksServer(
   child.stderr?.on("data", collect);
   const stop = async () => {
     await terminate(child);
-    rmSync(scratch, { recursive: true, force: true });
+    // Windows may free a dead process's locks (`.quiltor-processes`, T-437) a moment after it ended.
+    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   };
   const output = () => logs.join("").slice(-4000);
   try {

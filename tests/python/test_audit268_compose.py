@@ -9,6 +9,8 @@ import re
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = REPO_ROOT / "docker-compose.yml"
 ENV_EXAMPLE = REPO_ROOT / ".env.example"
@@ -20,6 +22,8 @@ APP_VARIABLES = (
     "QUILTOR_GRAMMAR_MAX_CONCURRENT",
     "QUILTOR_GRAMMAR_MAX_PER_MINUTE",
     "QUILTOR_MAX_HANDLER_THREADS",
+    # T-584: limits, blocks and prices of the server engine.
+    "QUILTOR_ASSISTANT_LIMITS_FILE",
 )
 BACKUP_VARIABLES = (
     "QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS",

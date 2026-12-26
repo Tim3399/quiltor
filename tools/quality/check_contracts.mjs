@@ -434,7 +434,8 @@ try {
               });
             }
           }
-          if (contract.name === "persistence.sqlite-migrations") {
+          // Every forward-migration chain (the world databases, the usage ledger of T-584).
+          if (fixture.role === "migration-chain") {
             let expected = value.baselineSchemaVersion;
             for (const step of value.steps ?? []) {
               if (step.from !== expected || step.to !== expected + 1)

@@ -3,15 +3,24 @@ import type { AssistantReply } from "./model";
 
 // Deterministic replies carry translation keys and optional translated message items.
 // Literal `message` remains the fallback for free-form model output.
+// A partial extraction carries no key (F-416-5): a client that does not know it must show
+// `message` instead of failing on the key. This one knows it by `extraction.complete`.
 export function resolveAssistantMessage(reply: AssistantReply, t: Translate): string {
+  const one = reply.proposals?.length === 1;
   const base = reply.messageKey
-    ? t(reply.messageKey, {
+    ? t(reply.messageKey === "batchSummary" && one ? "batchSummaryOne" : reply.messageKey, {
         ...reply.messageParams,
         ...(reply.messageItems
           ? { items: reply.messageItems.map((item) => t(item.key, item.params)).join("; ") }
           : {}),
       })
-    : reply.message;
+    : reply.extraction?.complete === false
+      ? reply.proposals.length
+        ? t(one ? "batchSummaryPartialOne" : "batchSummaryPartial", {
+            proposals: reply.proposals.length,
+          })
+        : t("extractionPartialEmpty")
+      : reply.message;
   return reply.messageNoteKey ? `${base}\n\n${t(reply.messageNoteKey)}` : base;
 }
 

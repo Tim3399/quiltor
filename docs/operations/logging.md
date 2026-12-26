@@ -23,7 +23,7 @@ Plain status lines the server prints (the start banner, "Manuscript saved") go t
 
 - An invalid level stops the start with exit code 2 and a message on stderr. It is not silently replaced by `INFO`, so a typo is noticed.
 - The file is rotated at 10 MiB and five backups are kept (`quiltor-server.log.1` ... `.5`). Its folder is created if missing. If it cannot be written, the start stops with exit code 2.
-- `DEBUG` adds the access lines for the web client's own files (`route` is `client_asset`). At `INFO` only API requests are logged, and the status polls of the assistant (`/api/assistant/progress`, `/api/assistant/status`) are `DEBUG` as well. Errors are always logged.
+- `DEBUG` adds the access lines for the web client's own files (`route` is `client_asset`). At `INFO` only API requests are logged, and the status polls of the assistant (`/api/assistant/progress`, `/api/assistant/status`, `/api/assistant/usage`) are `DEBUG` as well. Errors are always logged.
 - With Docker Compose set the variables in `.env` (see `.env.example`). A log file inside the container must live on a mounted volume, for example `/data/quiltor-server.log`; otherwise it is lost with the container.
 - With the CLI, `quiltor config set QUILTOR_LOG_LEVEL DEBUG` persists the setting.
 
@@ -55,22 +55,38 @@ grep '"event": "http.error"' quiltor-server.log
 
 ## Events, roughly
 
-| Event                          | When                                                               |
-| ------------------------------ | ------------------------------------------------------------------ |
-| `http.access`                  | once per request                                                   |
-| `http.error`                   | every API answer with status 400 or above, with its error `code`   |
-| `http.unhandled`               | an exception no route handled, with `error_type` and a `traceback` |
-| `document.save_rejected`       | a save refused for its content or revision                         |
-| `document.save_conflict`       | a save refused because the document changed in the meantime        |
-| `world.resolve_failed`         | the requested world is invalid, forbidden or missing (`reason`)    |
-| `storage.failed`               | the database or the disk failed, with the raw error code           |
-| `logging.configured`           | once at start                                                      |
-| `install.forbidden_hosted`     | an install request refused because the server is hosted (OIDC)     |
-| `sync.forbidden_hosted`        | a device-sync request refused because the server is hosted (OIDC)  |
-| `identity.login_without_roles` | a login whose ID token grants no role (`roles_claim_present`)      |
-| `backup.*_failed`              | a backup, restore or backup sign-in step failed, with `error_type` |
+| Event                                | When                                                                                         |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `http.access`                        | once per request                                                                             |
+| `http.error`                         | every API answer with status 400 or above, with its error `code`                             |
+| `http.unhandled`                     | an exception no route handled, with `error_type` and a `traceback`                           |
+| `document.save_rejected`             | a save refused for its content or revision                                                   |
+| `document.save_conflict`             | a save refused because the document changed in the meantime                                  |
+| `world.resolve_failed`               | refused world: `invalid`, `forbidden`, `not_found` or `storage`                              |
+| `world.command_held`                 | a delete, restore or removal of a world another program holds                                |
+| `process_lock.unavailable`           | locks across processes do not work on the data folder, once                                  |
+| `world.damaged`                      | the file of a world was found broken; `reason` names the step                                |
+| `backup.check_failed`                | a world's backups cannot be checked for damage, once per start                               |
+| `backup.damaged_history_skipped`     | a damaged world's history left out of its recovery list (`reason`)                           |
+| `backup.rotation_failed`             | an old backup could not be removed, kept for the next rotation                               |
+| `storage.failed`                     | the database or the disk failed, with the raw error code                                     |
+| `logging.configured`                 | once at start                                                                                |
+| `assistant.limits_unset`             | no limits file is set (`QUILTOR_ASSISTANT_LIMITS_FILE`), once                                |
+| `assistant.limits_unavailable`       | the limits file is missing or invalid at start, with its path                                |
+| `assistant.limits_invalid`           | the limits file became invalid; the previous limits stay                                     |
+| `assistant.limits_loaded`            | the limits file was read, at start or after a change                                         |
+| `assistant.usage_fold_failed`        | old usage rows could not be folded (`error_type`); retried later                             |
+| `assistant.usage_ledger_unavailable` | the usage ledger is newer or damaged, with its path and reason; the server engine is refused |
+| `install.forbidden_hosted`           | an install request refused because the server is hosted (OIDC)                               |
+| `sync.forbidden_hosted`              | a device-sync request refused because the server is hosted (OIDC)                            |
+| `identity.login_without_roles`       | a login whose ID token grants no role (`roles_claim_present`)                                |
+| `backup.*_failed`                    | a backup, restore or backup sign-in step failed, with `error_type`                           |
 
-The backup failures are `backup.preview_failed`, `backup.remote_worlds_failed`, `backup.snapshot_failed`, `backup.remote_restore_failed`, `backup.local_restore_request_invalid`, `backup.local_restore_failed`, `backup.login_start_failed`, `backup.login_callback_rejected` and `backup.login_callback_failed`; each carries the exception's type, never its text. `backup.remote_request_failed` is written when a call to the backup endpoint fails and carries the call's `operation` (`push`, `worlds`, `snapshots`, `fetch_blob`, `account`, `sync_head`) and `error_type`, never the endpoint or the exception's text. `backup.label_failed` is written when a version was kept but its kind could not be recorded; it carries `error_type` only, the version itself is there and shows its stored name. Further events from other parts of the server (identity, assistant) keep their own fields.
+A browser that walked away is no defect either: when the connection breaks (a cancelled upload, a closed tab), no `http.unhandled`, `storage.failed` or 500 is written, only the `http.access` line. If no answer had begun, that line carries `status: 0`.
+
+A state of the disk is no defect: a disk that is full, read-only, held by another program or out of reach answers 503 and writes `storage.failed`, not `http.unhandled`. Two keep their `http.unhandled` line, because they can also be a defect: a file the operating system refuses (`PermissionError`) and a database SQLite cannot open (`SQLITE_CANTOPEN`), which may be a wrong path.
+
+The backup failures are `backup.preview_failed`, `backup.remote_worlds_failed`, `backup.snapshot_failed`, `backup.remote_restore_failed`, `backup.local_restore_request_invalid`, `backup.local_restore_failed`, `backup.login_start_failed`, `backup.logout_failed`, `backup.login_callback_rejected` and `backup.login_callback_failed`; each carries the exception's type, never its text. `backup.local_restore_failed` also carries the cause by its number where there is one: `errno` for a failure of the operating system, `sqlite_code` for one of SQLite. `backup.remote_request_failed` is written when a call to the backup endpoint fails and carries the call's `operation` (`push`, `worlds`, `snapshots`, `fetch_blob`, `account`, `sync_head`) and `error_type`, never the endpoint or the exception's text. `backup.label_failed` is written when a version was kept but its kind could not be recorded; it carries `error_type` only, the version itself is there and shows its stored name. `backup.login_store_set_aside` is a warning: the file of the backup logins (`credentials.dpapi` on Windows, `credentials.json` where no key store is used) held nothing readable any more and was renamed to a name of its own, the old one followed by `.broken-` and a random part, when a new or a renewed login had to be stored. Signing out never renames or changes it, and fails as long as it is there. The servers it held need a new sign-in. Quiltor never deletes these files and never reads them again, so a person may delete them. One from `credentials.json` can still hold logins in plain text. `backup.login_busy` is a warning: another Quiltor process held the backup logins for longer than a renewal or a sign-out waits; the person is asked to try again and nobody is signed out. `backup.login_not_stored_yet` is a warning: a sign-in succeeded but could not be stored for the same reason; this process keeps the login and stores it as soon as the logins are free again, at the latest when the server stops. Both carry `request_id` only, never the server or a token. Further events from other parts of the server (identity, assistant) keep their own fields.
 
 `identity.login_without_roles` is a warning with the account's `sub` and `roles_claim_present`. With `false`, the ID token has no `roles` claim at all: the realm's client scope `quiltor-roles`, which puts the realm roles into that flat claim, is missing from the client. With `true`, the claim is there and simply empty: the account has no role yet. Either way the account cannot use the AI assistant until it has the premium role.
 

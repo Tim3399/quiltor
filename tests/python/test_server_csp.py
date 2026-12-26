@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor import resources
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.web import (
@@ -60,7 +62,6 @@ class LiveServer:
             inference.status.return_value = {"available": False, "mode": "local", "reason": "t"}
             self.app = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 inference=inference,
                 app_directories=directories,
             )

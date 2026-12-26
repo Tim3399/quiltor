@@ -11,12 +11,12 @@ from collections.abc import Mapping
 from math import isfinite
 from typing import Literal, NotRequired, Required, TypedDict, TypeGuard
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import MAX_SAFE_INTEGER, JsonObject, as_array, as_object
 from quiltor.domain.notes import valid_note_marks
+from quiltor.domain.storyboard.element_notes import MAX_NOTE_REFERENCES
 
 DEFAULT_STORYBOARD_ID = "main-storyboard"
 DEFAULT_STORYBOARD_TITLE = "Main Storyboard"
-MAX_SAFE_INTEGER = 9_007_199_254_740_991
 
 StoryboardNodeKind = Literal["note", "reference", "storyboard", "group"]
 StoryboardReferenceKind = Literal["entity", "place", "timeline", "chapter", "storyboard"]
@@ -250,7 +250,7 @@ def _valid_edge(
 def _valid_note_references(owner: JsonObject, board_ids: set[str]) -> bool:
     text = owner.get("text", "")
     references = as_array(owner.get("noteReferences"))
-    if not isinstance(text, str) or references is None or len(references) > 10_000:
+    if not isinstance(text, str) or references is None or len(references) > MAX_NOTE_REFERENCES:
         return False
     ids: set[str] = set()
     previous_end = -1

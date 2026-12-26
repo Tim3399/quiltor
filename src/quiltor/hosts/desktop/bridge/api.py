@@ -14,12 +14,14 @@ import binascii
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from quiltor.application.capabilities import Feature, FeatureAvailability
 
 BRIDGE_VERSION = 1
 INVOKE = "invoke"
 FILE_SAVE = "file.save"
+SESSION_REOPEN = "session.reopen"
 BASE64 = "base64"
 
 _MAX_REQUEST_ID_LENGTH = 128
@@ -75,8 +77,12 @@ class NativeBridge:
         self,
         capabilities: FeatureAvailability,
         directory: Path | None = None,
+        open_code: Callable[[], str] | None = None,
+        origin: str | None = None,
     ) -> None:
         self._window: Any = None
+        self._open_code = open_code
+        self._origin = origin
         self._capabilities = capabilities
         self._directory = Path(directory) if directory is not None else default_directory()
 
@@ -120,6 +126,8 @@ class NativeBridge:
                 return _failure(request_id, "native_bridge.invalid_request")
 
             operation = request.get("operation")
+            if operation == SESSION_REOPEN:
+                return self._reopen_session(request_id, request.get("payload"))
             if operation != FILE_SAVE:
                 return _failure(
                     request_id,
@@ -131,6 +139,40 @@ class NativeBridge:
             return self._save_file(request_id, request.get("payload"))
         except Exception:  # noqa: BLE001 -- no Python exception may cross into JavaScript
             return _failure(request_id, "native_bridge.internal_error", retryable=True)
+
+    def _reopen_session(self, request_id: str, payload: Any) -> dict[str, Any]:
+        """A fresh one-time open code for the page's own window (T-460).
+
+        The page spends it itself, with a request that sets the owner's cookie again, so the
+        text typed since the session ended stays where it is. The system browser cannot do
+        this: the server refuses it, and rightly (S269-4).
+        """
+        if type(payload) is not dict or payload:
+            return _failure(request_id, "session.invalid_payload")
+        if self._open_code is None or self._origin is None:
+            return _failure(request_id, "native_bridge.capability_unavailable")
+        if self._window is None:
+            return _failure(request_id, "native_bridge.not_ready", retryable=True)
+        if not self._window_is_home():
+            return _failure(request_id, "native_bridge.capability_unavailable")
+        code = self._open_code()
+        if not code:
+            return _failure(request_id, "native_bridge.capability_unavailable")
+        return _success(request_id, {"code": code})
+
+    def _window_is_home(self) -> bool:
+        """Whether the window shows a page of the app itself, not a document that got in.
+
+        pywebview hands the bridge to every document the window loads and checks no origin, so
+        this is the check: the code goes to the app's own origin only (F-460s1-3). Anything
+        unreadable counts as foreign.
+        """
+        try:
+            address = self._window.get_current_url()
+            parts = urlsplit(address) if isinstance(address, str) else None
+        except Exception:  # noqa: BLE001 -- a window that cannot say where it is gets nothing
+            return False
+        return parts is not None and f"{parts.scheme}://{parts.netloc}" == self._origin
 
     def _save_file(self, request_id: str, payload: Any) -> dict[str, Any]:
         if not self._capabilities.is_available(Feature.ARBITRARY_FILE_ACCESS):

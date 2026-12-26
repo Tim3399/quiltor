@@ -57,6 +57,32 @@ fail explicitly. Its errors use `manuscript_export` with suffixes
 The application API is independent of its transport. HTTP and native hosts
 implement the same operation names and response semantics.
 
+A document `PUT` may carry two optional headers (T-428). `Quiltor-Save: <writer>:<seq>`
+names a line of work (8 to 64 characters of `[A-Za-z0-9-]`, random and kept in memory
+only) and its save number (1 to 2^53 - 1, one higher with every save, answered or not). When the
+expected revision is not the current one, but the current one is this writer's own last save
+on the same expected revision, the answer to that save was lost: a higher number is stored on
+top of it, the same number is the same request again and writes nothing, and a lower one
+arrived late and conflicts. `Quiltor-Save-Continues` lists at most four marks of earlier pages
+whose saves the document contains; the own mark decides first. Everything else is
+`document.revision_conflict` as before. An unusable value reads as absent and never prevents a
+save. The answer to a continued or repeated save carries `world`, the world's current entry,
+because the lost answer may have been the one that made a preview a real world.
+
+A writer is one line of work: every save under it must contain the text of the one before,
+answered or not, because the server stores the next one on top of it without a comparison. A
+client therefore begins a new line, with a new writer and number 1, whenever the version it works
+on changes by anything other than its own next save: a version loaded or adopted, another world,
+a conflict, and every save against an expected version, such as a draft taken over or a conflict
+resolved. Only the very same request, sent again after its answer was lost, keeps its writer. The
+answer to a save of an earlier line changes nothing for the line that came after it. The HTTP
+client does this in one place, `documentTransport.ts`. Two saves of one writer must never be out
+at the same time.
+
+Between the selection of a world and the load of its documents, only the client keeps the
+documents of the world before from being saved into it (`bound` in the application): the server
+takes every save that expects the right revision.
+
 `GET` and `PUT` on document routes exchange the explicit `quiltor.story-world`,
 `quiltor.manuscript`, or `quiltor.storyboards` v1 wire envelope. Persistence
 keeps the payload itself unchanged; the HTTP producer wraps after loading and
@@ -64,6 +90,17 @@ the consumer unwraps before validation and storage. `contract`, `version`, and
 `payload` are required; an absent `revision` supports read-only and
 non-concurrent transports. Explicit `null` is not absence and is rejected, as
 are explicit nulls for every other non-nullable optional property.
+
+`GET /api/revisions` answers the stored revision of each document of one world, read under one
+lock, with the same permission as reading the documents and without any of their content. After a
+restore or sync whose answer was lost, the client compares them with its own (T-447). A server
+without the route answers `route_not_found`.
+
+A successful save may carry `health`: `"ok"` or `"damaged"`, only when that save
+made a local backup and the copy was checked. A consumer ignores an absent or
+unknown value. An operation on a world whose file is broken fails with
+`world.damaged` (500, not retryable); `params.operation` is `save` or `version`
+where that is what failed.
 
 Payload schemas require only fields already required by the current application
 validators. The envelope is strict and rejects unknown routing or protocol
@@ -184,3 +221,20 @@ Storyboard-owned board, node, edge, and note-reference record IDs use the
 document's compact generated-ID limit. A reference target ID instead preserves
 the complete non-empty ID accepted by its source document; it is not truncated,
 trimmed, or otherwise normalized at this boundary.
+
+`GET /api/assistant/usage` (`assistant-usage/v1.schema.json`) tells a hosted account how much
+of its day and month limit of the server assistant is used: `percent` (integer 0 to 100,
+rounded down, capped; a limit of 0 is 100) and `resetAt` (UTC, `…Z`) for each. It never
+carries an amount. `{ ok: true, metered: false }` answers the single local owner, an account
+without the premium role and a hosted deployment without a limits file. A blocked account gets
+403 `assistant.account_blocked`, unreadable limits 503 `assistant.usage_unavailable`. A refused
+job submit answers 429 `assistant.quota_exceeded` (`params.scope` `day` or `month`,
+`params.resetAt`), 429 `assistant.budget_exhausted` (`params.resetAt`), 403
+`assistant.account_blocked` or 503 `assistant.usage_unavailable`, all with `retryable: false`;
+a failed job carries the same `resetAt` as a field of the job.
+
+`GET /api/assistant/usage` and `GET /api/assistant/status` are polled by an open drawer and
+refresh no token. While an account's roles are too old to say whether it has the premium role,
+both answer `{ ok: true, state: "unknown" }` and nothing else: neither `premium: false` nor
+`metered: false`. The client keeps what it shows and keeps polling; the roles are confirmed by
+the next request the author causes.

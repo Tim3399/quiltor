@@ -16,6 +16,8 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore
@@ -60,16 +62,6 @@ class AssistantJobIsolationTests(_LiveAuthServerTestCase):
         self.progress.start("user-alice", self.alice_world, "alice-progress", 2)
 
     # ---------- helpers ----------
-
-    def _create_world(self, session: str, title: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": title, "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
 
     def _json(self, method: str, path: str, session: str, body=None):
         status, _, raw, _ = self._request(

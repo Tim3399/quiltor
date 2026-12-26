@@ -22,10 +22,19 @@ import { fileURLToPath } from "node:url";
 
 const TOOL = fileURLToPath(new URL("./capture-twice.mjs", import.meta.url));
 
-function repository(t) {
+// The scratch repository must not inherit the caller's repository: with GIT_DIR or
+// GIT_WORK_TREE set (as tools/dev/gate.mjs does in the container), `git init` rewrote the
+// real repository's config (D-582). Every git call of this test, and the tool, get an
+// environment without GIT_* variables.
+function withoutGit(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_/i.test(k)));
+}
+
+function repository(t, baseEnv = process.env) {
   const root = mkdtempSync(join(tmpdir(), "capture-twice-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8" });
+  const clean = withoutGit(baseEnv);
+  const git = (...args) => spawnSync("git", args, { cwd: root, encoding: "utf8", env: clean });
   git("init", "-q");
   mkdirSync(join(root, "snaps"));
   writeFileSync(join(root, "snaps", "old.png"), "old");
@@ -44,10 +53,25 @@ function repository(t) {
     spawnSync(process.execPath, [TOOL, "snaps", "--", process.execPath, generator], {
       cwd: root,
       encoding: "utf8",
-      env: { ...process.env, ...env },
+      env: { ...clean, ...env },
     });
   return { root, generator, run };
 }
+
+test("the scratch repository leaves the caller's repository alone", (t) => {
+  // A caller repository the test must not touch, named the way gate.mjs names one.
+  const caller = mkdtempSync(join(tmpdir(), "capture-twice-caller-"));
+  t.after(() => rmSync(caller, { recursive: true, force: true }));
+  const { root, run } = repository(t, {
+    ...process.env,
+    GIT_DIR: join(caller, ".git"),
+    GIT_WORK_TREE: caller,
+    GIT_INDEX_FILE: join(caller, "index"),
+  });
+  assert.equal(run().status, 0);
+  assert.deepEqual(readdirSync(caller), []);
+  assert.ok(existsSync(join(root, ".git", "index")));
+});
 
 test("nothing new: nothing is taken again", (t) => {
   const { run } = repository(t);

@@ -2,6 +2,8 @@
 
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.notes.marks import MAX_NOTE_MARKS, valid_note_marks
 
 

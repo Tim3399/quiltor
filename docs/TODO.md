@@ -24,7 +24,7 @@ The [follow-up sprint plan](plans/roadmap-followup-sprints.md) records work afte
 DOCX, Markdown and TXT import, reviewed chapter splitting and folder mapping, plus
 reviewed DOCX export with editor and Normseite presets. These changes shipped in
 [release 3.21.0](https://github.com/Tim3399/quiltor/releases/tag/v3.21.0) on 3 October.
-The subsequent S16 EPUB export is accepted locally and has not been released.
+The subsequent S16 EPUB export shipped in release 3.22.0.
 The earlier production deployment evidence above remains specific to 3.20.0.
 The owner selected the existing
 `status.bananenban.de` entry as sufficient operational visibility for now; separate
@@ -1089,7 +1089,7 @@ Keep MCP proposal-only for mutations.
 
 Add reusable domain-level tools only after the corresponding app-domain services exist:
 
-- [ ] resolve_entity
+- [x] resolve_entity
 - [ ] get_world_state_at
 - [ ] get_entity_history
 - [ ] search_evidence

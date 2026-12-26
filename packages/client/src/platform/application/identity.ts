@@ -14,4 +14,9 @@ export interface IdentityGateway {
     syncAvailable?: boolean;
   }>;
   logout(): Promise<IdentityLogoutResult>;
+  /**
+   * Spends a one-time open code the desktop host issued, so the server sets the owner's
+   * cookie again (T-460). Rejects when the code is not accepted.
+   */
+  reopen(code: string): Promise<void>;
 }

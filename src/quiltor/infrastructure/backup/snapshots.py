@@ -20,12 +20,12 @@ adding it is a format bump handled at read time.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
 import hashlib
 import json
 import os
 import re
-import shutil
 import sqlite3
 import stat
 import tempfile
@@ -33,9 +33,9 @@ import threading
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
-from contextlib import closing
+from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePath, PureWindowsPath
 from typing import Any, cast, get_args
 
 from quiltor.application.backup_manifest import (
@@ -64,10 +64,15 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups import WorldBackupContext as BackupContext
 from quiltor.application.backups.ports import SnapshotKind
+from quiltor.application.backups.types import CopyCheck
+from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
+from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
 TEXT_DIRS = ("manuscripts", "profiles")
@@ -83,6 +88,7 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 # The kind of each snapshot lives beside index.jsonl, not in the manifest: the
 # manifest is hashed into the snapshot id and fail-closed for every older build.
 LABELS_NAME = "labels.jsonl"
+BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
@@ -163,6 +169,23 @@ def _historical_text_marks(extra_json: str, body: str) -> list[dict[str, Any]] |
     return marks
 
 
+def _unsafe_destination() -> BackupContractError:
+    return BackupContractError(
+        "unsafe_backup_destination", "Backup destination failed safety checks."
+    )
+
+
+def _damaged_content() -> BackupContractError:
+    return BackupContractError(
+        "backup_content_integrity", "Backup content failed integrity verification."
+    )
+
+
+def _missing_chapter(*, available: bool) -> dict[str, Any]:
+    """The record of a chapter without a text: absent, or (not `available`) unreadable."""
+    return {"available": available, "exists": False, "text": "", "marks": []}
+
+
 def _is_link_or_reparse(path: Path) -> bool:
     try:
         metadata = path.lstat()
@@ -178,20 +201,49 @@ def _assert_no_link_or_reparse(path: Path) -> None:
 
     for component in (path, *path.parents):
         if _is_link_or_reparse(component):
-            raise BackupContractError(
-                "unsafe_backup_destination", "Backup destination failed safety checks."
-            )
+            raise _unsafe_destination()
+
+
+def _make_root(ctx: HistoryContext) -> None:
+    """Create the snapshot folder; no link may stand in for it, before or after."""
+
+    _assert_no_link_or_reparse(ctx.root)
+    ctx.root.mkdir(parents=True, exist_ok=True)
+    _assert_no_link_or_reparse(ctx.root)
+
+
+_EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
+_EXTENDED_UNC_RE = re.compile(
+    r"\\\\\?\\UNC\\(?![?.]\\)([^\\/]+\\[^\\/]+(?:\\.*)?)", re.DOTALL | re.IGNORECASE
+)
+
+
+def _without_extended_prefix(path: PurePath) -> PurePath:
+    r"""The same path without Windows' `\\?\`, for a drive or a network share only.
+
+    Path.resolve leaves the prefix on when another process replaces the file while it looks
+    (T-461). Other device paths keep it, and so does one with `..`, which the prefix makes a name.
+    """
+
+    text = str(path)
+    if ".." in PureWindowsPath(text).parts:
+        return path
+    if drive := _EXTENDED_DRIVE_RE.fullmatch(text):
+        return type(path)(drive[1])
+    if share := _EXTENDED_UNC_RE.fullmatch(text):
+        return type(path)(rf"\\{share[1]}")
+    return path
 
 
 def _assert_contained(directory: Path, candidate: Path) -> None:
     _assert_no_link_or_reparse(directory)
     _assert_no_link_or_reparse(candidate)
     try:
-        candidate.resolve(strict=False).relative_to(directory.resolve(strict=False))
+        _without_extended_prefix(candidate.resolve(strict=False)).relative_to(
+            _without_extended_prefix(directory.resolve(strict=False))
+        )
     except ValueError as exc:
-        raise BackupContractError(
-            "unsafe_backup_destination", "Backup destination failed safety checks."
-        ) from exc
+        raise _unsafe_destination() from exc
 
 
 def _manifest_digests(entry: dict[str, Any], expected_world: str) -> dict[str, str]:
@@ -204,61 +256,43 @@ def _assert_safe_tree(directory: Path) -> None:
     if not directory.exists():
         return
     if not directory.is_dir():
-        raise BackupContractError(
-            "unsafe_backup_destination", "Backup destination failed safety checks."
-        )
+        raise _unsafe_destination()
     for entry in directory.rglob("*"):
         if _is_link_or_reparse(entry):
-            raise BackupContractError(
-                "unsafe_backup_destination", "Backup destination failed safety checks."
-            )
+            raise _unsafe_destination()
 
 
 def _validate_sqlite_database(path: Path) -> None:
     try:
         if not path.read_bytes()[:16] == b"SQLite format 3\x00":
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
         uri = f"{path.resolve().as_uri()}?mode=ro&immutable=1"
         with closing(sqlite3.connect(uri, uri=True)) as connection:
             result = connection.execute("PRAGMA quick_check").fetchone()
         if result != ("ok",):
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
     except BackupContractError:
         raise
     except (OSError, sqlite3.Error) as exc:
-        raise BackupContractError(
-            "backup_content_integrity", "Backup content failed integrity verification."
-        ) from exc
+        raise _damaged_content() from exc
 
 
-def _temporary_backup_path(target: Path, *, directory: bool) -> Path:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    if directory:
-        path = Path(tempfile.mkdtemp(prefix=".quiltor-restore-backup-", dir=target.parent))
-        path.rmdir()
-        return path
-    descriptor, raw = tempfile.mkstemp(prefix=".quiltor-restore-backup-", dir=target.parent)
-    os.close(descriptor)
-    path = Path(raw)
-    path.unlink()
-    return path
+def _assert_no_links_at(database: Path) -> None:
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        _assert_no_link_or_reparse(Path(f"{database}{suffix}"))
 
 
-def _remove_staged_path(path: Path) -> None:
-    if not path.exists():
-        return
-    if path.is_dir():
-        shutil.rmtree(path)
-    else:
-        path.unlink()
+def _install_world(
+    ctx: BackupContext,
+    database: bytes,
+    prepare: Callable[[Path], None] | None,
+    guard: Callable[[Path], None] | None,
+) -> None:
+    """Stage the snapshot's database away from the world, prepare it there, put it in place.
 
-
-def _replace_world_atomically(ctx: BackupContext, payloads: dict[str, bytes]) -> None:
-    """Stage every target, then swap it with rollback for any failed swap."""
+    The database alone is the world; the Markdown mirrors are derived from it and written
+    anew by the caller (T-436).
+    """
 
     destinations = (ctx.database, ctx.manuscripts, ctx.profiles)
     for destination in destinations:
@@ -270,9 +304,7 @@ def _replace_world_atomically(ctx: BackupContext, payloads: dict[str, bytes]) ->
         for index, left in enumerate(resolved_destinations)
         for right in resolved_destinations[index + 1 :]
     ):
-        raise BackupContractError(
-            "unsafe_backup_destination", "Backup destination failed safety checks."
-        )
+        raise _unsafe_destination()
     _assert_safe_tree(ctx.manuscripts)
     _assert_safe_tree(ctx.profiles)
 
@@ -280,78 +312,22 @@ def _replace_world_atomically(ctx: BackupContext, payloads: dict[str, bytes]) ->
         destination.parent.mkdir(parents=True, exist_ok=True)
         _assert_no_link_or_reparse(destination.parent)
 
-    staged_paths: list[Path] = []
-    replacements: list[tuple[Path, Path | None, bool]] = []
-    try:
-        descriptor, raw_database = tempfile.mkstemp(
-            prefix=".quiltor-restore-stage-", dir=ctx.database.parent
-        )
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(payloads[DATABASE_NAME])
-            handle.flush()
-            os.fsync(handle.fileno())
-        staged_database = Path(raw_database)
-        staged_paths.append(staged_database)
-        _validate_sqlite_database(staged_database)
-        replacements.append((ctx.database, staged_database, False))
-        replacements.extend(
-            (Path(f"{ctx.database}{suffix}"), None, False) for suffix in ("-wal", "-shm")
-        )
+    with restore_staging("quiltor-restore-") as directory:
+        staged = Path(directory) / DATABASE_NAME
+        staged.write_bytes(database)
+        _validate_sqlite_database(staged)
+        if prepare is not None:
+            prepare(staged)
+        # Opening the world replays its WAL, so the files beside it are checked before that,
+        # and again once it is open.
+        _assert_no_links_at(ctx.database)
 
-        for directory, logical_name in (
-            (ctx.manuscripts, "manuscripts"),
-            (ctx.profiles, "profiles"),
-        ):
-            staged = Path(tempfile.mkdtemp(prefix=".quiltor-restore-stage-", dir=directory.parent))
-            staged_paths.append(staged)
-            if directory.exists():
-                for existing in directory.iterdir():
-                    if existing.is_file() and existing.suffix.casefold() == ".md":
-                        continue
-                    destination = staged / existing.name
-                    if existing.is_dir():
-                        shutil.copytree(existing, destination)
-                    else:
-                        shutil.copy2(existing, destination)
-            prefix = f"{logical_name}/"
-            for logical_path, payload in payloads.items():
-                if not logical_path.startswith(prefix):
-                    continue
-                filename = logical_path.removeprefix(prefix)
-                target = staged / filename
-                _assert_contained(staged, target)
-                with target.open("wb") as handle:
-                    handle.write(payload)
-                    handle.flush()
-                    os.fsync(handle.fileno())
-            replacements.append((directory, staged, True))
+        def guarded(database: Path) -> None:
+            _assert_no_links_at(database)
+            if guard is not None:
+                guard(database)
 
-        completed: list[tuple[Path, Path, bool, bool]] = []
-        try:
-            for target, staged, is_directory in replacements:
-                _assert_no_link_or_reparse(target)
-                backup = _temporary_backup_path(target, directory=is_directory)
-                existed = target.exists()
-                if existed:
-                    os.replace(target, backup)
-                completed.append((target, backup, existed, is_directory))
-                if staged is not None:
-                    os.replace(staged, target)
-                    staged_paths.remove(staged)
-        except Exception as exc:
-            for target, backup, existed, _ in reversed(completed):
-                _remove_staged_path(target)
-                if existed and backup.exists():
-                    os.replace(backup, target)
-            raise BackupContractError(
-                "backup_restore_failed", "Backup restore could not be completed safely."
-            ) from exc
-        for _, backup, existed, _ in completed:
-            if existed:
-                _remove_staged_path(backup)
-    finally:
-        for staged in staged_paths:
-            _remove_staged_path(staged)
+        install_world(staged, ctx.database, guard=guarded)
 
 
 def _changed_names(changes: list[str]) -> tuple[list[str], list[str]]:
@@ -371,8 +347,8 @@ def _changed_names(changes: list[str]) -> tuple[list[str], list[str]]:
 
 
 def _manifest_changes(current: dict[str, str], previous: dict[str, str]) -> list[str]:
-    """The change entries between two manifests, in the shape SnapshotStore._changes
-    produces from file contents."""
+    """The change entries between two manifests: a two-character status code plus the path,
+    the shape the History dialog and _describe_changes() read ("M  manuscripts/01 - Storm.md")."""
     changes = [
         f"{'A' if path not in previous else 'M'}  {path}"
         for path, digest in sorted(current.items())
@@ -474,10 +450,15 @@ class SnapshotStore:
         *,
         now: Callable[[], datetime] = datetime.now,
         structured_logger: StructuredLogger | None = None,
+        # "damaged" keeps a copy of the world from becoming a version (T-439).
+        check_copy: Callable[[Path], CopyCheck] | None = None,
+        is_damage: Callable[[BaseException], bool] = lambda _error: False,
     ):
         self._history_dir = history_dir
         self._remote_gateway = remote_gateway
         self._structured_logger = structured_logger
+        self._check_copy = check_copy
+        self._is_damage = is_damage
         # Tests hand in a clock to give snapshots distinct dates; the server never does.
         self._now = now
         # What a chapter looked like in one snapshot, by (snapshot id, chapter id). A
@@ -517,31 +498,48 @@ class SnapshotStore:
         # Two-character shard: a long-lived history can hold tens of thousands of
         # blobs, and some filesystems degrade badly with that many siblings.
         if not DIGEST_RE.fullmatch(digest):
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
         return ctx.root / "blobs" / digest[:2] / digest[2:]
 
     def _write_blob(self, ctx: BackupContext, payload: bytes) -> str:
         digest = hashlib.sha256(payload).hexdigest()
         target = self._blob_path(ctx, digest)
         _assert_contained(ctx.root, target)
-        if target.exists():
-            # A prior crash or disk corruption must not become trusted merely
-            # because a correctly named path exists.
-            try:
-                if self._read_blob(ctx, digest) == payload:
-                    return digest
-            except BackupContractError:
-                pass
+        # A prior crash or disk corruption must not become trusted merely
+        # because a correctly named path exists.
+        if target.exists() and self._holds_blob(ctx, digest, payload):
+            return digest
         target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-rename so a crash cannot leave a half-written blob that its
         # own name claims is complete content.
-        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as handle:
-            handle.write(zlib.compress(payload, 6))
-            staged = Path(handle.name)
-        staged.replace(target)
+        # The prefix is what the sweep of a later start knows (T-435).
+        descriptor, raw = tempfile.mkstemp(prefix=BLOB_STAGING_PREFIX, dir=target.parent)
+        staged = Path(raw)
+        try:
+            with os.fdopen(descriptor, "wb") as handle:
+                handle.write(zlib.compress(payload, 6))
+                # The index entry that names this blob is durable; what it names must be first.
+                handle.flush()
+                os.fsync(handle.fileno())
+            try:
+                staged.replace(target)
+            except PermissionError:
+                # Windows refuses while another process has the blob open. Named by its content,
+                # it is stored once the target holds that content, whoever wrote it.
+                if not self._holds_blob(ctx, digest, payload):
+                    raise
+                staged.unlink(missing_ok=True)
+        except BaseException:
+            with contextlib.suppress(OSError):
+                staged.unlink(missing_ok=True)
+            raise
         return digest
+
+    def _holds_blob(self, ctx: HistoryContext, digest: str, payload: bytes) -> bool:
+        try:
+            return self._read_blob(ctx, digest) == payload
+        except BackupContractError:
+            return False
 
     def _read_blob(self, ctx: HistoryContext, digest: str) -> bytes:
         path = self._blob_path(ctx, digest)
@@ -549,13 +547,9 @@ class SnapshotStore:
         try:
             payload = zlib.decompress(path.read_bytes())
         except (OSError, zlib.error) as exc:
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            ) from exc
+            raise _damaged_content() from exc
         if len(payload) > MAX_BLOB_BYTES or hashlib.sha256(payload).hexdigest() != digest:
-            raise BackupContractError(
-                "backup_content_integrity", "Backup content failed integrity verification."
-            )
+            raise _damaged_content()
         return payload
 
     def _index_path(self, ctx: HistoryContext) -> Path:
@@ -664,9 +658,7 @@ class SnapshotStore:
             raise BackupContractError(
                 "invalid_backup_manifest", "Backup snapshot failed validation."
             )
-        _assert_no_link_or_reparse(ctx.root.parent)
-        ctx.root.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(ctx.root)
+        _make_root(ctx)
         target = self._transfer_status_path(ctx)
         records = self._transfer_records(ctx)
         endpoint_hash = self._endpoint_fingerprint(ctx.endpoint_url)
@@ -754,6 +746,10 @@ class SnapshotStore:
             index.flush()
             os.fsync(index.fileno())
 
+    def world_copy_staging(self) -> AbstractContextManager[str]:
+        """A temp folder for a copy of a world; the next start removes one a hard end left."""
+        return restore_staging(COPY_PREFIX)
+
     def _resolve(self, ctx: HistoryContext, ref: str) -> dict[str, Any] | None:
         entries = self.entries(ctx)
         if not entries:
@@ -766,7 +762,14 @@ class SnapshotStore:
 
     # ------------------------------------------------------------- world state
 
-    def _collect(self, ctx: HistoryContext) -> dict[str, bytes]:
+    def _damaged(self, ctx: HistoryContext, check: CopyCheck) -> WorldDamaged:
+        if self._structured_logger is not None:
+            self._structured_logger.event(
+                "warning", "world.damaged", world_id=ctx.database.stem, **check.log_fields()
+            )
+        return WorldDamaged()
+
+    def _collect(self, ctx: HistoryContext, *, verify: bool = False) -> dict[str, bytes]:
         """The world exactly as it stands right now: the database plus the
         human-readable mirrors, read straight from where they live. There is no
         staging copy to keep in sync."""
@@ -774,18 +777,27 @@ class SnapshotStore:
         if ctx.database.exists():
             # sqlite3's backup API, not a file copy: the database may have
             # in-flight WAL content that a plain read would miss or tear.
-            with tempfile.TemporaryDirectory() as folder:
+            with self.world_copy_staging() as folder:
                 target = Path(folder) / DATABASE_NAME
                 # A sqlite connection's own context manager controls only the
                 # transaction; ``closing`` also releases both file handles before
                 # the staged database is read and its temporary directory removed.
-                with (
-                    closing(sqlite3.connect(ctx.database)) as source,
-                    closing(sqlite3.connect(target)) as destination,
-                    source,
-                    destination,
-                ):
-                    source.backup(destination)
+                try:
+                    with (
+                        closing(sqlite3.connect(ctx.database)) as source,
+                        closing(sqlite3.connect(target)) as destination,
+                        source,
+                        destination,
+                    ):
+                        source.backup(destination)
+                except sqlite3.Error as error:
+                    if verify and self._is_damage(error):
+                        raise self._damaged(ctx, CopyCheck("damaged", "copy", error)) from error
+                    raise
+                if verify and self._check_copy is not None:
+                    check = self._check_copy(target)
+                    if check.health == "damaged":
+                        raise self._damaged(ctx, check) from check.error
                 files[DATABASE_NAME] = target.read_bytes()
         for directory, name in ((ctx.manuscripts, "manuscripts"), (ctx.profiles, "profiles")):
             if not directory.exists():
@@ -798,19 +810,8 @@ class SnapshotStore:
         return _manifest_digests(entry, entry["world"]) if entry else {}
 
     def _changes(self, current: dict[str, bytes], previous: dict[str, str]) -> list[str]:
-        """Two-character status code plus path, the shape the History dialog and
-        _describe_changes() both read ("M  manuscripts/01 - Storm.md")."""
-        changes = []
-        for path, payload in sorted(current.items()):
-            digest = hashlib.sha256(payload).hexdigest()
-            if path not in previous:
-                changes.append(f"A  {path}")
-            elif previous[path] != digest:
-                changes.append(f"M  {path}")
-        for path in sorted(previous):
-            if path not in current:
-                changes.append(f"D  {path}")
-        return changes
+        digests = {path: hashlib.sha256(payload).hexdigest() for path, payload in current.items()}
+        return _manifest_changes(digests, previous)
 
     # -------------------------------------------------------------- public API
 
@@ -846,7 +847,7 @@ class SnapshotStore:
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
-        current = self._collect(ctx)
+        current = self._collect(ctx, verify=True)
         previous_entry = self._resolve(ctx, "HEAD")
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []
@@ -869,10 +870,7 @@ class SnapshotStore:
                 result["warnings"] = [warning]
             return result
 
-        _assert_no_link_or_reparse(ctx.root.parent)
-        _assert_no_link_or_reparse(ctx.root)
-        ctx.root.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(ctx.root)
+        _make_root(ctx)
         manifest = build_manifest_files(sorted(current.items()))
         for payload in current.values():
             self._write_blob(ctx, payload)
@@ -969,7 +967,7 @@ class SnapshotStore:
             item: dict[str, Any] = {
                 "hash": entry["id"],
                 "shortHash": entry["id"][:8],
-                "date": datetime.fromisoformat(entry["created"]).isoformat(timespec="seconds"),
+                "date": wire_time(entry["created"]),
                 "subject": message,
                 "kind": kind,
             }
@@ -1053,10 +1051,58 @@ class SnapshotStore:
             ]
         return "\n".join([header, *body]) if body else ""
 
+    def gather(
+        self,
+        ctx: BackupContext,
+        entry: dict[str, Any],
+        fetch: Callable[[str], bytes],
+    ) -> dict[str, bytes]:
+        """Fetch and verify now what `restore` would have to fetch, and write nothing (T-525).
+
+        A file the local history holds with the right checksum is not fetched again. Every
+        other one is fetched once and checked against the manifest. Any failure raises before
+        anything is written, so a restore handed the result (`fetch=result.__getitem__`) needs
+        no network: it reads and checks local and fetched files alike once more.
+        """
+
+        validated = validate_manifest(entry, expected_world=ctx.root.name)
+        fetched: dict[str, bytes] = {}
+        total = 0
+        for record in sorted(validated.files, key=lambda item: item.logical_path):
+            payload = fetched.get(record.digest)
+            if payload is None:
+                try:
+                    payload = verify_blob(record, self._read_blob(ctx, record.digest))
+                except BackupContractError:
+                    try:
+                        raw = fetch(record.digest)
+                    except (ApplicationGatewayError, OSError) as exc:
+                        raise BackupContractError(
+                            "backup_content_unavailable",
+                            "Backup content could not be retrieved.",
+                        ) from exc
+                    payload = verify_blob(record, raw)
+                    fetched[record.digest] = payload
+            total += len(payload)
+            if total > MAX_TOTAL_BYTES:
+                raise _damaged_content()
+        return fetched
+
     def restore(
-        self, ctx: BackupContext, entry: dict[str, Any], fetch: Callable[[str], bytes] | None = None
+        self,
+        ctx: BackupContext,
+        entry: dict[str, Any],
+        fetch: Callable[[str], bytes] | None = None,
+        *,
+        prepare: Callable[[Path], None] | None = None,
+        guard: Callable[[Path], None] | None = None,
     ) -> dict[str, Any]:
-        """Validate and stage an untrusted snapshot before rollback-safe replacement."""
+        """Validate an untrusted snapshot, stage its database and put it in place.
+
+        `prepare(staged)` stamps the staged database (schema, revisions, owner) before it
+        becomes the world, so both happen in one step. `guard(database)` runs before an existing
+        world is written and again under its write lock, and raises to refuse.
+        """
 
         validated = validate_manifest(entry, expected_world=ctx.root.name)
         payloads: dict[str, bytes] = {}
@@ -1070,37 +1116,37 @@ class SnapshotStore:
                 payload = None
             if payload is None:
                 if fetch is None:
-                    raise BackupContractError(
-                        "backup_content_integrity",
-                        "Backup content failed integrity verification.",
-                    )
+                    raise _damaged_content()
                 try:
                     payload = fetch(record.digest)
-                except Exception as exc:
+                except (ApplicationGatewayError, OSError) as exc:
                     raise BackupContractError(
                         "backup_content_unavailable", "Backup content could not be retrieved."
                     ) from exc
                 payload = verify_blob(record, payload)
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
-                raise BackupContractError(
-                    "backup_content_integrity", "Backup content failed integrity verification."
-                )
+                raise _damaged_content()
             payloads[record.logical_path] = payload
 
         # Cache only verified bytes, and only after every referenced blob passed.
         # A failed fetch therefore changes neither world state nor local history.
-        _assert_no_link_or_reparse(ctx.root.parent)
-        _assert_no_link_or_reparse(ctx.root)
-        ctx.root.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(ctx.root)
+        _make_root(ctx)
         for payload in payloads.values():
             self._write_blob(ctx, payload)
 
-        _replace_world_atomically(ctx, payloads)
+        _install_world(ctx, payloads[DATABASE_NAME], prepare, guard)
 
-        # Record it locally only after the world swap committed successfully.
-        if not any(existing["id"] == validated.identifier for existing in self.entries(ctx)):
+        # Record it locally only after the world was written successfully.
+        try:
+            known = self.entries(ctx)
+        except BackupContractError:
+            # This machine's index cannot be read: the world is back all the same, and an
+            # error now would blame the server for a restore that worked (F-49612601438-6).
+            known = None
+        if known is not None and not any(
+            existing["id"] == validated.identifier for existing in known
+        ):
             self._append_entry(ctx, validated.document)
         return {
             "ok": True,
@@ -1130,13 +1176,13 @@ class SnapshotStore:
         chapter_id: str,
     ) -> dict[str, Any]:
         if entry is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         digest = _manifest_digests(entry, ctx.root.name).get(DATABASE_NAME)
         if digest is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         payload = self._read_blob(ctx, digest)
         try:
-            with tempfile.TemporaryDirectory() as folder:
+            with self.world_copy_staging() as folder:
                 database_path = Path(folder) / DATABASE_NAME
                 database_path.write_bytes(payload)
                 database_uri = f"{database_path.resolve().as_uri()}?mode=ro&immutable=1"
@@ -1145,7 +1191,7 @@ class SnapshotStore:
                         "SELECT 1 FROM sqlite_master WHERE type='table' AND name='chapters'"
                     ).fetchone()
                     if table is None:
-                        return {"available": False, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=False)
                     columns = {
                         column[1] for column in database.execute("PRAGMA table_info(chapters)")
                     }
@@ -1162,13 +1208,13 @@ class SnapshotStore:
                         (chapter_id,),
                     ).fetchone()
                     if metadata is None:
-                        return {"available": True, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=True)
                     if metadata[0] != "text" or metadata[1] > MAX_TEXT_FILE_BYTES:
-                        return {"available": False, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=False)
                     if has_extra_json and (
                         metadata[2] != "text" or metadata[3] > _MAX_CHAPTER_EXTRA_BYTES
                     ):
-                        return {"available": False, "exists": False, "text": "", "marks": []}
+                        return _missing_chapter(available=False)
                     row = database.execute(
                         "SELECT body"  # noqa: S608 - only constant column fragments are joined in
                         + (",extra_json" if has_extra_json else "")
@@ -1176,12 +1222,12 @@ class SnapshotStore:
                         (chapter_id,),
                     ).fetchone()
         except sqlite3.DatabaseError:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         if row is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         marks = _historical_text_marks(row[1], row[0]) if has_extra_json else []
         if marks is None:
-            return {"available": False, "exists": False, "text": "", "marks": []}
+            return _missing_chapter(available=False)
         return {"available": True, "exists": True, "text": row[0], "marks": marks}
 
     def _chapter_state(
@@ -1283,7 +1329,7 @@ class SnapshotStore:
                 {
                     "hash": entry["id"],
                     "shortHash": entry["id"][:8],
-                    "date": datetime.fromisoformat(entry["created"]).isoformat(timespec="seconds"),
+                    "date": wire_time(entry["created"]),
                     "subject": message,
                     "kind": labels.get(entry["id"]) or message_kind(message),
                     "change": change,
@@ -1338,7 +1384,7 @@ class SnapshotStore:
         selected = self._chapter_record(ctx, entry, chapter_id)
         parent_ref = entry.get("parent", "")
         if not parent_ref:
-            previous = {"available": True, "exists": False, "text": "", "marks": []}
+            previous = _missing_chapter(available=True)
         else:
             previous = self._chapter_record(ctx, self._resolve(ctx, parent_ref), chapter_id)
         return {"ok": True, "selected": selected, "previous": previous}

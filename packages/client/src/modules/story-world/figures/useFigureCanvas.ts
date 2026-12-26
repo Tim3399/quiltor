@@ -9,8 +9,9 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
-import { uid } from "../../../shared/id";
 import { useLatest } from "../../../shared/hooks/useLatest";
+import { uid } from "../../../shared/id";
+import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
 import {
@@ -54,12 +55,17 @@ export type FigureCanvasController = {
   nodes: FigureFlowNode[];
   edges: Edge[];
   zoomTier: SemanticZoomTier;
+  /** The zoom the cards are sized for; the tier above is read from it (T-372). */
+  nodeZoom: BoardZoom;
   snapToGrid: boolean;
   gridOverride: boolean;
   setSnapToGrid: (value: boolean | ((current: boolean) => boolean)) => void;
   addNode: (kind: FigureKind) => void;
   alignAllNodes: () => void;
   centerOnNode: (node: FigureNode) => void;
+  /** Moves the viewport up by `dy` screen pixels without zooming. A docked strip above the
+   *  canvas that grows by `dy` would otherwise push every node down by as much. */
+  shiftViewport: (dy: number) => void;
   onConnect: (connection: Connection) => void;
   onInit: (instance: ReactFlowInstance<FigureFlowNode, Edge>) => void;
   onMove: (viewport: Viewport) => void;
@@ -87,7 +93,7 @@ export function useFigureCanvas({
   const [snapToGrid, setSnapToGrid] = useState(true);
   const [gridOverride, setGridOverride] = useState(false);
   const [zoomTier, setZoomTier] = useState<SemanticZoomTier>("detail");
-  const [viewportZoom, setViewportZoom] = useState(1);
+  const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
   // Writable: commitNodePosition and alignAllNodes move it ahead to the value they hand to
@@ -113,9 +119,12 @@ export function useFigureCanvas({
     () => presenceByPlace(state.nodes, presence, timeline, activeMomentId),
     [state.nodes, presence, timeline, activeMomentId],
   );
+  // The cards never get the zoom: the surface carries it as CSS variables, written from the
+  // board's own zoom (nodeZoom), so a step of the wheel inside a tier renders neither a card
+  // nor the board (T-372).
   const derivedNodes = useMemo(
-    () => createFigureFlowNodes(state.nodes, zoomTier, viewportZoom),
-    [state.nodes, zoomTier, viewportZoom],
+    () => createFigureFlowNodes(state.nodes, zoomTier),
+    [state.nodes, zoomTier],
   );
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
@@ -314,29 +323,35 @@ export function useFigureCanvas({
   const centerOnNode = useCallback((node: FigureNode) => {
     window.setTimeout(() => flow.current?.setCenter(node.x, node.y, { zoom: 1, duration: 350 }), 0);
   }, []);
+  const shiftViewport = useCallback((dy: number) => {
+    const instance = flow.current;
+    if (!instance || !dy) return;
+    const viewport = instance.getViewport();
+    instance.setViewport({ ...viewport, y: viewport.y - dy });
+  }, []);
 
   return {
     nodes,
     edges,
     zoomTier,
+    nodeZoom,
     snapToGrid,
     gridOverride,
     setSnapToGrid,
     addNode,
     alignAllNodes,
     centerOnNode,
+    shiftViewport,
     onConnect,
     onInit: (instance) => {
       flow.current = instance;
-      const zoom = instance.getZoom();
-      setViewportZoom(zoom);
-      setZoomTier(semanticZoomTier(zoom));
+      nodeZoom.set(instance.getZoom());
+      setZoomTier(semanticZoomTier(nodeZoom.current));
     },
     onMove: (viewport) => {
-      const zoom = Math.round(viewport.zoom * 100) / 100;
-      setViewportZoom((current) => (current === zoom ? current : zoom));
+      nodeZoom.set(roundedBoardZoom(viewport.zoom));
       setZoomTier((current) => {
-        const next = semanticZoomTier(zoom);
+        const next = semanticZoomTier(nodeZoom.current);
         return current === next ? current : next;
       });
     },

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from quiltor.application.document_wire_v1 import MAX_SAFE_REVISION
+from quiltor.application.errors import RequestInvalid
 from quiltor.application.manuscript_export import (
     DOCX_MEDIA_TYPE,
     EPUB_MEDIA_TYPE,
@@ -18,7 +19,7 @@ from quiltor.delivery.http.routes import Request, save
 def _payload(handler, *, download: bool = False) -> dict:
     try:
         payload = handler._read_json_body()
-    except (TypeError, ValueError) as error:
+    except RequestInvalid as error:
         raise InvalidExportRequest("Invalid export request.") from error
     keys = (
         {"preset", "revision", "sourceSha256", "acknowledgedWarnings"} if download else {"preset"}

@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import hostedFixture from "../../../../../contracts/fixtures/application-api/capabilities/hosted.v1.json";
-import { quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { CAPABILITIES_RETRY_MS, useCapabilities } from "./useCapabilities";
 
 afterEach(() => {
@@ -41,5 +41,170 @@ describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
     });
     expect(current).toHaveBeenCalledTimes(calls);
     unmount();
+  });
+
+  // An answered request may have refreshed the token: asking again on a timer would keep the
+  // session alive (D-722).
+  it.each([
+    ["an answer that is not v1", () => Promise.resolve(null)],
+    ["a server error", () => Promise.reject(new ApplicationGatewayError("boom", "internal"))],
+  ])("does not ask again on a timer after %s", async (_, answer) => {
+    vi.useFakeTimers();
+    const current = vi
+      .spyOn(quiltorClient.application.capabilities, "current")
+      .mockImplementation(answer);
+    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
+    const { unmount } = renderHook(() => useCapabilities());
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 3);
+    });
+    expect(current).toHaveBeenCalledTimes(1);
+    unmount();
+  });
+});
+
+describe("useCapabilities after an answered failure at start (F-584s8-1)", () => {
+  type Hook = { rerender: (props: { open: boolean }) => void };
+  const focus = () => window.dispatchEvent(new Event("focus"));
+  const visible = () => document.dispatchEvent(new Event("visibilitychange"));
+  const openDrawer = ({ rerender }: Hook) => rerender({ open: true });
+  const failure = (code: string, status: number) => () =>
+    Promise.reject(new ApplicationGatewayError("refused", code, { status }));
+  const notV1 = () => Promise.resolve(null);
+
+  function start(first: () => Promise<unknown>, multiUser: boolean) {
+    const answer = { instance: hostedFixture.instance, user: { serverAi: true } };
+    const current = vi
+      .spyOn(quiltorClient.application.capabilities, "current")
+      .mockImplementationOnce(first as typeof quiltorClient.application.capabilities.current)
+      .mockImplementation(async () => structuredClone(answer));
+    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({
+      ok: true,
+      multiUser,
+    } as Awaited<ReturnType<typeof quiltorClient.application.identity.current>>);
+    const hook = renderHook(({ open }) => useCapabilities(open), {
+      initialProps: { open: false },
+    });
+    return { current, hook };
+  }
+
+  it.each([
+    ["500, then focus", failure("unavailable", 500), true, focus],
+    ["429, then visible", failure("unknown", 429), true, visible],
+    ["an answer that is not v1, then the drawer", notV1, true, openDrawer],
+    ["500 without a session, then focus", failure("unavailable", 500), false, focus],
+  ] as const)("reads the instance on the next action: %s", async (_, first, multiUser, action) => {
+    const { current, hook } = start(first, multiUser);
+    await act(async () => {});
+    expect(hook.result.current.instance?.clientAi).toBeUndefined();
+    expect(current).toHaveBeenCalledTimes(1);
+
+    await act(async () => action(hook));
+    expect(hook.result.current.instance).toEqual(hostedFixture.instance);
+    expect(hook.result.current.user).toEqual({ serverAi: true });
+    expect(current).toHaveBeenCalledTimes(2);
+
+    // Known now: a later re-read leaves the instance as it is.
+    const known = hook.result.current.instance;
+    await act(async () => focus());
+    expect(current).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.instance).toBe(known);
+  });
+
+  it.each([
+    ["401", "unauthorized", 401],
+    ["404", "not_found", 404],
+  ])("does not ask again after a %s", async (_, code, status) => {
+    const { current, hook } = start(failure(code, status), true);
+    await act(async () => {});
+    await act(async () => focus());
+    await act(async () => openDrawer(hook));
+    expect(current).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the retry of an unreached server once an action brought the answer", async () => {
+    vi.useFakeTimers();
+    const { current, hook } = start(() => Promise.reject(new TypeError("Failed to fetch")), false);
+    await act(async () => {});
+    await act(async () => focus());
+    expect(hook.result.current.instance).toEqual(hostedFixture.instance);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 3);
+    });
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("useCapabilities when an action overtakes the start retry (F-584s10-1, F-584s11-1)", () => {
+  type Answer = Awaited<ReturnType<typeof quiltorClient.application.capabilities.current>>;
+  const focus = () => window.dispatchEvent(new Event("focus"));
+  const unreached = () => new TypeError("Failed to fetch");
+  const signedOut = () => new ApplicationGatewayError("refused", "unauthorized", { status: 401 });
+  const answer = (serverAi: boolean) =>
+    ({ instance: structuredClone(hostedFixture.instance), user: { serverAi } }) as Answer;
+
+  /** The start request reaches no server; every later request is settled by the test, in order. */
+  async function start() {
+    vi.useFakeTimers();
+    const requests: { resolve: (value: Answer) => void; reject: (error: Error) => void }[] = [];
+    const current = vi
+      .spyOn(quiltorClient.application.capabilities, "current")
+      .mockImplementationOnce(() => Promise.reject(unreached()))
+      .mockImplementation(
+        () => new Promise<Answer>((resolve, reject) => requests.push({ resolve, reject })),
+      );
+    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
+    const hook = renderHook(() => useCapabilities());
+    await act(async () => {});
+    expect(current).toHaveBeenCalledTimes(1);
+    return { current, hook, requests };
+  }
+
+  const wait = (ms: number) =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+
+  /** The retry is on its way (request 0) when the window gains focus (request 1). */
+  async function startWithRetryOnItsWay() {
+    const started = await start();
+    await wait(CAPABILITIES_RETRY_MS);
+    await act(async () => focus());
+    expect(started.current).toHaveBeenCalledTimes(3);
+    return started;
+  }
+
+  it("schedules no further retry once an action brought the answer", async () => {
+    const { current, hook, requests } = await startWithRetryOnItsWay();
+    await act(async () => requests[1]?.resolve(answer(true)));
+    await act(async () => requests[0]?.reject(unreached()));
+    await wait(CAPABILITIES_RETRY_MS * 3);
+    expect(current).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.instance).toEqual(hostedFixture.instance);
+  });
+
+  it("drops the waiting retry once an action met a 401", async () => {
+    const { current, requests } = await start();
+    await act(async () => focus());
+    await act(async () => requests[0]?.reject(signedOut()));
+    await wait(CAPABILITIES_RETRY_MS * 3);
+    expect(current).toHaveBeenCalledTimes(2);
+  });
+
+  it("schedules no further retry once an action met a 401", async () => {
+    const { current, requests } = await startWithRetryOnItsWay();
+    await act(async () => requests[1]?.reject(signedOut()));
+    await act(async () => requests[0]?.reject(unreached()));
+    await wait(CAPABILITIES_RETRY_MS * 3);
+    expect(current).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps what an action answered when the older start request answers late", async () => {
+    const { hook, requests } = await startWithRetryOnItsWay();
+    await act(async () => requests[1]?.resolve(answer(true)));
+    const known = hook.result.current.instance;
+    await act(async () => requests[0]?.resolve(answer(false)));
+    expect(hook.result.current.user).toEqual({ serverAi: true });
+    expect(hook.result.current.instance).toBe(known);
   });
 });

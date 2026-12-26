@@ -1,3 +1,4 @@
+import errno
 import io
 import json
 import os
@@ -7,6 +8,8 @@ import urllib.parse
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
+
+import _isolation  # noqa: F401
 
 from quiltor.delivery.http import errors as http_errors
 from quiltor.infrastructure.writing_assistance import LanguageToolManager
@@ -230,6 +233,35 @@ class GrammarRouteTests(unittest.TestCase):
         routes.check(Handler(), Request(path="/api/writing-assistance/check"), app)
         self.assertEqual(sent, ["writing_assistance.java_missing"])
 
+    def test_a_port_or_java_the_system_refuses_is_not_a_missing_consent(self):
+        from types import SimpleNamespace
+
+        from quiltor.delivery.http.routes import Request
+        from quiltor.delivery.http.routes import writing_assistance as routes
+
+        for error, expected in (
+            (PermissionError("not enabled"), (403, "writing_assistance.external_opt_in_required")),
+            (
+                PermissionError(errno.EACCES, "Permission denied", "java"),
+                (503, "writing_assistance.grammar_unavailable"),
+            ),
+        ):
+            with self.subTest(expected):
+                sent = []
+
+                def check(*_arguments, error=error):
+                    raise error
+
+                handler = SimpleNamespace(
+                    _read_json_body=lambda: {"language": "de-DE", "text": "Ein Satz."},
+                    send_api_error=lambda status, *, error_code, retryable=None, sent=sent: (
+                        sent.append((status, error_code))
+                    ),
+                )
+                app = SimpleNamespace(writing_assistance=SimpleNamespace(check=check))
+                routes.check(handler, Request(path="/api/writing-assistance/check"), app)
+                self.assertEqual(sent, [expected])
+
 
 class ExternalGrammarServerTests(unittest.TestCase):
     """QUILTOR_LANGUAGETOOL_URL with the opt-in replaces the local LanguageTool:
@@ -421,6 +453,30 @@ class SectionedGrammarCheckTests(unittest.TestCase):
             [issue["from"] for issue in result["issues"]], self._utf16_offsets(text, "ein Brief")
         )
         self.assertEqual(result["issues"][0]["from"], len(first) + 2)
+
+    def test_a_match_at_the_very_end_counts_in_utf16_units(self):
+        # The emoji is two UTF-16 units: the match ends at unit 12 of a text of 11 characters.
+        text = "\U0001f30a ein Brief"
+        issues = self._check(text, "ein Brief")["issues"]
+        self.assertEqual([(issue["from"], issue["to"]) for issue in issues], [(3, 12)])
+
+    def test_a_match_past_the_end_is_dropped(self):
+        reply = {"matches": [{"offset": 3, "length": length} for length in (9, 10)]}
+        with (
+            patch.dict(os.environ, self.ENABLED, clear=False),
+            patch("urllib.request.urlopen", return_value=_Response(json.dumps(reply).encode())),
+        ):
+            issues = self.manager.check("de-DE", "\U0001f30a ein Brief", [])["issues"]
+        self.assertEqual([issue["to"] for issue in issues], [12])
+
+    def test_a_lone_surrogate_never_reaches_the_server(self):
+        with (
+            patch.dict(os.environ, self.ENABLED, clear=False),
+            patch("urllib.request.urlopen") as request,
+            self.assertRaises(UnicodeEncodeError),
+        ):
+            self.manager.check("de-DE", "ein \ud83c Brief", [])
+        request.assert_not_called()
 
     def test_one_failed_section_fails_the_whole_check(self):
         text = ("Satz. " * 3_000 + "\n\n") * 3

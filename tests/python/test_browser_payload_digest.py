@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 TOOLING = Path(__file__).resolve().parents[2] / "distribution" / "tooling"
 sys.path.insert(0, str(TOOLING))
 

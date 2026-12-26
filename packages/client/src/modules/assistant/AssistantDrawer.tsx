@@ -12,10 +12,12 @@ import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
+import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAssistantConversation } from "./useAssistantConversation";
+import { useAssistantUsage } from "./useAssistantUsage";
 import "./AssistantDrawer.css";
 
 export function AssistantDrawer({
@@ -87,6 +89,7 @@ export function AssistantDrawer({
     dismiss,
     edit,
     classifyClaim,
+    chooseCandidate,
     clear,
   } = useAssistantConversation({
     worldId,
@@ -96,6 +99,9 @@ export function AssistantDrawer({
     onBeforeSend,
     t,
   });
+
+  // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
+  const usage = useAssistantUsage(open, sending);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: New entries intentionally trigger scrolling to the ref target.
   useEffect(() => {
@@ -110,6 +116,11 @@ export function AssistantDrawer({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, []);
+
+  // Opening it is worth asking whether a missing GPU is back (T-448).
+  useEffect(() => {
+    if (open) gpuOccasion();
+  }, [open]);
 
   // Closing the assistant discards an open chapter picker and, as it did before the edit
   // moved up here, an open proposal edit.
@@ -158,7 +169,8 @@ export function AssistantDrawer({
 
   const content = (
     <>
-      <header>
+      {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; in the compact sheet it would be a page banner (T-452). */}
+      <header role="presentation">
         <div>
           <Sparkles />
           <span>
@@ -194,6 +206,7 @@ export function AssistantDrawer({
         installProgressId={installProgressId}
         onRetry={checkStatus}
         onInstall={startInstall}
+        usage={usage}
       />
       <section className="assistant-world-update" aria-label={t("updateWorldFromManuscript")}>
         <div>
@@ -255,6 +268,7 @@ export function AssistantDrawer({
           setProposalEdit({ entryId, index, draft: structuredClone(proposal) })
         }
         onClassifyClaim={classifyClaim}
+        onChooseCandidate={chooseCandidate}
       />
       {proposalEdit && entries.some((entry) => entry.id === proposalEdit.entryId) && (
         <AssistantProposalEditor
@@ -301,6 +315,8 @@ export function AssistantDrawer({
       open={open}
       label={t("localAssistant")}
       className="assistant-drawer-sheet"
+      // Modal only because it covers a compact screen: undo still reaches the world (D-546).
+      passesWorkspaceKeys
       onClose={onClose}
     >
       <div className={className}>{content}</div>

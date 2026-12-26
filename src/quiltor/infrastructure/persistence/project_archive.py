@@ -10,7 +10,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, cast
 
 from quiltor.application.document_wire_v1 import (
@@ -28,6 +28,7 @@ from quiltor.application.project_transfer import (
     UnsupportedProjectArchive,
 )
 from quiltor.application.worlds import WorldSummary
+from quiltor.application.worlds.errors import ConflictingWorldRequest, WorldRequestClaimed
 from quiltor.domain.manuscript import story_time_anchor_issue
 from quiltor.domain.story_world.map_dimensions import map_image_ids, with_map_dimensions
 from quiltor.domain.story_world.place_map_image import MAX_IMAGE_BYTES, UnsupportedImage, identify
@@ -36,6 +37,7 @@ from quiltor.domain.storyboard.element_notes import (
     discarded_protocol,
     move_reference_notes,
 )
+from quiltor.infrastructure.importing.archive_members import safe_member
 from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
 from quiltor.infrastructure.persistence.sqlite import (
     manuscript,
@@ -48,6 +50,14 @@ from quiltor.infrastructure.persistence.sqlite import (
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.migrations import DISCARDED_NOTES_META_KEY
+from quiltor.infrastructure.persistence.world_request import (
+    SCOPE_PROJECT,
+    find_requested_world,
+    fingerprint_of,
+    publish_exclusively,
+    request_world_id,
+    stamp_requested_world,
+)
 
 MAX_EXPANDED_BYTES = 128 * 1024 * 1024
 MAX_MEMBERS = 256
@@ -189,12 +199,23 @@ class SQLiteProjectTransferRepository:
     def preview(self, archive: bytes) -> ProjectTransferPreview:
         return validate_archive(archive).preview()
 
-    def import_archive(self, archive: bytes, owner_sub: str) -> WorldSummary:
+    def import_archive(
+        self, archive: bytes, owner_sub: str, request_key: str | None = None
+    ) -> WorldSummary:
+        """Make a new world of the archive. With a `request_key` the world's id follows from
+        the account and the key, so the repeat of a request whose answer was lost meets the
+        world the first one made (T-431); without one, every call makes a world of its own."""
         validated = validate_archive(archive)
         self.paths.worlds.mkdir(parents=True, exist_ok=True)
-        world_id = uuid.uuid4().hex
+        fingerprint = archive_fingerprint(archive)
+        if request_key is None:
+            world_id = uuid.uuid4().hex
+            staged = self.paths.worlds / f".{world_id}.importing.sqlite3"
+        else:
+            world_id = request_world_id(owner_sub, SCOPE_PROJECT, request_key)
+            staged = self.paths.worlds / f".{world_id}.{uuid.uuid4().hex}.importing.sqlite3"
         final = world_catalog.world_db_path(world_id, paths=self.paths)
-        staged = self.paths.worlds / f".{world_id}.importing.sqlite3"
+        published = True
         try:
             schema.initialize(staged)
             story_world.save(validated.figures, db_path=staged)
@@ -228,23 +249,71 @@ class SQLiteProjectTransferRepository:
                     )
                 database.execute("DELETE FROM meta WHERE key='backup_endpoint'")
                 database.execute("DELETE FROM meta WHERE key='deleted_at'")
+                database.execute("DELETE FROM meta WHERE key='purge_started'")
+                if request_key is not None:
+                    stamp_requested_world(database, SCOPE_PROJECT, request_key, fingerprint)
             _verify_staged(staged)
             with connection(staged) as database:
                 database.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            os.replace(staged, final)
-        except (InvalidProjectArchive, InvalidProjectAsset):
+            if request_key is None:
+                os.replace(staged, final)
+            else:
+                try:
+                    published = publish_exclusively(staged, final)
+                except WorldRequestClaimed:
+                    # Without hard links another publisher holds the claim; it may have
+                    # finished meanwhile, so look for its world before giving up.
+                    published = False
+        except (
+            InvalidProjectArchive,
+            InvalidProjectAsset,
+            ConflictingWorldRequest,
+            WorldRequestClaimed,
+        ):
             raise
         except Exception as error:
             raise ProjectPublicationFailed("Could not publish the imported project.") from error
         finally:
             for candidate in (Path(f"{staged}-wal"), Path(f"{staged}-shm"), staged):
                 candidate.unlink(missing_ok=True)
+        if not published:
+            found = find_requested_world(
+                self.paths, owner_sub, SCOPE_PROJECT, cast(str, request_key), fingerprint
+            )
+            if found is None:  # it was there a moment ago and is gone again
+                raise WorldRequestClaimed(
+                    "The world of this request disappeared while it was made."
+                )
+            return WorldSummary(
+                id=found["id"],
+                title=found["title"],
+                backup_url="",
+                updated=found["updated"],
+            )
         return WorldSummary(
             id=world_id,
             title=validated.title,
             backup_url="",
             updated=datetime.now(UTC).isoformat(),
         )
+
+    def find_requested(
+        self, owner_sub: str, archive: bytes, request_key: str
+    ) -> WorldSummary | None:
+        """The world an earlier call with this key made, before anything is checked or made.
+        ConflictingWorldRequest when the key belongs to another archive."""
+        found = find_requested_world(
+            self.paths, owner_sub, SCOPE_PROJECT, request_key, archive_fingerprint(archive)
+        )
+        if found is None:
+            return None
+        return WorldSummary(
+            id=found["id"], title=found["title"], backup_url="", updated=found["updated"]
+        )
+
+
+def archive_fingerprint(archive: bytes) -> str:
+    return fingerprint_of(hashlib.sha256(archive).hexdigest())
 
 
 def _size_imported_maps(staged: Path) -> None:
@@ -274,7 +343,7 @@ def validate_archive(payload: bytes) -> ValidatedArchive:
         for member in members:
             if member.flag_bits & 0x1:
                 raise InvalidProjectArchive("Encrypted project archives are not supported.")
-            if not _safe_member(member.filename) or member.is_dir():
+            if not safe_member(member.filename) or member.is_dir():
                 raise InvalidProjectArchive("Project archive contains an unsafe member name.")
             expanded += member.file_size
             if expanded > MAX_EXPANDED_BYTES:
@@ -465,13 +534,6 @@ def _strict_json(payload: bytes) -> Any:
         )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise InvalidProjectArchive("Project manifest is not valid UTF-8 JSON.") from error
-
-
-def _safe_member(name: str) -> bool:
-    if not name or "\\" in name or name.startswith("/"):
-        return False
-    path = PurePosixPath(name)
-    return not path.is_absolute() and all(part not in {"", ".", ".."} for part in path.parts)
 
 
 def _validate_image(payload: bytes, expected_id: str):

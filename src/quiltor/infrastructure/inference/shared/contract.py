@@ -21,6 +21,9 @@ DEFAULT_CHAT_TIMEOUT_SECONDS = 600
 # An external provider's error body is cut to this much: enough for its message, not enough to
 # carry a pasted request back into a log line (T-58 P5).
 EXTERNAL_ERROR_DETAIL_CHARS = 300
+# The part of llama-server's 500 that names its own output parser: "The model produced output
+# that does not match the expected peg-native format" (b10430 and b12359, T-399).
+PEG_FORMAT_MARKER = "peg-native format"
 
 
 # How much of an error body is read at all, and how long a field taken from it may be.
@@ -33,7 +36,9 @@ class InferenceHTTPError(RuntimeError):
 
     `error_type`, `error_code`, `param` and `upstream_code` are the error as local-ai-contract
     3.3 normalises it (see `normalise_error`); all of them are None when the server sent no
-    envelope. `detail` stays the raw, redacted and cut text.
+    envelope. `detail` stays the raw, redacted and cut text. `inside_success` marks an error
+    object inside an HTTP 200 answer: `status` is then made up, and the server may have
+    processed the request (T-584).
     """
 
     def __init__(
@@ -46,6 +51,7 @@ class InferenceHTTPError(RuntimeError):
         error_code: str | None = None,
         param: str | None = None,
         upstream_code: str | None = None,
+        inside_success: bool = False,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -54,6 +60,7 @@ class InferenceHTTPError(RuntimeError):
         self.error_code = error_code
         self.param = param
         self.upstream_code = upstream_code
+        self.inside_success = inside_success
 
 
 @dataclass(frozen=True)
@@ -159,6 +166,15 @@ def _http_error(exc: urllib.error.HTTPError, api_key: str | None, what: str) -> 
     message = f"{what} responded with HTTP {exc.code}: {detail}"
     if error.code == "context_too_large" and exc.code == 400:
         return InferenceContextTooLargeError(message)
+    if exc.code == 500 and PEG_FORMAT_MARKER in body:
+        # llama-server could not parse what the model wrote -- in the tool step a finished step
+        # followed by endless closing brackets (F-R2-1, T-399). That is an invalid structured
+        # answer, the same class a `length` answer ends in once growing the budget did not
+        # help, so the callers' own repair path (the tool loop's second chance) takes it. More
+        # output budget is not tried: the step was complete, the budget is not the cause.
+        return InferenceValidationError(
+            "The local model's answer did not match its server's output format (peg-native)."
+        )
     return InferenceHTTPError(
         message,
         exc.code,
@@ -256,6 +272,7 @@ def _read_choice(result: Any, *, strict_local: bool) -> tuple[str, str]:
             error_code=error.code,
             param=error.param,
             upstream_code=error.upstream_code,
+            inside_success=True,
         )
     invalid = InferenceValidationError(
         "The local model did not return a valid structured response."
@@ -281,7 +298,6 @@ def _read_choice(result: Any, *, strict_local: bool) -> tuple[str, str]:
 def invoke_chat(
     url: str,
     payload: dict[str, Any],
-    timeout: int | float | None = None,
     include_metadata: bool = False,
     api_key: str | None = None,
     strict_local: bool = False,
@@ -297,7 +313,7 @@ def invoke_chat(
     may grow the output limit and ask again.
     """
 
-    effective_timeout = timeout if timeout is not None else chat_timeout_seconds()
+    timeout = chat_timeout_seconds()
 
     request = urllib.request.Request(
         f"{url}/v1/chat/completions",
@@ -308,7 +324,7 @@ def invoke_chat(
     started = time.monotonic()
 
     try:
-        with _authorized_open(request, effective_timeout, api_key) as response:
+        with _authorized_open(request, timeout, api_key) as response:
             result = json.loads(response.read())
 
         content, finish_reason = _read_choice(result, strict_local=strict_local)
@@ -318,12 +334,12 @@ def invoke_chat(
         raise _http_error(exc, api_key, "The local model") from exc
 
     except TimeoutError as exc:
-        raise InferenceTimeoutError(effective_timeout) from exc
+        raise InferenceTimeoutError(timeout) from exc
 
     except urllib.error.URLError as exc:
         # urllib may wrap the actual socket timeout inside URLError.reason.
         if isinstance(exc.reason, TimeoutError):
-            raise InferenceTimeoutError(effective_timeout) from exc
+            raise InferenceTimeoutError(timeout) from exc
 
         raise InferenceUnavailableError(f"The local model is unreachable: {exc.reason}") from exc
 

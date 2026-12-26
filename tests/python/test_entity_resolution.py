@@ -4,6 +4,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.story_world import StoryWorldUseCases
 from quiltor.domain.story_world.entity_resolution import (
     name_distance,

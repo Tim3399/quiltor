@@ -112,6 +112,13 @@ describe("WorldGate", () => {
     expect(screen.queryByLabelText("Cloud-Backup (optional)")).not.toBeInTheDocument();
   });
 
+  it("lets a world's date line break instead of ending in an ellipsis (T-444)", () => {
+    renderGate([world("paper")]);
+
+    const card = screen.getByText(/Zuletzt geändert/).closest(".selection-card");
+    expect(card).toHaveClass("selection-card--wrap-description");
+  });
+
   it("offers an explicit close action in the creation sheet", () => {
     renderGate([]);
     fireEvent.click(screen.getByRole("button", { name: "Neue Welt" }));
@@ -195,7 +202,8 @@ describe("WorldGate", () => {
         try {
           fireEvent.pointerDown(purge, { pointerId: 1 });
           await vi.advanceTimersByTimeAsync(1600);
-          expect(onPurge).toHaveBeenCalledWith("paper");
+          // The trash entry it was asked for goes along (D-410).
+          expect(onPurge).toHaveBeenCalledWith("paper", "2026-08-24T12:00:00Z");
         } finally {
           vi.useRealTimers();
         }
@@ -239,6 +247,114 @@ describe("WorldGate", () => {
     expect(onRestore).toHaveBeenCalledWith("paper");
   });
 
+  describe("a world whose file another program holds (T-522)", () => {
+    const held = "Wird gerade von einem anderen Programm benutzt";
+
+    it("says so in the list, opens, and offers neither to delete nor to restore", async () => {
+      const { onOpen } = renderGate([{ ...world("h", "Gehalten"), held: true }]);
+      expect(screen.getByText(held)).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /Löschen|löschen|Wiederherstellen/ })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: `Gehalten – ${held} – Welt öffnen` }));
+      await waitFor(() => expect(onOpen).toHaveBeenCalledWith("h"));
+    });
+
+    it("says so in the trash, where nothing can be done with it until it is free", () => {
+      const deletedAt = "2026-08-24T12:00:00Z";
+      renderGate([], {
+        trash: [
+          { ...world("h", "Gehalten"), deletedAt, held: true },
+          { ...world("f", "Frei"), deletedAt },
+        ],
+        onLoadTrash: vi.fn().mockResolvedValue(undefined),
+        onRestore: vi.fn().mockResolvedValue(undefined),
+        onPurge: vi.fn().mockResolvedValue(undefined),
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Papierkorb" }));
+      const [first, second] = within(
+        screen.getByRole("dialog", { name: "Papierkorb" }),
+      ).getAllByRole("listitem");
+      expect(within(first).getByText(held)).toBeInTheDocument();
+      for (const name of ["Wiederherstellen", "Endgültig löschen"]) {
+        expect(within(first).getByRole("button", { name })).toBeDisabled();
+        expect(within(second).getByRole("button", { name })).toBeEnabled();
+      }
+      expect(within(second).queryByText(held)).toBeNull();
+    });
+  });
+
+  describe("a permanent removal that stopped halfway (T-435)", () => {
+    const trashed = (id: string, extra: Partial<WorldInfo> = {}) => ({
+      ...world(id, `Welt ${id}`),
+      deletedAt: "2026-08-24T12:00:00Z",
+      ...extra,
+    });
+    const openTrash = () => fireEvent.click(screen.getByRole("button", { name: "Papierkorb" }));
+
+    it("marks the trash row of a world whose removal was interrupted, and only that one", () => {
+      renderGate([], {
+        trash: [trashed("a", { purgeStarted: true }), trashed("b")],
+        onLoadTrash: vi.fn().mockResolvedValue(undefined),
+        onRestore: vi.fn().mockResolvedValue(undefined),
+        onPurge: vi.fn().mockResolvedValue(undefined),
+      });
+      openTrash();
+
+      const [first, second] = within(
+        screen.getByRole("dialog", { name: "Papierkorb" }),
+      ).getAllByRole("listitem");
+      expect(within(first).getByText("Löschen wurde abgebrochen")).toBeInTheDocument();
+      expect(within(second).queryByText("Löschen wurde abgebrochen")).not.toBeInTheDocument();
+      // Both ways stay open.
+      expect(within(first).getByRole("button", { name: "Wiederherstellen" })).toBeEnabled();
+      expect(within(first).getByRole("button", { name: "Endgültig löschen" })).toBeEnabled();
+    });
+
+    it("says that the removal had begun in the answer that took it back, once", async () => {
+      const onRestore = vi.fn().mockResolvedValue({ purgeInterrupted: true });
+      renderGate([], {
+        trash: [trashed("a", { purgeStarted: true })],
+        onLoadTrash: vi.fn().mockResolvedValue(undefined),
+        onRestore,
+        onPurge: vi.fn().mockResolvedValue(undefined),
+      });
+      openTrash();
+      expect(screen.queryByText(/Das endgültige Löschen war schon begonnen/)).toBeNull();
+
+      fireEvent.click(screen.getByRole("button", { name: "Wiederherstellen" }));
+
+      expect(await screen.findByRole("status")).toHaveTextContent(
+        "Die Welt ist wieder da. Das endgültige Löschen war schon begonnen: Der Text ist vollständig, ältere Versionen und Sicherungen können fehlen.",
+      );
+    });
+
+    it("says nothing special when the world was only in the trash", async () => {
+      const onRestore = vi.fn().mockResolvedValue({ purgeInterrupted: false });
+      renderGate([], {
+        trash: [trashed("a")],
+        onLoadTrash: vi.fn().mockResolvedValue(undefined),
+        onRestore,
+        onPurge: vi.fn().mockResolvedValue(undefined),
+      });
+      openTrash();
+      fireEvent.click(screen.getByRole("button", { name: "Wiederherstellen" }));
+      await waitFor(() => expect(onRestore).toHaveBeenCalledWith("a"));
+      expect(screen.queryByText(/Das endgültige Löschen war schon begonnen/)).toBeNull();
+    });
+
+    it("says nothing when the restore failed", async () => {
+      const onRestore = vi.fn().mockRejectedValue(new Error("kaputt"));
+      renderGate([], {
+        trash: [trashed("a", { purgeStarted: true })],
+        onLoadTrash: vi.fn().mockResolvedValue(undefined),
+        onRestore,
+        onPurge: vi.fn().mockResolvedValue(undefined),
+      });
+      openTrash();
+      fireEvent.click(screen.getByRole("button", { name: "Wiederherstellen" }));
+      await waitFor(() => expect(onRestore).toHaveBeenCalled());
+      expect(screen.queryByText(/Das endgültige Löschen war schon begonnen/)).toBeNull();
+    });
+  });
   it("shows loading, empty, and error trash states", () => {
     const callbacks = {
       onLoadTrash: vi.fn().mockResolvedValue(undefined),

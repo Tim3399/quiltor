@@ -56,10 +56,6 @@ COVERAGE: dict[str, tuple[str, tuple[str, ...]]] = {
         "backend",
         ("run: python -m unittest discover -s tests/python -t tests/python -v",),
     ),
-    "CLI host suite with declared dependencies": (
-        "backend",
-        ('run: python -m unittest discover -s tests/python -t tests/python -p "test_cli_*.py" -v',),
-    ),
     "Repository formatting": ("frontend", ("run: npm run check",)),
     "Portable core formatting": ("portable-core", ("run: cargo --locked fmt --check",)),
     "Portable core lints": (
@@ -380,6 +376,9 @@ def _run_browser_suite(repo_root: Path, *, python: str, npm: str) -> None:
     try:
         server_environment = os.environ.copy()
         server_environment["QUILTOR_DATA_DIR"] = str(data_directory)
+        # Settings and sign-ins too; a model folder of this machine is not the run's to touch.
+        server_environment["QUILTOR_HOME"] = str(data_directory)
+        server_environment.pop("QUILTOR_MODELS_DIR", None)
         # Product/design browser gates do not exercise a real model. An explicit
         # endpoint uses the existing external-runtime contract and prevents a
         # checkout's installed multi-gigabyte model from starting in the preflight.
@@ -740,22 +739,6 @@ def run_preflight(repo_root: Path = REPO_ROOT, *, scope: str = "full") -> None:
                     "assert tuple(map(int, version('typer').split('.')[:2])) >= (0, 12), "
                     "'typer>=0.12 is required'"
                 ),
-            ],
-        ),
-        (
-            "CLI host suite with declared dependencies",
-            [
-                python,
-                "-m",
-                "unittest",
-                "discover",
-                "-s",
-                "tests/python",
-                "-t",
-                "tests/python",
-                "-p",
-                "test_cli_*.py",
-                "-v",
             ],
         ),
         ("Repository formatting", [npm, "run", "check:format"]),

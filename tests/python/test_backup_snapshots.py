@@ -1,16 +1,20 @@
 """Local version history (src/quiltor/infrastructure/backup/snapshots.py) and the upload
 protocol -- in particular the behaviour the History dialog depends on."""
 
+import hashlib
 import json
 import sqlite3
 import tempfile
 import unittest
+import zlib
 from contextlib import closing
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import Mock, patch
+
+import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import (
     MANIFEST_FIELDS,
@@ -26,6 +30,7 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.history import HistoryRevisionNotFound
+from quiltor.application.server_time import wire_time
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.snapshots import SNAPSHOT_KINDS, BackupContext
 
@@ -63,7 +68,7 @@ class SnapshotStoreCase(unittest.TestCase):
         ctx: BackupContext,
         chapter_id: str,
         title: str,
-        body: str,
+        body: str | bytes,
         position: int,
     ) -> None:
         with closing(sqlite3.connect(ctx.database)) as database, database:
@@ -95,6 +100,56 @@ class SnapshotStoreCase(unittest.TestCase):
             )
 
 
+class HeldBlobTest(SnapshotStoreCase):
+    """Two processes store the same blob at once; Windows refuses the second rename (T-461)."""
+
+    def _write_while(self, left_by_the_other: bytes | None) -> tuple[BackupContext, str, Path]:
+        ctx = self._world("w1")
+        payload = b"the same text"
+        digest = hashlib.sha256(payload).hexdigest()
+        target = self.store._blob_path(ctx, digest)
+
+        def refuse(_staged: Path, _target: Path) -> None:
+            if left_by_the_other is not None:
+                target.write_bytes(left_by_the_other)
+            raise PermissionError(13, "Access is denied")
+
+        with patch.object(Path, "replace", autospec=True, side_effect=refuse):
+            try:
+                self.assertEqual(self.store._write_blob(ctx, payload), digest)
+            finally:
+                self.assertEqual(list(target.parent.glob(".quiltor-blob-*")), [])
+        return ctx, digest, target
+
+    def test_a_blob_the_other_process_stored_is_stored(self):
+        ctx, digest, _ = self._write_while(zlib.compress(b"the same text"))
+        self.assertEqual(self.store._read_blob(ctx, digest), b"the same text")
+
+    def test_a_refused_blob_that_is_not_there_stays_an_error(self):
+        self.assertRaises(PermissionError, self._write_while, None)
+
+    def test_a_blob_that_does_not_hold_its_content_is_damaged(self):
+        ctx = self._world("w1")
+        digest = self.store._write_blob(ctx, b"the text")
+        for name, stored in (
+            ("not packed", b"garbage"),
+            ("other content", zlib.compress(b"other content")),
+        ):
+            with self.subTest(name):
+                self.store._blob_path(ctx, digest).write_bytes(stored)
+                with self.assertRaises(BackupContractError) as refused:
+                    self.store._read_blob(ctx, digest)
+                self.assertEqual(refused.exception.code, "backup_content_integrity")
+
+    def test_a_blob_is_not_looked_up_by_a_name_that_is_no_digest(self):
+        with self.assertRaises(BackupContractError) as refused:
+            self.store._blob_path(self._world("w1"), "not-a-digest")
+        self.assertEqual(refused.exception.code, "backup_content_integrity")
+
+    def test_a_refused_blob_with_other_content_stays_an_error(self):
+        self.assertRaises(PermissionError, self._write_while, zlib.compress(b"damaged"))
+
+
 class SnapshotStoreTest(SnapshotStoreCase):
     # ------------------------------------------------------------ basic flow
 
@@ -108,6 +163,28 @@ class SnapshotStoreTest(SnapshotStoreCase):
         self.assertEqual(configured["endpoint"], "https://backup.example.com")
         self.assertIsNone(configured["lastSuccessfulTransfer"])
         self.assertIsNone(configured["transferredSnapshotId"])
+
+    def test_status_names_what_was_added_changed_and_removed(self):
+        ctx = self._world("world-a")
+        self._write(ctx, "old chapter")
+        (ctx.profiles / "01 - Gone.md").write_text("gone", encoding="utf-8")
+        (ctx.profiles / "02 - Stays.md").write_text("stays", encoding="utf-8")
+        self.store.commit(ctx, "first", push=False)
+        self._write(ctx, "changed chapter")
+        self._write(ctx, "new chapter", "02 - Neu.md")
+        (ctx.profiles / "01 - Gone.md").unlink()
+
+        status = self.store.status(ctx)
+
+        self.assertEqual(
+            status["changes"],
+            [
+                "M  manuscripts/01 - Kapitel.md",
+                "A  manuscripts/02 - Neu.md",
+                "D  profiles/01 - Gone.md",
+            ],
+        )
+        self.assertEqual(status["changeCount"], 3)
 
     def test_collect_releases_the_source_database(self):
         ctx = self._world("world-a")
@@ -559,6 +636,42 @@ class SnapshotStoreTest(SnapshotStoreCase):
         self.store.commit(ctx, "Altformat", push=False)
 
         comparison = self.store.chapter_comparison(ctx, "HEAD", "chapter-stable")
+
+        self.assertEqual(
+            comparison["selected"],
+            {"available": False, "exists": False, "text": "", "marks": []},
+        )
+
+    def test_chapter_comparison_knows_that_nothing_was_before_the_first_version(self):
+        ctx = self._world("world-a")
+        self._write_chapter_row(ctx, "chapter-stable", "Kapitel", "Text.", 0)
+        self.store.commit(ctx, "Erste", push=False)
+
+        comparison = self.store.chapter_comparison(ctx, "HEAD", "chapter-stable")
+
+        self.assertEqual(comparison["selected"]["text"], "Text.")
+        self.assertEqual(
+            comparison["previous"],
+            {"available": True, "exists": False, "text": "", "marks": []},
+        )
+
+    def test_chapter_comparison_marks_a_body_that_is_no_text_unavailable(self):
+        ctx = self._world("world-a")
+        self._write_chapter_row(ctx, "chapter-stable", "Kapitel", b"\x00\x01", 0)
+        self.store.commit(ctx, "Kein Text", push=False)
+
+        self.assertEqual(
+            self.store.chapter_comparison(ctx, "HEAD", "chapter-stable")["selected"],
+            {"available": False, "exists": False, "text": "", "marks": []},
+        )
+
+    def test_chapter_comparison_marks_a_database_sqlite_cannot_read_unavailable(self):
+        ctx = self._world("world-a")
+        self._write_chapter_row(ctx, "chapter-stable", "Kapitel", "Text.", 0)
+        self.store.commit(ctx, "Erste", push=False)
+
+        with patch.object(sqlite3, "connect", side_effect=sqlite3.DatabaseError("malformed")):
+            comparison = self.store.chapter_comparison(ctx, "HEAD", "chapter-stable")
 
         self.assertEqual(
             comparison["selected"],
@@ -1181,7 +1294,10 @@ class ChapterTimelineTest(SnapshotStoreCase):
 
         dates = [entry["date"] for entry in store.chapter_timeline(ctx, self.CHAPTER)["entries"]]
 
-        self.assertEqual(dates, ["2026-11-07T18:16:00", "2026-11-01T21:40:00"])
+        # Stored naive, handed out with the server's offset (F-R2-2).
+        self.assertEqual(
+            dates, [wire_time("2026-11-07T18:16:00"), wire_time("2026-11-01T21:40:00")]
+        )
 
     # (9)
     def test_a_parent_missing_on_this_machine_is_unknown(self):

@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.server_time import wire_time
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 
 
@@ -56,7 +57,7 @@ def list_interactions(
     return [
         {
             "id": row["id"],
-            "createdAt": row["created_at"],
+            "createdAt": wire_time(row["created_at"]),
             "question": row["question"],
             "response": json.loads(row["response_json"]) if row["response_json"] else None,
             "status": row["status"],

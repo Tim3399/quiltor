@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { syncAvailability } from "./support/device-sync";
 import { createTestWorld, expect, test } from "./support/world-fixture";
@@ -21,11 +21,45 @@ async function openWorld(page: Page, title: string, body = "Der Morgen lag still
   return world;
 }
 
+// Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
+// notice only follows the read. Those run behind the dialog's own reads, which share the server's
+// one lock: on a slow runner the comparison alone took 4.9 s, so the test waits for the server's
+// answers instead of a fixed 5 s window and then expects the notice straight away
+// (D-CI-49641840292-1, T-243).
+async function holdVersion(page: Page, dialog: Locator) {
+  const snapshot = page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === "/api/backup",
+  );
+  // The list may still be loading from opening the dialog; only a read sent after the
+  // snapshot answered is the one the notice waits for.
+  let answered = false;
+  void snapshot.then(() => {
+    answered = true;
+  });
+  const listed = page.waitForRequest(
+    (request) =>
+      answered && request.method() === "GET" && new URL(request.url()).pathname === "/api/history",
+  );
+  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
+  expect((await snapshot).ok()).toBeTruthy();
+  const read = await (await listed).response();
+  expect(read?.ok()).toBeTruthy();
+}
+
 async function openFromMenu(page: Page) {
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
   await expect(dialog).toBeVisible();
+  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
+  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
+  // came to rest near y=670, and nothing was selected.
+  await dialog.evaluate((sheet) =>
+    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+  );
+  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
+  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
   return dialog;
 }
 
@@ -65,7 +99,7 @@ test("A held version restores the exact earlier text and keeps the state it repl
   );
   await expect(dialog.getByRole("checkbox")).toHaveCount(0);
   await dialog.getByLabel("Was hat sich geändert?").fill("Hafen am Morgen");
-  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
+  await holdVersion(page, dialog);
   await expect(dialog).toContainText("Version festgehalten.");
   const states = dialog.getByRole("navigation", { name: "Stände" });
   const held = states.getByRole("button", { name: /· Hafen am Morgen/ });
@@ -73,7 +107,7 @@ test("A held version restores the exact earlier text and keeps the state it repl
   // Holding on again without a change records nothing, says so and keeps the note.
   const stateCount = await states.getByRole("button").count();
   await dialog.getByLabel("Was hat sich geändert?").fill("Nochmal");
-  await dialog.getByRole("button", { name: "Version festhalten", exact: true }).click();
+  await holdVersion(page, dialog);
   await expect(dialog).toContainText("Seit der letzten Version hat sich nichts geändert.");
   await expect(dialog.getByLabel("Was hat sich geändert?")).toHaveValue("Nochmal");
   await expect(states.getByRole("button")).toHaveCount(stateCount);

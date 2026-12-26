@@ -18,6 +18,15 @@ class PublicWorld(TypedDict):
     deletedAt: NotRequired[str]
     origin: NotRequired[str]
     preview: NotRequired[bool]
+    # In the trash and its permanent removal has begun and stopped: its text is whole, older
+    # versions and backups may be missing (T-435).
+    purgeStarted: NotRequired[bool]
+    # Its file is no readable database: it cannot be opened, only restored or removed (T-439-2).
+    damaged: NotRequired[bool]
+    # Damaged, and there is a local backup or a version to restore it from.
+    restorable: NotRequired[bool]
+    # Another program holds its file right now: it may be opened, nothing else (T-522).
+    held: NotRequired[bool]
 
 
 @dataclass(frozen=True)
@@ -31,6 +40,10 @@ class WorldSummary:
     origin: str = ""
     # Still an unchanged preview of the example world: hidden from the list until a change.
     preview: bool = False
+    purge_started: bool = False
+    damaged: bool = False
+    restorable: bool = False
+    held: bool = False
 
     def public(self) -> PublicWorld:
         result: PublicWorld = {
@@ -45,7 +58,26 @@ class WorldSummary:
             result["origin"] = self.origin
         if self.preview:
             result["preview"] = True
+        if self.purge_started:
+            result["purgeStarted"] = True
+        if self.damaged:
+            result["damaged"] = True
+            result["restorable"] = self.restorable
+        if self.held:
+            result["held"] = True
         return result
+
+
+@dataclass(frozen=True)
+class WorldRestore:
+    """What restoring a world did: `changed` is false when it was not in the trash already.
+    `purge_interrupted` is true for the one call that took a begun permanent removal back."""
+
+    changed: bool
+    purge_interrupted: bool = False
+
+    def __bool__(self) -> bool:
+        return self.changed
 
 
 @dataclass(frozen=True)
@@ -59,4 +91,4 @@ class OpenedWorld:
     paths: WorldPaths
 
 
-__all__ = ["OpenedWorld", "PublicWorld", "WorldPaths", "WorldSummary"]
+__all__ = ["OpenedWorld", "PublicWorld", "WorldPaths", "WorldRestore", "WorldSummary"]

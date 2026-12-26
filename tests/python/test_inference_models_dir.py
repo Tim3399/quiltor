@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference import installer
 from quiltor.infrastructure.inference.engine import LocalInferenceEngine
 from quiltor.infrastructure.inference.model_store import ModelsDirError, model_store
@@ -173,13 +175,9 @@ class ModelsDirTests(unittest.TestCase):
         self.assertFalse(status["available"])
         self.assertIn(str(missing), status["reason"])
 
-    def test_a_missing_folder_reads_as_not_configured_and_ensure_installed_says_why(self):
-        missing = self.root / "gone"
-        out = io.StringIO()
-        with _env(str(missing)), contextlib.redirect_stdout(out):
+    def test_a_missing_folder_reads_as_not_configured(self):
+        with _env(str(self.root / "gone")):
             self.assertFalse(installer.is_configured(self.home))
-            installer.ensure_installed(self.home)
-        self.assertIn(str(missing), out.getvalue())
 
 
 if __name__ == "__main__":

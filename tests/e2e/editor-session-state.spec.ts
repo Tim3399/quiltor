@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
 import { mockRequiredWorldDocuments } from "./support/application-api";
+import { returnToWorldSelection } from "./support/interface";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const longMiddleChapter = [
@@ -164,11 +165,6 @@ async function closeModalChapterDetails(page: Page) {
   if (await details.isVisible()) {
     await details.getByRole("button", { name: "Details schließen" }).click();
   }
-}
-
-async function returnToWorldSelection(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Zur Weltauswahl", exact: true }).click();
 }
 
 async function expectReturnToTextRestoresSession(page: Page, scrollRatio: number) {
@@ -349,7 +345,7 @@ test("Explicit search navigation overrides a snapshot without leaving a stale ch
 
   const editor = page.getByLabel("Kapiteltext");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
 
   await page.keyboard.press("Control+KeyF");
@@ -362,7 +358,7 @@ test("Explicit search navigation overrides a snapshot without leaving a stale ch
 
   await selectChapter(page, 1, "Erstes Kapitel");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
   await switchWorkspace(page, "Text");
 
@@ -387,7 +383,7 @@ test("Editor session state does not cross worlds with matching chapter IDs", asy
   await selectChapter(page, 2, "Zweites Kapitel");
   const editor = page.getByLabel("Kapiteltext");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
 
   await returnToWorldSelection(page);
@@ -408,7 +404,7 @@ test("Editor session state does not survive a page reload", async ({ page }, tes
   await selectChapter(page, 3, "Drittes Kapitel");
   const editor = page.getByLabel("Kapiteltext");
   await editor.click();
-  await page.keyboard.press("Control+End");
+  await page.keyboard.press("ControlOrMeta+End");
   await switchWorkspace(page, "Figuren");
   await page.reload();
 

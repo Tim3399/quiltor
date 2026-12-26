@@ -46,5 +46,8 @@ export interface BackupGateway {
   }>;
   location(): Promise<{ ok: true; storage: BackupStorageLocation }>;
   preview(name: string): Promise<{ ok: true; documents: BackupPreviewDocuments }>;
-  restore(name: string): Promise<{ ok: true; warnings?: Array<"backup.mirror_failed"> }>;
+  restore(
+    name: string,
+    requestKey: string,
+  ): Promise<{ ok: true; warnings?: Array<"backup.mirror_failed"> }>;
 }

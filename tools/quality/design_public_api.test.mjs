@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { after, test } from "node:test";
+import { API } from "typescript/unstable/sync";
 import {
   analyzeDesignPublicFolder,
   analyzeDesignPublicIndex,
@@ -376,4 +377,104 @@ test("checks product imports, loose styles and all exported folders together", (
   assert.equal(result.violations.length, 2);
   assert.match(result.violations.join("\n"), /Editor\.tsx.*deep-imports design internals/);
   assert.match(result.violations.join("\n"), /components\/legacy\.css.*owning component folder/);
+});
+
+/** Count the snapshots that files are read from; the one that only closes files holds none. */
+function openedSnapshots(t) {
+  const updates = t.mock.method(API.prototype, "updateSnapshot");
+  return () => updates.mock.calls.filter((call) => !call.arguments[0].closeFiles).length;
+}
+
+test("one check reads every file from one snapshot and a later check sees the files as they are then", (t) => {
+  const root = resolve(fixtureRoot, "shared-run");
+  const source = (name) => `shared-run/packages/client/src/${name}`;
+  const deep = 'import { Button } from "../../design/primitives/Button"; void Button;';
+  mkdirSync(resolve(root, "packages/client/src/design/components"), { recursive: true });
+  write(
+    source("design/index.ts"),
+    'export * from "./primitives/Button";\nexport * from "./patterns/Dialog";\n',
+  );
+  createCompleteFolder(source("design/primitives/Button"), "Button");
+  createCompleteFolder(source("design/patterns/Dialog"), "Dialog");
+  write(source("app/shell/First.tsx"), deep);
+  write(source("modules/editor/Clean.tsx"), "export const Clean = true;");
+  write(source("modules/editor/Middle.tsx"), deep);
+  write(source("shared/last/Last.tsx"), deep);
+  write(source("design/patterns/Dialog/Dialog.story.tsx"), "export const metadata = {};\n");
+  const updates = openedSnapshots(t);
+  const violatingFiles = (result) => result.violations.map((violation) => violation.split(":")[0]);
+
+  const first = checkDesignPublicApi(root);
+  assert.equal(first.productFiles, 4);
+  assert.deepEqual(violatingFiles(first), [
+    "packages/client/src/app/shell/First.tsx",
+    "packages/client/src/modules/editor/Middle.tsx",
+    "packages/client/src/shared/last/Last.tsx",
+    "packages/client/src/design/patterns/Dialog",
+  ]);
+  assert.equal(updates(), 1);
+
+  write(source("app/shell/First.tsx"), "export const First = true;");
+  write(source("modules/editor/New.tsx"), deep);
+  rmSync(resolve(fixtureRoot, source("modules/editor/Middle.tsx")));
+  write(source("design/patterns/Dialog/Dialog.story.tsx"), "export function Default() {}\n");
+  const second = checkDesignPublicApi(root);
+  assert.equal(second.productFiles, 4);
+  assert.deepEqual(violatingFiles(second), [
+    "packages/client/src/modules/editor/New.tsx",
+    "packages/client/src/shared/last/Last.tsx",
+  ]);
+  assert.equal(updates(), 2);
+
+  write(source("modules/editor/New.tsx"), "export const Broken = <Button>;");
+  assert.match(
+    checkDesignPublicApi(root).violations.join("\n"),
+    /New\.tsx: source could not be parsed.*syntax errors/,
+  );
+});
+
+test("a check reports a file that the snapshot does not hold", (t) => {
+  const root = resolve(fixtureRoot, "missing-in-snapshot");
+  const source = (name) => `missing-in-snapshot/packages/client/src/${name}`;
+  for (const layer of ["primitives", "components", "patterns"]) {
+    mkdirSync(resolve(root, "packages/client/src/design", layer), { recursive: true });
+  }
+  write(source("design/index.ts"), "export {};\n");
+  write(source("app/First.tsx"), "export const First = true;");
+  write(source("modules/Middle.tsx"), "export const Middle = true;");
+  write(source("shared/Last.tsx"), "export const Last = true;");
+  const updateSnapshot = API.prototype.updateSnapshot;
+  t.mock.method(API.prototype, "updateSnapshot", function (params) {
+    const snapshot = updateSnapshot.call(this, params);
+    const find = snapshot.getDefaultProjectForFile.bind(snapshot);
+    snapshot.getDefaultProjectForFile = (file) =>
+      file.endsWith("Middle.tsx") ? undefined : find(file);
+    return snapshot;
+  });
+  const { violations } = checkDesignPublicApi(root);
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /Middle\.tsx: .*did not parse the current/);
+});
+
+test("a check reports a file that changes after the snapshot was taken", (t) => {
+  const root = resolve(fixtureRoot, "stale-run");
+  const source = (name) => `stale-run/packages/client/src/${name}`;
+  for (const layer of ["primitives", "components", "patterns"]) {
+    mkdirSync(resolve(root, "packages/client/src/design", layer), { recursive: true });
+  }
+  write(source("design/index.ts"), "export {};\n");
+  write(source("app/First.tsx"), "export const First = true;");
+  write(source("modules/Middle.tsx"), "export const Middle = true;");
+  write(source("shared/Last.tsx"), "export const Last = true;");
+  const updateSnapshot = API.prototype.updateSnapshot;
+  t.mock.method(API.prototype, "updateSnapshot", function (params) {
+    const snapshot = updateSnapshot.call(this, params);
+    if (params.openFiles) {
+      write(source("modules/Middle.tsx"), 'import "../design/primitives/Button";');
+    }
+    return snapshot;
+  });
+  const { violations } = checkDesignPublicApi(root);
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /Middle\.tsx: .*did not parse the current/);
 });

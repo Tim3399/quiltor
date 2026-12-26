@@ -6,6 +6,8 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.application.place_maps import (
     MapImageMissing,
     MapImageRejected,

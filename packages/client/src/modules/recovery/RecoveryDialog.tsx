@@ -30,6 +30,7 @@ export function RecoveryDialog({
   manuscript,
   figures,
   storyboards,
+  worldText = false,
   conflictFamily,
   onCompare,
   onKeepLocal,
@@ -39,6 +40,8 @@ export function RecoveryDialog({
   manuscript: Manuscript;
   figures: FigureState;
   storyboards: StoryboardState;
+  /** Opened to take the text out of a damaged world, not because a save failed. */
+  worldText?: boolean;
   conflictFamily?: "manuscript" | "figures" | "storyboards";
   onCompare?: () => Promise<PersistedRecoveryDocuments>;
   onKeepLocal?: (local: RecoveryDocuments, persisted: PersistedRecoveryDocuments) => Promise<void>;
@@ -104,7 +107,7 @@ export function RecoveryDialog({
 
   return (
     <Dialog
-      title={t("recoveryTitle")}
+      title={t(worldText ? "worldTextTitle" : "recoveryTitle")}
       closeLabel={t("closeDialog")}
       onClose={onClose}
       size={onCompare ? "wide" : "regular"}
@@ -117,7 +120,7 @@ export function RecoveryDialog({
     >
       <div className="recovery-dialog">
         <Alert tone="warning" icon={<AlertTriangle />}>
-          <p id={descriptionId}>{t("recoveryDescription")}</p>
+          <p id={descriptionId}>{t(worldText ? "worldDamagedBar" : "recoveryDescription")}</p>
         </Alert>
         <div className="recovery-dialog__actions">
           <Button

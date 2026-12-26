@@ -5,10 +5,12 @@ from pathlib import Path
 from typing import Any, cast
 from unittest.mock import MagicMock
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupGatewayError
 from quiltor.application.documents import RevisionConflict
 from quiltor.delivery.http import errors
-from quiltor.hosts.web.server import Handler
+from quiltor.hosts.web.server import Handler, RequestBodyRejected
 
 
 class StructuredHttpErrorTests(unittest.TestCase):
@@ -42,7 +44,9 @@ class StructuredHttpErrorTests(unittest.TestCase):
         self.assertNotIn("fehler", payload)
 
     def test_invalid_json_and_unexpected_failures_have_distinct_safe_contracts(self):
-        invalid = errors.from_exception(json.JSONDecodeError("detail", "{", 1))
+        # Invalid JSON reaches a route as the body reader's refusal; a bare JSONDecodeError
+        # is from a file or an answer of the server's own and no input error (T-538).
+        invalid = errors.from_exception(RequestBodyRejected("json"))
         unexpected = errors.from_exception(RuntimeError("private implementation detail"))
 
         self.assertEqual((invalid.status, invalid.code), (400, "request.invalid"))

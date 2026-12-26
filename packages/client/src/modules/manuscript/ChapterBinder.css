@@ -42,7 +42,7 @@
   min-width: 0;
   display: grid;
   grid-area: main;
-  grid-template-columns: 25px minmax(0, 1fr);
+  grid-template-columns: minmax(25px, max-content) minmax(0, 1fr);
   grid-template-areas: "number name" "number meta";
   gap: 1px var(--space-6);
   padding-inline-start: var(--space-16);
@@ -79,15 +79,25 @@
   box-shadow: inset 0 calc(var(--space-3) * -1) 0 var(--drop-target-border);
 }
 /* Chapter numbers are narrative numbers, not measurements: old-style figures set in the
-   manuscript's own type, right-aligned in a narrow column of their own. */
+   manuscript's own type, right-aligned in a column as wide as the widest of them. */
 .chapter-number {
+  display: grid;
   grid-area: number;
+  align-content: start;
   padding-top: var(--space-2);
   color: var(--muted);
   font-family: var(--prose);
   font-size: var(--font-size-numeric-compact);
   font-feature-settings: "onum";
   text-align: right;
+}
+/* An invisible copy of the tree's widest number gives every row the same column. */
+.chapter-number::before {
+  content: attr(data-widest);
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+  white-space: nowrap;
 }
 .chapter-name {
   grid-area: name;
@@ -136,7 +146,7 @@
     grid-template-areas: "main actions";
   }
   .binder-chapter-content {
-    grid-template-columns: var(--space-24) minmax(0, 1fr);
+    grid-template-columns: minmax(var(--space-24), max-content) minmax(0, 1fr);
   }
   .binder-chapter-row[data-binder-depth="0"] .binder-chapter-content {
     padding-inline-start: var(--space-8);

@@ -5,6 +5,7 @@ places where a host is assembled from the shared client and the packaged
 Quiltor runtime:
 
 - `web/` is the source-checkout web shell and Vite entrypoint;
+- `design-gallery/` is the gallery the design suite photographs;
 - `mobile/ios/` and `mobile/android/` are the reserved native project roots and
   define the contracts a future Xcode or Gradle project must implement.
 

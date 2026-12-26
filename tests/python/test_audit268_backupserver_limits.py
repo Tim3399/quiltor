@@ -14,6 +14,8 @@ import hashlib
 import socket
 import time
 
+import _isolation  # noqa: F401
+
 from tests.python.test_audit268_backupserver_support import BackupServerCase
 
 STAGING_PREFIX = ".quiltor-upload-"

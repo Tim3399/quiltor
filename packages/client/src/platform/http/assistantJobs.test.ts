@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
-import type { ApplicationGateway } from "../application";
+import { response } from "../../test/response";
+import { type ApplicationGateway, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 
@@ -11,13 +12,6 @@ const REPLY: AssistantReply = {
   sources: [],
 };
 let application: ApplicationGateway;
-
-function response(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function completedJob() {
   return {
@@ -152,6 +146,58 @@ describe("assistant job API", () => {
     }
   });
 
+  it.each([
+    ["Chromium", "Failed to fetch"],
+    ["Firefox", "NetworkError when attempting to fetch resource."],
+    ["Safari", "Load failed"],
+  ])("tells a lost connection apart, whatever %s says", async (_browser, wording) => {
+    const original = new TypeError(wording);
+    const fetchMock = vi.fn().mockRejectedValue(original);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(NetworkFailure);
+    // Still a TypeError for every other caller; the browser's text is only in the cause.
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure.message).toBe(
+      "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
+    );
+    expect(failure.cause).toBe(original);
+    // The retry with the same key happens as before.
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not call a TypeError from our own code a lost connection", async () => {
+    // The server answered, but the job in it is unusable: decoding throws a TypeError.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, created: true, job: null }, 202)),
+    );
+
+    const failure = await application.assistant.chat("Who is Tarek?").catch((error) => error);
+
+    expect(failure).toBeInstanceOf(TypeError);
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+  });
+
+  it("leaves a user's abort an abort", async () => {
+    const controller = new AbortController();
+    const fetchMock = vi.fn().mockImplementation(() => {
+      controller.abort();
+      return Promise.reject(new DOMException("The operation was aborted.", "AbortError"));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const failure = await application.assistant
+      .chat("Who is Tarek?", [], controller.signal)
+      .catch((error) => error);
+
+    expect(failure).toMatchObject({ name: "AbortError" });
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
   it("reports the durable server job before resuming it through the polling endpoint", async () => {
     const fetchMock = vi
       .fn()
@@ -259,6 +305,22 @@ describe("assistant job API", () => {
     });
   });
 
+  it("hands any other failure on as its code and never throws the server's text", async () => {
+    const detail = "The local model did not complete the request within 300 seconds.";
+    const failed = {
+      ...queuedJob(),
+      status: "failed" as const,
+      error: detail,
+      errorType: "timeout",
+      httpStatus: 504,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, job: failed })));
+    await expect(application.assistant.wait("job-1")).rejects.toMatchObject({
+      message: "Assistant request failed.",
+      params: { jobError: { code: "timeout", detail } },
+    });
+  });
+
   it("scopes assistant progress to the selected world", async () => {
     const fetchMock = vi.fn().mockResolvedValue(response({ ok: true, progress: null }));
     vi.stubGlobal("fetch", fetchMock);
@@ -269,5 +331,65 @@ describe("assistant job API", () => {
       "/api/assistant/progress?id=progress%2Fa&world=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       expect.objectContaining({ cache: "no-store" }),
     );
+  });
+});
+
+describe("usage limits through the job API (T-584)", () => {
+  it("hands the reset time of a job a limit stopped on to the words", async () => {
+    const stopped = {
+      ...completedJob(),
+      status: "failed" as const,
+      result: null,
+      errorType: "assistant.quota_exceeded",
+      httpStatus: 429,
+      resetAt: "2027-01-04T00:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, created: true, job: stopped }, 202)),
+    );
+
+    const error = await application.assistant.chat("Who is Tarek?").catch((caught) => caught);
+
+    expect(error.params.jobError).toEqual({
+      code: "assistant.quota_exceeded",
+      resetAt: "2027-01-04T00:00:00Z",
+    });
+  });
+
+  it("keeps the code and reset time of a submit refused for usage", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            ok: false,
+            error: {
+              code: "assistant.quota_exceeded",
+              retryable: false,
+              params: { scope: "day", resetAt: "2026-12-22T00:00:00Z" },
+            },
+          },
+          429,
+        ),
+      ),
+    );
+
+    const error = await application.assistant.chat("Who is Tarek?").catch((caught) => caught);
+
+    expect(error.code).toBe("assistant.quota_exceeded");
+    expect(error.params).toMatchObject({ scope: "day", resetAt: "2026-12-22T00:00:00Z" });
+  });
+
+  it("reads the usage answer and refuses a malformed one", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ ok: true, metered: false }))
+      .mockResolvedValueOnce(response({ ok: true, metered: true, day: { percent: 10 } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(application.assistant.usage()).resolves.toEqual({ metered: false });
+    await expect(application.assistant.usage()).rejects.toThrow("Not an assistant usage");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/assistant/usage");
   });
 });

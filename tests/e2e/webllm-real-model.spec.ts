@@ -70,8 +70,9 @@ const test = base.extend<object, { webllmServer: TestHooksServer; profileContext
       { scope: "worker", timeout: 120_000 },
     ],
     baseURL: async ({ webllmServer }, use) => use(webllmServer.url),
-    // Worker-scoped, so the world cleanup that runs on page.request after page.close() still
-    // finds the context open; a test-scoped persistent context is gone by then.
+    // Worker-scoped: the three tests share one profile and the model loaded in it. With a visible
+    // window the browser lives only as long as a page is open. The blank page it starts with
+    // keeps it alive between the tests: closing that window by hand ends the run.
     profileContext: [
       async ({ webllmServer }, use) => {
         const dir = PROFILE ?? mkdtempSync(join(tmpdir(), "quiltor-webllm-"));

@@ -18,6 +18,8 @@ export type InstanceCapabilities = {
   clientAi?: boolean;
   /** QUILTOR_TEST_HOOKS=1 on the server: the test profile may be offered (T-61). */
   testHooks?: boolean;
+  /** False when the desktop window forgets what the page stores once it closes (T-458). */
+  windowStoreKept?: boolean;
 };
 
 /** An install flag, or the status route's `installable` where the server did not say. */
@@ -28,7 +30,7 @@ export function installAllowed(
   return flag ?? legacyInstallable ?? true;
 }
 
-/** Flags of the signed-in session, re-read on the status tick (T-102 D). A flag
+/** Flags of the signed-in session, re-read on the author's actions (T-102 D, D-722). A flag
  * the server did not send stays undefined; fall back to what the status says. */
 export type UserCapabilities = { serverAi?: boolean };
 

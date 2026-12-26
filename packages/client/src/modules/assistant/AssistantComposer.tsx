@@ -51,7 +51,8 @@ export function AssistantComposer({
   }, [chapterPickerOpen]);
 
   return (
-    <footer>
+    // In the compact sheet a plain footer would be the page's contentinfo (T-452).
+    <footer role="presentation">
       {!!chapters.length && (
         <div className="assistant-chapter-picker">
           <Button
@@ -144,6 +145,7 @@ export function AssistantComposer({
           label={t("cancelRequest")}
           icon={<Square />}
           appearance="primary"
+          size="regular"
           onClick={onCancel}
         />
       ) : (
@@ -152,6 +154,7 @@ export function AssistantComposer({
           label={t("sendMessage")}
           icon={<ArrowUp />}
           appearance="primary"
+          size="regular"
           disabled={!draft.trim() || unavailable}
           onClick={onSend}
         />

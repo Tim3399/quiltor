@@ -11,10 +11,22 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
-from quiltor.application.errors import PdfRendererError
+from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
+from quiltor.infrastructure.platform import process_tree
+from quiltor.infrastructure.platform.restore_staging import pdf_scratch
+
+#: How long the server waits for one render before it gives up and kills the
+#: renderer with everything it started. Below the 90 s a reverse proxy commonly
+#: allows (Nginx Proxy Manager's default), so the server's own 502 with its
+#: category reaches the client instead of a proxy error racing it (T-370).
+RENDER_TIMEOUT_SECONDS = 80
+
+#: The Node script gets less than that, so a page that never gets ready is
+#: reported by the script itself -- with Chromium closed by its own `finally` --
+#: before the server has to kill anything.
+SCRIPT_DEADLINE_MARGIN_SECONDS = 10
 
 #: `off` runs Chromium without its sandbox, for hosts that grant no user namespaces.
 #: Never the fallback of a failure -- only an operator's explicit choice.
@@ -66,6 +78,24 @@ def classify_failure(stderr: str) -> str:
     return "unknown"
 
 
+def _run(argv: list[str], *, timeout: float, **kwargs) -> subprocess.CompletedProcess:
+    """`subprocess.run` with one difference: a timeout kills the whole process tree."""
+    with subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        **process_tree.own_group_options(),
+        **kwargs,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process_tree.kill(process)
+            process.communicate()
+            raise
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
 def renderer(script: Path, base: Path):
     """Bind the script and working directory, returning a PdfRenderer.
 
@@ -74,36 +104,37 @@ def renderer(script: Path, base: Path):
     just `(url, timeout) -> bytes`.
     """
 
-    def render(url: str, timeout: int = 90) -> bytes:
+    def render(url: str, timeout: int = RENDER_TIMEOUT_SECONDS) -> bytes:
         # The URL carries the one-shot render token, so it travels via the
         # environment rather than argv -- otherwise it would sit in `ps` output
         # for the subprocess's lifetime.
-        target_name = ""
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as target:
-                target_name = target.name
+        with pdf_scratch() as target:
             try:
-                result = subprocess.run(
-                    ["node", str(script), target_name],
+                script_deadline = max(timeout - SCRIPT_DEADLINE_MARGIN_SECONDS, 1)
+                result = _run(
+                    ["node", str(script), str(target)],
                     cwd=base,
-                    capture_output=True,
                     text=True,
                     errors="replace",
                     timeout=timeout,
-                    env={**os.environ, "QUILTOR_RENDER_URL": url},
+                    env={
+                        **os.environ,
+                        "QUILTOR_RENDER_URL": url,
+                        "QUILTOR_RENDER_DEADLINE_MS": str(script_deadline * 1000),
+                    },
                 )
             except subprocess.TimeoutExpired:
                 raise PdfRendererError("timeout") from None
             except FileNotFoundError:
                 raise PdfRendererError("browser_launch_failed") from None
+            except PermissionError:
+                # The system forbids the helper process. Raw, it would pass for refused storage.
+                raise PdfExportUnavailable("The PDF helper process may not be started.") from None
             if result.returncode != 0:
                 raise PdfRendererError(
                     classify_failure(f"{result.stderr or ''}\n{result.stdout or ''}"),
                     result.returncode,
                 ) from None
-            return Path(target_name).read_bytes()
-        finally:
-            if target_name:
-                Path(target_name).unlink(missing_ok=True)
+            return target.read_bytes()
 
     return render

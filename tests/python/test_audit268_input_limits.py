@@ -15,6 +15,8 @@ import time
 import unittest
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness

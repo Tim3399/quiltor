@@ -96,7 +96,7 @@ in between are skipped rather than treated as native upgrade origins; duplicate
 or ambiguous target assets still fail the release. Disabling and later
 re-enabling the marker cannot reopen bootstrap.
 
-Create and activate a CPython 3.11.9 virtual environment. Install the reviewed
+Create and activate a CPython 3.12.10 virtual environment. Install the reviewed
 bootstrap lock first, then the lock for the current target; the PyInstaller spec
 loads Quiltor directly from `src/`, so an editable project install is neither
 needed nor allowed in a release build.
@@ -267,7 +267,7 @@ npm package files, the workspace `Cargo.toml` and both local-crate entries in
 publication is still a separate release action.
 
 The release/CI build toolchain is exact: Node.js 22.23.2 with npm 10.9.8,
-CPython 3.11.9 and Rust/Cargo 1.98.0, plus `build==1.5.0`,
+CPython 3.12.10 and Rust/Cargo 1.98.0, plus `build==1.5.0`,
 `editables==0.5`, `hatchling==1.31.0` and `ruff==0.16.4`.
 Native release runners install `pyinstaller==6.22.0`. The Windows job downloads
 Inno Setup 6.7.1 from its versioned upstream URL and verifies the committed

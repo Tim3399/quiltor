@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   analyzeLayoutGeometry,
   BREAKPOINT_EXCEPTIONS,
   BREAKPOINTS,
   calcExpressions,
+  scanLayoutGeometry,
 } from "./layout_geometry.mjs";
 
 test("lets every edge of the ladder through", () => {
@@ -58,4 +62,17 @@ test("leaves optical hairlines and pure calculations alone", () => {
     ),
     [],
   );
+});
+
+test("names the stylesheet of a finding by its repository path with forward slashes", (t) => {
+  const root = mkdtempSync(join(tmpdir(), "quiltor-layout-geometry-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const directory = join(root, "packages", "client", "src", "modules");
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(join(directory, "a.css"), "@media (max-width: 733px) { .a { top: 0; } }", "utf8");
+
+  const violations = scanLayoutGeometry(root);
+
+  assert.equal(violations.length, 1);
+  assert.match(violations[0], /^packages\/client\/src\/modules\/a\.css: max-width: 733px/);
 });

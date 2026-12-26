@@ -19,6 +19,7 @@ describe("Sheet", () => {
     expect(sheet).toHaveAttribute("aria-modal", "true");
     expect(sheet).toHaveClass("ui-sheet--wide");
     expect(screen.getByRole("heading", { name: "Kapitel" })).toBeInTheDocument();
+    expect(screen.queryByRole("banner")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
     expect(close).toHaveBeenCalledOnce();
   });

@@ -6,8 +6,10 @@ import tempfile
 import unittest
 from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 from unittest.mock import MagicMock
+
+import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupUseCases, WorldBackupContext
 from quiltor.application.backups.ports import SnapshotHistory
@@ -39,13 +41,20 @@ class _FreshWorlds:
             )
         )
 
-    def finalize_restore(
+    def prepare_restore(
         self,
-        world_id: str,
+        staged: Path,
         owner_sub: str,
         previous_revisions: dict[str, int],
+        restore_id: str,
+        target: Path,
+        request: Any = None,
     ) -> None:
-        self.finalized = (world_id, owner_sub, previous_revisions)
+        assert restore_id
+        self.finalized = (staged.name, owner_sub, previous_revisions)
+
+    def refresh_mirrors(self, world_id: str) -> bool:
+        return True
 
 
 class _Snapshots:
@@ -65,8 +74,12 @@ class _Snapshots:
             Path("history"), database, manuscripts, profiles, endpoint_url, title
         )
 
-    def restore(self, context: WorldBackupContext, entry: dict, fetch=None) -> dict:
+    def restore(
+        self, context: WorldBackupContext, entry: dict, fetch=None, *, prepare=None, guard=None
+    ) -> dict:
         self.restored = (context, entry, fetch)
+        assert prepare is not None and guard is not None
+        prepare(Path("staged.sqlite3"))
         return {"snapshot": entry["id"]}
 
     def commit(self, context, message, push, authorization=None, *, kind="manual") -> dict:
@@ -121,12 +134,12 @@ class ApplicationBackupOperationTests(unittest.TestCase):
             self.assertEqual(
                 worlds.finalized,
                 (
-                    "remote-world",
+                    "staged.sqlite3",
                     "restoring-owner",
                     {"manuscript": 0, "figures": 0},
                 ),
             )
-            self.assertEqual(result["snapshot"], "snapshot-1")
+            self.assertEqual(result["restored"], "snapshot-1")
             self.assertEqual(result["title"], "Remote title")
             context, _, fetch = present(snapshots.restored)
             self.assertEqual(context.endpoint_url, "https://backup.test")

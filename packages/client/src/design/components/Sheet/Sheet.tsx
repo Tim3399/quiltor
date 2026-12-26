@@ -12,6 +12,11 @@ export interface SheetProps {
   wide?: boolean;
   className?: string;
   returnFocusRef?: RefObject<HTMLElement | null>;
+  /**
+   * The workspace behind keeps its keyboard shortcuts while the sheet is open: a companion
+   * panel that is modal only because it covers a compact screen (D-546). Off by default.
+   */
+  passesWorkspaceKeys?: boolean;
 }
 
 /** A modal side sheet which becomes a bottom sheet on compact viewports. */
@@ -23,6 +28,7 @@ export function Sheet({
   wide = false,
   className = "",
   returnFocusRef,
+  passesWorkspaceKeys = false,
 }: SheetProps) {
   const panel = useRef<HTMLElement>(null);
   useOverlayFocus(panel, open, onClose, returnFocusRef);
@@ -40,6 +46,7 @@ export function Sheet({
         role="dialog"
         aria-modal="true"
         aria-label={label}
+        data-passes-workspace-keys={passesWorkspaceKeys || undefined}
         tabIndex={-1}
       >
         {children}
@@ -61,7 +68,13 @@ export const SheetHeader = forwardRef<HTMLElement, SheetHeaderProps>(function Sh
   ref,
 ) {
   return (
-    <header {...props} ref={ref} className={`ui-sheet__header ${className}`.trim()}>
+    // biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; inside role="dialog" it would be a page banner (T-452).
+    <header
+      role="presentation"
+      {...props}
+      ref={ref}
+      className={`ui-sheet__header ${className}`.trim()}
+    >
       <h2>{title}</h2>
       <div className="ui-sheet__header-actions">
         {actions}

@@ -37,6 +37,12 @@ test("GitHub's anchor for a heading keeps letters, digits, hyphens and umlauts",
   assert.equal(slug("[Linked](x.md) heading"), "linked-heading");
 });
 
+test("a heading's nested tags leave neither an angle bracket nor a remainder", () => {
+  assert.doesNotMatch(slug("<<a>b>"), /[<>]/);
+  assert.equal(slug("<<a>b>"), "");
+  assert.equal(slug("<kbd>Esc</kbd> closes"), "esc-closes");
+});
+
 test("links that resolve, in every form, are fine", () => {
   const { check } = workspace({
     "README.md": '# Title\n\n## Schnellstart\n\n<a id="named"></a>\n',

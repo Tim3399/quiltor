@@ -70,7 +70,7 @@ export interface HistoryGateway {
     }>;
   }>;
   /** Restores the world to a snapshot. The server records the current state first. */
-  restore(id: string): Promise<void>;
+  restore(id: string, requestKey: string): Promise<void>;
   diff(
     ref?: string,
     word?: boolean,

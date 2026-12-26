@@ -34,7 +34,15 @@ export interface ManuscriptEpubPreview extends ManuscriptExportPreviewBase {
 
 export type ManuscriptExportPreview = ManuscriptDocxPreview | ManuscriptEpubPreview;
 
+/** The revision of each document as the server has it stored, read together (T-447). */
+export interface StoredRevisions {
+  manuscript: number;
+  figures: number;
+  storyboards: number;
+}
+
 export interface DocumentsGateway {
+  storedRevisions(): Promise<StoredRevisions>;
   renderBookPdf(): Promise<Blob>;
   saveBookPdf(blob: Blob): Promise<void>;
   /** Compatibility wrapper for callers that still render and save in one step. */

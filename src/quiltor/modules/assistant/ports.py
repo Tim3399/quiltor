@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any, Protocol, runtime_checkable
 
 
@@ -57,6 +57,11 @@ class InferenceTimeoutError(RuntimeError):
         )
 
 
+class InferenceDeadlineError(InferenceTimeoutError):
+    """A job, or one part of an extraction, ran out of its time (T-330, D-238): not one answer
+    that was late, but the time the whole work may take."""
+
+
 class InferenceUnavailableError(RuntimeError):
     pass
 
@@ -67,6 +72,22 @@ class InferenceValidationError(RuntimeError):
 
 class InferenceContextTooLargeError(RuntimeError):
     """The request cannot fit inside the runtime's context window."""
+
+
+class ChapterTooLongError(InferenceContextTooLargeError):
+    """A chosen chapter would take more parts than one extraction may make (T-330).
+
+    Splitting the chapter helps; the world is not the cause."""
+
+
+class ExtractionIncompleteError(InferenceContextTooLargeError):
+    """An extraction stopped with manuscript left over (T-330): nothing reached the model, no
+    progress, or the part limit. Nothing of it is returned as if it were complete."""
+
+
+class ExtractionPartFailedError(RuntimeError):
+    """A part after the first failed (T-330). The run fails as a whole; the earlier parts are
+    not kept, and a new attempt starts again with the first part."""
 
 
 @runtime_checkable
@@ -88,8 +109,6 @@ class InferenceEngine(Protocol):
 @runtime_checkable
 class AssistantInstallation(Protocol):
     """Install/status boundary for the optional local inference runtime."""
-
-    def ensure_installed(self) -> None: ...
 
     def is_configured(self) -> bool: ...
 
@@ -116,6 +135,7 @@ class AssistantJobStore(Protocol):
         progress_id: str | None = None,
         max_open: int | None = None,
         engine_kind: str = "server",
+        admit: Callable[[], Exception | None] | None = None,
     ) -> tuple[dict[str, Any], bool]: ...
 
     def get(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...
@@ -130,8 +150,15 @@ class AssistantJobStore(Protocol):
 
     def cancel(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...
 
+    runner: str
+
     def finish_success(
-        self, job_id: str, result: dict[str, Any], interaction_id: str
+        self,
+        job_id: str,
+        result: dict[str, Any],
+        interaction_id: str,
+        *,
+        claimed_at: str | None = None,
     ) -> dict[str, Any] | None: ...
 
     def finish_failure(
@@ -141,7 +168,14 @@ class AssistantJobStore(Protocol):
         error_type: str,
         http_status: int,
         interaction_id: str = "",
+        *,
+        claimed_at: str | None = None,
+        reset_at: str = "",
     ) -> dict[str, Any] | None: ...
+
+    def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None: ...
+
+    def release_runner(self, runner: str) -> int: ...
 
     def recover_interrupted(self) -> None: ...
 
@@ -198,6 +232,7 @@ class AssistantProgressStore(Protocol):
         done: int,
         label_key: str,
         label_params: dict[str, Any],
+        total: int | None = None,
     ) -> None: ...
 
     def finish(self, owner_sub: str, world_id: str, progress_id: str) -> None: ...

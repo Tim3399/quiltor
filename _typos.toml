@@ -28,15 +28,14 @@ extend-exclude = [
   # of the sources; the sources are the thing to check.
   "dist/**",
 
-  # Generated from team/roles by team/sync.mjs (the same list as .prettierignore). The
-  # sources in team/ are excluded below.
+  # Generated from team/roles by team/sync.mjs (the same list as .prettierignore).
   ".claude/agents/**",
   ".claude/output-styles/**",
-  "team/roles/**",
 
-  # The join instructions of the agent team are German and read by the team. The English
-  # code in team/ (hooks, sync, bootstrap) is checked.
-  "team/TEAM-BEITRETEN.txt",
+  # The agent-team package and its standards: agent-team ships and generates these files
+  # (team/.agent-team.json), so a finding in them is fixed in agent-team, not here.
+  "team/**",
+  "docs/standards/**",
 
   # German documents, written for the author or for the German-speaking team.
   "README.md",
@@ -73,6 +72,8 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # The German half of the bilingual SECURITY.md, up to its English heading.
+  "(?s)\n## Deutsch\n.*?\n## English\n",
   # Commit hashes quoted in documents ("13dbe50" reads as "dbe").
   "\\b[0-9a-f]{7,40}\\b",
 
@@ -84,6 +85,16 @@ extend-ignore-re = [
 
   # The German search term the README "search" view types (tools/documentation/capture_readme.mjs).
   "searchTerm: \"Archiv\"",
+  # The title of a long chapter in the check world, quoted in its comment (T-355).
+  "Das Siegel am Archiv",
+
+  # The version-stage walk (tools/release/stage-rundgang.mjs) quotes interface labels to find
+  # them, and types one German sentence of fixture prose.
+  "name: \"Ordner hinzufügen\"",
+  "name: \"Assistent\"",
+  "Rundgang-Satz am Ende des Kapitels\\.",
+  # ... and the export menu entry the stage script clicks (stage-exports.mjs).
+  "Manuskript als Markdown",
 
   # A SQL keyword in the plural: "UPDATEs" is split as UPDAT + Es.
   "\\bUPDATEs\\b",
@@ -165,6 +176,8 @@ extend-ignore-re = [
   "LEINWAND_TOLERANZ",
   "Bleibt offen",
   "Handlungszeit offen",
+  "Welt bleibt offen, weil",
+  "Fenster offen, bis gespeichert",
   "noch offen\\?",
   "\\$\\{offen \\?",
   "name: \"Offen\"",
@@ -210,6 +223,9 @@ datas = "datas"
 lod = "lod"
 # Open Packaging Format, the EPUB package document.
 opf = "opf"
+# GObject Introspection: the Debian packages gir1.2-gtk-3.0 and gir1.2-webkit2-4.1 and the headers
+# libgirepository1.0-dev in tools/dev/gates.Dockerfile (the window smoke, T-460).
+gir = "gir"
 
 # German vocabulary, allowed only where German interface text and fixture prose are asserted:
 # test, story and spec files and the contract fixtures. typos gives every file exactly one
@@ -224,42 +240,9 @@ extend-glob = [
   "*.story.tsx",
   "*.testSupport.tsx",
   "*.v[0-9].json",
+  # The desktop-window check is a test of its own kind (not unittest), with a German book as input.
+  "window_smoke.py",
 ]
-
-# The agent-team tooling in team/ has English code but German comments, messages and test
-# titles, read by the team. Only the German words found there are allowed, and only in these
-# files (file-name globs, see above; the names occur nowhere else). Everything else in team/
-# -- identifiers, English comments, the JSON files -- is checked like any other file.
-[type.germanteam]
-extend-glob = [
-  "sync.mjs",
-  "bootstrap.mjs",
-  "lib.mjs",
-  "policy.mjs",
-  "registry-title.mjs",
-  "selftest.mjs",
-  "session-start.mjs",
-  "start-team.cmd",
-]
-
-[type.germanteam.extend-words]
-ist = "ist"
-ein = "ein"
-oder = "oder"
-als = "als"
-alle = "alle"
-sie = "sie"
-vor = "vor"
-modell = "modell"
-startet = "startet"
-titel = "titel"
-stil = "stil"
-passt = "passt"
-normale = "normale"
-legt = "legt"
-konfiguration = "konfiguration"
-klick = "klick"
-ordner = "ordner"
 
 [type.germantest.extend-words]
 ist = "ist"
@@ -285,6 +268,7 @@ assistent = "assistent"
 alle = "alle"
 elemente = "elemente"
 prozess = "prozess"
+programm = "programm"
 beginn = "beginn"
 szene = "szene"
 paket = "paket"

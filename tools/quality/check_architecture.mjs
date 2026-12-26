@@ -3,6 +3,7 @@ import { extname, join, relative, resolve, sep } from "node:path";
 import { architectureDocViolations } from "./architecture_docs.mjs";
 import { designIndexViolations } from "./css_ownership.mjs";
 import {
+  beginFrontendBoundaryRun,
   closeFrontendBoundaryParser,
   frontendImportViolations,
   frontendSourceExtensions,
@@ -167,6 +168,7 @@ for (const file of frontendStyleFiles) {
 }
 
 const frontendCodeFiles = filesBelow(clientRoot, frontendCodeExtensions);
+beginFrontendBoundaryRun([...frontendCodeFiles, ...filesBelow(appsRoot, frontendCodeExtensions)]);
 const ownedStyleImports = new Map();
 for (const file of frontendCodeFiles) {
   for (const specifier of importedSpecifiers(file, readFileSync(file, "utf8"))) {

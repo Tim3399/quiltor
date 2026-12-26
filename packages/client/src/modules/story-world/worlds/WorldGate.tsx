@@ -9,7 +9,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { BrandMark } from "../../../config/BrandMark";
 import { PRODUCT_NAME } from "../../../config/branding";
 import {
@@ -32,6 +32,7 @@ import type { ThemePreference } from "../../../shared";
 import { ManuscriptImportDialog } from "../../manuscript-import";
 import { ProjectImportDialog } from "../../project-transfer";
 import type { WorldInfo } from "../model";
+import { type DamagedWorldActions, DamagedWorldEntry } from "./DamagedWorldEntry";
 import "./WorldGate.css";
 
 export function WorldGate({
@@ -51,6 +52,8 @@ export function WorldGate({
   onTheme,
   error,
   syncAvailable = false,
+  damagedWorld,
+  notice,
 }: {
   compact?: boolean;
   worlds: WorldInfo[];
@@ -62,21 +65,28 @@ export function WorldGate({
   trash?: (WorldInfo & { deletedAt: string })[] | null;
   trashError?: string;
   onLoadTrash?: () => Promise<void>;
-  onRestore?: (id: string) => Promise<void>;
-  onPurge?: (id: string) => Promise<void>;
+  /** Resolves with `purgeInterrupted` when the restore took a begun permanent removal back. */
+  onRestore?: (id: string) => Promise<{ purgeInterrupted: boolean } | undefined>;
+  /** `deletedAt`: the trash entry meant, so a late request leaves a newer one alone (D-410). */
+  onPurge?: (id: string, deletedAt?: string) => Promise<void>;
   onProjectImported?: (world: WorldInfo) => Promise<void>;
   theme: ThemePreference;
   onTheme: (theme: ThemePreference) => void;
   error?: string;
   /** Offers the sync address field; a hosted server has no device sync (D-61). */
   syncAvailable?: boolean;
+  /** The way back to a world whose file cannot be read (T-439-2). */
+  damagedWorld?: DamagedWorldActions;
+  notice?: ReactNode;
 }) {
   const [title, setTitle] = useState(""),
     [backupUrl, setBackupUrl] = useState(""),
     [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<WorldInfo | null>(null);
-  const [purgeTarget, setPurgeTarget] = useState<WorldInfo | null>(null);
+  const [purgeTarget, setPurgeTarget] = useState<(WorldInfo & { deletedAt?: string }) | null>(null);
   const [recentlyDeleted, setRecentlyDeleted] = useState<WorldInfo | null>(null);
+  const [restoredAfterPurgeBegan, setRestoredAfterPurgeBegan] = useState(false);
+  const [damagedRestored, setDamagedRestored] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [importChoiceOpen, setImportChoiceOpen] = useState(false);
@@ -89,7 +99,7 @@ export function WorldGate({
   const visibleWorlds = normalizedQuery
     ? worlds.filter((world) => world.title.toLocaleLowerCase(locale).includes(normalizedQuery))
     : worlds;
-  const run = async (action: () => Promise<void>) => {
+  const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
     try {
       await action();
@@ -99,6 +109,17 @@ export function WorldGate({
     } finally {
       setBusy(false);
     }
+  };
+  // Restoring, from the undo notice or the trash: the one answer that says the permanent
+  // removal had begun shows the notice, until the author leaves the list (T-435).
+  const restore = async (id: string) => {
+    let begun = false;
+    const restored = await run(async () => {
+      begun = (await onRestore?.(id))?.purgeInterrupted === true;
+    });
+    if (restored && begun) setRestoredAfterPurgeBegan(true);
+    if (restored && recentlyDeleted?.id === id) setRecentlyDeleted(null);
+    return restored;
   };
   return (
     <ScrollArea as="main" axis="y" surface="canvas" className="world-gate">
@@ -166,6 +187,17 @@ export function WorldGate({
             {error}
           </Alert>
         )}
+        {notice}
+        {damagedRestored && (
+          <Alert className="world-trash-undo" tone="success" role="status">
+            {t("damagedWorldRestored")}
+          </Alert>
+        )}
+        {restoredAfterPurgeBegan && (
+          <Alert className="world-trash-undo" tone="info" role="status">
+            {t("worldRestoredAfterPurgeBegan")}
+          </Alert>
+        )}
         {recentlyDeleted && onRestore && (
           <Alert
             className="world-trash-undo"
@@ -174,10 +206,7 @@ export function WorldGate({
               <Button
                 disabled={busy}
                 onClick={() => {
-                  const target = recentlyDeleted;
-                  void run(() => onRestore(target.id)).then((restored) => {
-                    if (restored) setRecentlyDeleted(null);
-                  });
+                  void restore(recentlyDeleted.id);
                 }}
               >
                 {t("undoTrash")}
@@ -242,34 +271,61 @@ export function WorldGate({
           >
             {visibleWorlds.map((world) => (
               <li key={world.id}>
-                <SelectionCard
-                  dashed={world.origin === "example"}
-                  label={
-                    world.origin === "example"
-                      ? `${world.title} – ${t("exampleWorldLabel")} – ${t("openWorld")}`
-                      : `${world.title} – ${t("openWorld")}`
-                  }
-                  title={world.title}
-                  description={`${world.origin === "example" ? `${t("exampleWorldLabel")} · ` : ""}${t(
-                    "lastChanged",
-                  )} ${new Date(world.updated).toLocaleDateString(locale)}`}
-                  leading={<BookOpen />}
-                  indicator={<ChevronRight />}
-                  disabled={busy}
-                  onSelect={() => void run(() => onOpen(world.id))}
-                  actionsLabel={`${world.title} – ${t("menuActions")}`}
-                  actions={
-                    <IconButton
-                      disabled={busy}
-                      tone="danger"
-                      size="regular"
-                      label={`${world.title} – ${t("deleteWorld")}`}
-                      icon={<Trash2 />}
-                      title={t("deleteWorld")}
-                      onClick={() => setDeleteTarget(world)}
-                    />
-                  }
-                />
+                {world.damaged && damagedWorld ? (
+                  <DamagedWorldEntry
+                    world={world}
+                    busy={busy}
+                    actions={damagedWorld}
+                    onRestored={() => setDamagedRestored(true)}
+                  />
+                ) : world.held ? (
+                  // Another program holds its file (T-522): opening may work by now, and nothing
+                  // that would replace or remove the world is offered.
+                  <SelectionCard
+                    dashed={world.origin === "example"}
+                    label={`${world.title || t("untitledWorld")} – ${t("heldWorldLabel")} – ${t("openWorld")}`}
+                    title={world.title || t("untitledWorld")}
+                    description={t("heldWorldLabel")}
+                    descriptionLayout="wrap"
+                    leading={<BookOpen />}
+                    indicator={<ChevronRight />}
+                    disabled={busy}
+                    onSelect={() => void run(() => onOpen(world.id))}
+                  />
+                ) : (
+                  <SelectionCard
+                    dashed={world.origin === "example"}
+                    label={
+                      world.origin === "example"
+                        ? `${world.title} – ${t("exampleWorldLabel")} – ${t("openWorld")}`
+                        : `${world.title} – ${t("openWorld")}`
+                    }
+                    title={world.title}
+                    description={`${world.origin === "example" ? `${t("exampleWorldLabel")} · ` : ""}${t(
+                      "lastChanged",
+                    )} ${new Date(world.updated).toLocaleDateString(locale)}`}
+                    // The date is information, not decoration: at 360px with a two-digit day and
+                    // month it no longer fits one line beside the 10px the list keeps for its
+                    // scrollbar, and an ellipsis cut it to "1.12..." (T-444). It breaks instead.
+                    descriptionLayout="wrap"
+                    leading={<BookOpen />}
+                    indicator={<ChevronRight />}
+                    disabled={busy}
+                    onSelect={() => void run(() => onOpen(world.id))}
+                    actionsLabel={`${world.title} – ${t("menuActions")}`}
+                    actions={
+                      <IconButton
+                        disabled={busy}
+                        tone="danger"
+                        size="regular"
+                        label={`${world.title} – ${t("deleteWorld")}`}
+                        icon={<Trash2 />}
+                        title={t("deleteWorld")}
+                        onClick={() => setDeleteTarget(world)}
+                      />
+                    }
+                  />
+                )}
               </li>
             ))}
             {!worlds.length && (
@@ -444,17 +500,19 @@ export function WorldGate({
                       <p className="world-trash-meta">
                         {t("deletedAt")} {new Date(world.deletedAt).toLocaleString(locale)}
                       </p>
+                      {world.purgeStarted && (
+                        <p className="world-trash-meta world-trash-interrupted">
+                          {t("trashPurgeInterrupted")}
+                        </p>
+                      )}
+                      {world.held && <p className="world-trash-meta">{t("heldWorldLabel")}</p>}
                     </div>
                     <div className="world-trash-actions">
                       <Button
                         icon={<RotateCcw />}
-                        disabled={busy}
+                        disabled={busy || world.held}
                         onClick={() => {
-                          void run(() => onRestore(world.id)).then((restored) => {
-                            if (restored && recentlyDeleted?.id === world.id) {
-                              setRecentlyDeleted(null);
-                            }
-                          });
+                          void restore(world.id);
                         }}
                       >
                         {t("restoreWorld")}
@@ -462,7 +520,7 @@ export function WorldGate({
                       <Button
                         icon={<Trash2 />}
                         tone="danger"
-                        disabled={busy}
+                        disabled={busy || world.held}
                         onClick={() => setPurgeTarget(world)}
                       >
                         {t("purgeWorld")}
@@ -507,7 +565,7 @@ export function WorldGate({
           }}
           onConfirm={() => {
             const target = purgeTarget;
-            void run(() => onPurge(target.id)).then((purged) => {
+            void run(() => onPurge(target.id, target.deletedAt)).then((purged) => {
               if (purged && recentlyDeleted?.id === target.id) setRecentlyDeleted(null);
             });
           }}

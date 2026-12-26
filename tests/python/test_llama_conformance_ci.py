@@ -20,6 +20,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
 from conformance_support import fake_state, load_bridge, start_bridge
 
 from quiltor.infrastructure.inference.install_manifest import LLAMA_CPP_RELEASE

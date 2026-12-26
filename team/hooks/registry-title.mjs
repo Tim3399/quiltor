@@ -1,5 +1,5 @@
-// PostToolUse-Hook für set_session_title: hält die Registry aktuell, wenn sich ein Chat selbst umbenennt
-// (zum Beispiel beim Teamaufbau, wenn ein neuer Chat sich „Dev 3“ nennt).
+// PostToolUse hook for set_session_title: keeps the registry current when a chat renames itself
+// (for example during team setup, when a new chat calls itself "Dev 3").
 
 import { readInput, hostId, registerTitle } from "./lib.mjs";
 

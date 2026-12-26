@@ -33,6 +33,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
 from conformance_support import (
     ARTIFACT_VARIABLE,
     LLAMA_URL_VARIABLE,

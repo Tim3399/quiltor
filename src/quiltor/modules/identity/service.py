@@ -81,6 +81,11 @@ class Identity:
     def __init__(self, sessions: IdentityGateway, render_tokens: RenderTokenStore) -> None:
         self.auth = sessions
         self._render_tokens = render_tokens
+        # Session ids that a render token redeemed into, with their expiry. Only
+        # these may write from the render's own loopback origin on a hosted
+        # server (T-370); every other session keeps the public-origin check.
+        self._render_sessions: dict[str, float] = {}
+        self._render_sessions_lock = threading.Lock()
 
     @property
     def render_tokens(self) -> RenderTokenStore:
@@ -91,6 +96,21 @@ class Identity:
 
     def redeem_render_token(self, token: str) -> str | None:
         return self._render_tokens.redeem(token)
+
+    def _remember_render_session(self, session_id: str, ttl: float) -> None:
+        now = time.time()
+        with self._render_sessions_lock:
+            for key in [k for k, expires in self._render_sessions.items() if expires <= now]:
+                self._render_sessions.pop(key, None)
+            self._render_sessions[session_id] = now + ttl
+
+    def is_render_session(self, session_id: str | None) -> bool:
+        """Whether this cookie value is a live session a render token redeemed into."""
+        if not session_id:
+            return False
+        with self._render_sessions_lock:
+            expires = self._render_sessions.get(session_id)
+        return expires is not None and expires > time.time()
 
     def is_premium(self, session: auth.SessionData) -> bool:
         """Whether this session may use the server-side assistant."""
@@ -104,9 +124,13 @@ class Identity:
         log in for itself.
         """
         session = self.auth.get_session(handler.get_cookie(SESSION_COOKIE))
-        if session is not None:
-            return session
         token = (query_of(handler).get("renderToken") or [""])[0]
+        if session is not None:
+            if token:
+                # The desktop's print window shares the window's cookies and needs no session
+                # from it. Spent all the same: the address stays in the window's history.
+                self._render_tokens.redeem(token)
+            return session
         if not token:
             return None
         sub = self._render_tokens.redeem(token)
@@ -117,8 +141,16 @@ class Identity:
         # one page load it needs.
         ttl = self._render_tokens.ttl_seconds
         session_id = self.auth.create_session(sub, "", "", ttl=ttl)
+        self._remember_render_session(session_id, ttl)
         queue_session_cookie(handler, session_id, max_age=ttl)
         return self.auth.get_session(session_id)
+
+    def resolve_passive(self, handler) -> auth.SessionData | None:
+        """The session for a route that must not keep a login alive (T-584)."""
+        return self.resolve(handler)
+
+    def keep_signed_in(self, handler) -> None:
+        """Hand the request's own proof of identity back, where a render may have cost it."""
 
 
 class OidcIdentity(Identity):
@@ -161,6 +193,12 @@ class OidcIdentity(Identity):
         if session is None:
             return None
         return self.auth.refresh_session(session.session_id)
+
+    def resolve_passive(self, handler) -> auth.SessionData | None:
+        """The base session without the refresh: unknown and ended sessions are refused
+        as in `resolve`, and roles last confirmed too long ago count as gone. A login the
+        provider has ended is only noticed by the next request that does refresh."""
+        return super().resolve(handler)
 
 
 # How long the browser keeps the owner's cookie. Long on purpose: `quiltor run` may restart
@@ -271,9 +309,11 @@ class LocalIdentity(Identity):
     def resolve(self, handler) -> auth.SessionData | None:
         session = super().resolve(handler)
         if session is not None:
+            self._spend_presented_code(handler)
             return self._renewed(handler, session)
         revived = self._revived(handler)
         if revived is not None:
+            self._spend_presented_code(handler)
             return revived
 
         header = (handler.headers.get("Authorization") or "").strip()
@@ -310,6 +350,18 @@ class LocalIdentity(Identity):
             # happens to visit from posting to us.
             return self._master_session(handler)
         return None
+
+    def _spend_presented_code(self, handler) -> None:
+        """A code that arrives with a live session is spent all the same (F-460s1-2).
+
+        The sign-in button of the desktop window asks for a code whenever it is pressed, and
+        the cookie can be back by then. Left alone, that code would stay good for the rest of
+        its lifetime, a credential the page believes it has used up. The same is done for a
+        render token that arrives with a session.
+        """
+        code = (query_of(handler).get("code") or [""])[0]
+        if code:
+            self._redeem_open_code(code)
 
     def _renewed(self, handler, session: auth.SessionData) -> auth.SessionData:
         """Keep the owner's cookie alive for as long as the window is in use.
@@ -354,6 +406,27 @@ class LocalIdentity(Identity):
         session_id, session = self.auth.owner_session(self.master_sub)
         self._queue_owner_cookie(handler, session_id)
         return session
+
+    def keep_signed_in(self, handler) -> None:
+        """The owner's cookie once more, on the answer to a request that carried it (T-458).
+
+        The desktop prints through a second window of the same browser profile. If that one
+        clears the cookies, or takes a render session in their place, the answer to the export
+        puts the window's own cookie back; without it the next save would be a 401, and a
+        desktop window has no way to sign in again. Only a cookie this process gave its owner
+        goes back, and only to whoever sent it, so nobody gains anything by asking.
+        """
+        cookie = handler.get_cookie(SESSION_COOKIE)
+        if not cookie:
+            return
+        with self._lock:
+            known = _digest(cookie) in self._owner_cookies
+        # This request may have been given a newer one already (_renewed, _revived).
+        answered = any(
+            value.startswith(f"{SESSION_COOKIE}=") for _, value in handler._pending_cookies
+        )
+        if known and not answered:
+            queue_session_cookie(handler, cookie, max_age=OWNER_COOKIE_MAX_AGE)
 
     def _queue_owner_cookie(self, handler, session_id: str) -> None:
         if self.trust_loopback:

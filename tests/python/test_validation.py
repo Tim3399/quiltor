@@ -2,6 +2,8 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.infrastructure.persistence.mirror import (
     markdown_body,
@@ -271,6 +273,18 @@ class NoteReferenceValidationTests(unittest.TestCase):
         ]
         self.assertFalse(valid_manuscript(self.manuscript(overlap)))
         self.assertFalse(valid_manuscript(self.manuscript("entity:ada")))
+
+    def test_a_note_holds_at_most_ten_thousand_references(self):
+        def with_references(count):
+            references = [
+                self.reference(id=f"ref-{index}", **{"from": index, "to": index + 1}, surface="a")
+                for index in range(count)
+            ]
+            chapter = {"id": "chapter", "note": "a" * count, "noteReferences": references}
+            return {"chapters": [chapter]}
+
+        self.assertTrue(valid_manuscript(with_references(10_000)))
+        self.assertFalse(valid_manuscript(with_references(10_001)))
 
 
 class NoteMarkValidationTests(unittest.TestCase):

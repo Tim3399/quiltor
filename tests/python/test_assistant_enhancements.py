@@ -2,6 +2,8 @@ import json
 import unittest
 from dataclasses import replace
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.story_world.knowledge import KnowledgeChunk
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.modules.assistant.audit import validate_proposals

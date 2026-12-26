@@ -41,6 +41,12 @@ function notStubbed(method: string): Promise<never> {
   return Promise.reject(new Error(`Application gateway method not stubbed: ${method}`));
 }
 
+// A key is made on this side and asks nothing of a server, so the stub makes real ones: a test that
+// stubs only the call itself can still run the code that creates a key (T-431).
+function stubRequestKey(): string {
+  return globalThis.crypto.randomUUID();
+}
+
 /** Complete test composition: overrides stay local while new ports fail loudly by default. */
 export function createApplicationGatewayStub(
   overrides: ApplicationGatewayOverrides = {},
@@ -56,16 +62,22 @@ export function createApplicationGatewayStub(
       listTrash: () => notStubbed("worlds.listTrash"),
       open: () => notStubbed("worlds.open"),
       create: () => notStubbed("worlds.create"),
+      createRequestKey: stubRequestKey,
       delete: () => notStubbed("worlds.delete"),
       restore: () => notStubbed("worlds.restore"),
       purge: () => notStubbed("worlds.purge"),
       openExample: () => notStubbed("worlds.openExample"),
       discardPreview: () => {},
+      damagedSources: () => notStubbed("worlds.damagedSources"),
+      restoreDamaged: () => notStubbed("worlds.restoreDamaged"),
+      purgeDamaged: () => notStubbed("worlds.purgeDamaged"),
+      lookUp: () => notStubbed("worlds.lookUp"),
       ...overrides.worlds,
     },
     identity: {
       current: () => notStubbed("identity.current"),
       logout: () => notStubbed("identity.logout"),
+      reopen: () => notStubbed("identity.reopen"),
       ...overrides.identity,
     },
     capabilities: {
@@ -79,6 +91,8 @@ export function createApplicationGatewayStub(
       save: () => notStubbed("storyWorld.save"),
       saveExpected: () => notStubbed("storyWorld.saveExpected"),
       revision: () => undefined,
+      saveMark: () => undefined,
+      leaveLine: () => undefined,
       ...overrides.storyWorld,
     },
     storyboards: {
@@ -88,6 +102,8 @@ export function createApplicationGatewayStub(
       save: () => notStubbed("storyboards.save"),
       saveExpected: () => notStubbed("storyboards.saveExpected"),
       revision: () => undefined,
+      saveMark: () => undefined,
+      leaveLine: () => undefined,
       ...overrides.storyboards,
     },
     manuscript: {
@@ -97,6 +113,8 @@ export function createApplicationGatewayStub(
       save: () => notStubbed("manuscript.save"),
       saveExpected: () => notStubbed("manuscript.saveExpected"),
       revision: () => undefined,
+      saveMark: () => undefined,
+      leaveLine: () => undefined,
       ...overrides.manuscript,
     },
     manuscriptImport: {
@@ -128,6 +146,7 @@ export function createApplicationGatewayStub(
     },
     assistant: {
       status: () => notStubbed("assistant.status"),
+      usage: () => notStubbed("assistant.usage"),
       install: () => notStubbed("assistant.install"),
       installStatus: () => notStubbed("assistant.installStatus"),
       jobStatus: () => notStubbed("assistant.jobStatus"),
@@ -136,6 +155,7 @@ export function createApplicationGatewayStub(
       chat: () => notStubbed("assistant.chat"),
       progress: () => notStubbed("assistant.progress"),
       relayNext: () => notStubbed("assistant.relayNext"),
+      relayResume: () => notStubbed("assistant.relayResume"),
       relayAnswer: () => notStubbed("assistant.relayAnswer"),
       callProvider: () => notStubbed("assistant.callProvider"),
       ...overrides.assistant,
@@ -149,6 +169,7 @@ export function createApplicationGatewayStub(
       ...overrides.writingAssistance,
     },
     documents: {
+      storedRevisions: () => notStubbed("documents.storedRevisions"),
       renderBookPdf: () => notStubbed("documents.renderBookPdf"),
       saveBookPdf: () => notStubbed("documents.saveBookPdf"),
       bookPdf: () => notStubbed("documents.bookPdf"),
@@ -169,6 +190,7 @@ export function createApplicationGatewayStub(
       exportProject: () => notStubbed("projectTransfer.exportProject"),
       preview: () => notStubbed("projectTransfer.preview"),
       importProject: () => notStubbed("projectTransfer.importProject"),
+      createRequestKey: stubRequestKey,
       ...overrides.projectTransfer,
     },
     synchronization: {

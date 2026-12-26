@@ -1,11 +1,12 @@
 import type { MessageKey } from "../../i18n";
 import type { AssistantEngineWire } from "../../modules/assistant";
-import type { RelayAnswerV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
+import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 import type {
   AssistantHistoryMessage,
   AssistantJobState,
   AssistantMode,
   AssistantReply,
+  AssistantUsage,
 } from "../../modules/assistant";
 
 export type AssistantBatchRequest = {
@@ -27,9 +28,16 @@ export type RelayNext =
 
 export type RelayAnswered = { kind: "ok" } | { kind: "ended"; status: number };
 
+/** A job taken up again, with the engine it runs on, or the status that refused it (T-421). */
+export type RelayResumed =
+  | { kind: "ok"; engine: RelayEngineV1 }
+  | { kind: "ended"; status: number };
+
 /** The browser's half of a client job: take the next model call, send its answer. */
 export interface AssistantRelayGateway {
-  relayNext(jobId: string, signal?: AbortSignal): Promise<RelayNext>;
+  /** `runner` names one start of a loop; the server takes a job's calls from one at a time. */
+  relayNext(jobId: string, runner: string, signal?: AbortSignal): Promise<RelayNext>;
+  relayResume(jobId: string, runner: string, signal?: AbortSignal): Promise<RelayResumed>;
   relayAnswer(answer: RelayAnswerV1, signal?: AbortSignal): Promise<RelayAnswered>;
 }
 
@@ -54,6 +62,7 @@ export interface AssistantProviderGateway {
 }
 
 export interface AssistantGateway extends AssistantRelayGateway, AssistantProviderGateway {
+  /** Null while unknown (D-722): keep what is shown. */
   status(): Promise<{
     ok: boolean;
     available: boolean;
@@ -68,7 +77,9 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     backend?: string;
     contextTokens?: number;
     model?: string;
-  }>;
+  } | null>;
+  /** The share of the server engine's day and month limit used (T-584); never an amount. */
+  usage(): Promise<AssistantUsage | null>;
   install(): Promise<{ ok: boolean; started: boolean }>;
   installStatus(): Promise<{
     ok: boolean;
@@ -76,6 +87,8 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     phase: string;
     percent: number;
     error: string;
+    /** A failure the interface explains itself, e.g. "download_host_changed". */
+    errorCode?: string;
   }>;
   jobStatus(id: string, signal?: AbortSignal): Promise<AssistantJobState>;
   cancelJob(id: string): Promise<AssistantJobState>;

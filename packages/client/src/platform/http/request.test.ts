@@ -142,9 +142,31 @@ describe("HTTP application errors", () => {
     });
   });
 
+  it("says that a failed sign-out left the person signed in", async () => {
+    const error = { code: "backup.sign_out_failed", params: {}, retryable: true };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ ok: false, error }), {
+          status: 503,
+          headers: { "Content-Type": "application/json" },
+        }),
+      ),
+    );
+    await expect(requestJson("/api/backup/logout")).rejects.toMatchObject({
+      code: error.code,
+      message:
+        "Das Abmelden hat nicht geklappt. Du bist weiterhin angemeldet. Versuche es später noch einmal.",
+      retryable: true,
+    });
+  });
+
   it.each([
     ["backup_content_integrity", "Diese Version ist beschädigt"],
     ["backup_content_unavailable", "Der Inhalt dieser Version konnte nicht abgerufen werden"],
+    // A restore has nothing to compare: reload and try again (T-472).
+    ["backup.conflicting_request", "Diese Anfrage gehört zu einer anderen Wiederherstellung"],
+    ["backup.restore_target_changed", "Die Welt wurde in der Zwischenzeit geändert"],
   ])("gives %s a text of its own instead of the document conflict", async (code, text) => {
     vi.stubGlobal(
       "fetch",
@@ -174,6 +196,14 @@ describe("HTTP application errors", () => {
     );
     return requestJson("/api/manuscript");
   }
+
+  it.each([502, 503, 504, 500, 409])(
+    "carries the status of the answer, here %i, which the category alone does not tell (T-427)",
+    async (status) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status })));
+      await expect(requestJson("/api/test")).rejects.toMatchObject({ status });
+    },
+  );
 
   it("carries the server request id from the error body", async () => {
     await expect(
@@ -233,6 +263,7 @@ describe("HTTP application errors", () => {
     ["storage.read_only", "Speicher ist schreibgeschützt."],
     ["storage.full", "Nicht genug Speicherplatz."],
     ["storage.locked", "Das Projekt ist gerade für Schreibzugriffe gesperrt."],
+    ["storage.unavailable", "Quiltor kann gerade nicht auf seine Dateien zugreifen."],
     ["storage.schema_newer", "Diese Daten stammen aus einer neueren Quiltor-Version."],
     ["backup.preview_failed", "Die Sicherung konnte nicht für die Vorschau geöffnet werden."],
     ["sync.forbidden_hosted", "Auf diesem Server gibt es keinen Abgleich mit anderen Geräten."],
@@ -247,6 +278,7 @@ describe("HTTP application errors", () => {
     ["project_transfer.publication_failed", "Das neue Projekt konnte nicht veröffentlicht"],
     ["world.quota", "Lösche eine Welt und leere den Papierkorb"],
     ["server.busy", "Der Server ist gerade ausgelastet. Versuche es gleich erneut."],
+    ["pdf.render_busy", "Gerade entstehen zu viele Buch-PDFs."],
   ])("gives %s a concrete recovery message", async (code, messageStart) => {
     vi.stubGlobal(
       "fetch",
@@ -309,6 +341,28 @@ describe("HTTP application errors", () => {
       message:
         "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.",
     });
+  });
+
+  it("reads a refused file and a cloud without an answer as unavailable, never as forbidden", async () => {
+    // "unavailable" is what keeps the draft (useDrafts) and invites another try.
+    const generic = "Quiltor ist vorübergehend nicht erreichbar. Versuche es gleich erneut.";
+    for (const [status, code, category, message] of [
+      [503, "storage.read_only", "unavailable", undefined],
+      [503, "storage.locked", "unavailable", undefined],
+      [503, "storage.unavailable", "unavailable", undefined],
+      [502, "sync.unavailable", "unavailable", generic],
+      [504, "application.gateway_timeout", "unavailable", generic],
+      [403, "request.forbidden", "forbidden", undefined],
+    ] as const) {
+      const retryable = status !== 403;
+      await expect(failingWith(status, { code, retryable })).rejects.toMatchObject({
+        code,
+        category,
+        retryable,
+        status,
+        ...(message ? { message } : {}),
+      });
+    }
   });
 
   it("names the server's own limit when too many jobs are open", async () => {

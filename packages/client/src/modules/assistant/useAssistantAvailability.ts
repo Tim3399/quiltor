@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApplicationGatewayError, applicationErrorMessage, quiltorClient } from "../../platform";
+import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { useStatusTick } from "../../shared/hooks/useStatusTick";
+import { assistantCallErrorMessage } from "./engineErrors";
 
 const INSTALL_POLL_MS = 1000;
 
@@ -20,12 +21,14 @@ export type AssistantInstallState = {
   phase: string;
   percent: number;
   error: string;
+  /** Set for failures the interface explains in its own words; AssistantStatusPanel picks the text. */
+  errorCode?: string;
 };
 
 /**
  * `open` is whether the drawer is open. The 15 s status tick runs only then, plus one
- * re-read when the window gains focus or becomes visible: a tick that outlives the
- * drawer would keep the OIDC session alive past its idle limit (D-T-217-1). A 401 or
+ * re-read when the window gains focus or becomes visible: while the drawer is closed
+ * nothing shows the answer. The status route refreshes no token (D-722). A 401 or
  * 404 ends re-reading for good. The install poll below is exempt: it runs only while
  * an installation is running, which ends on its own.
  */
@@ -45,7 +48,8 @@ export function useAssistantAvailability(open: boolean) {
     quiltorClient.application.assistant
       .status()
       .then((nextStatus) => {
-        if (mountedRef.current) setStatus(nextStatus);
+        // Null: the server cannot say just now (D-722).
+        if (mountedRef.current && nextStatus) setStatus(nextStatus);
       })
       .catch((error) => {
         if (!mountedRef.current) return;
@@ -53,7 +57,7 @@ export function useAssistantAvailability(open: boolean) {
         if (category === "unauthorized" || category === "not_found") setStopped(true);
         setStatus({
           available: false,
-          reason: applicationErrorMessage(error),
+          reason: assistantCallErrorMessage(error),
           installed: false,
           chunks: 0,
         });
@@ -140,7 +144,7 @@ export function useAssistantAvailability(open: boolean) {
           running: false,
           phase: "",
           percent: 0,
-          error: applicationErrorMessage(error),
+          error: assistantCallErrorMessage(error),
         });
         checkStatus();
       });

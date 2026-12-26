@@ -38,6 +38,10 @@ class ManuscriptImportUseCases:
                 owner_sub,
             )
 
+    def exists(self, request_id: str, owner_sub: str) -> bool:
+        """Whether this account already has the world this request id made (T-431)."""
+        return self._repository.exists(request_id, owner_sub)
+
     def preview_v2(self, file_name: str, content: bytes, selection: Any = None) -> dict[str, Any]:
         with self._observer.observe("persistence", "preview_manuscript_import_v2"):
             return self._repository.preview_v2(file_name, content, selection)

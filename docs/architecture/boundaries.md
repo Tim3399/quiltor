@@ -71,8 +71,17 @@ derive it.
 
 ## Imports enforced by checks
 
-- Product domain modules must not import transport, platform or distribution
+- The story-world domain (`src/quiltor/domain/story_world`) must import nothing
+  from `quiltor` outside `quiltor.domain`; the other domain packages are checked
+  only by the next rule.
+- Domain, module, infrastructure and delivery code (`src/quiltor/domain`,
+  `modules`, `infrastructure`, `delivery`) must not import `quiltor.hosts`.
+- Python product modules (`src/quiltor/modules`) must not import infrastructure
   implementations.
+- The backup server (`services/backup-server/server.py`) imports two modules of
+  the app, `quiltor.application.backup_manifest` (the protocol validator) and
+  `quiltor.domain.json_values`; a check imports its image payload alone, so an
+  import of a module the image does not copy fails it.
 - Platform adapters must not import UI modules.
 - Frontend modules must not import another module's private UI.
 - UI localisation must not be imported by domain models.

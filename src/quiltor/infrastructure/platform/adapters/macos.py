@@ -9,10 +9,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from quiltor.infrastructure.platform.adapters.linux import ps_start, run_ps
+from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
-from quiltor.infrastructure.platform.ports import AppDirectories
+from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
+# os.rename onto an existing file replaces it.
+RENAME_REFUSES_EXISTING_TARGET = False
 
 
 def app_directories() -> AppDirectories:
@@ -38,6 +42,10 @@ def reveal_in_file_manager(path: Path) -> None:
     NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(
         [NSURL.fileURLWithPath_(str(path))]
     )
+
+
+def who_refuses(path: str) -> Refusal:
+    return "rights"  # an open file is never refused here
 
 
 def spawn_flags() -> int:
@@ -76,9 +84,28 @@ def in_os_app_package() -> bool:
     return bool(os.environ.get("APP_SANDBOX_CONTAINER_ID"))
 
 
+#: By path: a PATH without /bin must not make every process look gone.
+PS = "/bin/ps"
+
+
+def process_start(pid: int) -> str | None:
+    """macOS has no /proc: the start `ps` reports."""
+    return ps_start(pid, PS)
+
+
+def process_start_unpinned(pid: int) -> str | None:
+    """The start as 3.26.3 read it, in this process's own time zone and locale."""
+    return run_ps(pid, PS, None)
+
+
 def os_name() -> str:
     return "macos"
 
 
 def machine_arch() -> str:
     return "arm64" if is_apple_silicon() else "x64"
+
+
+@functools.cache
+def process_locks() -> ByteRangeLocks:
+    return ByteRangeLocks(PosixRanges())

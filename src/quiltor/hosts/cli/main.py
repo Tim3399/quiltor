@@ -33,6 +33,8 @@ app = typer.Typer(
 )
 config_app = typer.Typer(help="Read or write persisted QUILTOR_* settings (~/.quiltor/config.env).")
 app.add_typer(config_app, name="config")
+usage_app = typer.Typer(help="Reports of the assistant usage ledger of this host (operators).")
+app.add_typer(usage_app, name="usage")
 
 DEFAULT_HOME = Path.home() / ".quiltor"
 CONFIG_PATH = DEFAULT_HOME / "config.env"
@@ -65,6 +67,10 @@ KNOWN_KEYS: dict[str, str] = {
     ),
     "QUILTOR_PREMIUM_ROLE": "Realm role an OIDC account needs for the AI assistant. Default: premium.",
     "QUILTOR_ASSISTANT_MAX_OPEN_JOBS": "Open AI assistant jobs per OIDC account, 1-100. Default: 3.",
+    "QUILTOR_ASSISTANT_LIMITS_FILE": (
+        "Hosted instances: JSON file with the limits, blocks and prices of the server engine. "
+        "Unset = nothing is limited and calls are recorded at cost 0. Read by `quiltor usage report` too."
+    ),
     "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (
         "Seconds the browser has to answer one model call on the in-browser AI, 30-3600. "
         "Default: 300."
@@ -230,15 +236,19 @@ def main(
 def _start_server(port: int, no_open: bool, print_token: bool) -> None:
     _load_config()
     os.environ.setdefault("QUILTOR_RUNTIME_HOST", "cli")
-    from quiltor.hosts.web import server
-    from quiltor.infrastructure.pdf import python_package_renderer
+    from quiltor.hosts.web import stop_signals
 
-    server.run(
-        port=port,
-        no_open=no_open,
-        print_token=print_token,
-        application=server.build_web_application(render_pdf=python_package_renderer()),
-    )
+    # A stop signal during the imports and the build is kept for the server (T-615).
+    with stop_signals.held():
+        from quiltor.hosts.web import server
+        from quiltor.infrastructure.pdf import python_package_renderer
+
+        server.run(
+            port=port,
+            no_open=no_open,
+            print_token=print_token,
+            application=server.build_web_application(render_pdf=python_package_renderer()),
+        )
 
 
 @app.command()
@@ -387,7 +397,7 @@ def _install_llm_step() -> None:
         installation.install_selected("auto")
     except (SystemExit, Exception) as exc:  # noqa: BLE001 - setup failures of any kind end in a message, not a traceback
         # Also catches network/subprocess failures the installer surfaces as
-        # SystemExit (e.g. an unsupported platform) -- see ensure_installed().
+        # SystemExit (e.g. an unsupported platform).
         typer.echo(f"! Setup failed: {exc}", err=True)
         typer.echo("Quiltor will run without the assistant. Retry with: quiltor install")
 
@@ -440,6 +450,28 @@ def _install_writing_assistance_step() -> None:
         typer.echo("Quiltor will continue with browser spellchecking. Retry with: quiltor install")
     finally:
         service.close()
+
+
+@usage_app.command("report")
+def usage_report(
+    data: str | None = typer.Option(
+        None, "--data", help="Data folder that holds assistant-usage.sqlite3."
+    ),
+    limits: str | None = typer.Option(
+        None, "--limits", help="Limits file; default: QUILTOR_ASSISTANT_LIMITS_FILE."
+    ),
+    top: int = typer.Option(10, "--top", help="How many users to list."),
+) -> None:
+    """Top users, today and the running period per model; accounts above 50 % of the month."""
+    _load_config()
+    from quiltor.hosts.cli.usage_report import run as run_usage_report
+
+    argv = ["--top", str(top)]
+    if data:
+        argv += ["--data", data]
+    if limits:
+        argv += ["--limits", limits]
+    raise typer.Exit(code=run_usage_report(argv))
 
 
 def main_entry() -> None:

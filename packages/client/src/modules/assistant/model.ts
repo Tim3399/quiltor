@@ -33,6 +33,8 @@ export interface AssistantProposalEnvelope {
     status: string;
     resolvedId?: string | null;
     candidateIds: string[];
+    /** For an ambiguous element of an extraction: the elements it may be (T-344). */
+    candidates?: { id: string; name: string; kind: string }[];
   };
   confidence?: number;
   claimStatus?: AssistantClaimStatus;
@@ -105,6 +107,17 @@ export interface AssistantMessageItem {
   params?: Record<string, string | number>;
 }
 
+/** A stretch of the manuscript a world extraction did not read, and why (T-416). */
+export interface ExtractionMissing {
+  chapterId: string;
+  chapterTitle: string;
+  /** The whole chapter, from a place to its end, a place in between, or its note. */
+  scope: "chapter" | "from" | "range" | "note";
+  /** The author's own first words of the place; for `from` and `range`. */
+  startsWith?: string;
+  reason: "timeout" | "validation" | "engine" | "not_picked_up" | "too_long" | "stopped" | "other";
+}
+
 export interface AssistantReply {
   ok: boolean;
   message: string;
@@ -123,6 +136,9 @@ export interface AssistantReply {
     chapterIds: string[];
     chapterCount: number;
     groupCount: number;
+    /** Only when something is missing, as `missing` is. */
+    complete?: false;
+    missing?: ExtractionMissing[];
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
   broadScope?: { chapterCount: number; estimateSeconds: number };
@@ -136,7 +152,15 @@ export interface AssistantReply {
 }
 
 /** Why a job on the user's own engine failed: a code to word, never text to show. */
-export type AssistantEngineError = { code: string; detail?: string };
+export type AssistantEngineError = { code: string; detail?: string; resetAt?: string };
+
+/** One window of the server engine's usage limit: the share used and when it resets (T-584). */
+export type AssistantUsageShare = { percent: number; resetAt: string };
+
+/** GET /api/assistant/usage: never an amount. Unmetered for the local owner (T-584 F-584-1). */
+export type AssistantUsage =
+  | { metered: false }
+  | { metered: true; day: AssistantUsageShare; month: AssistantUsageShare };
 
 export type AssistantJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
@@ -152,6 +176,10 @@ export interface AssistantJobState {
   failureCode?: ApplicationErrorCategory;
   interactionId?: string | null;
   cancelRequested: boolean;
+  /** The kind of engine the job runs on; an older server does not say. */
+  engine?: string;
+  /** When a usage limit that stopped the job resets, UTC (T-584); absent otherwise. */
+  resetAt?: string;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

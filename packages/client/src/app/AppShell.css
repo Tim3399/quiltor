@@ -11,6 +11,8 @@
 }
 .app-notice {
   min-width: 0;
+  display: grid;
+  gap: var(--space-8);
   padding: var(--space-8) var(--space-12) 0;
 }
 .app-workspace {
@@ -30,7 +32,10 @@
   background: var(--material-toolbar);
   backdrop-filter: blur(var(--blur-toolbar));
 }
+/* Above 1050 px the tabs keep their width (F-R2-1): the world name narrows first, inside the
+   brand, which keeps its resting width -- except during a failed save (see there). */
 .app-bar__leading {
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: var(--space-4);
@@ -59,6 +64,7 @@
   min-width: 0;
   max-width: 100%;
   display: flex;
+  flex-shrink: 0;
   align-self: stretch;
 }
 .app-bar__workspace-button {
@@ -133,6 +139,45 @@
 .app-save-recovery {
   flex: 0 0 auto;
 }
+/* A failed save brings its own buttons into the bar. At every width the action labels make room
+   for them (D-691); the actions keep their icons and accessible names. The brand gives up its
+   small line and its resting width, so the world name narrows instead of running under the
+   tabs (F-R2-1-5). */
+.app-bar--save-error .global-action__content {
+  display: none;
+}
+.app-bar--save-error .global-action {
+  gap: 0;
+}
+.app-bar--save-error .brand {
+  min-width: 0;
+  overflow: hidden;
+}
+.app-bar--save-error .brand small {
+  display: none;
+}
+/* A failed save says so in full wherever the tabs keep their width: the status is not held to
+   the narrow measure of a plain "saved" line. From 1050 px down it is again (see there). */
+.app-bar--save-error .app-save-status {
+  max-width: none;
+  flex-shrink: 0;
+}
+
+/* An ended session brings a third button, sign-in. Like the action labels (D-691), recovery then
+   shows its icon at every width and keeps its accessible name and its title (F-R2-1-5). */
+.app-bar--sign-in .app-save-recovery__label {
+  display: none;
+}
+/* The three buttons and the full error label leave the tabs only a few pixels where the
+   interface font runs wider (macOS at 1100 px). The bar then takes the tighter gap and tab
+   padding it uses from 1050 px down; the tabs keep their labels. Both rules weigh one class, so
+   the narrower breakpoints below still win. */
+.app-bar--sign-in {
+  gap: var(--space-10);
+}
+:where(.app-bar--sign-in) .app-bar__workspace-button {
+  padding: 0 var(--space-10);
+}
 
 @media (max-width: 1099px) {
   .app-bar .global-action__content,
@@ -153,6 +198,17 @@
   }
   .app-bar__workspace-button {
     padding: 0 var(--space-10);
+  }
+  .app-bar--save-error .app-save-status {
+    max-width: 210px;
+    flex-shrink: 1;
+  }
+  /* From here down the tabs shrink again. */
+  .app-bar__leading {
+    min-width: auto;
+  }
+  .workspace-switch {
+    flex-shrink: 1;
   }
   .global-actions {
     gap: 0;

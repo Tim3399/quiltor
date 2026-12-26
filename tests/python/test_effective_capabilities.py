@@ -9,12 +9,13 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.backups import BackupAuthorization
 from quiltor.application.capabilities import (
     FREE_LOCAL_PRODUCT,
     Feature,
     FeatureAvailability,
-    StaticCapabilitySource,
 )
 from quiltor.application.observability import Diagnostics, Metrics, StructuredLogger
 from quiltor.bootstrap import build_feature_availability
@@ -43,6 +44,7 @@ from quiltor.infrastructure.platform.runtime_target import (
 )
 from quiltor.modules.assistant.ports import InferenceUnavailableError
 from quiltor.modules.commerce.contract import Entitlement, EntitlementState
+from tests.python.capability_support import StaticCapabilitySource
 
 
 class _Entitlements:

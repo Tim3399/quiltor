@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChapterTree } from "./ChapterTree";
 import type { Manuscript, ManuscriptStructure } from "./model";
@@ -83,6 +84,39 @@ describe("ChapterTree", () => {
         ]),
       }),
     );
+  });
+
+  it("selects the placeholder name of a new folder, but not the name of a renamed one", () => {
+    function Harness() {
+      const [current, setCurrent] = useState(structure);
+      return (
+        <ChapterTree
+          manuscript={manuscript}
+          structure={current}
+          viewportMode="wide"
+          onClose={vi.fn()}
+          onSelect={vi.fn()}
+          onStructureChange={setCurrent}
+        />
+      );
+    }
+    render(
+      <TestProviders>
+        <Harness />
+      </TestProviders>,
+    );
+
+    const selectedText = () => {
+      const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Ordnername" });
+      expect(input).toHaveFocus();
+      return input.value.slice(input.selectionStart ?? 0, input.selectionEnd ?? 0);
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Ordner hinzufügen" }));
+    expect(selectedText()).toBe("Neuer Ordner");
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Ordnername" }), { key: "Enter" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Ordner umbenennen: Part one" }));
+    expect(selectedText()).toBe("");
   });
 
   it("filters set-aside chapters without making them unavailable", () => {

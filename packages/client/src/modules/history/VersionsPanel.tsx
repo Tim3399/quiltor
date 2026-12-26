@@ -4,7 +4,12 @@ import { createPortal } from "react-dom";
 import { Alert, Button, ConfirmDialog, EmptyState, TextArea } from "../../design";
 import type { Translate } from "../../i18n";
 import { useI18n } from "../../i18n";
-import { applicationErrorMessage, quiltorClient } from "../../platform";
+import {
+  applicationErrorMessage,
+  type OutcomeTracking,
+  quiltorClient,
+  type RestoreKeys,
+} from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
 import type { SnapshotInfo } from "./model";
 import { describePath, type PathKind } from "./pathNames";
@@ -94,6 +99,8 @@ export function VersionsPanel({
   autoFocusNote = false,
   onDocumentsReplaced,
   onBusyChange,
+  restoreKeys,
+  outcome,
 }: {
   flush: () => Promise<void>;
   /** Put the cursor into the note field once it is there (the "save a version" entry points). */
@@ -102,6 +109,10 @@ export function VersionsPanel({
   onDocumentsReplaced: () => void;
   /** Reports a running or just finished restore, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
+  /** Kept by the dialog: the confirmation closes on every failure, the key must not. */
+  restoreKeys: RestoreKeys;
+  /** What is known after a restore or sync without a confirmation (T-447). */
+  outcome?: OutcomeTracking;
 }) {
   const { t, locale } = useI18n();
   const [commits, setCommits] = useState<SnapshotInfo[]>([]),
@@ -143,6 +154,15 @@ export function VersionsPanel({
     },
     (error) => setResult({ diff: "", empty: applicationErrorMessage(error) }),
   );
+  // Another state was loaded into the page: the list and the comparison are of the one before.
+  const loads = outcome?.loads ?? 0;
+  const loadsRead = useRef(loads);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the list again.
+  useEffect(() => {
+    if (loads === loadsRead.current) return;
+    loadsRead.current = loads;
+    void loadLog().catch(() => undefined);
+  }, [loads]);
   // A new comparison drops the previous diff while it loads.
   const [comparison, setComparison] = useState({ selected, word, all, commits });
   if (
@@ -220,10 +240,28 @@ export function VersionsPanel({
     restoreInFlight.current = true;
     setRestoring(true);
     setNotice(null);
+    const named = `version:${target.hash}`;
     try {
       // A failed save must not be overwritten by the restore: nothing reaches the server then.
       await flush();
-      await quiltorClient.application.history.restore(target.hash);
+      const unclear = await restoreKeys
+        .attempt(named, (key) => quiltorClient.application.history.restore(target.hash, key))
+        .then(
+          () => false,
+          (reason) => {
+            if (!outcome?.failed({ kind: "restore", target: named }, reason)) throw reason;
+            return true;
+          },
+        );
+      if (unclear) {
+        // The message says what is known, and goes on saying it once the dialog is closed.
+        setRestoreTarget(null);
+        restoreInFlight.current = false;
+        // Not awaited: where the connection hangs, reading the list can take long. The dialog must
+        // not stay locked meanwhile, nor a late answer unlock it during the next restore.
+        void loadLog().catch(() => undefined);
+        return;
+      }
       onDocumentsReplaced();
       setRestoreTarget(null);
       setRestored(true);
@@ -282,6 +320,7 @@ export function VersionsPanel({
           </Button>
         </div>
       </section>
+      {outcome?.notice}
       {notice && (
         <Alert tone={notice.tone} role="status">
           {notice.text}

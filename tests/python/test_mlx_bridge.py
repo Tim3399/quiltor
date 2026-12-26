@@ -15,6 +15,8 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.inference.shared.contract import invoke_chat
 from quiltor.modules.assistant.ports import IncompleteInferenceResponse
 

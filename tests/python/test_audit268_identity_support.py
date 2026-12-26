@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
 import jwt
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -44,15 +45,15 @@ from quiltor.infrastructure.identity.runtime import (
     StdlibIdentityGateway,
     TokenEndpointRejected,
 )
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.auth import IdentityConfiguration
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.web_support import make_directories
 
 ISSUER = "https://kc.audit.test/realms/quiltor"
 CLIENT_ID = "quiltor-audit"
 PUBLIC_URL = "https://quiltor.audit.test"
 SESSION_COOKIE = "quiltor_session"
 STATE_COOKIE = "quiltor_login_state"
-REQUEST_TIMEOUT = 20
 
 
 class FakeClock:
@@ -172,6 +173,17 @@ class FakeProvider:
             "end_session_endpoint": f"{origin}/logout",
         }
 
+    def end_session(self, url: str) -> str:
+        """Play the browser at the provider's sign-out: what becomes of the request."""
+        query = {
+            k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()
+        }
+        if "id_token_hint" in query:
+            return "ended"
+        if "post_logout_redirect_uri" in query and query.get("client_id") != CLIENT_ID:
+            return "refused"
+        return "asks"
+
     def authorize(self, authorize_url: str, sub: str) -> str:
         """Play the browser at the provider: remember the request, hand out a code."""
         query = {
@@ -262,17 +274,6 @@ class LogCapture(logging.Handler):
         return json.dumps(self.records, default=str)
 
 
-def make_directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
-
-
 def assistant_fakes() -> AssistantServices:
     """A runtime whose status serialises and a job queue that accepts every job."""
     runtime = MagicMock()
@@ -316,7 +317,6 @@ class HostedHarness(unittest.TestCase):
         ):
             self.application = build_web_application(
                 identity=identity,
-                ensure_assistant_installed=False,
                 app_directories=make_directories(self.root),
             )
         self.application.prepare()

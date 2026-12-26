@@ -154,7 +154,7 @@ Status: accepted. Depends on Sprints 1–5.
   `src/quiltor/__init__.py` is imported.
 - Per-process environment for checks: `npm_config_prefix=C:\Program Files\nodejs`
   (avoids an inaccessible user-global npm launcher) and
-  `PYTHONPATH=C:\Users\timra\git\quiltor\quiltor-qf-sprints\src`
+  `PYTHONPATH=<repo>\src`
   (prevents an editable install from selecting another worktree).
 - Dependencies use the matching 3.20.0 checkout's existing `node_modules` through a
   local junction. No global toolchain/configuration changes were made.

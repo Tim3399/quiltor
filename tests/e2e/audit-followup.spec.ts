@@ -292,7 +292,7 @@ async function openRecovery(page: Page, context: BrowserContext, worldId: string
       response.request().method() === "PUT" &&
       response.status() === 200,
   );
-  await page.getByLabel("Kapiteltext").press("Control+End");
+  await page.getByLabel("Kapiteltext").press("ControlOrMeta+End");
   await page.keyboard.type(" Sitzung A.");
   await saved;
   const conflicted = second.waitForResponse(
@@ -301,7 +301,7 @@ async function openRecovery(page: Page, context: BrowserContext, worldId: string
       response.request().method() === "PUT" &&
       response.status() === 409,
   );
-  await second.getByLabel("Kapiteltext").press("Control+End");
+  await second.getByLabel("Kapiteltext").press("ControlOrMeta+End");
   await second.keyboard.type(" Sitzung B.");
   await conflicted;
   return second;
@@ -470,7 +470,7 @@ for (const theme of ["light", "dark"] as const) {
         await second.getByRole("button", { name: "Entwurf retten", exact: true }).click();
         const reopened = second.getByRole("dialog", { name: "Ungespeicherten Entwurf retten" });
         await reopened
-          .getByRole("button", { name: "Gespeicherte Fassung laden", exact: true })
+          .getByRole("button", { name: "Gespeicherte Fassung vergleichen", exact: true })
           .click();
         await expect(reopened).toContainText("Sitzung A.");
         const downloaded = second.waitForEvent("download");

@@ -12,13 +12,15 @@ from pathlib import Path
 from typing import cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.application.capabilities import Feature
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.delivery.http import routes as api_routes
 from tests.python.test_operator_only_routes import _InstallStubs
 from tests.python.test_server_auth import _LiveAuthServerTestCase
-from tests.python.test_server_logging import _directories
+from tests.python.web_support import make_directories
 
 FIXTURES = (
     Path(__file__).resolve().parents[2]
@@ -67,6 +69,23 @@ class SingleUserCapabilitiesTest(_InstallStubs):
         self.application.operation_profile = "desktop"
         _, _, body = self.capabilities()
         self.assertEqual(body, _fixture("desktop"))
+
+    def test_the_desktop_host_says_when_its_window_forgets_the_store(self):
+        """T-458: set by the desktop host after its server listens; nobody else sends it."""
+        self.application.operation_profile = "desktop"
+        self.application.window_store_kept = False
+        _, _, body = self.capabilities()
+        self.assertEqual(body, _fixture("desktop-disposable"))
+        self.application.window_store_kept = True
+        _, _, body = self.capabilities()
+        self.assertIs(body["instance"]["windowStoreKept"], True)
+
+    def test_no_other_host_sends_the_window_store_flag(self):
+        for profile in ("local", "desktop", "hosted"):
+            with self.subTest(profile=profile):
+                self.application.operation_profile = profile
+                _, _, body = self.capabilities()
+                self.assertNotIn("windowStoreKept", body["instance"])
 
     def test_a_hosted_profile_turns_off_sync_and_every_install(self):
         # The profile alone, without OIDC: the flags follow it, not multi_user.
@@ -155,8 +174,7 @@ class TestHooksWiringTest(unittest.TestCase):
         ):
             application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
-                app_directories=_directories(Path(tmp)),
+                app_directories=make_directories(Path(tmp)),
             )
             application.close()
             return application

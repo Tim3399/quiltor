@@ -52,6 +52,10 @@ LOCAL_OWNER = "quiltor-internal:local-owner"
 # A world that is still a preview of the example world carries this `meta` key, with the
 # time it was made. The first change a route writes deletes it (T-214-5a, D-127).
 PREVIEW_KEY = "preview_created_at"
+# Where a world came from (T-214, D-127 addendum). Set when a preview of the example world is
+# made and never removed; a world without the key is the user's own.
+ORIGIN_KEY = "origin"
+EXAMPLE_ORIGIN = "example"
 
 
 __all__ = [
@@ -59,7 +63,9 @@ __all__ = [
     "BASE",
     "DATA",
     "DB",
+    "EXAMPLE_ORIGIN",
     "LOCAL_OWNER",
+    "ORIGIN_KEY",
     "PREVIEW_KEY",
     "WORLDS",
     "SQLitePaths",

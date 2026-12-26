@@ -34,9 +34,11 @@ describe("assistant relay API", () => {
   it("polls next for the job in the selected world and decodes the ticket", async () => {
     const fetchMock = vi.fn().mockResolvedValue(json({ ok: true, request: REQUEST }));
     vi.stubGlobal("fetch", fetchMock);
-    const next = await application.assistant.relayNext("job 1");
+    const next = await application.assistant.relayNext("job 1", "run-1");
     expect(next).toEqual({ kind: "request", request: REQUEST });
-    expect(fetchMock.mock.calls[0][0]).toBe(`/api/assistant/relay/next?job=job%201&world=${WORLD}`);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      `/api/assistant/relay/next?job=job%201&runner=run-1&world=${WORLD}`,
+    );
   });
 
   it("takes no ticket whose engine is not the server's object", async () => {
@@ -45,7 +47,9 @@ describe("assistant relay API", () => {
         "fetch",
         vi.fn().mockResolvedValue(json({ ok: true, request: { ...REQUEST, engine } })),
       );
-      await expect(application.assistant.relayNext("job 1")).resolves.toEqual({ kind: "idle" });
+      await expect(application.assistant.relayNext("job 1", "run-1")).resolves.toEqual({
+        kind: "idle",
+      });
     }
   });
 
@@ -58,14 +62,20 @@ describe("assistant relay API", () => {
         .mockResolvedValueOnce(json({ ok: false }, 410))
         .mockResolvedValueOnce(json({ ok: false }, 401)),
     );
-    expect(await application.assistant.relayNext("job")).toEqual({ kind: "idle" });
-    expect(await application.assistant.relayNext("job")).toEqual({ kind: "ended", status: 410 });
-    expect(await application.assistant.relayNext("job")).toEqual({ kind: "ended", status: 401 });
+    expect(await application.assistant.relayNext("job", "run-1")).toEqual({ kind: "idle" });
+    expect(await application.assistant.relayNext("job", "run-1")).toEqual({
+      kind: "ended",
+      status: 410,
+    });
+    expect(await application.assistant.relayNext("job", "run-1")).toEqual({
+      kind: "ended",
+      status: 401,
+    });
   });
 
   it("throws on a server error so the loop retries", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ ok: false }, 503)));
-    await expect(application.assistant.relayNext("job")).rejects.toThrow("HTTP 503");
+    await expect(application.assistant.relayNext("job", "run-1")).rejects.toThrow("HTTP 503");
   });
 
   it("never trusts a ticket's limit above the server's 256 KiB", async () => {
@@ -77,8 +87,33 @@ describe("assistant relay API", () => {
           json({ ok: true, request: { ...REQUEST, limits: { maxOutputBytes: 10_000_000 } } }),
         ),
     );
-    const next = await application.assistant.relayNext("job");
+    const next = await application.assistant.relayNext("job", "run-1");
     expect(next.kind === "request" && next.request.limits.maxOutputBytes).toBe(262_144);
+  });
+
+  it("asks to take a job up again and reads the engine it runs on (T-421)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(json({ ok: true, engine: REQUEST.engine }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await application.assistant.relayResume("job 1", "run-1")).toEqual({
+      kind: "ok",
+      engine: REQUEST.engine,
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe(`/api/assistant/relay/resume?world=${WORLD}`);
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({ job: "job 1", runner: "run-1" });
+  });
+
+  it("reads a 4xx on resume as refused, and anything unreadable as lost", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ ok: false }, 404)));
+    expect(await application.assistant.relayResume("job", "run-1")).toEqual({
+      kind: "ended",
+      status: 404,
+    });
+    for (const lost of [json({ ok: false }, 503), json({ ok: true }), new Response("<html>")]) {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(lost));
+      await expect(application.assistant.relayResume("job", "run-1")).rejects.toThrow("Relay");
+    }
   });
 
   it("posts the answer with its ticket and seq into the selected world", async () => {

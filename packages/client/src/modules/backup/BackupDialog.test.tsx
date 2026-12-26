@@ -1,7 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import {
+  ApplicationGatewayError,
+  NetworkFailure,
+  type OutcomeTracking,
+  quiltorClient,
+} from "../../platform";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
 
@@ -58,6 +63,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const outcomeStub: OutcomeTracking = {
+  notice: null,
+  announcement: null,
+  unclear: null,
+  syncStatus: null,
+  loads: 0,
+  failed: () => false,
+  synced: () => undefined,
+};
+
 function renderDialog({
   flush = vi.fn().mockResolvedValue(undefined),
   onClose = vi.fn(),
@@ -76,7 +91,53 @@ function renderDialog({
   };
 }
 
+// What the HTTP gateway makes of the server's 409 to a restore; request.test.ts holds that
+// mapping, here it is what the view must show (T-472).
+function restoreConflict(code: string, text: string) {
+  return new ApplicationGatewayError(text, code, { category: "conflict" });
+}
+
+const RESTORE_CONFLICTS = [
+  [
+    "backup.conflicting_request",
+    "Diese Anfrage gehört zu einer anderen Wiederherstellung. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+  [
+    "backup.restore_target_changed",
+    "Die Welt wurde in der Zwischenzeit geändert, zum Beispiel in einem anderen Fenster. Dein aktueller Stand ist unverändert. Lade die Seite neu und versuche es erneut.",
+  ],
+] as const;
+
 describe("BackupDialog", () => {
+  it("reads its list again after a load: the backup made before it is the way back (F-447-10)", async () => {
+    const list = vi
+      .spyOn(quiltorClient.application.backup, "list")
+      .mockResolvedValue({ ok: true, backups: [backups[0]] });
+    const flush = async () => undefined;
+    const shown = (loads: number) => (
+      <I18nProvider>
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={flush}
+          onClose={vi.fn()}
+          outcome={{ ...outcomeStub, loads }}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(shown(1));
+    const items = () =>
+      within(screen.getByRole("navigation", { name: "Sicherungen" })).findAllByRole("button");
+    expect(await items()).toHaveLength(1);
+    expect(list).toHaveBeenCalledOnce();
+    list.mockResolvedValue({
+      ok: true,
+      backups: [{ ...backups[0], name: "before-the-restore" }, backups[0]],
+    });
+    rerender(shown(2));
+    await waitFor(async () => expect(await items()).toHaveLength(2));
+    expect(list).toHaveBeenCalledTimes(2);
+  });
+
   it("shows a failed initial flush without reading backup state", async () => {
     const list = vi.spyOn(quiltorClient.application.backup, "list");
     renderDialog({ flush: vi.fn().mockRejectedValue(new Error("Draft could not be saved")) });
@@ -285,6 +346,120 @@ describe("BackupDialog", () => {
     expect(restore).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it.each(RESTORE_CONFLICTS)(
+    "shows its own advice when a restore is refused with %s",
+    async (code, text) => {
+      vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+        ok: true,
+        backups: [backups[0]],
+      });
+      vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+        ok: true,
+        documents: previewDocuments("Konflikt"),
+      });
+      vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(
+        restoreConflict(code, text),
+      );
+      renderDialog();
+      fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+      await screen.findByText("Konflikt");
+      fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+      const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+      vi.useFakeTimers();
+      try {
+        const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+        fireEvent.pointerDown(confirm, { pointerId: 1 });
+        await vi.advanceTimersByTimeAsync(3000);
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(await screen.findByRole("alert")).toHaveTextContent(text);
+      expect(screen.queryByText(/Bewahre deinen Entwurf auf/)).toBeNull();
+    },
+  );
+
+  it.each([
+    ["hands an unclear outcome on and shows its message", true],
+    ["keeps the error of a known outcome", false],
+  ])("%s", async (_, unclear) => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Ausgang"),
+    });
+    const lost = new NetworkFailure("Verbindung weg", new TypeError("Failed to fetch"));
+    vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(lost);
+    const failed = vi.fn(() => unclear);
+    const onDocumentsReplaced = vi.fn();
+    render(
+      <I18nProvider>
+        <BackupDialog
+          onDocumentsReplaced={onDocumentsReplaced}
+          flush={vi.fn().mockResolvedValue(undefined)}
+          onClose={vi.fn()}
+          outcome={{ ...outcomeStub, failed, notice: unclear && <p>Ausgang unklar</p> }}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Ausgang");
+    fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(within(dialog).getByRole("button", { name: /gedrückt halten/i }), {
+        pointerId: 1,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(failed).toHaveBeenCalledWith({ kind: "restore", target: "backup:snapshot-1" }, lost);
+    expect(onDocumentsReplaced).not.toHaveBeenCalled();
+    if (unclear) expect(screen.queryByText("Verbindung weg")).toBeNull();
+    else expect(screen.getByText("Verbindung weg")).toBeVisible();
+    if (unclear) expect(screen.getByText("Ausgang unklar")).toBeVisible();
+  });
+
+  it("sends the key of a click whose outcome is unknown again, and a new one for a known", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Schluessel"),
+    });
+    const restore = vi
+      .spyOn(quiltorClient.application.backup, "restore")
+      .mockRejectedValueOnce(new NetworkFailure("weg", new TypeError("Failed to fetch")))
+      .mockRejectedValue(new Error("bekannt"));
+    renderDialog({ flush: vi.fn().mockResolvedValue(undefined) });
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Schluessel");
+    for (let click = 1; click <= 3; click++) {
+      fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+      const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+      vi.useFakeTimers();
+      try {
+        const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+        fireEvent.pointerDown(confirm, { pointerId: 1 });
+        await vi.advanceTimersByTimeAsync(3000);
+      } finally {
+        vi.useRealTimers();
+      }
+      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      expect(restore).toHaveBeenCalledTimes(click);
+    }
+    const [first, second, third] = restore.mock.calls.map(([, key]) => key);
+    expect(second).toBe(first);
+    expect(third).not.toBe(first);
   });
 
   it("keeps the close action accessible and reports list failures", async () => {

@@ -15,6 +15,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters import linux, macos, windows
 from quiltor.infrastructure.platform.ports.system import SystemAdapter
@@ -58,6 +60,28 @@ class ContractCompletenessTests(unittest.TestCase):
         for module in (macos, windows, linux):
             with self.subTest(module=module.__name__):
                 self.assertIsInstance(module, SystemAdapter)
+
+    def test_what_the_system_says_about_renaming_onto_a_file_is_what_this_system_does(self):
+        """`os.rename` refuses an existing target on Windows and replaces it elsewhere. The
+        publication of a world rests on that (T-431); the claim is checked against the real
+        call, so a wrong adapter value fails on the machine whose behaviour it misstates."""
+        import os
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            staged, target = Path(folder) / "staged", Path(folder) / "target"
+            staged.write_bytes(b"new")
+            target.write_bytes(b"old")
+            try:
+                os.rename(staged, target)
+                refused = False
+            except FileExistsError:
+                refused = True
+            self.assertEqual(system.RENAME_REFUSES_EXISTING_TARGET, refused)
+            self.assertEqual(target.read_bytes(), b"old" if refused else b"new")
+        self.assertTrue(windows.RENAME_REFUSES_EXISTING_TARGET)
+        self.assertFalse(linux.RENAME_REFUSES_EXISTING_TARGET)
+        self.assertFalse(macos.RENAME_REFUSES_EXISTING_TARGET)
 
     def test_the_sandbox_container_id_is_what_marks_a_mac_app_store_build(self):
         """macOS exports APP_SANDBOX_CONTAINER_ID into every sandboxed process,
@@ -148,6 +172,36 @@ class ContractCompletenessTests(unittest.TestCase):
             with patch("quiltor.infrastructure.platform.adapters.macos.subprocess.run") as spawned:
                 macos.reveal_in_file_manager(folder)
         self.assertEqual(spawned.call_args.args[0], ["open", str(folder)])
+
+
+class WindowsProcessStartTests(unittest.TestCase):
+    """The Windows start token is what tells a reused PID from its earlier owner (T-494).
+
+    kernel32 is faked so that the claim holds on whatever system runs the suite."""
+
+    def _start_of(self, high: int, low: int) -> str | None:
+        def times(_handle, created, *_others):
+            created._obj.dwHighDateTime, created._obj.dwLowDateTime = high, low
+            return 1
+
+        def still_running(_handle, exit_code):
+            exit_code._obj.value = 259
+            return 1
+
+        with (
+            patch("sys.platform", "win32"),
+            patch("ctypes.WinDLL", create=True) as dll,
+        ):
+            dll.return_value.GetProcessTimes.side_effect = times
+            dll.return_value.GetExitCodeProcess.side_effect = still_running
+            return windows.process_start(12345)
+
+    def test_processes_created_at_different_times_have_different_starts(self):
+        first = self._start_of(1, 5)
+        self.assertIsNotNone(first)
+        self.assertEqual(self._start_of(1, 5), first)
+        later_low, later_high = self._start_of(1, 6), self._start_of(2, 5)
+        self.assertEqual(len({first, later_low, later_high}), 3, (first, later_low, later_high))
 
 
 class NoOsBranchingOutsideThePlatformPackageTests(unittest.TestCase):

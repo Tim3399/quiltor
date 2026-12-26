@@ -1,4 +1,4 @@
-import type { TimeSystem, TimelineMoment } from "../model";
+import type { TimelineMoment, TimeSystem } from "../model";
 
 export interface CalendarCoordinate {
   year: number;
@@ -222,13 +222,6 @@ function formatTemplate(template: string, values: Record<string, string | number
     })
     .replace(/\s+/g, " ")
     .trim();
-}
-
-export function parseRelativeTime(value: string): number | null {
-  const match = /^t([+-]?\d+)$/i.exec(value.trim());
-  if (!match) return null;
-  const time = Number(match[1]);
-  return Number.isSafeInteger(time) ? time : null;
 }
 
 export function timeOfMoment(moment: TimelineMoment, fallback = 0): number {

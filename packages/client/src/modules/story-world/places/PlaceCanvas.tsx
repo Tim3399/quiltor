@@ -11,14 +11,15 @@ import { StoryGraphCanvas } from "../StoryGraphCanvas";
 import { PlaceGround } from "./PlaceGround";
 import { PlaceLevelTrail } from "./PlaceLevelTrail";
 import { type ActivePlaceMapChromeProps, PlaceMapChromeOverlay } from "./PlaceMapChromeOverlay";
+import { PlaceMapEdgeHint } from "./PlaceMapEdgeHint";
 import { PlaceMapFrameProvider } from "./PlaceMapFrameContext";
 import { PlaceMapNode } from "./PlaceMapNode";
-import { measureClickTarget } from "./placeCanvasModel";
-import { PlaceMeasurePoint } from "./PlaceMeasurePoint";
 import { PlaceMeasurementOverlay } from "./PlaceMeasurementOverlay";
-import type { MeasureTarget } from "./placeCanvasModel";
-import { PlaceScaleCalibration, placeAt, useCalibrationGesture } from "./PlaceScaleCalibration";
+import { PlaceMeasurePoint } from "./PlaceMeasurePoint";
 import { type PlaceCardData, type PlaceFlowNode, placeNodeTypes } from "./PlaceNode";
+import { PlaceScaleCalibration, placeAt, useCalibrationGesture } from "./PlaceScaleCalibration";
+import type { MeasureTarget } from "./placeCanvasModel";
+import { measureClickTarget } from "./placeCanvasModel";
 import type { PlaceCanvasController } from "./usePlaceCanvas";
 import "./PlaceCanvas.css";
 
@@ -149,6 +150,9 @@ export function PlaceCanvas({
           <>
             {measuring || calibrating ? null : levelTrail}
             {mapTools}
+            {controller.mapEdgeReached ? (
+              <PlaceMapEdgeHint onZoomOutFurther={() => controller.setBoundToGround(false)} />
+            ) : null}
             {controller.dragPreview ? (
               <div
                 className="place-drag-preview"

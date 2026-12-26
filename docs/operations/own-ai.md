@@ -65,6 +65,11 @@ rest being read. Depending on the system, that client then sees an aborted conne
 of `413` (on Windows, error 10053 for instance). That is deliberate: the server reads no
 unbounded data just to deliver a refusal politely.
 
+After a reload the page goes on with an open job (`POST /api/assistant/relay/resume`) once the
+job's world is open again. The server then hands the open call out anew, at most ten times per
+job and never beyond the time of the part or the job. Only the session that started the job may
+go on with it.
+
 ## Content Security Policy and the model download
 
 The in-browser AI downloads its model from Hugging Face the first time, and its model

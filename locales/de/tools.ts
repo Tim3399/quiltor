@@ -18,8 +18,7 @@ export const tools = {
   cloudWorking: "Cloud-Stand wird geprüft …",
   cloudStateNotSaved:
     "Die Übertragung ist bestätigt, aber ihr Status konnte lokal nicht vollständig gespeichert werden. Vor dem nächsten Abgleich kann eine erneute Statusprüfung oder ein Fassungsvergleich nötig sein.",
-  cloudErrorHelp:
-    "Dein lokaler Stand bleibt erhalten. Prüfe die Verbindung oder Anmeldung und aktualisiere anschließend den Status.",
+  cloudErrorHelp: "Prüfe die Verbindung oder Anmeldung und aktualisiere anschließend den Status.",
   cloudReloadRequired:
     "Der Cloud-Stand wurde übernommen. Dein vorheriger lokaler Stand ist im Versionsverlauf gesichert. Lade Quiltor neu, bevor du weiterarbeitest.",
   cloudRecoveryRequired:
@@ -149,5 +148,7 @@ export const tools = {
   showMinimap: "Übersichtskarte einblenden",
   hideMinimap: "Übersichtskarte ausblenden",
   graphControlsLabel: "Kartensteuerung",
+  lockArrangement: "Anordnen sperren",
+  unlockArrangement: "Anordnen freigeben",
   minimapLabel: "Übersichtskarte",
 } as const;

@@ -27,6 +27,9 @@ export interface TooltipTriggerProps {
   onFocus: (event: FocusEvent) => void;
   onBlur: (event: FocusEvent) => void;
   onKeyDown: (event: KeyboardEvent) => void;
+  /** Only for a toggletip: whether its hint is open, and a click that opens it. */
+  "aria-expanded"?: boolean;
+  onClick?: () => void;
 }
 
 export interface TooltipProps {
@@ -36,6 +39,13 @@ export interface TooltipProps {
   children: (props: TooltipTriggerProps) => ReactNode;
   /** The tooltip's element id, for callers that let another element refer to it as well. */
   id?: string;
+  /**
+   * The trigger is a button whose only job is the hint (a toggletip): a click, Enter, Space or a
+   * tap opens it, the trigger says whether it is open, and Escape closes it with the focus kept.
+   * Its text is in the document only while open: while closed, the caller keeps the explanation's
+   * one copy and points the trigger's `aria-describedby` at it.
+   */
+  toggletip?: boolean;
 }
 
 /**
@@ -43,7 +53,7 @@ export interface TooltipProps {
  * The hint stays in the document while closed, so `aria-describedby` always resolves and screen
  * readers read it without opening it; sighted users see it only on demand.
  */
-export function Tooltip({ content, children, id }: TooltipProps) {
+export function Tooltip({ content, children, id, toggletip = false }: TooltipProps) {
   const ownId = useId();
   const tooltipId = id ?? ownId;
   // The trigger is held in state, not a ref: the trigger props are built during render.
@@ -111,9 +121,9 @@ export function Tooltip({ content, children, id }: TooltipProps) {
     onPointerLeave: (event) => {
       if (event.pointerType !== "touch") schedule(false, CLOSE_GRACE_MS);
     },
-    // A touch has no hover: a tap toggles the hint instead.
+    // A touch has no hover: a tap toggles the hint instead. A toggletip opens on its click.
     onPointerDown: (event) => {
-      if (event.pointerType === "touch") schedule(!open, 0);
+      if (event.pointerType === "touch" && !toggletip) schedule(!open, 0);
     },
     onFocus: () => schedule(true, 0),
     onBlur: () => schedule(false, 0),
@@ -123,6 +133,7 @@ export function Tooltip({ content, children, id }: TooltipProps) {
         schedule(false, 0);
       }
     },
+    ...(toggletip ? { "aria-expanded": open, onClick: () => schedule(true, 0) } : {}),
   };
 
   return (
@@ -139,7 +150,8 @@ export function Tooltip({ content, children, id }: TooltipProps) {
           onPointerEnter={() => schedule(true, 0)}
           onPointerLeave={() => schedule(false, CLOSE_GRACE_MS)}
         >
-          {content}
+          {/* A toggletip's text exists only while open: its caller keeps the one permanent copy. */}
+          {toggletip && !open ? null : content}
         </div>,
         document.body,
       )}

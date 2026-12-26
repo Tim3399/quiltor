@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import test from "node:test";
 
 import {
@@ -14,6 +18,8 @@ import {
   readSources,
   resolve,
 } from "./export-keycloak-tokens.mjs";
+
+const SCRIPT = fileURLToPath(new URL("./export-keycloak-tokens.mjs", import.meta.url));
 
 const COLORS = `
 :root,
@@ -154,6 +160,18 @@ test("literal check: tokens and listed exceptions pass, invented values fail", (
   assert.match(bad.join(" | "), /#17150f/);
 });
 
+test("literal check: the screen-reader literals pass only in the sr-only rule itself", () => {
+  const toggle = ".page #kc-current-locale-link";
+  assert.deepEqual(lintThemeCss(`${toggle}, .x .sr-only { height: 1px; margin: -1px; }`), []);
+  for (const other of [
+    `${toggle}:focus-visible + ul`,
+    ".page #kc-locale-dropdown:has(#kc-current-locale-link:focus-visible) ul",
+    ".x .sr-only, .x a",
+  ]) {
+    assert.equal(lintThemeCss(`${other} { padding: 1px; margin: -1px; }`).length, 2, other);
+  }
+});
+
 test("literal check: the full page height may use the viewport", () => {
   assert.deepEqual(lintThemeCss(".page { min-height: 100vh; }"), []);
   assert.deepEqual(lintThemeCss(".page { min-height: 100dvh; }"), []);
@@ -176,6 +194,107 @@ test("literal check: background-image is in scope, colours inside a gradient cou
     ),
     [],
   );
+});
+
+test("literal check: a relative url() passes, an absolute or remote one does not", () => {
+  assert.deepEqual(lintThemeCss('.a { background: url("./img/a.svg") var(--q-x); }'), []);
+  assert.equal(lintThemeCss('.a { background: url("/img/a.svg") var(--q-x); }').length, 1);
+  assert.equal(
+    lintThemeCss(".a { background: url(https://example.org/a.svg) var(--q-x); }").length,
+    1,
+  );
+});
+
+test("command line: --lint needs --tokens and checks the roles against them", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keycloak-lint-"));
+  try {
+    const css = join(dir, "theme.css");
+    const tokens = join(dir, "tokens.css");
+    writeFileSync(tokens, ":root { --q-ink: #000000; }");
+    const run = (...args) =>
+      spawnSync(process.execPath, [SCRIPT, "--lint", css, ...args], { encoding: "utf8" });
+
+    writeFileSync(css, ".a { color: var(--q-ink); }");
+    const missing = run();
+    assert.equal(missing.status, 2, missing.stderr);
+    assert.match(missing.stderr, /--lint needs the token files/);
+    assert.equal(run("--tokens", tokens).status, 0);
+
+    writeFileSync(css, ".a { color: var(--q-does-not-exist); }");
+    const unknown = run("--tokens", tokens);
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /unknown --q-does-not-exist/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("command line: --lint knows the roles of every --tokens file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keycloak-lint-"));
+  try {
+    const css = join(dir, "theme.css");
+    const colors = join(dir, "colors.css");
+    const fonts = join(dir, "fonts.css");
+    writeFileSync(colors, ":root { --q-ink: #000000; }");
+    writeFileSync(fonts, ":root { --q-ui: sans-serif; }");
+    writeFileSync(css, ".a { color: var(--q-ink); font: var(--q-ui); }");
+    const run = (...args) =>
+      spawnSync(process.execPath, [SCRIPT, "--lint", css, ...args], { encoding: "utf8" });
+
+    const both = run("--tokens", colors, "--tokens", fonts);
+    assert.equal(both.status, 0, both.stderr);
+    for (const [file, missing] of [
+      [colors, /unknown --q-ui/],
+      [fonts, /unknown --q-ink/],
+    ]) {
+      const alone = run("--tokens", file);
+      assert.equal(alone.status, 1, alone.stderr);
+      assert.match(alone.stderr, missing);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("command line: --tokens without a value is refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keycloak-lint-"));
+  try {
+    const css = join(dir, "theme.css");
+    const tokens = join(dir, "tokens.css");
+    writeFileSync(css, ".a { color: var(--q-ink); }");
+    writeFileSync(tokens, ":root { --q-ink: #000000; }");
+    for (const args of [
+      ["--tokens"],
+      ["--tokens", tokens, "--tokens"],
+      ["--tokens", "--tokens", tokens],
+    ]) {
+      const bare = spawnSync(process.execPath, [SCRIPT, "--lint", css, ...args], {
+        encoding: "utf8",
+      });
+      assert.equal(bare.status, 2, bare.stderr);
+      assert.match(bare.stderr, /^--lint needs the token files/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("command line: --lint without a theme file is refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "keycloak-lint-"));
+  try {
+    const tokens = join(dir, "tokens.css");
+    writeFileSync(tokens, ":root { --q-ink: #000000; }");
+    for (const args of [
+      ["--tokens", tokens, "--lint"],
+      ["--lint", "--tokens", tokens],
+    ]) {
+      const bare = spawnSync(process.execPath, [SCRIPT, ...args], { encoding: "utf8" });
+      assert.equal(bare.status, 2, bare.stderr);
+      assert.match(bare.stderr, /^--lint needs the token files/);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("literal check: a role the token files do not define is reported", () => {

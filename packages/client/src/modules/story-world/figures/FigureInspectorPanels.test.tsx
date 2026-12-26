@@ -163,6 +163,81 @@ describe("FigureInspector panels", () => {
     expect(onPatch).toHaveBeenCalledWith({ name: "Ada Lovelace" });
   });
 
+  describe("Escape in an alias field (T-513)", () => {
+    const aliases = [
+      { alias: "Möwe", source: "manual" as const },
+      { alias: "Lotsin", source: "manual" as const },
+    ];
+    const open = () => {
+      const onPatch = vi.fn();
+      render(
+        <I18nProvider>
+          <FigureCardPanel
+            figure={{ ...state.nodes[0], aliases }}
+            state={state}
+            activeMomentId={null}
+            onPatch={onPatch}
+            onState={vi.fn()}
+            onSelectMoment={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+      const field = screen.getByRole("textbox", { name: "Alias „Möwe“ bearbeiten" });
+      const write = (value: string) => {
+        field.focus();
+        fireEvent.change(field, { target: { value } });
+      };
+      return { field, onPatch, write };
+    };
+    const saved = { aliases: [{ alias: "Sturmmöwe", source: "manual" }, aliases[1]] };
+
+    it("discards a changed alias without saving it", () => {
+      const { field, onPatch, write } = open();
+      write("Sturmmöwe");
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(field).not.toHaveFocus();
+      expect(field).toHaveValue("Möwe");
+      expect(onPatch).not.toHaveBeenCalled();
+    });
+
+    it.each(["Lotsin", "Ada", ""])("leaves no error behind for the alias „%s“", (invalid) => {
+      const { field, onPatch, write } = open();
+      write(invalid);
+      fireEvent.keyDown(field, { key: "Enter" });
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      field.focus();
+      fireEvent.keyDown(field, { key: "Escape" });
+      expect(field).toHaveValue("Möwe");
+      expect(field).toHaveAttribute("aria-invalid", "false");
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(onPatch).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["Enter", (field: HTMLElement) => fireEvent.keyDown(field, { key: "Enter" })],
+      ["leaving the field", (field: HTMLElement) => field.blur()],
+    ])("saves the next change through %s", (_, finish) => {
+      const { field, onPatch, write } = open();
+      write("Seeschwalbe");
+      fireEvent.keyDown(field, { key: "Escape" });
+      write("Sturmmöwe");
+      finish(field);
+      expect(onPatch).toHaveBeenCalledExactlyOnceWith(saved);
+    });
+
+    it.each([
+      ["nothing was changed", true],
+      ["the field is not left by it", false],
+    ])("saves the next change after an Escape where %s", (_, focused) => {
+      const { field, onPatch, write } = open();
+      if (focused) field.focus();
+      fireEvent.keyDown(field, { key: "Escape" });
+      write("Sturmmöwe");
+      field.blur();
+      expect(onPatch).toHaveBeenCalledExactlyOnceWith(saved);
+    });
+  });
+
   it("puts the large notes surface first and owns canonical profile field patches", () => {
     const onPatch = vi.fn();
     const view = render(

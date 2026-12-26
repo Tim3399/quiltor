@@ -32,6 +32,13 @@ CLIENT_ERROR_CODES = frozenset(
 CLIENT_FAILURE_CODES = CLIENT_ERROR_CODES | {"client_unavailable", "client_error"}
 
 
+#: The codes an extraction fails with on any engine (T-330). Each has its own words in the
+#: client, so the job carries the code as an engine error whatever engine ran it.
+EXTRACTION_FAILURE_CODES = frozenset(
+    {"chapter_too_long", "extraction_incomplete", "extraction_part_failed"}
+)
+
+
 class ClientEngineFailure(InferenceUnavailableError):
     """A client engine could not answer. `code` is one of CLIENT_FAILURE_CODES; `detail` is
     the browser's own words, for the job's owner and the log, never for the conversation."""

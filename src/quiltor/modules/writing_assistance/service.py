@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from quiltor.application.errors import RequestInvalid
+
 from .grammar import GrammarBackend
 from .ports import WritingAssistanceInstaller, WritingAssistanceRepository
 from .registry import CORE_VERSION, DATA, DataRelease, data_status
@@ -60,7 +62,7 @@ class WritingAssistanceService:
             or not query
             or len(query) > 200
         ):
-            raise ValueError("invalid language lookup")
+            raise RequestInvalid("invalid language lookup")
         # An outdated database still answers: status() reports it as stale and the UI
         # offers the update, but the author keeps the words that are there (T-155).
         if self.repository.version() is None:

@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/application-api/damaged-world-sources/v1.schema.json",
+  "title": "Quiltor damaged world sources v1",
+  "description": "The answer of GET /api/backups/damaged?world=ID: what a damaged world can be restored from, read without opening it (T-439-2). The server section is there only where the backup server is in reach for the deployment and the world has an address.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "title", "versions", "historyAvailable", "local"],
+  "properties": {
+    "ok": { "const": true },
+    "title": { "type": "string" },
+    "versions": {
+      "description": "The world's versions on this machine, newest first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "created", "message"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "created": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "historyAvailable": {
+      "description": "False when the history's index cannot be read: versions is then empty because that source was left out, not because there is no version. The other sources stay listed (D-CI-49612601438-1).",
+      "type": "boolean"
+    },
+    "local": {
+      "description": "The automatic backup files of the world, newest first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "created", "size"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^backup-[^/\\\\]+\\.sqlite3$" },
+          "created": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 }
+        }
+      }
+    },
+    "remote": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["endpoint", "available", "snapshots"],
+      "properties": {
+        "endpoint": { "type": "string", "maxLength": 2048 },
+        "available": {
+          "description": "False when the server could not be asked (signed out or unreachable); snapshots is then empty.",
+          "type": "boolean"
+        },
+        "snapshots": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "created", "title"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "created": { "type": "string" },
+              "title": { "type": "string" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

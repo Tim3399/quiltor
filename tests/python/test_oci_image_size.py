@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLING = REPO_ROOT / "distribution" / "tooling"
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "oci"

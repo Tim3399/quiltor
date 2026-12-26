@@ -1,6 +1,8 @@
 import copy
 import unittest
 
+import _isolation  # noqa: F401
+
 from quiltor.modules.assistant.audit import validate_proposals
 from quiltor.modules.assistant.contract import (
     creation_target_resolution,

@@ -8,6 +8,8 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 from quiltor.domain.storyboard import default_storyboard_document
 from quiltor.infrastructure.persistence.sqlite import (
     manuscript,

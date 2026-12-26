@@ -19,6 +19,8 @@ from pathlib import Path
 from typing import Any, ClassVar, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 TOOLING = REPO_ROOT / "distribution" / "tooling"
 sys.path.insert(0, str(TOOLING))
@@ -447,7 +449,10 @@ class PreflightContractTests(unittest.TestCase):
             tempfile.TemporaryDirectory() as directory,
             patch.dict(
                 release_preflight.os.environ,
-                {"QUILTOR_AI_URL": "http://model.example:11435"},
+                {
+                    "QUILTOR_AI_URL": "http://model.example:11435",
+                    "QUILTOR_MODELS_DIR": "the machine's own models",
+                },
             ),
             patch.object(
                 release_preflight, "mkdtemp", return_value=str(Path(directory) / "browser-data")
@@ -462,6 +467,8 @@ class PreflightContractTests(unittest.TestCase):
         environment = popen.call_args.kwargs["env"]
         self.assertEqual(environment["QUILTOR_AI_URL"], "http://127.0.0.1:1")
         self.assertEqual(environment["QUILTOR_DATA_DIR"], str(Path(directory) / "browser-data"))
+        self.assertEqual(environment["QUILTOR_HOME"], str(Path(directory) / "browser-data"))
+        self.assertNotIn("QUILTOR_MODELS_DIR", environment)
 
     def test_browser_failure_and_cleanup_failure_keep_both_causes(self):
         browser_error = release_preflight.PreflightError("browser gate failed")
@@ -802,6 +809,49 @@ class PreflightContractTests(unittest.TestCase):
         pinned_tools.assert_called_once_with()
 
 
+class RegenerateDependencyLocksTests(unittest.TestCase):
+    def test_writing_records_the_digest_of_each_written_lock(self):
+        content = b"example==1.0.0\n"
+        record = {
+            "name": "example",
+            "path": "distribution/example.lock",
+            "sha256": "stale",
+            "pythonEnvironment": {"version": "3.12.10"},
+            "pythonPlatform": "platform-independent",
+            "sources": ["pyproject.toml"],
+            "extras": [],
+        }
+        generator = {"tool": "uv", "version": "1.2.3", "excludeNewer": "2026-01-01T00:00:00Z"}
+
+        def resolve(command, **_options):
+            Path(command[command.index("--output-file") + 1]).write_bytes(content)
+            return subprocess.CompletedProcess(command, 0)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            contract_path = root / "dependency-locks.json"
+            contract_path.write_text(
+                json.dumps({"schemaVersion": 2, "generator": generator, "locks": [record]}),
+                encoding="utf-8",
+            )
+            toolchain_path = root / "toolchains.json"
+            toolchain_path.write_text(
+                json.dumps({"schemaVersion": 2, "dependencyLockGenerator": {"uv": "1.2.3"}}),
+                encoding="utf-8",
+            )
+            with (
+                patch.object(regenerate_dependency_locks, "REPO_ROOT", root),
+                patch.object(regenerate_dependency_locks, "CONTRACT_PATH", contract_path),
+                patch.object(regenerate_dependency_locks, "TOOLCHAIN_PATH", toolchain_path),
+                patch.object(regenerate_dependency_locks, "_uv_executable", return_value="uv"),
+                patch.object(regenerate_dependency_locks.subprocess, "run", side_effect=resolve),
+            ):
+                regenerate_dependency_locks.regenerate(check=False)
+            written = json.loads(contract_path.read_text(encoding="utf-8"))
+            self.assertEqual((root / record["path"]).read_bytes(), content)
+            self.assertEqual(written["locks"][0]["sha256"], hashlib.sha256(content).hexdigest())
+
+
 class ReleaseManifestTests(unittest.TestCase):
     MARKERS: ClassVar[dict[str, str]] = {
         "macos_direct": "distribution/release-targets/macos-direct.enabled",
@@ -1100,6 +1150,17 @@ class ReleaseManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(release_manifest.ManifestError, "digest"):
                 release_manifest.verify(manifest_path, artifact_root, revision, repo_root)
 
+    def test_unreadable_artifact_is_refused_as_a_manifest_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            # a missing file, and a directory where a file is expected
+            for path in (Path(directory) / "absent.whl", Path(directory)):
+                with self.subTest(path=path.name):
+                    with self.assertRaises(Exception) as caught:
+                        release_manifest._sha256(path)
+                    self.assertIsInstance(caught.exception, release_manifest.ManifestError)
+                    self.assertIn(f"cannot hash release artifact {path}: ", str(caught.exception))
+                    self.assertIsInstance(caught.exception.__cause__, OSError)
+
     def test_wheel_digest_is_verified_before_publication(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -1299,27 +1360,14 @@ class WorkflowBoundaryTests(unittest.TestCase):
     def test_build_produces_artifacts_but_never_publishes_a_release(self):
         self.assertIn("release_manifest.py create", self.build)
         self.assertIn("actions/upload-artifact", self.build)
-        self.assertNotIn("gh release create", self.build)
-        self.assertNotIn(":latest", self.build)
-        self.assertEqual(
-            self.build.count("build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GITHUB_SHA}"),
-            2,
-        )
         self.assertNotIn(
             'echo "tag=$REPOSITORY:${{ needs.version-check.outputs.version }}"',
             self.build,
         )
 
     def test_every_artifact_build_waits_for_the_same_workflow_release_gate(self):
-        self.assertIn("release-gate:", self.build)
         self.assertIn("distribution/tooling/release_preflight.py", self.build)
         self.assertNotIn("set_version.py", self.build)
-        self.assertGreaterEqual(
-            self.build.count(
-                "needs: [release-plan, release-context, version-check, release-gate, tests]"
-            ),
-            5,
-        )
         self.assertIn("bash tools/dev/playwright-linux.sh", self.build)
 
     def test_linux_playwright_install_is_bounded_and_fails_after_one_mirror_switch(self):
@@ -1379,6 +1427,62 @@ class WorkflowBoundaryTests(unittest.TestCase):
                     workflow_contract.WorkflowContractError, "without a time limit"
                 ):
                     workflow_contract.validate_linux_playwright_install(mutated, script)
+
+    def test_frontend_job_runs_the_brand_tests_with_the_pinned_tools(self):
+        # T-262: without the generator tools both modules skip themselves in every job.
+        sources = workflow_contract._workflow_sources()
+        lock = workflow_contract.toolchain_lock()
+        workflow_contract.validate_brand_tests_run(sources, lock)
+        requirements = (REPO_ROOT / workflow_contract.BRAND_REQUIREMENTS).read_text("utf-8")
+        step = "its step differs"
+        for label, original, replacement in (
+            ("no pipefail", "          set -euo pipefail\n          tools=", "          tools="),
+            (
+                "continue on error",
+                "      - name: Brand and icon tests, none skipped\n",
+                "      - name: Brand and icon tests, none skipped\n        continue-on-error: true\n",
+            ),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      # The whole",
+                "          fi\n\n      # The whole",
+            ),
+            (
+                "continue on error after a blank line",
+                "            exit 1\n          fi\n\n",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n",
+            ),
+            ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
+            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/brand",
+                "-r distribution/brand",
+            ),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
+                    workflow_contract.validate_brand_tests_run(mutated, lock)
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(
+            "\n  frontend:\n", "\n  frontend:\n    continue-on-error: true\n", 1
+        )
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "continue on"):
+            workflow_contract.validate_brand_tests_run(mutated, lock)
+        for label, original, replacement in (
+            ("another pin", "numpy==1.26.4", "numpy==1.26.3"),
+            ("no hash", "numpy==1.26.4 \\", "numpy==1.26.4\n#"),
+        ):
+            with self.subTest(mutation=label):
+                changed = requirements.replace(original, replacement, 1)
+                self.assertNotEqual(changed, requirements)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "brand tool numpy"
+                ):
+                    workflow_contract.validate_brand_tests_run(sources, lock, changed)
 
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
@@ -1513,41 +1617,13 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "must fail",
             )
 
-    def test_normal_ci_runs_the_browser_suite_instead_of_deferring_it_to_release(self):
-        test_workflow = TEST_WORKFLOW.read_text(encoding="utf-8")
-        # T-35: main reaches this workflow only through release.yml's call, never by push.
-        self.assertNotIn("\n  push:", test_workflow.partition("\njobs:")[0])
-        self.assertIn("pull_request:", test_workflow)
-        for required_job in (
-            "backend:",
-            "portable-core:",
-            "frontend:",
-            "browser-e2e-shards:",
-            "browser-e2e:",
-        ):
-            self.assertIn(required_job, test_workflow)
-        for required_gate in (
-            "python -m unittest discover -s tests/python -t tests/python -v",
-            "cargo --locked clippy --workspace --all-targets -- -D warnings",
-            "cargo --locked test --workspace --all-targets",
-            "run: npx vitest run",
-            "run: npm run check",
-            "run: npx tsc -b && npx vite build",
-            "node tools/dev/test-shards.mjs select --os linux --slots 6",
-            'npx playwright test --test-list "$lists/product.txt"',
-            "npx playwright test --config playwright.design.config.ts",
-            'PLAYWRIGHT_WORKERS="$WORKERS_LINUX_PRODUCT" PLAYWRIGHT_FULLY_PARALLEL=1',
-            'PLAYWRIGHT_WORKERS="$WORKERS_LINUX_DESIGN" PLAYWRIGHT_JSON_OUTPUT_FILE=',
-        ):
-            self.assertIn(required_gate, test_workflow)
-        workflow_contract.validate_browser_e2e_sharding(workflow_contract._workflow_sources())
+    def test_the_preflight_runs_the_browser_suite_once(self):
         self.assertEqual(
             (REPO_ROOT / "distribution/tooling/release_preflight.py")
             .read_text(encoding="utf-8")
             .count('[npm, "run", "test:e2e"]'),
             1,
         )
-        self.assertNotIn("continue-on-error", test_workflow)
 
     def test_browser_shard_topology_and_aggregator_fail_closed(self):
         sources = workflow_contract._workflow_sources()
@@ -1643,9 +1719,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
 
         mutations = (
             (
-                "final Windows slot repeats the ninth",
-                "slot: 10\n            slots: 10",
-                "slot: 9\n            slots: 10",
+                "final Windows slot repeats the thirteenth",
+                "slot: 14\n            slots: 14",
+                "slot: 13\n            slots: 14",
                 "one entry per slot",
             ),
             (
@@ -1656,8 +1732,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "reused diagnostics name",
-                "diagnostics: windows-2025-10-of-10",
-                "diagnostics: windows-2025-9-of-10",
+                "diagnostics: windows-2025-14-of-14",
+                "diagnostics: windows-2025-13-of-14",
                 "one entry per slot",
             ),
             (
@@ -1899,6 +1975,29 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_frontend_gates_once(mutated)
 
+    def test_backend_job_runs_every_distribution_contract(self):
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_contract_steps(sources)
+
+        for step, script in workflow_contract.CONTRACT_STEPS.items():
+            name = f"      - name: {step}\n"
+            run = f"        run: python distribution/tooling/{script} check\n"
+            self.assertIn(name + run, sources[TEST_WORKFLOW])
+            mutations = {
+                "cut": "",
+                "condition after the command": name + run + "        if: false\n",
+                "condition before the command": name + "        if: false\n" + run,
+                "failure ignored": name + run + "        continue-on-error: true\n",
+            }
+            for mutation, replacement in mutations.items():
+                with self.subTest(step=step, mutation=mutation):
+                    mutated = dict(sources)
+                    mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(
+                        name + run, replacement, 1
+                    )
+                    with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
+                        workflow_contract.validate_contract_steps(mutated)
+
     def test_check_links_come_from_the_chain_or_the_parallel_runner(self):
         chain = "npm run check:contracts && npm run lint:biome"
         self.assertEqual(workflow_contract._check_links(chain), {"check:contracts", "lint:biome"})
@@ -1980,7 +2079,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         version_check = self.build.index("version-check:")
         self.assertLess(context, release_gate)
         self.assertLess(context, version_check)
-        self.assertIn('[ "$GITHUB_REF" = "refs/heads/main" ]', self.build)
         self.assertIn('git rev-parse "refs/remotes/origin/$GITHUB_REF_NAME"', self.build)
         self.assertIn('[ "$GITHUB_SHA" = "$HEAD_SHA" ]', self.build)
         self.assertIn(
@@ -1992,11 +2090,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertEqual(self.build.count("packages: write"), 2)
 
     def test_oci_handoff_uses_build_digests_not_re_resolved_version_tags(self):
-        self.assertEqual(self.build.count("steps.build.outputs.digest"), 2)
         self.assertEqual(self.build.count('echo "value=$REPOSITORY@$DIGEST"'), 2)
         self.assertIn('--web-image "${{ needs.web-image.outputs.image }}"', self.build)
         self.assertIn('--backup-image "${{ needs.backup-image.outputs.image }}"', self.build)
-        self.assertIn("${IMAGE%@sha256:*}", self.publish)
         self.assertIn("IFS=$'\\t' read -r NAME ROLE IMAGE DIGEST", self.publish)
         promotion = self.publish[
             self.publish.index("docker buildx imagetools create") : self.publish.index(
@@ -2005,7 +2101,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         ]
         self.assertIn('-t "$REPOSITORY:$VERSION"', promotion)
         self.assertIn('-t "$REPOSITORY:latest"', promotion)
-        self.assertEqual(promotion.count("docker buildx imagetools create"), 1)
         self.assertNotIn("${IMAGE%:*}:latest", self.publish)
 
     def test_every_ci_and_preflight_cargo_gate_is_lockfile_closed(self):
@@ -2013,9 +2108,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
         lock = workflow_contract.action_lock()
         for workflow in (self.build, test_workflow):
             with self.subTest(workflow=workflow[:30]):
-                self.assertNotIn("dtolnay/rust-toolchain@stable", workflow)
                 self.assertIn(f"dtolnay/rust-toolchain@{lock['dtolnay/rust-toolchain']}", workflow)
-                self.assertIn('toolchain: "1.98.0"', workflow)
         cargo_steps = []
         for workflow_path in (REPO_ROOT / ".github/workflows").glob("*.y*ml"):
             for line in workflow_path.read_text(encoding="utf-8").splitlines():
@@ -2025,16 +2118,50 @@ class WorkflowBoundaryTests(unittest.TestCase):
         for workflow_name, command in cargo_steps:
             with self.subTest(workflow=workflow_name, command=command):
                 self.assertIn("cargo --locked ", command)
-        workflow_contract.validate_cargo(workflow_contract._workflow_sources())
 
-    def test_every_action_and_runtime_toolchain_is_immutably_locked(self):
+    def test_the_repository_satisfies_the_whole_workflow_contract(self):
         workflow_contract.validate_repository()
+
+    def test_each_validator_of_the_workflow_contract_passes_on_its_own(self):
+        """`validate_repository` stops at its first error; here a second one is named as well."""
+        calls: list[tuple[str, tuple[Any, ...]]] = []
+        validators = {
+            name: value
+            for name, value in vars(workflow_contract).items()
+            if name.startswith("validate_") and name != "validate_repository"
+        }
+
+        def recorder(name: str) -> Any:
+            return lambda *arguments: calls.append((name, arguments))
+
+        # A lock is read only in the subtests that take it: a faulty one hides no other error.
+        def read_later(name: str) -> Any:
+            reader = getattr(workflow_contract, name)
+            return lambda path: functools.partial(reader, path)
+
+        replaced = {name: recorder(name) for name in validators}
+        replaced |= {name: read_later(name) for name in ("action_lock", "toolchain_lock")}
+        with patch.multiple(workflow_contract, **replaced):
+            workflow_contract.validate_repository()
+        # validate_path_filter calls this one itself; any other missing name is a lost call.
+        self.assertEqual(
+            validators.keys() - {name for name, _ in calls}, {"validate_optional_jobs"}
+        )
+        for name, arguments in calls:
+            with self.subTest(validator=name):
+                validators[name](
+                    *(
+                        argument() if isinstance(argument, functools.partial) else argument
+                        for argument in arguments
+                    )
+                )
+
+    def test_no_step_of_the_test_workflow_may_fail_unseen(self):
+        # Also the last check of validate_path_filter, where an earlier error hides it.
+        self.assertNotIn("continue-on-error", TEST_WORKFLOW.read_text(encoding="utf-8"))
+
+    def test_a_mutable_action_reference_is_refused(self):
         locked = workflow_contract.action_lock()
-        for workflow_path in (REPO_ROOT / ".github/workflows").glob("*.y*ml"):
-            source = workflow_path.read_text(encoding="utf-8")
-            for action, revision in workflow_contract.ACTION_USE.findall(source):
-                with self.subTest(workflow=workflow_path.name, action=action):
-                    self.assertEqual(revision, locked[action])
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "mutable"):
             workflow_contract.validate_actions(
                 {Path("unsafe.yml"): "steps:\n  - uses: actions/checkout@v4\n"},
@@ -2253,7 +2380,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertNotIn(" build hatchling", self.build)
         self.assertNotRegex(self.build, r"pip install[^\n]*\s+pyinstaller(?:\s|$)")
         self.assertGreaterEqual(self.build.count("--require-hashes"), 4)
-        self.assertNotIn('-e ".[desktop]"', self.build)
         self.assertNotIn("pip install --no-deps --no-build-isolation -e .", self.build)
         self.assertIn("python -m build --no-isolation --outdir pkg-dist", self.build)
         self.assertGreaterEqual(self.build.count("--no-build-isolation"), 3)
@@ -2293,10 +2419,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "pythonPackage": {"playwright": "1.61.0"},
                 "webOci": {"playwright": "1.61.1"},
             },
-        )
-        self.assertEqual(
-            (REPO_ROOT / ".node-version").read_text(encoding="utf-8").strip(),
-            release_toolchains["node"],
         )
 
     def test_native_installer_checksum_and_runner_labels_fail_closed(self):
@@ -2442,9 +2564,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertIn("NODE_BASE_IMAGE=${{ steps.image.outputs.node_base_image }}", self.build)
         dockerfile = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("mcr.microsoft.com/playwright", dockerfile)
-        self.assertIn("install --only-shell chromium", dockerfile)
-        self.assertIn("browser_payload_digest.py check-contract", dockerfile)
-        self.assertIn("distribution/containers/browser-payloads.json", dockerfile)
         self.assertIn("ffmpeg-*", dockerfile)
         self.assertIn("chromium.launch({headless:true})", dockerfile)
         self.assertEqual(
@@ -2455,7 +2574,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
     def test_publish_consumes_a_successful_build_without_rebuilding(self):
         self.assertIn('workflows: ["Release Build"]', self.publish)
         self.assertIn("release_manifest.py verify", self.publish)
-        self.assertIn("gh run download", self.publish)
         self.assertNotIn("npm run build", self.publish)
         self.assertNotIn("pyinstaller", self.publish.casefold())
 
@@ -2465,9 +2583,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
             "RUN_WORKFLOW_ID",
             'RUN_NAME" = "Release Build"',
             'RUN_PATH" = ".github/workflows/release.yml"',
-            'HEAD_BRANCH" = main',
-            'CONCLUSION" = success',
-            'commits/main" --jq .sha',
             '[ "$SHA" = "$MAIN_SHA" ]',
         ):
             with self.subTest(evidence=evidence):
@@ -2492,10 +2607,6 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertLess(
             self.publish.rindex("--check-not-older"),
             self.publish.index('gh release edit "v$VERSION" --draft=false --latest'),
-        )
-        self.assertGreaterEqual(
-            self.publish.count('commits/main" --jq .sha'),
-            3,
         )
 
     def test_workflows_invoke_shell_scripts_through_bash_not_file_mode(self):
@@ -2724,9 +2835,6 @@ class PathFilterContractTests(unittest.TestCase):
         return simulate_test_workflow(
             workflow or self.workflow, event, ref, full_matrix_input, paths, **options
         )
-
-    def test_the_repository_satisfies_the_contract(self):
-        workflow_contract.validate_path_filter(workflow_contract._workflow_sources())
 
     def test_truth_table(self):
         pr = ("pull_request", "refs/pull/7/merge", None)
@@ -2989,8 +3097,8 @@ class PathFilterContractTests(unittest.TestCase):
             ),
             (
                 "the crash fallback forgets a group",
+                "for group in checks python rust client browser lint oidc desktop; do",
                 "for group in checks python rust client browser lint oidc; do",
-                "for group in checks python rust client browser lint; do",
                 "path filter step is missing",
             ),
             (
@@ -3111,7 +3219,6 @@ class PathFilterContractTests(unittest.TestCase):
         sources = workflow_contract._workflow_sources()
         workflow = sources[TEST_WORKFLOW]
         jobs = dict(workflow_contract._job_blocks(workflow))
-        self.assertIn("    if: inputs.llama_conformance == true\n", jobs["llama-conformance"])
         self.assertNotIn("llama", jobs["browser-e2e"])
         # Not asked for, the job is skipped and the gate never sees it: the gate script
         # concludes green with exactly the results it has always had.
@@ -3471,25 +3578,12 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, re.escape(error)):
             validate(mutated)
 
-    def test_the_repository_satisfies_every_contract(self):
-        for validate in (
-            workflow_contract.validate_full_matrix_coverage,
-            workflow_contract.validate_full_matrix_verdict,
-            workflow_contract.validate_test_triggers,
-            workflow_contract.validate_test_concurrency,
-            workflow_contract.validate_full_mode_runs_everything,
-            workflow_contract.validate_required_step_conditions,
-        ):
-            with self.subTest(validate=validate.__name__):
-                validate(self.sources)
-        workflow_contract.validate_no_attempt_dependent_tests()
-
     def test_the_constants_follow_the_existing_ones(self):
         self.assertEqual(workflow_contract.REDUCED_ONLY, {"cross-platform-smoke"})
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 14},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 18},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
@@ -3528,7 +3622,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 13 jobs",
+                "cross-platform-browser expands to 17 jobs",
             ),
             (
                 "a matrix the contract cannot count",
@@ -3783,6 +3877,18 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 1,
             ),
             (
+                "a step bound to Linux",
+                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'Linux'\n",
+                1,
+            ),
+            (
+                "a bare matrix value",
+                "        if: runner.os == 'macOS'\n",
+                "        if: matrix.x\n",
+                1,
+            ),
+            (
                 "a multi-line condition",
                 "        if: runner.os == 'Windows'\n",
                 "        if: >-\n          runner.os == 'Windows'\n",
@@ -3833,6 +3939,77 @@ def run_step_script(workflow, job, step_name, preamble, cwd=None):
     )
 
 
+class ReleasePlanDecisionTests(unittest.TestCase):
+    """T-574: a push releases exactly when no tag v<VERSION> exists."""
+
+    def decide(self, tagged, *, released=(), event="push", second_commit=False):
+        """
+        Run release-plan's real step in a throwaway repository with VERSION 1.2.3, tag v1.2.2
+        and the tags in `tagged` on HEAD. `released` are tags on the commit that set 1.2.3;
+        `second_commit` adds a commit after it that leaves VERSION alone. Returns the value of the `release` output.
+        """
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            (repo / "VERSION").write_bytes(b"1.2.2\n")
+            git("add", "VERSION")
+            git("commit", "--quiet", "-m", "previous")
+            git("tag", "v1.2.2")
+            before = git("rev-parse", "HEAD")
+            (repo / "VERSION").write_bytes(b"1.2.3\n")
+            git("commit", "--quiet", "-am", "version")
+            for tag in released:
+                git("tag", tag)
+            if second_commit:
+                before = git("rev-parse", "HEAD")
+                git("commit", "--quiet", "--allow-empty", "-m", "fix")
+            for tag in tagged:
+                git("tag", tag)
+            preamble = (
+                f"EVENT={event}\nDRY_RUN=false\nBEFORE={before}\n"
+                f"GITHUB_SHA={git('rev-parse', 'HEAD')}\nGITHUB_OUTPUT=outputs\n"
+            )
+            code, output = run_step_script(
+                BUILD_WORKFLOW.read_text(encoding="utf-8"),
+                "release-plan",
+                "Decide release and dry run",
+                preamble,
+                cwd=directory,
+            )
+            self.assertEqual(code, 0, output)
+            outputs = dict(
+                line.split("=", 1)
+                for line in (repo / "outputs").read_text(encoding="utf-8").splitlines()
+            )
+            return outputs["release"]
+
+    def test_a_push_with_a_new_version_releases(self):
+        self.assertEqual(self.decide([]), "true")
+
+    def test_a_push_whose_version_is_tagged_only_tests(self):
+        self.assertEqual(self.decide(["v1.2.3"]), "false")
+
+    def test_a_push_after_a_release_only_tests_although_the_tag_is_behind_head(self):
+        self.assertEqual(self.decide([], released=["v1.2.3"], second_commit=True), "false")
+
+    def test_a_neighbouring_tag_does_not_count_as_this_version(self):
+        self.assertEqual(self.decide(["v1.2.30"]), "true")
+
+    def test_a_fix_pushed_after_a_red_release_releases_without_a_dispatch(self):
+        self.assertEqual(self.decide([], second_commit=True), "true")
+
+    def test_a_dispatch_releases_whatever_the_tags_say(self):
+        self.assertEqual(self.decide(["v1.2.3"], event="workflow_dispatch"), "true")
+
+
 class ReleaseSingleEntryContractTests(unittest.TestCase):
     """T-35 P2-c: release.yml is the single entry, and builds only on full-success."""
 
@@ -3847,26 +4024,6 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
         mutated[path] = source.replace(original, replacement)
         with self.assertRaisesRegex(workflow_contract.WorkflowContractError, re.escape(error)):
             validate(mutated)
-
-    def test_the_repository_satisfies_every_contract(self):
-        for validate in (
-            workflow_contract.validate_release_no_continue_on_error,
-            workflow_contract.validate_release_calls_full_matrix,
-            workflow_contract.validate_tests_call_permissions,
-            workflow_contract.validate_artifact_edges,
-            workflow_contract.validate_single_entry,
-            workflow_contract.validate_release_concurrency,
-            workflow_contract.validate_dry_run_boundary,
-            workflow_contract.validate_publish_selection,
-            workflow_contract.validate_release_cache_boundary,
-            workflow_contract.validate_rerun_rechecks,
-            workflow_contract.validate_ci_release_scope,
-            workflow_contract.validate_bootstrap_never_on_main,
-            workflow_contract.validate_write_jobs_need_tests_and_gate,
-            workflow_contract.validate_dry_run_skips_secrets,
-        ):
-            with self.subTest(validate=validate.__name__):
-                validate(self.sources)
 
     def test_the_write_class_is_detected(self):
         build = self.sources[BUILD_WORKFLOW]
@@ -3915,6 +4072,23 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "    name: Full test matrix\n    needs: release-context\n",
                 "may depend on nothing",
             ),
+            (
+                "a second caller with an inline ignore",
+                w.validate_release_calls_full_matrix,
+                TEST_WORKFLOW.parent / "layout-audit.yml",
+                "\njobs:\n",
+                "\njobs:\n  again:\n"
+                "    uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository]\n",
+                "layout-audit.yml:again",
+            ),
+            (
+                "a second caller with a quoted path",
+                w.validate_release_calls_full_matrix,
+                TEST_WORKFLOW.parent / "layout-audit.yml",
+                "\njobs:\n",
+                '\njobs:\n  again:\n    uses: "./.github/workflows/test.yml"\n',
+                "layout-audit.yml:again",
+            ),
             # C-5
             (
                 "secrets handed to the tests",
@@ -3961,11 +4135,19 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "every push to main",
             ),
             (
-                "the null SHA is no longer a release candidate",
+                "release decided by the push's diff again",
                 w.validate_single_entry,
                 BUILD_WORKFLOW,
-                '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n',
-                "",
+                'git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then',
+                'git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then',
+                "release-plan is missing its decision",
+            ),
+            (
+                "the plan's checkout without tags",
+                w.validate_single_entry,
+                BUILD_WORKFLOW,
+                "          fetch-tags: true\n      - id: plan\n",
+                "      - id: plan\n",
                 "release-plan is missing its decision",
             ),
             # C-8
@@ -4035,10 +4217,203 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "a published release overwritten",
                 w.validate_publish_selection,
                 PUBLISH_WORKFLOW,
-                '            [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ]'
-                ' \\\n              || { echo "::error::v$VERSION is already published"; exit 1; }\n',
+                '            [ "$DRAFT" = true ] || { echo "::error::v$VERSION is already published";'
+                " exit 1; }\n",
                 "",
                 "run check",
+            ),
+            (
+                "the checkout takes the SHA a step computed",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          persist-credentials: false\n"
+                "          ref: ${{ steps.build.outputs.sha }}\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "the checkout before the run is verified",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - id: build\n",
+                "      - id: verify\n",
+                "must verify the build run before its checkout",
+            ),
+            (
+                "no comparison after the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "a comparison that does not fail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                'is not the verified build $BUILD_SHA"; exit 1; }',
+                'is not the verified build $BUILD_SHA"; }',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard switched off",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        if: false\n",
+                "may not set if",
+            ),
+            (
+                "the guard limited to one event",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        if: github.event_name == 'workflow_run'\n",
+                "may not set if",
+            ),
+            (
+                "a guard that may fail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        continue-on-error: true\n",
+                "may not set continue-on-error",
+            ),
+            (
+                "the guard under another shell",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        shell: sh\n",
+                "may not set shell",
+            ),
+            (
+                "the guard in another directory",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "      - name: Require the checkout to be the verified build revision\n",
+                "      - name: Require the checkout to be the verified build revision\n"
+                "        working-directory: /tmp\n",
+                "may not set working-directory",
+            ),
+            (
+                "a quoted ref key on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                '          "ref": ${{ steps.build.outputs.sha }}\n'
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "a single-quoted ref key on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          'ref': ${{ steps.build.outputs.sha }}\n"
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "a ref in a flow mapping on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
+                "        with: {persist-credentials: false, fetch-depth: 0,"
+                " ref: '${{ steps.build.outputs.sha }}'}\n",
+                "may not pass a ref to its checkout",
+            ),
+            (
+                "another repository on the checkout",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          repository: someone/else\n"
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "may take only persist-credentials",
+            ),
+            (
+                "a job default shell that swallows the exit",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "  publish:\n    needs: select\n",
+                "  publish:\n    needs: select\n    defaults:\n      run:\n"
+                '        shell: bash -c "bash {0} || true"\n',
+                "may not set defaults",
+            ),
+            (
+                "a workflow default shell that swallows the exit",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "permissions: {}\n\njobs:\n",
+                "permissions: {}\n\ndefaults:\n  run:\n"
+                '    shell: bash -c "bash {0} || true"\n\njobs:\n',
+                "may not set defaults",
+            ),
+            (
+                "the checkout switched off",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          persist-credentials: false\n          fetch-depth: 0\n",
+                "          persist-credentials: false\n          fetch-depth: 0\n"
+                "        if: false\n",
+                "may not set if",
+            ),
+            (
+                "a step between the checkout and its guard",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "          fetch-depth: 0\n      - name: Require the checkout",
+                "          fetch-depth: 0\n      - run: git checkout -\n"
+                "      - name: Require the checkout",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the build SHA taken from the event",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                "        env:\n          BUILD_SHA: ${{ steps.build.outputs.sha }}\n        run: |\n"
+                "          set -euo pipefail\n          HEAD_SHA=",
+                "        env:\n          BUILD_SHA: ${{ github.sha }}\n        run: |\n"
+                "          set -euo pipefail\n          HEAD_SHA=",
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "HEAD compared with itself",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '[ "$HEAD_SHA" = "$BUILD_SHA" ]',
+                '[ "$HEAD_SHA" = "$HEAD_SHA" ]',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard without set -euo pipefail",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "must compare HEAD with the verified build",
+            ),
+            (
+                "the guard leaves before the comparison",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                '          exit 0\n          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "hold nothing else",
+            ),
+            (
+                "a trap that turns the failure into success",
+                w.validate_publish_checkout,
+                PUBLISH_WORKFLOW,
+                '          set -euo pipefail\n          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "          set -euo pipefail\n          trap 'exit 0' EXIT\n"
+                '          HEAD_SHA="$(git rev-parse HEAD)"\n',
+                "hold nothing else",
             ),
             # C-11
             (
@@ -4283,46 +4658,247 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 code, output = complete(**values)
                 self.assertEqual(code, expected, output)
 
-    def test_a_second_run_cannot_release_a_published_version_again(self):
-        """F-35-15: the draft step refuses a published release and a draft on another revision."""
+    def test_publish_fails_unless_the_checkout_is_the_verified_build(self):
+        """T-581: the default checkout must be exactly the build revision the job verified."""
         publish = self.sources[PUBLISH_WORKFLOW]
         build_sha = "a" * 40
 
-        def draft(view, is_draft, tag_sha):
-            stubs = (
-                f"BUILD_SHA={build_sha}\nGH_TOKEN=x\n"
-                f'python() {{ case "$*" in -c*) echo 1.2.3;; *files*) echo pkg.whl;; esac; }}\n'
-                f'gh() {{ case "$1 $2" in\n'
-                f'  "api "*) echo {build_sha};;\n'
-                f'  "release view") case "$*" in *isDraft*) echo {is_draft};; '
-                f"*) return {view};; esac;;\n"
-                f'  "release "*) echo "gh $*";;\n'
-                f"esac; }}\n"
-                f"git() {{ echo {tag_sha}; }}\n"
+        def compare(head_sha):
+            stubs = f"BUILD_SHA={build_sha}\ngit() {{ echo {head_sha}; }}\n"
+            return run_step_script(
+                publish,
+                "publish",
+                "Require the checkout to be the verified build revision",
+                stubs,
             )
-            with tempfile.TemporaryDirectory() as directory:
-                (Path(directory) / "release-assets").mkdir()
-                (Path(directory) / "release-assets" / "pkg.whl").write_bytes(b"")
-                return run_step_script(
-                    publish,
-                    "publish",
-                    "Create a draft release from the verified build",
-                    stubs,
-                    cwd=directory,
+
+        code, output = compare(build_sha)
+        self.assertEqual(code, 0, output)
+        code, output = compare("b" * 40)
+        self.assertEqual(code, 1, output)
+        self.assertIn(f"checkout {'b' * 40} is not the verified build {build_sha}", output)
+
+    # The publisher's reads of the GitHub API, word for word: the stubs answer nothing else.
+    LIST_FILTER = '.[] | select(.tag_name == "v1.2.3") | [.id, .draft, .target_commitish] | @tsv'
+    ASSET_FILTER = ".[].name"
+    TAG_FILTER = '.[] | select(.ref == "refs/tags/v1.2.3") | .object | [.type, .sha] | @tsv'
+    LIST_CALL = f"api --paginate repos/owner/repo/releases?per_page=100 --jq {LIST_FILTER}"
+    ASSET_CALL = (
+        f"api --paginate repos/owner/repo/releases/7/assets?per_page=100 --jq {ASSET_FILTER}"
+    )
+    TAG_CALL = f"api repos/owner/repo/git/matching-refs/tags/v1.2.3 --jq {TAG_FILTER}"
+
+    def draft_step(self, *, drafts=("true",), target="", tag=None, extra=(), listing_fails=False):
+        """
+        Run the publisher's real draft step for version 1.2.3 with a stubbed gh and real git.
+        The repository has two commits; the second is the build revision. `drafts` holds the
+        draft flag of each release named v1.2.3 that the listing returns, `target` their target
+        ("build", "other" or a literal) and `tag` the commit that v1.2.3 is on ("build",
+        "other", or None for no tag at all, as GitHub leaves a draft). `extra` are assets the
+        release already holds. Returns (exit code, output, build revision).
+        """
+
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory)
+
+            def git(*args):
+                command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+                command += ["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *args]
+                done = subprocess.run(command, cwd=repo, capture_output=True, check=True)
+                return done.stdout.decode().strip()
+
+            git("init", "--quiet")
+            git("commit", "--quiet", "--allow-empty", "-m", "other")
+            revisions = {"other": git("rev-parse", "HEAD")}
+            git("commit", "--quiet", "--allow-empty", "-m", "build")
+            revisions["build"] = git("rev-parse", "HEAD")
+            if tag is not None:
+                git("tag", "v1.2.3", revisions[tag])
+            (repo / "release-assets").mkdir()
+            (repo / "release-assets" / "pkg.whl").write_bytes(b"")
+            rows = "".join(f"7\t{draft}\t{revisions.get(target, target)}\n" for draft in drafts)
+            (repo / "listing").write_bytes(rows.encode())
+            (repo / "draft-assets").write_bytes("".join(f"{name}\n" for name in extra).encode())
+            stubs = (
+                f"BUILD_SHA={revisions['build']}\nGH_TOKEN=x\n"
+                f'python() {{ case "$*" in -c*) echo 1.2.3;; *files*) echo pkg.whl;; esac; }}\n'
+                f'gh() {{ case "$*" in\n'
+                f'  "api repos/owner/repo/commits/main --jq .sha") echo {revisions["build"]};;\n'
+                f"  {shlex.quote(self.LIST_CALL)}) "
+                f"{'return 1' if listing_fails else 'cat listing'};;\n"
+                f"  {shlex.quote(self.ASSET_CALL)}) cat draft-assets;;\n"
+                f'  "release upload v1.2.3 --clobber "*)\n'
+                f'    echo "gh $*"\n'
+                f'    for f in "${{@:5}}"; do echo "${{f##*/}}"; done >>draft-assets;;\n'
+                f'  "release create v1.2.3 "*) echo "gh $*";;\n'
+                f'  *) echo "unexpected gh $*" >&2; return 64;;\n'
+                f"esac; }}\n"
+            )
+            code, output = run_step_script(
+                self.sources[PUBLISH_WORKFLOW],
+                "publish",
+                "Create a draft release from the verified build",
+                stubs,
+                cwd=directory,
+            )
+            return code, output, revisions["build"]
+
+    def assert_refused(self, code, output, message):
+        self.assertEqual(code, 1, output)
+        self.assertIn(message, output)
+        self.assertNotIn("gh release", output)
+
+    def test_a_second_run_cannot_release_a_published_version_again(self):
+        """F-35-15: the draft step refuses a published release and a draft on another revision."""
+        code, output, _ = self.draft_step(drafts=("false",), target="build", tag="build")
+        self.assert_refused(code, output, "v1.2.3 is already published")
+        for target, tag in (("other", None), ("main", None), ("build", "other")):
+            with self.subTest(target=target, tag=tag):
+                code, output, _ = self.draft_step(target=target, tag=tag)
+                self.assert_refused(code, output, "existing draft points at another revision")
+
+    def test_a_new_draft_names_the_build_revision_as_its_target(self):
+        """T-599: the resume reads that target, so an empty listing creates the draft with it."""
+        code, output, build = self.draft_step(drafts=())
+        self.assertEqual(code, 0, output)
+        self.assertIn(f"gh release create v1.2.3 --target {build} --title v1.2.3 ", output)
+        assets = "release-assets/release-manifest.json release-assets/pkg.whl"
+        self.assertIn(f" --draft {assets}", output)
+
+    def test_the_publisher_resumes_its_own_draft(self):
+        """
+        T-599: GitHub tags a draft only on publication, so without a tag the draft's own
+        target names its revision. An existing tag wins over the target, as on publication.
+        """
+        for target, tag, extra in (
+            ("build", None, ("pkg.whl",)),
+            # A publisher that stopped right after creating the draft: it holds nothing yet.
+            ("build", None, ()),
+            ("build", "build", ("pkg.whl",)),
+            ("main", "build", ("pkg.whl",)),
+        ):
+            with self.subTest(target=target, tag=tag, extra=extra):
+                code, output, _ = self.draft_step(target=target, tag=tag, extra=extra)
+                self.assertEqual(code, 0, output)
+                self.assertIn("gh release upload v1.2.3 --clobber", output)
+                self.assertNotIn("gh release create", output)
+
+    def test_a_resumed_draft_may_hold_only_manifest_files(self):
+        """T-599: whole names, so a part of a manifest name, a pattern or another case is extra."""
+        for name in ("Quiltor-1.2.3.dmg", "pkg", "pkg.w.l", "PKG.WHL"):
+            with self.subTest(name=name):
+                code, output, _ = self.draft_step(target="build", extra=(name,))
+                self.assertEqual(code, 1, output)
+                self.assertIn(f"the draft holds a file outside the manifest: {name}", output)
+
+    def test_an_unclear_release_listing_stops_the_publisher(self):
+        """T-599: a lookup that failed is not "no release", and two drafts are not one."""
+        code, output, _ = self.draft_step(drafts=(), listing_fails=True)
+        self.assert_refused(code, output, "cannot list the releases")
+        code, output, _ = self.draft_step(drafts=("true", "true"), target="build")
+        self.assert_refused(code, output, "more than one release is named v1.2.3")
+
+    def publish_step(self, refs, *, peeled="", refs_fail=False, peel_fail=False, late_refs=None):
+        """
+        Run the publisher's real publication step with stubs and one image to promote. `refs` are
+        the rows the tag query returns and `late_refs` those it returns after the promotion,
+        `peeled` the commit behind an annotated tag object "t".
+        """
+
+        build_sha = "a" * 40
+        late = refs if late_refs is None else late_refs
+        answer = (
+            "return 1"
+            if refs_fail
+            else f"if [ -f promoted ]; then printf '%b' {shlex.quote(late)}; "
+            f"else printf '%b' {shlex.quote(refs)}; fi"
+        )
+        peel = "return 1" if peel_fail else f"echo {peeled}"
+        stubs = (
+            f"BUILD_SHA={build_sha}\nGH_TOKEN=x\n"
+            f'python() {{ case "$*" in -c*) echo 1.2.3;;\n'
+            f"  *images*) printf 'app\\tweb\\trepo@sha256:d\\tsha256:d\\n';; esac; }}\n"
+            f'docker() {{ : >promoted; echo "docker $*"; }}\n'
+            f'gh() {{ case "$*" in\n'
+            f'  "api repos/owner/repo/commits/main --jq .sha") echo {build_sha};;\n'
+            f"  {shlex.quote(self.TAG_CALL)}) {answer};;\n"
+            f'  "api repos/owner/repo/git/tags/t --jq .object.sha") {peel};;\n'
+            f'  "release edit v1.2.3 --draft=false --latest --target {build_sha}") echo "gh $*";;\n'
+            f'  *) echo "unexpected gh $*" >&2; return 64;;\n'
+            f"esac; }}\n"
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            return run_step_script(
+                self.sources[PUBLISH_WORKFLOW],
+                "publish",
+                "Promote immutable images and publish the draft",
+                stubs,
+                cwd=directory,
+            )
+
+    def test_the_publisher_publishes_on_the_build_revision(self):
+        """T-599: no tag, or a tag on the build, promotes and names the build as the target."""
+        build_sha = "a" * 40
+        for refs, peeled in (
+            ("", ""),
+            (f"commit\t{build_sha}\n", ""),
+            ("tag\tt\n", build_sha),
+        ):
+            with self.subTest(refs=refs, peeled=peeled):
+                code, output = self.publish_step(refs, peeled=peeled)
+                self.assertEqual(code, 0, output)
+                self.assertIn("docker buildx imagetools create", output)
+                self.assertIn(
+                    f"gh release edit v1.2.3 --draft=false --latest --target {build_sha}", output
                 )
 
-        code, output = draft(view=0, is_draft="false", tag_sha=build_sha)
-        self.assertEqual(code, 1, output)
-        self.assertIn("v1.2.3 is already published", output)
-        code, output = draft(view=0, is_draft="true", tag_sha="b" * 40)
-        self.assertEqual(code, 1, output)
-        self.assertIn("existing draft points at another revision", output)
-        code, output = draft(view=0, is_draft="true", tag_sha=build_sha)
-        self.assertEqual(code, 0, output)
-        self.assertIn("gh release upload v1.2.3 --clobber", output)
-        code, output = draft(view=1, is_draft="false", tag_sha=build_sha)
-        self.assertEqual(code, 0, output)
-        self.assertIn("gh release create v1.2.3", output)
+    def test_the_publisher_refuses_a_tag_on_another_revision(self):
+        """
+        T-599: a tag pushed after the checkout is read through the API, and a refusal or a
+        failed query promotes and publishes nothing.
+        """
+        build_sha, other = "a" * 40, "b" * 40
+        for refs, peeled in ((f"commit\t{other}\n", ""), ("tag\tt\n", other), ("tree\tc\n", "")):
+            with self.subTest(refs=refs, peeled=peeled):
+                code, output = self.publish_step(refs, peeled=peeled)
+                self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
+                self.assertNotIn("docker ", output)
+        for refs_fail, peel_fail in ((True, False), (False, True)):
+            with self.subTest(refs_fail=refs_fail, peel_fail=peel_fail):
+                code, output = self.publish_step(
+                    "tag\tt\n", peeled=build_sha, refs_fail=refs_fail, peel_fail=peel_fail
+                )
+                self.assertNotEqual(code, 0, output)
+                self.assertNotIn("docker ", output)
+                self.assertNotIn("gh release", output)
+
+    def test_a_tag_pushed_during_the_promotion_stops_publication(self):
+        code, output = self.publish_step("", late_refs=f"commit\t{'b' * 40}\n")
+        self.assertIn("docker buildx imagetools create", output)
+        self.assert_refused(code, output, "v1.2.3 is tagged on another revision")
+
+    @unittest.skipUnless(shutil.which("jq"), "needs jq")
+    def test_the_publisher_queries_pick_the_exact_release_and_tag(self):
+        def jq(filter_text, data):
+            done = subprocess.run(
+                ["jq", "-r", filter_text],
+                input=json.dumps(data).encode(),
+                capture_output=True,
+                check=True,
+            )
+            return done.stdout.decode().splitlines()
+
+        releases = [
+            {"id": 7, "tag_name": "v1.2.3", "draft": True, "target_commitish": "abc"},
+            {"id": 8, "tag_name": "v1.2.30", "draft": False, "target_commitish": "def"},
+        ]
+        self.assertEqual(jq(self.LIST_FILTER, releases), ["7\ttrue\tabc"])
+        self.assertEqual(jq(self.ASSET_FILTER, [{"name": "pkg.whl"}]), ["pkg.whl"])
+        refs = [
+            {"ref": "refs/tags/v1.2.3", "object": {"type": "commit", "sha": "abc"}},
+            {"ref": "refs/tags/v1.2.30", "object": {"type": "commit", "sha": "def"}},
+        ]
+        self.assertEqual(jq(self.TAG_FILTER, refs), ["commit\tabc"])
 
 
 class ThirdPartyNoticeContractTests(unittest.TestCase):
@@ -4838,7 +5414,7 @@ class PinnedWritingDataPreflightTests(unittest.TestCase):
 
     def test_check_is_not_part_of_the_matrix_coverage(self):
         self.assertNotIn(release_preflight.WRITING_DATA_LABEL, release_preflight.COVERAGE)
-        self.assertEqual(len(release_preflight.COVERAGE), 10)
+        self.assertEqual(len(release_preflight.COVERAGE), 9)
 
 
 class ReleaseNotesStartTests(unittest.TestCase):

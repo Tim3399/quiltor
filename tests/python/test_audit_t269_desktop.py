@@ -24,27 +24,18 @@ from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import LOOPBACK_HOSTS, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_policy, csp_mode
 from quiltor.hosts.desktop import app as desktop_app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge
 from quiltor.hosts.web import server
-from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.modules.identity.service import LocalIdentity
 from tests.python import test_backup_routes as backup_routes
 from tests.python.request_timeout import REQUEST_TIMEOUT
-
-
-def _directories(root: Path) -> AppDirectories:
-    return AppDirectories(
-        data=root,
-        config=root / "config",
-        cache=root / "cache",
-        models=root / "models",
-        logs=root / "logs",
-        temp=root / "temp",
-    )
+from tests.python.web_support import make_directories
 
 
 class _LocalServer(unittest.TestCase):
@@ -70,8 +61,7 @@ class _LocalServer(unittest.TestCase):
         ):
             self.application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
-                app_directories=_directories(Path(self.temp.name)),
+                app_directories=make_directories(Path(self.temp.name)),
             )
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
@@ -272,6 +262,65 @@ class LocalProcessTests(_LocalServer):
         self.assertIn(status, (401, 403))
         self.assertNotIn("Set-Cookie", headers)
 
+    # T-460: the sign-in button of the window spends a bridge code on GET /api/whoami.
+    def test_t460_a_code_on_whoami_replaces_a_dead_cookie(self):
+        identity = cast(LocalIdentity, self.application.identity)
+        dead = {"Cookie": "quiltor_session=gone"}
+        status, headers, _ = self._get("/api/whoami", dead)
+        self.assertEqual(status, 401)
+
+        status, headers, _ = self._get(f"/api/whoami?code={identity.issue_open_code()}", dead)
+
+        self.assertEqual(status, 302)
+        self.assertEqual(headers.get("Location"), "/api/whoami")
+        cookie = self._cookie_from(headers)
+        status, _, body = self._get("/api/whoami", {"Cookie": cookie})
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["ok"])
+
+    def test_t460_a_spent_or_made_up_code_on_whoami_is_refused(self):
+        identity = cast(LocalIdentity, self.application.identity)
+        code = identity.issue_open_code()
+        self._get(f"/api/whoami?code={code}")
+
+        for path in (f"/api/whoami?code={code}", "/api/whoami?code=made-up"):
+            with self.subTest(path=path):
+                status, headers, _ = self._get(path)
+                self.assertEqual(status, 401)
+                self.assertNotIn("Set-Cookie", headers)
+
+    def test_t460_a_code_presented_with_a_live_cookie_is_spent_all_the_same(self):
+        # F-460s1-2: the button can be pressed when the cookie is already back.
+        identity = cast(LocalIdentity, self.application.identity)
+        cookie = self._open_with_code()
+        code = identity.issue_open_code()
+
+        status, _, _ = self._get(f"/api/whoami?code={code}", {"Cookie": cookie})
+        self.assertEqual(status, 200)
+
+        status, headers, _ = self._get(f"/api/whoami?code={code}")
+        self.assertEqual(status, 401, "the code stayed redeemable after it was presented")
+        self.assertNotIn("Set-Cookie", headers)
+
+    def test_t460_a_code_presented_with_a_revived_cookie_is_spent_all_the_same(self):
+        # F-460-3: the process still knows the cookie it gave, but its session is gone (the
+        # branch of `resolve` that brings the session back); the code is spent there as well.
+        identity = cast(LocalIdentity, self.application.identity)
+        auth = cast(Any, identity.auth)  # the runtime behind the gateway, which can forget
+        cookie = self._open_with_code()
+        auth.clear()
+        status, _, _ = self._get("/api/whoami", {"Cookie": cookie})
+        self.assertEqual(status, 200, "the cookie is not revived, so this is not the branch")
+        auth.clear()
+        code = identity.issue_open_code()
+
+        status, _, _ = self._get(f"/api/whoami?code={code}", {"Cookie": cookie})
+        self.assertEqual(status, 200)
+
+        status, headers, _ = self._get(f"/api/whoami?code={code}")
+        self.assertEqual(status, 401, "the code stayed redeemable after it was presented")
+        self.assertNotIn("Set-Cookie", headers)
+
     def test_f269_14_the_owner_cookie_survives_a_browser_restart(self):
         """`quiltor run` restarts the browser: only cookies with Max-Age are reloaded."""
         identity = cast(LocalIdentity, self.application.identity)
@@ -332,8 +381,7 @@ class OwnerRoleTests(unittest.TestCase):
                 os.environ.pop("QUILTOR_RUNTIME_HOST", None)
             application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
-                app_directories=_directories(Path(temp)),
+                app_directories=make_directories(Path(temp)),
             )
             application.close()
             return cast(LocalIdentity, application.identity)
@@ -363,6 +411,9 @@ class OwnerRoleTests(unittest.TestCase):
             def start(self):
                 self.callback()
 
+            def cancel(self):
+                pass
+
         printed = io.StringIO()
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
@@ -391,6 +442,9 @@ class OwnerRoleTests(unittest.TestCase):
 
             def start(self):
                 self.callback()
+
+            def cancel(self):
+                pass
 
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
@@ -548,8 +602,9 @@ class DesktopBindingTests(unittest.TestCase):
         source = Path(desktop_app.__file__).read_text(encoding="utf-8")
         self.assertIn("owner_url(port, web_application.identity)", source)
 
-    def test_the_port_probe_binds_loopback(self):
-        bound: list[tuple[str, int]] = []
+    def probe_calls(self, system: str) -> list[tuple[Any, ...]]:
+        """What `_free_port` asks of its socket, as if it ran on `system` (`os.name`)."""
+        calls: list[tuple[Any, ...]] = []
 
         class Probe:
             def __init__(self, *_args):
@@ -561,15 +616,45 @@ class DesktopBindingTests(unittest.TestCase):
             def __exit__(self, *_args):
                 return False
 
+            def setsockopt(self, *args):
+                calls.append(("setsockopt", *args))
+
             def bind(self, address):
-                bound.append(address)
+                calls.append(("bind", address))
 
             def getsockname(self):
                 return ("127.0.0.1", 8000)
 
-        with patch.object(desktop_app.socket, "socket", Probe):
+        # Only `_free_port`'s view of the system changes; `os` itself stays as it is (T-481).
+        with (
+            patch.object(desktop_app.socket, "socket", Probe),
+            patch.object(desktop_app, "os", SimpleNamespace(name=system)),
+        ):
             desktop_app._free_port()
-        self.assertEqual(bound[0][0], "127.0.0.1")
+        return calls
+
+    def test_the_port_probe_binds_loopback(self):
+        for system in ("posix", "nt"):
+            with self.subTest(system=system):
+                binds = [call for call in self.probe_calls(system) if call[0] == "bind"]
+                self.assertEqual(binds[0][1][0], "127.0.0.1")
+
+    def test_on_posix_the_probe_reuses_the_address_before_it_binds(self):
+        # The server binds with allow_reuse_address; the probe must ask the same way (T-458).
+        calls = self.probe_calls("posix")
+        self.assertEqual(
+            calls[:2],
+            [
+                ("setsockopt", socket.SOL_SOCKET, socket.SO_REUSEADDR, 1),
+                ("bind", ("127.0.0.1", desktop_app.DEFAULT_PORT)),
+            ],
+        )
+
+    def test_on_windows_the_probe_does_not_reuse_the_address(self):
+        # There SO_REUSEADDR would let two servers share the port.
+        calls = self.probe_calls("nt")
+        self.assertEqual([call for call in calls if call[0] == "setsockopt"], [])
+        self.assertEqual(calls[0], ("bind", ("127.0.0.1", desktop_app.DEFAULT_PORT)))
 
     @unittest.expectedFailure
     def test_s269_3_the_desktop_binds_loopback_whatever_the_environment_says(self):

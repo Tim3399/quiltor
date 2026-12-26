@@ -19,6 +19,9 @@
     // Every Playwright and Vite config by pattern, so configs added later (e.g. an audit config) are covered.
     "playwright*.config.ts",
     "vite*.config.ts",
+    // The product Playwright config pointed at a hosted container by the version stage (T-364);
+    // tools/release/versions-stufe.mjs hands its path to the Playwright CLI.
+    "tools/release/playwright.stage.config.ts",
     // Design-system Public API: each folder's index.ts is the contract that
     // tools/quality/check_design_public_api.mjs enforces (it requires every runtime export of the
     // component to be re-exported there). Entry exports are not reported, so the API stays whole.
@@ -31,6 +34,9 @@
   "project": ["**/*.{ts,tsx,mjs,js}"],
   // Build output, committed for the wheel and the Docker image (CLAUDE.md); not source.
   "ignore": ["dist/**"],
+  // The team panel mod of agent-team: the Claude app loads it from its plugin.json, so no import
+  // reaches it. agent-team ships it, and it is not edited here.
+  "ignoreFiles": ["team/mod/**"],
   "ignoreDependencies": [
     // The PDF sidecar resolves playwright from the runtime image's own lockfile (Dockerfile, pinned to the
     // same version as @playwright/test); it is not a dependency of this package.

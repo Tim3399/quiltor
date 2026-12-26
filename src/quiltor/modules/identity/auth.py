@@ -55,7 +55,6 @@ class SessionData:
     name: str
     created_at: float
     expires_at: float
-    access_token: str = ""
     refresh_token: str = ""
     access_expires_at: float = 0.0
     id_token: str = ""
@@ -64,6 +63,9 @@ class SessionData:
     roles: tuple[str, ...] = ()
     # Gateway-clock time before which no token refresh is attempted again.
     refresh_retry_at: float = 0.0
+    # The provider has not confirmed the roles lately and can still be asked: `roles` is empty
+    # because nothing is known, not because the account has none (T-584, D-722).
+    roles_stale: bool = False
 
 
 MAX_ROLES = 256
@@ -136,15 +138,6 @@ def decode_id_token_header(id_token: str) -> dict[str, Any]:
     if len(parts) != 3:
         raise ValueError("Malformed ID token.")
     return _strict_object(_decode_segment(parts[0]), "header")
-
-
-def decode_id_token_claims(id_token: str) -> dict[str, Any]:
-    if not isinstance(id_token, str) or len(id_token.encode("utf-8")) > MAX_TOKEN_BYTES:
-        raise ValueError("Malformed ID token.")
-    parts = id_token.split(".")
-    if len(parts) != 3:
-        raise ValueError("Malformed ID token.")
-    return _strict_object(_decode_segment(parts[1]), "claims")
 
 
 def validate_claims(
@@ -299,7 +292,6 @@ __all__ = [
     "IdentityConfiguration",
     "InvalidTokenSignature",
     "SessionData",
-    "decode_id_token_claims",
     "decode_id_token_header",
     "extract_roles",
     "pkce_challenge",

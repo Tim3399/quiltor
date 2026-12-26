@@ -127,8 +127,15 @@ function byId(a, b) {
  * Assigns every id to exactly one of `slots` slots, longest first onto the slot with the least
  * work. `loads` is the wall ms each slot already carries; `maxTests` caps a slot's count of
  * this suite; `factor` turns table ms into wall ms. Every slot gets at least one test.
+ * `groupOf` names, for an id, the group it must share a slot with (null: none): the tests of a
+ * serial file depend on each other and only work in one worker, so one slot (D-CI-49612601438-3).
  */
-export function assign(ids, table, slots, { loads = [], maxTests = Infinity, factor = 1 } = {}) {
+export function assign(
+  ids,
+  table,
+  slots,
+  { loads = [], maxTests = Infinity, factor = 1, groupOf = () => null } = {},
+) {
   if (!Number.isInteger(slots) || slots < 1)
     throw new ShardError("slots must be a positive integer");
   if (new Set(ids).size !== ids.length) throw new ShardError("the test list names a test twice");
@@ -137,24 +144,35 @@ export function assign(ids, table, slots, { loads = [], maxTests = Infinity, fac
     throw new ShardError(`${ids.length} tests do not fit ${slots} slots of at most ${maxTests}`);
   }
   const estimate = median(Object.values(table));
-  const weighted = ids.map((id) => ({
-    id,
-    ms: (table[id] ?? estimate) * factor,
-    known: id in table,
-  }));
+  const units = new Map();
+  for (const id of ids) {
+    const key = groupOf(id) ?? `test:${id}`;
+    const unit = units.get(key) ?? { id, ids: [], ms: 0, unknown: 0 };
+    unit.ids.push(id);
+    unit.ms += (table[id] ?? estimate) * factor;
+    if (!(id in table)) unit.unknown++;
+    units.set(key, unit);
+  }
+  const weighted = [...units.values()];
   weighted.sort((a, b) => b.ms - a.ms || byId(a, b));
   const result = Array.from({ length: slots }, (_, index) => ({
     tests: [],
+    count: 0,
     ms: 0,
     before: loads[index] ?? 0,
   }));
   for (const test of weighted) {
     let best = null;
     for (const slot of result) {
-      if (slot.tests.length >= maxTests) continue;
+      if (slot.count + test.ids.length > maxTests) continue;
       if (!best || slot.before + slot.ms < best.before + best.ms) best = slot;
     }
+    if (!best)
+      throw new ShardError(
+        `${test.id} and its group do not fit ${slots} slots of at most ${maxTests}`,
+      );
     best.tests.push(test);
+    best.count += test.ids.length;
     best.ms += test.ms;
   }
   // A slot the other work already fills would get nothing, and Playwright 1.61 exits 0 with
@@ -163,16 +181,19 @@ export function assign(ids, table, slots, { loads = [], maxTests = Infinity, fac
   for (const slot of result) {
     if (slot.tests.length) continue;
     const donor = result.reduce((a, b) => (b.tests.length > a.tests.length ? b : a));
-    const shortest = donor.tests.at(-1);
-    donor.tests.pop();
+    if (donor.tests.length < 2)
+      throw new ShardError(`${ids.length} tests cannot fill ${slots} slots`);
+    const shortest = donor.tests.pop();
     donor.ms -= shortest.ms;
+    donor.count -= shortest.ids.length;
     slot.tests.push(shortest);
     slot.ms += shortest.ms;
+    slot.count += shortest.ids.length;
   }
   return result.map((slot) => ({
-    ids: slot.tests.map((test) => test.id).sort(),
+    ids: slot.tests.flatMap((test) => test.ids).sort(),
     ms: slot.ms,
-    estimated: slot.tests.filter((test) => !test.known).length,
+    estimated: slot.tests.reduce((sum, test) => sum + test.unknown, 0),
   }));
 }
 
@@ -210,14 +231,47 @@ export function selectionErrors(lines, tests, expected) {
  * order they run; `offsets` is each slot's other work in ms. Throws unless every suite is a
  * partition of its tests.
  */
-export function planSlots(suites, durations, { os, slots, offsets = [], maxTests = Infinity }) {
+/** True when a spec file runs its tests in serial mode, which makes them one unit. */
+export function isSerialSource(source) {
+  return /mode:\s*["'`]serial["'`]/.test(source);
+}
+
+/** Groups the tests of serial files by project and file; `isSerial` reads a file by path. */
+export function serialGroups(tests, isSerial) {
+  const known = new Map();
+  const groups = new Map();
+  for (const test of tests) {
+    if (!known.has(test.file)) known.set(test.file, isSerial(test.file));
+    if (known.get(test.file)) groups.set(test.id, `serial:${test.project}:${test.file}`);
+  }
+  return (id) => groups.get(id) ?? null;
+}
+
+function serialFile(suite) {
+  const config = readFileSync(join(ROOT, SUITES[suite].config), "utf8");
+  const dir = /testDir:\s*["'`]([^"'`]+)["'`]/.exec(config)?.[1] ?? ".";
+  return (file) => {
+    try {
+      return isSerialSource(readFileSync(join(ROOT, dir, file), "utf8"));
+    } catch {
+      return false;
+    }
+  };
+}
+
+export function planSlots(
+  suites,
+  durations,
+  { os, slots, offsets = [], maxTests = Infinity, isSerial = () => false },
+) {
   const loads = Array.from({ length: slots }, (_, index) => offsets[index] ?? 0);
   const plan = {};
   for (const suite of SUITE_ORDER.filter((name) => suites[name])) {
     const ids = suites[suite].map((test) => test.id);
     const { system, table } = tableFor(durations, suite, os);
     const factor = wallFactor(durations, suite, os);
-    const assigned = assign(ids, table, slots, { loads, maxTests, factor });
+    const groupOf = serialGroups(suites[suite], (file) => isSerial(suite, file));
+    const assigned = assign(ids, table, slots, { loads, maxTests, factor, groupOf });
     const errors = partitionErrors(
       ids,
       assigned.map((slot) => slot.ids),
@@ -390,7 +444,11 @@ export function main(argv = process.argv.slice(2)) {
       given ? JSON.parse(readFileSync(given, "utf8")) : listSuite(suite),
     );
   }
-  const result = planSlots(listings, readDurations(), slot);
+  const readers = Object.fromEntries(SUITE_ORDER.map((suite) => [suite, serialFile(suite)]));
+  const result = planSlots(listings, readDurations(), {
+    ...slot,
+    isSerial: (suite, file) => readers[suite](file),
+  });
   console.log(formatPlan(result, slot));
   if (command === "plan") return 0;
 

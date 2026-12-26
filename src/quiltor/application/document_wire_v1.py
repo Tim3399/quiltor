@@ -1,22 +1,29 @@
 """Strict v1 transport envelopes for Quiltor's revisioned world documents.
 
-Persistence owns the document payload and deliberately stays unaware of this
-wire format. HTTP hosts encode after loading and decode before saving, so a
-registered contract is the real runtime boundary rather than documentation
-around an unchecked dictionary.
+HTTP hosts encode after loading and decode before saving, so a registered
+contract is the real runtime boundary rather than documentation around an
+unchecked dictionary. Synchronization and manuscript export use the same codec,
+and so does persistence where a document is imported, archived, restored from a
+backup or checked for damage.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
 from typing import Any, Literal, NotRequired, TypedDict, TypeGuard
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import (
+    MAX_SAFE_INTEGER,
+    JsonObject,
+    as_array,
+    as_object,
+    object_rows,
+)
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.domain.storyboard.validation import valid_storyboards
@@ -30,8 +37,7 @@ _CONTRACTS: dict[DocumentKind, str] = {
 }
 _ENVELOPE_FIELDS = {"contract", "version", "revision", "payload"}
 _REQUIRED_ENVELOPE_FIELDS = {"contract", "version", "payload"}
-MAX_SAFE_WIRE_INTEGER = 9_007_199_254_740_991
-MAX_SAFE_REVISION = MAX_SAFE_WIRE_INTEGER
+MAX_SAFE_REVISION = MAX_SAFE_INTEGER
 
 
 WireRejectionReason = Literal[
@@ -130,13 +136,6 @@ def _payload_invalid(
     return InvalidDocumentWireV1("document payload is invalid", reason=reason, field=field)
 
 
-def _rows(value: object) -> list[JsonObject]:
-    """The object items of a list; the payload was validated, so nothing is dropped."""
-
-    items = as_array(value) or []
-    return [row for row in map(as_object, items) if row is not None]
-
-
 def _valid_place_level(node: Mapping[str, object]) -> bool:
     """A place is also a level; these say where it sits and how it is drawn."""
 
@@ -172,34 +171,6 @@ def _valid_map_scale(value: object) -> bool:
     return _number(units) and units > 0 and isinstance(scale.get("unitLabel"), str)
 
 
-def _acyclic_place_levels(nodes: Sequence[Mapping[str, object]]) -> bool:
-    """Containment must reach a root, or a breadcrumb would never terminate.
-
-    Checked over the whole document because a single node cannot see the loop it
-    is part of. JSON Schema cannot express this either, which is why both
-    runtimes carry the same walk.
-    """
-
-    kinds: dict[object, object] = {node.get("id"): node.get("type", "person") for node in nodes}
-    parents: dict[object, object] = {}
-    for node in nodes:
-        parent = node.get("parentPlaceId")
-        if parent is None:
-            continue
-        if kinds.get(node.get("id")) != "ort" or kinds.get(parent) != "ort":
-            return False
-        parents[node.get("id")] = parent
-    for start in parents:
-        seen = {start}
-        current = parents.get(start)
-        while current is not None:
-            if current in seen:
-                return False
-            seen.add(current)
-            current = parents.get(current)
-    return True
-
-
 def _number(value: object) -> TypeGuard[int | float]:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value)
 
@@ -219,8 +190,8 @@ def _finite_json_numbers(value: object) -> bool:
 def _wire_integer(
     value: object,
     *,
-    minimum: int = -MAX_SAFE_WIRE_INTEGER,
-    maximum: int = MAX_SAFE_WIRE_INTEGER,
+    minimum: int = -MAX_SAFE_INTEGER,
+    maximum: int = MAX_SAFE_INTEGER,
 ) -> int:
     """Apply JSON Schema's mathematical integer semantics and canonicalize to int."""
 
@@ -241,8 +212,8 @@ def _canonical_integer_field(
     value: JsonObject,
     key: str,
     *,
-    minimum: int = -MAX_SAFE_WIRE_INTEGER,
-    maximum: int = MAX_SAFE_WIRE_INTEGER,
+    minimum: int = -MAX_SAFE_INTEGER,
+    maximum: int = MAX_SAFE_INTEGER,
 ) -> None:
     if key in value:
         value[key] = _wire_integer(value[key], minimum=minimum, maximum=maximum)
@@ -420,17 +391,6 @@ def _canonical_payload_wire_integers(kind: DocumentKind, payload: object) -> obj
     return document
 
 
-def _valid_word(value: object) -> bool:
-    if isinstance(value, str):
-        return True
-    word = as_object(value)
-    return (
-        word is not None
-        and isinstance(word.get("w"), str)
-        and ("d" not in word or isinstance(word["d"], str))
-    )
-
-
 def _manuscript_wire_failure(payload: JsonObject) -> str | None:
     """The top-level key whose wire rule fails, or None."""
 
@@ -438,10 +398,6 @@ def _manuscript_wire_failure(payload: JsonObject) -> str | None:
         return "bookLayout"
     if "importSource" in payload and not _valid_import_source(payload.get("importSource")):
         return "importSource"
-    if "words" in payload:
-        words = as_array(payload.get("words"))
-        if words is None or not all(_valid_word(word) for word in words):
-            return "words"
     # The German spellings this document used until v3.16 are gone: the world database
     # migrates them once on startup, so nothing on disk carries them any more and nothing
     # on the wire may either.
@@ -479,7 +435,7 @@ def _valid_import_counts(value: object) -> bool:
         return False
     for field in count_fields:
         count = counts.get(field)
-        if type(count) is not int or not 0 <= count <= MAX_SAFE_WIRE_INTEGER:
+        if type(count) is not int or not 0 <= count <= MAX_SAFE_INTEGER:
             return False
     return True
 
@@ -498,7 +454,7 @@ def _valid_import_warnings(value: object) -> bool:
             or not isinstance(code, str)
             or code not in _IMPORT_WARNING_CODES
             or type(count) is not int
-            or not 1 <= count <= MAX_SAFE_WIRE_INTEGER
+            or not 1 <= count <= MAX_SAFE_INTEGER
         ):
             return False
         codes.append(code)
@@ -734,7 +690,7 @@ def _valid_wire_edge(edge: JsonObject) -> bool:
         return False
     if any(key in edge and type(edge[key]) is not bool for key in ("directed", "active")):
         return False
-    versions = _rows(edge.get("versions", []))
+    versions = object_rows(edge.get("versions", []))
     if any(not _choice(version, "style", "solid", _EDGE_STYLES) for version in versions):
         return False
     if any(
@@ -749,19 +705,15 @@ def _valid_wire_edge(edge: JsonObject) -> bool:
 def _story_world_wire_failure(payload: JsonObject) -> str | None:
     """The top-level key whose wire rule fails, or None."""
 
-    nodes = _rows(payload["nodes"])
-    if not _acyclic_place_levels(nodes):
-        return "nodes"
+    nodes = object_rows(payload["nodes"])
     if not all(_valid_wire_node(node) for node in nodes):
         return "nodes"
-    if not all(_valid_wire_edge(edge) for edge in _rows(payload["edges"])):
+    if not all(_valid_wire_edge(edge) for edge in object_rows(payload["edges"])):
         return "edges"
 
-    for moment in _rows(payload.get("timeline", [])):
+    for moment in object_rows(payload.get("timeline", [])):
         position = moment.get("position")
-        if "position" in moment and (
-            type(position) is not int or abs(position) > MAX_SAFE_WIRE_INTEGER
-        ):
+        if "position" in moment and (type(position) is not int or abs(position) > MAX_SAFE_INTEGER):
             return "timeline"
 
     canvas = as_object(payload.get("canvasSize"))
@@ -827,7 +779,7 @@ def _envelope_integer(
     key: Literal["version", "revision"],
     *,
     minimum: int,
-    maximum: int = MAX_SAFE_WIRE_INTEGER,
+    maximum: int = MAX_SAFE_INTEGER,
 ) -> int:
     try:
         return _wire_integer(value, minimum=minimum, maximum=maximum)

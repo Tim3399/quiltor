@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, object_rows
 
 ResolutionStatus = Literal["resolved", "ambiguous", "not_found"]
 ENTITY_ALIAS_NORMALIZATION_V1 = "quiltor.story-world.alias-ascii-v1"
@@ -115,16 +115,9 @@ def name_distance(left: str, right: str, budget: int) -> int:
     return previous[len(right)]
 
 
-def _rows(value: object) -> list[JsonObject]:
-    """The object items of a list-valued field; anything else contributes nothing."""
-
-    items = as_array(value or []) or []
-    return [row for row in map(as_object, items) if row is not None]
-
-
 def _aliases(node: JsonObject) -> list[str]:
     aliases: list[str] = []
-    for item in _rows(node.get("aliases")):
+    for item in object_rows(node.get("aliases")):
         alias = item.get("alias")
         if isinstance(alias, str):
             aliases.append(alias)
@@ -133,7 +126,7 @@ def _aliases(node: JsonObject) -> list[str]:
 
 def _context_connections(figures: Mapping[str, object], context: set[str]) -> set[str]:
     connected: set[str] = set()
-    for edge in _rows(figures.get("edges")):
+    for edge in object_rows(figures.get("edges")):
         source, target = edge.get("from"), edge.get("to")
         for endpoint, other in ((source, target), (target, source)):
             if isinstance(other, str) and other in context and isinstance(endpoint, str):
@@ -230,7 +223,7 @@ def resolve_entity(
         return ResolutionResult("not_found", mention, None, [])
 
     nodes: list[tuple[str, JsonObject]] = []
-    for node in _rows(figures.get("nodes")):
+    for node in object_rows(figures.get("nodes")):
         node_id = node.get("id")
         if isinstance(node_id, str) and (
             entity_type is None or node.get("type", "person") == entity_type

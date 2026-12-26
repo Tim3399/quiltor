@@ -4,13 +4,14 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
+
+from dependency_lock_contract import sha256_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT_PATH = REPO_ROOT / "distribution" / "dependency-locks.json"
@@ -20,10 +21,6 @@ UV_CACHE = REPO_ROOT / "distribution" / ".build" / "uv-cache"
 
 class RegenerationError(RuntimeError):
     """The committed lock set cannot be reproduced by its declared generator."""
-
-
-def _sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def _load_contracts() -> tuple[dict[str, object], dict[str, object]]:
@@ -154,7 +151,7 @@ def regenerate(*, check: bool, uv_path: Path | None = None) -> None:
         for record, source, destination in generated:
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, destination)
-            record["sha256"] = _sha256(destination)
+            record["sha256"] = sha256_file(destination)
         CONTRACT_PATH.write_text(json.dumps(contract, indent=2) + "\n", encoding="utf-8")
 
 

@@ -11,6 +11,7 @@ const INSTANCE_CAPABILITY_KEYS = [
   "grammarInstall",
   "clientAi",
   "testHooks",
+  "windowStoreKept",
 ] as const;
 
 type InstanceCapabilityKey = (typeof INSTANCE_CAPABILITY_KEYS)[number];

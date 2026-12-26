@@ -43,19 +43,3 @@ The collapsed map card, the toolbar beside the canvas and the expanded chrome al
 same order: toggle first, open last. `PlaceMapActions` draws the toolbar and the chrome as
 "lock, expand/collapse, open", and the collapsed card as "expand, open". The comparison
 between card and toolbar runs as an ordinary test.
-
-## Proving it
-
-The fix of T-78 is the CSS rule `.place-node__enter:has(+ .place-node__enter)` in
-`PlaceNode.css`. With the old selector (`.place-node__enter + .place-node__enter`) restored
-and `dist/` rebuilt, the place card test goes red:
-
-```bash
-node tools/dev/mutate.mjs packages/client/src/modules/story-world/places/PlaceNode.css \
-  --from ".place-node__enter:has(+ .place-node__enter) {" \
-  --to ".place-node__enter + .place-node__enter {" \
-  -- node <script that runs npm run build, then the spec>
-```
-
-The suite runs against the built `dist/`, so the mutation has to rebuild before it runs the
-spec, and `dist/` has to be restored afterwards (`git checkout -- dist`).
