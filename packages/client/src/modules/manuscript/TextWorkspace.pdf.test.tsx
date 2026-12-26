@@ -3,14 +3,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApplicationGatewayError,
   BOOK_PDF_TIMEOUT_CODE,
+  createPlatformGateway,
   quiltorClient,
-  saveTextFile,
 } from "../../platform";
+import { createHttpApplicationGateway } from "../../platform/http";
 import { figures, manuscript, renderWorkspace } from "./TextWorkspace.testSupport";
 
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 async function exportBookPdf() {
@@ -74,15 +76,24 @@ describe("TextWorkspace book PDF while the server is busy (D-667)", () => {
 
 describe("TextWorkspace book PDF that cannot be saved (T-292)", () => {
   const REASON = /Die Datei konnte nicht geschrieben werden/;
+  const PDF_HEADERS = { "Content-Type": "application/pdf" };
 
-  // The save step is the real one (saveBookPdf is saveBlob); rendering and host are stand-ins.
-  function renderedButUnsaved() {
-    vi.spyOn(quiltorClient.application.documents, "bookPdf").mockImplementation(() =>
-      saveTextFile(quiltorClient.platform, "Buch.pdf", "pdf", "Export failed"),
+  // The document gateway is the real one; only the server's answer and the host's save are
+  // stand-ins, so what the toast says is what saveBookPdf rejects with.
+  function renderedButUnsaved(code = "file.write_failed") {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code });
+    const application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    application.worlds.select("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(async () => new Response("pdf", { status: 200, headers: PDF_HEADERS })),
     );
-    return vi
-      .spyOn(quiltorClient.platform.files, "save")
-      .mockResolvedValue({ status: "failed", code: "file.write_failed" });
+    vi.spyOn(quiltorClient.application.documents, "bookPdf").mockImplementation(() =>
+      application.documents.bookPdf(),
+    );
+    return save;
   }
 
   it("names the reason instead of saying the PDF could not be made", async () => {
@@ -91,6 +102,15 @@ describe("TextWorkspace book PDF that cannot be saved (T-292)", () => {
     await exportBookPdf();
 
     expect(await screen.findByText(REASON)).toBeVisible();
+    expect(screen.queryByText("Das Buch-PDF konnte nicht erzeugt werden.")).not.toBeInTheDocument();
+  });
+
+  it("says the export could not be saved for a code it has no words for", async () => {
+    renderedButUnsaved("file.decode_failed");
+
+    await exportBookPdf();
+
+    expect(await screen.findByText("Der Export konnte nicht gespeichert werden.")).toBeVisible();
     expect(screen.queryByText("Das Buch-PDF konnte nicht erzeugt werden.")).not.toBeInTheDocument();
   });
 
