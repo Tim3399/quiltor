@@ -109,8 +109,8 @@ class PywebviewDispatcherTests(unittest.TestCase):
     """pywebview's js_bridge_call against the window that create_bridged_window builds."""
 
     def setUp(self):
-        from webview import util
-        from webview.window import Window
+        from webview import util  # pyright: ignore[reportMissingImports] -- desktop extra
+        from webview.window import Window  # pyright: ignore[reportMissingImports] -- desktop extra
 
         self.util = util
         folder = TemporaryDirectory()
