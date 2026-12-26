@@ -261,8 +261,15 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
             return [(entry["message"], entry["kind"]) for entry in answer["versions"]]
 
         self.assertEqual([(typed, "manual"), ("gut", "manual")], kinds())
-        for labels in Path(self.temp.name).rglob("labels.jsonl"):
-            labels.unlink()
+        (labels,) = Path(self.temp.name).rglob("labels.jsonl")
+        _, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        with labels.open("a", encoding="utf-8") as lines:
+            lines.write(json.dumps({"id": answer["versions"][1]["id"], "kind": "automatic"}) + "\n")
+        self.assertEqual([(typed, "manual"), ("gut", "automatic")], kinds())
+        labels.unlink()
+        self.assertEqual([(typed, "automatic"), ("gut", "manual")], kinds())
+        # Unreadable labels cost the wording, not the list.
+        labels.mkdir()
         self.assertEqual([(typed, "automatic"), ("gut", "manual")], kinds())
 
     # 3, 4 -------------------------------------------------------------------------------

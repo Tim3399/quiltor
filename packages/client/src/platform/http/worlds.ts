@@ -1,7 +1,7 @@
 import { ApplicationGatewayError, type WorldsGateway } from "../application";
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import {
-  decodeDamagedWorldSourcesV1,
+  decodeDamagedWorldSourcesV2,
   decodeTrashedWorldInfoV1,
   decodeWorldInfoV1,
 } from "../contracts/v1/worlds";
@@ -55,7 +55,7 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
         { id },
       ),
     damagedSources: async (id: string) =>
-      decodeDamagedWorldSourcesV1(
+      decodeDamagedWorldSourcesV2(
         await requestJson<unknown>(`/api/backups/damaged?world=${encodeURIComponent(id)}`),
       ),
     restoreDamaged: (id, source, ref, requestKey) =>

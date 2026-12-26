@@ -15,15 +15,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "created", "message", "kind"],
+        "required": ["id", "created", "message"],
         "properties": {
           "id": { "type": "string", "minLength": 1 },
           "created": { "type": "string" },
-          "message": { "type": "string" },
-          "kind": {
-            "description": "automatic when Quiltor named the version itself.",
-            "enum": ["automatic", "manual"]
-          }
+          "message": { "type": "string" }
         }
       }
     },

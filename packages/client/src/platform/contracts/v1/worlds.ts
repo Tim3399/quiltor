@@ -80,8 +80,8 @@ function strings<K extends string>(value: unknown, keys: readonly K[]): Record<K
   return Object.fromEntries(keys.map((key) => [key, value[key]])) as Record<K, string>;
 }
 
-/** The answer of GET /api/backups/damaged (T-439-2). */
-export function decodeDamagedWorldSourcesV1(value: unknown): DamagedWorldSources {
+/** The answer of GET /api/backups/damaged (T-439-2), contract version 2 (`kind`, T-565). */
+export function decodeDamagedWorldSourcesV2(value: unknown): DamagedWorldSources {
   if (!isRecord(value) || typeof value.title !== "string") {
     throw new TypeError("Invalid damaged world sources");
   }
