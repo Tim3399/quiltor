@@ -987,7 +987,7 @@ class SnapshotStore:
         return self._push(ctx, entry, authorization, snapshot_created=False)
 
     def kinds(self, ctx: HistoryContext, entries: list[dict[str, Any]]) -> list[str]:
-        """"automatic" for a writing backup Quiltor made on its own; every other version is
+        """ "automatic" for a writing backup Quiltor made on its own; every other version is
         "manual", also one Quiltor named for a restore or a sync."""
         try:
             labels = self._labels(ctx)
