@@ -86,8 +86,6 @@ def reason_of(exc: Exception) -> str:
     if isinstance(exc, ClientEngineFailure):
         if exc.code == "client_unavailable":
             return "not_picked_up"
-        if exc.code == "context_too_large":
-            return "context_too_large"
         return "engine" if exc.code in {"engine_unavailable", "provider_error"} else "other"
     if isinstance(exc, InferenceUnavailableError):
         return "engine"
@@ -246,6 +244,8 @@ class ExtractionRun:
     #: What every failed part ended with, by type and reason only (F-416-8).
     failures: list[dict[str, str]] = field(default_factory=list)
     _notes: dict[str, str] = field(default_factory=dict)
+    #: The tempIds of the ambiguous creates kept so far: cards that wait for the author (T-397).
+    open_choices: set[str] = field(default_factory=set)
 
     def answered(self) -> None:
         self.succeeded += 1
