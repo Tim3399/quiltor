@@ -153,9 +153,7 @@ def _valid_board(value: object, is_id: _IdRule) -> TypeGuard[StoryboardBoard]:
     return is_id(board.get("id")) and isinstance(title, str) and len(title) <= MAX_TITLE_LENGTH
 
 
-def _valid_node(
-    value: object, board_ids: set[str], is_id: _IdRule
-) -> TypeGuard[StoryboardNode]:
+def _valid_node(value: object, board_ids: set[str], is_id: _IdRule) -> TypeGuard[StoryboardNode]:
     node = as_object(value)
     if node is None:
         return False
