@@ -25,29 +25,24 @@ export async function hitSizes(controls: Locator, reach: number): Promise<HitSiz
       ) {
         return [];
       }
-      const wrappingLabel =
-        control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)
-          ? control.closest("label")
-          : null;
-      const target = wrappingLabel ?? control;
       // Not a target while it takes no pointer, like the chapter turn before its gesture.
-      if (getComputedStyle(target).pointerEvents === "none") return [];
+      if (getComputedStyle(control).pointerEvents === "none") return [];
       const hits = (x: number, y: number) => {
         const hit = document.elementFromPoint(x, y);
-        return !!hit && target.contains(hit);
+        return !!hit && control.contains(hit);
       };
       const middle = () => {
-        const box = target.getBoundingClientRect();
+        const box = control.getBoundingClientRect();
         return [box.left + box.width / 2, box.top + box.height / 2] as const;
       };
       // A control out of sight is scrolled to, as a user would, and everything is put back.
       const scrolled: [Element, number, number][] = [];
       let [x, y] = middle();
       if (!hits(x, y)) {
-        for (let element = target.parentElement; element; element = element.parentElement) {
+        for (let element = control.parentElement; element; element = element.parentElement) {
           scrolled.push([element, element.scrollLeft, element.scrollTop]);
         }
-        target.scrollIntoView({ block: "center", inline: "center" });
+        control.scrollIntoView({ block: "center", inline: "center" });
         [x, y] = middle();
       }
       const walk = (fromX: number, fromY: number, stepX: number, stepY: number) => {
