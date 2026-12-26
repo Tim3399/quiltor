@@ -8,6 +8,9 @@ import { loadTextWorkspace } from "../../modules/manuscript";
 import { createPlatformGateway, quiltorClient } from "..";
 import { createHttpApplicationGateway } from ".";
 
+// Loaded with the file, not inside a test: the first transform of the workspace takes longer
+// than a test may run on a busy host.
+const { default: TextWorkspace } = await loadTextWorkspace();
 const REASON = /Die Datei konnte nicht geschrieben werden/;
 const NOT_MADE = "Das Buch-PDF konnte nicht erzeugt werden.";
 
@@ -41,7 +44,6 @@ async function chooseBookPdf() {
 }
 
 async function exportBookPdf() {
-  const { default: TextWorkspace } = await loadTextWorkspace();
   render(
     <I18nProvider>
       <TextWorkspace
