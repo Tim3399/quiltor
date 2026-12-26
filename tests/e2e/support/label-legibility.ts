@@ -164,7 +164,9 @@ export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise
           }
         }
       }
-      if (viewport) continue;
+      // Canvas content past the window's edge has been panned or zoomed there, like content a
+      // scroll container holds out of view (F-373-9).
+      if (viewport || element.closest(".react-flow")) continue;
       if (box.left < -tol || box.right > innerWidth + tol) {
         found.push(`cut: ${quote(text)} in ${name(element)} by the window`);
       }

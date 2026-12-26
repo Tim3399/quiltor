@@ -34,6 +34,14 @@ export const STORYBOARD_NODE_SIZES = {
   group: { width: 520, height: 360 },
 } as const;
 
+/**
+ * How tall a reference or storyboard card may grow with its note (T-373): about three cards
+ * of the default 210px, which an element's note with a few sections needs at a wide card.
+ * Past it a single card would outweigh the board at the fitted zoom, so the note fades out
+ * and its whole text is the tooltip.
+ */
+const STORYBOARD_CARD_MAX_HEIGHT = 600;
+
 export type StoryboardNodePatch = Partial<
   Pick<StoryboardNode, "x" | "y" | "width" | "height" | "zIndex" | "label">
 >;
@@ -168,10 +176,16 @@ export function storyboardFlowNode(
     type: "storyboard",
     position: { x: item.x, y: item.y },
     zIndex: item.zIndex ?? (item.kind === "group" ? 0 : 1),
-    style: {
-      width: size.width,
-      height: size.height,
-    },
+    // A reference or storyboard card shows a note it does not own and cannot be sized to
+    // in advance: its height is a floor, and the card grows with the note up to a cap.
+    style:
+      item.kind === "reference" || item.kind === "storyboard"
+        ? {
+            width: size.width,
+            minHeight: size.height,
+            maxHeight: Math.max(size.height, STORYBOARD_CARD_MAX_HEIGHT),
+          }
+        : { width: size.width, height: size.height },
     data: { ...data, item, cardKind },
   };
 }
@@ -216,16 +230,24 @@ export function storyboardCardKind(
   }
 }
 
+/** Heights React Flow measured on screen, by node id: a card that grew with its note (T-373). */
+export type StoryboardMeasuredHeights = ReadonlyMap<string, number | undefined>;
+
 export function storyboardGroupMemberIds(
   group: StoryboardGroupNode,
   nodes: readonly StoryboardNode[],
+  measured: StoryboardMeasuredHeights = new Map(),
 ): string[] {
   const groupRight = group.x + group.width;
   const groupBottom = group.y + group.height;
 
   return nodes.flatMap((node) => {
     if (node.id === group.id || node.boardId !== group.boardId) return [];
-    const { width, height } = storyboardNodeSize(node);
+    const size = storyboardNodeSize(node);
+    // A card is as tall as it is drawn: one grown with its note belongs to the frame it sits
+    // in only if it still fits there (T-373).
+    const { width } = size;
+    const height = Math.max(size.height, measured.get(node.id) ?? 0);
     const fullyInside =
       node.x >= group.x &&
       node.y >= group.y &&
@@ -239,6 +261,7 @@ export function moveStoryboardNodeWithGroupMembers(
   nodes: StoryboardNode[],
   nodeId: string,
   position: { x: number; y: number },
+  measured: StoryboardMeasuredHeights = new Map(),
 ): StoryboardNode[] {
   const movedNode = nodes.find((node) => node.id === nodeId);
   if (!movedNode || (movedNode.x === position.x && movedNode.y === position.y)) return nodes;
@@ -246,7 +269,7 @@ export function moveStoryboardNodeWithGroupMembers(
   const delta = { x: position.x - movedNode.x, y: position.y - movedNode.y };
   const memberIds =
     movedNode.kind === "group"
-      ? new Set(storyboardGroupMemberIds(movedNode, nodes))
+      ? new Set(storyboardGroupMemberIds(movedNode, nodes, measured))
       : new Set<string>();
 
   return nodes.map((node) => {

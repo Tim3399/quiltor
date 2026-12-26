@@ -187,11 +187,32 @@ function ResizeControls({ data, selected }: { data: StoryboardFlowNodeData; sele
   );
 }
 
+/**
+ * Whether the note no longer fits its card. Only then does its last line fade out and the
+ * whole text become the card's tooltip: a note that fits is shown whole and plain (T-373).
+ */
+function useOverflowing() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const measure = () => setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  return { ref, overflowing };
+}
+
 function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
   // A reference or storyboard card is called what its title line says (T-662).
+  const { ref: noteRef, overflowing } = useOverflowing();
   const name =
     item.kind === "reference" || item.kind === "storyboard"
       ? cardTitle(data, t("untitled"))
@@ -229,7 +250,13 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const hiddenLines = element ? titleHeadingLines(note, name) : 0;
 
   return (
-    <div className={className} data-title-heading-lines={hiddenLines || undefined}>
+    <div
+      ref={isNoteCard ? undefined : noteRef}
+      className={className}
+      data-title-heading-lines={hiddenLines || undefined}
+      data-overflowing={(!isNoteCard && overflowing) || undefined}
+      title={!isNoteCard && overflowing ? note.text : undefined}
+    >
       <NoteEditor
         owner={element ? element.target : { kind: "storyboard", id: item.id }}
         label={editorLabel}

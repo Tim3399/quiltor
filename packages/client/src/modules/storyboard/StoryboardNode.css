@@ -36,6 +36,14 @@
   );
 }
 
+/* A growing card takes its floor and cap from the flow node around it (T-373). */
+.storyboard-node--reference,
+.storyboard-node--storyboard {
+  height: auto;
+  min-height: inherit;
+  max-height: inherit;
+}
+
 .storyboard-node--group {
   border-style: dashed;
   background: color-mix(in srgb, var(--panel) 36%, var(--transparent));
@@ -97,7 +105,8 @@
 .storyboard-node__title {
   min-width: 0;
   /* A short card takes its room from the note, never from the title (T-662): with overflow
-     hidden the title has no minimum height of its own and would shrink to nothing. */
+     hidden the title has no minimum height of its own and would shrink to nothing. So too when
+     a card reaches its cap (T-373). */
   flex: none;
   overflow: hidden;
   color: var(--ink);
@@ -134,7 +143,7 @@
   overflow: hidden;
 }
 
-.storyboard-node__note--compact:not(:focus-within) {
+.storyboard-node__note--compact[data-overflowing]:not(:focus-within) {
   mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 2lh), var(--transparent));
 }
 
