@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from quiltor.infrastructure.platform.adapters.linux import ps_start, run_ps
-from quiltor.infrastructure.platform.adapters.no_follow import make_directories_by_descriptor
+from quiltor.infrastructure.platform.adapters.no_follow import DescriptorFolders
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
@@ -18,9 +18,9 @@ from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
 # os.rename onto an existing file replaces it.
 RENAME_REFUSES_EXISTING_TARGET = False
-# A folder is made through descriptors opened with O_NOFOLLOW (T-642).
+# A folder is made through descriptors opened with O_SEARCH and O_NOFOLLOW (T-642).
 MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS = True
-make_directories_no_follow = make_directories_by_descriptor
+make_directories_no_follow = DescriptorFolders("O_SEARCH")
 
 
 def app_directories() -> AppDirectories:

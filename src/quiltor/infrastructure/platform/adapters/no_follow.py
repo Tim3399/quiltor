@@ -13,39 +13,47 @@ from __future__ import annotations
 
 import contextlib
 import os
+from dataclasses import dataclass
 from pathlib import Path
 
-# O_PATH (Linux) opens a folder one may only pass through; elsewhere it needs read access.
-_OPEN_FOLDER = (
-    getattr(os, "O_PATH", os.O_RDONLY)
-    | getattr(os, "O_DIRECTORY", 0)
-    | getattr(os, "O_NOFOLLOW", 0)
-    | getattr(os, "O_CLOEXEC", 0)
-)
 
+@dataclass(frozen=True)
+class DescriptorFolders:
+    """Makes `path` and its missing parents, never through a link.
 
-def make_directories_by_descriptor(path: Path) -> None:
-    """Make `path` and its missing parents, never through a link.
+    `search` names the `os` flag that opens a folder one may only pass through, without the right
+    to read it: `O_PATH` on Linux, `O_SEARCH` (`O_EXEC | O_DIRECTORY`, macOS SDK `sys/fcntl.h`) on
+    macOS. `O_RDONLY` would need the right to read every folder from the root down, which mkdir by
+    path never needed (F-642s1-1).
 
     A link (or anything that is not a folder) at any component, from the root down, raises
     OSError with errno ELOOP or ENOTDIR, and nothing is made behind it.
     """
 
-    anchor, *names = Path(os.path.abspath(path)).parts
-    folder = os.open(anchor, _OPEN_FOLDER)
-    try:
-        for name in names:
-            try:
-                child = os.open(name, _OPEN_FOLDER, dir_fd=folder)
-            except FileNotFoundError:
-                # Made in between: the open below looks at what is there now.
-                with contextlib.suppress(FileExistsError):
-                    os.mkdir(name, 0o777, dir_fd=folder)
-                child = os.open(name, _OPEN_FOLDER, dir_fd=folder)
+    search: str
+
+    def __call__(self, path: Path) -> None:
+        flags = (
+            getattr(os, self.search)
+            | os.O_DIRECTORY
+            | os.O_NOFOLLOW
+            | getattr(os, "O_CLOEXEC", 0)
+        )
+        anchor, *names = Path(os.path.abspath(path)).parts
+        folder = os.open(anchor, flags)
+        try:
+            for name in names:
+                try:
+                    child = os.open(name, flags, dir_fd=folder)
+                except FileNotFoundError:
+                    # Made in between: the open below looks at what is there now.
+                    with contextlib.suppress(FileExistsError):
+                        os.mkdir(name, 0o777, dir_fd=folder)
+                    child = os.open(name, flags, dir_fd=folder)
+                os.close(folder)
+                folder = child
+        finally:
             os.close(folder)
-            folder = child
-    finally:
-        os.close(folder)
 
 
 def make_directories_by_path(path: Path) -> None:
@@ -54,4 +62,4 @@ def make_directories_by_path(path: Path) -> None:
     path.mkdir(parents=True, exist_ok=True)
 
 
-__all__ = ["make_directories_by_descriptor", "make_directories_by_path"]
+__all__ = ["DescriptorFolders", "make_directories_by_path"]

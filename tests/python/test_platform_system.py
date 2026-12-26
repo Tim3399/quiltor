@@ -19,6 +19,10 @@ import _isolation  # noqa: F401
 
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters import linux, macos, windows
+from quiltor.infrastructure.platform.adapters.no_follow import (
+    DescriptorFolders,
+    make_directories_by_path,
+)
 from quiltor.infrastructure.platform.ports.system import SystemAdapter
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -88,7 +92,12 @@ class ContractCompletenessTests(unittest.TestCase):
         (T-642); Windows has neither, so there the claim is False."""
         import os
 
-        can = {os.open, os.mkdir} <= os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+        search = getattr(system.make_directories_no_follow, "search", "")
+        can = (
+            {os.open, os.mkdir} <= os.supports_dir_fd
+            and hasattr(os, "O_NOFOLLOW")
+            and hasattr(os, search)
+        )
         self.assertEqual(system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, can)
         self.assertFalse(windows.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
         self.assertTrue(linux.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
@@ -118,6 +127,97 @@ class ContractCompletenessTests(unittest.TestCase):
                         system.make_directories_no_follow(path)
                     self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
             self.assertEqual(list(outside.iterdir()), [])
+
+    def test_each_system_makes_folders_the_way_it_claims(self):
+        """Checked on every system, so a wrong macOS wiring fails in the Linux gate too (F-642s3-3).
+        A folder one may only pass is opened with O_PATH on Linux and O_SEARCH on macOS."""
+        self.assertEqual(linux.make_directories_no_follow, DescriptorFolders("O_PATH"))
+        self.assertEqual(macos.make_directories_no_follow, DescriptorFolders("O_SEARCH"))
+        self.assertIs(windows.make_directories_no_follow, make_directories_by_path)
+        for module in (linux, macos, windows):
+            with self.subTest(module=module.__name__):
+                self.assertEqual(
+                    module.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+                    isinstance(module.make_directories_no_follow, DescriptorFolders),
+                )
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, "folders are made by path here"
+    )
+    def test_a_link_put_in_place_right_after_mkdir_gets_nothing(self):
+        import errno
+        import os
+        import tempfile
+
+        from quiltor.infrastructure.platform.adapters import no_follow
+
+        real_mkdir = os.mkdir
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            outside = root / "outside"
+            outside.mkdir()
+
+            def mkdir_then_swap(name, mode=0o777, *, dir_fd=None):
+                real_mkdir(name, mode, dir_fd=dir_fd)
+                if name == "b":
+                    os.rmdir(name, dir_fd=dir_fd)
+                    os.symlink(outside, name, dir_fd=dir_fd)
+
+            with (
+                patch.object(no_follow.os, "mkdir", mkdir_then_swap),
+                self.assertRaises(OSError) as refused,
+            ):
+                system.make_directories_no_follow(root / "a" / "b" / "c")
+            self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
+            self.assertTrue((root / "a" / "b").is_symlink(), "the link was never put in place")
+            self.assertEqual(list(outside.iterdir()), [])
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, "folders are made by path here"
+    )
+    def test_a_folder_is_made_below_an_ancestor_one_may_only_pass(self):
+        """mkdir by path needs only the right to pass an ancestor; so must the walk (F-642s1-1).
+        Root may read everything, so as root the walk runs as uid 65534."""
+        import os
+        import subprocess
+        import sys
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            passable = Path(folder).resolve()
+            data = passable / "data"
+            data.mkdir()
+            as_root = os.geteuid() == 0
+            if as_root:
+                os.chown(data, 65534, 65534)
+            target = data / "history" / "world-a"
+            passable.chmod(0o711 if as_root else 0o311)
+            try:
+                # The walker may not list the ancestor, else this proves nothing.
+                code = "\n".join(
+                    (
+                        "import os, sys",
+                        "from pathlib import Path",
+                        "from quiltor.infrastructure.platform import system",
+                        "try:",
+                        "    os.listdir(sys.argv[1])",
+                        "except PermissionError:",
+                        "    print('unreadable')",
+                        "system.make_directories_no_follow(Path(sys.argv[2]))",
+                    )
+                )
+                done = subprocess.run(
+                    [sys.executable, "-c", code, str(passable), str(target)],
+                    capture_output=True,
+                    text=True,
+                    env={**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)},
+                    user=65534 if as_root else None,
+                )
+                self.assertEqual(done.stdout.strip(), "unreadable", done.stderr)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertTrue(target.is_dir())
+            finally:
+                passable.chmod(0o700)
 
     def test_the_sandbox_container_id_is_what_marks_a_mac_app_store_build(self):
         """macOS exports APP_SANDBOX_CONTAINER_ID into every sandboxed process,
