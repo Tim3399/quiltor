@@ -50,11 +50,13 @@ async function holdVersion(page: Page, dialog: Locator) {
 // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
 // below the target: the macOS run clicked a state at y=840 of 844, which then came to rest near
 // y=670, and nothing was selected. A click on the close button can miss the same way (T-647).
+// The sheet itself carries the entry. Waiting for its descendants too failed on macOS: a button
+// enabled meanwhile fades its colours, moves nothing, and a replaced fade rejects `finished` with
+// an AbortError.
 async function settled(dialog: Locator) {
   await dialog.evaluate((sheet) =>
-    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
+    Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
   );
-  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
   expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
 }
 
