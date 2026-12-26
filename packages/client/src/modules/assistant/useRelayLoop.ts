@@ -88,7 +88,10 @@ export function relayAnswerFor(request: RelayRequestV1, result: ClientEngineResu
     const answer: RelayAnswerV1 = { ...base, error: result.error };
     if (fits(answer)) return answer;
     const { code, status } = result.error;
-    return { ...base, error: { code, ...(status === undefined ? {} : { status }), detail: "error too large" } };
+    return {
+      ...base,
+      error: { code, ...(status === undefined ? {} : { status }), detail: "error too large" },
+    };
   }
   const answer: RelayAnswerV1 = { ...base, output: result };
   if (!fits(answer)) {

@@ -498,7 +498,9 @@ describe("BackupDialog", () => {
     } finally {
       vi.useRealTimers();
     }
-    await waitFor(() => expect(attempt).toHaveBeenCalledWith("backup:snapshot-1", expect.any(Function)));
+    await waitFor(() =>
+      expect(attempt).toHaveBeenCalledWith("backup:snapshot-1", expect.any(Function)),
+    );
   });
 
   it("keeps the close action accessible and reports list failures", async () => {
