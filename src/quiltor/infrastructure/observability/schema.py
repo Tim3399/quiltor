@@ -236,6 +236,10 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, after a start has removed staging files a killed process left, or
     # could not: counts and the exception's type, never a name or a path (T-435).
     "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
+    # bootstrap/map_image_sweeps.py, when opening a world removed map images nothing had used
+    # for 30 days, or could not tell and kept them all: a count, the exception's type (D-781).
+    "storage.map_images_removed": frozenset({"world_id", "removed"}),
+    "storage.map_images_kept": frozenset({"world_id", "error_type"}),
     # The limits file of the server engine (T-584): the variable is unset (once at start); the
     # file is missing or invalid at start, or after a change (once per change), with the
     # operator's path, a reason (missing, unreadable, too_large, invalid), the JSON pointer of

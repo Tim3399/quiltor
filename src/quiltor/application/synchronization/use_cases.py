@@ -6,6 +6,7 @@ import hashlib
 import json
 import threading
 import uuid
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -131,6 +132,30 @@ class SynchronizationUseCases:
             material, ensure_ascii=False, separators=(",", ":"), sort_keys=True
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
+
+    def removing_images(self, context: WorldBackupContext, remove: Callable[[], int]) -> int:
+        """Run `remove`, which deletes unused images of the world, without it counting as a
+        change of the author's: a world that was in step with the server stays so (D-781).
+
+        The images are part of the fingerprint, so a sweep would otherwise turn another
+        device's change into a conflict. Nothing is removed while a transfer is unfinished.
+        The caller holds the local lock.
+        """
+
+        world_id = context.root.name
+        states = self._state.of_world(world_id)
+        if any(state.get("pending") or state.get("pendingPull") for _, _, state in states):
+            return 0
+        before = self.fingerprint(context) if states else None
+        removed = remove()
+        if removed and before is not None:
+            after = self.fingerprint(context)
+            for endpoint, account_id, state in states:
+                if state.get("baseFingerprint") == before:
+                    self._state.save(
+                        world_id, endpoint, account_id, {**state, "baseFingerprint": after}
+                    )
+        return removed
 
     @staticmethod
     def _account_id(account: dict[str, Any], owner_sub: str) -> str:

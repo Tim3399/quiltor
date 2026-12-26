@@ -1,0 +1,406 @@
+"""An unused map image goes when its world is opened, a month later, and only if nothing kept
+refers to it (D-781). Every place that may refer to one has a test of its own here."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import shutil
+import tempfile
+import threading
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import _isolation  # noqa: F401
+
+from quiltor.application.worlds.types import OpenedWorld
+from quiltor.bootstrap import build_identity
+from quiltor.hosts.web import server
+from quiltor.infrastructure.persistence.sqlite import map_image_references, place_map_images
+from quiltor.infrastructure.persistence.sqlite.connection import connection
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.web_support import build_test_application, make_directories
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+REAL_PNG = REPO_ROOT / "distribution/assets/icons/icon.iconset/icon_128x128.png"
+ENDPOINT = "https://backup.example.test"
+
+
+def _ago(days: int) -> str:
+    return (datetime.now() - timedelta(days=days)).isoformat()
+
+
+def _figures(image_id: str | None = None) -> dict:
+    place = {"id": "harbour", "type": "ort", "x": 0, "y": 0, "name": "Hafen", "kind": "ort"}
+    if image_id is not None:
+        place |= {"mapImageId": image_id, "mapWidth": 128, "mapHeight": 128}
+    return {"canvas": {"w": 2400, "h": 1600}, "nodes": [place], "edges": []}
+
+
+class MapImageSweepTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.app = build_test_application(
+            build_identity(False), make_directories(Path(temporary.name))
+        )
+        self.addCleanup(self.app.close)
+        self.app.prepare()
+        self.services = self.app.application
+        self.owner = "local"
+        self.world_id = self.services.worlds.create("Kartenwelt", "", self.owner)["id"]
+        self.location = self.world().paths.documents
+        self.database = self.location.database
+        self.image = self.services.place_maps.store(REAL_PNG.read_bytes(), self.database).id
+
+    # ---------------------------------------------------------------- helpers
+
+    def world(self) -> OpenedWorld:
+        return self.services.worlds.open(self.world_id, self.owner)
+
+    def context(self):
+        return self.services.backups.context(self.world_id, "", self.location, title="Kartenwelt")
+
+    def save(self, image_id: str | None = None) -> None:
+        self.services.documents.save("figures", _figures(image_id), None, self.location)
+
+    def age(self, *, days: int = 31, watched: int = 40) -> None:
+        """As if the image had been dropped `days` ago in a world watched for `watched` days."""
+        with connection(self.database) as database:
+            database.execute("UPDATE place_map_images SET created_at=?", (_ago(days),))
+            database.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('map_images_watched_since',?)",
+                (_ago(watched),),
+            )
+
+    def open_world(self) -> None:
+        sweeps = self.app.map_image_sweeps
+        assert sweeps is not None
+        with self.app.lock:
+            sweeps.opened(self.world(), self.owner)
+        for thread in list(sweeps.running.values()):
+            thread.join(timeout=30)
+            self.assertFalse(thread.is_alive())
+
+    def stored(self) -> bool:
+        return place_map_images.content(self.image, self.database) is not None
+
+    def forget_local_backups(self) -> None:
+        shutil.rmtree(self.location.backups, ignore_errors=True)
+
+    # -------------------------------------------------------- what may be removed
+
+    def test_an_image_nothing_refers_to_goes_after_the_grace_period(self) -> None:
+        self.save()
+        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.age()
+        with patch.object(self.app.observability.logger, "event") as event:
+            self.open_world()
+        self.assertFalse(self.stored())
+        event.assert_called_once_with(
+            "info", "storage.map_images_removed", world_id=self.world_id, removed=1
+        )
+
+    def test_an_image_unused_for_less_than_the_grace_period_stays(self) -> None:
+        self.age(days=29)
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    # ------------------------------------------------- every place that may refer to it
+
+    def test_an_image_a_place_refers_to_stays(self) -> None:
+        self.save(self.image)
+        self.forget_local_backups()
+        self.age()
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    def test_an_image_the_trash_refers_to_stays(self) -> None:
+        trashed = {
+            "chapter": {"id": "deleted", "title": "Weg", "body": "", "mapImageId": self.image},
+            "deletedAt": "2026-09-19T10:00:00.000Z",
+            "originalFolderPath": [],
+        }
+        self.services.documents.save(
+            "manuscript",
+            {
+                "chapters": [{"id": "one", "title": "Eins", "body": "Text", "note": ""}],
+                "trash": [trashed],
+            },
+            None,
+            self.location,
+        )
+        self.forget_local_backups()
+        self.age()
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    def test_an_image_mentioned_under_a_name_nobody_thought_of_stays(self) -> None:
+        with connection(self.database) as database:
+            database.execute(
+                "INSERT INTO meta(key,value) VALUES('something_new',?)",
+                (json.dumps({"picture": self.image}),),
+            )
+        self.age()
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    def test_an_image_only_a_version_refers_to_stays(self) -> None:
+        self.save(self.image)
+        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.save()
+        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.forget_local_backups()
+        self.age()
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    def test_an_image_only_a_local_backup_refers_to_stays(self) -> None:
+        self.save(self.image)
+        self.forget_local_backups()
+        # The backup is made before the save, so it holds the world with the map.
+        self.save()
+        self.assertEqual(len(list(self.location.backups.glob("backup-*.sqlite3"))), 1)
+        self.age()
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    # ------------------------------------------------------- what cannot be read
+
+    def assert_kept_unreadable(self) -> None:
+        self.age()
+        with patch.object(self.app.observability.logger, "event") as event:
+            self.open_world()
+        self.assertTrue(self.stored())
+        event.assert_called_once_with(
+            "warning",
+            "storage.map_images_kept",
+            world_id=self.world_id,
+            error_type="KeptCopyUnreadable",
+        )
+
+    def commit_without_a_map(self) -> Path:
+        self.save()
+        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.forget_local_backups()
+        return self.context().root
+
+    def test_a_version_whose_content_is_damaged_keeps_every_image(self) -> None:
+        root = self.commit_without_a_map()
+        for blob in (root / "blobs").rglob("*"):
+            if blob.is_file():
+                blob.write_bytes(b"damaged")
+        self.assert_kept_unreadable()
+
+    def test_a_version_whose_content_is_missing_keeps_every_image(self) -> None:
+        shutil.rmtree(self.commit_without_a_map() / "blobs")
+        self.assert_kept_unreadable()
+
+    def test_a_list_of_versions_that_cannot_be_read_keeps_every_image(self) -> None:
+        index = self.commit_without_a_map() / "index.jsonl"
+        index.write_bytes(b'{"format": 1}\n' + index.read_bytes())
+        self.assert_kept_unreadable()
+
+    def test_versions_without_their_list_keep_every_image(self) -> None:
+        (self.commit_without_a_map() / "index.jsonl").unlink()
+        self.assert_kept_unreadable()
+
+    def test_a_local_backup_that_cannot_be_read_keeps_every_image(self) -> None:
+        self.location.backups.mkdir(parents=True, exist_ok=True)
+        (self.location.backups / "backup-20260101-000000-000000.sqlite3").write_bytes(b"damaged")
+        self.assert_kept_unreadable()
+
+    def test_a_local_backup_that_is_no_world_keeps_every_image(self) -> None:
+        self.location.backups.mkdir(parents=True, exist_ok=True)
+        with connection(
+            self.location.backups / "backup-20260101-000000-000000.sqlite3"
+        ) as database:
+            database.execute("CREATE TABLE other(value TEXT)")
+        self.assert_kept_unreadable()
+
+    # ---------------------------------------------------------- the grace period
+
+    def test_a_save_that_drops_an_image_starts_its_grace_period_and_removes_nothing(self) -> None:
+        self.save(self.image)
+        self.age(days=300, watched=300)
+        self.save()
+        self.forget_local_backups()
+        self.assertTrue(self.stored())
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    def test_storing_the_same_image_again_starts_its_grace_period_anew(self) -> None:
+        self.age()
+        self.services.place_maps.store(REAL_PNG.read_bytes(), self.database)
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    def test_a_world_from_an_older_version_gets_the_whole_grace_period(self) -> None:
+        self.age(days=300)
+        with connection(self.database) as database:
+            database.execute("DELETE FROM meta WHERE key='map_images_watched_since'")
+        self.open_world()
+        self.open_world()
+        self.assertTrue(self.stored())
+        self.age(days=300, watched=31)
+        self.open_world()
+        self.assertFalse(self.stored())
+
+    def test_a_restore_starts_the_grace_period_anew(self) -> None:
+        self.age()
+        with connection(self.database) as database:
+            database.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('last_restore_at',?)",
+                (datetime.now().astimezone().isoformat(),),
+            )
+        self.open_world()
+        self.assertTrue(self.stored())
+
+    # ----------------------------------------------------- between look and removal
+
+    def test_an_image_used_again_while_the_versions_are_read_stays(self) -> None:
+        self.age()
+        world = self.world()
+        sweep = self.services.map_image_sweep
+        unkept = sweep.unkept(world, sweep.candidates(world))
+        self.assertEqual(unkept, {self.image})
+        self.save(self.image)
+        self.age()
+        self.assertEqual(sweep.remove(world, unkept), 0)
+        self.assertTrue(self.stored())
+
+    def test_a_sweep_that_is_stopped_removes_nothing(self) -> None:
+        self.age()
+        world = self.world()
+        sweep = self.services.map_image_sweep
+        self.assertEqual(sweep.unkept(world, {self.image}, lambda: True), set())
+
+    def test_a_world_trashed_meanwhile_is_left_alone(self) -> None:
+        self.age()
+        sweeps = self.app.map_image_sweeps
+        assert sweeps is not None
+        opened = self.world()
+        real = self.services.map_image_sweep.unkept
+
+        def trash_first(*args):
+            unkept = real(*args)
+            self.services.worlds.delete(self.world_id, self.owner)
+            return unkept
+
+        with (
+            patch.object(type(sweeps.sweep), "unkept", side_effect=trash_first),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            sweeps._run(opened, self.owner, {self.image})
+        event.assert_not_called()
+        self.assertTrue(self.stored())
+
+    def test_a_failing_look_never_keeps_the_world_shut(self) -> None:
+        self.age()
+        with (
+            patch.object(
+                type(self.services.map_image_sweep), "candidates", side_effect=RuntimeError
+            ),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            self.open_world()
+        event.assert_called_once_with(
+            "warning",
+            "storage.map_images_kept",
+            world_id=self.world_id,
+            error_type="RuntimeError",
+        )
+
+    # ---------------------------------------------------------------- the rest
+
+    def test_the_versions_and_backups_keep_their_files(self) -> None:
+        root = self.commit_without_a_map()
+        self.save()
+        files = [
+            path
+            for folder in (root, self.location.backups)
+            for path in folder.rglob("*")
+            if path.is_file()
+        ]
+        before = {path: path.read_bytes() for path in files}
+        self.age()
+        self.open_world()
+        self.assertFalse(self.stored())
+        self.assertEqual({path: path.read_bytes() for path in files}, before)
+
+    def test_a_version_is_read_once_per_start(self) -> None:
+        self.commit_without_a_map()
+        world = self.world()
+        sweep = self.services.map_image_sweep
+        sweep.unkept(world, {self.image})
+        with patch.object(map_image_references, "mentioned_ids", side_effect=AssertionError):
+            self.assertEqual(sweep.unkept(world, {self.image}), {self.image})
+
+    def test_a_synchronized_world_stays_in_step(self) -> None:
+        sync = self.services.synchronization
+        state = sync._state
+        base = {"baseGeneration": 1, "baseSnapshotId": "a" * 64}
+        in_step = {**base, "baseFingerprint": sync.fingerprint(self.context())}
+        state.save(self.world_id, ENDPOINT, "in-step", in_step)
+        state.save(self.world_id, ENDPOINT, "changed", {**base, "baseFingerprint": "other"})
+        self.age()
+        self.open_world()
+        self.assertFalse(self.stored())
+        self.assertEqual(
+            state.load(self.world_id, ENDPOINT, "in-step"),
+            {**base, "baseFingerprint": sync.fingerprint(self.context())},
+        )
+        self.assertEqual(
+            state.load(self.world_id, ENDPOINT, "changed"), {**base, "baseFingerprint": "other"}
+        )
+
+    def test_nothing_goes_while_a_transfer_is_unfinished(self) -> None:
+        for unfinished in ("pending", "pendingPull"):
+            with self.subTest(unfinished):
+                self.services.synchronization._state.save(
+                    self.world_id, ENDPOINT, "account", {unfinished: {"generation": 2}}
+                )
+                self.age()
+                self.open_world()
+                self.assertTrue(self.stored())
+
+    def test_opening_a_world_over_http_removes_its_unused_image(self) -> None:
+        # The local owner of the running server, not the one the other tests name.
+        httpd = server.Server(("127.0.0.1", 0), server.Handler, self.app)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 5)
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+
+        def post(path: str, payload: dict) -> dict:
+            client = http.client.HTTPConnection(
+                "127.0.0.1", httpd.server_address[1], timeout=REQUEST_TIMEOUT
+            )
+            self.addCleanup(client.close)
+            client.request(
+                "POST", path, json.dumps(payload), {"Content-Type": "application/json"}
+            )
+            response = client.getresponse()
+            answer = json.loads(response.read())
+            self.assertEqual(response.status, 200, answer)
+            return answer
+
+        self.world_id = post("/api/worlds/create", {"title": "HTTP", "backupUrl": ""})["world"][
+            "id"
+        ]
+        self.location = self.services.worlds.paths_for(self.world_id).documents
+        self.database = self.location.database
+        self.services.place_maps.store(REAL_PNG.read_bytes(), self.database)
+        self.age()
+        post("/api/worlds/open", {"id": self.world_id})
+        sweeps = self.app.map_image_sweeps
+        assert sweeps is not None
+        sweeps.running[self.world_id].join(timeout=30)
+        self.assertFalse(self.stored())
+
+
+if __name__ == "__main__":
+    unittest.main()

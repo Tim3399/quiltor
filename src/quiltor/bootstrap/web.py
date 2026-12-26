@@ -20,6 +20,7 @@ from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
+from quiltor.application.worlds.types import OpenedWorld
 from quiltor.bootstrap.application import (
     ApplicationServices,
     AssistantServices,
@@ -33,6 +34,7 @@ from quiltor.bootstrap.application import (
     build_observability,
     build_writing_assistance_service,
 )
+from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
@@ -96,6 +98,8 @@ class WorldRouteServices:
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
     # No default: a table of its own would exclude nobody (T-502).
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
+    # A person opened a world, with its owner: called under `lock` (D-781).
+    world_opened: Callable[[OpenedWorld, str], None] = lambda _world, _owner: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -432,6 +436,8 @@ class WebApplication:
     # The sweep of `sweep_staging`, while it runs (T-435).
     sweeping: threading.Thread | None = None
     stop_sweeping: threading.Event = field(default_factory=threading.Event)
+    # Removes the map images an opened world no longer uses (D-781).
+    map_image_sweeps: MapImageSweeps | None = None
     # World damage already logged, as (world, reason): a client that keeps asking a broken
     # world would otherwise fill the log (T-477).
     damage_logged: set[tuple[str | None, str]] = field(default_factory=set)
@@ -543,6 +549,11 @@ class WebApplication:
         self.sweeping = threading.Thread(target=sweep, name="staging-sweep", daemon=True)
         self.sweeping.start()
 
+    def world_opened(self, world: OpenedWorld, owner_sub: str) -> None:
+        """A person opened this world; called under `lock`."""
+        if self.map_image_sweeps is not None:
+            self.map_image_sweeps.opened(world, owner_sub)
+
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
         try:
             opened = self.application.worlds.open(world_id, session.sub)
@@ -589,7 +600,9 @@ class WebApplication:
         self.assistant_jobs.close()
         self.assistant.close()
         self.writing_assistance.close()
-        # The sweep ends before others may take this data folder for free.
+        # The sweeps end before others may take this data folder for free.
+        if self.map_image_sweeps is not None:
+            self.map_image_sweeps.close(SWEEP_STOP_SECONDS)
         self.stop_sweeping.set()
         if self.sweeping is not None:
             self.sweeping.join(timeout=SWEEP_STOP_SECONDS)
@@ -607,6 +620,7 @@ class WebApplication:
                 self.application.example_worlds,
                 self.active_writes,
                 world_lifecycle=self.world_lifecycle,
+                world_opened=self.world_opened,
             )
         if path in {
             "/api/state",
@@ -868,6 +882,13 @@ def build_web_application(
         bound_to_loopback=(os.environ.get("QUILTOR_HOST", "127.0.0.1") in LOOPBACK_HOSTS),
         lock=lock,
         world_lifecycle=world_lifecycle,
+        map_image_sweeps=MapImageSweeps(
+            application.map_image_sweep,
+            application.worlds.open,
+            lock,
+            world_lifecycle,
+            observability.logger,
+        ),
         operation_profile=operation_profile,
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")
