@@ -16,6 +16,7 @@ import re
 import signal
 import socket
 import socketserver
+import struct
 import subprocess
 import sys
 import tempfile
@@ -634,6 +635,26 @@ class InterruptedAcceptTests(unittest.TestCase):
         presence = root / "data" / ".quiltor-processes"
         self.assertEqual([p.name for p in presence.iterdir() if p.name != "start.lock"], [])
 
+    def ask_and_free_the_port(self, port: int) -> int:
+        """Ask the server once over a new connection; says which local port that took.
+
+        The side that closes first keeps its port for a while (TIME_WAIT). macOS gives no port
+        to a second connection meanwhile and has 16384 of them, so clients that ask without a
+        pause used them all up, and the tests after them could not connect (T-647). A close
+        that resets the connection frees the port at once.
+        """
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+        try:
+            connection.connect()
+            linger = struct.pack("hh" if os.name == "nt" else "ii", 1, 0)
+            connection.sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+            local_port = connection.sock.getsockname()[1]
+            connection.request("GET", "/api/version")
+            connection.getresponse().read()
+            return local_port
+        finally:
+            connection.close()
+
     def stop_a_busy_server(self, root: Path, stop_signal: signal.Signals) -> None:
         process, log, port = self.start_server(root, SERVE)
         stop = threading.Event()
@@ -642,13 +663,8 @@ class InterruptedAcceptTests(unittest.TestCase):
         def busy_client() -> None:
             while not stop.is_set():
                 try:
-                    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
-                    try:
-                        connection.request("GET", "/api/version")
-                        connection.getresponse().read()
-                        answered.release()
-                    finally:
-                        connection.close()
+                    self.ask_and_free_the_port(port)
+                    answered.release()
                 except (OSError, http.client.HTTPException):
                     time.sleep(0.01)
 
@@ -667,6 +683,14 @@ class InterruptedAcceptTests(unittest.TestCase):
             process.wait(timeout=20)
             for client in clients:
                 client.join(timeout=10)
+
+    def test_a_busy_client_leaves_no_port_taken(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        _process, _log, port = self.start_server(Path(temporary.name), SERVE)
+        local_port = self.ask_and_free_the_port(port)
+        with socket.socket() as probe:  # without SO_REUSEADDR a port in TIME_WAIT is refused
+            probe.bind(("127.0.0.1", local_port))
 
     def test_a_stop_signal_before_any_opcode_of_an_accept_ends_the_server(self):
         """The handler raises nothing, wherever it arrives, and the loop ends itself."""
