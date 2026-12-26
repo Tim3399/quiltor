@@ -178,7 +178,7 @@ export function BackupDialog({
 
   const content = (
     <div>
-      <SheetBody className="utility-sheet-content">
+      <SheetBody>
         {storage?.intervalSeconds !== undefined && storage.keep !== undefined && (
           <p className="muted">
             {t("backupAutoSentence", {

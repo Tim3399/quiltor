@@ -51,13 +51,6 @@
   padding: var(--spacing-regular-wide);
 }
 
-/* Deprecated structural alias retained until UtilitySheet consumers migrate to SheetBody. */
-.utility-sheet-content {
-  min-height: 0;
-  overflow: auto;
-  padding: var(--spacing-regular-wide);
-}
-
 @keyframes ui-sheet-in {
   from {
     transform: translateX(100%);
