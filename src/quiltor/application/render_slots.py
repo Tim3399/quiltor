@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 
 
 class RenderSlots:
@@ -17,7 +17,7 @@ class RenderSlots:
         self._owners: set[str] = set()
 
     @contextlib.contextmanager
-    def taking(self, owner: str, limit: int) -> Iterator[bool]:
+    def taking(self, owner: str, limit: int) -> Generator[bool]:
         """Whether `owner` got a place; it is free again when the block ends, however it ends."""
         with self._lock:
             taken = owner not in self._owners and len(self._owners) < limit
