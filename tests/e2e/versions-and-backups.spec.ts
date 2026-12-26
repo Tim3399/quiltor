@@ -62,6 +62,8 @@ async function settled(dialog: Locator) {
 
 async function openFromMenu(page: Page) {
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
+  // On a compact screen the menu is a sheet of its own and slides up like the dialog.
+  await settled(page.locator(".ui-sheet, .ui-popover").filter({ has: page.getByRole("menu") }));
   await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
   const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
   await expect(dialog).toBeVisible();
@@ -304,6 +306,7 @@ test("The dialog closes while the sync tab is still loading", async ({ page }) =
   const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
   await expect(dialog.getByText("Cloud-Stand wird geprüft …")).toBeVisible();
   await expect.poll(() => loading).toBe(true);
+  await settled(dialog);
   await dialog.getByRole("button", { name: "Dialog schließen", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   release();
