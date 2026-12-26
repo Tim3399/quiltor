@@ -774,7 +774,7 @@ PLAYWRIGHT_LINUX_EVIDENCE = (
     "npx playwright install chromium",
     # An unreachable mirror (D-176): the packages of an earlier install come from the cache.
     "    install_from_cache\n    npx playwright install chromium\n    exit 0\n",
-    'sudo dpkg --skip-same-version --install "$CACHE_DIR"/*.deb',
+    'sudo dpkg --skip-same-version --auto-deconfigure --install "$CACHE_DIR"/*.deb',
     "save_to_cache\n\nnpx playwright install chromium",
 )
 PLAYWRIGHT_LINUX_CACHE_PATH = "path: ~/.cache/quiltor-apt"
@@ -821,7 +821,7 @@ PLAYWRIGHT_LINUX_CACHE_EVIDENCE = (
     'CACHE_DIR="${QUILTOR_APT_CACHE:-$HOME/.cache/quiltor-apt}"\n',
     'has_cache() {\n  compgen -G "$CACHE_DIR/*.deb" >/dev/null\n}\n',
     "  has_cache || return 1\n  sudo dpkg --configure -a\n"
-    '  sudo dpkg --skip-same-version --install "$CACHE_DIR"/*.deb\n}\n',
+    '  sudo dpkg --skip-same-version --auto-deconfigure --install "$CACHE_DIR"/*.deb\n}\n',
     "  if has_cache; then\n"
     '    echo "::warning::apt did not finish within ${FIRST_LIMIT}s; installing the packages of the cache"\n'
     "    install_from_cache\n"

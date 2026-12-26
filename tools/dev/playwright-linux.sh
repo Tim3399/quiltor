@@ -46,11 +46,13 @@ has_cache() {
 }
 
 # No network: dpkg takes the files of an earlier successful install. An attempt stopped
-# mid-install may have left packages unconfigured.
+# mid-install may have left packages unconfigured. dpkg takes the files one by one, by name: a
+# newer libasound2-data Breaks the older libasound2t64 of the image, although the newer one lies
+# next to it (run 51960139558). --auto-deconfigure lets dpkg set the older one aside, as apt does.
 install_from_cache() {
   has_cache || return 1
   sudo dpkg --configure -a
-  sudo dpkg --skip-same-version --install "$CACHE_DIR"/*.deb
+  sudo dpkg --skip-same-version --auto-deconfigure --install "$CACHE_DIR"/*.deb
 }
 
 # The names of the packages in apt's archive, one per line, sorted.
