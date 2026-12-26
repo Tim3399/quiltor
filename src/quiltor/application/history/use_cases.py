@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -21,7 +21,7 @@ class HistoryUseCases:
         self._comparisons = threading.BoundedSemaphore(_COMPARISONS_AT_ONCE)
 
     @contextmanager
-    def comparison_slot(self) -> Iterator[None]:
+    def comparison_slot(self) -> Generator[None]:
         """Wait until a comparison may run. Taken before the application's lock, never under it."""
         with self._comparisons:
             yield
