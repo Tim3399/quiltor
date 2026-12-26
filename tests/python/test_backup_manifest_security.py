@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import errno
 import shutil
 import sqlite3
 import tempfile
@@ -365,6 +366,29 @@ class BackupManifestSecurityTests(unittest.TestCase):
                         for folder in ("outside", "history", "history-moved"):
                             shutil.rmtree(self.root / folder, ignore_errors=True)
                     self._assert_nothing_was_restored()
+
+    def test_a_link_the_system_meets_while_making_the_folder_is_the_same_refusal(self) -> None:
+        # Linux answers ENOTDIR for a link opened with O_PATH and O_NOFOLLOW, macOS ELOOP.
+        for name, number in (("ELOOP", errno.ELOOP), ("ENOTDIR", errno.ENOTDIR)):
+            with (
+                self.subTest(name),
+                patch.object(
+                    snapshots.system,
+                    "make_directories_no_follow",
+                    side_effect=OSError(number, name),
+                ),
+            ):
+                code = self._refusal(lambda: snapshots._make_root(self.context))
+                self.assertEqual(code, "unsafe_backup_destination")
+        with (
+            patch.object(
+                snapshots.system,
+                "make_directories_no_follow",
+                side_effect=PermissionError(errno.EACCES, "EACCES"),
+            ),
+            self.assertRaises(PermissionError),
+        ):
+            snapshots._make_root(self.context)
 
     def test_mirrors_that_are_a_file_refuse_the_write(self) -> None:
         shutil.rmtree(self.context.manuscripts)

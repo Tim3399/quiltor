@@ -11,6 +11,7 @@ before and after are all there is.
 
 from __future__ import annotations
 
+import contextlib
 import os
 from pathlib import Path
 
@@ -37,10 +38,9 @@ def make_directories_by_descriptor(path: Path) -> None:
             try:
                 child = os.open(name, _OPEN_FOLDER, dir_fd=folder)
             except FileNotFoundError:
-                try:
+                # Made in between: the open below looks at what is there now.
+                with contextlib.suppress(FileExistsError):
                     os.mkdir(name, 0o777, dir_fd=folder)
-                except FileExistsError:
-                    pass  # made in between; the open below looks at what is there now
                 child = os.open(name, _OPEN_FOLDER, dir_fd=folder)
             os.close(folder)
             folder = child
