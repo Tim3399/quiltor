@@ -930,6 +930,14 @@ def validate_linux_playwright_install(sources: dict[Path, str], script: str | No
                     )
             if path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS and f"bash {PLAYWRIGHT_LINUX}" in job:
                 _require_apt_cache_steps(path.name, name, job)
+                # A second step with its own key would bring another image's packages.
+                for half in ("restore", "save"):
+                    found = sum(f"actions/cache/{half}@" in step for step in _bare_steps(job))
+                    if found != 1:
+                        raise WorkflowContractError(
+                            f"{path.name}:{name} must have exactly one {half} step for the apt "
+                            f"package cache, not {found}"
+                        )
             steps = _linux_steps(job)
             if steps is None:
                 continue

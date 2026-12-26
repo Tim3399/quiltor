@@ -1590,6 +1590,25 @@ class WorkflowBoundaryTests(unittest.TestCase):
                             changed(path, change), script
                         )
 
+        save = re.compile(
+            r"      - name: Save the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
+        )
+
+        def another_step(step, source):
+            other = "          key: apt-debs-v2-another-image\n"
+            return step.sub(lambda m: m[0] + m[0].replace(key_line, other), source, 1)
+
+        for path in (TEST_WORKFLOW, baselines):
+            for half, step in (("restore", restore), ("save", save)):
+                with self.subTest(mutation=f"a {half} step with its own key", workflow=path.name):
+                    with self.assertRaisesRegex(
+                        workflow_contract.WorkflowContractError,
+                        f"{re.escape(path.name)}:.* exactly one {half} step",
+                    ):
+                        workflow_contract.validate_linux_playwright_install(
+                            changed(path, lambda s, step=step: another_step(step, s)), script
+                        )
+
         for label, original, replacement in (
             ("dead cache branch", "  if has_cache; then\n", "  if false; then\n"),
             ("never a cache", 'compgen -G "$CACHE_DIR/*.deb" >/dev/null', "false"),
