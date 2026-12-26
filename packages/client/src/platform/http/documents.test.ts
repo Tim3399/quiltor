@@ -656,7 +656,7 @@ describe("document HTTP v1 boundary", () => {
     },
   );
 
-  it.each(['"7-deflate"', '"7-"', '"abc"', "7", '"7"x'])(
+  it.each(['"7-deflate"', '"7-"', '"abc"', "7", '"7"x', 'x"7"'])(
     "still refuses the tag %s",
     async (etag) => {
       vi.stubGlobal(
