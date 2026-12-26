@@ -32,6 +32,56 @@ describe("PlatformGateway", () => {
     expect(client.application).toBe(application);
   });
 
+  describe("without navigator.clipboard, as over plain http (T-685)", () => {
+    function withoutClipboard(execCommand: () => boolean) {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    }
+
+    function pageWithSelection() {
+      const button = document.createElement("button");
+      const paragraph = document.createElement("p");
+      paragraph.textContent = "Ein markierter Satz.";
+      document.body.append(button, paragraph);
+      button.focus();
+      document.getSelection()?.selectAllChildren(paragraph);
+      return { button, paragraph };
+    }
+
+    afterEach(() => {
+      document.body.replaceChildren();
+    });
+
+    it("copies through a selection and gives focus and selection back", async () => {
+      let copied = "";
+      const execCommand = vi.fn(() => {
+        const field = document.activeElement as HTMLTextAreaElement;
+        copied = field.value.slice(field.selectionStart, field.selectionEnd);
+        return true;
+      });
+      withoutClipboard(execCommand);
+      const { button } = pageWithSelection();
+
+      await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(copied).toBe("Quiltor");
+      expect(document.activeElement).toBe(button);
+      expect(String(document.getSelection())).toBe("Ein markierter Satz.");
+      expect(document.querySelector("textarea")).toBeNull();
+    });
+
+    it("throws when the fallback is refused, and still gives the focus back", async () => {
+      withoutClipboard(() => false);
+      const { button } = pageWithSelection();
+
+      await expect(createPlatformGateway().clipboard.writeText("Quiltor")).rejects.toThrow();
+
+      expect(document.activeElement).toBe(button);
+      expect(document.querySelector("textarea")).toBeNull();
+    });
+  });
+
   it("routes clipboard and external navigation through browser capabilities", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {

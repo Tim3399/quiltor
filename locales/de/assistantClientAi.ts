@@ -11,6 +11,8 @@ export const assistantClientAi = {
   // Gehostet ohne WebGPU (Safari, Firefox, ältere Geräte): Die KI im Browser fehlt im Umschalter (D-T-275-F1).
   assistantEngineBrowserUnsupported:
     "Die KI im Browser braucht WebGPU, und dieser Browser bietet es nicht an. Ein aktueller Browser mit WebGPU auf einem Gerät mit Grafikchip kann es.",
+  assistantEngineNeedsHttps:
+    "Die KI im Browser braucht eine Verbindung über https. Rufe Quiltor über https auf, dann kann ein Browser mit WebGPU sie ausführen.",
   assistantEngineOwnKey: "Eigener Schlüssel",
   errorAssistantClientJobRunning:
     "Es läuft schon ein Auftrag mit deiner eigenen KI, vielleicht in einem anderen Tab oder Browser. Ist der geschlossen, endet der Auftrag nach einigen Minuten von selbst.",

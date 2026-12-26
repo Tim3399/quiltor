@@ -1,4 +1,5 @@
 import { Copy, Search } from "lucide-react";
+import { useState } from "react";
 import {
   Alert,
   Button,
@@ -98,6 +99,15 @@ export function WritingLookupPanel({
   onApplyValue,
 }: WritingLookupPanelProps) {
   const { t, locale } = useI18n();
+  const [copyFailed, setCopyFailed] = useState(false);
+  const copyValue = async (value: string) => {
+    try {
+      await quiltorClient.platform.clipboard.writeText(value);
+      setCopyFailed(false);
+    } catch {
+      setCopyFailed(true);
+    }
+  };
   const capabilities = useInstanceCapabilities();
   const toolLabel = (tool: WritingTool) =>
     tool === "lookup" ? t("dictionary") : tool === "synonyms" ? t("synonyms") : t("translate");
@@ -229,6 +239,7 @@ export function WritingLookupPanel({
               <p className="writing-apply-hint" role="status">
                 {replaceTarget ? t("valueReplacesSelection") : t("valueInsertsAtCursor")}
               </p>
+              {copyFailed && <Alert tone="danger">{t("copyFailed")}</Alert>}
               {results.map((result) => (
                 <article key={`${result.source}-${result.lemma}-${result.values.join("|")}`}>
                   <header>
@@ -242,9 +253,7 @@ export function WritingLookupPanel({
                       className="writing-result__copy"
                       label={t("writingCopy").replace("{word}", result.lemma)}
                       icon={<Copy />}
-                      onClick={() =>
-                        void quiltorClient.platform.clipboard.writeText(resultValues(result)[0])
-                      }
+                      onClick={() => void copyValue(resultValues(result)[0])}
                     />
                   </header>
                   {result.meaning && <p>{result.meaning}</p>}

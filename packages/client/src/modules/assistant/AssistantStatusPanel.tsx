@@ -104,7 +104,12 @@ export function AssistantStatusPanel({
           )}
           {choice.browserUnsupported && (
             <small id={browserNote} className="assistant-engine-note">
-              {t("assistantEngineBrowserUnsupported")}
+              {/* Over plain http the browser offers no WebGPU, whatever it can do (T-685). */}
+              {t(
+                globalThis.isSecureContext === false
+                  ? "assistantEngineNeedsHttps"
+                  : "assistantEngineBrowserUnsupported",
+              )}
             </small>
           )}
         </div>

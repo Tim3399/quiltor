@@ -173,6 +173,24 @@ describe("BackupDialog", () => {
     expect(screen.queryByRole("button", { name: /Ordner.*öffnen/i })).not.toBeInTheDocument();
   });
 
+  it("says in the app's language that the path could not be copied (T-685)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
+    vi.mocked(quiltorClient.platform.clipboard.writeText).mockRejectedValue(
+      new Error("Clipboard access is unavailable in this host."),
+    );
+    renderDialog();
+
+    fireEvent.click(await screen.findByText("Speicherort der Sicherungen"));
+    fireEvent.click(await screen.findByRole("button", { name: "Pfad kopieren" }));
+
+    expect(
+      await screen.findByText(
+        "Kopieren war nicht möglich. Markiere den Text und kopiere ihn von Hand.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Clipboard access/)).not.toBeInTheDocument();
+  });
+
   it("keeps the storage location closed until asked for", async () => {
     vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
     renderDialog();
