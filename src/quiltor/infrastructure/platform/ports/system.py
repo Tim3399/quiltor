@@ -17,6 +17,7 @@ Refusal = Literal["holder", "rights", "nobody"]
 class SystemAdapter(Protocol):
     TRAY_SUPPORTS_BACKGROUND_THREAD: bool
     RENAME_REFUSES_EXISTING_TARGET: bool
+    MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS: bool
 
     def app_directories(self) -> AppDirectories: ...
 
@@ -43,6 +44,14 @@ class SystemAdapter(Protocol):
         ...
 
     def machine_arch(self) -> str: ...
+
+    def make_directories_no_follow(self, path: Path) -> None:
+        """Make `path` and its missing parents.
+
+        Where `MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS`, a link at any component raises OSError
+        (ELOOP or ENOTDIR) and nothing is made behind it, even one put there while this runs.
+        """
+        ...
 
     def process_start(self, pid: int) -> str | None:
         """When `pid` started, as an opaque token; None if no such process runs.

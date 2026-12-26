@@ -83,6 +83,42 @@ class ContractCompletenessTests(unittest.TestCase):
         self.assertFalse(linux.RENAME_REFUSES_EXISTING_TARGET)
         self.assertFalse(macos.RENAME_REFUSES_EXISTING_TARGET)
 
+    def test_what_the_system_says_about_making_folders_is_what_this_python_can_do(self):
+        """Folders are made by descriptor only where Python offers `dir_fd` and `O_NOFOLLOW`
+        (T-642); Windows has neither, so there the claim is False."""
+        import os
+
+        can = {os.open, os.mkdir} <= os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+        self.assertEqual(system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, can)
+        self.assertFalse(windows.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
+        self.assertTrue(linux.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
+        self.assertTrue(macos.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, "folders are made by path here"
+    )
+    def test_a_folder_is_made_but_never_behind_a_link(self):
+        import errno
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as folder:
+            # Resolved: on macOS the temporary folder lies behind a link (/var).
+            root = Path(folder).resolve()
+            system.make_directories_no_follow(root / "a" / "b")
+            system.make_directories_no_follow(root / "a" / "b")
+            self.assertTrue((root / "a" / "b").is_dir())
+
+            outside, link, file = root / "outside", root / "link", root / "file"
+            outside.mkdir()
+            link.symlink_to(outside, target_is_directory=True)
+            file.write_bytes(b"")
+            for path in (link, link / "c", link / "c" / "d", file / "c"):
+                with self.subTest(path=path.relative_to(root).as_posix()):
+                    with self.assertRaises(OSError) as refused:
+                        system.make_directories_no_follow(path)
+                    self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
+            self.assertEqual(list(outside.iterdir()), [])
+
     def test_the_sandbox_container_id_is_what_marks_a_mac_app_store_build(self):
         """macOS exports APP_SANDBOX_CONTAINER_ID into every sandboxed process,
         and the App Sandbox is mandatory for Store apps -- so its presence is

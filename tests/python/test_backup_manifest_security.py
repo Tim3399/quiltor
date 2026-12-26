@@ -23,6 +23,7 @@ from quiltor.application.backups import BackupAuthorization
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.persistence import installing
+from quiltor.infrastructure.platform import system
 
 
 class BackupManifestSecurityTests(unittest.TestCase):
@@ -308,6 +309,62 @@ class BackupManifestSecurityTests(unittest.TestCase):
                 self.assertEqual(code, "unsafe_backup_destination")
                 self.assertTrue(history_was_read())
                 self.assertFalse(root.exists())
+
+    def _swap_for_a_link_at_mkdir(self, swapped: Path, action: Callable[[], object]) -> Path:
+        """Run `action`; once the snapshot folder's first check passed, put a real link in place
+        of `swapped`, as another process could before the folder is made. Returns its target."""
+        outside = self.root / "outside"
+        outside.mkdir()
+        real_check, real_make_root = snapshots._assert_no_link_or_reparse, snapshots._make_root
+        armed = Mock(return_value=False)
+
+        def make_root(ctx):
+            armed.return_value = True
+            return real_make_root(ctx)
+
+        def check(path: Path) -> None:
+            real_check(path)
+            if armed():
+                armed.return_value = False
+                if swapped.exists():
+                    swapped.rename(swapped.with_name(swapped.name + "-moved"))
+                swapped.parent.mkdir(parents=True, exist_ok=True)
+                swapped.symlink_to(outside, target_is_directory=True)
+
+        with (
+            patch.object(snapshots, "_make_root", make_root),
+            patch.object(snapshots, "_assert_no_link_or_reparse", check),
+        ):
+            self.assertEqual(self._refusal(action), "unsafe_backup_destination")
+        self.assertTrue(swapped.is_symlink(), "the link was never put in place")
+        return outside
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system makes the snapshot folder by path: a link swapped in between can still win",
+    )
+    def test_a_link_swapped_in_before_the_folder_is_made_gets_nothing(self) -> None:
+        root = self.context.root
+        sites = {
+            "the transfer record": lambda: self.store._record_successful_transfer(
+                self.context, "0" * 64
+            ),
+            "a new version": lambda: self.store.commit(self.context, "", push=False),
+            "a restore": self._restore,
+        }
+        for site, action in sites.items():
+            for name, swapped in (("its parent", root.parent), ("itself", root)):
+                with self.subTest(site=site, link=name):
+                    try:
+                        outside = self._swap_for_a_link_at_mkdir(swapped, action)
+                        self.assertEqual(sorted(outside.iterdir()), [])
+                    finally:
+                        for link in (root, root.parent):
+                            if link.is_symlink():
+                                link.unlink()
+                        for folder in ("outside", "history", "history-moved"):
+                            shutil.rmtree(self.root / folder, ignore_errors=True)
+                    self._assert_nothing_was_restored()
 
     def test_mirrors_that_are_a_file_refuse_the_write(self) -> None:
         shutil.rmtree(self.context.manuscripts)

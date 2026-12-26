@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -72,6 +73,7 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -205,10 +207,19 @@ def _assert_no_link_or_reparse(path: Path) -> None:
 
 
 def _make_root(ctx: HistoryContext) -> None:
-    """Create the snapshot folder; no link may stand in for it, before or after."""
+    """Create the snapshot folder; no link may stand in for it, before or after.
+
+    A link put in place of a component between the checks gets nothing where the system makes
+    folders by descriptor (T-642); on Windows the folder is made by path, see the adapter.
+    """
 
     _assert_no_link_or_reparse(ctx.root)
-    ctx.root.mkdir(parents=True, exist_ok=True)
+    try:
+        system.make_directories_no_follow(ctx.root)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise _unsafe_destination() from exc
+        raise
     _assert_no_link_or_reparse(ctx.root)
 
 
