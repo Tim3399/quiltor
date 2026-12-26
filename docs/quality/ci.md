@@ -260,9 +260,8 @@ Why this cut:
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
 - **Windows has fourteen slots since T-539 (D-661), after thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
-  more than 115 product tests, even with serialized contexts. Eight runners keep each product
-  process at about 66 of the current 531 tests, as before; the design shard runs as its own
-  process afterwards.
+  more than 115 product tests, even with serialized contexts. The slots keep each product
+  process below that; the design shard runs as its own process afterwards.
 - **Fewer setups, the same tests.** Product and design used to have separate Windows and macOS
   jobs, each paying for its own packages and Chromium -- on Windows 3–4 minutes of system
   dependencies every time. Now each slot pays once. The unit tests ran in every one of the nine
@@ -472,7 +471,7 @@ On Windows and macOS a pull request runs `npx vitest run` and these product spec
 | `tests/e2e/manuscript-export.spec.ts`     | 18    | Exports to files: file names, line endings and encodings of what is written.                                                          |
 | `tests/e2e/editor-session-state.spec.ts`  | 15    | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
 | `tests/e2e/chapter-version-diff.spec.ts`  | 21    | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
-| **Total**                                 | 87    | of 531 product tests; Windows ran out of network buffers above 115 in one process                                                     |
+| **Total**                                 | 87    | Windows ran out of network buffers above 115 product tests in one process                                                             |
 
 Left out on purpose: `workspaces.spec.ts` (126 tests, more than the Windows limit on its own) and
 the design suite, whose system differences the visual baseline already samples. Everything left

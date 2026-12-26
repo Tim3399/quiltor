@@ -15,3 +15,12 @@ for (const { theme, system } of [
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   });
 }
+
+// A dark system, so that a default of "system" or "dark" cannot pass.
+test("The interface preset without a theme opens the app in light mode", async ({ page }) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await presetGermanInterface(page);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Welt öffnen" })).toBeVisible();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+});
