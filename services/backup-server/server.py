@@ -53,6 +53,7 @@ import io
 import json
 import os
 import re
+import signal
 import socket
 import socketserver
 import ssl
@@ -64,6 +65,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 
 # The protocol validator is the same source file used by the product reader and
@@ -1188,6 +1190,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         print(f"  · {self.address_string()} {format % args}", flush=True)
 
 
+class _StopRequest:
+    """Whether Ctrl+C or SIGTERM asked the server to end."""
+
+    asked = False
+
+    def ask(self, *_signal: object) -> None:
+        """Safe as a signal handler wherever it arrives: it only sets a flag."""
+        self.asked = True
+
+
+@contextlib.contextmanager
+def _stop_on_signals() -> Iterator[_StopRequest]:
+    """Note Ctrl+C and SIGTERM (`docker stop`) instead of acting on them (T-601).
+
+    An exception from the handler would land wherever the main thread is, in the start of a
+    handler thread or in a weak reference callback that drops it. PID 1 of a container never
+    gets the default action of SIGTERM at all.
+    """
+    stop = _StopRequest()
+    numbers = [signal.SIGINT, signal.SIGTERM]
+    # A shell starts a background job with SIGINT ignored; that stays so.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        numbers.remove(signal.SIGINT)
+    previous = {number: signal.signal(number, stop.ask) for number in numbers}
+    try:
+        yield stop
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
+
+
+# At the stop, how long a running request may still take to end by itself, and then how long
+# its thread gets to clean up after its connection was cut. `docker stop` kills after 10 s.
+STOP_GRACE_SECONDS = 4.0
+STOP_CUT_SECONDS = 2.0
+
+
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -1196,7 +1235,44 @@ class Server(socketserver.ThreadingTCPServer):
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
         # The accepted requests that still hold one of those slots.
         self._slot_holders: set[object] = set()
+        self.stop = _StopRequest()
+        self._cut = False
         super().__init__(*args, **kwargs)
+
+    def service_actions(self) -> None:
+        # serve_forever calls this every round, between two requests and outside the
+        # handling that logs an exception and serves on.
+        if self.stop.asked:
+            raise KeyboardInterrupt
+
+    def finish_requests(self) -> None:
+        """Let running requests end, then cut the rest, so that no upload stays half written.
+
+        A request that is cut removes its own staging file. Call it once nothing is accepted
+        any more; it takes at most the two limits above.
+        """
+        if self._requests_ended(STOP_GRACE_SECONDS):
+            return
+        self._cut = True
+        for request in list(self._slot_holders):
+            if isinstance(request, socket.socket):
+                with contextlib.suppress(OSError):
+                    request.shutdown(socket.SHUT_RDWR)
+        self._requests_ended(STOP_CUT_SECONDS)
+
+    def _requests_ended(self, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while self._slot_holders:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+        return True
+
+    def handle_error(self, request, client_address) -> None:
+        # A connection the stop has cut has nobody left to answer.
+        if self._cut and isinstance(sys.exc_info()[1], OSError):
+            return
+        super().handle_error(request, client_address)
 
     def process_request(self, request, client_address) -> None:
         # A full house gets a 503 on the accept thread instead of one more handler.
@@ -1504,13 +1580,15 @@ def main() -> None:
     print(f"  Issuer  {ISSUER}")
     print(f"  Scope   {REQUIRED_SCOPE}")
     try:
-        with _storage_process_lock():
+        with _stop_on_signals() as stop, _storage_process_lock():
             _sweep_at_start()
             with Server((args.host, args.port), Handler) as httpd:
-                try:
+                httpd.stop = stop
+                with contextlib.suppress(KeyboardInterrupt):
                     httpd.serve_forever()
-                except KeyboardInterrupt:
-                    print("\nStopped.")
+            # The port is closed, the storage lock still held.
+            httpd.finish_requests()
+            print("\nStopped.")
     except ValueError as error:
         raise SystemExit(f"Backup storage lock refused: {error}") from error
 
