@@ -19,6 +19,7 @@ from quiltor.application.manuscript_import import (
     UnsupportedManuscriptContent,
 )
 from quiltor.domain.text_offsets import utf16_length
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 from quiltor.infrastructure.importing.archive_members import safe_member
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -130,7 +131,9 @@ def _read_xml(archive: zipfile.ZipFile, name: str) -> ET.Element:
 def _core_title(archive: zipfile.ZipFile) -> str:
     root = _read_xml(archive, "docProps/core.xml")
     element = root.find("{http://purl.org/dc/elements/1.1/}title")
-    return (element.text or "").strip()[:100] if element is not None else ""
+    if element is None:
+        return ""
+    return (element.text or "").strip(ECMASCRIPT_WHITESPACE)[:100]
 
 
 class _StyleBook:
@@ -412,7 +415,7 @@ def _parse_document(
                 finish()
             saw_heading = True
             current_heading = text
-            current_title = text.strip() or f"Kapitel {len(chapters) + 1}"
+            current_title = text.strip(ECMASCRIPT_WHITESPACE) or f"Kapitel {len(chapters) + 1}"
             if len(current_title) > 1000:
                 raise InvalidManuscriptFile("A DOCX chapter heading exceeds the title limit.")
         else:
@@ -476,7 +479,7 @@ def _paragraph_units(
     title = PurePosixPath(file_name.replace("\\", "/")).name
     if title.casefold().endswith(".docx"):
         title = title[:-5]
-    title = package_title or title.strip() or "Manuskript"
+    title = package_title or title.strip(ECMASCRIPT_WHITESPACE) or "Manuskript"
     title = title[:100]
     return parsed, title
 

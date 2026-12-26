@@ -12,6 +12,7 @@ from quiltor.application.manuscript_import import (
 )
 from quiltor.delivery.http.routes import Request, save
 from quiltor.delivery.http.world_quota import refuse_over_quota
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 
 @save("/api/manuscript-import/preview")
@@ -118,7 +119,11 @@ def _payload(handler, required: set[str], optional: set[str] | None = None) -> d
     ):
         raise InvalidManuscriptSelection("The import request fields are invalid.")
     file_name = payload.get("fileName")
-    if not isinstance(file_name, str) or not file_name.strip() or len(file_name) > 1000:
+    if (
+        not isinstance(file_name, str)
+        or not file_name.strip(ECMASCRIPT_WHITESPACE)
+        or len(file_name) > 1000
+    ):
         raise InvalidManuscriptFile("The source filename is invalid.")
     return payload
 
