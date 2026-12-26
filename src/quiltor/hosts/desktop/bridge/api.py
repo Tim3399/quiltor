@@ -1,6 +1,7 @@
 """Versioned native operations exposed to the desktop WebView.
 
-The page sees one method, :meth:`NativeBridge.invoke`. Every call uses the
+The page sees one function, ``invoke``, which ``page.py`` exposes by name and which calls
+:meth:`NativeBridge.invoke`; pywebview never sees this object (T-644). Every call uses the
 ``host.native-bridge`` v1 request/response envelope registered under
 ``contracts/native-bridge``. Keeping the envelope at this boundary lets future
 desktop capabilities evolve without publishing arbitrary Python objects or
@@ -31,8 +32,13 @@ _FILE_SAVE_FIELDS = {"name", "content", "encoding"}
 
 
 def _internal[Method: Callable[..., Any]](method: Method) -> Method:
-    """Keep host plumbing out of ``window.pywebview.api``."""
-    # pywebview reads this marker; setattr because functions declare no such attribute.
+    """Mark host plumbing that must never be offered to the page.
+
+    pywebview no longer sees the bridge (``page.py`` exposes ``invoke`` alone), so this marker
+    is a second line only: it would keep these methods off ``window.pywebview.api`` if the
+    bridge were ever handed to pywebview as ``js_api`` again.
+    """
+    # setattr because functions declare no such attribute.
     setattr(method, "_serializable", False)  # noqa: B010
     return method
 
@@ -69,7 +75,7 @@ def default_directory() -> Path:
 
 
 class NativeBridge:
-    """Strict v1 dispatcher used as pywebview's ``js_api`` object."""
+    """Strict v1 dispatcher behind the page's ``invoke`` (wired in ``page.py``)."""
 
     def __init__(
         self,
@@ -82,7 +88,7 @@ class NativeBridge:
 
     @_internal
     def attach(self, window: Any) -> None:
-        """Attach the window created with this bridge as its ``js_api``."""
+        """Attach the window whose page calls this bridge."""
         self._window = window
 
     @_internal

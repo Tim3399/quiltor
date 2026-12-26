@@ -9,7 +9,7 @@
     "browser": "browser-e2e-shards, visual-baseline-reach, cross-platform-browser or cross-platform-smoke",
     "lint": "workflow-docker-shell-lint: actionlint, hadolint, shellcheck, osv-scanner",
     "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, Linux only",
-    "desktop": "the two desktop-window steps of cross-platform-native: the real app in the system's web view (tests/desktop/window_smoke.py)"
+    "desktop": "the desktop steps of cross-platform-native: the locked desktop packages, the bridge's dispatcher tests (tests/python/test_desktop_bridge_page.py) and the real app in the system's web view (tests/desktop/window_smoke.py)"
   },
   "rules": [
     {
@@ -180,6 +180,7 @@
         "src/quiltor/infrastructure/pdf/**",
         "src/quiltor/modules/identity/**",
         "tests/desktop/**",
+        "tests/python/test_desktop_bridge_page.py",
         "packages/client/src/modules/manuscript/Book*",
         "packages/client/src/modules/manuscript/bookPagination*",
         "packages/client/src/modules/manuscript/bookFonts*",
