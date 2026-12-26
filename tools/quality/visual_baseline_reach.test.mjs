@@ -21,13 +21,19 @@ function specNaming(...names) {
 
 function world(
   name,
-  { runner, runsSuite, images = ["a-wide-darwin.png"], spec = specNaming("a") },
+  {
+    runner,
+    runsSuite,
+    images = ["a-wide-darwin.png"],
+    spec = specNaming("a"),
+    config = 'projects: [{ name: "wide" }]',
+  },
 ) {
   const root = resolve(fixtureRoot, name);
   mkdirSync(resolve(root, ".github/workflows"), { recursive: true });
   mkdirSync(resolve(root, "tests/e2e/visual-baseline.spec.ts-snapshots"), { recursive: true });
   writeFileSync(resolve(root, SPEC), spec, "utf8");
-  writeFileSync(resolve(root, "playwright.config.ts"), 'projects: [{ name: "wide" }]', "utf8");
+  writeFileSync(resolve(root, "playwright.config.ts"), config, "utf8");
   for (const image of images) {
     writeFileSync(resolve(root, "tests/e2e/visual-baseline.spec.ts-snapshots", image), "", "utf8");
   }
@@ -242,4 +248,33 @@ test("does not count a matrix when the job never starts the suite", () => {
   ].join("\n");
 
   assert.deepEqual([...suitePlatforms([workflow])], []);
+});
+
+// Each of the three refusals below keeps the reader from answering with an empty or a partial
+// expectation, which the check would report as holding.
+function refusal(name, options) {
+  const root = world(name, { runner: "macos-15", runsSuite: true, ...options });
+  const violations = checkVisualBaselineReach(root);
+  assert.equal(violations.length, 1, violations.join("\n"));
+  return violations[0];
+}
+
+test("refuses theme names when the loops of the spec name different themes", () => {
+  const spec = [
+    'for (const theme of ["light"] as const) {}',
+    'for (const theme of ["light", "dark"] as const) {}',
+    "await expect(page).toHaveScreenshot(`${theme}-a.png`);",
+  ].join("\n");
+
+  assert.match(refusal("themes-differ", { spec }), /cannot be read/);
+});
+
+test("reports a config it reads no project name from", () => {
+  const config = "projects: [{ name: 'wide' }]";
+
+  assert.match(refusal("no-project", { config }), /^No project name could be read/);
+});
+
+test("reports a spec it reads no screenshot call from", () => {
+  assert.match(refusal("no-call", { spec: "// spec" }), /^No screenshot name could be read/);
 });
