@@ -1,4 +1,5 @@
 import { normalizeNoteReferenceSurface } from "../../shared";
+import { randomId } from "../../shared/id";
 import type { NoteReference, WorldReferenceCandidate } from "../world-references";
 
 export interface ActiveNoteReferenceQuery {
@@ -234,7 +235,7 @@ export function insertNoteReference(
   references: readonly NoteReference[],
   query: ActiveNoteReferenceQuery,
   candidate: WorldReferenceCandidate,
-  idFactory: () => string = () => crypto.randomUUID(),
+  idFactory: () => string = () => randomId(),
 ): NoteReferenceInsertion {
   const active = findActiveNoteReferenceQuery(text, query.to);
   if (
