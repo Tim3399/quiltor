@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import ast
 import json
+import re
 import sys
 from collections.abc import Sequence
+from functools import lru_cache
 from pathlib import Path
 
 # Calls of the platform adapter's OS answers. A finding wherever they are called outside the
@@ -64,6 +66,28 @@ ROLE_VALUE = "process_role"
 # Methods that turn an answer into an answer.
 ANSWER_METHODS = {"lower", "upper", "casefold", "startswith", "endswith"}
 
+# A cheap textual superset of the queries, built from the tables above; the AST decides. Files
+# that only pass on or import a constant are added later, by the constant's name.
+# Plain substrings: many times faster than one regular expression of alternatives.
+TRIGGERS = tuple(
+    sorted(
+        {
+            *(
+                word
+                for module, name in (*RAW_ATTRIBUTES, *RAW_CALLS)
+                for word in (f"{module}.{name}", f"from {module} import")
+            ),
+            *RAW_NAMES,
+            *ADAPTER_QUERIES,
+            *ENUM_KINDS,
+            ROLE_VALUE,
+            *(f".{field}" for field in FIELD_ENUMS),
+        }
+    )
+)
+# A module that re-exports everything does not name the constant it passes on.
+STAR_IMPORT = re.compile(r"\bimport \*")
+
 # What a module-level name stands for, in its own module and wherever it is imported:
 #   ("constant", kind, name)  a platform answer, every use is a finding
 #   ("members", enum)         a tuple of enum members, comparing with it is a finding
@@ -104,6 +128,11 @@ def _strings(node: ast.AST) -> set[str] | None:
     if len(values) != len({ast.dump(item) for item in items}):
         return None
     return values if all(isinstance(value, str) for value in values) else None
+
+
+def _enum_values(strings: set[str] | None) -> bool:
+    """Only values of one enum can turn a comparison with them into a finding."""
+    return bool(strings) and any(strings <= values for values in ENUM_VALUES.values())
 
 
 def _dotted(node: ast.AST) -> str | None:
@@ -353,12 +382,15 @@ def _own_entries(
         if value is None or len(targets) != 1 or not isinstance(targets[0], ast.Name):
             continue
         name = targets[0].id
+        # `__all__` lists exports; it is no tuple anybody compares with.
+        if name.startswith("__"):
+            continue
         items = _items(value)
         if items is not None:
             enum = next(filter(None, map(_enum_member, items)), None)
             if enum:
                 found[name] = ("members", enum)
-            elif strings := _strings(value):
+            elif _enum_values(strings := _strings(value)):
                 found[name] = ("strings", frozenset(strings))
             continue
         probe = Scanner(file, raw_names=raw[0], raw_calls=raw[1])
@@ -368,6 +400,7 @@ def _own_entries(
     return found
 
 
+@lru_cache(maxsize=None)
 def _module_candidates(file: str, level: int, module: str | None) -> list[str]:
     """Scanned files an import can name: relative to the file, or absolute from src/ or root."""
     parts = module.split(".") if module else []
@@ -391,7 +424,7 @@ def _module_candidates(file: str, level: int, module: str | None) -> list[str]:
 
 
 def _imported(
-    nodes: list[ast.stmt], file: str, exported: dict[str, dict[str, Entry]]
+    nodes: Sequence[ast.AST], file: str, exported: dict[str, dict[str, Entry]]
 ) -> tuple[dict[str, Entry], dict[str, dict[str, Entry]]]:
     """The entries `nodes` import, by name and by module namespace."""
 
@@ -421,11 +454,11 @@ def _imported(
     return names, spaces
 
 
-def _raw_imports(tree: ast.Module) -> tuple[RawImports, RawImports]:
+def _raw_imports(nodes: list[ast.AST]) -> tuple[RawImports, RawImports]:
     """`from sys import platform` binds the raw query to a bare name; so do the call forms."""
     names: RawImports = {}
     calls: RawImports = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.ImportFrom) or node.level or not node.module:
             continue
         for alias in node.names:
@@ -438,11 +471,10 @@ def _raw_imports(tree: ast.Module) -> tuple[RawImports, RawImports]:
     return names, calls
 
 
-def scan(root: Path, files: list[str]) -> list[dict]:
-    trees = {
-        file: ast.parse((root / file).read_text(encoding="utf-8"), filename=file) for file in files
-    }
-    raw = {file: _raw_imports(tree) for file, tree in trees.items()}
+def _collect(
+    trees: dict[str, ast.Module], raw: dict[str, tuple[RawImports, RawImports]]
+) -> dict[str, dict[str, Entry]]:
+    """What every parsed module exports, its own entries and those it imports."""
     exported = {file: _own_entries(tree, file, raw[file]) for file, tree in trees.items()}
     # A module-level import passes an entry on, through as many modules as it takes.
     passed_on = True
@@ -453,10 +485,41 @@ def scan(root: Path, files: list[str]) -> list[dict]:
                 if name not in exported[file]:
                     exported[file][name] = entry
                     passed_on = True
+    return exported
+
+
+def scan(root: Path, files: list[str]) -> list[dict]:
+    texts = {file: (root / file).read_text(encoding="utf-8") for file in files}
+    chosen = [file for file in files if any(word in texts[file] for word in TRIGGERS)]
+    trees: dict[str, ast.Module] = {}
+    nodes: dict[str, list[ast.AST]] = {}
+    raw: dict[str, tuple[RawImports, RawImports]] = {}
+    # Parse, collect the entries, and go on while their names lead to further files.
+    while chosen:
+        for file in chosen:
+            trees[file] = ast.parse(texts[file], filename=file)
+            nodes[file] = [
+                node for node in ast.walk(trees[file]) if isinstance(node, (ast.Import, ast.ImportFrom))
+            ]
+            raw[file] = _raw_imports(nodes[file])
+        exported = _collect(trees, raw)
+        names = {name for entries in exported.values() for name in entries}
+        if not names:
+            break
+        by_name = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b")
+        chosen = [
+            file
+            for file in files
+            if file not in trees
+            and (by_name.search(texts[file]) or STAR_IMPORT.search(texts[file]))
+        ]
     findings: list[dict] = []
+    if not trees:
+        return findings
+    exported = _collect(trees, raw)
     for file, tree in trees.items():
-        names, spaces = _imported(list(ast.walk(tree)), file, exported)
-        scanner = Scanner(file, {**exported[file], **names}, spaces, *raw[file])
+        names_here, spaces = _imported(nodes[file], file, exported)
+        scanner = Scanner(file, {**exported[file], **names_here}, spaces, *raw[file])
         scanner.visit(tree)
         findings.extend(scanner.findings)
     return findings
