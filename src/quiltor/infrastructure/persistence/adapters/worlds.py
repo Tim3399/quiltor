@@ -313,6 +313,10 @@ class SQLiteWorldRepository:
         records, _, held = self._read_list(owner_sub, deleted=True)
         return [_summary(record) for record in (*records, *held)]
 
+    def list_previews(self, owner_sub: str) -> builtins.list[WorldSummary]:
+        records = world_catalog.list_worlds(owner_sub, paths=self.paths, preview=True)
+        return [_summary(record) for record in records]
+
     def create(
         self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
     ) -> WorldSummary:

@@ -54,6 +54,8 @@ export const common = {
   errorExampleWorldFailed: "The example world could not be opened.",
   errorWorldQuota:
     "You have reached the maximum number of worlds or the storage space for your worlds. Delete a world and empty the trash (“Delete permanently”), and there is room again. A world in the trash still counts.",
+  errorPreviewQuota:
+    "Too many unchanged example worlds are open. Close one of them to open a new one. They are also removed by themselves after 24 hours.",
   errorWorldRequestClaimed:
     "An earlier attempt did not finish and is blocking this one. Check the world list to see whether the world is already there. If it isn't, reload the page and try again.",
   errorServerBusy: "The server is busy right now. Try again in a moment.",

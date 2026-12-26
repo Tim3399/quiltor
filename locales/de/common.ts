@@ -62,6 +62,8 @@ export const common = {
   errorExampleWorldFailed: "Die Beispielwelt konnte nicht geöffnet werden.",
   errorWorldQuota:
     "Du hast die Höchstzahl an Welten oder den Speicherplatz für deine Welten erreicht. Lösche eine Welt und leere den Papierkorb („Endgültig löschen“), dann ist wieder Platz. Eine Welt im Papierkorb zählt noch mit.",
+  errorPreviewQuota:
+    "Es sind schon zu viele unveränderte Beispielwelten offen. Schließe eine davon, dann kannst du eine neue öffnen. Nach 24 Stunden werden sie auch von selbst entfernt.",
   errorWorldRequestClaimed:
     "Ein früherer Versuch wurde nicht abgeschlossen und blockiert diesen. Schau in der Weltauswahl nach, ob die Welt schon da ist. Wenn nicht, lade die Seite neu und versuche es noch einmal.",
   errorServerBusy: "Der Server ist gerade ausgelastet. Versuche es gleich erneut.",

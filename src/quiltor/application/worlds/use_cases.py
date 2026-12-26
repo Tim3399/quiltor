@@ -41,6 +41,9 @@ class WorldUseCases:
     def list_trash(self, owner_sub: str) -> list[PublicWorld]:
         return [world.public() for world in self._worlds.list_trash(owner_sub)]
 
+    def list_previews(self, owner_sub: str) -> list[PublicWorld]:
+        return [world.public() for world in self._worlds.list_previews(owner_sub)]
+
     def create(
         self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
     ) -> PublicWorld:

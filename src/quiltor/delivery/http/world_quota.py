@@ -26,6 +26,10 @@ MAX_WORLDS_ENV = "QUILTOR_MAX_WORLDS_PER_ACCOUNT"
 MAX_BYTES_ENV = "QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT"
 DEFAULT_MAX_WORLDS = 50
 DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
+# Previews of the example world are files like any other, but are no world yet: they have a
+# small limit of their own and their bytes count with the worlds (T-551).
+MAX_PREVIEWS_ENV = "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT"
+DEFAULT_MAX_PREVIEWS = 5
 
 
 # Counting the bytes walks every mirror, backup and history file of every world, which a save
@@ -79,9 +83,18 @@ def _world_bytes(app, world_id: str) -> int:
     return total
 
 
-def _over_bytes(app, owned: list) -> bool:
+def _over_bytes(app, owner: str, worlds: list) -> bool:
+    owned = [*worlds, *app.worlds.list_previews(owner)]
     limit = positive_env_int(MAX_BYTES_ENV, DEFAULT_MAX_BYTES)
     return sum(_world_bytes(app, world["id"]) for world in owned) >= limit
+
+
+def _count_full(owned: list) -> bool:
+    return len(owned) >= positive_env_int(MAX_WORLDS_ENV, DEFAULT_MAX_WORLDS)
+
+
+def _worlds_full(app, owner: str) -> bool:
+    return _count_full([*app.worlds.list(owner), *app.worlds.list_trash(owner)])
 
 
 def over_quota(app, owner: str) -> bool:
@@ -89,9 +102,9 @@ def over_quota(app, owner: str) -> bool:
     if app.syncable:  # not hosted (the one place that rule lives): one user, their own disk
         return False
     owned = [*app.worlds.list(owner), *app.worlds.list_trash(owner)]
-    if len(owned) >= positive_env_int(MAX_WORLDS_ENV, DEFAULT_MAX_WORLDS):
+    if _count_full(owned):
         return True
-    return _over_bytes(app, owned)
+    return _over_bytes(app, owner, owned)
 
 
 def over_bytes(app, owner: str) -> bool:
@@ -107,7 +120,7 @@ def over_bytes(app, owner: str) -> bool:
         if _room_until.get(key, 0.0) > now:
             return False
     owned = [*app.worlds.list(owner), *app.worlds.list_trash(owner)]
-    if _over_bytes(app, owned):
+    if _over_bytes(app, owner, owned):
         with _room_lock:
             _room_until.pop(key, None)
         return True
@@ -123,9 +136,28 @@ def refuse_over_quota(handler, app, owner: str) -> bool:
     """
     if not over_quota(app, owner):
         return False
-    error = http_errors.for_status(403, code="world.quota", retryable=False)
-    handler.send_json(error.payload(), error.status)
+    _send_refusal(handler, "world.quota")
     return True
+
+
+def refuse_over_preview_quota(handler, app, owner: str) -> bool:
+    """Answer 403 `world.preview_quota` when `owner` has its full number of previews open.
+
+    Call under `app.lock`, before anything is created, so parallel requests are counted one
+    after the other.
+    """
+    if app.syncable:
+        return False
+    limit = positive_env_int(MAX_PREVIEWS_ENV, DEFAULT_MAX_PREVIEWS)
+    if len(app.worlds.list_previews(owner)) < limit:
+        return False
+    _send_refusal(handler, "world.preview_quota")
+    return True
+
+
+def _send_refusal(handler, code: str) -> None:
+    error = http_errors.for_status(403, code=code, retryable=False)
+    handler.send_json(error.payload(), error.status)
 
 
 def refuse_growth_over_quota(handler, request) -> bool:
@@ -145,10 +177,13 @@ def refuse_growth_over_quota(handler, request) -> bool:
     if not owner:
         return False
     view = SimpleNamespace(syncable=web.syncable, worlds=web.application.worlds)
-    if not over_bytes(view, owner):
+    # The first saved change makes a preview a world, in the write itself: the number of
+    # worlds is asked before it, or previews would add worlds past the limit (T-551).
+    world = getattr(request, "world", None)
+    becomes_a_world = bool(getattr(world, "preview", False)) and _worlds_full(view, owner)
+    if not becomes_a_world and not over_bytes(view, owner):
         return False
-    error = http_errors.for_status(403, code="world.quota", retryable=False)
-    handler.send_json(error.payload(), error.status)
+    _send_refusal(handler, "world.quota")
     return True
 
 
@@ -157,5 +192,6 @@ __all__ = [
     "over_quota",
     "positive_env_int",
     "refuse_growth_over_quota",
+    "refuse_over_preview_quota",
     "refuse_over_quota",
 ]
