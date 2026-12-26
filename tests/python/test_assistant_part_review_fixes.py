@@ -139,8 +139,7 @@ def with_people(*names: str) -> dict:
     """The example world, which has Oda Brandt, with these people as well."""
     figures = copy.deepcopy(FIGURES)
     figures["nodes"].extend(
-        {"id": "x-" + name.split()[0].casefold(), "type": "person", "name": name}
-        for name in names
+        {"id": "x-" + name.split()[0].casefold(), "type": "person", "name": name} for name in names
     )
     return figures
 
@@ -210,7 +209,9 @@ class AmbiguousCreateTests(unittest.TestCase):
 
     def extract_two(self, first, second, figures=FIGURES):
         """An extraction whose first two parts answer with these proposals."""
-        replies = [{"message": "ok", "citations": [], "proposals": part} for part in (first, second)]
+        replies = [
+            {"message": "ok", "citations": [], "proposals": part} for part in (first, second)
+        ]
         manuscript, chapter_id, _ = marked_chapter(2000)
         runtime, inference = _helper().runtime(
             *replies, *[parts.REPLY] * 20, tokens_per_char=0.9 * 1.1 / 3
