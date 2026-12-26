@@ -25,6 +25,7 @@ from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.delivery.http import world_quota
 from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_assistant_jobs import JOB_WAIT_SECONDS, execution, intent
 from tests.python.test_audit268_identity_support import (
     ISSUER,
@@ -41,7 +42,7 @@ OK_RESULT = {"ok": True, "matches": []}
 
 def _raw_post(port: int, path: str, cookie: str, body: bytes) -> socket.socket:
     """Send a whole request on a fresh connection and leave it open for the caller."""
-    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    sock = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
     sock.sendall(
         (
             f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
@@ -415,7 +416,7 @@ class TrickledBodyTests(HostedHarness):
             patch.object(server, "BODY_READ_DEADLINE_SECONDS", 0.5),
             patch.object(server, "BODY_RECV_TIMEOUT_SECONDS", 5.0),
         ):
-            sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=REQUEST_TIMEOUT)
             reply = b""
             closed_after = None
             try:

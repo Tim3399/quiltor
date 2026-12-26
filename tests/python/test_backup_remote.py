@@ -32,6 +32,7 @@ from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 
@@ -389,7 +390,7 @@ class BackupProtocolTest(unittest.TestCase):
         if body is not None:
             request.add_header("Content-Type", "application/octet-stream")
         try:
-            with urllib.request.urlopen(request, timeout=10) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as error:
             return error.code, dict(error.headers), error.read()

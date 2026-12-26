@@ -34,6 +34,8 @@ import urllib.request
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
+
 
 def _b64(payload: dict) -> str:
     return (
@@ -113,7 +115,7 @@ class FakeIssuer:
 
         opener = urllib.request.build_opener(_NoRedirect)
         try:
-            with opener.open(authorize_url, timeout=10) as response:
+            with opener.open(authorize_url, timeout=REQUEST_TIMEOUT) as response:
                 location = response.headers["Location"]
         except urllib.error.HTTPError as exc:
             if exc.code >= 400:

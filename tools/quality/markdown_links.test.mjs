@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -90,6 +91,18 @@ test("links inside code are not links", () => {
     "a.md": "```md\n[gone](missing.md)\n```\n\nInline `[gone](missing.md)` too.\n",
   });
   assert.deepEqual(check(), []);
+});
+
+test("only tracked files are checked, not a local note", () => {
+  const { root } = workspace({
+    "tracked.md": "[gone](missing.md)\n",
+    "note.md": "[gone too](missing.md)\n",
+  });
+  execFileSync("git", ["init", "--quiet"], { cwd: root });
+  execFileSync("git", ["add", "tracked.md"], { cwd: root });
+  assert.deepEqual(checkMarkdownLinks(root), [
+    "tracked.md:1: missing.md names a file that does not exist.",
+  ]);
 });
 
 test("the README anchors other documents point at exist", () => {

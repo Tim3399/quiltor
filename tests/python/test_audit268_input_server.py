@@ -16,6 +16,7 @@ from quiltor.application.manuscript_import.errors import InvalidManuscriptFile
 from quiltor.domain.story_world.place_map_image import UnsupportedImage, identify
 from quiltor.hosts.web import server
 from quiltor.infrastructure.importing.docx import parse_docx
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_server_auth import _LiveAuthServerTestCase
 
 DOCUMENT = (
@@ -81,7 +82,7 @@ class BodyReadingTests(_LiveAuthServerTestCase):
         conn_body = b"[" * 200_000 + b"]" * 200_000
         import http.client
 
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=30)
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         conn.request(
             "POST",
             f"/api/state?world={world}",

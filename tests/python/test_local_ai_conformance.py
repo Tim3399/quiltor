@@ -59,6 +59,7 @@ from quiltor.modules.assistant.ports import (
     InferenceValidationError,
 )
 from quiltor.modules.assistant.runtime import AssistantRuntime
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 SCHEMA = {
     "type": "object",
@@ -261,7 +262,7 @@ class BridgeOnlyTests(BridgeFixture, unittest.TestCase):
     def raw_request(self, head: str, body: bytes = b"") -> bytes:
         """A request line and headers sent as they are, for what a client library would not send."""
         host, port = self.server.base_url.removeprefix("http://").split(":")
-        with socket.create_connection((host, int(port)), timeout=5) as connection:
+        with socket.create_connection((host, int(port)), timeout=REQUEST_TIMEOUT) as connection:
             connection.sendall(head.encode() + b"\r\n\r\n" + body)
             chunks = []
             try:

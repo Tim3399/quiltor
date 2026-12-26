@@ -79,16 +79,12 @@ export function anchorsOf(path) {
   return anchors;
 }
 
-/** The Markdown files git knows about, minus build output and vendored trees. */
+/** The tracked Markdown files, minus build output and vendored trees: a local note is not checked. */
 export function markdownFiles(root) {
-  const listed = execFileSync(
-    "git",
-    ["ls-files", "--cached", "--others", "--exclude-standard", "*.md"],
-    {
-      cwd: root,
-      encoding: "utf8",
-    },
-  );
+  const listed = execFileSync("git", ["ls-files", "--cached", "*.md"], {
+    cwd: root,
+    encoding: "utf8",
+  });
   return listed
     .split("\n")
     .filter(Boolean)

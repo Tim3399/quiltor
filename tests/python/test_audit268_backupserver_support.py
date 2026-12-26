@@ -22,11 +22,11 @@ from typing import Any
 import _isolation  # noqa: F401
 
 from tests.python.module_loader import load_module_from_path
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 SCOPE = "quiltor.backup"
 PUBLIC_URL = "https://backup.example.test"
-CLIENT_TIMEOUT = 10
 HANDLER_END_TIMEOUT = 10
 
 
@@ -268,7 +268,7 @@ class BackupServerCase(unittest.TestCase):
         *,
         token: str | None = "token-a",
         headers: dict[str, str] | None = None,
-        timeout: float = CLIENT_TIMEOUT,
+        timeout: float = REQUEST_TIMEOUT,
     ) -> tuple[int, dict[str, str], bytes]:
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
         try:

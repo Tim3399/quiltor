@@ -24,6 +24,7 @@ from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from tests.python.logged_requests import logged_requests
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     SESSION_COOKIE,
@@ -241,7 +242,7 @@ class LocalServerTests(unittest.TestCase):
     def _get(self, path: str, headers: dict[str, str] | None = None):
         import http.client
 
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         try:
             connection.request("GET", path, headers=headers or {})
             response = connection.getresponse()

@@ -248,10 +248,6 @@ class SandboxSwitchTests(unittest.TestCase):
                 self.assertEqual([o["chromium_sandbox"] for o in launched], [expected] * 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def _alive(pid: int) -> bool:
     if os.name == "posix":
         try:
@@ -321,3 +317,59 @@ class HangingRendererTests(unittest.TestCase):
                 time.sleep(0.1)
             for pid in pids:
                 self.assertFalse(_alive(pid), f"process {pid} survived the timeout")
+
+
+# Stands in for Playwright beside the real render script: a page that never gets ready, so
+# every wait ends at the timeout it was given, or at Playwright's own 30 s without one.
+NEVER_READY_PLAYWRIGHT = """
+import { writeFileSync } from "node:fs";
+const wait = async (timeout = 30_000) => {
+  await new Promise((done) => setTimeout(done, timeout));
+  throw new Error(`page.goto: Timeout ${timeout}ms exceeded.`);
+};
+const page = { goto: (_url, { timeout }) => wait(timeout) };
+export const chromium = {
+  launch: async () => ({
+    newPage: async () => page,
+    close: async () => writeFileSync(process.env.CLOSED_FILE, "closed"),
+  }),
+};
+"""
+
+
+class ScriptDeadlineTests(unittest.TestCase):
+    """T-377: the render script gives up before the server does, and closes its browser itself."""
+
+    def test_a_page_that_never_gets_ready_ends_in_the_script_with_the_browser_closed(self):
+        import shutil
+        import tempfile
+
+        if shutil.which("node") is None:
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as root:
+            script = Path(root) / "render-book-pdf.mjs"
+            shutil.copyfile(
+                Path(node_chromium.__file__).resolve().parents[2]
+                / "resources/sidecars/pdf/render-book-pdf.mjs",
+                script,
+            )
+            package = Path(root) / "node_modules" / "playwright"
+            package.mkdir(parents=True)
+            (package / "package.json").write_text(
+                '{"name": "playwright", "type": "module", "exports": "./index.js"}',
+                encoding="utf-8",
+            )
+            (package / "index.js").write_text(NEVER_READY_PLAYWRIGHT, encoding="utf-8")
+            closed = Path(root) / "closed"
+            rendered = node_chromium.renderer(script, Path(root))
+            with patch.dict(os.environ, {"CLOSED_FILE": str(closed)}):
+                with self.assertRaises(PdfRendererError) as caught:
+                    # One second for the script, the margin on top for the server.
+                    rendered(URL, timeout=node_chromium.SCRIPT_DEADLINE_MARGIN_SECONDS + 1)
+            self.assertEqual(caught.exception.category, "timeout")
+            self.assertEqual(caught.exception.exit_code, 1, "the script ended, not the server")
+            self.assertTrue(closed.is_file(), "the browser was not closed")
+
+
+if __name__ == "__main__":
+    unittest.main()

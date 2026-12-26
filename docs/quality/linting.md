@@ -601,8 +601,8 @@ blank line between consecutive quotes in `docs/plans/author-pilot.md` became a q
 continuation, and a bare e-mail address became an autolink.
 
 **Links across files: `check:markdown-links`.** markdownlint checks `#anchor` links inside one
-file (MD051). `tools/quality/check_markdown_links.mjs` checks the rest over every Markdown
-file git knows: a relative link names a file or folder that exists, an anchor on another
+file (MD051). `tools/quality/check_markdown_links.mjs` checks the rest over every tracked
+Markdown file: a relative link names a file or folder that exists, an anchor on another
 Markdown file exists there (GitHub's heading anchors, plus `<a id>`), and an absolute link to
 this repository (`https://github.com/Tim3399/quiltor/blob/main/...`, which the READMEs use so
 they also work on PyPI) is read as the local file. Part of `npm run check`. Known breaks that

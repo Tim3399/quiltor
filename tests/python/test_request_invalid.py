@@ -24,6 +24,7 @@ from quiltor.hosts.web import server as web
 from quiltor.hosts.web.server import RequestBodyRejected
 from quiltor.infrastructure.persistence.sqlite import restore, world_catalog
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_example_world_preview import _Server
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -247,7 +248,9 @@ class LiveTests(unittest.TestCase):
 
     def _raw_post(self, path: str, body: bytes) -> tuple[int, bytes]:
         # json.dumps cannot write what this sends: it refuses the same long integers.
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=30)
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.server.port, timeout=REQUEST_TIMEOUT
+        )
         try:
             connection.request("POST", path, body, {"Content-Type": "application/json"})
             response = connection.getresponse()
