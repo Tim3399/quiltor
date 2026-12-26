@@ -284,7 +284,7 @@ class LaunchTests(unittest.TestCase):
         self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
 
     def test_the_mlx_bridge_starts_with_the_hub_switched_off(self):
-        """Over the user's own settings, with and without a key (T-646, D-756)."""
+        """A start without a key, over the user's own settings (T-646, D-756)."""
         bridge, _model = self._installed_mlx()
         os.environ.update(USE_HUB_KERNELS="1", DISABLE_KERNEL_MAPPING="0", HF_HUB_OFFLINE="0")
 
@@ -295,6 +295,21 @@ class LaunchTests(unittest.TestCase):
             mlx.start(self.base, self.base / "data", "http://127.0.0.1:8124", None, None)
 
         self._assert_no_hub(self._launched()["env"])
+
+    def test_the_mlx_bridge_starts_with_the_hub_switched_off_when_it_has_a_key(self):
+        """The engine's start, always with a key, over the user's own settings (F-646-2)."""
+        bridge, _model = self._installed_mlx()
+        os.environ.update(USE_HUB_KERNELS="1", DISABLE_KERNEL_MAPPING="0", HF_HUB_OFFLINE="0")
+
+        with patch(
+            "quiltor.infrastructure.inference.runtimes.mlx.resources.sidecar_asset",
+            return_value=bridge,
+        ):
+            mlx.start(self.base, self.base / "data", "http://127.0.0.1:8124", None, None, KEY)
+
+        env = self._launched()["env"]
+        self.assertEqual(env.get("QUILTOR_SIDECAR_KEY"), KEY)
+        self._assert_no_hub(env)
 
     def test_the_installers_smoke_test_starts_the_bridge_with_the_hub_switched_off(self):
         _bridge, model = self._installed_mlx()

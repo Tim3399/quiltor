@@ -22,6 +22,10 @@ needs them.
 
 Usage:
     python3 src/quiltor/resources/sidecars/inference/mlx/bridge.py --model /path/to/mlx/model/dir --port 11435
+
+The runtime starts the bridge with the Hub switched off (SIDECAR_ENV in runtimes/mlx.py). A start
+by hand does not set that: put USE_HUB_KERNELS=0 DISABLE_KERNEL_MAPPING=1 HF_HUB_OFFLINE=1 before
+the command.
 """
 
 # Optional platform imports cannot resolve where the type check runs: runs only inside the MLX sidecar venv (llguidance, mlx, mlx_lm).
