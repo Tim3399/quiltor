@@ -7,6 +7,7 @@ import sqlite3
 import uuid
 
 from quiltor.application.errors import RequestInvalid
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 from quiltor.infrastructure.persistence.sqlite import config
 
 MAX_TITLE_LENGTH = 100
@@ -79,7 +80,7 @@ def normalize_backup_url(value: str) -> str:
 
 def normalize_create_arguments(title: str, backup_url: str) -> tuple[str, str]:
     """The title and sync target a new world is made with, or RequestInvalid."""
-    clean = " ".join(title.split()).strip()
+    clean = " ".join(title.split()).strip(ECMASCRIPT_WHITESPACE)
     if not clean or len(clean) > MAX_TITLE_LENGTH:
         raise RequestInvalid("The world title must contain between 1 and 100 characters.")
     return clean, normalize_backup_url(backup_url)

@@ -114,6 +114,27 @@
       "expect": "reject"
     },
     {
+      "id": "book-layout-scene-symbol-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "\ufeff",
+      "expect": "reject"
+    },
+    {
+      "id": "book-layout-scene-symbol-next-line",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "\u0085",
+      "expect": "accept"
+    },
+    {
+      "id": "book-layout-scene-symbol-unit-separator",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "\u001f",
+      "expect": "accept"
+    },
+    {
       "id": "book-layout-extension",
       "operation": "set",
       "path": "/payload/bookLayout/futureField",
@@ -540,6 +561,34 @@
       "expect": "reject"
     },
     {
+      "id": "story-time-byte-order-mark-start",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/startMomentId",
+      "value": "\ufeffarrival",
+      "expect": "reject"
+    },
+    {
+      "id": "story-time-next-line-start",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/startMomentId",
+      "value": "\u0085arrival",
+      "expect": "accept"
+    },
+    {
+      "id": "story-time-byte-order-mark-end",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/endMomentId",
+      "value": "departure\ufeff",
+      "expect": "reject"
+    },
+    {
+      "id": "story-time-unit-separator-end",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/endMomentId",
+      "value": "departure\u001f",
+      "expect": "accept"
+    },
+    {
       "id": "story-time-identical-range-ends",
       "operation": "set",
       "path": "/payload/chapters/0/storyTime/endMomentId",
@@ -551,6 +600,66 @@
       "operation": "set",
       "path": "/payload/chapters/0/storyTime/futureField",
       "value": { "preserved": true },
+      "expect": "accept"
+    },
+    {
+      "id": "import-source-file-name-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/importSource",
+      "value": {
+        "version": 2,
+        "fileName": "\ufeff",
+        "format": "docx",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "importedAt": "2026-01-01T00:00:00Z",
+        "counts": {
+          "sourceWords": 1,
+          "sourceParagraphs": 1,
+          "importedWords": 1,
+          "importedParagraphs": 1
+        },
+        "warnings": []
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "import-source-file-name-next-line",
+      "operation": "set",
+      "path": "/payload/importSource",
+      "value": {
+        "version": 2,
+        "fileName": "\u0085",
+        "format": "docx",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "importedAt": "2026-01-01T00:00:00Z",
+        "counts": {
+          "sourceWords": 1,
+          "sourceParagraphs": 1,
+          "importedWords": 1,
+          "importedParagraphs": 1
+        },
+        "warnings": []
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "import-source-file-name-unit-separator",
+      "operation": "set",
+      "path": "/payload/importSource",
+      "value": {
+        "version": 2,
+        "fileName": "\u001f",
+        "format": "docx",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "importedAt": "2026-01-01T00:00:00Z",
+        "counts": {
+          "sourceWords": 1,
+          "sourceParagraphs": 1,
+          "importedWords": 1,
+          "importedParagraphs": 1
+        },
+        "warnings": []
+      },
       "expect": "accept"
     },
     {
@@ -659,6 +768,20 @@
         "mentions": [],
         "marks": []
       },
+      "expect": "reject"
+    },
+    {
+      "id": "trash-story-time",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter/storyTime",
+      "value": { "startMomentId": "arrival" },
+      "expect": "accept"
+    },
+    {
+      "id": "trash-story-time-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter/storyTime",
+      "value": { "startMomentId": "\ufeffarrival" },
       "expect": "reject"
     },
     {

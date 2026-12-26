@@ -14,6 +14,7 @@ from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.errors import ApplicationConflict, InvalidApplicationInput
 from quiltor.domain.json_values import as_object
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 PRESETS = ("editor", "normseite", "epub")
 WARNING_CODES = ("notes", "references", "folders", "excluded_chapters", "extensions")
@@ -94,8 +95,8 @@ class ManuscriptExportUseCases:
         ):
             raise InvalidExportContent("The book metadata is invalid.")
         return {
-            "title": title.strip() or "Manuskript",
-            "author": author.strip(),
+            "title": title.strip(ECMASCRIPT_WHITESPACE) or "Manuskript",
+            "author": author.strip(ECMASCRIPT_WHITESPACE),
             "language": language,
         }
 
