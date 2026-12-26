@@ -166,6 +166,18 @@ class ProjectTransferTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     destination_worlds.open(imported.id, "alice")
 
+    def test_an_archive_keeps_a_note_reference_id_an_earlier_release_accepted(self):
+        stored_id = "\ufeffgroup-note-ref-opening"
+        self.storyboards["nodes"][3]["noteReferences"][0]["id"] = stored_id
+        storyboards.save(self.storyboards, db_path=self.database)
+
+        _title, archive = self.transfer.export(self.created.id, "alice")
+        imported = self.transfer.import_archive(archive, "alice")
+
+        opened = self.worlds.open(imported.id, "alice")
+        loaded = storyboards.load(opened.paths.documents.database)
+        self.assertEqual(loaded["nodes"][3]["noteReferences"][0]["id"], stored_id)
+
     def test_an_archive_from_325_moves_reference_card_text_onto_the_element_note(self):
         _title, archive = self.transfer.export(self.created.id, "alice")
 

@@ -98,7 +98,9 @@ class DocumentWireV1:
         return envelope
 
 
-def _validated_payload(kind: DocumentKind, payload: object) -> JsonObject | InvalidDocumentWireV1:
+def _validated_payload(
+    kind: DocumentKind, payload: object, *, stored: bool
+) -> JsonObject | InvalidDocumentWireV1:
     """The payload as an object when it is valid, otherwise the first rule it breaks.
 
     The domain validators judge the whole document, so their failure points at
@@ -117,7 +119,7 @@ def _validated_payload(kind: DocumentKind, payload: object) -> JsonObject | Inva
             return _payload_invalid()
         failed = _story_world_wire_failure(document)
     else:
-        if document is None or not valid_storyboards(document):
+        if document is None or not valid_storyboards(document, stored=stored):
             return _payload_invalid()
         failed = None
     return document if failed is None else _payload_invalid(failed)
@@ -775,8 +777,14 @@ def _story_world_wire_failure(payload: JsonObject) -> str | None:
     return None
 
 
-def decode_document_v1(kind: DocumentKind, value: object) -> DocumentWireV1:
-    """Validate and detach an untrusted runtime value from its transport object."""
+def decode_document_v1(
+    kind: DocumentKind, value: object, *, stored: bool = False
+) -> DocumentWireV1:
+    """Validate and detach an untrusted runtime value from its transport object.
+
+    `stored` is for a value that carries what a world already held, such as a project
+    archive; see `valid_storyboard_document`.
+    """
 
     envelope = as_object(value)
     if envelope is None:
@@ -816,7 +824,7 @@ def decode_document_v1(kind: DocumentKind, value: object) -> DocumentWireV1:
         raise InvalidDocumentWireV1(
             str(error), reason="integer_invalid", field="/payload"
         ) from None
-    validated = _validated_payload(kind, payload)
+    validated = _validated_payload(kind, payload, stored=stored)
     if isinstance(validated, InvalidDocumentWireV1):
         raise validated
     return DocumentWireV1(kind=kind, payload=deepcopy(validated), revision=revision)
@@ -846,6 +854,6 @@ def encode_document_v1(
 
     wire = DocumentWireV1(kind=kind, payload=deepcopy(payload), revision=revision)
     envelope = wire.to_mapping()
-    # Keeping producer and consumer on the same path prevents a server response
-    # from becoming more permissive than the request it accepts.
-    return decode_document_v1(kind, envelope).to_mapping()
+    # Producer and consumer share one path. A response only goes beyond the request the
+    # server accepts where it has to: it hands out what is stored.
+    return decode_document_v1(kind, envelope, stored=True).to_mapping()

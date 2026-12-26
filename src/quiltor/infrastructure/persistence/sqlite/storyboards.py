@@ -86,7 +86,7 @@ def load(db_path: Path | None = None, conn: sqlite3.Connection | None = None) ->
             edges.append(edge)
 
         result.update(boards=boards, nodes=nodes, edges=edges)
-        if not valid_storyboard_document(result):
+        if not valid_storyboard_document(result, stored=True):
             raise ValueError("invalid persisted Storyboard document")
         return result
 
@@ -118,7 +118,9 @@ def _node_extra(node: dict[str, Any]) -> str:
 
 
 def _sync(state: dict[str, Any], database: sqlite3.Connection) -> None:
-    if not valid_storyboard_document(state):
+    # New input is judged where it arrives (wire and use case); a revision restore and an
+    # archive import write what a world already held.
+    if not valid_storyboard_document(state, stored=True):
         raise ValueError("invalid Storyboard document")
 
     boards = state["boards"]
