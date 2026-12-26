@@ -9,7 +9,13 @@ import {
   useStoreApi,
 } from "@xyflow/react";
 import { Clock3, GitFork } from "lucide-react";
-import { type CSSProperties, type ReactNode, useLayoutEffect, useRef } from "react";
+import {
+  type CSSProperties,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { Button } from "../../design";
 import { GRAPH_CONNECTION_HANDLES } from "./connectionModel";
 import {
@@ -18,6 +24,7 @@ import {
   type GraphPoint,
   type GraphRect,
   type GraphSize,
+  graphEdgeLabelMinZoom,
   graphEdgeRouteShape,
   placeGraphEdgeLabels,
 } from "./edgeLabelPlacement";
@@ -29,6 +36,8 @@ const LABEL_HEIGHT = 24;
 const LABEL_MIN_WIDTH = 44;
 const LABEL_MAX_WIDTH = 220;
 const INTERACTIVE_TARGET_SIZE = 44;
+// Below this zoom a 44px target no longer fits into the room placement keeps free of cards.
+const POINTER_TARGET_MIN_ZOOM = graphEdgeLabelMinZoom(INTERACTIVE_TARGET_SIZE);
 const JOURNEY_HANDLE_INLINE_RATIO = 0.26;
 
 export type GraphEdgeLabelBadge = "kinship" | "temporal";
@@ -339,14 +348,20 @@ type InteractiveGraphEdgeLabelProps = {
   children: ReactNode;
 };
 
+/** The size of the button: the 44px pointer target, or the visible card where that does not fit. */
 function labelHitTargetSize(labelSize: GraphSize, viewportZoom: number): GraphSize {
-  const safeViewportZoom = viewportZoom > 0 ? viewportZoom : 1;
+  if (viewportZoom < POINTER_TARGET_MIN_ZOOM) return labelSize;
   return {
-    width: Math.max(labelSize.width, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
-    height: Math.max(labelSize.height, INTERACTIVE_TARGET_SIZE / safeViewportZoom),
+    width: Math.max(labelSize.width, INTERACTIVE_TARGET_SIZE / viewportZoom),
+    height: Math.max(labelSize.height, INTERACTIVE_TARGET_SIZE / viewportZoom),
   };
 }
 
+/**
+ * A label that opens its relationship. Below `POINTER_TARGET_MIN_ZOOM` it gives up its pointer
+ * target only: clicks reach what lies under it, and the button stays a tab stop, because the edge
+ * line takes no key (D-742). It is the same element at every zoom, so it keeps the focus.
+ */
 function InteractiveGraphEdgeLabel({
   id,
   className,
@@ -361,6 +376,11 @@ function InteractiveGraphEdgeLabel({
   // writes the new hit area straight onto the button; a render for any other reason reads
   // the zoom of that moment, so both always agree.
   const store = useStoreApi();
+  // A boolean, so the label renders when the threshold is crossed and not on every step.
+  const takesPointer = useSyncExternalStore(
+    store.subscribe,
+    () => store.getState().transform[2] >= POINTER_TARGET_MIN_ZOOM,
+  );
   const button = useRef<HTMLButtonElement>(null);
   const hitTargetSize = labelSize
     ? labelHitTargetSize(labelSize, store.getState().transform[2])
@@ -398,7 +418,7 @@ function InteractiveGraphEdgeLabel({
       appearance="ghost"
       size="compact"
       labelOverflow="visible"
-      className={className}
+      className={takesPointer ? `${className} is-interactive` : className}
       data-edge-label-id={id}
       aria-label={labelTitle}
       title={labelTitle}
@@ -470,7 +490,7 @@ export function GraphRelationshipEdge({
     width: labelSize ? `${labelSize.width}px` : undefined,
     height: labelSize ? `${labelSize.height}px` : undefined,
   } as CSSProperties;
-  const labelClassName = `graph-edge-label nodrag nopan nowheel${data?.onLabelClick ? " is-interactive" : ""}${selected ? " is-selected" : ""}${data?.labelCollisionFallback ? " has-collision-fallback" : ""}`;
+  const labelClassName = `graph-edge-label nodrag nopan nowheel${selected ? " is-selected" : ""}${data?.labelCollisionFallback ? " has-collision-fallback" : ""}`;
   const labelTitle = data?.labelTitle ?? text ?? undefined;
   const labelContent = (
     <span className="graph-edge-label__card" style={labelCardStyle}>
