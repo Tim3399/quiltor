@@ -24,8 +24,8 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor import resources
-from quiltor.infrastructure.inference import installer
 from quiltor.infrastructure.inference import engine as engine_module
+from quiltor.infrastructure.inference import installer
 from quiltor.infrastructure.inference.runtimes import llamacpp, mlx
 from quiltor.infrastructure.inference.shared.contract import count_tokens, invoke_chat
 from tests.python import late_body
