@@ -443,7 +443,9 @@ class NativeBridgeTests(unittest.TestCase):
         self._save("Kapitel.md", b"Text")
         self.assertEqual(self.bridge._directory, folder)
 
-    def test_only_the_versioned_invoke_method_reaches_the_page(self):
+    def test_the_bridge_marks_everything_but_invoke_as_host_plumbing(self):
+        # A second line only: pywebview never sees the bridge, page.py exposes invoke by name
+        # (T-644). What the page reaches is proven in test_desktop_bridge_page.
         exposed = [
             name
             for name in dir(self.bridge)
