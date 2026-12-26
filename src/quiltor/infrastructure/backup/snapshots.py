@@ -72,6 +72,7 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
+from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.installing import install_world
 from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
@@ -810,31 +811,53 @@ class SnapshotStore:
                 files[f"{name}/{source_file.name}"] = source_file.read_bytes()
         return files
 
-    def map_images(self, ctx: HistoryContext, stopped: Callable[[], bool], /) -> set[str]:
-        """The map images any version of this world refers to (D-781).
-
-        KeptCopyUnreadable when one version cannot be read, or when the list of versions is gone
-        and their files are not: what they refer to is unknown then, not nothing.
-        """
-
-        found: set[str] = set()
+    def _database_digests(self, ctx: HistoryContext) -> list[str]:
+        """The world databases the versions hold, newest first; KeptCopyUnreadable when the list
+        of versions is gone and their files are not: what they refer to is unknown then."""
         try:
             if not self._index_path(ctx).exists() and (ctx.root / "blobs").exists():
                 raise KeptCopyUnreadable("The list of versions is missing.")
-            digests = {self._manifest_of(entry)[DATABASE_NAME] for entry in self.entries(ctx)}
-            for digest in sorted(digests):
-                if stopped():
-                    break
-                if digest not in self._map_images:
-                    payload = self._read_blob(ctx, digest)
-                    with self.world_copy_staging() as folder:
-                        copy = Path(folder) / DATABASE_NAME
-                        copy.write_bytes(payload)
-                        self._map_images[digest] = ids_in_copy(copy)
-                found |= self._map_images[digest]
+            entries = reversed(self.entries(ctx))
+            return list(dict.fromkeys(self._manifest_of(entry)[DATABASE_NAME] for entry in entries))
         except (BackupContractError, OSError) as error:
-            raise KeptCopyUnreadable("A version of the world cannot be read.") from error
-        return found
+            raise KeptCopyUnreadable("The list of versions cannot be read.") from error
+
+    def _images_in(self, ctx: HistoryContext, digest: str) -> set[str]:
+        if digest not in self._map_images:
+            try:
+                payload = self._read_blob(ctx, digest)
+            except (BackupContractError, OSError) as error:
+                raise KeptCopyUnreadable("A version of the world cannot be read.") from error
+            # Outside the `try`: a full temp folder is not a damaged version.
+            with self.world_copy_staging() as folder:
+                copy = Path(folder) / DATABASE_NAME
+                copy.write_bytes(payload)
+                self._map_images[digest] = ids_in_copy(copy)
+        return self._map_images[digest]
+
+    def noted_images(self, ctx: HistoryContext, /) -> set[str]:
+        """The map images an earlier `map_images` found in a version that is still there."""
+        return set(map_image_keepers.noted(ctx.root, set(self._database_digests(ctx))))
+
+    def map_images(
+        self, ctx: HistoryContext, wanted: set[str], stopped: Callable[[], bool], /
+    ) -> set[str]:
+        """Those of `wanted` any version of this world refers to, noted for the next start
+        (D-781). KeptCopyUnreadable when a version that has to be asked cannot be read."""
+        digests = self._database_digests(ctx)
+        keepers: dict[str, str] = {}
+        try:
+            for digest in digests:
+                if stopped() or wanted <= keepers.keys():
+                    break
+                keepers |= dict.fromkeys(
+                    (wanted & self._images_in(ctx, digest)) - keepers.keys(), digest
+                )
+        finally:
+            if keepers:
+                earlier = map_image_keepers.noted(ctx.root, set(digests))
+                map_image_keepers.note(ctx.root, earlier | keepers)
+        return set(keepers)
 
     def _manifest_of(self, entry: dict[str, Any] | None) -> dict[str, str]:
         return _manifest_digests(entry, entry["world"]) if entry else {}

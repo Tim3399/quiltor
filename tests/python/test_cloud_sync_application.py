@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -18,23 +19,29 @@ import _isolation  # noqa: F401
 from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.application.errors import WorldDamaged
+from quiltor.application.place_maps import UNREFERENCED_GRACE
 from quiltor.application.synchronization import (
     SyncConflict,
     SyncGatewayFailure,
     SynchronizationUseCases,
 )
 from quiltor.application.worlds import WorldRepository
+from quiltor.domain.story_world.place_map_image import identify
 from quiltor.infrastructure.backup import remote as remote_transport
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
-from quiltor.infrastructure.persistence.sqlite import revisions, schema
+from quiltor.infrastructure.persistence.sqlite import place_map_images, revisions, schema
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
+
+MAP_IMAGE = (
+    Path(__file__).resolve().parents[2] / "distribution/assets/icons/icon.iconset/icon_128x128.png"
+).read_bytes()
 
 
 class _Worlds:
@@ -64,10 +71,20 @@ class _Worlds:
         revisions.advance_restore_revisions(previous_revisions, db_path=self.database)
 
     def prepare_restore(
-        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+        self,
+        staged,
+        owner_sub,
+        previous_revisions,
+        restore_id,
+        target,
+        request=None,
+        *,
+        older_state=True,
     ):
         del owner_sub
-        revisions.advance_restore_revisions(previous_revisions, db_path=staged)
+        revisions.advance_restore_revisions(
+            previous_revisions, db_path=staged, older_state=older_state
+        )
         with connection(staged) as database:
             database.execute(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('restore_id',?)", (restore_id,)
@@ -188,9 +205,17 @@ class _FailingFinalSaveState:
 
 class _FailingPrepareWorlds(_Worlds):
     def prepare_restore(
-        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+        self,
+        staged,
+        owner_sub,
+        previous_revisions,
+        restore_id,
+        target,
+        request=None,
+        *,
+        older_state=True,
     ):
-        del staged, owner_sub, previous_revisions, restore_id, target, request
+        del staged, owner_sub, previous_revisions, restore_id, target, request, older_state
         raise OSError("prepare failed")
 
 
@@ -286,6 +311,50 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self.assertGreater(
             self.documents.revision("manuscript", context_b.database), revision_before
         )
+
+    def _link(self, device):
+        """The first take-over of the cloud's copy on a device that has a world of its own."""
+        context, service = self.devices[device]
+        shown = service.status(context, "owner", self.authorization)
+        self._sync(
+            device,
+            "use-remote",
+            expected_generation=shown["remote"]["generation"],
+            expected_local_fingerprint=shown["localFingerprint"],
+        )
+
+    def _unused_images(self, device):
+        now = datetime.now(UTC)
+        return place_map_images.unreferenced(
+            self.devices[device][0].database, since=now - UNREFERENCED_GRACE, now=now
+        )
+
+    def test_devices_that_take_turns_do_not_start_the_time_of_unused_images_anew(self):
+        """D-803: each pulls the other's change more often than every 30 days."""
+        database = self.devices["a"][0].database
+        image = place_map_images.store(MAP_IMAGE, identify(MAP_IMAGE), database).id
+        long_ago = (datetime.now(UTC) - timedelta(days=40)).isoformat()
+
+        def set_meta(device, key):
+            with connection(self.devices[device][0].database) as opened:
+                opened.execute(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, long_ago)
+                )
+
+        with connection(database) as opened:
+            opened.execute("UPDATE place_map_images SET created_at=?", (long_ago,))
+        set_meta("a", "map_images_watched_since")
+        self.assertEqual(self._unused_images("a"), {image})
+        self._sync("a")
+        self._link("b")
+        self.assertEqual(self._unused_images("b"), set(), "settling a difference starts it anew")
+        set_meta("b", "last_restore_at")  # 40 days later
+        for writer, reader in (("a", "b"), ("b", "a")):
+            with self.subTest(reader=reader):
+                self._save(writer, f"Written on {writer}")
+                self._sync(writer)
+                self.assertTrue(self._sync(reader)["reloadRequired"])
+                self.assertEqual(self._unused_images(reader), {image})
 
     def _state_of(self, device):
         context, _ = self.devices[device]

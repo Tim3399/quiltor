@@ -49,7 +49,10 @@ class _FreshWorlds:
         restore_id: str,
         target: Path,
         request: Any = None,
+        *,
+        older_state: bool = True,
     ) -> None:
+        assert older_state, "a restore brings an older state back"
         assert restore_id
         self.finalized = (staged.name, owner_sub, previous_revisions)
 

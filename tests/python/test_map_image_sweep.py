@@ -21,8 +21,14 @@ from quiltor.application.backups import BackupAuthorization
 from quiltor.application.worlds.types import OpenedWorld
 from quiltor.bootstrap import build_identity
 from quiltor.hosts.web import server
+from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore
-from quiltor.infrastructure.persistence.sqlite import map_image_references, place_map_images
+from quiltor.infrastructure.persistence import map_image_keepers
+from quiltor.infrastructure.persistence.sqlite import (
+    map_image_references,
+    place_map_images,
+    restore,
+)
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.web_support import build_test_application, make_directories
@@ -43,10 +49,15 @@ def _figures(image_id: str | None = None) -> dict:
     return {"canvas": {"w": 2400, "h": 1600}, "nodes": [place], "edges": []}
 
 
+def _manuscript(body: str) -> dict:
+    return {"chapters": [{"id": "one", "title": "Eins", "body": body, "note": ""}]}
+
+
 class MapImageSweepTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
+        self.folder = temporary.name
         self.app = build_test_application(
             build_identity(False), make_directories(Path(temporary.name))
         )
@@ -194,6 +205,84 @@ class MapImageSweepTests(unittest.TestCase):
         self.open_world()
         self.assertTrue(self.stored())
 
+    # ------------------------------------------- what is known is not read again (T-631)
+
+    def start_again(self) -> None:
+        """A second start of the server on the same data folder."""
+        self.app.close()
+        self.app = build_test_application(
+            build_identity(False), make_directories(Path(self.folder))
+        )
+        self.addCleanup(self.app.close)
+        self.app.prepare()
+        self.services = self.app.application
+
+    def copies_read_by_the_sweep(self) -> int:
+        """How many versions and backups one sweep reads; the image has to stay."""
+        world = self.world()
+        sweep = self.services.map_image_sweep
+        self.assertEqual(sweep.candidates(world), {self.image})
+        real = map_image_references.mentioned_ids
+        with patch.object(map_image_references, "mentioned_ids", side_effect=real) as read:
+            self.assertEqual(sweep.unkept(world, {self.image}), set())
+        return read.call_count
+
+    def test_a_second_start_reads_no_version_for_an_image_a_version_keeps(self) -> None:
+        self.save(self.image)
+        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.save()
+        for number in range(3):
+            manuscript = _manuscript(f"Fassung {number}")
+            self.services.documents.save("manuscript", manuscript, None, self.location)
+            self.services.backups.commit(self.context(), f"Ohne Karte {number}", push=False)
+        self.forget_local_backups()
+        self.age()
+        self.assertEqual(self.copies_read_by_the_sweep(), 4)
+        self.start_again()
+        self.assertEqual(self.copies_read_by_the_sweep(), 0)
+        # A note that names a version that is not there counts for nothing.
+        note = self.context().root / map_image_keepers.NOTE_NAME
+        note.write_text(json.dumps({self.image: "0" * 64}), encoding="utf-8")
+        self.start_again()
+        self.assertEqual(self.copies_read_by_the_sweep(), 4)
+
+    def test_a_backup_that_keeps_an_image_is_read_again_only_when_it_is_gone(self) -> None:
+        self.save(self.image)
+        self.forget_local_backups()
+        self.save()
+        (backup,) = self.location.backups.glob("backup-*.sqlite3")
+        self.age()
+        self.assertEqual(self.copies_read_by_the_sweep(), 1)
+        self.start_again()
+        self.assertEqual(self.copies_read_by_the_sweep(), 0)
+        backup.unlink()
+        self.open_world()
+        self.assertFalse(self.stored())
+
+    def test_a_backup_rotated_out_meanwhile_is_no_kept_copy(self) -> None:
+        self.save()
+        self.forget_local_backups()
+        self.location.backups.mkdir(parents=True)
+        gone = "backup-20260101-000000-000000.sqlite3"
+        self.age()
+        with (
+            patch.object(restore, "backup_names", return_value=[gone]),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            self.open_world()
+        self.assertFalse(self.stored())
+        event.assert_called_once_with(
+            "info", "storage.map_images_removed", world_id=self.world_id, removed=1
+        )
+
+    def test_backups_that_all_vanish_with_their_folder_are_not_rotated_out(self) -> None:
+        """A drive that goes away is not a rotation."""
+        self.save()
+        self.forget_local_backups()
+        gone = "backup-20260101-000000-000000.sqlite3"
+        with patch.object(restore, "backup_names", return_value=[gone]):
+            self.assert_kept_unreadable()
+
     # ------------------------------------------------------- what cannot be read
 
     def assert_kept_unreadable(self) -> None:
@@ -229,6 +318,21 @@ class MapImageSweepTests(unittest.TestCase):
         index = self.commit_without_a_map() / "index.jsonl"
         index.write_bytes(b'{"format": 1}\n' + index.read_bytes())
         self.assert_kept_unreadable()
+
+    def test_a_full_temp_folder_is_not_logged_as_a_damaged_version(self) -> None:
+        self.commit_without_a_map()
+        self.age()
+        with (
+            patch.object(
+                SnapshotStore, "world_copy_staging", side_effect=OSError(errno.ENOSPC, "full")
+            ),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            self.open_world()
+        self.assertTrue(self.stored())
+        event.assert_called_once_with(
+            "warning", "storage.map_images_kept", world_id=self.world_id, error_type="OSError"
+        )
 
     def test_versions_without_their_list_keep_every_image(self) -> None:
         (self.commit_without_a_map() / "index.jsonl").unlink()
