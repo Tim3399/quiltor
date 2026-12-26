@@ -1428,6 +1428,62 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_linux_playwright_install(mutated, script)
 
+    def test_frontend_job_runs_the_brand_tests_with_the_pinned_tools(self):
+        # T-262: without the generator tools both modules skip themselves in every job.
+        sources = workflow_contract._workflow_sources()
+        lock = workflow_contract.toolchain_lock()
+        workflow_contract.validate_brand_tests_run(sources, lock)
+        requirements = (REPO_ROOT / workflow_contract.BRAND_REQUIREMENTS).read_text("utf-8")
+        step = "its step differs"
+        for label, original, replacement in (
+            ("no pipefail", "          set -euo pipefail\n          tools=", "          tools="),
+            (
+                "continue on error",
+                "      - name: Brand and icon tests, none skipped\n",
+                "      - name: Brand and icon tests, none skipped\n        continue-on-error: true\n",
+            ),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      # The whole",
+                "          fi\n\n      # The whole",
+            ),
+            (
+                "continue on error after a blank line",
+                "            exit 1\n          fi\n\n",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n",
+            ),
+            ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
+            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/brand",
+                "-r distribution/brand",
+            ),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
+                    workflow_contract.validate_brand_tests_run(mutated, lock)
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(
+            "\n  frontend:\n", "\n  frontend:\n    continue-on-error: true\n", 1
+        )
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "continue on"):
+            workflow_contract.validate_brand_tests_run(mutated, lock)
+        for label, original, replacement in (
+            ("another pin", "numpy==1.26.4", "numpy==1.26.3"),
+            ("no hash", "numpy==1.26.4 \\", "numpy==1.26.4\n#"),
+        ):
+            with self.subTest(mutation=label):
+                changed = requirements.replace(original, replacement, 1)
+                self.assertNotEqual(changed, requirements)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "brand tool numpy"
+                ):
+                    workflow_contract.validate_brand_tests_run(sources, lock, changed)
+
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
         script = (REPO_ROOT / workflow_contract.CHROMIUM_STARTS).read_text("utf-8")
