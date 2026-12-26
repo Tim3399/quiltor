@@ -30,6 +30,9 @@ class ProposalResolutionResult:
     discarded: int
     #: For a kept ambiguous element (extraction), its tempId and the elements it may be.
     ambiguous: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    #: For each of ``proposals``, in its order, the decision it came from; None for a kind that
+    #: needs none. ``decisions`` also holds those that left no proposal.
+    proposal_decisions: tuple[EnsureDecision | None, ...] = ()
 
 
 _PROFILE_KEYS = ("alter", "rolle", "aussehen", "herkunft", "stimme", "notes")
@@ -316,6 +319,7 @@ def resolve_proposals(
         return ProposalResolutionResult([], frozenset(), (), None, 0)
     required = required_proposal_kinds(question)
     accepted: list[dict[str, Any]] = []
+    accepted_decisions: list[EnsureDecision | None] = []
     satisfied: set[str] = set()
     decisions: list[EnsureDecision] = []
     staged_elements: list[dict[str, Any]] = []
@@ -505,6 +509,7 @@ def resolve_proposals(
             # it with "no". It is staged under its tempId so that what hangs on it stays;
             # nothing is created until the author chooses.
             accepted.append(proposal)
+            accepted_decisions.append(decision)
             staged_elements.append(proposal)
             continue
         valid = validate_proposals([proposal], context.story_world, "")
@@ -513,6 +518,7 @@ def resolve_proposals(
             continue
         proposal = valid[0] if valid else proposal
         accepted.append(proposal)
+        accepted_decisions.append(decision)
         satisfied.add(str(kind))
         output_kind = proposal.get("kind")
         if output_kind == "create_element":
@@ -535,6 +541,7 @@ def resolve_proposals(
         None,
         discarded,
         ambiguous,
+        tuple(accepted_decisions),
     )
 
 

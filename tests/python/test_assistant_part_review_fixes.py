@@ -266,6 +266,37 @@ class AmbiguousCreateTests(unittest.TestCase):
         relations = [p["relationship"] for p in proposals if p["kind"] == "create_relationship"]
         self.assertEqual([(r["from"], r["to"]) for r in relations], [("new:b", "iven")])
 
+    def test_each_proposal_shows_its_own_outcome(self):
+        # Oda is in the world already, so her create leaves a decision and no proposal. The next
+        # create showed that decision: "existing", resolved to Oda.
+        proposals = [
+            _brandt("new:o", "Oda Brandt"),
+            _brandt("new:a", "Alma Berg"),
+            _relation("new:a", "oda"),
+        ]
+        manuscript, chapter_id, _ = marked_chapter(300)
+        runtime, _ = _helper().runtime(
+            {"message": "ok", "citations": [], "proposals": proposals}, *[parts.REPLY] * 5
+        )
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertEqual(
+            [
+                (
+                    envelope["proposal"]["kind"],
+                    envelope["resolution"]["operation"],
+                    envelope["resolution"]["outcome"],
+                    envelope["resolution"]["resolvedId"],
+                )
+                for envelope in result["proposalEnvelopes"]
+            ],
+            [
+                ("create_element", "element", "create", None),
+                ("create_relationship", "relationship", "create", None),
+            ],
+        )
+
     def test_an_open_choice_of_one_group_is_no_candidate_in_the_next(self):
         runtime, _ = runtime_tests.AssistantRuntimeCompleteTests()._runtime(
             tokens=2000, heavy=("a", "b")
