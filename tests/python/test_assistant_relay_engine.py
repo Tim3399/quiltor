@@ -43,6 +43,7 @@ from quiltor.modules.assistant.jobs import AssistantJobRunner
 from quiltor.modules.assistant.ports import (
     ClientJobRunning,
     IncompleteInferenceResponse,
+    InferenceContextTooLargeError,
     InferenceDeadlineError,
     InferenceTimeoutError,
     InferenceUnavailableError,
@@ -526,11 +527,15 @@ class RelayKeepsNothingTests(RelayTestCase):
         # The job that has opened a ticket is its engine's to release.
         self.assertEqual(set(self.tickets._bindings), {JOB, "new"})
         self.assertEqual(self.tickets._engines, {})
+        self.assertEqual(set(self.tickets._unstarted), {"new"})
+        self.assertEqual(set(self.tickets._expected_seq), {JOB, "new"})
         call.join(PATIENCE)
 
     def test_finished_jobs_go_without_a_browser_asking(self):
         self.engine.close()
         self.assertEqual(set(self.tickets._finished), {JOB})
+        # It never opened a ticket, so its place in the queue and its count go with it.
+        self.assertEqual((self.tickets._unstarted, self.tickets._expected_seq), ({}, {}))
         self.clock.advance(FINISHED_SECONDS + 1)
         self.tickets.bind_job("new", **ALICE)
         self.assertEqual((self.tickets._finished, self.tickets._released), ({}, {}))
@@ -613,6 +618,9 @@ class RelayOutputTests(RelayTestCase):
     def test_the_browser_errors_map_onto_the_inference_errors(self):
         call = self._answered({"error": {"code": "provider_error", "status": 401}})
         self.assertIsInstance(call.error, InferenceUnavailableError)
+        # A browser whose window is too small is named like a server's (T-456).
+        call = self._answered({"error": {"code": "context_too_large", "detail": "too long"}})
+        self.assertIsInstance(call.error, InferenceContextTooLargeError)
 
     def test_a_browser_error_keeps_its_code_and_detail_apart(self):
         call = self._answered(
