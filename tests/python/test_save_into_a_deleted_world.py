@@ -39,7 +39,7 @@ class SaveIntoADeletedWorld(unittest.TestCase):
         status, stored, _ = self.server.json("GET", f"/api/storyboards?world={world}")
         self.assertEqual(200, status, stored)
 
-        documents = self.server.application.documents
+        documents = self.server.application.application.documents
         save = documents.save_with_status
 
         def deleted_first(*args, **kwargs):
