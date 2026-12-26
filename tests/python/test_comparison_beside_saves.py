@@ -163,8 +163,9 @@ class ComparisonBesideSaves(unittest.TestCase):
             side_effect=AssertionError("the database was copied"),
         )
         with copies:
-            self._compare()
+            box = self._compare()
             self._join()
+        self.assertEqual(200, box[0], box)
         read: list[str] = []
         real = SnapshotStore._read_blob
 
