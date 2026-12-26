@@ -31,6 +31,8 @@ export const common = {
   errorStorageUnavailable: "Quiltor can't access its files right now. Try again in a moment.",
   errorStorageSchemaNewer:
     "This data comes from a newer version of Quiltor. Update Quiltor and try again. Your current state is unchanged.",
+  errorServerStorageLow:
+    "Nothing new can be added on this server right now because it is short of storage. You can go on editing and saving your worlds. Try again later.",
   errorPdfRenderBusy: "Too many book PDFs are being made right now. Try again in a minute.",
   errorBackupPreviewFailed: "The backup could not be opened for preview. It may be damaged.",
   errorBackupContentIntegrity:

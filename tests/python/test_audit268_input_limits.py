@@ -13,10 +13,14 @@ import socket
 import threading
 import time
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from typing import cast
+from unittest.mock import PropertyMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.bootstrap.web import AssistantRouteServices
+from quiltor.delivery.http import world_quota
 from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
@@ -187,6 +191,89 @@ class PreviewQuotaTests(HostedHarness):
         self.assertEqual((status, document["error"]["code"]), (403, "world.quota"))
         _, listed, _, _ = self.json_request("GET", "/api/worlds", cookies=cookies)
         self.assertNotIn(preview, [world["id"] for world in listed["worlds"]])
+        _, after, _, _ = self.json_request("GET", path, cookies=cookies)
+        self.assertNotIn(" Ein neuer Satz.", after["payload"]["chapters"][0]["body"])
+
+    def _first_saves_at_once(self, saves: list[tuple[str, str]]) -> list[int]:
+        """Every save has passed the check before its body is read, then all go on."""
+        cookies = {SESSION_COOKIE: self.alice}
+        requests = []
+        for kind, world in saves:
+            path = f"/api/{kind}?world={world}"
+            _, envelope, headers, _ = self.json_request("GET", path, cookies=cookies)
+            requests.append((path, envelope, headers["etag"]))
+        both = threading.Barrier(len(requests))
+        read = server.Handler._read_json_body
+
+        def reading(handler):
+            body = read(handler)
+            both.wait(timeout=30)
+            return body
+
+        answers: list[int] = []
+
+        def post(path: str, envelope, etag: str) -> None:
+            status, *_ = self.json_request(
+                "POST", path, envelope, headers={"If-Match": etag}, cookies=cookies
+            )
+            answers.append(status)
+
+        with patch.object(server.Handler, "_read_json_body", reading):
+            threads = [threading.Thread(target=post, args=request) for request in requests]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=60)
+        return sorted(answers)
+
+    def test_two_previews_saved_at_once_add_one_world_at_the_last_place(self) -> None:
+        self.create_world(self.alice)
+        previews = [self._preview(self.alice)[1]["world"]["id"] for _ in range(2)]
+
+        answers = self._first_saves_at_once([("manuscript", preview) for preview in previews])
+
+        self.assertEqual(answers, [200, 403])
+        _, listed, _, _ = self.json_request(
+            "GET", "/api/worlds", cookies={SESSION_COOKIE: self.alice}
+        )
+        self.assertEqual(len(listed["worlds"]), 2)
+
+    def test_two_first_saves_of_one_preview_at_the_last_place_both_pass(self) -> None:
+        self.create_world(self.alice)
+        preview = self._preview(self.alice)[1]["world"]["id"]
+
+        answers = self._first_saves_at_once([("manuscript", preview), ("storyboards", preview)])
+
+        self.assertEqual(answers, [200, 200])
+
+    def test_the_server_reports_how_long_a_route_held_the_lock(self) -> None:
+        self.create_world(self.alice)
+
+        observed = self.application.observability.metrics.snapshot()["observations"]
+
+        self.assertIn(
+            "/api/worlds/create",
+            [o["labels"].get("route") for o in observed if o["name"] == "app_lock_hold_seconds"],
+        )
+
+    def test_the_disk_floor_and_the_preview_limit_are_for_a_hosted_server_only(self) -> None:
+        worlds = SimpleNamespace(
+            data_directory=self.application.data_directory,
+            list=lambda owner: [],
+            list_trash=lambda owner: [],
+            list_previews=lambda owner: [{"id": "p"}] * 9,
+        )
+        local = SimpleNamespace(syncable=True, worlds=worlds)
+        jobs = cast(AssistantRouteServices, self.application.route_services("/api/assistant/jobs"))
+
+        with patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}):
+            self.assertFalse(world_quota.refuse_over_quota(None, local, "owner"))
+            self.assertFalse(world_quota.refuse_over_preview_quota(None, local, "owner"))
+            self.assertTrue(jobs.disk_low())
+            with patch.object(
+                type(self.application), "syncable", new_callable=PropertyMock, return_value=True
+            ):
+                self.assertFalse(jobs.disk_low())
 
 
 class ThreadLimitTests(HostedHarness):

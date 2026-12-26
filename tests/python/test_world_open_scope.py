@@ -55,7 +55,8 @@ class OpeningReadsOneWorld(unittest.TestCase):
             return real(*args, **options)
 
         with patch.object(world_catalog, "list_worlds", listing):
-            self.repository.finish_promotion(preview)
+            # The catalog's own call: the adapter looks the world up once more afterwards.
+            world_catalog.finish_promotion(preview, paths=self.paths)
 
         # The two readings of the taken titles need every world; the record at the end does not.
         self.assertEqual(calls[-1], frozenset({preview}))

@@ -16,6 +16,8 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
+from quiltor.application.render_slots import WAITING_SECONDS, RenderSlots
+from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
     ROLE_FRESH_SECONDS,
@@ -583,6 +585,49 @@ class PdfRenderLimitTests(HostedHarness):
         self._while_rendering(check)
         self.assertEqual(self._book(bob, bobs)[0], 200)
 
+    def test_an_export_over_the_limit_takes_no_token_and_saving_goes_on(self) -> None:
+        store = self.application.identity._render_tokens
+        path = f"/api/manuscript?world={self.world}"
+        cookies = {SESSION_COOKIE: self.alice}
+        _, envelope, headers, _ = self.json_request("GET", path, cookies=cookies)
+
+        def check() -> None:
+            with patch.object(store, "issue", wraps=store.issue) as issue:
+                self.assertEqual(self._book(self.alice, self.world)[1], "pdf.render_busy")
+            self.assertEqual(issue.call_count, 0)
+            status, *_ = self.json_request(
+                "POST", path, envelope, headers={"If-Match": headers["etag"]}, cookies=cookies
+            )
+            self.assertEqual(status, 200)
+
+        self._while_rendering(check)
+
+    def test_a_render_that_timed_out_frees_its_place(self) -> None:
+        def timed_out(_target: str) -> bytes:
+            raise PdfRendererError("timeout")
+
+        render, self.application.render_pdf = self.application.render_pdf, timed_out
+        self.assertNotEqual(self._book(self.alice, self.world)[0], 200)
+        self.application.render_pdf = render
+        self.finish.set()
+
+        self.assertEqual(self._book(self.alice, self.world)[0], 200)
+
+    def test_the_place_is_free_while_the_pdf_is_sent(self) -> None:
+        free: list[bool] = []
+        send = server.Handler.send_pdf
+
+        def sending(handler, body: bytes) -> None:
+            with self.application.render_slots.taking("someone-else", 1) as taken:
+                free.append(taken)
+            send(handler, body)
+
+        self.finish.set()
+        with patch.object(server.Handler, "send_pdf", sending):
+            self.assertEqual(self._book(self.alice, self.world)[0], 200)
+
+        self.assertEqual(free, [True])
+
     def test_a_failed_render_frees_its_place(self) -> None:
         def broken(_target: str) -> bytes:
             raise RuntimeError("the renderer died")
@@ -593,6 +638,37 @@ class PdfRenderLimitTests(HostedHarness):
         self.finish.set()
 
         self.assertEqual(self._book(self.alice, self.world)[0], 200)
+
+
+class RenderTurnTests(unittest.TestCase):
+    """F-N2s2-1: one account exporting over and over does not keep the only place."""
+
+    def test_the_account_that_waited_gets_the_place_next(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                now[0] += 1
+                return taken
+
+        with slots.taking("anna", 1) as first:
+            self.assertTrue(first)
+            self.assertFalse(take("bert"))
+        self.assertFalse(take("anna"), "bert has been waiting")
+        self.assertTrue(take("bert"))
+        self.assertTrue(take("anna"))
+
+    def test_a_waiting_account_that_gave_up_holds_nobody_back_for_long(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+        with slots.taking("anna", 1), slots.taking("bert", 1) as second:
+            self.assertFalse(second)
+        with slots.taking("anna", 1) as again:
+            self.assertFalse(again)
+        now[0] += WAITING_SECONDS
+        with slots.taking("anna", 1) as later:
+            self.assertTrue(later)
 
 
 if __name__ == "__main__":

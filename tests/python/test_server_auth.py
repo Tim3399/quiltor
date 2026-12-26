@@ -1407,7 +1407,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
 
         with patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}):
             status, body = self._job(session, world_id, "new")
-            self.assertEqual((status, body["error"]["code"]), (503, "storage.full"))
+            self.assertEqual((status, body["error"]["code"]), (503, "server.storage_low"))
             status, body = self._job(session, world_id, "accepted")
             self.assertEqual(status, 200, body)
             status, _, refused, _ = self._request(
@@ -1416,7 +1416,21 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
                 body={"title": "Neu", "backupUrl": ""},
                 cookies=cookies,
             )
-            self.assertEqual((status, json.loads(refused)["error"]["code"]), (503, "storage.full"))
+            self.assertEqual(
+                (status, json.loads(refused)["error"]["code"]), (503, "server.storage_low")
+            )
+            for route, body in (
+                (f"/api/place-maps?world={world_id}", {"data": "aGFsbG8="}),
+                (f"/api/backup?world={world_id}", {"message": "Stand"}),
+            ):
+                status, _, refused, _ = self._request("POST", route, body=body, cookies=cookies)
+                self.assertEqual(
+                    (status, json.loads(refused)["error"]["code"]),
+                    (503, "server.storage_low"),
+                    route,
+                )
+            _, _, worlds_now, _ = self._request("GET", "/api/worlds", cookies=cookies)
+            self.assertEqual(len(json.loads(worlds_now)["worlds"]), 1)
             status, _, saved, _ = self._request(
                 "POST",
                 path,

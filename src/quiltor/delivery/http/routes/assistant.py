@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import errno
 from typing import Any
 
-from quiltor.application.errors import RequestInvalid
+from quiltor.application.errors import RequestInvalid, ServerStorageLow
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.routes.assistant_relay import session_key
@@ -296,8 +295,8 @@ def create_job(handler, request: Request, app) -> None:
 
         def admit() -> Exception | None:
             if app.disk_low():
-                # Answered 503 storage.full by the central mapping (T-553).
-                return OSError(errno.ENOSPC, "The server's disk is nearly full.")
+                # Answered 503 server.storage_low by the central mapping (T-553).
+                return ServerStorageLow("The server's disk is nearly full.")
             return None if meter is None else meter.check_admission(sub)
 
         job, created = app.assistant_jobs.submit(

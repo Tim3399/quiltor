@@ -31,7 +31,7 @@ from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+from quiltor.delivery.http.world_quota import refuse_growth_over_quota, refuse_on_full_disk
 
 # Every route registered `world=True` has its world resolved by the dispatch, so
 # `request.world` is never None below and its snapshot context is the only
@@ -176,6 +176,8 @@ def snapshot(handler, request: Request, app) -> None:
         )
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "upload")
+    if refuse_on_full_disk(handler):
+        return
     try:
         with app.lock:
             # The blobs of a version are the bulk of what an account stores (F-268-18).
