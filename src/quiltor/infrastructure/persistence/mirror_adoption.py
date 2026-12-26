@@ -46,4 +46,28 @@ def adopt_mirrors(database: Path, manuscript_dir: Path, profile_dir: Path) -> No
         raise incomplete
 
 
-__all__ = ["adopt_mirrors"]
+def bring_over_refused(database: Path, manuscript_dir: Path, profile_dir: Path) -> bool:
+    """Before a version: rewrite a folder that holds a name the version would refuse (T-296).
+
+    A save renews the mirrors of its own document only, so a refused name of a figure would
+    keep every version from being made while the author only writes. As at a save, a file a
+    person changed is set aside, never deleted. True if a folder was rewritten.
+    """
+    manuscripts = mirror.has_refused_mirror(manuscript_dir)
+    profiles = mirror.has_refused_mirror(profile_dir)
+    if not (manuscripts or profiles) or not database.exists():
+        return False
+    try:
+        adopt_mirrors(database, manuscript_dir, profile_dir)
+        adopted = True
+    except mirror.MirrorIncomplete:
+        adopted = False
+    if manuscripts:
+        chapters = chapters_in_tree_order(manuscript_store.load(database))
+        mirror.mirror_text(chapters, manuscript_dir, remember=adopted)
+    if profiles:
+        mirror.mirror_profiles(story_world.load(database), profile_dir, remember=adopted)
+    return True
+
+
+__all__ = ["adopt_mirrors", "bring_over_refused"]

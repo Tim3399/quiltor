@@ -446,6 +446,8 @@ def write_mirror(directory: Path, files: Mapping[str, str], *, remember: bool = 
                 continue  # a file system that ignores case: this is the file just written
             if key in known and checksum(path.read_bytes()) in known[key]:
                 path.unlink()
+            elif refused and name.startswith(HAND_PREFIX):
+                _make_portable(path)  # set aside before: no second stamp
             elif refused:
                 set_aside(path)
         except FileNotFoundError:
@@ -466,6 +468,11 @@ def _refused_mirror(name: str) -> bool:
     """A file under a name of Quiltor's own shape that a version would refuse."""
     ours = MIRROR_RE.match(name) or name.startswith(HAND_PREFIX)
     return bool(ours) and portable_name(name, MAX_FILENAME_BYTES) != name
+
+
+def has_refused_mirror(directory: Path) -> bool:
+    """Whether a file there keeps every version of the world from being made."""
+    return any(_refused_mirror(path.name) for path in directory.glob("*.md"))
 
 
 def _current_file(target: Path, present: Mapping[str, Path]) -> Path | None:
@@ -501,11 +508,33 @@ def _publish(target: Path, text: str, seen: str | None) -> None:
 
 def set_aside(path: Path, now: Callable[[], datetime] = datetime.now) -> Path:
     """Give a person's file a name no Quiltor ever writes or deletes: "Von Hand …"."""
+    stamp = now().strftime("%Y-%m-%d %H%M%S")
+    return _move_to_free_name(path, lambda attempt: hand_name(stamp, path.name, attempt))
+
+
+def _make_portable(path: Path) -> None:
+    """Give a set-aside file whose name a version refuses the accepted form of that name."""
+
+    def name_for(attempt: int) -> str:
+        suffix = (f" ({attempt})" if attempt > 1 else "") + ".md"
+        room = MAX_FILENAME_BYTES - len(suffix.encode("utf-8"))
+        return portable_name(path.name.removesuffix(".md"), room).rstrip(" .") + suffix
+
+    accepted = path.with_name(name_for(1))
+    if accepted.exists() and accepted.samefile(path):
+        # A file system that takes both Unicode forms for one name: there is nothing to move
+        # aside, and where it stores the decomposed form the name stays as it is.
+        os.rename(path, accepted)
+        return
+    _move_to_free_name(path, name_for)
+
+
+def _move_to_free_name(path: Path, name_for: Callable[[int], str]) -> Path:
+    """Move `path` to the first of `name_for(1)`, `name_for(2)`, … that no file holds."""
     from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
-    stamp = now().strftime("%Y-%m-%d %H%M%S")
     for attempt in range(1, 1000):
-        candidate = path.with_name(hand_name(stamp, path.name, attempt))
+        candidate = path.with_name(name_for(attempt))
         if publish_exclusively(path, candidate):
             # One of two names goes only where both are known to be the same file. Without hard
             # links the publishing was a rename, and the candidate is the only copy of the
