@@ -53,9 +53,28 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   own start cannot be read is refused (exit 2), since others could not judge its run.
   A waiting run looks every 10 seconds. It reads the start of a living holder at most every
   5 minutes, since that takes a PowerShell on Windows, but always freshly before it removes a
-  container (D-624). Ctrl+C removes the run's own container.
+  container (D-624).
+- Ctrl+C, SIGTERM and SIGHUP end a run, while it waits as well as while its command runs (T-621).
+  gate.mjs removes the run's **own** container, which gives its place in the queue back, and exits
+  with 130 and `NOT a result`. If the command had started, it names the changed files, as at the time
+  limit. This happens at once while Docker answers. gate.mjs says that it waits for the removal, which
+  may take the 5 minutes of any question to Docker, repetitions included; a signal while `docker run`
+  is still starting the container waits for its id first, up to 5 minutes more. A second signal changes
+  nothing: a removal or a question to git that it cuts off is asked again, up to 20 times. A Ctrl+C
+  held down can use up the tries of git; that costs the log's end line and the list of changed files.
+  If Docker does not confirm the removal, or git gives no answer, gate.mjs says so.
+- The signal has to reach gate.mjs itself. Under a launcher, such as Volta's `node`, the pid of the
+  command you started is the launcher's: a SIGTERM to it ends the launcher only, and the run goes on
+  with its container. gate.mjs prints its own pid first (`gate: pid <n> (stop with: kill <n>)`, also in
+  the first line of the log): use that one. On Windows the line says `stop with: Ctrl+C` instead.
+  Ctrl+C in a terminal and a signal to the whole process group reach it, too.
+- SIGKILL gives gate.mjs no chance to act: the log has no end line, which is no result, and the next
+  caller removes the container. On Windows every end but Ctrl+C or a closed console is of that kind.
+  **Not proven on Windows:** no signal test runs there, and Ctrl+C also reaches a `docker run` or
+  `docker rm` under way, so the wait for the id and for the removal may not hold; a container left
+  behind goes with the next caller.
 - `--log <dir> <name>` writes `<dir>/<name>-<sha8>.log` with the first and last line of
-  `implementer/gates.sh`: `SHA … dirty=… start … cmd: …` and `SHA … dirty=… end … exit …`.
+  `implementer/gates.sh`: `SHA … dirty=… start … pid … cmd: …` and `SHA … dirty=… end … exit …`.
   A changed commit or a dirty tree makes the run invalid (exit 3). The line
   `image <tag> <id> <platform>` before the command's output names the image the run's container
   was made from. A plain run and an `--amd64` run on the same commit write to the same file, so
@@ -63,8 +82,11 @@ node tools/dev/gate.mjs --max-minutes 90 -- npx playwright test tests/e2e/foo.sp
   a slow run is: `npm run check` prints a line when a link starts and when it ends. The first line
   holds the full command, as evidence of what ran: no secret belongs in the command line.
 - The command's exit code is passed through. Exit 2: usage error. Exit 4: Docker is not
-  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran.
-  Neither is a result. There is **no** local fallback.
+  reachable. Exit 97: stopped by the time limit. Exit 98: own container lost, while waiting or while the command ran, or the docker call of the
+  command ended before the command did: a signal to `docker exec` alone ends it with 0, so the command
+  leaves its own exit code in the container and gate.mjs compares the two. The command runs in a
+  session of its own there, so a script that ends its process group (`kill 0`) keeps its exit code.
+  Exit 130 with `NOT a result`: stopped by a signal. None of these is a result. There is **no** local fallback.
 - The first run with a new `package-lock.json` installs node_modules for Linux once (`npm ci`
   in its own place-holding container, the checkout read-only; a download: rule 2, report it
   first). Parallel first runs wait on a lock `/nm/<hash>.lock` in the volume, which names the
@@ -107,11 +129,11 @@ container is the boundary.
   `--amd64` is red there by design: the CI's images are x64.
 - On an x64 host the plain image, built from this Dockerfile, already has the CI's architecture.
   It needs neither `--amd64` nor the second image and the second `npm ci`.
-- A tag is what was last built under it, not what the Dockerfile says now. **Rebuild owed**
-  (2026-12-23): `quiltor-gates`, which every plain run uses, is still the image on Debian 12, so a
-  plain run is no proof for Ubuntu 24.04. `quiltor-gates:amd64` is on Ubuntu 24.04 but older than
-  the digest pin of the Node image. No image has been built from the Dockerfile as it stands. To see
-  what a tag holds: `docker run --rm --pull=never --network none quiltor-gates head -1 /etc/os-release`.
+- A tag is what was last built under it, not what the Dockerfile says now. Both tags were rebuilt
+  from the Dockerfile on 2026-12-25 (D-542-B1) on Ubuntu 24.04.4: `quiltor-gates` is
+  `21ca2848bef0` (arm64), `quiltor-gates:amd64` is `925cd60981e3`. The images before are kept as
+  `quiltor-gates:pre-d736` (Debian 12) and `quiltor-gates:amd64-pre-d736`. To see what a tag holds:
+  `docker run --rm --pull=never --network none quiltor-gates head -1 /etc/os-release`.
 - gate.mjs never pulls: a missing image ends the run with an error.
 
 ## Build
@@ -132,7 +154,7 @@ gate runs. So, one build after another, each announced first:
 3. Prove the new image at once. Plain: `npm run check`, the window smoke once the image carries its
    packages, one backend module and one product spec, which `npm run check` does not run.
    `--amd64`: the visual baselines below.
-4. Correct the "Rebuild owed" note above in the task that did the build.
+4. Correct the note on what each tag holds (above) in the task that did the build.
 
 The base is Ubuntu 24.04 as on the CI runners; it
 and the Node image are pinned by digest in `distribution/containers/base-images.json`.
@@ -180,7 +202,7 @@ is not what the smoke is for. One command runs it as written, from a worktree:
 node tools/dev/gate.mjs --log /path/to/quiltor-kb/logs window-smoke -- bash tools/dev/window-smoke-container.sh
 ```
 
-The script starts `Xvfb` itself (`xvfb-run` needs `xauth`: the Debian image lacks it, the Ubuntu
+The script starts `Xvfb` itself (`xvfb-run` needs `xauth`: the former Debian image lacked it, the Ubuntu
 image has it, and starting Xvfb directly works in both), sets `DISPLAY`, `PYTHONPATH=src` and
 `PYSTRAY_BACKEND=xorg` (without it `import pystray` raises `ValueError` in this image and the app
 ends), and runs the smoke with the desktop venv's Python. It takes about two to three minutes. The
@@ -191,37 +213,27 @@ printed. A mutant of the bridge wiring (for example
 `open_code=None` in `quiltor.hosts.desktop.app`) goes through `tools/dev/mutate.mjs` with the
 same script as its command.
 
-### Owed after the rebuild (T-460, T-542)
+### After the rebuild (T-460, T-542, D-542-B1)
 
-No image has been built from the Dockerfile as it stands, so the Ubuntu desktop block and the
-window smoke on it are unproven. This list is the one place; after the build, correct it and the
-"Rebuild owed" note above. Each run is a gate run with `--log`, dirty=0:
+Both tags were built from the Dockerfile as it stands and the proofs ran as gate runs with
+`--log`, dirty=0, on 67da1dfd:
 
-1. **The build** resolves, for both tags: the five apt packages on noble, and PyGObject and
-   pycairo compile from source for the copied Python 3.12.10 (under emulation for `--amd64`).
-2. **The versions it took**, in the log, for both tags: `/opt/desktop-venv/bin/python -m pip list` and
-   `dpkg-query -W libwebkit2gtk-4.1-0 gir1.2-gtk-3.0 libgirepository1.0-dev`. The new image has
-   another WebKitGTK and GTK than the Debian one (2.50.6, 3.24.38), so the smoke's green is a new
-   measurement.
-3. **The toolchain Python is still first on the path**, in both tags: `python3.12 --version` and
-   `/opt/desktop-venv/bin/python --version` say 3.12.10, and `/opt/venv/bin/python -c "import gi"`
-   still fails (pyright keeps the stubs). `libgirepository1.0-dev` brings the distribution's own
-   `python3`; `PATH` must keep `/opt/venv/bin` and `/usr/local/bin` ahead of it.
-4. **The window smoke in the plain image** with the command above: exit 0, no FAIL, the nine F
-   lines `ok` (the three of the foreign origin included), the log's second line naming the new
-   image and Ubuntu. Then three mutants red at step F, each through `tools/dev/mutate.mjs` with
-   the script as its command: `open_code=None` (`hosts/desktop/app.py`), the origin check in
-   `_window_is_home` returning `True`, and `get_current_url` as a constant (`bridge/api.py`). The
-   address a web view reports after a navigation is the part that can differ between WebKitGTK
-   versions.
-5. **The visual baselines again with `--amd64`** (command in "Visual baselines"): GTK, WebKitGTK
-   and their dependencies come into the image the baselines are compared in.
-6. **One backend module and one product spec in the plain image**: `npm run check`, one module
-   such as `test_application_backup_operations.py`, and one spec such as
-   `tests/e2e/world-list-description.spec.ts` (the visual command of this guide without
-   `--amd64`).
-7. **The texts after the rebuild**: the "Rebuild owed" note, and the `xauth` sentences in this
-   section and in `tools/dev/window-smoke-container.sh`.
+1. **Build**: both tags resolve (the amd64 build needed one repeat after a pip network timeout).
+2. **Versions it took**, both tags: pywebview 6.2.1, PyGObject 3.50.2, pycairo 1.29.2, pystray
+   0.19.5, Pillow 13.0.0; WebKitGTK 2.52.6, GTK 3.24.41, libgirepository1.0-dev 1.80.1 (the
+   Debian image had 2.50.6 and 3.24.38).
+3. **Toolchain Python stays first**, both tags: `python3.12` and the desktop venv's Python say
+   3.12.10, and `/opt/venv/bin/python -c "import gi"` fails.
+4. **Window smoke in the plain image**: exit 0, the nine F lines `ok`, step E's two long-after
+   lines skipped. The three mutants (`open_code=None`, the origin check returning `True`,
+   `get_current_url` as a constant) are each red at step F. `pystray` prints "Failed to dock
+   icon" under Xvfb (no system tray manager there); the smoke is unaffected.
+5. **Visual baselines with `--amd64`**: 13 passed, 2 skipped, 6 failed. The six are the missing
+   `{light,dark}-assistant-{compact,regular,wide}-linux.png` baselines; nothing else differs.
+   They stay open until the "Generate visual baselines" workflow fills them in.
+6. **Plain image**: `npm run check` (23 links green), `test_application_backup_operations.py`
+   (2 tests) and `world-list-description.spec.ts` (8 passed) are green. `npm run check` is green
+   in the amd64 image too.
 
 ## Not in the container: Windows-bound checks
 
