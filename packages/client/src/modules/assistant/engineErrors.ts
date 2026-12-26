@@ -4,7 +4,7 @@ import { formatMoment } from "../../shared/formatMoment";
 import { GPU_NO_ANSWER, GPU_NOT_BACK, GPU_SILENT } from "./engines/webllm/gpuReturn";
 import { LOAD_SILENT } from "./engines/webllm/modelStore";
 import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
-import { LOAD_NOT_DONE } from "./engines/webllm/webllmExecutor";
+import { ANSWER_NOT_DONE, LOAD_NOT_DONE } from "./engines/webllm/webllmExecutor";
 import type { AssistantEngineError } from "./model";
 import { SaveStuck } from "./onceSaved";
 
@@ -60,6 +60,7 @@ const MODEL_NOT_LOADED = "model not loaded";
 const UNAVAILABLE_MESSAGES: Readonly<Record<string, MessageKey>> = {
   [MODEL_NOT_LOADED]: "assistantEngineErrorModelNotLoaded",
   [LOAD_NOT_DONE]: "assistantEngineErrorLoadNotDone",
+  [ANSWER_NOT_DONE]: "assistantEngineErrorAnswerNotDone",
   [LOAD_SILENT]: "assistantEngineErrorLoadSilent",
   [GPU_NOT_BACK]: "assistantEngineErrorGpuNotBack",
   [GPU_SILENT]: "assistantEngineErrorGpuSilent",

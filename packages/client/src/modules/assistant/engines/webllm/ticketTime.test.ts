@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGpuWatch, GPU_SILENT } from "./gpuReturn";
 import { createModelStore, LOAD_SILENCE_MS, LOAD_SILENT } from "./modelStore";
 import {
+  ANSWER_NOT_DONE,
   createWebllmExecutor,
   LOAD_NOT_DONE,
   SILENCE_LIMIT_MS,
@@ -17,6 +18,7 @@ const PAYLOAD = { messages: [{ role: "user", content: "Wo wohnt Ada?" }] };
 const reply = (content: string): WebllmCompletion => ({ choices: [{ message: { content } }] });
 const FRESH = { content: "fresh", finishReason: "stop" };
 const SILENT = { error: { code: "engine_unavailable", detail: GPU_SILENT } };
+const NOT_DONE = { error: { code: "engine_unavailable", detail: ANSWER_NOT_DONE } };
 const never = () => new Promise<never>(() => {});
 const later = <T>(ms: number, value: T) =>
   new Promise<T>((resolve) => setTimeout(() => resolve(value), ms));
@@ -150,7 +152,7 @@ describe("the time of a ticket (F-576-5)", () => {
     const { executor } = executorOver(load);
     const ticket = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 300 }));
     await vi.advanceTimersByTimeAsync(270_000);
-    expect(ticket.answer).toEqual(SILENT);
+    expect(ticket.answer).toEqual(NOT_DONE);
     // It is still at work; the next ticket waits for it and then runs on the same engine.
     const next = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 300 }));
     await vi.advanceTimersByTimeAsync(29_000);
@@ -167,7 +169,7 @@ describe("the time of a ticket (F-576-5)", () => {
     const { executor } = executorOver(load);
     const ticket = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 300 }));
     await vi.advanceTimersByTimeAsync(270_000);
-    expect(ticket.answer).toEqual(SILENT);
+    expect(ticket.answer).toEqual(NOT_DONE);
     expect(hanging.unload).not.toHaveBeenCalled();
     load.mockImplementation(async () => freshEngine());
     const next = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 300 }));
@@ -270,7 +272,7 @@ describe("a cancelled generation that hangs (F-576s6-2)", () => {
     return { hanging, load, ...executorOver(load) };
   }
 
-  it("is given up, and the retry runs on a fresh engine", async () => {
+  it("is given up in the retry's own time, and the retry runs on a fresh engine", async () => {
     const { hanging, load, executor } = hangingThenFresh();
     const controller = new AbortController();
     const cancelled = watched(executor.execute(PAYLOAD, controller.signal));
@@ -281,9 +283,42 @@ describe("a cancelled generation that hangs (F-576s6-2)", () => {
     expect([cancelled.answer, retry.answer]).toEqual([undefined, undefined]);
     await vi.advanceTimersByTimeAsync(1);
     expect(cancelled.answer).toBe(controller.signal.reason);
+    await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+    expect(retry.answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
     expect(retry.answer).toEqual(FRESH);
     expect(hanging.chat.completions.create).toHaveBeenCalledTimes(1);
     expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps an engine that only takes long to stop: the retry does not load again", async () => {
+    let calls = 0;
+    let stopped: (answer: WebllmCompletion) => void = () => {};
+    const engine = engineThat(() => {
+      calls += 1;
+      return calls === 1
+        ? new Promise<WebllmCompletion>((resolve) => {
+            stopped = resolve;
+          })
+        : Promise.resolve(reply("fresh"));
+    });
+    engine.interruptGenerate = vi.fn(() => void setTimeout(() => stopped(reply("")), 20_000));
+    const load = loadTaking(0, engine);
+    const { executor } = executorOver(load);
+    const controller = new AbortController();
+    const cancelled = watched(executor.execute(PAYLOAD, controller.signal));
+    await vi.advanceTimersByTimeAsync(150_000);
+    controller.abort();
+    const retry = watched(executor.execute(PAYLOAD, live()));
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(cancelled.at).toBe(150_000 + STOP_LIMIT_MS);
+    expect(calls).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(retry).toEqual({ answer: FRESH, at: 20_000 });
+    expect(engine.unload).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+    // The second interrupt, at the end of the wait, has its timer too.
+    await vi.advanceTimersByTimeAsync(STOP_LIMIT_MS);
   });
 
   it("gets no more time from what it still writes", async () => {
@@ -300,6 +335,18 @@ describe("a cancelled generation that hangs (F-576s6-2)", () => {
     controller.abort();
     await vi.advanceTimersByTimeAsync(STOP_LIMIT_MS);
     expect(cancelled.at).toBe(28_000 + STOP_LIMIT_MS);
+    await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS);
+    expect(hanging.unload).toHaveBeenCalledTimes(1);
+  });
+
+  it("tells a ticket whose time ends before its turn that it was the time", async () => {
+    const { executor } = hangingThenFresh();
+    const first = watched(executor.execute(PAYLOAD, live()));
+    const queued = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 100 }));
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(queued).toEqual({ answer: NOT_DONE, at: 80_000 });
+    await vi.advanceTimersByTimeAsync(190_000);
+    expect(first.answer).toEqual(SILENT);
   });
 
   it("lets a ticket that waits for its turn go at once", async () => {

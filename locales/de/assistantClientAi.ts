@@ -39,6 +39,9 @@ export const assistantClientAi = {
   // Das Laden aus dem Speicher des Browsers dauert länger als die Zeit der Anfrage, oder es steht (T-576).
   assistantEngineErrorLoadNotDone:
     "Das Modell war nicht rechtzeitig geladen, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, sobald das Modell oben als geladen angezeigt wird.",
+  // Nur die Zeit der Anfrage war um; das Modell bleibt geladen (T-576).
+  assistantEngineErrorAnswerNotDone:
+    "Die Antwort hat zu lange gedauert, die Anfrage wurde nicht beantwortet. Das Modell bleibt geladen. Stelle sie noch einmal oder verlange weniger auf einmal.",
   assistantEngineErrorLoadSilent:
     "Der Browser hat beim Laden des Modells nicht mehr reagiert, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, dann lädt Quiltor das Modell neu. Hilft das nicht, starte den Browser neu.",
   assistantEngineErrorGpuNoAnswer:

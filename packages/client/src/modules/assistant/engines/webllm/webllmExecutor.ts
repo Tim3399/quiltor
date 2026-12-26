@@ -138,7 +138,11 @@ const RESERVE_MS = 30_000;
  */
 export const SILENCE_LIMIT_MS = 120_000;
 
-/** How long an interrupted generation may take to return before its engine is given up. */
+/**
+ * How long a cancelled ticket waits for its generation to return. The engine is not given up then:
+ * web-llm reads the interrupt between two steps, and the prefill of a long prompt is one that may
+ * take longer (F-576-9). The next ticket waits for it, at most SILENCE_LIMIT_MS.
+ */
 export const STOP_LIMIT_MS = 5_000;
 
 /**
@@ -166,7 +170,13 @@ const LOADING_RESULT: ClientEngineResult = {
   error: { code: "engine_unavailable", detail: LOAD_NOT_DONE },
 };
 
-/** The answer for a generation the GPU left without an answer until its time was up. */
+/** The `detail` of an answer given for want of time alone: the engine is kept (F-576-8). */
+export const ANSWER_NOT_DONE = "the answer was not done in time";
+const NOT_DONE_RESULT: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: ANSWER_NOT_DONE },
+};
+
+/** The answer for a generation that gave no sign for so long that its engine is given up. */
 const GPU_SILENT_RESULT: ClientEngineResult = {
   error: { code: "engine_unavailable", detail: GPU_SILENT },
 };
@@ -352,7 +362,7 @@ export function createWebllmExecutor(
     let returned: Promise<void> | undefined;
     try {
       const free = await within<unknown>(() => previous, time.left(), NO_ANSWER, signal);
-      if (free === NO_ANSWER) return GPU_SILENT_RESULT;
+      if (free === NO_ANSWER) return NOT_DONE_RESULT;
       if (dead.has(engine)) return { broken: engine, result: ENGINE_DROPPED };
       return await generate(engine, payload, signal, time, onProgress, (stopping) => {
         returned = stopping;
@@ -383,8 +393,8 @@ export function createWebllmExecutor(
     signal.throwIfAborted();
     const started = performance.now();
     const limit = timeLimit(time.left());
-    // A generation that hangs does not return on an interrupt either: the next ticket, perhaps the
-    // author's retry, does not wait behind it (F-576s6-2).
+    // A generation that hangs does not return on an interrupt either, and its ticket does not wait
+    // for that (F-576s6-2).
     const stop = () => {
       engine.interruptGenerate();
       limit.atMost(STOP_LIMIT_MS);
@@ -401,24 +411,25 @@ export function createWebllmExecutor(
       const reply = await limit.inTime(running);
       if (reply === NO_ANSWER) {
         engine.interruptGenerate();
-        const patience = SILENCE_LIMIT_MS - (performance.now() - started);
-        if (signal.aborted || patience <= 0) giveUp(engine);
-        else {
-          // The wait or the load before it took the ticket's time. That says nothing about the GPU
-          // yet, and a fresh load would cost the next ticket the same time again.
-          const over = timeLimit(patience);
-          const settled = running.then(
-            () => true,
-            () => false,
-          );
-          onLeft(
-            over.inTime(settled).then((well) => {
-              if (well !== true) giveUp(engine);
-            }),
-          );
+        const ran = signal.aborted ? 0 : performance.now() - started;
+        if (ran >= SILENCE_LIMIT_MS) {
+          giveUp(engine);
+          return GPU_SILENT_RESULT;
         }
+        // Cancelled, or the wait or the load before it took the ticket's time. That says nothing
+        // about the GPU yet, and a fresh load would cost the next ticket the same time again.
+        const over = timeLimit(SILENCE_LIMIT_MS - ran);
+        const settled = running.then(
+          () => true,
+          () => false,
+        );
+        onLeft(
+          over.inTime(settled).then((well) => {
+            if (well !== true) giveUp(engine);
+          }),
+        );
         signal.throwIfAborted();
-        return GPU_SILENT_RESULT;
+        return NOT_DONE_RESULT;
       }
       signal.throwIfAborted();
       const choice = reply.choices?.[0];

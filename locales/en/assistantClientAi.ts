@@ -31,6 +31,8 @@ export const assistantClientAi = {
     "The page ended unexpectedly while the AI in the browser was working on this request. Quiltor did not restart it by itself. You can try again. If the page ends again, this device probably does not have enough memory.",
   assistantEngineErrorLoadNotDone:
     "The model was not loaded in time, so your request was not answered. Send it again once the model is shown as loaded above.",
+  assistantEngineErrorAnswerNotDone:
+    "The answer took too long, so your request was not answered. The model stays loaded. Send it again, or ask for less at once.",
   assistantEngineErrorLoadSilent:
     "The browser stopped responding while loading the model, so your request was not answered. Send it again and Quiltor loads the model anew. If that does not help, restart the browser.",
   assistantEngineErrorGpuNoAnswer:
