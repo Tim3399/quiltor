@@ -465,6 +465,14 @@ describe("document HTTP v1 boundary", () => {
     );
   });
 
+  it("keeps the export sentence for a book PDF save code it has no words for", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.decode_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(application.documents.saveBookPdf(new Blob(["pdf"]))).rejects.toThrow(
+      "Der Export konnte nicht gespeichert werden.",
+    );
+  });
+
   it("names a failed manuscript export save by its code", async () => {
     const save = vi.fn().mockResolvedValue({ status: "failed", code: "native_bridge.not_ready" });
     application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
