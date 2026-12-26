@@ -1,13 +1,12 @@
 // From transient-network, like the product specs: a probe that hits the CSP says so.
-import { expect, test } from "./support/transient-network";
-import { mockExampleWorld } from "./support/example-world";
+import { expect, test } from "../../../tests/e2e/support/transient-network";
+import { mockExampleWorld } from "../../../tests/e2e/support/example-world";
 
 /*
  * A measuring point inside the running application, without a throwaway file every time.
  *
  * Started through `npm run probe -- "<expression>"`; the expression runs in the page and its
- * result comes back as JSON. Without QUILTOR_PROBE this file does nothing, so it stays out
- * of the way during a normal run.
+ * result comes back as JSON.
  *
  * Why a real browser rather than the embedded pane: a hidden browser pane does not paint, no
  * ResizeObserver fires there, and React Flow then measures nothing at all. Numbers taken
@@ -19,8 +18,6 @@ const WORKSPACE = process.env.QUILTOR_PROBE_WORKSPACE ?? "";
 const WAIT = Number(process.env.QUILTOR_PROBE_WAIT ?? 2000);
 
 test("Browser probe", async ({ page }) => {
-  test.skip(!EXPRESSION, "Only with QUILTOR_PROBE; see npm run probe.");
-
   await page.addInitScript(() => {
     localStorage.setItem("quiltor-theme", "light");
     localStorage.setItem("quiltor-interface-language", "de");
