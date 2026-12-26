@@ -10,7 +10,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any, cast
 
 from quiltor.application.document_wire_v1 import (
@@ -37,6 +37,7 @@ from quiltor.domain.storyboard.element_notes import (
     discarded_protocol,
     move_reference_notes,
 )
+from quiltor.infrastructure.importing.archive_members import safe_member
 from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
 from quiltor.infrastructure.persistence.sqlite import (
     manuscript,
@@ -342,7 +343,7 @@ def validate_archive(payload: bytes) -> ValidatedArchive:
         for member in members:
             if member.flag_bits & 0x1:
                 raise InvalidProjectArchive("Encrypted project archives are not supported.")
-            if not _safe_member(member.filename) or member.is_dir():
+            if not safe_member(member.filename) or member.is_dir():
                 raise InvalidProjectArchive("Project archive contains an unsafe member name.")
             expanded += member.file_size
             if expanded > MAX_EXPANDED_BYTES:
@@ -533,13 +534,6 @@ def _strict_json(payload: bytes) -> Any:
         )
     except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise InvalidProjectArchive("Project manifest is not valid UTF-8 JSON.") from error
-
-
-def _safe_member(name: str) -> bool:
-    if not name or "\\" in name or name.startswith("/"):
-        return False
-    path = PurePosixPath(name)
-    return not path.is_absolute() and all(part not in {"", ".", ".."} for part in path.parts)
 
 
 def _validate_image(payload: bytes, expected_id: str):

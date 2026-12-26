@@ -144,7 +144,7 @@ class LeftoverCase(unittest.TestCase):
     def purge(self, world_id: str, **kwargs) -> bool:
         if not world_catalog._is_trashed(self.database(world_id)):
             world_catalog.delete_world(world_id, OWNER, paths=self.paths)
-        return world_catalog.purge_world(world_id, OWNER, paths=self.paths, **kwargs)
+        return world_purge.purge_world(world_id, OWNER, paths=self.paths, **kwargs)
 
 
 class RestoreLeftoverTests(LeftoverCase):
@@ -442,7 +442,7 @@ class TrashEntryTests(LeftoverCase):
         world_catalog.delete_world(world_id, OWNER, paths=self.paths)
         self.assertNotEqual(_meta(self.database(world_id), "deleted_at"), first)
         self.assertFalse(
-            world_catalog.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
+            world_purge.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
         )
         self.assertTrue(self.database(world_id).exists())
         self.assertIsNone(_meta(self.database(world_id), PURGE_STARTED_KEY))
@@ -451,20 +451,20 @@ class TrashEntryTests(LeftoverCase):
         world_id, first = self.trashed()
         world_catalog.restore_world(world_id, OWNER, paths=self.paths)
         self.assertFalse(
-            world_catalog.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
+            world_purge.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
         )
         self.assertTrue(self.database(world_id).exists())
 
     def test_the_entry_asked_for_goes(self) -> None:
         world_id, first = self.trashed()
         self.assertTrue(
-            world_catalog.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
+            world_purge.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
         )
         self.assertFalse(self.database(world_id).exists())
 
     def test_without_an_entry_any_trash_entry_goes(self) -> None:
         world_id, _ = self.trashed()
-        self.assertTrue(world_catalog.purge_world(world_id, OWNER, paths=self.paths, deleted_at=""))
+        self.assertTrue(world_purge.purge_world(world_id, OWNER, paths=self.paths, deleted_at=""))
         self.assertFalse(self.database(world_id).exists())
 
     def test_the_trash_entry_is_read_under_the_write_lock(self) -> None:
@@ -486,7 +486,7 @@ class TrashEntryTests(LeftoverCase):
 
         with patch.object(world_purge, "purge_marker_fits", restore_meanwhile):
             with contextlib.suppress(OSError):
-                world_catalog.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
+                world_purge.purge_world(world_id, OWNER, paths=self.paths, deleted_at=first)
         self.assertEqual(attempts[0], "locked")
 
 

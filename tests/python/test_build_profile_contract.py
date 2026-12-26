@@ -10,7 +10,6 @@ import _isolation  # noqa: F401
 from quiltor.application.capabilities import (
     Feature,
     FeatureAvailability,
-    StaticCapabilitySource,
 )
 from quiltor.infrastructure.commerce import FreeLocalEntitlementProvider
 from quiltor.infrastructure.inference import installer, select
@@ -23,6 +22,7 @@ from quiltor.infrastructure.writing_assistance import (
 )
 from quiltor.modules.writing_assistance import grammar
 from quiltor.modules.writing_assistance.grammar import contract as grammar_contract
+from tests.python.capability_support import StaticCapabilitySource
 
 
 def profile_document(distribution: str, *, sandboxed: bool, code: bool, process: bool):
@@ -66,7 +66,6 @@ class BuildProfileCapabilityTests(unittest.TestCase):
         ):
             self.assertFalse(capabilities.allows_code_download())
             self.assertTrue(capabilities.allows_external_process())
-            self.assertFalse(capabilities.is_sandboxed())
 
 
 class StoreBuildRuntimeChoiceTests(unittest.TestCase):

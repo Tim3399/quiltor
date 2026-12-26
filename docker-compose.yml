@@ -62,6 +62,12 @@ services:
       # Empty: the defaults, role `premium` and three open assistant jobs per account.
       QUILTOR_PREMIUM_ROLE: ${QUILTOR_PREMIUM_ROLE:-}
       QUILTOR_ASSISTANT_MAX_OPEN_JOBS: ${QUILTOR_ASSISTANT_MAX_OPEN_JOBS:-}
+      # Limits, blocks and prices of the server engine (assistant-limits.example.json).
+      # Empty: not limited, calls are recorded at cost 0. To limit, copy the example to
+      # ./config/assistant-limits.json, uncomment the ./config mount below and set
+      # /config/assistant-limits.json. Mount the folder, not the file: an editor that
+      # replaces the file would leave a single-file mount on the old one.
+      QUILTOR_ASSISTANT_LIMITS_FILE: ${QUILTOR_ASSISTANT_LIMITS_FILE:-}
       # IP addresses of the reverse proxies in front of this container, comma-separated
       # (no networks, no names). Only their X-Forwarded-For is believed, and the login
       # limit per client address works only with it (S268-2). Empty: no proxy trusted,
@@ -92,6 +98,7 @@ services:
         max-file: "5"
     volumes:
       - quiltor-data:/data
+      # - ./config:/config:ro
     networks:
       - quiltor
     ports:

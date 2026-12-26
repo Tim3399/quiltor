@@ -7,6 +7,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "../../i18n";
 import { quiltorClient } from "../../platform";
+import { useLatest } from "../../shared/hooks/useLatest";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useRelayLoop } from "./useRelayLoop";
@@ -54,7 +55,9 @@ export function useAssistantConversation({
   // in the same render turn cannot both reach the API.
   const sendLockRef = useRef(false);
   const { batchProgress, watchBatchProgress, finishBatchProgress } = useBatchProgress();
-  const currentEngine = useEngineChoice().current;
+  const { current: currentEngine, available } = useEngineChoice();
+  // Read when a request fails, which is after the offer was probed (T-584).
+  const browserOfferedRef = useLatest(available.includes("webllm"));
   const relayLoop = useRelayLoop(quiltorClient.application.assistant);
 
   const persistEntries = useCallback(
@@ -137,7 +140,7 @@ export function useAssistantConversation({
         if (unmountedRef.current) return;
         const message = controller.signal.aborted
           ? t("requestAborted")
-          : assistantErrorMessage(error, t);
+          : assistantErrorMessage(error, t, browserOfferedRef.current);
         persistEntries((current) =>
           current.map((entry) =>
             entry.id === pending.id
@@ -336,7 +339,7 @@ export function useAssistantConversation({
         if (unmountedRef.current) return;
         const message = controller.signal.aborted
           ? t("requestAborted")
-          : assistantErrorMessage(error, t);
+          : assistantErrorMessage(error, t, browserOfferedRef.current);
         const keepRequestId = !controller.signal.aborted && !activeJobRef.current;
         persistEntries((current) =>
           current.map((entry) =>

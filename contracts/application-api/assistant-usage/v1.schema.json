@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/application-api/assistant-usage/v1.schema.json",
+  "title": "Quiltor assistant usage v1",
+  "description": "The answer of GET /api/assistant/usage: the share of the account's day and month limit of the server assistant that is used, and when each resets. Never an amount (T-584, A-10 3.4). metered is false for the single local owner, an account without the premium role and a hosted deployment without a limits file. state unknown says nothing: the account's roles are too old to say whether it has the premium role, and a poll refreshes no token; the client keeps what it shows. A blocked account gets 403 assistant.account_blocked and unreadable limits 503 assistant.usage_unavailable, in the structured-error shape.",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "metered"],
+      "properties": {
+        "ok": { "const": true },
+        "metered": { "const": false }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "state"],
+      "properties": {
+        "ok": { "const": true },
+        "state": { "const": "unknown" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "metered", "day", "month"],
+      "properties": {
+        "ok": { "const": true },
+        "metered": { "const": true },
+        "day": { "$ref": "#/$defs/share" },
+        "month": { "$ref": "#/$defs/share" }
+      }
+    }
+  ],
+  "$defs": {
+    "share": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["percent", "resetAt"],
+      "properties": {
+        "percent": {
+          "description": "Used share of the limit, open calls counted with their hold; rounded down and capped at 100. A limit of 0 is 100.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "resetAt": {
+          "description": "When the window ends, UTC: the next midnight for day, the next anchor day of the limits file for month.",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        }
+      }
+    }
+  }
+}

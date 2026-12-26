@@ -1,13 +1,12 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
 import type { ElementNoteTarget } from "../../modules/notes";
 import type { FigureState } from "../../modules/story-world";
 import { quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import { renderApp, themeStub } from "./Application.testSupport";
 
 // T-177: a Storyboard reference card writes the one note of its element into the element's own
 // document. The surface is a stand-in that calls the same callback the Storyboard does.
@@ -52,14 +51,7 @@ vi.mock("../shell/useShellStatus", () => ({
     logout: vi.fn(),
   }),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 
 type ElementNoteChange = (
   target: ElementNoteTarget,
@@ -136,12 +128,8 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function renderApp() {
-  render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
+async function openApp() {
+  renderApp();
   await screen.findByRole("button", { name: "chapter" });
 }
 
@@ -149,13 +137,13 @@ const shown = (label: string) => screen.getByLabelText(label).textContent;
 
 describe("element notes written from a Storyboard reference card (T-177)", () => {
   it("lands a chapter's note in the manuscript", async () => {
-    await renderApp();
+    await openApp();
     fireEvent.click(screen.getByRole("button", { name: "chapter" }));
     expect(shown("chapter note")).toBe("Kapitel");
   });
 
   it("lands a figure's, a place's and a moment's note in the story world", async () => {
-    await renderApp();
+    await openApp();
     fireEvent.click(screen.getByRole("button", { name: "figure" }));
     fireEvent.click(screen.getByRole("button", { name: "place" }));
     fireEvent.click(screen.getByRole("button", { name: "moment" }));
@@ -167,7 +155,7 @@ describe("element notes written from a Storyboard reference card (T-177)", () =>
   });
 
   it("keeps every edit made in one batch", async () => {
-    await renderApp();
+    await openApp();
     act(() => {
       fireEvent.click(screen.getByRole("button", { name: "batch" }));
     });
@@ -180,7 +168,7 @@ describe("element notes written from a Storyboard reference card (T-177)", () =>
   });
 
   it("undoes a chapter note edited on a Storyboard card in the manuscript", async () => {
-    await renderApp();
+    await openApp();
     fireEvent.click(screen.getByRole("button", { name: "chapter" }));
     expect(shown("chapter note")).toBe("Kapitel");
 
@@ -190,7 +178,7 @@ describe("element notes written from a Storyboard reference card (T-177)", () =>
   });
 
   it("writes nothing for an element that is gone", async () => {
-    await renderApp();
+    await openApp();
     fireEvent.click(screen.getByRole("button", { name: "deleted" }));
     expect(shown("chapter note")).toBe("");
     expect(shown("second chapter note")).toBe("");

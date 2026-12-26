@@ -95,6 +95,12 @@ def toolchain_lock(path: Path = TOOLCHAIN_LOCK) -> dict[str, object]:
     for name, value in tools.items():
         if not isinstance(value, str) or tool_version.fullmatch(value) is None:
             raise WorkflowContractError(f"Python build tool {name} is not exactly pinned")
+    brand_tools = document.get("brandTools")
+    if not isinstance(brand_tools, dict) or set(brand_tools) != {"fonttools", "numpy", "Pillow"}:
+        raise WorkflowContractError("the brand generator tool lock is incomplete")
+    for name, value in brand_tools.items():
+        if not isinstance(value, str) or tool_version.fullmatch(value) is None:
+            raise WorkflowContractError(f"brand tool {name} is not exactly pinned")
     if not isinstance(artifact_runtimes, dict) or set(artifact_runtimes) != {
         "pythonPackage",
         "webOci",
@@ -1161,7 +1167,8 @@ OPTIONAL_JOBS = {
             "    if: inputs.llama_conformance == true\n"
             "    permissions:\n"
             "      contents: read\n"
-            "    uses: ./.github/workflows/llama-conformance.yml\n"
+            "    uses: ./.github/workflows/llama-conformance.yml"
+            " # zizmor: ignore[self-repository]\n"
             "    with:\n"
             "      spike: ${{ inputs.llama_spike == true }}\n"
         ),
@@ -1577,6 +1584,32 @@ def validate_frontend_gates_once(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the frontend job must not run the check gates twice")
 
 
+CONTRACT_STEPS = {
+    "Workflow contract": "workflow_contract.py",
+    "Container contract": "container_contract.py",
+    "Dependency lock contract": "dependency_lock_contract.py",
+}
+
+
+def validate_contract_steps(sources: dict[Path, str]) -> None:
+    """
+    The backend job runs each distribution contract as a step of its own, unconditionally.
+
+    The step is exactly its name and its command: an `if:` could skip it, and
+    `continue-on-error` would let it fail unseen.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "backend"))
+    # A comment above the next step or job belongs to this one's text; it changes nothing.
+    present = {re.sub(r"^ *(?:#.*)?\n", "", step, flags=re.MULTILINE).rstrip() for step in steps}
+    for step, script in CONTRACT_STEPS.items():
+        expected = f"      - name: {step}\n        run: python distribution/tooling/{script} check"
+        if expected not in present:
+            raise WorkflowContractError(
+                f"the backend job must run the step {step!r} exactly as:\n{expected}"
+            )
+
+
 def validate_test_caches(sources: dict[Path, str]) -> None:
     """
     test.yml caches npm and nothing else.
@@ -1990,6 +2023,66 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                 )
 
 
+BRAND_REQUIREMENTS = "distribution/brand-tools.requirements.txt"
+BRAND_TESTS_STEP = (
+    "      - name: Brand and icon tests, none skipped\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          tools="$RUNNER_TEMP/brand-tools"\n'
+    '          python -m venv "$tools"\n'
+    '          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/brand-tools.requirements.txt\n'
+    '          log="$RUNNER_TEMP/brand-tests.log"\n'
+    '          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"\n'
+    '          if grep -q "skipped" "$log"; then\n'
+    '            echo "::error::A brand or icon test was skipped; the generator tools are missing."\n'
+    "            exit 1\n"
+    "          fi\n"
+)
+
+
+def validate_brand_tests_run(
+    sources: dict[Path, str], contract: dict[str, object], requirements: str | None = None
+) -> None:
+    """
+    The brand and icon tests run in the frontend job with the pinned generator tools, and the
+    step fails when one of them fails or is skipped (T-262).
+
+    Without fontTools, numpy and Pillow both modules skip themselves, and a test that is
+    skipped everywhere protects nothing. The step is held as a whole: dropping pipefail or the
+    failing exit, or adding continue-on-error, would let it pass with a red or skipped test.
+    The tools are the hash-checked pins of BRAND_REQUIREMENTS, at the versions of
+    toolchains.json (`brandTools`).
+    """
+
+    if requirements is None:
+        requirements = (REPO_ROOT / BRAND_REQUIREMENTS).read_text("utf-8")
+    tools = cast(dict[str, str], contract["brandTools"])
+    for name, version in tools.items():
+        pin = rf"^{re.escape(name)}=={re.escape(version)} \\\n +--hash=sha256:[0-9a-f]{{64}}"
+        if not re.search(pin, requirements, re.MULTILINE):
+            raise WorkflowContractError(
+                f"{BRAND_REQUIREMENTS} must pin the brand tool {name}=={version} with its hashes"
+            )
+    frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
+    if re.search(r"^    continue-on-error:", frontend, re.MULTILINE):
+        raise WorkflowContractError("the frontend job may not continue on an error")
+    # Blank and comment lines of the job do not belong to a step; a key after them does.
+    steps = (
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not line.startswith("      #")
+        )
+        for step in _steps(frontend)
+    )
+    if BRAND_TESTS_STEP not in steps:
+        raise WorkflowContractError(
+            "the frontend job must run the brand and icon tests in their hash-checked "
+            "environment and fail on a failed or skipped test: its step differs from "
+            "BRAND_TESTS_STEP"
+        )
+
+
 def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None = None) -> None:
     """
     The frontend job installs the optional packages pyright needs with the pyproject's own pins.
@@ -2021,6 +2114,82 @@ def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None 
         raise WorkflowContractError(
             "the frontend job's type-check extras differ from pyproject.toml: "
             f"installed {sorted(installed)}, pyproject pins {sorted(expected)}"
+        )
+
+
+DESKTOP_BRIDGE_TESTS = (
+    "python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py"
+)
+DESKTOP_BRIDGE_REQUIRED = 'QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"'
+
+
+def _step_run(step: str) -> str | None:
+    """The command a step runs, whitespace normalised; None without exactly one `run:` key.
+
+    Read line by line at the step's own indentation, so a commented-out `run:` or one of a
+    nested mapping is not the step's command, and a suffix such as `|| true` stays part of it.
+    """
+
+    lines = step.split("\n")
+    keys = [index for index, line in enumerate(lines) if re.match(r"        run:(?: |$)", line)]
+    if len(keys) != 1:
+        return None
+    (key,) = keys
+    value = lines[key].removeprefix("        run:").strip()
+    if value in ("|", "|-", ">", ">-"):
+        block = []
+        for line in lines[key + 1 :]:
+            if line.strip() and not line.startswith("          "):
+                break
+            block.append(line)
+        value = "\n".join(block)
+    return " ".join(value.split())
+
+
+def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
+    """
+    Core on macOS and Windows runs the sealed bridge's dispatcher tests with pywebview (T-644).
+
+    The backend suite has no pywebview and skips them, so this step is the only place CI holds
+    the fix of F-278s2-1. It runs after the locked desktop packages are installed, under the
+    same `desktop` condition, verbosely, and with the variable that turns a skip into a failure.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native"))
+    install = next(
+        (index for index, step in enumerate(steps) if "name: Install the desktop packages" in step),
+        None,
+    )
+    if install is None:
+        raise WorkflowContractError("cross-platform-native must install the desktop packages")
+    running = [index for index, step in enumerate(steps) if _step_run(step) == DESKTOP_BRIDGE_TESTS]
+    if len(running) != 1:
+        raise WorkflowContractError(
+            "cross-platform-native must run the desktop bridge's dispatcher tests once, with "
+            f"exactly this command and nothing around it: {DESKTOP_BRIDGE_TESTS}"
+        )
+    (index,) = running
+    step = steps[index]
+    if index < install:
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must run after the desktop packages are installed"
+        )
+    if not re.search(r"^        if: needs\.plan\.outputs\.run_desktop == 'true'$", step, re.M):
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must run under the desktop group's condition"
+        )
+    if not re.search(
+        rf"^        env:\n(?:          .*\n)*          {re.escape(DESKTOP_BRIDGE_REQUIRED)}$",
+        step,
+        re.M,
+    ):
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must not tolerate a skip: "
+            f"set {DESKTOP_BRIDGE_REQUIRED}"
+        )
+    if "continue-on-error" in step:
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must not continue on error"
         )
 
 
@@ -2377,6 +2546,12 @@ def validate_release_no_continue_on_error(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(f"{name} may not use continue-on-error")
 
 
+# A quoted path and a trailing comment, such as zizmor's inline ignore, are a call all the same.
+TEST_CALL = re.compile(
+    r"""^    uses: +["']?\./\.github/workflows/test\.yml["']?(?: +#.*)? *$""", re.MULTILINE
+)
+
+
 def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
     """C-4: release.yml calls test.yml once, in tests, with a literal full_matrix: true."""
 
@@ -2384,7 +2559,7 @@ def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
         (path.name, name)
         for path, source in sources.items()
         for name, body in _job_blocks(source)
-        if re.search(r"^    uses: \./\.github/workflows/test\.yml$", body, re.MULTILINE)
+        if TEST_CALL.search(body)
     ]
     if calls != [("release.yml", "tests")]:
         raise WorkflowContractError(
@@ -2457,11 +2632,10 @@ def validate_artifact_edges(sources: dict[Path, str]) -> None:
 
 
 RELEASE_PLAN_EVIDENCE = (
-    '          if [[ ! "$BEFORE" =~ ^[0-9a-f]{40}$ ]] \\\n'
-    '            || [ "$BEFORE" = 0000000000000000000000000000000000000000 ] \\\n'
-    '            || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then\n'
-    '            echo "release=true" >> "$GITHUB_OUTPUT"\n',
-    '          if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- VERSION; then\n'
+    # Without the tags every push would look unreleased.
+    "          fetch-depth: 0\n          fetch-tags: true\n",
+    """          VERSION="$(tr -d '[:space:]' < VERSION)"\n"""
+    '          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then\n'
     '            echo "release=false" >> "$GITHUB_OUTPUT"\n'
     "          else\n"
     '            echo "release=true" >> "$GITHUB_OUTPUT"\n',
@@ -2472,8 +2646,8 @@ def validate_single_entry(sources: dict[Path, str]) -> None:
     """
     C-7, release half: every push to main enters release.yml, and only release-plan decides.
 
-    Unknown history counts as a release candidate; doubt never costs tests, which hang on
-    nothing.
+    A push releases exactly when VERSION has no tag yet (T-574); doubt never costs tests,
+    which hang on nothing.
     """
 
     build = sources[WORKFLOW_ROOT / "release.yml"]
@@ -2577,7 +2751,7 @@ def validate_publish_selection(sources: dict[Path, str]) -> None:
         '[ "$CONCLUSION" = success ]',
         "is already published",
         "existing draft points at another revision",
-        '--json isDraft --jq .isDraft)" = true ]',
+        '[ "$DRAFT" = true ]',
         "  group: release-publish\n  cancel-in-progress: false\n",
     ):
         if evidence not in publish:
@@ -2954,7 +3128,9 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         sources = _workflow_sources(WORKFLOW_ROOT)
         locked_actions = action_lock(ACTION_LOCK)
         validate_actions(sources, locked_actions)
-        validate_toolchains(sources, toolchain_lock(TOOLCHAIN_LOCK))
+        lock = toolchain_lock(TOOLCHAIN_LOCK)
+        validate_toolchains(sources, lock)
+        validate_brand_tests_run(sources, lock)
         validate_rust_toolchain_steps(sources)
         validate_job_runtime_setups(sources, locked_actions)
         validate_cargo(sources)
@@ -2971,6 +3147,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_full_matrix_switch(sources)
         validate_path_filter(sources)
         validate_frontend_gates_once(sources)
+        validate_contract_steps(sources)
         validate_preflight_coverage(sources)
         validate_test_caches(sources)
         validate_full_matrix_coverage(sources)
@@ -2997,6 +3174,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_write_jobs_need_tests_and_gate(sources)
         validate_dry_run_skips_secrets(sources)
         validate_type_check_extras(sources)
+        validate_desktop_bridge_tests(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)

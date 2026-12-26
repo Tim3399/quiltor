@@ -267,6 +267,73 @@ Umgebungsvariablen:
 | `QUILTOR_PREMIUM_ROLE`            | Rolle für den KI-Assistenten; Standard `premium`            |
 | `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Offene Assistenten-Aufträge je Konto (1–100); Standard `3`  |
 
+### Verbrauchsgrenzen der Server-Engine (ab 3.27)
+
+`QUILTOR_ASSISTANT_LIMITS_FILE` nennt eine JSON-Datei mit den Grenzen, Sperren und Preisen
+der Server-Engine eines gehosteten Quiltor: eine Tages- und eine Monatsgrenze je Konto mit
+einer kleinen Überziehung für einen laufenden Auftrag, eine Annahme- und eine harte Grenze
+für den ganzen Host, gesperrte Konten und Konten mit eigenen Grenzen sowie den Preis jedes
+Modells in Mikrodollar je Million Tokens (1 $ = 1000000 Mikrodollar).
+`assistant-limits.example.json` neben `docker-compose.yml` ist ein Anfang: 0,50 $ am Tag und
+5 $ im Monat je Konto, 0,05 $ Überziehung, neue Aufträge ab 170 $ im Monat auf dem Host
+abgelehnt und laufende bei 180 $ beendet, der Zeitraum beginnt am 4. (UTC), und das
+mitgelieferte lokale Modell kostet 0. Das Format beschreibt
+`contracts/operations/assistant-limits/v1.md`.
+
+- Quiltor sieht vor jeder Prüfung auf die Änderungszeit der Datei und liest sie neu, wenn sie
+  sich geändert hat: Eine neue Grenze, Sperre oder ein neuer Preis gilt ohne Neustart. Ein
+  fehlgeschlagenes Lesen, zum Beispiel wegen einer fehlenden Berechtigung, wird bei jeder
+  Prüfung wiederholt.
+- **Nicht gesetzt:** Nichts wird begrenzt. Aufrufe der Server-Engine werden mit Kosten 0
+  erfasst, und das Log meldet beim Start einmal `assistant.limits_unset`.
+- **Gesetzt, aber beim Start fehlend oder ungültig:** Die Server-Engine wird für jedes
+  gehostete Konto abgelehnt, bis die Datei gültig ist; die Browser-KI funktioniert weiter. Das
+  Log meldet `assistant.limits_unavailable` mit dem Pfad, dem ersten falschen Feld und der
+  Zahl der Fehler.
+- **Ungültig oder fehlend nach einem gültigen Lesen:** Die bisherigen Grenzen, Sperren und
+  Preise bleiben. Das Log meldet `assistant.limits_invalid` einmal je Änderung der Datei. Eine
+  Datei mit einem Fehler wird ganz abgelehnt, ein Tippfehler hebt also nie eine Grenze auf.
+  Auch ein doppelt geschriebener Schlüssel, etwa ein zweiter Eintrag für dasselbe Konto, ist
+  ein Fehler.
+- `host` nur zum Beginn eines Zeitraums ändern: Die Grenzen des Hosts zählen nur Aufrufe
+  unter der aktuellen Bezeichnung, eine neue lässt das Budget des Hosts also wieder bei 0
+  beginnen. Der Verbrauchsbericht warnt, wenn Kosten des laufenden Zeitraums unter einer
+  anderen Bezeichnung stehen.
+- Ein Modell ohne Preiseintrag wird abgelehnt. Beträge stehen ohne Dezimalpunkt.
+- Unter Docker den Ordner der Datei einhängen (zum Beispiel `./config:/config:ro`), nicht die
+  Datei selbst: Ein Editor, der die Datei ersetzt, ließe eine einzeln eingehängte Datei auf
+  der alten stehen.
+
+### Verbrauchsbericht (ab 3.27)
+
+Jeder Aufruf der Server-Engine wird je Konto in `assistant-usage.sqlite3` im Datenordner
+erfasst. Der Bericht zeigt die Konten mit den höchsten Kosten im laufenden Zeitraum, die
+Summe von heute (UTC-Tag), die Summe des Zeitraums je Modell mit ihren Tokens und den Anteil
+jedes Kontos an seiner Monatsgrenze; Konten über 50 % sind mit `*` markiert. Er öffnet die
+Datei nur lesend und kann laufen, während der Server arbeitet:
+
+```bash
+docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
+```
+
+Ohne Docker ist es `quiltor usage report`. Optionen: `--top N` (Standard 10), `--data ORDNER`
+(Standard: der Datenordner des Servers in derselben Umgebung) und `--limits DATEI` (Standard:
+`QUILTOR_ASSISTANT_LIMITS_FILE`). Beträge stehen in Dollar; offene Aufrufe zählen mit ihrer
+Reservierung.
+
+- Exit-Code 0: der Bericht. Ohne Grenzdatei sagt er, dass keine Monatsgrenze gilt.
+- Exit-Code 1, `No usage ledger at …`: Es wurde noch kein Aufruf der Server-Engine erfasst.
+- Exit-Code 2, `Limits file … is missing`, `… cannot be read: …`, `… is larger than …` oder
+  `… is not valid: <Feld>: …`: zuerst die Datei reparieren; ein Server, der damit startet,
+  lehnt die Server-Engine ab.
+
+**Wiederherstellung.** Das Verbrauchsbuch gehört zum Datenordner. Wer den Datenordner aus
+einer älteren Sicherung wiederherstellt, setzt es auf den Stand dieser Sicherung zurück:
+Alle Aufrufe seitdem sind vergessen, und jedes Konto und der Host bekommen diesen Anteil
+ihrer Grenzen zurück. Bis der Zeitraum endet, begrenzen nur die Ausgabegrenzen beim Anbieter
+die Mehrkosten. Wenn möglich, die aktuelle `assistant-usage.sqlite3` behalten und nur den
+Rest wiederherstellen (bei gestopptem Container).
+
 ### Reverse Proxy und Grenzen je Konto (ab 3.26)
 
 | Variable                              | Zweck                                                                                    |

@@ -8,3 +8,8 @@
 # id = "GHSA-xxxx-xxxx-xxxx"
 # ignoreUntil = 2027-01-01
 # reason = "..."
+
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-15
+reason = "No released fix: Pillow 13.0.0 is the latest, the fix comes with 13.1.0. The flaw needs ImageMath divide or modulo on an untrusted image; Quiltor uses no ImageMath and opens only its own icons."

@@ -8,7 +8,7 @@ from datetime import date
 from itertools import pairwise
 from typing import NamedTuple, TypedDict
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, object_rows
 from quiltor.domain.story_world.knowledge import moment_order
 
 
@@ -22,12 +22,6 @@ class _Stop(NamedTuple):
     place_id: object
     moment_id: object
     order: int
-
-
-def _objects(value: object) -> list[JsonObject]:
-    """The objects of a decoded JSON list; a missing list is empty, other items are skipped."""
-
-    return [entry for item in as_array(value) or [] if (entry := as_object(item)) is not None]
 
 
 def _moment_date_diff_days(from_date: object, to_date: object) -> int | None:
@@ -73,9 +67,9 @@ def _date_of(moments_by_id: Mapping[object, JsonObject], moment_id: object) -> o
 
 
 def _presence_issue_entries(figures: Mapping[str, object]) -> list[_Issue]:
-    nodes = _objects(figures.get("nodes"))
-    presence = _objects(figures.get("presence"))
-    timeline = _objects(figures.get("timeline"))
+    nodes = object_rows(figures.get("nodes"))
+    presence = object_rows(figures.get("presence"))
+    timeline = object_rows(figures.get("timeline"))
     moments_by_id = {moment.get("id"): moment for moment in timeline}
     entries: list[_Issue] = []
     for figure in nodes:
@@ -136,10 +130,10 @@ class WorldValidation(TypedDict):
 def validate_world(figures: Mapping[str, object]) -> WorldValidation:
     """Inspect references and duplicates without mutating or repairing the aggregate."""
 
-    nodes = {node.get("id") for node in _objects(figures.get("nodes"))}
-    moments = {moment.get("id") for moment in _objects(figures.get("timeline"))}
-    edges = _objects(figures.get("edges"))
-    presence = _objects(figures.get("presence"))
+    nodes = {node.get("id") for node in object_rows(figures.get("nodes"))}
+    moments = {moment.get("id") for moment in object_rows(figures.get("timeline"))}
+    edges = object_rows(figures.get("edges"))
+    presence = object_rows(figures.get("presence"))
     entries: list[_Issue] = []
     seen: set[tuple[object, ...]] = set()
     for edge in edges:
@@ -165,7 +159,7 @@ def validate_world(figures: Mapping[str, object]) -> WorldValidation:
             )
         seen.add(duplicate_key)
         version_moments: set[object] = set()
-        for version in _objects(edge.get("versions")):
+        for version in object_rows(edge.get("versions")):
             moment_id = version.get("momentId")
             if moment_id not in moments:
                 entries.append(
@@ -194,7 +188,7 @@ def validate_world(figures: Mapping[str, object]) -> WorldValidation:
             "elements": len(nodes),
             "relationships": len(edges),
             "timelineMoments": len(moments),
-            "relationshipStates": sum(len(_objects(edge.get("versions"))) for edge in edges),
+            "relationshipStates": sum(len(object_rows(edge.get("versions"))) for edge in edges),
             "presenceEntries": len(presence),
         },
     }

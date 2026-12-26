@@ -58,10 +58,12 @@ import threading
 import time
 import traceback
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import ExitStack, contextmanager
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+from quiltor import start_stop
 from quiltor.application import (
     ApplicationError,
     PdfRendererError,
@@ -72,6 +74,7 @@ from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
+from quiltor.hosts.web import stop_signals
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
@@ -906,6 +909,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             not code
             or not state
             or not cookie_state
+            # Ours are ASCII; compare_digest raises TypeError for any other text.
+            or not state.isascii()
+            or not cookie_state.isascii()
             or not hmac.compare_digest(state, cookie_state)
         ):
             return self.send_redirect("/?authError=state")
@@ -926,6 +932,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 error_type=type(exc).__name__,
             )
             return self.send_redirect("/?authError=exchange")
+        # Refused before a session exists: creating one may end the account's oldest (T-638).
+        try:
+            self.application.identity.auth.check_token_answer(tokens)
+        except (ValueError, OverflowError) as exc:
+            self.application.observability.logger.event(
+                "warning",
+                "identity.token_exchange_failed",
+                error_type=type(exc).__name__,
+            )
+            return self.send_redirect("/?authError=exchange")
         try:
             session_id = self.application.identity.auth.create_session(
                 str(claims.get("sub", "")),
@@ -939,22 +955,26 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "warning", "identity.login_unavailable", error_type="RuntimeError"
             )
             return self.send_login_unavailable(self.accepted_login_language())
-        # Keep the provider's own tokens on the session. In this deployment the
-        # backup endpoint is guarded by the very issuer this login just went
-        # through, so the access token that came back is already the one that
-        # endpoint asks for -- _backup_token hands it straight on and a hosted
-        # user never sees a second login. Set here rather than passed into
+        # Keep two of the provider's tokens on the session: the refresh token renews
+        # it, the ID token ends it at the provider. The access token is not kept.
+        # Set here rather than passed into the session's creation.
         # The injected identity gateway owns the session store; whether provider
         # tokens are worth keeping is this host's judgement, not the store's.
         # Nobody else can reach the session yet; its cookie goes out below.
         session = self.application.identity.auth.get_session(session_id)
         if session is not None:
-            session = self.application.identity.auth.store_session_tokens(
-                session.session_id,
-                tokens,
-                verified_id_token=str(tokens["id_token"]),
-                verified_claims=claims,
-            )
+            try:
+                session = self.application.identity.auth.store_session_tokens(
+                    session.session_id,
+                    tokens,
+                    verified_id_token=str(tokens["id_token"]),
+                    verified_claims=claims,
+                )
+            except Exception:
+                # A defect stays one (500, http.unhandled), but the browser gets no cookie,
+                # so the session must not outlive this request.
+                self.application.identity.auth.destroy_session(session_id)
+                raise
         if session is not None and not session.roles:
             # Roles come only from the flat `roles` claim of the ID token. Without
             # it every account looks unentitled, so say so once per login. The fix
@@ -1274,7 +1294,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
-        session = self.application.identity.resolve(self)
+        resolve = (
+            self.application.identity.resolve_passive
+            if registration is not None and registration.passive
+            else self.application.identity.resolve
+        )
+        session = resolve(self)
         _note_session(session)
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
@@ -1418,9 +1443,14 @@ class Server(socketserver.ThreadingTCPServer):
     # four tests, a dead port, and a server with nothing wrong with it.
     request_queue_size = 128
 
+    # Set by request_stop, read by the serving loop.
+    stop_requested = False
+
     def __init__(self, server_address, handler_class, application: WebApplication):
         self.application = application
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
+        # The accepted requests that still hold one of those slots.
+        self._slot_holders: set[object] = set()
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
         super().__init__(server_address, handler_class)
 
@@ -1430,6 +1460,16 @@ class Server(socketserver.ThreadingTCPServer):
             # Nobody else binds this port either, an older Quiltor with SO_REUSEADDR included.
             self.socket.setsockopt(socket.SOL_SOCKET, exclusive, 1)
         super().server_bind()
+
+    def request_stop(self, *_signal: object) -> None:
+        """Ask the serving loop to end. Safe as a signal handler: it only sets a flag."""
+        self.stop_requested = True
+
+    def service_actions(self) -> None:
+        # serve_forever calls this every round, between two requests and outside the
+        # handling that logs an exception and serves on (T-451).
+        if self.stop_requested:
+            raise KeyboardInterrupt
 
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
@@ -1448,17 +1488,31 @@ class Server(socketserver.ThreadingTCPServer):
                 pass
             self.shutdown_request(request)
             return
+        self._slot_holders.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
-            self._thread_slots.release()
+        except BaseException as exc:
+            # The handler thread may already run, or even have finished (T-602).
+            self._release_slot(request)
+            # Ctrl+C inside Thread.start() can come out as the RuntimeError of a lock that
+            # was not taken back; socketserver would log that and serve on.
+            if isinstance(exc.__context__, KeyboardInterrupt):
+                raise KeyboardInterrupt from exc
             raise
 
     def process_request_thread(self, request, client_address) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._thread_slots.release()
+            self._release_slot(request)
+
+    def _release_slot(self, request) -> None:
+        """Give back the slot of an accepted request once, whichever thread asks first."""
+        try:
+            self._slot_holders.remove(request)
+        except KeyError:
+            return
+        self._thread_slots.release()
 
     def handle_error(self, request, client_address) -> None:
         """Do not report a browser that walked away as a server error.
@@ -1488,6 +1542,26 @@ class PortUnavailable(SystemExit):
     """The port could not be bound; the desktop tries another one."""
 
 
+@contextmanager
+def _stop_on_signals(server: Server) -> Iterator[None]:
+    """Ctrl+C and SIGTERM (`docker stop`) ask the serving loop to end (T-451).
+
+    The handler raises nothing: an exception would land wherever the main thread is, in the
+    start of a handler thread, in a weak reference callback that drops it or in the cleanup.
+    A further signal therefore does not cut the cleanup short either. A signal that came
+    after the last step boundary of the start is passed on (T-615).
+    """
+    stop_signals.end_watch()
+    previous = stop_signals.catch(server.request_stop)
+    try:
+        if start_stop.asked():
+            server.request_stop()
+        yield
+    finally:
+        stop_signals.restore(previous)
+
+
+@stop_signals.held()
 def run(
     port: int = 8000,
     no_open: bool = False,
@@ -1497,88 +1571,98 @@ def run(
     on_listening: Callable[[], None] = lambda: None,
 ) -> None:
     force_utf8_streams()
-    app = application or build_web_application()
-    try:
-        with app.starting():
-            app.prepare()
-            app.assistant_jobs.prepare_store()
-    except BaseException:
-        app.close()
-        raise
-    url = f"http://localhost:{port}/"
+    app = application
+    browser: threading.Timer | None = None
+    # The server's handler stays until the cleanup is through, so it is left last (T-451).
+    with ExitStack() as server_signals:
+        try:
+            app = app or build_web_application()
+            with app.starting():
+                app.prepare()
+                start_stop.checkpoint()
+                app.assistant_jobs.prepare_store()
+            start_stop.checkpoint()
+            url = f"http://localhost:{port}/"
 
-    print()
-    print(f"  Quiltor · Writing workspace · v{app.version}")
-    print("  " + "─" * 52)
-    print(f"  Address    {url}")
-    # The worlds directory, not a single database file: there is no process-wide
-    # open world any more, so "the" database is not a thing this process has.
-    print(f"  Worlds      {app.application.worlds.worlds_directory}")
-    print(f"  Backups     {app.backups_directory}")
-    # Always printed: there is always an identity, and which one is in force is
-    # the single most useful thing to know about a running instance. Never the
-    # token -- a secret on a terminal is a secret in a scrollback buffer.
-    if app.identity.multi_user:
-        print(f"  Identity    Keycloak ({app.identity.auth.issuer})")
-    else:
-        print("  Identity    local (one user)")
-        if no_open and not getattr(app.identity, "trust_loopback", True):
-            # Nothing was opened, and the port alone no longer signs anyone in (S269-4).
-            print("  Sign-in     open the address with ?token=<token> (see --print-token)")
-    if print_token:
-        # Only ever on request (--print-token), and only for this process: the
-        # token dies with it, so a copied line is not a lasting credential.
-        token = getattr(app.identity, "token", "")
-        print(
-            f"  Token       {token}"
-            if token
-            else "  Token       — this instance has no local identity"
-        )
-    print("  Stop        Ctrl+C")
-    print("  " + "─" * 52)
-    print()
+            print()
+            print(f"  Quiltor · Writing workspace · v{app.version}")
+            print("  " + "─" * 52)
+            print(f"  Address    {url}")
+            # The worlds directory, not a single database file: there is no process-wide
+            # open world any more, so "the" database is not a thing this process has.
+            print(f"  Worlds      {app.application.worlds.worlds_directory}")
+            print(f"  Backups     {app.backups_directory}")
+            # Always printed: there is always an identity, and which one is in force is
+            # the single most useful thing to know about a running instance. Never the
+            # token -- a secret on a terminal is a secret in a scrollback buffer.
+            if app.identity.multi_user:
+                print(f"  Identity    Keycloak ({app.identity.auth.issuer})")
+            else:
+                print("  Identity    local (one user)")
+                if no_open and not getattr(app.identity, "trust_loopback", True):
+                    # Nothing was opened, and the port alone no longer signs anyone in (S269-4).
+                    print("  Sign-in     open the address with ?token=<token> (see --print-token)")
+            if print_token:
+                # Only ever on request (--print-token), and only for this process: the
+                # token dies with it, so a copied line is not a lasting credential.
+                token = getattr(app.identity, "token", "")
+                print(
+                    f"  Token       {token}"
+                    if token
+                    else "  Token       — this instance has no local identity"
+                )
+            print("  Stop        Ctrl+C")
+            print("  " + "─" * 52)
+            print()
 
-    if not no_open:
-        # Opened with a one-time open code, never the process token (S269-4, F-269-11):
-        # the launched browser's command line is visible to every account on the
-        # machine, and the code is spent on the first request and short-lived anyway.
-        # --print-token is there for whoever needs the token itself.
-        opened = url
-        if not getattr(app.identity, "trust_loopback", True):
-            issue = getattr(app.identity, "issue_open_code", None)
-            code = str(issue()) if callable(issue) else ""
-            opened = f"{url}?code={quote(code, safe='')}"
-        threading.Timer(0.6, lambda: webbrowser.open(opened)).start()
+            if not no_open:
+                # Opened with a one-time open code, never the process token (S269-4, F-269-11):
+                # the launched browser's command line is visible to every account on the
+                # machine, and the code is spent on the first request and short-lived anyway.
+                # --print-token is there for whoever needs the token itself.
+                opened = url
+                if not getattr(app.identity, "trust_loopback", True):
+                    issue = getattr(app.identity, "issue_open_code", None)
+                    code = str(issue()) if callable(issue) else ""
+                    opened = f"{url}?code={quote(code, safe='')}"
+                browser = threading.Timer(0.6, lambda: webbrowser.open(opened))
+                browser.start()
 
-    try:
-        # Defaults to loopback-only, matching the local single-user tool's security
-        # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
-        # loopback interface isn't reachable through Docker's port forwarding at all
-        # — the reverse proxy in front of it is what actually restricts exposure.
-        httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
-    except OSError as exc:
-        print(f"  ! Port {port} is unavailable ({exc}).")
-        print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
-        app.close()
-        raise PortUnavailable(1) from None
-    except BaseException:
-        app.close()
-        raise
-    try:
-        with httpd as listening:
-            # Only a process that has its port touches jobs an earlier one left (T-437).
             try:
-                app.assistant_jobs.start()
-            except (OSError, sqlite3.Error) as exc:
-                print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
-                sys.exit(1)
-            app.sweep_staging()
-            on_listening()
-            listening.serve_forever()
-    except KeyboardInterrupt:
-        print("\n  Stopped. Your work is stored in data/\n")
-    finally:
-        app.close()
+                # Defaults to loopback-only, matching the local single-user tool's security
+                # posture. The Docker image sets QUILTOR_HOST=0.0.0.0 because a container's
+                # loopback interface isn't reachable through Docker's port forwarding at all
+                # — the reverse proxy in front of it is what actually restricts exposure.
+                httpd = Server((os.environ.get("QUILTOR_HOST", "127.0.0.1"), port), Handler, app)
+            except OSError as exc:
+                print(f"  ! Port {port} is unavailable ({exc}).")
+                print(f"  ! Try:  python3 apps/web/server.py {port + 1}")
+                raise PortUnavailable(1) from None
+            with httpd as listening:
+                start_stop.checkpoint()
+                # Only a process that has its port touches jobs an earlier one left (T-437).
+                try:
+                    app.assistant_jobs.start()
+                except (OSError, sqlite3.Error) as exc:
+                    print(f"  ! The assistant queue could not be opened ({type(exc).__name__}).")
+                    sys.exit(1)
+                start_stop.checkpoint()
+                app.sweep_staging()
+                on_listening()
+                server_signals.enter_context(_stop_on_signals(httpd))
+                listening.serve_forever()
+        except start_stop.StartStopped:
+            stop_signals.let_the_stop_run()
+            if browser is not None:
+                browser.cancel()
+            stop_signals.report_stopped()
+        except KeyboardInterrupt:
+            if browser is not None:
+                browser.cancel()
+            stop_signals.report_stopped()
+        finally:
+            if app is not None:
+                app.close()
 
 
 def main(*, application: WebApplication | None = None) -> None:

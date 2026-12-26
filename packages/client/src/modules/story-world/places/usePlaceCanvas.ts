@@ -233,6 +233,9 @@ export function usePlaceCanvas({
   // a view that opens on it, or rests there, has nothing new to say.
   const [edgeArrival, setMapEdgeReached] = useState(false);
   const wasAtMapEdge = useRef(false);
+  // True while the fit that frames an entered level moves the view: landing on the edge that way
+  // is where the view opens, not an arrival the user made (T-572).
+  const fitting = useRef(false);
   // Without a bound there is no edge: the hint is derived away rather than reset
   // from an effect, and the arrival memory starts over.
   const edgeExists = boundToGround && minZoom !== undefined;
@@ -586,16 +589,18 @@ export function usePlaceCanvas({
     // Capped at life size: fitting to a single card would otherwise magnify it
     // until the level around it is gone, which is the opposite of framing.
     // The lower edge keeps clear of the minimap: a fit that framed the far corner of a level
-    // put a whole opened-out map under it (T-379).
+    // put a whole opened-out map under it (T-379). Held to the ground the sheet is the whole
+    // view and fills it, so there is no corner to keep clear: reserving the strip there only
+    // slid the sheet up and showed its lower edge (T-572).
     () => {
-      const reserve = minimapFitReserve();
+      const reserve = ground && boundToGround ? 0 : minimapFitReserve();
       return {
         padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12,
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };
     },
-    [fitTargets],
+    [fitTargets, ground, boundToGround],
   );
   const latestFitOptionsRef = useLatest(fitViewOptions);
 
@@ -621,7 +626,10 @@ export function usePlaceCanvas({
     if (!pendingFit || (nodes.length === 0 && maps.length === 0)) return;
     const settle = window.setTimeout(() => {
       setPendingFit(false);
-      flow.current?.fitView(latestFitOptionsRef.current);
+      fitting.current = true;
+      Promise.resolve(flow.current?.fitView(latestFitOptionsRef.current)).finally(() => {
+        fitting.current = false;
+      });
     }, 60);
     return () => window.clearTimeout(settle);
   }, [nodes, maps.length]);
@@ -794,7 +802,7 @@ export function usePlaceCanvas({
     onMove: (viewport) => {
       const zoom = Math.round(viewport.zoom * 10_000) / 10_000;
       const atEdge = atMapEdge(zoom, minZoom);
-      if (atEdge && !wasAtMapEdge.current) setMapEdgeReached(true);
+      if (atEdge && !wasAtMapEdge.current && !fitting.current) setMapEdgeReached(true);
       if (!atEdge) setMapEdgeReached(false);
       wasAtMapEdge.current = atEdge;
       setViewportZoom((current) => (current === zoom ? current : zoom));

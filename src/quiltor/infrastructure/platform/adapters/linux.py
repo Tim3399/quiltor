@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
-from quiltor.infrastructure.platform.constants import APP_NAME
+from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UNREADABLE
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
@@ -69,13 +69,34 @@ def process_start(pid: int) -> str | None:
         stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
         # Field 22 of stat (start time in clock ticks) is the 20th after `comm`.
         return stat.rsplit(")", 1)[-1].split()[19]
-    return _ps_start(pid)
+    return ps_start(pid)
 
 
-def _ps_start(pid: int) -> str | None:
-    started = subprocess.run(
-        ["ps", "-o", "lstart=", "-p", str(pid)], capture_output=True, text=True, check=False
-    ).stdout.strip()
+def process_start_unpinned(pid: int) -> str | None:
+    """The start as 3.26.3 read it from `ps`; None where /proc gives the token."""
+    if Path("/proc/self/stat").exists():
+        return None
+    return run_ps(pid, "ps", None)
+
+
+def ps_start(pid: int, program: str = "ps") -> str | None:
+    """The start `ps` reports, on every POSIX system; None when the process is gone."""
+    # `lstart` is local time in the locale's words: pin both, so every process reads the same.
+    return run_ps(pid, program, {**os.environ, "LC_ALL": "C", "TZ": "UTC"})
+
+
+def run_ps(pid: int, program: str, env: dict[str, str] | None) -> str | None:
+    """`ps lstart` of `pid` with `env`, the caller's own when None."""
+    try:
+        started = subprocess.run(
+            [program, "-o", "lstart=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+            env=env,
+        ).stdout.strip()
+    except OSError:  # not startable: nothing is known about the process
+        return PROCESS_START_UNREADABLE
     return started or None
 
 

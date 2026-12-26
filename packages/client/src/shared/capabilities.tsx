@@ -30,7 +30,7 @@ export function installAllowed(
   return flag ?? legacyInstallable ?? true;
 }
 
-/** Flags of the signed-in session, re-read on the status tick (T-102 D). A flag
+/** Flags of the signed-in session, re-read on the author's actions (T-102 D, D-722). A flag
  * the server did not send stays undefined; fall back to what the status says. */
 export type UserCapabilities = { serverAi?: boolean };
 

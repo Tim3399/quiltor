@@ -8,7 +8,6 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from itertools import pairwise
 from typing import Any
 from xml.sax.saxutils import escape
 
@@ -17,13 +16,14 @@ from quiltor.application.manuscript_export import (
     InvalidExportContent,
     word_count,
 )
-from quiltor.infrastructure.exporting._utf16 import _python_indexes, _utf16_boundary, _utf16_len
-from quiltor.infrastructure.exporting.docx import ExportChapter
+from quiltor.infrastructure.exporting._manuscript import (
+    ExportChapter,
+    formatted_runs,
+    marked_paragraphs,
+    validate_text,
+    validated_chapters,
+)
 
-MAX_CHAPTERS = 10_000
-MAX_PARAGRAPHS = 100_000
-MAX_TEXT_CHARS = 10_000_000
-MAX_MARKS = 500_000
 MAX_CONTENT_DOCUMENT_BYTES = 16 * 1024 * 1024
 MAX_EXPANDED_BYTES = 32 * 1024 * 1024
 MAX_XML_NODES = 500_000
@@ -56,7 +56,7 @@ def serialize_epub(
     options = options or EpubExportOptions()
     if not isinstance(options, EpubExportOptions):
         raise InvalidExportContent("EPUB export options are invalid.")
-    normalized = _chapters(chapters)
+    normalized = validated_chapters(chapters, "EPUB")
     title, author, language, identifier, modified = _options(options, normalized)
 
     budget = _PackageBudget()
@@ -95,43 +95,6 @@ def serialize_epub(
     )
 
 
-def _chapters(value: Any) -> tuple[ExportChapter, ...]:
-    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
-        raise InvalidExportContent("EPUB chapters must be an ordered sequence.")
-    if not value:
-        raise InvalidExportContent("At least one chapter is required for EPUB export.")
-    if len(value) > MAX_CHAPTERS:
-        raise ExportLimitExceeded("The EPUB export contains too many chapters.")
-    result = []
-    text_chars = paragraphs = mark_count = 0
-    for item in value:
-        if isinstance(item, ExportChapter):
-            chapter = item
-        elif isinstance(item, Mapping) and {"title", "body"} <= set(item):
-            chapter = ExportChapter(item["title"], item["body"], item.get("marks", ()))
-        else:
-            raise InvalidExportContent("An EPUB chapter is invalid.")
-        if not isinstance(chapter.title, str) or not isinstance(chapter.body, str):
-            raise InvalidExportContent("EPUB chapter text must be a string.")
-        _validate_text(chapter.title)
-        _validate_text(chapter.body)
-        text_chars += len(chapter.title) + len(chapter.body)
-        paragraphs += 1 + len(chapter.body.split("\n\n"))
-        if text_chars > MAX_TEXT_CHARS:
-            raise ExportLimitExceeded("The EPUB export contains too much text.")
-        if paragraphs > MAX_PARAGRAPHS:
-            raise ExportLimitExceeded("The EPUB export contains too many paragraphs.")
-        if isinstance(chapter.marks, (str, bytes)) or not isinstance(chapter.marks, Sequence):
-            raise InvalidExportContent("EPUB marks must be an ordered sequence.")
-        mark_count += len(chapter.marks)
-        if mark_count > MAX_MARKS:
-            raise ExportLimitExceeded("The EPUB export contains too many marks.")
-        result.append(
-            ExportChapter(chapter.title, chapter.body, _marks(chapter.body, chapter.marks))
-        )
-    return tuple(result)
-
-
 def _options(
     options: EpubExportOptions, chapters: tuple[ExportChapter, ...]
 ) -> tuple[str, str, str, str, str]:
@@ -147,7 +110,7 @@ def _options(
     ):
         raise InvalidExportContent("EPUB export options are invalid.")
     for value in (options.title, options.author, options.language):
-        _validate_text(value)
+        validate_text(value, "EPUB")
     if options.identifier is not None:
         if (
             not isinstance(options.identifier, str)
@@ -155,7 +118,7 @@ def _options(
             or len(options.identifier) > 256
         ):
             raise InvalidExportContent("EPUB export options are invalid.")
-        _validate_text(options.identifier)
+        validate_text(options.identifier, "EPUB")
         identifier = options.identifier
     else:
         identifier = _content_identifier(chapters, options)
@@ -190,51 +153,6 @@ def _content_identifier(chapters: tuple[ExportChapter, ...], options: EpubExport
     }
     encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
     return f"urn:sha256:{hashlib.sha256(encoded).hexdigest()}"
-
-
-def _validate_text(value: str) -> None:
-    for character in value:
-        codepoint = ord(character)
-        if (
-            character == "\r"
-            or (codepoint < 0x20 and character not in {"\t", "\n"})
-            or 0xD800 <= codepoint <= 0xDFFF
-            or codepoint in {0xFFFE, 0xFFFF}
-        ):
-            raise InvalidExportContent("EPUB text contains an unrepresentable character.")
-
-
-def _marks(text: str, value: Sequence[Any]) -> tuple[dict[str, Any], ...]:
-    encoded = text.encode("utf-16-le")
-    length = len(encoded) // 2
-    by_kind: dict[str, list[tuple[int, int]]] = {"bold": [], "italic": []}
-    for mark in value:
-        if not isinstance(mark, Mapping) or set(mark) != {"from", "to", "kind"}:
-            raise InvalidExportContent("An EPUB mark is invalid.")
-        start, end, kind = mark["from"], mark["to"], mark["kind"]
-        if (
-            type(start) is not int
-            or type(end) is not int
-            or not isinstance(kind, str)
-            or kind not in by_kind
-            or start < 0
-            or start >= end
-            or end > length
-            or not _utf16_boundary(encoded, start)
-            or not _utf16_boundary(encoded, end)
-        ):
-            raise InvalidExportContent("An EPUB mark range is invalid.")
-        by_kind[kind].append((start, end))
-    result = []
-    for kind in ("bold", "italic"):
-        merged: list[list[int]] = []
-        for start, end in sorted(by_kind[kind]):
-            if merged and start <= merged[-1][1]:
-                merged[-1][1] = max(merged[-1][1], end)
-            else:
-                merged.append([start, end])
-        result.extend({"from": start, "to": end, "kind": kind} for start, end in merged)
-    return tuple(result)
 
 
 class _PackageBudget:
@@ -287,20 +205,10 @@ def _chapter_document(
     )
     budget.add_fragment(opening, 8)
     parts = [opening]
-    marks_by_kind = {
-        kind: [mark for mark in chapter.marks if mark["kind"] == kind]
-        for kind in ("bold", "italic")
-    }
-    mark_indexes = {"bold": 0, "italic": 0}
-    offset = 0
-    paragraphs = chapter.body.split("\n\n")
-    for paragraph_index, paragraph in enumerate(paragraphs):
-        end = offset + _utf16_len(paragraph)
-        paragraph_marks = _marks_in_range(marks_by_kind, mark_indexes, offset, end)
-        rendered = "<p>" + _inline_content(paragraph, paragraph_marks, budget) + "</p>"
+    for paragraph, marks in marked_paragraphs(chapter):
+        rendered = "<p>" + _inline_content(paragraph, marks, budget) + "</p>"
         budget.add_fragment("<p></p>", 1)
         parts.append(rendered)
-        offset = end + (2 if paragraph_index < len(paragraphs) - 1 else 0)
     closing = "</section></body></html>"
     budget.add_fragment(closing)
     parts.append(closing)
@@ -309,56 +217,10 @@ def _chapter_document(
     return payload
 
 
-def _marks_in_range(
-    marks_by_kind: Mapping[str, Sequence[Mapping[str, Any]]],
-    indexes: dict[str, int],
-    start: int,
-    end: int,
-) -> tuple[dict[str, Any], ...]:
-    result = []
-    for kind in ("bold", "italic"):
-        marks = marks_by_kind[kind]
-        at = indexes[kind]
-        while at < len(marks) and marks[at]["to"] <= start:
-            at += 1
-        indexes[kind] = at
-        while at < len(marks) and marks[at]["from"] < end:
-            mark = marks[at]
-            result.append(
-                {
-                    "from": max(mark["from"], start) - start,
-                    "to": min(mark["to"], end) - start,
-                    "kind": kind,
-                }
-            )
-            if mark["to"] > end:
-                break
-            at += 1
-        indexes[kind] = at
-    return tuple(result)
-
-
 def _inline_content(text: str, marks: Sequence[Mapping[str, Any]], budget: _PackageBudget) -> str:
-    boundaries = {0, _utf16_len(text)}
-    for mark in marks:
-        boundaries.update((mark["from"], mark["to"]))
-    indexes = _python_indexes(text, boundaries)
-    marks_by_kind = {
-        kind: [mark for mark in marks if mark["kind"] == kind] for kind in ("bold", "italic")
-    }
-    mark_indexes = {"bold": 0, "italic": 0}
     result = []
-    for start, end in pairwise(sorted(boundaries)):
-        active = set()
-        for kind in ("bold", "italic"):
-            candidates = marks_by_kind[kind]
-            at = mark_indexes[kind]
-            while at < len(candidates) and candidates[at]["to"] <= start:
-                at += 1
-            mark_indexes[kind] = at
-            if at < len(candidates) and candidates[at]["from"] <= start < candidates[at]["to"]:
-                active.add(kind)
-        value = _escaped_text(text[indexes[start] : indexes[end]])
+    for piece, active in formatted_runs(text, marks):
+        value = _escaped_text(piece)
         if "italic" in active:
             value = f"<em>{value}</em>"
         if "bold" in active:

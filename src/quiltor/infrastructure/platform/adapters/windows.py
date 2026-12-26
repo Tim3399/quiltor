@@ -163,6 +163,11 @@ def in_os_app_package() -> bool:
         return False
 
 
+def process_start_unpinned(pid: int) -> str | None:
+    """Only a token from `ps` ever depended on the reader's settings."""
+    return None
+
+
 def process_start(pid: int) -> str | None:
     """The creation time kernel32 reports; None once the process has exited."""
     if sys.platform != "win32":

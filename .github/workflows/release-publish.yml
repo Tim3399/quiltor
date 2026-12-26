@@ -183,12 +183,30 @@ jobs:
               || { echo "::error::verified release file disappeared: $file"; exit 1; }
             ASSETS+=("release-assets/$file")
           done <<< "$FILES"
-          if gh release view "v$VERSION" >/dev/null 2>&1; then
-            [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ] \
-              || { echo "::error::v$VERSION is already published"; exit 1; }
-            [ "$(git rev-list -n 1 "v$VERSION")" = "$BUILD_SHA" ] \
+          # Listed over REST, stopping on any error: `gh release view` fails alike for "no release"
+          # and for a lookup that did not work, and that would create a second draft.
+          LISTING="$(gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"v$VERSION\") | [.id, .draft, .target_commitish] | @tsv")" \
+            || { echo "::error::cannot list the releases"; exit 1; }
+          if [ -n "$LISTING" ]; then
+            [[ "$LISTING" != *$'\n'* ]] \
+              || { echo "::error::more than one release is named v$VERSION"; exit 1; }
+            IFS=$'\t' read -r ID DRAFT TARGET <<<"$LISTING"
+            [ "$DRAFT" = true ] || { echo "::error::v$VERSION is already published"; exit 1; }
+            # A draft has no tag until it is published, so its target names the revision. A
+            # tag that exists already wins over the target, as it does on publication.
+            REVISION="$(git rev-parse -q --verify "refs/tags/v$VERSION^{commit}" || echo "$TARGET")"
+            [ "$REVISION" = "$BUILD_SHA" ] \
               || { echo "::error::existing draft points at another revision"; exit 1; }
             gh release upload "v$VERSION" --clobber "${ASSETS[@]}"
+            # Only files of the verified manifest may be published with it.
+            NAMES="$(gh api --paginate "repos/${{ github.repository }}/releases/$ID/assets?per_page=100" \
+              --jq '.[].name')"
+            EXPECTED="$(printf '%s\n' "${ASSETS[@]##*/}")"
+            while IFS= read -r name; do
+              grep -qxF -- "$name" <<<"$EXPECTED" \
+                || { echo "::error::the draft holds a file outside the manifest: $name"; exit 1; }
+            done <<<"$NAMES"
           else
             # Notes start at the previous app tag; left to GitHub they would start at the
             # latest release, which may be a writing-data release.
@@ -212,6 +230,21 @@ jobs:
             || { echo "::error::main moved to $MAIN_SHA before publication"; exit 1; }
           python distribution/tooling/previous_release.py \
             --check-not-older --current-version "$VERSION"
+          # Publication keeps an existing tag and ignores the draft's target, and the checkout
+          # does not know a tag that was pushed after it. Read it before anything is promoted,
+          # and again before publication, because the promotion takes a while.
+          require_tag_on_build() {
+            TAG="$(gh api "repos/${{ github.repository }}/git/matching-refs/tags/v$VERSION" \
+              --jq ".[] | select(.ref == \"refs/tags/v$VERSION\") | .object | [.type, .sha] | @tsv")"
+            if [ -n "$TAG" ]; then
+              IFS=$'\t' read -r TYPE TAG_SHA <<<"$TAG"
+              [ "$TYPE" != tag ] \
+                || TAG_SHA="$(gh api "repos/${{ github.repository }}/git/tags/$TAG_SHA" --jq .object.sha)"
+              [ "$TAG_SHA" = "$BUILD_SHA" ] \
+                || { echo "::error::v$VERSION is tagged on another revision"; exit 1; }
+            fi
+          }
+          require_tag_on_build
           while IFS=$'\t' read -r NAME ROLE IMAGE DIGEST; do
             REPOSITORY="${IMAGE%@sha256:*}"
             [ "$REPOSITORY" != "$IMAGE" ] \
@@ -224,4 +257,5 @@ jobs:
               -t "$REPOSITORY:latest" \
               "$IMAGE"
           done < <(python distribution/tooling/release_manifest.py images --manifest release-assets/release-manifest.json)
-          gh release edit "v$VERSION" --draft=false --latest
+          require_tag_on_build
+          gh release edit "v$VERSION" --draft=false --latest --target "$BUILD_SHA"

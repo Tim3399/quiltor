@@ -1,19 +1,29 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import {
+  capabilitiesStub,
+  DRAFT,
+  documents,
+  ended,
+  mockServerAhead,
+  renderApp,
+  saved,
+  TypingSurface,
+  type TypingSurfaceProps,
+  themeStub,
+  useOpenedWorld,
+} from "./Application.testSupport";
 import {
   DRAFT_LIFETIME_MS,
   type DraftHolder,
   keepPageDraft,
   listDrafts,
+  readSeen,
   type SaveMark,
-  wasSeen,
 } from "./draftStore";
 import { draftKeys } from "./draftTestSupport";
 import type { useHistoryState } from "./useHistoryState";
@@ -59,9 +69,7 @@ vi.mock("./useHistoryState", async (original) => {
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
     session.load = load;
-    useEffect(() => {
-      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
-    }, [load]);
+    useOpenedWorld(load);
     return {
       worlds: [{ id: "world-b", title: "Zweite Welt" }],
       world: { id: "world-a", title: "Welt" },
@@ -81,78 +89,27 @@ vi.mock("../shell/useShellStatus", () => ({
   }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance: { multiUser: true, signOut: true, deviceSync: true, ...capabilities.more },
-  }),
+  useCapabilities: () => capabilitiesStub(capabilities.more),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
-    manuscript,
-    manuscriptHistory,
     figureHistory,
-    documentsReady,
-  }: {
-    manuscript: Manuscript;
-    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
+    ...props
+  }: TypingSurfaceProps & {
     figureHistory: ReturnType<typeof useHistoryState<FigureState>>;
-    documentsReady: boolean;
-  }) =>
-    documentsReady ? (
-      <>
-        <button
-          type="button"
-          onClick={() =>
-            manuscriptHistory.change({
-              ...manuscript,
-              chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
-            })
-          }
-        >
-          {manuscript.chapters[0].body}
-        </button>
-        <button type="button" onClick={() => figureHistory.change({ nodes: [], edges: [] })}>
-          Figur
-        </button>
-      </>
-    ) : (
-      <p role="status">Kapitel lädt …</p>
-    ),
+  }) => (
+    <TypingSurface {...props}>
+      <button type="button" onClick={() => figureHistory.change({ nodes: [], edges: [] })}>
+        Figur
+      </button>
+    </TypingSurface>
+  ),
 }));
-
-function documents(body: string): LoadedWorldDocuments {
-  return {
-    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
-    figures: { nodes: [], edges: [] },
-    storyboards: { boards: [], nodes: [], edges: [] },
-    orphanedMentions: 0,
-  };
-}
 
 const ADA: DraftHolder = { kind: "user", sub: "ada" };
 /** The list of the drafts an offer or the notice has shown, for ADA. */
 const SHOWN = "quiltor.draft.v2:shown:user:ada";
-const DRAFT = { chapters: [{ id: "chapter-1", title: "Eins", body: "Entwurf", note: "" }] };
-const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
-const ended = () =>
-  new ApplicationGatewayError("Bitte melde dich an, um fortzufahren.", "auth.unauthenticated", {
-    category: "unauthorized",
-  });
-
-function renderApp() {
-  return render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
-}
 
 const lost = () => new NetworkFailure("Keine Antwort.", new TypeError("Failed to fetch"));
 const conflict = () =>
@@ -195,22 +152,7 @@ beforeEach(() => {
   shell.account = { sub: "ada", email: "ada@example.org" };
   shell.holder = { kind: "user", sub: "ada" };
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const application = quiltorClient.application;
-  vi.spyOn(application.storyWorld, "save").mockResolvedValue(saved);
-  vi.spyOn(application.storyboards, "save").mockResolvedValue(saved);
-  vi.spyOn(application.manuscript, "revision").mockReturnValue(4);
-  vi.spyOn(application.manuscript, "peek").mockResolvedValue({
-    document: documents("Serverstand").manuscript,
-    revision: 5,
-  });
-  vi.spyOn(application.storyWorld, "peek").mockResolvedValue({
-    document: { nodes: [], edges: [] },
-    revision: 1,
-  });
-  vi.spyOn(application.storyboards, "peek").mockResolvedValue({
-    document: { boards: [], nodes: [], edges: [] },
-    revision: 1,
-  });
+  mockServerAhead();
 });
 
 afterEach(() => {
@@ -532,6 +474,32 @@ describe("taking a draft over", () => {
   });
 });
 
+describe("taking a draft over when the session has ended (T-460)", () => {
+  // The sentence the offer shows says where to sign in: a new tab on the web, again on the spot
+  // in the desktop window, whose button reopens the session in place.
+  it.each([
+    [
+      "the web",
+      false,
+      "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
+    ],
+    [
+      "the desktop window",
+      true,
+      "Deine Anmeldung ist abgelaufen. Melde dich erneut an, dein Text bleibt hier erhalten.",
+    ],
+  ])("tells %s where to sign in, and keeps the draft", async (_host, inPlace, sentence) => {
+    earlier();
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(inPlace);
+    vi.spyOn(quiltorClient.application.manuscript, "saveExpected").mockRejectedValue(ended());
+    renderApp();
+    await adopt();
+
+    expect(await screen.findByText(sentence)).toBeVisible();
+    expect(drafts()).toHaveLength(1);
+  });
+});
+
 describe("what is promised without a connection", () => {
   const KEPT = "Deine letzten Änderungen liegen als Entwurf in diesem Browser.";
 
@@ -794,7 +762,7 @@ describe("an expired draft (T-528)", () => {
     earlier({ savedAt: old() });
     renderApp();
     await offer();
-    expect(wasSeen(ADA, listDrafts(ADA)[0].key)).toBe(true);
+    expect(listDrafts(ADA)[0].key in readSeen(ADA)).toBe(true);
     expect(
       screen.getByText("Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht."),
     ).toBeVisible();
@@ -900,6 +868,9 @@ describe("a takeover that is not answered (T-427-3)", () => {
       session.load?.(documents("Woanders"), { worldId: "world-b", generation: 2, source: "open" }),
     );
     await soon();
+    // The session still shows world A: the other world's documents are not put on its screen.
+    expect(screen.queryByRole("button", { name: "Woanders" })).toBeNull();
+    expect(screen.getByText(/^Kapitel l/)).toBeInTheDocument();
     expect(notice()?.textContent ?? "").not.toContain(LATE);
   });
 

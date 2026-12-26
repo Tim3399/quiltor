@@ -997,16 +997,29 @@ describe("active expanded map chrome", () => {
     expect(flowInstance.fitView).toHaveBeenCalledOnce();
   });
 
-  it("keeps the fitted level clear of the minimap on a desktop-wide canvas (T-379)", async () => {
-    // The test environment reports a wide desktop canvas with a pointer, as at 1440px.
+  it("fits a level held to its map across the whole canvas, with no strip kept for the minimap (T-572)", async () => {
+    // The map's sheet is the world and fills the canvas: a strip kept free below it slid the
+    // sheet up and showed its lower edge. The test environment reports a wide desktop canvas.
     flowInstance.fitView.mockClear();
     render(
       <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Weltkarte öffnen" }));
     await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledOnce());
+    expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({ padding: 0.12, maxZoom: 1 });
+  });
+
+  it("keeps the root level, which holds a map but has none of its own, clear of the minimap (T-379)", async () => {
+    flowInstance.fitView.mockClear();
+    render(
+      <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Weltkarte öffnen" }));
+    await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("button", { name: "Welt" }));
+    await waitFor(() => expect(flowInstance.fitView).toHaveBeenCalledTimes(2));
     // The minimap's 150px, its 14px inset and the 10px gap stay below what is framed.
-    expect(flowInstance.fitView.mock.calls[0][0]).toMatchObject({
+    expect(flowInstance.fitView.mock.calls[1][0]).toMatchObject({
       padding: { x: 0.12, top: 0.12, bottom: "174px" },
     });
   });

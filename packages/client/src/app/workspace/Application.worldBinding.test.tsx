@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import { loadVersionsDialog } from "../../modules/history";
 import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
-import { App } from "../Application";
+import { deferred } from "../../test/deferred";
+import { capabilitiesStub, renderApp, themeStub } from "./Application.testSupport";
 import type { useHistoryState } from "./useHistoryState";
 
 const shell = vi.hoisted(() => ({ syncAvailable: true as boolean | null }));
@@ -17,21 +17,12 @@ vi.mock("../shell/useShellStatus", () => ({
 }));
 // Device sync comes from the capabilities since T-102; null is "not answered yet".
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance:
-      shell.syncAvailable === null
-        ? null
-        : { multiUser: true, signOut: true, deviceSync: shell.syncAvailable },
-  }),
+  useCapabilities: () =>
+    shell.syncAvailable === null
+      ? { instance: null }
+      : capabilitiesStub({ deviceSync: shell.syncAvailable }),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
     manuscript,
@@ -67,14 +58,6 @@ vi.mock("./WorkspaceSurface", () => ({
 
 const worldA = { id: "world-a", title: "Welt A", backupUrl: "", updated: "2026-10-31T10:00:00Z" };
 const worldB = { id: "world-b", title: "Welt B", backupUrl: "", updated: "2026-10-31T10:05:00Z" };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 // Time passes on a virtual clock (T-475). The autosave debounce (800 ms) and the pauses that
 // prove "nothing was saved" used to be slept in real time, which was 2 to 3.6 s of a test that
@@ -144,11 +127,7 @@ afterEach(() => {
 describe("documents stay bound to the world they were loaded for", () => {
   it("never saves a closed world's undo into the next world (P-R2)", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Welt A – Welt öffnen" }));
     fireEvent.click(await screen.findByRole("button", { name: "Anfang in A" }));
     await wait(1000);
@@ -181,11 +160,7 @@ describe("documents stay bound to the world they were loaded for", () => {
 });
 
 async function openWorldAndSaveOnce() {
-  render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
+  renderApp();
   fireEvent.click(await screen.findByRole("button", { name: "Welt A – Welt öffnen" }));
   fireEvent.click(await screen.findByRole("button", { name: "Anfang in A" }));
   await wait(1000);
@@ -397,11 +372,7 @@ describe("a server without device sync (D-61)", () => {
   ] as const) {
     it(`offers no sync tab, command or address field while it ${label}`, async () => {
       shell.syncAvailable = value;
-      render(
-        <I18nProvider>
-          <App />
-        </I18nProvider>,
-      );
+      renderApp();
       fireEvent.click(await screen.findByRole("button", { name: "Neue Welt" }));
       expect(await screen.findByLabelText("Titel der Welt oder des Buches")).toBeVisible();
       expect(screen.queryByLabelText("Cloud-Backup (optional)")).not.toBeInTheDocument();
@@ -418,11 +389,7 @@ describe("a server without device sync (D-61)", () => {
   }
 
   it("offers the address field when it syncs", async () => {
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Neue Welt" }));
     expect(await screen.findByLabelText("Cloud-Backup (optional)")).toBeVisible();
   });
@@ -438,11 +405,7 @@ describe("a world opened from the address (P-URL)", () => {
         retryable: true,
       }),
     );
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Anfang in A" }));
     await wait(1000);
     fireEvent.click(await screen.findByRole("button", { name: "Entwurf retten" }));

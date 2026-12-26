@@ -1,13 +1,20 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
-import type { Manuscript } from "../../modules/manuscript";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import {
+  capabilitiesStub,
+  DRAFT,
+  ended,
+  mockServerAhead,
+  renderApp,
+  saved,
+  TypingSurface,
+  type TypingSurfaceProps,
+  themeStub,
+  useOpenedWorld,
+} from "./Application.testSupport";
 import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
-import type { useHistoryState } from "./useHistoryState";
 
 // T-58 P7b: the session ends while the author types. Nothing typed may be lost.
 
@@ -26,9 +33,7 @@ vi.mock("../world/useWorldSession", () => ({
     hasUnsavedChanges: () => boolean,
   ) => {
     leaving.hasUnsavedChanges = hasUnsavedChanges;
-    useEffect(() => {
-      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
-    }, [load]);
+    useOpenedWorld(load);
     return {
       worlds: [],
       world: { id: "world-a", title: "Welt" },
@@ -48,94 +53,21 @@ vi.mock("../shell/useShellStatus", () => ({
   }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance: { multiUser: true, signOut: true, deviceSync: true },
-  }),
+  useCapabilities: () => capabilitiesStub(),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
-  WorkspaceSurface: ({
-    manuscript,
-    manuscriptHistory,
-    documentsReady,
-  }: {
-    manuscript: Manuscript;
-    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
-    documentsReady: boolean;
-  }) =>
-    documentsReady ? (
-      <button
-        type="button"
-        data-epoch={manuscriptHistory.epoch}
-        onClick={() =>
-          manuscriptHistory.change({
-            ...manuscript,
-            chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
-          })
-        }
-      >
-        {manuscript.chapters[0].body}
-      </button>
-    ) : (
-      <p role="status" data-epoch={manuscriptHistory.epoch}>
-        Kapitel lädt …
-      </p>
-    ),
+  WorkspaceSurface: (props: TypingSurfaceProps) => <TypingSurface {...props} />,
 }));
-
-function documents(body: string): LoadedWorldDocuments {
-  return {
-    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
-    figures: { nodes: [], edges: [] },
-    storyboards: { boards: [], nodes: [], edges: [] },
-    orphanedMentions: 0,
-  };
-}
 
 const ADA = { sub: "ada", worldId: "world-a" };
-const DRAFT = { chapters: [{ id: "chapter-1", title: "Eins", body: "Entwurf", note: "" }] };
-const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
-const ended = () =>
-  new ApplicationGatewayError("Bitte melde dich an, um fortzufahren.", "auth.unauthenticated", {
-    category: "unauthorized",
-  });
-
-function renderApp() {
-  return render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
-}
 
 beforeEach(() => {
   localStorage.clear();
   shell.account = { sub: "ada", email: "ada@example.org" };
   shell.holder = { kind: "user", sub: "ada" };
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
-  const application = quiltorClient.application;
-  vi.spyOn(application.storyWorld, "save").mockResolvedValue(saved);
-  vi.spyOn(application.storyboards, "save").mockResolvedValue(saved);
-  vi.spyOn(application.manuscript, "revision").mockReturnValue(4);
-  vi.spyOn(application.manuscript, "peek").mockResolvedValue({
-    document: documents("Serverstand").manuscript,
-    revision: 5,
-  });
-  vi.spyOn(application.storyWorld, "peek").mockResolvedValue({
-    document: { nodes: [], edges: [] },
-    revision: 1,
-  });
-  vi.spyOn(application.storyboards, "peek").mockResolvedValue({
-    document: { boards: [], nodes: [], edges: [] },
-    revision: 1,
-  });
+  mockServerAhead();
 });
 
 afterEach(() => {
@@ -169,11 +101,79 @@ describe("typing after the session ended", () => {
       value: { chapters: [{ body: "Anfang+" }] },
     });
 
+    // The web keeps the tab: only the desktop window signs in again on the spot (T-460).
+    expect(screen.queryByRole("button", { name: "Erneut anmelden" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "In neuem Tab anmelden" }));
-    expect(open).toHaveBeenCalledWith("/login?ui_locales=de");
+    await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
 
     fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
     await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
+    expect(save).toHaveBeenLastCalledWith(
+      expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
+    );
+  });
+
+  // T-460: in the desktop window the system browser is a dead end (/login answers 403 there).
+  it("falls back to the provider's page when the server does not accept the code", async () => {
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValueOnce(ended());
+    const open = vi
+      .spyOn(quiltorClient.platform.externalNavigation, "open")
+      .mockImplementation(() => undefined);
+    vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    vi.spyOn(quiltorClient.application.identity, "reopen").mockRejectedValue(ended());
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
+
+    await waitFor(() => expect(open).toHaveBeenCalledWith("/login?ui_locales=de"));
+  });
+
+  it("signs the desktop window in again on the spot, and saves only once the code is spent", async () => {
+    const save = vi
+      .spyOn(quiltorClient.application.manuscript, "save")
+      .mockRejectedValueOnce(ended())
+      .mockResolvedValue(saved);
+    const open = vi
+      .spyOn(quiltorClient.platform.externalNavigation, "open")
+      .mockImplementation(() => undefined);
+    vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    // The cookie is back only when the server has answered: the code is held until released.
+    let spend = (): void => undefined;
+    const reopen = vi.spyOn(quiltorClient.application.identity, "reopen").mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          spend = resolve;
+        }),
+    );
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await screen.findByRole("button", { name: "Erneut anmelden" }, { timeout: 3000 });
+    // The desktop window signs in on the spot, so its sentence says "again", not "a new tab".
+    expect(
+      screen.getByText(
+        "Deine Anmeldung ist abgelaufen. Melde dich erneut an, dein Text bleibt hier erhalten.",
+      ),
+    ).toBeVisible();
+    expect(save).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Erneut anmelden" }));
+    await waitFor(() => expect(reopen).toHaveBeenCalledWith("code-1"));
+    // Time for a retry that did not wait: its save would leave without the cookie and get its
+    // 401 again, and the author would have to press the button twice (F-460s2-3).
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+
+    spend();
+    await waitFor(() => expect(keptDraft(ADA, "manuscript")).toBeNull());
+    expect(save).toHaveBeenCalledTimes(2);
+    expect(open).not.toHaveBeenCalled();
     expect(save).toHaveBeenLastCalledWith(
       expect.objectContaining({ chapters: [expect.objectContaining({ body: "Anfang+" })] }),
     );
@@ -253,6 +253,33 @@ describe("a manuscript larger than the device's storage", () => {
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Anfang+" })).toBeVisible();
     expect(screen.getByRole("button", { name: "In neuem Tab anmelden" })).toBeVisible();
+    expect(keptDraft(ADA, "manuscript")).toBeNull();
+  });
+});
+
+describe("the desktop window whose draft does not fit", () => {
+  it("tells the author to sign in again and keep the window open", async () => {
+    const setItem = localStorage.setItem.bind(localStorage);
+    vi.spyOn(localStorage, "setItem").mockImplementation((key: string, value: string) => {
+      if (key.startsWith("quiltor.draft")) {
+        throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+      }
+      setItem(key, value);
+    });
+    vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(ended());
+    vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
+    renderApp();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+
+    expect(
+      await screen.findByText(
+        "Deine Anmeldung ist abgelaufen. Melde dich erneut an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeVisible();
+    expect(screen.getByRole("button", { name: "Erneut anmelden" })).toBeVisible();
     expect(keptDraft(ADA, "manuscript")).toBeNull();
   });
 });

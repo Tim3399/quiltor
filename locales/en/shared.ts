@@ -88,6 +88,9 @@ export const shared = {
   saveSessionEnded: "Your sign-in has expired. Sign in again in a new tab; your text stays here.",
   saveSessionEndedNotKept:
     "Your session has ended. Sign in again in a new tab and keep this window open, or your latest changes may be lost.",
+  saveSessionEndedInPlace: "Your sign-in has expired. Sign in again; your text stays here.",
+  saveSessionEndedNotKeptInPlace:
+    "Your session has ended. Sign in again and keep this window open, or your latest changes may be lost.",
   saveUnreachable:
     "No connection to Quiltor. Your latest changes are kept as a draft in this browser.",
   saveSlow: "Quiltor is responding slowly. Your text is kept as a draft in this browser.",
@@ -106,6 +109,7 @@ export const shared = {
   logoutFailed:
     "Logging out didn't work, so you are probably still logged in. Check your connection and try again.",
   saveSignInNewTab: "Sign in in a new tab",
+  saveSignInAgain: "Sign in again",
   draftOfferTitle: "Unsaved draft found",
   draftOfferBody:
     "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",

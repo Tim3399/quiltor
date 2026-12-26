@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import tempfile
 import unittest
 import uuid
 import zipfile
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -15,6 +17,7 @@ from quiltor.application.manuscript_import import (
     ConflictingManuscriptRequest,
     InvalidManuscriptFile,
     InvalidManuscriptSelection,
+    ManuscriptPreviewMismatch,
     ManuscriptPublicationFailed,
     ManuscriptWarningsUnacknowledged,
     TrackedMoveManuscriptContent,
@@ -433,6 +436,10 @@ class DocxParserTests(unittest.TestCase):
         with self.assertRaises(UnsupportedManuscriptContent):
             parse_docx("Objekt.docx", docx(document(body)))
 
+    def test_rejects_a_member_that_leaves_the_archive(self):
+        with self.assertRaisesRegex(InvalidManuscriptFile, "unsafe archive member"):
+            parse_docx("Roman.docx", docx(document(""), extras={"../x": b"x"}))
+
     def test_rejects_utf16_dtd_and_excessive_xml_depth(self):
         unsafe = (
             f'<?xml version="1.0" encoding="utf-16"?><!DOCTYPE w:document '
@@ -508,6 +515,25 @@ class ManuscriptImportRepositoryTests(unittest.TestCase):
                 {"title": "Roman", "chapters": [{"sourceIndexes": [1], "title": "Lost"}]},
             )
 
+    def test_merged_paragraphs_and_chapters_shift_marks_by_utf16_units(self):
+        bold = "<w:rPr><w:b/></w:rPr>"
+        payload = docx(
+            document(
+                paragraph("A", style="Heading1")
+                + paragraph("😀")
+                + paragraph("fett", run_properties=bold)
+                + paragraph("B", style="Heading1")
+                + paragraph("kurz", run_properties=bold)
+            ),
+            styles=STYLES,
+        )
+        first = {"from": 4, "to": 8, "kind": "bold"}
+        self.assertEqual(parse_docx("Roman.docx", payload).chapters[0].marks, (first,))
+        selection = {"title": "Roman", "chapters": [{"sourceIndexes": [0, 1], "title": "A"}]}
+        merged = self.repository.preview("Roman.docx", payload, selection)["chapters"][0]
+        self.assertEqual(merged["body"], "😀\n\nfett\n\nB\n\nkurz")
+        self.assertEqual(merged["marks"], [first, {"from": 13, "to": 17, "kind": "bold"}])
+
     def test_publish_is_atomic_idempotent_owner_scoped_and_persists_provenance(self):
         preview = self.repository.preview("Roman.docx", self.payload)
         chapters = [
@@ -562,6 +588,107 @@ class ManuscriptImportRepositoryTests(unittest.TestCase):
                 request_id,
                 "alice",
             )
+
+    def test_both_publications_refuse_what_differs_from_the_preview(self):
+        payload = docx(
+            document(
+                "<w:p><w:hyperlink><w:r><w:rPr><w:caps/></w:rPr><w:t>Text</w:t></w:r>"
+                "</w:hyperlink></w:p>"
+            ),
+            styles=STYLES,
+        )
+        digest = hashlib.sha256(payload).hexdigest()
+        request_id = str(uuid.uuid4())
+        mismatch = "The source digest differs from the reviewed preview."
+        invalid = "Warning acknowledgments are invalid."
+        unmatched = "Warning acknowledgments do not match the preview."
+        cases: Any = (
+            ("0" * 64, request_id, [], ManuscriptPreviewMismatch, mismatch, {}),
+            (None, request_id, [], ManuscriptPreviewMismatch, mismatch, {}),
+            # The digest is asked first.
+            (None, "no", [], ManuscriptPreviewMismatch, mismatch, {}),
+            (
+                digest,
+                "no",
+                [],
+                InvalidManuscriptSelection,
+                "The request id must be a UUID string.",
+                {},
+            ),
+            (digest, request_id, None, ManuscriptWarningsUnacknowledged, invalid, {}),
+            (digest, request_id, ["unknown"], ManuscriptWarningsUnacknowledged, invalid, {}),
+            (
+                digest,
+                request_id,
+                ["hyperlinks", "hyperlinks"],
+                ManuscriptWarningsUnacknowledged,
+                invalid,
+                {},
+            ),
+            (
+                digest,
+                request_id,
+                [],
+                ManuscriptWarningsUnacknowledged,
+                unmatched,
+                {"warnings": ["formatting", "hyperlinks"], "unexpected": []},
+            ),
+            (
+                digest,
+                request_id,
+                ["images", "hyperlinks", "comments", "formatting"],
+                ManuscriptWarningsUnacknowledged,
+                unmatched,
+                {"warnings": [], "unexpected": ["comments", "images"]},
+            ),
+        )
+        for publish, chapter in (
+            (self.repository.publish, {"sourceIndexes": [0], "title": "Text"}),
+            (
+                self.repository.publish_v2,
+                {"sourceIndexes": [0], "title": "Text", "folderPath": []},
+            ),
+        ):
+            before = sorted(self.paths.worlds.glob("*.sqlite3"))
+            for source_sha256, request, acknowledged, refusal, message, params in cases:
+                with (
+                    self.subTest(publish=publish.__name__, message=message, params=params),
+                    self.assertRaises(refusal) as raised,
+                ):
+                    publish(
+                        "Roman.docx",
+                        payload,
+                        source_sha256,
+                        "Roman",
+                        [chapter],
+                        acknowledged,
+                        request,
+                        "alice",
+                    )
+                self.assertEqual(str(raised.exception), message)
+                self.assertEqual(raised.exception.params, params)
+                self.assertEqual(sorted(self.paths.worlds.glob("*.sqlite3")), before)
+            # The order of the acknowledgments is no difference: the retry finds its world. The id
+            # of the request is the same however it is written.
+            repeated = uuid.uuid4()
+            first, retry = (
+                publish(
+                    "Roman.docx",
+                    payload,
+                    digest,
+                    "Roman",
+                    [chapter],
+                    acknowledged,
+                    written,
+                    "alice",
+                )
+                for acknowledged, written in (
+                    (["hyperlinks", "formatting"], str(repeated)),
+                    (["formatting", "hyperlinks"], str(repeated).upper()),
+                )
+            )
+            self.assertEqual(first, retry)
+            self.assertTrue((self.paths.worlds / f"{first['id']}.sqlite3").exists())
 
     def test_warnings_require_acknowledgment_and_publication_failure_leaves_no_world(self):
         warning_payload = docx(

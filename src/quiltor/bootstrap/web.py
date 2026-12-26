@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-from quiltor import resources
+from quiltor import resources, start_stop
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
@@ -34,7 +34,14 @@ from quiltor.bootstrap.application import (
     build_writing_assistance_service,
 )
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
+from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
+from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.pdf import unavailable
+from quiltor.infrastructure.persistence.assistant_usage import (
+    AssistantUsageLedger,
+    UsageWindows,
+    ledger_path,
+)
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
@@ -48,6 +55,8 @@ from quiltor.infrastructure.platform.process_presence import (
 from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
+from quiltor.modules.assistant.usage_meter import UsageMeter
+from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from quiltor.modules.identity.auth import SessionData
 from quiltor.modules.identity.service import Identity, LocalIdentity
 from quiltor.modules.writing_assistance import WritingAssistanceService
@@ -75,14 +84,6 @@ class WebWorldContext:
     @property
     def backups_dir(self) -> Path:
         return self.document_location.backups
-
-    @property
-    def manuscripts_dir(self) -> Path:
-        return self.document_location.manuscript_mirrors
-
-    @property
-    def profiles_dir(self) -> Path:
-        return self.document_location.story_world_mirrors
 
 
 @dataclass(frozen=True, slots=True)
@@ -484,7 +485,8 @@ class WebApplication:
             presence = self.presence
             jobs = self.assistant_jobs
             jobs.runner = presence.name
-            jobs.release_ended = lambda: presence.release_ended(jobs.store.release_runner)
+            jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
+            start_stop.checkpoint()
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
             )
@@ -740,6 +742,33 @@ def _validated_public_url(identity: Identity) -> str:
     return public_url
 
 
+def build_usage_meter(
+    data: Path, inference: Any, observability: ObservabilityServices
+) -> UsageMeter:
+    """The meter of a hosted deployment: the ledger in the data folder, the limits file of
+    QUILTOR_ASSISTANT_LIMITS_FILE, and the limits of that file as its admission point.
+
+    The model is the id the server engine sends to the provider (`QUILTOR_AI_MODEL_NAME`,
+    default `local`), which is the key of its price in the limits file.
+    """
+    endpoint = getattr(inference, "endpoint", None)
+    model = getattr(endpoint, "model_name", None)
+    limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
+    path = ledger_path(data)
+    ledger = AssistantUsageLedger(
+        path,
+        on_unavailable=lambda reason: observability.logger.event(
+            "error", "assistant.usage_ledger_unavailable", file=str(path), reason=reason
+        ),
+    )
+    return UsageMeter(
+        ledger=ledger,
+        limits=limits,
+        policy=LimitsPolicy(limits, UsageWindows),
+        model=model if isinstance(model, str) and model else DEFAULT_MODEL_NAME,
+    )
+
+
 def _lock_timed_out(observability: ObservabilityServices, operation: str) -> None:
     observability.logger.event("warning", "startup.lock_timeout", operation=operation)
 
@@ -748,11 +777,11 @@ def build_web_application(
     *,
     identity: Identity | None = None,
     render_pdf: Callable[[str], bytes] | None = None,
-    ensure_assistant_installed: bool = False,
     inference: InferenceEngine | None = None,
     app_directories: AppDirectories | None = None,
 ) -> WebApplication:
     """Build one independent web runtime; calling this is the stateful action."""
+    start_stop.checkpoint()
 
     base = resources.source_root()
     capabilities = build_feature_availability()
@@ -785,8 +814,6 @@ def build_web_application(
         else Path(os.environ.get("QUILTOR_HOME", str(base)))
     )
     installation = build_assistant_installation(capabilities, runtime_home)
-    if ensure_assistant_installed:
-        installation.ensure_installed()
     data = application.worlds.data_directory
     # The progress store and the move of the writing assistance's files meet another start
     # here already, before anything runs (T-437).
@@ -811,6 +838,11 @@ def build_web_application(
                 else None
             ),
         )
+        if selected_identity.multi_user:
+            # Hosted accounts only: a single local owner is never metered (T-584 p2, F-584-1).
+            assistant.jobs.usage_meter = build_usage_meter(
+                data, assistant.runtime.inference, observability
+            )
         writing_assistance = build_writing_assistance_service(data, capabilities)
     backup_authorizer = build_backup_authorizer(application.backups)
     version_file = resources.version_file()

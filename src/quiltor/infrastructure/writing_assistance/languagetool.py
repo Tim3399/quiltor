@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import cast
 
 from quiltor.application.errors import RequestInvalid
+from quiltor.domain.text_offsets import utf16_length
 from quiltor.infrastructure.platform import process_supervisor, system
 from quiltor.modules.writing_assistance.errors import (
     ChecksumMismatch,
@@ -41,10 +42,6 @@ GRAMMAR_SECTION_LIMIT = 20_000
 GRAMMAR_SECTION_TIMEOUT = 20
 
 _SENTENCE_END = re.compile(r"[.!?…][\"'»«“”)]*\s")
-
-
-def _utf16_length(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
 
 
 def _utf16_slice(text: str, start: int, length: int) -> str:
@@ -271,7 +268,7 @@ class LanguageToolManager:
                 if (
                     start < 0
                     or length <= 0
-                    or start + length > _utf16_length(section)
+                    or start + length > utf16_length(section)
                     or _utf16_slice(section, start, length).casefold() in own
                 ):
                     continue
@@ -294,7 +291,7 @@ class LanguageToolManager:
                         ],
                     }
                 )
-            base += _utf16_length(section)
+            base += utf16_length(section)
         return {"ok": True, "language": language, "issues": issues}
 
     def _check_section(self, url: str, language: str, text: str) -> list:

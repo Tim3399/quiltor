@@ -116,3 +116,43 @@ describe("useOverlayFocus with nested overlays (T-492)", () => {
     expect(screen.getByRole("dialog", { name: "Outer" })).toBeTruthy();
   });
 });
+
+describe("useOverlayFocus closing out of order (T-495)", () => {
+  const view = (first: boolean, second: boolean) => (
+    <Sheet open label="Outer" onClose={() => {}}>
+      <p data-testid="content">content</p>
+      <p data-testid="pre-hidden" aria-hidden="true">
+        already hidden
+      </p>
+      {first && <Inner title="First" />}
+      {second && <Inner title="Second" />}
+    </Sheet>
+  );
+
+  it("keeps content hidden until the last overlay closes and then restores it", () => {
+    const { rerender } = render(view(false, false));
+    rerender(view(true, false));
+    rerender(view(true, true));
+    rerender(view(false, true));
+    expect(screen.getByRole("dialog", { name: "Second" })).toBeTruthy();
+    expect(hiddenState(screen.getByTestId("content"))).toEqual(hidden);
+    rerender(view(false, false));
+    expect(hiddenState(screen.getByTestId("content"))).toEqual(shown);
+    expect(hiddenState(screen.getByTestId("pre-hidden"))).toEqual({
+      ariaHidden: "true",
+      inert: false,
+    });
+  });
+
+  it("forgets what an element carried once its last overlay is gone (F-495-1)", () => {
+    const { rerender } = render(view(false, false));
+    rerender(view(true, false));
+    rerender(view(false, false));
+    const content = screen.getByTestId("content");
+    // Between two overlays the element gets a state of its own.
+    content.setAttribute("aria-hidden", "true");
+    rerender(view(true, false));
+    rerender(view(false, false));
+    expect(hiddenState(content)).toEqual({ ariaHidden: "true", inert: false });
+  });
+});

@@ -18,6 +18,8 @@ from quiltor.application.manuscript_import import (
     TrackedMoveManuscriptContent,
     UnsupportedManuscriptContent,
 )
+from quiltor.domain.text_offsets import utf16_length
+from quiltor.infrastructure.importing.archive_members import safe_member
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
@@ -79,7 +81,7 @@ def _docx_parts(payload: bytes):
         for member in members:
             if member.flag_bits & 1:
                 raise InvalidManuscriptFile("Encrypted DOCX files are not supported.")
-            if not _safe_member(member.filename):
+            if not safe_member(member.filename):
                 raise InvalidManuscriptFile("The DOCX contains an unsafe archive member.")
             expanded += member.file_size
             if expanded > MAX_EXPANDED_BYTES:
@@ -94,13 +96,6 @@ def _docx_parts(payload: bytes):
                 warnings["footnotes_endnotes"] += _real_notes(_read_xml(archive, part), tag)
         package_title = _core_title(archive) if "docProps/core.xml" in names else ""
         return document, styles, warnings, package_title
-
-
-def _safe_member(name: str) -> bool:
-    if not name or "\\" in name or name.startswith("/"):
-        return False
-    path = PurePosixPath(name)
-    return not path.is_absolute() and all(part not in {"", ".", ".."} for part in path.parts)
 
 
 def _read_xml(archive: zipfile.ZipFile, name: str) -> ET.Element:
@@ -581,7 +576,7 @@ def _paragraph(paragraph: ET.Element, styles: _StyleBook, warnings: Counter):
         if not text:
             continue
         start = position
-        position += _utf16_len(text)
+        position += utf16_length(text)
         parts.append(text)
         for kind in ("bold", "italic"):
             if properties.get(kind):
@@ -600,7 +595,7 @@ def _join_paragraphs(paragraphs):
         body_parts.append(text)
         for mark in paragraph_marks:
             _append_mark(marks, mark["from"] + offset, mark["to"] + offset, mark["kind"])
-        offset += _utf16_len(text)
+        offset += utf16_length(text)
     return "".join(body_parts), marks
 
 
@@ -625,10 +620,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
             else:
                 merged.append(dict(mark))
     return sorted(merged, key=lambda mark: (mark["from"], mark["to"], mark["kind"]))
-
-
-def _utf16_len(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
 
 
 def _word_count(value: str) -> int:

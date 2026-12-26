@@ -38,6 +38,7 @@ in_os_app_package = _impl.in_os_app_package
 os_name = _impl.os_name
 machine_arch = _impl.machine_arch
 process_start = _impl.process_start
+process_start_unpinned = _impl.process_start_unpinned
 who_refuses = _impl.who_refuses
 process_locks = _impl.process_locks
 
@@ -63,6 +64,7 @@ __all__ = [
     "os_name",
     "process_locks",
     "process_start",
+    "process_start_unpinned",
     "reveal_in_file_manager",
     "spawn_flags",
     "strip_quarantine",

@@ -17,6 +17,7 @@ import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAssistantConversation } from "./useAssistantConversation";
+import { useAssistantUsage } from "./useAssistantUsage";
 import "./AssistantDrawer.css";
 
 export function AssistantDrawer({
@@ -98,6 +99,9 @@ export function AssistantDrawer({
     onBeforeSend,
     t,
   });
+
+  // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
+  const usage = useAssistantUsage(open, sending);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: New entries intentionally trigger scrolling to the ref target.
   useEffect(() => {
@@ -202,6 +206,7 @@ export function AssistantDrawer({
         installProgressId={installProgressId}
         onRetry={checkStatus}
         onInstall={startInstall}
+        usage={usage}
       />
       <section className="assistant-world-update" aria-label={t("updateWorldFromManuscript")}>
         <div>

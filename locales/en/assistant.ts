@@ -30,6 +30,8 @@ export const assistant = {
   installPhaseModel: "Downloading the language model",
   installPhaseVerifying: "Verifying",
   installAssistantError: "Setup failed: {error}",
+  installAssistantHostChanged:
+    "Setup failed: the provider changed its download server. Quiltor does not use it for security reasons. Updating Quiltor fixes this.",
   assistantGreeting: "What should I record in your world?",
   assistantGreetingBody:
     "I can prepare characters and relationships, create moments, and review your world with citations.",
@@ -208,10 +210,7 @@ export const assistant = {
   extractionMissingUnknown:
     "What is missing could not be determined. Run “Update world” for your selection again.",
   extractionMissingNoRestart: "Starting again does not help here.",
-  extractionMissingWorldTooLarge:
-    "Starting again does not help here because the world is too large for this AI.",
-  extractionMissingSomeNoRestart:
-    "That does not help with chapters that are too long or a world that is too large.",
+  extractionMissingSomeNoRestart: "That does not help with chapters that are too long.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:
@@ -221,7 +220,6 @@ export const assistant = {
   extractionReasonEngine: "the AI could not be reached",
   extractionReasonNotPickedUp: "no open tab took it on",
   extractionReasonTooLong: "the chapter is too long",
-  extractionReasonWorldTooLarge: "the world is too large for the AI",
   extractionReasonStopped: "the update ended before that",
   extractionReasonOther: "unexpected error",
   extractionEmpty: "No new reviewable world state was found in the selected chapters.",

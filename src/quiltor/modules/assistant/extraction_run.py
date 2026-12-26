@@ -27,9 +27,9 @@ from quiltor.modules.assistant.ports import (
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
-    WorldTooLargeError,
 )
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
+from quiltor.modules.assistant.usage_meter import UsageRefused
 
 #: Parts failing one after the other that end the whole job (D-291).
 FAILURES_IN_A_ROW = 2
@@ -54,17 +54,18 @@ def is_cancelled(exc: BaseException) -> bool:
 def may_retry(exc: Exception) -> bool:
     """Whether the same part can pass on a second try with the same input."""
     if is_cancelled(exc) or isinstance(
-        exc, (InferenceDeadlineError, InferenceContextTooLargeError)
+        exc, (InferenceDeadlineError, InferenceContextTooLargeError, UsageRefused)
     ):
         return False
     return not (isinstance(exc, ClientEngineFailure) and exc.code == "client_unavailable")
 
 
 def ends_job(exc: Exception) -> bool:
-    """Nothing after this part can go better: the engine is gone, or the world too large."""
+    """Nothing after this part can go better: the engine is gone, or the usage limit
+    reached (T-584: the run ends with what it has read)."""
     if isinstance(exc, ClientEngineFailure):
         return exc.code in {"engine_unavailable", "client_unavailable"}
-    return isinstance(exc, (InferenceUnavailableError, WorldTooLargeError))
+    return isinstance(exc, (InferenceUnavailableError, UsageRefused))
 
 
 def ends_group(exc: Exception) -> bool:
@@ -73,6 +74,8 @@ def ends_group(exc: Exception) -> bool:
 
 
 def reason_of(exc: Exception) -> str:
+    if isinstance(exc, UsageRefused):
+        return STOPPED
     if isinstance(exc, InferenceTimeoutError):
         return "timeout"
     if isinstance(exc, (InferenceValidationError, IncompleteInferenceResponse)):
@@ -83,8 +86,6 @@ def reason_of(exc: Exception) -> str:
         return "engine" if exc.code in {"engine_unavailable", "provider_error"} else "other"
     if isinstance(exc, InferenceUnavailableError):
         return "engine"
-    if isinstance(exc, WorldTooLargeError):
-        return "world_too_large"
     if isinstance(exc, ExtractionIncompleteError):
         return "other"
     return "too_long" if isinstance(exc, InferenceContextTooLargeError) else "other"
@@ -101,6 +102,7 @@ def is_expected(exc: BaseException) -> bool:
             InferenceTimeoutError,
             InferenceUnavailableError,
             InferenceValidationError,
+            UsageRefused,
         ),
     )
 

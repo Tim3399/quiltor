@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import {
@@ -8,6 +8,7 @@ import {
   type ManuscriptExportPreset,
   quiltorClient,
 } from "../../platform";
+import { deferred } from "../../test/deferred";
 import { ManuscriptExportDialog } from "./ManuscriptExportDialog";
 
 const preview: ManuscriptDocxPreview = {
@@ -30,14 +31,6 @@ const epubPreview: ManuscriptEpubPreview = {
   fileName: "Quiltor-Manuskript.epub",
   metadata: { title: "Hafenlicht", author: "Mara Beispiel", language: "de-DE" },
 };
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((done) => {
-    resolve = done;
-  });
-  return { promise, resolve };
-}
 
 function renderDialog(
   onSave = vi.fn().mockResolvedValue(undefined),
@@ -319,23 +312,56 @@ describe("ManuscriptExportDialog", () => {
     pendingRender.resolve(new Blob(["docx"]));
   });
 
+  it("keeps the preview of the newest request when an earlier one answers late", async () => {
+    const stale = deferred<{ ok: true; preview: ManuscriptDocxPreview }>();
+    const inspect = vi
+      .spyOn(quiltorClient.application.documents, "previewManuscriptDocx")
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({
+        ok: true,
+        preview: { ...preview, chapters: [{ ...preview.chapters[0], title: "Abreise" }] },
+      });
+    const dialog = (onSave: () => Promise<void>) => (
+      <I18nProvider>
+        <ManuscriptExportDialog preset="editor" onSave={onSave} onClose={vi.fn()} />
+      </I18nProvider>
+    );
+    const view = render(dialog(async () => undefined));
+    await waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+    // Another way to save starts the preview again while the first is still out.
+    view.rerender(dialog(async () => undefined));
+    expect(await screen.findByText("Abreise")).toBeInTheDocument();
+
+    await act(async () => {
+      stale.resolve({ ok: true, preview });
+      await stale.promise;
+    });
+
+    expect(screen.getByText("Abreise")).toBeInTheDocument();
+    expect(screen.queryByText("Ankunft")).not.toBeInTheDocument();
+  });
+
   it("does not save a rendered file after the dialog unmounts", async () => {
     const pendingRender = deferred<Blob>();
     vi.spyOn(quiltorClient.application.documents, "previewManuscriptDocx").mockResolvedValue({
       ok: true,
       preview: { ...preview, warnings: [] },
     });
-    vi.spyOn(quiltorClient.application.documents, "renderManuscriptDocx").mockReturnValue(
-      pendingRender.promise,
-    );
-    const save = vi.spyOn(quiltorClient.application.documents, "saveManuscriptDocx");
+    const renderDocx = vi
+      .spyOn(quiltorClient.application.documents, "renderManuscriptDocx")
+      .mockReturnValue(pendingRender.promise);
+    const save = vi
+      .spyOn(quiltorClient.application.documents, "saveManuscriptDocx")
+      .mockResolvedValue("saved");
     renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "DOCX herunterladen" }));
+    await waitFor(() => expect(renderDocx).toHaveBeenCalledOnce());
     cleanup();
 
-    pendingRender.resolve(new Blob(["docx"]));
-    await Promise.resolve();
-    await Promise.resolve();
+    await act(async () => {
+      pendingRender.resolve(new Blob(["docx"]));
+      await pendingRender.promise;
+    });
     expect(save).not.toHaveBeenCalled();
   });
 });

@@ -1,12 +1,22 @@
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
+from types import MappingProxyType
 
 from quiltor import resources
 from quiltor.infrastructure.inference import mlx_payload
 from quiltor.infrastructure.inference.model_store import model_store
 from quiltor.infrastructure.inference.runtimes import resolve_port, spawn_logged
+
+# Set for every start of the bridge, over whatever the user's environment says. transformers
+# 5.25.0 turns the Hub `kernels` on by default, and `kernels` downloads and runs code from the
+# Hub. The bridge loads a model from a local folder only (bridge.py, load_model), so it never
+# needs the Hub (T-646, D-756).
+SIDECAR_ENV: Mapping[str, str] = MappingProxyType(
+    {"USE_HUB_KERNELS": "0", "DISABLE_KERNEL_MAPPING": "1", "HF_HUB_OFFLINE": "1"}
+)
 
 
 def start(
@@ -27,8 +37,8 @@ def start(
     .gguf file.
 
     Returns None (without raising) when nothing is installed yet -- MLX
-    hasn't been set up (server.py offers this interactively, or run
-    `python3 -m quiltor.infrastructure.inference.installer --runtime mlx` directly), which is a
+    hasn't been set up (by `quiltor install`, from the assistant in the app, or with
+    `python3 -m quiltor.infrastructure.inference.installer --runtime mlx`), which is a
     normal, expected state, not an error. select.py falls back to the
     llama.cpp runtime in that case. Otherwise returns the spawned process
     and the path of the log its output is captured to.
@@ -58,5 +68,5 @@ def start(
     ]
     # The bridge reads the key from its environment and checks it on every request but
     # /health. Never into argv (T-58 P4).
-    env = {"QUILTOR_SIDECAR_KEY": key} if key else None
+    env = {**SIDECAR_ENV, **({"QUILTOR_SIDECAR_KEY": key} if key else {})}
     return spawn_logged(argv, data, "mlx-server.log", env=env)

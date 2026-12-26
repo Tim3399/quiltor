@@ -3,7 +3,9 @@
 #
 # Do not build this by hand with made-up versions. `node tools/dev/gate.mjs --print-build`
 # prints the build command with every version read from its source file:
-#   NODE_VERSION       distribution/toolchains.json releaseToolchains.node
+#   UBUNTU_IMAGE       distribution/containers/base-images.json webRuntime.reference
+#   NODE_IMAGE         distribution/containers/base-images.json nodeBuild.reference, whose tag
+#                      must carry distribution/toolchains.json releaseToolchains.node
 #   PYTHON_VERSION     distribution/toolchains.json releaseToolchains.python (3.12.10, D-572)
 #   RUST_VERSION       rust-toolchain.toml [toolchain].channel
 #   PLAYWRIGHT_VERSION package.json devDependencies["@playwright/test"]
@@ -16,25 +18,55 @@
 # The image carries no sources and no node_modules. Worktrees are bind-mounted at run time,
 # node_modules for Linux live in the volume quiltor-gates-nm (see tools/dev/GATES.md).
 
-ARG NODE_VERSION
+ARG UBUNTU_IMAGE
+ARG NODE_IMAGE
 ARG PYTHON_VERSION=3.12.10
 
-# The tag without suffix is Debian bookworm, as the node base. COPY merges into /usr/local:
-# node and npm keep their files, no name collides.
+# Ubuntu 24.04 as the CI runners (ubuntu-24.04): Debian bookworm laid text out a fraction of a
+# pixel differently, so the linux visual baselines failed here and passed there (D-664, T-542).
+# Node and Python are the official builds, at the versions toolchains.json names; both are made
+# on bookworm, whose older glibc they keep working with here.
+# Python comes by tag: base-images.json pins no image of this version.
 FROM python:${PYTHON_VERSION} AS python
 
-FROM node:${NODE_VERSION}-bookworm
+# Node and the base are pinned by digest in base-images.json and handed in by gate.mjs.
+# hadolint ignore=DL3006
+FROM ${NODE_IMAGE} AS node
+# hadolint ignore=DL3006
+FROM ${UBUNTU_IMAGE}
 
 ARG RUST_VERSION
 ARG PLAYWRIGHT_VERSION
 ARG RUFF_VERSION
 ARG HATCHLING_VERSION
 
+# What the Debian node image brought along and Ubuntu's base does not (curl, git, a C
+# linker for cargo clippy, ps), then the libraries the copied Python's modules link against.
+# No version pins (DL3008): the Ubuntu archive drops superseded versions.
+# hadolint ignore=DL3008
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates curl git openssl procps unzip xz-utils \
+      libbz2-1.0 libdb5.3t64 libexpat1 libffi8 libgdbm-compat4t64 libgdbm6t64 liblzma5 \
+      libncursesw6 libnsl2 libreadline8t64 libsqlite3-0 libssl3t64 libtirpc3t64 libuuid1 \
+      tzdata zlib1g \
+ && rm -rf /var/lib/apt/lists/*
+# As on the CI runner; the official images set none or their own.
+ENV LANG=C.UTF-8
+
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/include/node/ /usr/local/include/node/
+COPY --from=node /usr/local/lib/node_modules/ /usr/local/lib/node_modules/
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && node --version && npm --version
+
 # Python from the official image, copied whole: interpreter, stdlib, pip and the shared library.
+# The import fails the build when a library of the list above is missing.
 COPY --from=python /usr/local/bin/ /usr/local/bin/
 COPY --from=python /usr/local/lib/ /usr/local/lib/
 COPY --from=python /usr/local/include/ /usr/local/include/
-RUN ldconfig && python3.12 --version
+RUN ldconfig && python3.12 -c "import bz2, ctypes, lzma, readline, sqlite3, ssl, uuid, zlib"
 
 # Python tools in their own venv, as the CI job installs them (.github/workflows/test.yml).
 # The project itself is not installed: gate.mjs sets PYTHONPATH=src for the mounted worktree,
@@ -101,6 +133,26 @@ RUN set -e; \
     done < list.txt; \
     actionlint -version; hadolint --version; shellcheck --version; osv-scanner --version; cargo-deny --version; \
     rm -rf /tmp/lint
+
+# A real window for tests/desktop/window_smoke.py (T-460, D-732): pywebview's GTK backend with
+# WebKitGTK, started under Xvfb (installed by the Playwright system packages above). It lives in
+# a venv of its own, /opt/desktop-venv, and only the smoke uses it
+# (`tools/dev/window-smoke-container.sh`): in /opt/venv PyGObject and pywebview would let pyright
+# see real types and turn lint:pyright red on code written for the stubs of the Windows and macOS
+# builds. PyGObject is built for this Python, hence the headers; the compiler comes with
+# build-essential above. libgirepository1.0-dev has the girepository-1.0 headers, and PyGObject
+# from 3.51 on needs girepository-2.0, hence the upper bound. pywebview and pystray are the
+# versions of the desktop locks (distribution/desktop/{macos,windows}/direct/requirements.lock).
+# hadolint ignore=DL3008
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      gir1.2-webkit2-4.1 gir1.2-gtk-3.0 libgirepository1.0-dev libcairo2-dev pkg-config \
+ && rm -rf /var/lib/apt/lists/*
+COPY pyproject.toml /tmp/quiltor/pyproject.toml
+RUN python3.12 -m venv /opt/desktop-venv \
+ && python -c "import tomllib; print('\n'.join(tomllib.load(open('/tmp/quiltor/pyproject.toml','rb'))['project']['dependencies']))" > /tmp/quiltor/deps.txt \
+ && /opt/desktop-venv/bin/python -m pip install --no-cache-dir -r /tmp/quiltor/deps.txt "pystray==0.19.5" "Pillow>=10" "PyGObject<3.51" "pycairo>=1.20" "pywebview==6.2.1" \
+ && rm -rf /tmp/quiltor
 
 # git for worktrees without any GIT_* variable in the run's environment (F-496-1, D-582):
 # the wrapper finds a worktree's repository from its .git file and passes the paths as

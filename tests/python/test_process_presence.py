@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import io
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -13,6 +14,7 @@ import threading
 import time
 import unittest
 from contextlib import contextmanager, redirect_stdout
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
@@ -303,9 +305,16 @@ class StartOrderTests(_TempTestCase):
             self.assertEqual(len(presence.name), 32)
             self.assertEqual(application.assistant_jobs.runner, presence.name)
 
-    def _run(self, *, bind=None, start=None) -> tuple[list[str], MagicMock, BaseException | None]:
+    def _run(
+        self, *, bind=None, start=None, close=None, signal_in: str = "", no_open: bool = True
+    ) -> tuple[list[str], MagicMock, BaseException | None]:
         steps: list[str] = []
         application = MagicMock()
+
+        def step(name: str) -> None:
+            steps.append(name)
+            if name == signal_in:
+                signal.raise_signal(signal.SIGTERM)
 
         @contextmanager
         def starting():
@@ -314,15 +323,18 @@ class StartOrderTests(_TempTestCase):
             steps.append("free")
 
         application.starting = starting
-        application.prepare.side_effect = lambda: steps.append("prepare")
-        application.assistant_jobs.prepare_store.side_effect = lambda: steps.append("store")
-        application.assistant_jobs.start.side_effect = start or (lambda: steps.append("recover"))
-        application.close.side_effect = lambda: steps.append("close")
+        application.prepare.side_effect = lambda: step("prepare")
+        application.assistant_jobs.prepare_store.side_effect = lambda: step("store")
+        application.assistant_jobs.start.side_effect = start or (lambda: step("recover"))
+        application.sweep_staging.side_effect = lambda: step("sweep")
+        application.close.side_effect = close or (lambda: step("close"))
         httpd = MagicMock()
         httpd.__enter__.return_value.serve_forever.side_effect = KeyboardInterrupt
+        # The real SIGTERM handler, so a test can send the signal.
+        httpd.request_stop = partial(server.Server.request_stop, httpd)
 
         def bound(*_args):
-            steps.append("bind")
+            step("bind")
             if bind is not None:
                 raise bind
             return httpd
@@ -332,7 +344,7 @@ class StartOrderTests(_TempTestCase):
             try:
                 server.run(
                     port=1,
-                    no_open=True,
+                    no_open=no_open,
                     application=application,
                     on_listening=lambda: steps.append("listening"),
                 )
@@ -345,8 +357,133 @@ class StartOrderTests(_TempTestCase):
         self.assertIsNone(error)
         self.assertEqual(
             steps,
-            ["locked", "prepare", "store", "free", "bind", "recover", "listening", "close"],
+            [
+                "locked",
+                "prepare",
+                "store",
+                "free",
+                "bind",
+                "recover",
+                "sweep",
+                "listening",
+                "close",
+            ],
         )
+
+    def _no_signal_goes_unhandled(self) -> list[int]:
+        # Below the start's handler: the default action would end the test runner.
+        unhandled: list[int] = []
+        previous = signal.signal(signal.SIGTERM, lambda received, _: unhandled.append(received))
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        return unhandled
+
+    def test_a_stop_signal_ends_the_start_at_the_next_step(self):
+        unhandled = self._no_signal_goes_unhandled()
+        for during, done in (
+            ("prepare", ["locked", "prepare", "close"]),
+            ("store", ["locked", "prepare", "store", "free", "close"]),
+            ("bind", ["locked", "prepare", "store", "free", "bind", "close"]),
+            ("recover", ["locked", "prepare", "store", "free", "bind", "recover", "close"]),
+        ):
+            with self.subTest(during=during):
+                steps, httpd, error = self._run(signal_in=during)
+                self.assertIsNone(error)
+                self.assertEqual(steps, done)
+                httpd.__enter__.return_value.serve_forever.assert_not_called()
+        self.assertEqual(unhandled, [], "the start held no SIGTERM")
+
+    def test_a_stop_signal_after_the_last_step_reaches_the_server(self):
+        unhandled = self._no_signal_goes_unhandled()
+        steps, httpd, error = self._run(signal_in="sweep")
+        self.assertIsNone(error)
+        self.assertIs(httpd.stop_requested, True, "the server never learned of the signal")
+        self.assertEqual(steps[-2:], ["listening", "close"])
+        self.assertEqual(unhandled, [])
+
+    def test_a_stopped_start_opens_no_browser(self):
+        unhandled = self._no_signal_goes_unhandled()
+        with patch.object(server.threading, "Timer") as timer:
+            self._run(signal_in="store", no_open=False)
+            timer.assert_not_called()
+            # A signal that comes after the browser was asked for, and before it opens.
+            self._run(signal_in="bind", no_open=False)
+            timer.return_value.cancel.assert_called_once_with()
+            # One that comes after the last step, and a stop right after the start.
+            for signal_in in ("sweep", ""):
+                with self.subTest(signal_in=signal_in):
+                    timer.reset_mock()
+                    self._run(signal_in=signal_in, no_open=False)
+                    timer.return_value.cancel.assert_called_once_with()
+        self.assertEqual(unhandled, [])
+
+    def test_a_stopped_start_sweeps_no_restore_folder(self):
+        unhandled = self._no_signal_goes_unhandled()
+        application = self._build()
+        joined = ProcessPresence.join
+
+        def join(presence_of_this, held):
+            joined(presence_of_this, held)
+            signal.raise_signal(signal.SIGTERM)
+
+        with (
+            patch.object(ProcessPresence, "join", join),
+            patch.object(web, "start_restore_sweep") as sweep,
+            patch.object(web.WebApplication, "prepare") as prepare,
+            patch.object(server, "Server") as bound,
+            redirect_stdout(io.StringIO()),
+        ):
+            server.run(port=1, no_open=True, application=application)
+        sweep.assert_not_called()
+        prepare.assert_not_called()
+        bound.assert_not_called()
+        self.assertEqual(unhandled, [])
+        self.assertTrue(self._free())
+
+    def test_a_sigterm_while_closing_does_not_cut_the_cleanup_short(self):
+        # Below the server's handler: the default action would end the test runner.
+        unhandled: list[int] = []
+
+        def before(received: int, _frame: object) -> None:
+            unhandled.append(received)
+
+        previous = signal.signal(signal.SIGTERM, before)
+        self.addCleanup(signal.signal, signal.SIGTERM, previous)
+        closed: list[bool] = []
+
+        def close() -> None:
+            signal.raise_signal(signal.SIGTERM)
+            closed.append(True)
+
+        _, _, error = self._run(close=close)
+        self.assertEqual(unhandled, [], "the server installed no handler for SIGTERM")
+        self.assertIsNone(error)
+        self.assertEqual(closed, [True])
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
+
+    def test_a_ctrl_c_the_shell_ignores_stays_ignored(self):
+        previous = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        self.addCleanup(signal.signal, signal.SIGINT, previous)
+        while_closing: list[object] = []
+
+        _, _, error = self._run(close=lambda: while_closing.append(signal.getsignal(signal.SIGINT)))
+        self.assertIsNone(error)
+        self.assertEqual(while_closing, [signal.SIG_IGN])
+
+    def test_a_server_in_a_thread_leaves_sigterm_alone(self):
+        before = signal.getsignal(signal.SIGTERM)
+        results: list[tuple[list[str], BaseException | None]] = []
+
+        def serve() -> None:
+            steps, _, error = self._run()
+            results.append((steps, error))
+
+        thread = threading.Thread(target=serve)
+        thread.start()
+        thread.join(timeout=30)
+        steps, error = results[0]
+        self.assertIsNone(error)
+        self.assertEqual(steps[-1], "close")
+        self.assertIs(signal.getsignal(signal.SIGTERM), before)
 
     def test_a_refused_port_touches_no_job(self):
         steps, _, error = self._run(bind=OSError("taken"))

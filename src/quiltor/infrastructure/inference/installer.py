@@ -1,13 +1,11 @@
 """
 Installs the local LLM runtime (llama.cpp or MLX) for Quiltor's assistant.
 
-Used two ways:
-  - Automatically: server.py calls ensure_installed() once at startup. If
-    nothing is installed yet and the console is interactive, it asks once
-    before downloading anything; if declined, or the console isn't
-    interactive (piped, a service, CI), it stays silent and the assistant
-    simply reports itself unavailable, same as today.
-  - Directly, for explicit control (CI, troubleshooting, picking a non-
+Nothing is installed at startup: without a runtime the assistant reports
+itself unavailable. The installation is started
+  - by `quiltor install`, which asks first;
+  - from the assistant in the app;
+  - directly, for explicit control (CI, troubleshooting, picking a non-
     default model, forcing a backend):
         python3 -m quiltor.infrastructure.inference.installer
         python3 -m quiltor.infrastructure.inference.installer --runtime mlx
@@ -69,11 +67,15 @@ from quiltor.infrastructure.inference.install_manifest import (
     safe_relative_path,
 )
 from quiltor.infrastructure.inference.model_store import ModelsDirError, model_store
-from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llamacpp
+from quiltor.infrastructure.inference.runtimes import bundled_runtime_dir, llamacpp, mlx
 from quiltor.infrastructure.inference.transfer import download, read_json, read_json_page
 from quiltor.infrastructure.platform import capabilities, system
 from quiltor.infrastructure.platform.constants import PROCESS_START_UNREADABLE
-from quiltor.infrastructure.platform.restore_staging import process_start
+from quiltor.infrastructure.platform.restore_staging import (
+    MIN_AGE_SECONDS,
+    process_start,
+    process_start_unpinned,
+)
 from quiltor.infrastructure.platform.runtime_target import is_store_distribution
 from quiltor.infrastructure.platform.system import force_utf8_streams, is_apple_silicon
 
@@ -148,47 +150,6 @@ def is_configured(home: Path | None = None) -> bool:
     if not _venv_python(paths.mlx_venv).exists() or mlx_payload.missing_packages(paths.mlx_venv):
         return False
     return bool(os.environ.get("QUILTOR_AI_MODEL") or mlx_payload.finished_models(paths.mlx_models))
-
-
-def ensure_installed(home: Path | None = None) -> None:
-    """Called by server.py at startup. Prompts once, interactively, if nothing is set up yet."""
-    try:
-        installer_paths(home)
-    except ModelsDirError as exc:
-        print(f"  ! {exc}")
-        return
-    if is_configured(home):
-        return
-    if sys.stdin is None or not sys.stdin.isatty():
-        return  # non-interactive context (piped, a service, CI, a windowed desktop build) -- stay silent
-    runtime = resolve_runtime("auto")
-    size = "~2.4 GB" if runtime == "mlx" else "~2.5 GB"
-    print()
-    print("  No local AI assistant found.")
-    try:
-        answer = (
-            input(f"  Set it up now ({runtime} runtime, {size} download)? [y/N] ")
-            .strip()
-            .casefold()
-        )
-    except (EOFError, KeyboardInterrupt):
-        print()
-        answer = ""
-    if answer not in ("j", "ja", "y", "yes"):
-        print(
-            "  Skipped. Quiltor will run without the assistant. Set it up later with: python3 -m quiltor.infrastructure.inference.installer"
-        )
-        print()
-        return
-    try:
-        install(runtime, home=home)
-    except (SystemExit, Exception) as exc:  # noqa: BLE001 - a flaky download must not take the server down
-        # Also catches network/subprocess failures (URLError, OSError,
-        # CalledProcessError, ...) from download()/install_mlx_runtime() -- a
-        # flaky connection during setup must not take the whole server down.
-        print(f"  ! Setup failed: {exc}")
-        print("  Quiltor will start; the assistant remains inactive until setup succeeds.")
-    print()
 
 
 def install(
@@ -337,7 +298,10 @@ def _runtime_failure(what: str, exc: OSError | None = None) -> SystemExit:
 
 
 def _process_token(pid: int) -> str | None:
-    started = process_start(pid)
+    return _token_of(process_start(pid))
+
+
+def _token_of(started: str | None) -> str | None:
     if started is None or started == PROCESS_START_UNREADABLE:
         return started
     return hashlib.sha256(started.encode()).hexdigest()[:12]
@@ -354,14 +318,29 @@ def _create_workspace(runtime: Path) -> Path:
 
 
 def _sweep_workspaces(runtime: Path) -> None:
-    """Remove what a killed installation left; one that still runs keeps its folder."""
+    """Remove what a killed installation left; one that still runs keeps its folder.
+
+    While its pid runs, nothing younger than a day goes: a process of another version may name
+    itself differently.
+    """
     for item in list(runtime.iterdir()):
         owner = WORKSPACE_NAME.fullmatch(item.name)
         if owner is None or item.is_symlink():
             continue
-        running = _process_token(int(owner[1]))
+        try:
+            age = time.time() - item.stat().st_mtime
+        except OSError:
+            continue
+        pid = int(owner[1])
+        running = _process_token(pid)
+        if running is not None and age < MIN_AGE_SECONDS:
+            continue
         unknown = running == PROCESS_START_UNREADABLE or owner[2] == "0" * 12
-        if running is None or (running != owner[2] and not unknown):
+        if running is None or (
+            running != owner[2]
+            and not unknown
+            and _token_of(process_start_unpinned(pid)) not in (PROCESS_START_UNREADABLE, owner[2])
+        ):
             shutil.rmtree(item, ignore_errors=True)
 
 
@@ -738,6 +717,7 @@ def smoke_test_mlx(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        env={**os.environ, **mlx.SIDECAR_ENV},
     )
     try:
         deadline = time.monotonic() + timeout

@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/operations/assistant-limits/v1.schema.json",
+  "title": "Quiltor assistant limits file v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "host", "periodAnchorDay", "userDefaults", "hostLimits", "prices"],
+  "properties": {
+    "version": { "const": 1 },
+    "host": { "type": "string", "minLength": 1 },
+    "periodAnchorDay": { "type": "integer", "minimum": 1, "maximum": 28 },
+    "retention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "detailPeriods": { "type": "integer", "minimum": 2, "maximum": 1200 },
+        "keepTotalsMonths": { "type": "integer", "minimum": 1, "maximum": 1200 }
+      }
+    },
+    "userDefaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dayMicro", "monthMicro", "overrunAllowanceMicro"],
+      "properties": {
+        "dayMicro": { "$ref": "#/$defs/micro" },
+        "monthMicro": { "$ref": "#/$defs/micro" },
+        "overrunAllowanceMicro": { "$ref": "#/$defs/micro" }
+      }
+    },
+    "hostLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["admissionMicro", "hardMicro"],
+      "properties": {
+        "admissionMicro": { "$ref": "#/$defs/micro" },
+        "hardMicro": { "$ref": "#/$defs/micro" }
+      }
+    },
+    "accounts": {
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["blocked"],
+            "properties": { "blocked": { "const": true } }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "dayMicro": { "$ref": "#/$defs/micro" },
+              "monthMicro": { "$ref": "#/$defs/micro" }
+            }
+          }
+        ]
+      }
+    },
+    "prices": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "version",
+          "inputMicroPerMTok",
+          "outputMicroPerMTok",
+          "cacheReadMicroPerMTok",
+          "cacheWriteMicroPerMTok",
+          "inputSafetyFactor"
+        ],
+        "properties": {
+          "version": { "type": "string", "minLength": 1 },
+          "inputMicroPerMTok": { "$ref": "#/$defs/micro" },
+          "outputMicroPerMTok": { "$ref": "#/$defs/micro" },
+          "cacheReadMicroPerMTok": { "$ref": "#/$defs/micro" },
+          "cacheWriteMicroPerMTok": { "$ref": "#/$defs/micro" },
+          "inputSafetyFactor": { "type": "number", "minimum": 1, "maximum": 100 },
+          "tiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "abovePromptTokens",
+                "inputMicroPerMTok",
+                "outputMicroPerMTok",
+                "cacheReadMicroPerMTok",
+                "cacheWriteMicroPerMTok"
+              ],
+              "properties": {
+                "abovePromptTokens": { "type": "integer", "minimum": 0 },
+                "inputMicroPerMTok": { "$ref": "#/$defs/micro" },
+                "outputMicroPerMTok": { "$ref": "#/$defs/micro" },
+                "cacheReadMicroPerMTok": { "$ref": "#/$defs/micro" },
+                "cacheWriteMicroPerMTok": { "$ref": "#/$defs/micro" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "micro": { "type": "integer", "minimum": 0 }
+  }
+}

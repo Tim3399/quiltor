@@ -5,13 +5,11 @@ import {
   openExpandedMapWorld,
   waitForMapViewport,
 } from "./support/expanded-map-fixture";
+import { presetGermanInterface } from "./support/interface";
 
 test("Map child pins and cards stop painting outside their host frame", async ({ page }, info) => {
   test.skip(info.project.name !== "compact", "The narrow surface exposes the clipped map edge.");
-  await page.addInitScript(() => {
-    localStorage.setItem("quiltor-theme", "dark");
-    localStorage.setItem("quiltor-interface-language", "de");
-  });
+  await presetGermanInterface(page, "dark");
   const state = expandedMapState();
   const place = state.nodes.find((node) => node.id === "x-graufurth")!;
   place.placeDisplay = "pin";

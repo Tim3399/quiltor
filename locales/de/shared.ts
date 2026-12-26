@@ -90,6 +90,10 @@ export const shared = {
     "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an, dein Text bleibt hier erhalten.",
   saveSessionEndedNotKept:
     "Deine Anmeldung ist abgelaufen. Melde dich in einem neuen Tab an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  saveSessionEndedInPlace:
+    "Deine Anmeldung ist abgelaufen. Melde dich erneut an, dein Text bleibt hier erhalten.",
+  saveSessionEndedNotKeptInPlace:
+    "Deine Anmeldung ist abgelaufen. Melde dich erneut an und lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
   saveUnreachable:
     "Keine Verbindung zu Quiltor. Deine letzten Änderungen liegen als Entwurf in diesem Browser.",
   saveSlow: "Quiltor antwortet gerade langsam. Dein Text liegt als Entwurf in diesem Browser.",
@@ -109,6 +113,7 @@ export const shared = {
   logoutFailed:
     "Abmelden hat nicht geklappt, du bist vermutlich noch angemeldet. Prüfe deine Verbindung und versuche es erneut.",
   saveSignInNewTab: "In neuem Tab anmelden",
+  saveSignInAgain: "Erneut anmelden",
   draftOfferTitle: "Ungespeicherter Entwurf gefunden",
   draftOfferBody:
     "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",

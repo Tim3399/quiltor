@@ -11,11 +11,11 @@ from __future__ import annotations
 import os
 import re
 import subprocess
-import tempfile
 from pathlib import Path
 
 from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
 from quiltor.infrastructure.platform import process_tree
+from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 #: How long the server waits for one render before it gives up and kills the
 #: renderer with everything it started. Below the 90 s a reverse proxy commonly
@@ -108,14 +108,11 @@ def renderer(script: Path, base: Path):
         # The URL carries the one-shot render token, so it travels via the
         # environment rather than argv -- otherwise it would sit in `ps` output
         # for the subprocess's lifetime.
-        target_name = ""
-        try:
-            with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as target:
-                target_name = target.name
+        with pdf_scratch() as target:
             try:
                 script_deadline = max(timeout - SCRIPT_DEADLINE_MARGIN_SECONDS, 1)
                 result = _run(
-                    ["node", str(script), target_name],
+                    ["node", str(script), str(target)],
                     cwd=base,
                     text=True,
                     errors="replace",
@@ -138,9 +135,6 @@ def renderer(script: Path, base: Path):
                     classify_failure(f"{result.stderr or ''}\n{result.stdout or ''}"),
                     result.returncode,
                 ) from None
-            return Path(target_name).read_bytes()
-        finally:
-            if target_name:
-                Path(target_name).unlink(missing_ok=True)
+            return target.read_bytes()
 
     return render

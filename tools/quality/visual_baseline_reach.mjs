@@ -1,9 +1,11 @@
+/* biome-ignore-all lint/suspicious/noTemplateCurlyInString: `${theme}` is matched as text in the spec's source, not interpolated. */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const SPEC = "tests/e2e/visual-baseline.spec.ts";
 const SNAPSHOTS = "tests/e2e/visual-baseline.spec.ts-snapshots";
 const WORKFLOWS = ".github/workflows";
+const CONFIG = "playwright.config.ts";
 
 /** GitHub runner labels mapped to the platform name Node reports. */
 const NEWLINE = String.fromCharCode(10);
@@ -55,18 +57,58 @@ export function suitePlatforms(files) {
 }
 
 /**
+ * Every image the spec expects on one platform, without the platform suffix.
+ *
+ * Read from the spec itself and from the project list of the Playwright config, so that no
+ * second list has to be kept. A screenshot call this cannot read is reported: skipping it
+ * would be a gap nobody hears of. The text is read, not imported, because the workflow's gap
+ * job runs without `npm ci`.
+ */
+function expectedImages(spec, config, violations) {
+  const themeLists = new Set(
+    [...spec.matchAll(/for \(const theme of \[([^\]]*)\]/gu)].map((match) => match[1]),
+  );
+  const themes =
+    themeLists.size === 1 ? [...[...themeLists][0].matchAll(/"([\w-]+)"/gu)].map((m) => m[1]) : [];
+  const projectList = config.split("projects:")[1] ?? "";
+  const projects = [...projectList.matchAll(/\bname:\s*"([\w-]+)"/gu)].map((match) => match[1]);
+  if (!projects.length) violations.push(`No project name could be read from ${CONFIG}.`);
+
+  const calls = spec.split(".toHaveScreenshot(").slice(1);
+  if (!calls.length) violations.push(`No screenshot name could be read from ${SPEC}.`);
+  const stems = new Set();
+  for (const call of calls) {
+    const name = call.match(/^\s*[`"]([^`"]+)\.png[`"]/u)?.[1];
+    const views = name?.includes("${theme}")
+      ? themes.map((theme) => name.replaceAll("${theme}", theme))
+      : [name];
+    if (!name || !views.length || views.some((view) => view.includes("${"))) {
+      const shown = call.split(NEWLINE, 1)[0].trim();
+      violations.push(`A screenshot name in ${SPEC} cannot be read: toHaveScreenshot(${shown}`);
+      continue;
+    }
+    for (const view of views) {
+      for (const project of projects) stems.add(`${view}-${project}`);
+    }
+  }
+  return [...stems].sort();
+}
+
+/**
  * A gate that runs nowhere is not a gate.
  *
  * Pixel baselines are versioned per platform, because font rasterisation differs. That only
  * guards anything while every platform running the suite actually has a set: a job without
  * baselines skips its comparison, and the suite reports green while comparing nothing. This
- * check names the platforms that still owe a set.
+ * check names the images each of these platforms still owes.
  */
 export function checkVisualBaselineReach(repositoryRoot) {
   const violations = [];
   const specPath = resolve(repositoryRoot, SPEC);
   const workflowDirectory = resolve(repositoryRoot, WORKFLOWS);
   if (!existsSync(specPath) || !existsSync(workflowDirectory)) return violations;
+  const configPath = resolve(repositoryRoot, CONFIG);
+  const config = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
 
   const files = readdirSync(workflowDirectory)
     .filter((name) => /\.ya?ml$/u.test(name))
@@ -83,23 +125,14 @@ export function checkVisualBaselineReach(repositoryRoot) {
     return violations;
   }
 
-  // Not "some image" but every one: deletion here happens per platform when a design has
-  // changed. Asking only whether a set exists at all says "holds" while a platform stops
-  // comparing half of its views -- and the bootstrap run, which hangs on exactly that, skips
-  // itself.
-  const stems = new Map();
-  for (const name of images) {
-    const platform = platforms.find((candidate) => name.endsWith(`-${candidate}.png`));
-    if (!platform) continue;
-    const stem = name.slice(0, -`-${platform}.png`.length);
-    stems.set(stem, (stems.get(stem) ?? new Set()).add(platform));
-  }
+  // Held against what the spec names, not against what the other platforms have: an image
+  // deleted on every platform at once -- the way a design change is accepted -- was missed by
+  // that comparison, and the bootstrap run, which hangs on this answer, skipped itself.
+  const expected = expectedImages(readFileSync(specPath, "utf8"), config, violations);
+  const present = new Set(images);
 
   for (const platform of platforms) {
-    const missing = [...stems]
-      .filter(([, owners]) => !owners.has(platform))
-      .map(([stem]) => stem)
-      .sort();
+    const missing = expected.filter((stem) => !present.has(`${stem}-${platform}.png`));
     if (!images.some((name) => name.endsWith(`-${platform}.png`))) {
       violations.push(
         `${platform}: a job compares there, but ${SNAPSHOTS} holds no set. ` +
@@ -107,9 +140,8 @@ export function checkVisualBaselineReach(repositoryRoot) {
       );
     } else if (missing.length) {
       violations.push(
-        `${platform}: ${missing.length} image(s) missing next to the other platforms ` +
-          `(${missing.slice(0, 4).join(", ")}${missing.length > 4 ? ", ..." : ""}). ` +
-          'The "Generate visual baselines" workflow adds them.',
+        `${platform}: ${missing.length} image(s) the spec names are missing ` +
+          `(${missing.join(", ")}). The "Generate visual baselines" workflow adds them.`,
       );
     }
   }

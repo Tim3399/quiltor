@@ -36,7 +36,9 @@ class InferenceHTTPError(RuntimeError):
 
     `error_type`, `error_code`, `param` and `upstream_code` are the error as local-ai-contract
     3.3 normalises it (see `normalise_error`); all of them are None when the server sent no
-    envelope. `detail` stays the raw, redacted and cut text.
+    envelope. `detail` stays the raw, redacted and cut text. `inside_success` marks an error
+    object inside an HTTP 200 answer: `status` is then made up, and the server may have
+    processed the request (T-584).
     """
 
     def __init__(
@@ -49,6 +51,7 @@ class InferenceHTTPError(RuntimeError):
         error_code: str | None = None,
         param: str | None = None,
         upstream_code: str | None = None,
+        inside_success: bool = False,
     ) -> None:
         super().__init__(message)
         self.status = status
@@ -57,6 +60,7 @@ class InferenceHTTPError(RuntimeError):
         self.error_code = error_code
         self.param = param
         self.upstream_code = upstream_code
+        self.inside_success = inside_success
 
 
 @dataclass(frozen=True)
@@ -268,6 +272,7 @@ def _read_choice(result: Any, *, strict_local: bool) -> tuple[str, str]:
             error_code=error.code,
             param=error.param,
             upstream_code=error.upstream_code,
+            inside_success=True,
         )
     invalid = InferenceValidationError(
         "The local model did not return a valid structured response."
@@ -293,7 +298,6 @@ def _read_choice(result: Any, *, strict_local: bool) -> tuple[str, str]:
 def invoke_chat(
     url: str,
     payload: dict[str, Any],
-    timeout: int | float | None = None,
     include_metadata: bool = False,
     api_key: str | None = None,
     strict_local: bool = False,
@@ -309,7 +313,7 @@ def invoke_chat(
     may grow the output limit and ask again.
     """
 
-    effective_timeout = timeout if timeout is not None else chat_timeout_seconds()
+    timeout = chat_timeout_seconds()
 
     request = urllib.request.Request(
         f"{url}/v1/chat/completions",
@@ -320,7 +324,7 @@ def invoke_chat(
     started = time.monotonic()
 
     try:
-        with _authorized_open(request, effective_timeout, api_key) as response:
+        with _authorized_open(request, timeout, api_key) as response:
             result = json.loads(response.read())
 
         content, finish_reason = _read_choice(result, strict_local=strict_local)
@@ -330,12 +334,12 @@ def invoke_chat(
         raise _http_error(exc, api_key, "The local model") from exc
 
     except TimeoutError as exc:
-        raise InferenceTimeoutError(effective_timeout) from exc
+        raise InferenceTimeoutError(timeout) from exc
 
     except urllib.error.URLError as exc:
         # urllib may wrap the actual socket timeout inside URLError.reason.
         if isinstance(exc.reason, TimeoutError):
-            raise InferenceTimeoutError(effective_timeout) from exc
+            raise InferenceTimeoutError(timeout) from exc
 
         raise InferenceUnavailableError(f"The local model is unreachable: {exc.reason}") from exc
 

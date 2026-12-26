@@ -260,9 +260,8 @@ Why this cut:
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
 - **Windows has fourteen slots since T-539 (D-661), after thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
-  more than 115 product tests, even with serialized contexts. Eight runners keep each product
-  process at about 66 of the current 531 tests, as before; the design shard runs as its own
-  process afterwards.
+  more than 115 product tests, even with serialized contexts. The slots keep each product
+  process below that; the design shard runs as its own process afterwards.
 - **Fewer setups, the same tests.** Product and design used to have separate Windows and macOS
   jobs, each paying for its own packages and Chromium -- on Windows 3–4 minutes of system
   dependencies every time. Now each slot pays once. The unit tests ran in every one of the nine
@@ -334,10 +333,13 @@ cuts the suites finer:
   macos-15 plus every macOS browser slot (`MACOS_CONCURRENT_LIMIT`) and fails above five.
   Release Build's `macos-direct` needs the tests, so it never overlaps.
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
-  the release's locked desktop packages and starts the real app five times in the system's web view
+  the release's locked desktop packages and starts the real app six times in the system's web view
   (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
-  never loads is red. The two steps run only when the plan selects the `desktop` group (desktop
-  host, PDF renderers, sign-in, the book's pagination, `package-lock.json`); `dist/` alone does not
+  never loads is red. Before the window, the same packages run the desktop bridge's dispatcher
+  tests (`tests/python/test_desktop_bridge_page.py`, T-644) with `QUILTOR_TEST_REQUIRE_PYWEBVIEW=1`,
+  so they fail instead of skipping; the backend suite has no pywebview and skips them. The desktop
+  steps run only when the plan selects the `desktop` group (desktop host, PDF renderers, sign-in,
+  the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
   select it. Under Windows the book PDF must come out with more than one page; under macOS it is
   reported only until a runner has printed (T-459).
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
@@ -472,7 +474,7 @@ On Windows and macOS a pull request runs `npx vitest run` and these product spec
 | `tests/e2e/manuscript-export.spec.ts`     | 18    | Exports to files: file names, line endings and encodings of what is written.                                                          |
 | `tests/e2e/editor-session-state.spec.ts`  | 15    | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
 | `tests/e2e/chapter-version-diff.spec.ts`  | 21    | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
-| **Total**                                 | 87    | of 531 product tests; Windows ran out of network buffers above 115 in one process                                                     |
+| **Total**                                 | 87    | Windows ran out of network buffers above 115 product tests in one process                                                             |
 
 Left out on purpose: `workspaces.spec.ts` (126 tests, more than the Windows limit on its own) and
 the design suite, whose system differences the visual baseline already samples. Everything left
@@ -512,35 +514,35 @@ the `plan` job and `workflow_contract.py` checks it.
 
 ### Groups
 
-| Group     | What it runs                                                                                         |
-| --------- | ---------------------------------------------------------------------------------------------------- |
-| `checks`  | the `frontend` job up to `npm run check`: contracts, architecture, design, i18n, formatting, linters |
-| `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                      |
-| `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                   |
-| `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison  |
-| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)       |
-| `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                          |
-| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, Linux only   |
-| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                   |
+| Group     | What it runs                                                                                                |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| `checks`  | the `frontend` job up to `npm run check`: contracts, architecture, design, i18n, types, formatting, linters |
+| `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                             |
+| `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                          |
+| `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison         |
+| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)              |
+| `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                                 |
+| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, Linux only          |
+| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                          |
 
 Why these eight and not one per directory: a group is a set of jobs or steps that can be left out
 together. `server`, `workflows` and `docker` are rules, not groups -- they select existing groups:
 
-| Rule                     | Paths (abridged)                                                                        | Groups                          | Why                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------- |
-| filter, test-workflow    | `.github/test-paths.json`, `path_filter.py`, `test.yml`                                 | all                             | a change to the filter or to a job is only proven by running everything it could skip |
-| project                  | `VERSION`, `package*.json`, `pyproject.toml`, `Cargo.*`, toolchains                     | all                             | versions and toolchains every job installs or compares                                |
-| server                   | `src/quiltor/**` except `hosts/cli`, `hosts/desktop`, `hosts/mcp`; `apps/web/server.py` | checks, python, client, browser | the product browser suite talks to this Python on :8010                               |
-| python                   | the other hosts, `tests/python/**`, `distribution/**`, `contracts/**`                   | checks, python                  | Python outside the web server, and what the backend suite reads                       |
-| client                   | `packages/client/**`, `apps/web` front end, `locales/**`, `dist/**`, build configs      | checks, client, browser         | the client, its build and the committed dist/                                         |
-| browser                  | `tests/e2e/**`, `tests/design/**`, Playwright configs, `tools/audit/**`                 | checks, browser                 | the browser suites and the audit rules slot 6 runs                                    |
-| rust                     | `crates/**`, `rust-toolchain.toml`, `deny.toml`                                         | checks, rust, lint              | the portable core; osv-scanner reads `Cargo.lock`'s crates                            |
-| workflows                | `.github/**` other than the above                                                       | checks, python, lint            | actionlint, zizmor (in check) and `workflow_contract.py` (in the backend suite)       |
-| docker                   | `Dockerfile`, `.dockerignore`, `docker-compose.yml`                                     | checks, python, lint            | hadolint and the image contracts in the backend suite                                 |
-| lint-inputs              | `**/Dockerfile`, `hadolint.yaml`, `**/*.sh`, every osv lock                             | lint                            | what hadolint, shellcheck and osv-scanner read, derived from `lint-tool.mjs`          |
-| contracts-read-by-client | `contracts/**`                                                                          | client                          | the client unit tests import the wire fixtures and schemas                            |
-| architecture-docs        | `docs/architecture/**`, `docs/quality/**`, top-level `*.md`, READMEs                    | checks, python                  | the backend suite reads these documents                                               |
-| docs                     | other `docs/**/*.md`, `LICENSE`, `team/**`, `.claude/**`                                | checks                          | prose: formatting, markdownlint and typos only                                        |
+| Rule                     | Paths (abridged)                                                                                       | Groups                          | Why                                                                                   |
+| ------------------------ | ------------------------------------------------------------------------------------------------------ | ------------------------------- | ------------------------------------------------------------------------------------- |
+| filter, test-workflow    | `.github/test-paths.json`, `path_filter.py`, `test.yml`                                                | all                             | a change to the filter or to a job is only proven by running everything it could skip |
+| project                  | `VERSION`, `package*.json`, `pyproject.toml`, `Cargo.*`, toolchains                                    | all                             | versions and toolchains every job installs or compares                                |
+| server                   | `src/quiltor/**` except `hosts/cli`, `hosts/desktop`, `hosts/mcp`; `apps/web/server.py`                | checks, python, client, browser | the product browser suite talks to this Python on :8010                               |
+| python                   | the other hosts, `tests/python/**`, `distribution/**`, `contracts/**`, `assistant-limits.example.json` | checks, python                  | Python outside the web server, and what the backend suite reads                       |
+| client                   | `packages/client/**`, `apps/web` front end, `locales/**`, `dist/**`, build configs                     | checks, client, browser         | the client, its build and the committed dist/                                         |
+| browser                  | `tests/e2e/**`, `tests/design/**`, Playwright configs, `tools/audit/**`                                | checks, browser                 | the browser suites and the audit rules slot 6 runs                                    |
+| rust                     | `crates/**`, `rust-toolchain.toml`, `deny.toml`                                                        | checks, rust, lint              | the portable core; osv-scanner reads `Cargo.lock`'s crates                            |
+| workflows                | `.github/**` other than the above                                                                      | checks, python, lint            | actionlint, zizmor (in check) and `workflow_contract.py` (in the backend suite)       |
+| docker                   | `Dockerfile`, `.dockerignore`, `docker-compose.yml`                                                    | checks, python, lint            | hadolint and the image contracts in the backend suite                                 |
+| lint-inputs              | `**/Dockerfile`, `hadolint.yaml`, `**/*.sh`, every osv lock                                            | lint                            | what hadolint, shellcheck and osv-scanner read, derived from `lint-tool.mjs`          |
+| contracts-read-by-client | `contracts/**`                                                                                         | client                          | the client unit tests import the wire fixtures and schemas                            |
+| architecture-docs        | `docs/architecture/**`, `docs/quality/**`, top-level `*.md`, READMEs                                   | checks, python                  | the backend suite reads these documents                                               |
+| docs                     | other `docs/**/*.md`, `LICENSE`, `team/**`, `.claude/**`                                               | checks                          | prose: formatting, markdownlint and typos only                                        |
 
 A path takes the union of every rule it matches. Three narrow rules add `python` where the backend
 suite reads a file of another group: the HTTP client in `packages/client/src/platform/http`

@@ -46,6 +46,7 @@ from fontTools.pens.boundsPen import BoundsPen  # pyright: ignore[reportMissingI
 from fontTools.pens.svgPathPen import SVGPathPen  # pyright: ignore[reportMissingImports]
 from fontTools.pens.transformPen import TransformPen  # pyright: ignore[reportMissingImports]
 from fontTools.ttLib import TTFont  # pyright: ignore[reportMissingImports]
+from image_bytes import png_bytes
 from PIL import Image, ImageDraw
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -428,12 +429,6 @@ def _to_image(premultiplied: np.ndarray) -> Image.Image:
     return Image.fromarray(np.round(np.clip(out, 0, 1) * 255).astype(np.uint8))
 
 
-def _png(image: Image.Image) -> bytes:
-    buffer = io.BytesIO()
-    image.save(buffer, format="PNG", optimize=True)
-    return buffer.getvalue()
-
-
 # ------------------------------------------------------------------- files ---
 
 
@@ -467,7 +462,7 @@ def _brand_files(font: _Font) -> dict[str, bytes]:
         small = logo_master(font, variant, small=True)
         for size in PNG_SIZES:
             picture = _downsample(small if size in SMALL_SIZES else master, size)
-            files[f"png/quiltor-logo-{variant}-{size}.png"] = _png(picture)
+            files[f"png/quiltor-logo-{variant}-{size}.png"] = png_bytes(picture)
     files["quiltor-wordmark-light.svg"] = wordmark_svg(font, dark=False).encode()
     files["quiltor-wordmark-dark.svg"] = wordmark_svg(font, dark=True).encode()
     return files
@@ -481,13 +476,40 @@ def write(root: Path = REPO_ROOT) -> None:
     print(f"Wrote {OUT_DIR} and {CLIENT_MODULE}")
 
 
+def _picture(data: bytes) -> tuple[tuple[int, int], str, bytes] | None:
+    """What a PNG shows: size, mode and every pixel byte; None when it is not a readable PNG."""
+
+    try:
+        with Image.open(io.BytesIO(data)) as image:
+            image.load()
+            return image.size, image.mode, image.tobytes()
+    except OSError:
+        return None
+
+
+def same_file(name: str, actual: bytes, expected: bytes) -> bool:
+    """
+    Whether a checked-in file is what the generator draws.
+
+    A PNG is compared by its decoded pixels, exactly, with no tolerance: the same picture is
+    packed into different bytes by the zlib behind each platform's Pillow wheel (26 of the 33
+    pictures differ between Windows and Linux, none of them in a pixel). Every other file is
+    compared byte for byte.
+    """
+
+    if not name.endswith(".png"):
+        return actual == expected
+    picture = _picture(actual)
+    return picture is not None and picture == _picture(expected)
+
+
 def check(root: Path = REPO_ROOT) -> list[str]:
     problems = []
     for name, data in generated_files().items():
         path = root / name
         if not path.exists():
             problems.append(f"{path} is missing")
-        elif path.read_bytes() != data:
+        elif not same_file(name, path.read_bytes(), data):
             problems.append(f"{path} is out of date")
     return problems
 

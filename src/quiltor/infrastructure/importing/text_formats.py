@@ -11,6 +11,7 @@ from quiltor.application.manuscript_import import (
     ParsedUnitManuscript,
     UnsupportedManuscriptContent,
 )
+from quiltor.domain.text_offsets import utf16_length
 
 MAX_PARAGRAPHS = 100_000
 MAX_TEXT_CHARS = 10_000_000
@@ -118,7 +119,7 @@ def _inline(children, warnings: Counter):
         if not value:
             return
         start = offset
-        offset += _utf16_len(value)
+        offset += utf16_length(value)
         parts.append(value)
         if bold:
             marks.append({"from": start, "to": offset, "kind": "bold"})
@@ -214,10 +215,6 @@ def _canonical_marks(marks):
             else:
                 result.append(dict(mark))
     return sorted(result, key=lambda mark: (mark["from"], mark["to"], mark["kind"]))
-
-
-def _utf16_len(value: str) -> int:
-    return len(value.encode("utf-16-le")) // 2
 
 
 __all__ = ["parse_markdown_units", "parse_text_units"]

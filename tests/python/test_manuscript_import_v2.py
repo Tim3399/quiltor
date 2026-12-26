@@ -95,6 +95,11 @@ class TextFormatParserTests(unittest.TestCase):
         )
         self.assertEqual(parsed.warnings, ({"code": "formatting", "count": 1},))
 
+    def test_marks_after_an_astral_character_count_utf16_units(self):
+        parsed = parse_markdown_units("astral.md", "😀 **fett**".encode())
+        self.assertEqual(parsed.units[0].text, "😀 fett")
+        self.assertEqual(parsed.units[0].marks, ({"from": 3, "to": 7, "kind": "bold"},))
+
     def test_nested_image_emphasis_has_canonical_nonoverlapping_marks(self):
         parsed = parse_markdown_units("image.md", b"**![**alt**](image.png)**")
         self.assertEqual(parsed.units[0].text, "alt")
@@ -152,6 +157,15 @@ class ManuscriptImportV2RepositoryTests(unittest.TestCase):
         self.assertEqual(selected["chapters"][0]["body"], "\n\nErster Absatz")
         self.assertEqual(selected["chapters"][1]["body"], "Letzter Absatz")
         self.assertEqual(selected["counts"]["importedParagraphs"], 4)
+
+    def test_merged_units_shift_marks_by_utf16_units(self):
+        selection = {
+            "title": "Roman",
+            "chapters": [{"sourceIndexes": [0, 1], "title": "Eins", "folderPath": []}],
+        }
+        merged = self.repository.preview_v2("Roman.md", "😀\n\n**fett**".encode(), selection)
+        self.assertEqual(merged["chapters"][0]["body"], "😀\n\nfett")
+        self.assertEqual(merged["chapters"][0]["marks"], [{"from": 4, "to": 8, "kind": "bold"}])
 
     def test_folder_paths_persist_in_order_and_reentry_is_rejected(self):
         payload = b"eins\n\nzwei\n\ndrei"

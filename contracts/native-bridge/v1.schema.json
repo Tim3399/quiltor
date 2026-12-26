@@ -11,9 +11,19 @@
       "properties": {
         "version": { "const": 1 },
         "id": { "$ref": "#/$defs/requestId" },
-        "operation": { "const": "file.save" },
-        "payload": { "$ref": "#/$defs/fileSavePayload" }
-      }
+        "operation": { "enum": ["file.save", "session.reopen"] },
+        "payload": { "type": "object" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "operation": { "const": "file.save" } } },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/fileSavePayload" } } }
+        },
+        {
+          "if": { "properties": { "operation": { "const": "session.reopen" } } },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/sessionReopenPayload" } } }
+        }
+      ]
     },
     "response": {
       "type": "object",
@@ -23,7 +33,9 @@
         "version": { "const": 1 },
         "id": { "$ref": "#/$defs/requestId" },
         "ok": { "type": "boolean" },
-        "result": { "$ref": "#/$defs/fileSaveResult" },
+        "result": {
+          "oneOf": [{ "$ref": "#/$defs/fileSaveResult" }, { "$ref": "#/$defs/sessionReopenResult" }]
+        },
         "error": { "$ref": "#/$defs/nativeError" }
       },
       "allOf": [
@@ -84,6 +96,19 @@
         },
         "content": { "type": "string", "maxLength": 140000000 },
         "encoding": { "const": "base64" }
+      }
+    },
+    "sessionReopenPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "maxProperties": 0
+    },
+    "sessionReopenResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 256 }
       }
     },
     "fileSaveResult": {

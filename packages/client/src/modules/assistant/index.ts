@@ -9,6 +9,8 @@ export type {
   AssistantProposalEnvelope,
   AssistantReply,
   AssistantSource,
+  AssistantUsage,
+  AssistantUsageShare,
   ExtractionMissing,
 } from "./model";
 export { applyAssistantProposalsWithResult } from "./proposals";

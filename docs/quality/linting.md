@@ -7,7 +7,7 @@ and in this file otherwise.
 
 ## How `npm run check` runs the linters
 
-`npm run check` is `node tools/dev/run-check.mjs`. It runs 22 links, once a single
+`npm run check` is `node tools/dev/run-check.mjs`. It runs 24 links, once a single
 `&&` chain, side by side (at most the core count, capped at 6; `QUILTOR_CHECK_JOBS=<n>`
 overrides). Each link is still an npm script of its own, so one can be run alone
 (`npm run lint:knip`). The list of links is `LINKS` in the runner and nowhere else.
@@ -17,9 +17,10 @@ overrides). Each link is still an npm script of its own, so one can be run alone
   the fixed order of `LINKS`: a header with status and duration for every link, the output of
   the red ones, and a summary naming all red links. The exit code is 1 when any
   link is red; a red link no longer hides the ones behind it.
-- **Why parallel is safe.** No link writes into the tree: the format links only check, ruff
-  and biome do not fix, and the `node --test` links write nothing. eslint, pyright and knip
-  keep their caches in separate places. The shared resource is the CPU, hence the cap.
+- **Why parallel is safe.** No link writes into the sources: the format links only check, ruff
+  and biome do not fix, and the `node --test` links write nothing. eslint, pyright, knip and
+  tsc keep their caches in separate places (`tsc -b` emits nothing but its ignored
+  `*.tsbuildinfo`). The shared resource is the CPU, hence the cap.
 - **Tests.** `tools/dev/run-check.test.mjs` (fake links: all green, one red, several red, the
   cap) and a contract that `LINKS` equals the former chain, each link once, and that every
   link is an npm script. It runs with `test:tools`, which gained `tools/dev/*.test.mjs`:
@@ -99,6 +100,8 @@ Exceptions, each with its reason where it is made:
 | `release-publish.yml`, `workflow_run` trigger                        | `dangerous-triggers` | The hand-off from Release Build. The job re-reads the run through the API, requires `release.yml` on main at the current head, then checks out the event's own ref and fails unless it is that SHA.         |
 | `release.yml`, `release-context` checkout                            | `artipacked`         | Keeps the token to fetch `origin/main`; the job uploads no artifact. Written as `persist-credentials: true`.                                                                                                |
 | `visual-baselines-bootstrap.yml`, `bootstrap` checkout               | `artipacked`         | Pushes the generated baselines with that token; its upload takes only test results and the Vite log.                                                                                                        |
+| `test.yml`, `llama-conformance` call                                 | `self-repository`    | The pinned actionlint does not know the `$/` form zizmor suggests, and `workflow_contract.py` holds the job to exactly this call.                                                                           |
+| `release.yml`, `tests` call of `test.yml`                            | `self-repository`    | The same reason; `workflow_contract.py` (C-4) holds the call to exactly this path. Both ignores stand at the call, so moving it keeps them.                                                                 |
 | `.github/zizmor.yml`, seven lines of the Release Build manifest step | `template-injection` | `tests/python/test_release.py` asserts those `${{ }}` expressions literally. The values are this workflow's own validated job outputs. The ignores are by line, so moving the step makes zizmor fail again. |
 
 Everywhere else the findings were fixed: `persist-credentials: false` on every other
@@ -295,18 +298,19 @@ No rule is switched off in the configuration.
 
 ### Suppressions
 
-There are nine, all `reportMissingImports`, all for imports of optional platform packages
-that are not installed where the check runs:
+In `src/quiltor` there are nine, all `reportMissingImports`, all for imports of optional
+platform packages that are not installed where the check runs:
 
 - Per line: `webview` in `hosts/desktop/app.py`, `hosts/desktop/bridge/api.py` and
   `infrastructure/pdf/hidden_window.py` (the `desktop` extra); `playwright` in
-  `infrastructure/pdf/system_browser.py` (the `browser-pdf` extra); `AppKit` in
+  `infrastructure/pdf/system_browser.py` (the `browser-pdf` extra); `System` in
+  `infrastructure/pdf/webview2.py` (Windows, pythonnet); `AppKit` in
   `infrastructure/platform/adapters/macos.py` (macOS only).
 - Per file, with `# pyright: reportMissingImports=false` and the reason above it, for
-  modules that are platform code throughout: `infrastructure/pdf/wkwebview.py` and
-  `infrastructure/pdf/page_numbers.py` (macOS, pyobjc), `infrastructure/pdf/webkitgtk.py`
-  (Linux, PyGObject), and `resources/sidecars/inference/mlx/bridge.py`, which runs only
-  inside the MLX sidecar's own environment.
+  modules that are platform code throughout: `infrastructure/pdf/wkwebview.py`
+  (macOS, pyobjc), `infrastructure/pdf/webkitgtk.py` (Linux, PyGObject), and
+  `resources/sidecars/inference/mlx/bridge.py`, which runs only inside the MLX sidecar's
+  own environment.
 
 ### In tests
 
@@ -371,7 +375,13 @@ code change) and the optional MLX runtime's pins,
   there. That is intended and needs no extra mechanism.
 
 Exceptions (`osv-scanner.toml` in the root, passed with `--config` so it covers every lock,
-including the Python locks under `distribution/`): none.
+including the Python locks under `distribution/`):
+
+- `GHSA-rr9w-vmjp-9cg9` (Pillow 13.0.0, both desktop locks), until 2027-01-15. No fix is
+  released; it comes with Pillow 13.1.0. The flaw needs `ImageMath` divide or modulo on an
+  untrusted image. Quiltor uses no `ImageMath`: the tray icon and the brand and icon tools
+  open only the project's own images. Moving to 13.1.0 also means updating
+  `generator.excludeNewerPackages.pillow` and `EXPECTED_PACKAGE_EXCEPTIONS`.
 
 ## cargo-deny
 
@@ -595,6 +605,15 @@ are not ours to fix go on `EXCEPTIONS` in `tools/quality/markdown_links.mjs` wit
 the list is empty. When it was introduced it found two: an e-mail address in
 `COMMERCIAL.md` without `mailto:`, and a link into the ignored local `ai/` folder from
 `packages/client/src/design/README.md`, now a plain path.
+
+## Guards of the Python side
+
+`check:python-guards` runs two checks of the backend suite that a
+new file can break without touching a test: `path_filter.py check` (every tracked file falls in
+a group of `.github/test-paths.json` or is listed there as untested) and the isolation guard of
+`tests/python/test_isolation.py` (every module that `unittest discover` loads imports
+`_isolation` first). Both also run in the backend suite; here they are red before a merge that
+runs only the changed modules.
 
 ## Local paths
 

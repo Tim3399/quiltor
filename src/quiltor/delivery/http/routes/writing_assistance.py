@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 import threading
 import time
@@ -12,6 +11,7 @@ from quiltor.application.errors import ApplicationError, RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.routes import Request, get, save
+from quiltor.delivery.http.world_quota import positive_env_int
 
 # The grammar check runs on one LanguageTool that every account of a hosted server shares,
 # and a single request may cost it minutes of CPU (S268-103). Each account therefore gets
@@ -33,14 +33,6 @@ def grammar_key(session_key: str, tab: str | None) -> str:
     """The key under which only the newest check counts: the session and the tab."""
     tab = (tab or "").strip()
     return f"{session_key}\n{tab if _TAB_ID.fullmatch(tab) else ''}"
-
-
-def _env_int(name: str, default: int) -> int:
-    try:
-        value = int(os.environ.get(name, "") or default)
-    except ValueError:
-        return default
-    return value if value > 0 else default
 
 
 class GrammarSlot:
@@ -79,11 +71,13 @@ class GrammarLimiter:
             starts = self._starts[sub]
             while starts and now - starts[0] >= GRAMMAR_RATE_WINDOW_SECONDS:
                 starts.popleft()
-            if self._running[sub] >= _env_int(
+            if self._running[sub] >= positive_env_int(
                 GRAMMAR_MAX_CONCURRENT_ENV, DEFAULT_GRAMMAR_MAX_CONCURRENT
             ):
                 return 5
-            if len(starts) >= _env_int(GRAMMAR_MAX_PER_MINUTE_ENV, DEFAULT_GRAMMAR_MAX_PER_MINUTE):
+            if len(starts) >= positive_env_int(
+                GRAMMAR_MAX_PER_MINUTE_ENV, DEFAULT_GRAMMAR_MAX_PER_MINUTE
+            ):
                 return max(1, int(GRAMMAR_RATE_WINDOW_SECONDS - (now - starts[0])) + 1)
             older = self._latest.get((sub, key))
             if older is not None:

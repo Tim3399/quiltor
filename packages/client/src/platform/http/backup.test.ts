@@ -3,6 +3,7 @@ import manuscriptWire from "../../../../../contracts/fixtures/application-api/ma
 import storyWorldWire from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsWire from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import backupGatewayError from "../../../../../contracts/fixtures/application-api/structured-error/backup-gateway.v1.json";
+import { response } from "../../test/response";
 import { NetworkFailure } from "../application";
 import { createBackupHttpGateway } from "./backup";
 import { createHttpApplicationState } from "./request";
@@ -18,13 +19,6 @@ const savedStatus = {
   lastSuccessfulTransfer: null,
   transferredSnapshotId: null,
 };
-
-function response(body: unknown): Response {
-  return new Response(JSON.stringify(body), {
-    status: 200,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -302,6 +296,20 @@ describe("backup HTTP port", () => {
     const dropped = await backup.location();
     expect(dropped.storage).not.toHaveProperty("intervalSeconds");
     expect(dropped.storage).not.toHaveProperty("keep");
+  });
+
+  it("rejects a storage location that is not the application host's", async () => {
+    const storage = {
+      databasePath: "/quiltor/world.sqlite3",
+      backupDirectory: "/quiltor/backups",
+      lastSuccessfulBackup: null,
+      scope: "this-device",
+      canOpenFolder: false,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, storage })));
+    const backup = createBackupHttpGateway(createHttpApplicationState());
+
+    await expect(backup.location()).rejects.toMatchObject({ code: "invalid_response" });
   });
 
   it("rejects malformed storage and preview success payloads", async () => {

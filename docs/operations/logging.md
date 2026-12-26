@@ -23,7 +23,7 @@ Plain status lines the server prints (the start banner, "Manuscript saved") go t
 
 - An invalid level stops the start with exit code 2 and a message on stderr. It is not silently replaced by `INFO`, so a typo is noticed.
 - The file is rotated at 10 MiB and five backups are kept (`quiltor-server.log.1` ... `.5`). Its folder is created if missing. If it cannot be written, the start stops with exit code 2.
-- `DEBUG` adds the access lines for the web client's own files (`route` is `client_asset`). At `INFO` only API requests are logged, and the status polls of the assistant (`/api/assistant/progress`, `/api/assistant/status`) are `DEBUG` as well. Errors are always logged.
+- `DEBUG` adds the access lines for the web client's own files (`route` is `client_asset`). At `INFO` only API requests are logged, and the status polls of the assistant (`/api/assistant/progress`, `/api/assistant/status`, `/api/assistant/usage`) are `DEBUG` as well. Errors are always logged.
 - With Docker Compose set the variables in `.env` (see `.env.example`). A log file inside the container must live on a mounted volume, for example `/data/quiltor-server.log`; otherwise it is lost with the container.
 - With the CLI, `quiltor config set QUILTOR_LOG_LEVEL DEBUG` persists the setting.
 
@@ -55,26 +55,32 @@ grep '"event": "http.error"' quiltor-server.log
 
 ## Events, roughly
 
-| Event                            | When                                                               |
-| -------------------------------- | ------------------------------------------------------------------ |
-| `http.access`                    | once per request                                                   |
-| `http.error`                     | every API answer with status 400 or above, with its error `code`   |
-| `http.unhandled`                 | an exception no route handled, with `error_type` and a `traceback` |
-| `document.save_rejected`         | a save refused for its content or revision                         |
-| `document.save_conflict`         | a save refused because the document changed in the meantime        |
-| `world.resolve_failed`           | refused world: `invalid`, `forbidden`, `not_found` or `storage`    |
-| `world.command_held`             | a delete, restore or removal of a world another program holds      |
-| `process_lock.unavailable`       | locks across processes do not work on the data folder, once        |
-| `world.damaged`                  | the file of a world was found broken; `reason` names the step      |
-| `backup.check_failed`            | a world's backups cannot be checked for damage, once per start     |
-| `backup.damaged_history_skipped` | a damaged world's history left out of its recovery list (`reason`) |
-| `backup.rotation_failed`         | an old backup could not be removed, kept for the next rotation     |
-| `storage.failed`                 | the database or the disk failed, with the raw error code           |
-| `logging.configured`             | once at start                                                      |
-| `install.forbidden_hosted`       | an install request refused because the server is hosted (OIDC)     |
-| `sync.forbidden_hosted`          | a device-sync request refused because the server is hosted (OIDC)  |
-| `identity.login_without_roles`   | a login whose ID token grants no role (`roles_claim_present`)      |
-| `backup.*_failed`                | a backup, restore or backup sign-in step failed, with `error_type` |
+| Event                                | When                                                                                         |
+| ------------------------------------ | -------------------------------------------------------------------------------------------- |
+| `http.access`                        | once per request                                                                             |
+| `http.error`                         | every API answer with status 400 or above, with its error `code`                             |
+| `http.unhandled`                     | an exception no route handled, with `error_type` and a `traceback`                           |
+| `document.save_rejected`             | a save refused for its content or revision                                                   |
+| `document.save_conflict`             | a save refused because the document changed in the meantime                                  |
+| `world.resolve_failed`               | refused world: `invalid`, `forbidden`, `not_found` or `storage`                              |
+| `world.command_held`                 | a delete, restore or removal of a world another program holds                                |
+| `process_lock.unavailable`           | locks across processes do not work on the data folder, once                                  |
+| `world.damaged`                      | the file of a world was found broken; `reason` names the step                                |
+| `backup.check_failed`                | a world's backups cannot be checked for damage, once per start                               |
+| `backup.damaged_history_skipped`     | a damaged world's history left out of its recovery list (`reason`)                           |
+| `backup.rotation_failed`             | an old backup could not be removed, kept for the next rotation                               |
+| `storage.failed`                     | the database or the disk failed, with the raw error code                                     |
+| `logging.configured`                 | once at start                                                                                |
+| `assistant.limits_unset`             | no limits file is set (`QUILTOR_ASSISTANT_LIMITS_FILE`), once                                |
+| `assistant.limits_unavailable`       | the limits file is missing or invalid at start, with its path                                |
+| `assistant.limits_invalid`           | the limits file became invalid; the previous limits stay                                     |
+| `assistant.limits_loaded`            | the limits file was read, at start or after a change                                         |
+| `assistant.usage_fold_failed`        | old usage rows could not be folded (`error_type`); retried later                             |
+| `assistant.usage_ledger_unavailable` | the usage ledger is newer or damaged, with its path and reason; the server engine is refused |
+| `install.forbidden_hosted`           | an install request refused because the server is hosted (OIDC)                               |
+| `sync.forbidden_hosted`              | a device-sync request refused because the server is hosted (OIDC)                            |
+| `identity.login_without_roles`       | a login whose ID token grants no role (`roles_claim_present`)                                |
+| `backup.*_failed`                    | a backup, restore or backup sign-in step failed, with `error_type`                           |
 
 A browser that walked away is no defect either: when the connection breaks (a cancelled upload, a closed tab), no `http.unhandled`, `storage.failed` or 500 is written, only the `http.access` line. If no answer had begun, that line carries `status: 0`.
 

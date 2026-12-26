@@ -35,9 +35,11 @@ authentication -- an endpoint holding whole manuscripts has no sensible one.
 this server trusts, so a client that knows only the backup URL can find its way
 to the login without being configured a second time.
 
-This standalone reference service uses only the standard library. It is
-deliberately not a dependency of the app -- nothing in the application package
-imports this service.
+This standalone reference service needs no third-party package: beyond the
+standard library it imports only two modules of the app, the protocol validator
+(quiltor.application.backup_manifest) and quiltor.domain.json_values, which the
+validator uses too and which supplies MAX_SAFE_INTEGER. It is deliberately not a
+dependency of the app -- nothing in the application package imports this service.
 """
 
 from __future__ import annotations
@@ -83,12 +85,13 @@ from quiltor.application.backup_manifest import (
     validate_manifest,
     verify_blob,
 )
+from quiltor.domain.json_values import MAX_SAFE_INTEGER
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ACCESS_VALUES = frozenset({"read-write", "read-only"})
 MAX_SYNC_BYTES = 1024
 MAX_PURGE_ENTRIES = 1_000_000
-MAX_GENERATION = 9_007_199_254_740_991
+MAX_GENERATION = MAX_SAFE_INTEGER
 
 ROOT = Path(os.environ.get("QUILTOR_BACKUP_ROOT", "./backup-data")).resolve()
 
@@ -1191,6 +1194,8 @@ class Server(socketserver.ThreadingTCPServer):
 
     def __init__(self, *args, **kwargs) -> None:
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
+        # The accepted requests that still hold one of those slots.
+        self._slot_holders: set[object] = set()
         super().__init__(*args, **kwargs)
 
     def process_request(self, request, client_address) -> None:
@@ -1209,17 +1214,31 @@ class Server(socketserver.ThreadingTCPServer):
                 pass
             self.shutdown_request(request)
             return
+        self._slot_holders.add(request)
         try:
             super().process_request(request, client_address)
-        except BaseException:
-            self._thread_slots.release()
+        except BaseException as exc:
+            # The handler thread may already run, or even have finished (T-609).
+            self._release_slot(request)
+            # Ctrl+C inside Thread.start() can come out as the RuntimeError of a lock that
+            # was not taken back; socketserver would log that and serve on.
+            if isinstance(exc.__context__, KeyboardInterrupt):
+                raise KeyboardInterrupt from exc
             raise
 
     def process_request_thread(self, request, client_address) -> None:
         try:
             super().process_request_thread(request, client_address)
         finally:
-            self._thread_slots.release()
+            self._release_slot(request)
+
+    def _release_slot(self, request) -> None:
+        """Give back the slot of an accepted request once, whichever thread asks first."""
+        try:
+            self._slot_holders.remove(request)
+        except KeyError:
+            return
+        self._thread_slots.release()
 
 
 @contextlib.contextmanager

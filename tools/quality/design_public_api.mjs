@@ -1,6 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from "node:path";
-import { version as typescriptVersion } from "typescript";
+import { basename, dirname, extname, isAbsolute, relative, resolve } from "node:path";
 import { SyntaxKind } from "typescript/unstable/ast";
 import {
   isArrayBindingPattern,
@@ -29,79 +28,17 @@ import {
   isStringLiteral,
   isVariableStatement,
 } from "typescript/unstable/ast/is";
-import { API } from "typescript/unstable/sync";
+import { isWithin, normalizedPath } from "./lib/source.mjs";
+import { createSourceParser, sourceParserContract } from "./lib/ts_source.mjs";
 
 export const designPublicLayers = Object.freeze(["primitives", "components", "patterns"]);
-export const designPublicApiParserContract = Object.freeze({
-  package: "typescript",
-  version: typescriptVersion,
-  api: "typescript/unstable/sync",
-});
+export const designPublicApiParserContract = sourceParserContract;
 
 const productExtensions = Object.freeze([".ts", ".tsx"]);
-const compiler = new API({ cwd: process.cwd() });
-let compilerSnapshot;
-const openFiles = new Set();
-// Files the snapshot of the current check run covers; undefined outside a run.
-let runFiles;
-
-function normalizedPath(path) {
-  return path.split(sep).join("/");
-}
-
-function isWithin(root, candidate) {
-  const path = relative(root, candidate);
-  return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
-}
-
-function replaceSnapshot(change) {
-  const nextSnapshot = compiler.updateSnapshot(change);
-  compilerSnapshot?.dispose();
-  compilerSnapshot = nextSnapshot;
-}
-
-/**
- * Parse every file of one check run from a single snapshot: TypeScript resolves the whole project
- * again for each snapshot. TypeScript keeps the text of an open file even when everything is
- * invalidated, so files opened before are closed first; a later run in the same process sees the
- * files as they are then. A file outside `paths` still gets its own snapshot.
- */
-function withRunSnapshot(paths, run) {
-  const files = new Set(paths.map((path) => resolve(path)));
-  if (openFiles.size) {
-    replaceSnapshot({ closeFiles: [...openFiles], fileChanges: { invalidateAll: true } });
-    openFiles.clear();
-  }
-  replaceSnapshot({ openFiles: [...files], fileChanges: { invalidateAll: true } });
-  for (const file of files) openFiles.add(file);
-  runFiles = files;
-  try {
-    return run();
-  } finally {
-    runFiles = undefined;
-  }
-}
-
-function parseCurrentSource(file, source) {
-  const absolute = resolve(file);
-  if (!runFiles?.has(absolute)) {
-    replaceSnapshot(
-      openFiles.has(absolute)
-        ? { fileChanges: { invalidateAll: true } }
-        : { openFiles: [absolute] },
-    );
-    openFiles.add(absolute);
-  }
-  const project = compilerSnapshot.getDefaultProjectForFile(absolute);
-  const sourceFile = project?.program.getSourceFile(absolute);
-  if (!project || !sourceFile || sourceFile.text !== source) {
-    throw new Error(`TypeScript did not parse the current design Public-API source ${absolute}`);
-  }
-  if (project.program.getSyntacticDiagnostics(absolute).length) {
-    throw new Error(`TypeScript reported syntax errors in design Public-API source ${absolute}`);
-  }
-  return sourceFile;
-}
+const parser = createSourceParser({
+  notParsed: "TypeScript did not parse the current design Public-API source",
+  syntaxErrors: "TypeScript reported syntax errors in design Public-API source",
+});
 
 function literalValue(node) {
   return node && (isStringLiteral(node) || isNoSubstitutionTemplateLiteral(node))
@@ -323,12 +260,7 @@ function importedSpecifiers(sourceFile) {
   return [...new Set(specifiers)];
 }
 
-export function closeDesignPublicApiParser() {
-  compilerSnapshot?.dispose();
-  compilerSnapshot = undefined;
-  openFiles.clear();
-  compiler.close();
-}
+export const closeDesignPublicApiParser = parser.close;
 
 /** Product sources are TS/TSX below app/modules/shared, excluding tests and support files. */
 export function isDesignPublicApiProductSourceFile(file) {
@@ -368,7 +300,7 @@ export function discoverDesignPublicApiProductFiles(clientRoot) {
 export function designProductImportViolations({ file, source, clientRoot }) {
   let sourceFile;
   try {
-    sourceFile = parseCurrentSource(file, source);
+    sourceFile = parser.parse(file, source);
   } catch (error) {
     return [`source could not be parsed for the design Public-API boundary: ${error}`];
   }
@@ -408,7 +340,7 @@ export function designProductImportViolations({ file, source, clientRoot }) {
 export function analyzeDesignPublicIndex({ file, source, designRoot }) {
   let sourceFile;
   try {
-    sourceFile = parseCurrentSource(file, source);
+    sourceFile = parser.parse(file, source);
   } catch (error) {
     return { exports: [], violations: [`index could not be parsed: ${error}`] };
   }
@@ -545,7 +477,7 @@ export function analyzeDesignPublicFolder(directory) {
   let implementationSourceFile;
   if (source.implementation !== undefined) {
     try {
-      implementationSourceFile = parseCurrentSource(
+      implementationSourceFile = parser.parse(
         resolve(directory, files.implementation),
         source.implementation,
       );
@@ -575,7 +507,7 @@ export function analyzeDesignPublicFolder(directory) {
   let barrelSourceFile;
   if (source.barrel !== undefined) {
     try {
-      barrelSourceFile = parseCurrentSource(resolve(directory, files.barrel), source.barrel);
+      barrelSourceFile = parser.parse(resolve(directory, files.barrel), source.barrel);
     } catch (error) {
       violations.push(`${display}: ${files.barrel} could not be parsed: ${error}`);
     }
@@ -606,7 +538,7 @@ export function analyzeDesignPublicFolder(directory) {
 
   if (source.test !== undefined) {
     try {
-      const testSourceFile = parseCurrentSource(resolve(directory, files.test), source.test);
+      const testSourceFile = parser.parse(resolve(directory, files.test), source.test);
       if (!containsVitestCase(testSourceFile)) {
         violations.push(
           `${display}: ${files.test} must contain an it/test case imported from vitest`,
@@ -619,7 +551,7 @@ export function analyzeDesignPublicFolder(directory) {
 
   if (source.story !== undefined) {
     try {
-      const storySourceFile = parseCurrentSource(resolve(directory, files.story), source.story);
+      const storySourceFile = parser.parse(resolve(directory, files.story), source.story);
       if (!callableStoryExportNames(storySourceFile).length) {
         violations.push(
           `${display}: ${files.story} must export at least one named callable gallery story`,
@@ -679,7 +611,7 @@ export function checkDesignPublicApi(repositoryRoot) {
     ...(existsSync(indexFile) ? [indexFile] : []),
     ...publicFolderSources(designRoot),
   ];
-  return withRunSnapshot(sources, () =>
+  return parser.withRunSnapshot(sources, () =>
     checkDesignPublicApiSources({
       repositoryRoot,
       clientRoot,

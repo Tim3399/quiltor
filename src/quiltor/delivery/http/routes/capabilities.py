@@ -3,7 +3,8 @@
 One frontend serves every operation profile. The client branches on these flags
 and never on a profile name, which is why the profile is not on the wire.
 `instance` is the same for everyone on the server; `user` belongs to the asking
-session (`serverAi`), which the client re-reads on its status tick. The contract is
+session (`serverAi`), which the client re-reads on the author's actions, never on a timer
+(D-722). The contract is
 contracts/application-api/capabilities/v1.schema.json.
 
 Authenticated like /api/whoami: the dispatch answers 401 without a session, and

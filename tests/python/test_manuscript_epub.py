@@ -68,19 +68,6 @@ class ManuscriptEpubExportTests(unittest.TestCase):
         )
         self.assertEqual(present(result).content, serialize_epub([merged], self.options).content)
 
-    def test_utf16_primitives_preserve_sparse_and_nonboundary_offset_behavior(self):
-        self.assertEqual(epub_export._utf16_len(""), 0)
-        self.assertEqual(epub_export._python_indexes("", {0, 1}), {0: 0})
-        self.assertEqual(epub_export._utf16_len("😀AB😀C"), 7)
-        self.assertEqual(
-            epub_export._python_indexes("😀AB😀C", {0, 1, 3, 5, 7, 99}), {0: 0, 3: 2, 7: 5}
-        )
-        encoded = "😀AB😀C".encode("utf-16-le")
-        self.assertEqual(
-            [epub_export._utf16_boundary(encoded, offset) for offset in (-1, 0, 1, 2, 5, 7, 99)],
-            [True, True, False, True, False, True, True],
-        )
-
     def test_invalid_utf16_ranges_and_competing_errors_preserve_exact_messages(self):
         for start, end in ((1, 2), (0, 1), (2, 3), (-1, 2), (0, 0)):
             with (
@@ -298,6 +285,18 @@ class ManuscriptEpubExportTests(unittest.TestCase):
                 serialize_epub([ExportChapter("Title", "Body")], options)
             package_document.assert_not_called()
 
+    def test_metadata_with_an_unrepresentable_character_is_refused(self):
+        for options in (
+            EpubExportOptions(title="Bad\x00"),
+            EpubExportOptions(author="Bad\x00"),
+            EpubExportOptions(identifier="Bad\x00"),
+        ):
+            with self.subTest(options=options), self.assertRaises(InvalidExportContent) as caught:
+                serialize_epub([ExportChapter("Title", "Body")], options)
+            self.assertEqual(
+                str(caught.exception), "EPUB text contains an unrepresentable character."
+            )
+
     def test_stylesheet_inherits_reader_colors(self):
         exported = serialize_epub([ExportChapter("Title", "Body")], self.options)
         stylesheet = archive_files(exported.content)["EPUB/styles.css"]
@@ -305,17 +304,7 @@ class ManuscriptEpubExportTests(unittest.TestCase):
         self.assertNotIn(b"background:", stylesheet)
         self.assertIn(b"font-family: serif", stylesheet)
 
-    def test_input_and_generated_output_limits_fail_early(self):
-        chapter = ExportChapter("Title", "a\n\nb", ({"from": 0, "to": 1, "kind": "bold"},))
-        for limit in ("MAX_TEXT_CHARS", "MAX_PARAGRAPHS"):
-            with (
-                self.subTest(limit=limit),
-                patch(f"quiltor.infrastructure.exporting.epub.{limit}", 1),
-                patch.object(epub_export, "_marks") as normalize_marks,
-                self.assertRaises(ExportLimitExceeded),
-            ):
-                serialize_epub([chapter], self.options)
-            normalize_marks.assert_not_called()
+    def test_generated_output_limits_fail_early(self):
         with (
             patch("quiltor.infrastructure.exporting.epub.MAX_EXPANDED_BYTES", 400),
             self.assertRaises(ExportLimitExceeded),

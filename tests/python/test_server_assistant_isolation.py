@@ -63,16 +63,6 @@ class AssistantJobIsolationTests(_LiveAuthServerTestCase):
 
     # ---------- helpers ----------
 
-    def _create_world(self, session: str, title: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": title, "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
-
     def _json(self, method: str, path: str, session: str, body=None):
         status, _, raw, _ = self._request(
             method, path, body=body, cookies={"quiltor_session": session}

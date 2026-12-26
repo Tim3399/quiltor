@@ -284,6 +284,66 @@ Environment variables:
 | `QUILTOR_PREMIUM_ROLE`            | Role for the AI assistant; default `premium`               |
 | `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Open assistant jobs per account (1–100); default `3`       |
 
+### Usage limits of the server engine (from 3.27)
+
+`QUILTOR_ASSISTANT_LIMITS_FILE` names a JSON file with the limits, blocks and prices of the
+server engine on a hosted Quiltor: a day and a month limit per account with a small overrun
+allowance for a running job, an admission and a hard limit for the whole host, blocked
+accounts and accounts with their own limits, and the price of each model in micro-dollars
+per million tokens (1 $ = 1000000 micro-dollars). `assistant-limits.example.json` next to
+`docker-compose.yml` is a start: 0.50 $ a day and 5 $ a month per account, 0.05 $ overrun,
+new jobs refused from 170 $ a month on the host and running ones stopped at 180 $, the
+period starting on the 4th (UTC), and the bundled local model at price 0. The format is
+described in `contracts/operations/assistant-limits/v1.md`.
+
+- Quiltor checks the file's modification time before each check and reads it again when it
+  changed: a new limit, block or price applies without a restart. A read that failed, for
+  example for a missing permission, is tried again at every check.
+- **Unset:** nothing is limited. Calls of the server engine are recorded at cost 0, and the
+  log says `assistant.limits_unset` once at start.
+- **Set, but missing or invalid at start:** the server engine is refused for every hosted
+  account until the file is valid; the browser engine still works. The log says
+  `assistant.limits_unavailable` with the path, the first wrong field and the number of
+  errors.
+- **Invalid or missing after a valid read:** the previous limits, blocks and prices stay.
+  The log says `assistant.limits_invalid` once per change of the file. A file with one
+  error is refused whole, so a typo never lifts a limit. A key written twice, such as a
+  second entry for the same account, is an error too.
+- Change `host` only when a period starts: the host limits count only the calls recorded
+  under the current label, so a new one starts the host budget at 0 again. The usage report
+  warns when cost of the running period stands under another label.
+- A model without a price entry is refused. Money is written without a decimal point.
+- In Docker, mount the folder of the file (for example `./config:/config:ro`), not the file
+  itself: an editor that replaces the file would leave a single-file mount on the old one.
+
+### Usage report (from 3.27)
+
+Every call of the server engine is recorded per account in `assistant-usage.sqlite3` in the
+data folder. The report shows the top accounts of the running period by cost, today's total
+(UTC day), the period's total per model with its tokens, and each account's share of its
+month limit; accounts above 50 % are marked with `*`. It opens the file read-only and can run
+while the server is serving:
+
+```bash
+docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report
+```
+
+Outside Docker the same report is `quiltor usage report`. Options: `--top N` (default 10),
+`--data DIR` (default: the data folder of the server in the same environment) and `--limits FILE` (default:
+`QUILTOR_ASSISTANT_LIMITS_FILE`). Amounts are dollars; open calls count with their hold.
+
+- Exit 0: the report. Without a limits file it says that no month limit applies.
+- Exit 1, `No usage ledger at …`: no call of the server engine has been recorded yet.
+- Exit 2, `Limits file … is missing`, `… cannot be read: …`, `… is larger than …` or
+  `… is not valid: <field>: …`: fix the file first; a server that starts with it refuses the
+  server engine.
+
+**Restore.** The ledger is part of the data folder. Restoring the data folder from an older
+backup winds the ledger back to that backup: every call since then is forgotten, and each
+account and the host get that share of their limits back. Until the period ends, only the
+spend limits at the provider bound the overspend. Where you can, keep the current
+`assistant-usage.sqlite3` when you restore the rest (with the container stopped).
+
 ### Reverse proxy and limits per account (from 3.26)
 
 | Variable                              | Purpose                                                                                 |

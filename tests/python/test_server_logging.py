@@ -26,6 +26,7 @@ from typing import Any, cast
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
+from win32_errors import win32_error
 
 from quiltor.application.documents.ports import RevisionConflict
 from quiltor.application.errors import (
@@ -51,32 +52,6 @@ CANARY = "CANARY-7f3a"
 
 # On Windows errno.ESTALE is WSAESTALE (10070), a socket code: no file reports it (F-547-7).
 FILE_ESTALE = () if errno.ESTALE >= 10000 else (errno.ESTALE,)
-
-
-# The errno CPython derives on Windows from each Win32 code the tests use (PC/errmap.h).
-WIN32_ERRNO = {
-    **dict.fromkeys((3, 53, 67), errno.ENOENT),
-    **dict.fromkeys((5, 21, 32, 10013), errno.EACCES),
-    **dict.fromkeys((55, 59, 64, 121, 1117, 1167), errno.EINVAL),
-    10024: errno.EMFILE,
-    10053: errno.ECONNABORTED,
-    10054: errno.ECONNRESET,
-}
-
-
-def win32_error(winerror: int, message: str, path: str | None) -> OSError:
-    """A Win32 failure as a failed call builds it, on every platform.
-
-    On Windows this is CPython's own constructor. Elsewhere it ignores `winerror`, so the
-    error is built from the errno Windows would derive (which also picks the subclass) and
-    `winerror` is set by hand; the product reads both.
-    """
-
-    if os.name == "nt":
-        return OSError(None, message, path, winerror)
-    error = OSError(WIN32_ERRNO[winerror], message, path)
-    cast(Any, error).winerror = winerror
-    return error
 
 
 class _Capture(logging.Handler):
@@ -120,7 +95,6 @@ class _LiveServer(unittest.TestCase):
         ):
             self.application = build_web_application(
                 identity=build_identity(False),
-                ensure_assistant_installed=False,
                 app_directories=_directories(root),
             )
         self.application.prepare()
@@ -308,24 +282,29 @@ class QuietRouteTests(_LiveServer):
     # Routes that take a world, so a bad one gives an error line to check.
     WORLD_ROUTES = ("/api/assistant/progress", "/api/assistant/status")
 
+    # Routes without a world.
+    PLAIN_ROUTES = ("/api/capabilities", "/api/assistant/usage")
+
     def test_every_quiet_route_is_covered(self):
         self.assertEqual(
-            log_schema.QUIET_ROUTES, frozenset({*self.WORLD_ROUTES, "/api/capabilities"})
+            log_schema.QUIET_ROUTES, frozenset({*self.WORLD_ROUTES, *self.PLAIN_ROUTES})
         )
 
-    def test_capabilities_poll_is_debug(self):
-        self._with_level("INFO")
-        self.fresh()
-        status, _, _ = self.request("GET", "/api/capabilities")
-        self.assertEqual(status, 200)
-        self.assertEqual(self.lines("http.access"), [])
+    def test_capabilities_and_usage_polls_are_debug(self):
+        for route in self.PLAIN_ROUTES:
+            with self.subTest(route=route):
+                self._with_level("INFO")
+                self.fresh()
+                status, _, _ = self.request("GET", route)
+                self.assertEqual(status, 200)
+                self.assertEqual(self.lines("http.access"), [])
 
-        self._with_level("DEBUG")
-        self.fresh()
-        self.request("GET", "/api/capabilities")
-        line = self.only("http.access")
-        self.assertEqual(line["level"], "debug")
-        self.assertEqual(line["route"], "/api/capabilities")
+                self._with_level("DEBUG")
+                self.fresh()
+                self.request("GET", route)
+                line = self.only("http.access")
+                self.assertEqual(line["level"], "debug")
+                self.assertEqual(line["route"], route)
 
     def test_polled_routes_are_debug_and_their_errors_are_not(self):
         for route in self.WORLD_ROUTES:

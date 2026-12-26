@@ -1,19 +1,23 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useEffect } from "react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import { writeAssistantHistory } from "../../modules/assistant";
-import type { Manuscript } from "../../modules/manuscript";
 import {
   ApplicationGatewayError,
   NetworkFailure,
   quiltorClient,
   SAVE_TIMEOUT_CODE,
 } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import {
+  capabilitiesStub,
+  renderApp,
+  saved,
+  TypingSurface,
+  type TypingSurfaceProps,
+  themeStub,
+  useOpenedWorld,
+} from "./Application.testSupport";
 import { draftKeys, keptDraft, seedV1Draft } from "./draftTestSupport";
-import type { useHistoryState } from "./useHistoryState";
 import { SAVE_SLOW_HINT_MS } from "./useSlowSave";
 
 // T-425: the connection drops while the author works.
@@ -49,9 +53,7 @@ vi.mock("./useAutosave", async (original) => {
 
 vi.mock("../world/useWorldSession", () => ({
   useWorldSession: (load: (documents: LoadedWorldDocuments, binding: WorldBinding) => void) => {
-    useEffect(() => {
-      load(documents("Anfang"), { worldId: "world-a", generation: 1, source: "url" });
-    }, [load]);
+    useOpenedWorld(load);
     return {
       worlds: [],
       world: {
@@ -78,55 +80,13 @@ vi.mock("../shell/useShellStatus", () => ({
   }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance: { multiUser: true, signOut: true, deviceSync: true },
-  }),
+  useCapabilities: () => capabilitiesStub(),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
-  WorkspaceSurface: ({
-    manuscript,
-    manuscriptHistory,
-    documentsReady,
-  }: {
-    manuscript: Manuscript;
-    manuscriptHistory: ReturnType<typeof useHistoryState<Manuscript>>;
-    documentsReady: boolean;
-  }) =>
-    documentsReady ? (
-      <button
-        type="button"
-        onClick={() =>
-          manuscriptHistory.change({
-            ...manuscript,
-            chapters: [{ ...manuscript.chapters[0], body: `${manuscript.chapters[0].body}+` }],
-          })
-        }
-      >
-        {manuscript.chapters[0].body}
-      </button>
-    ) : (
-      <p role="status">Kapitel lädt …</p>
-    ),
+  WorkspaceSurface: (props: TypingSurfaceProps) => <TypingSurface {...props} />,
 }));
 
-function documents(body: string): LoadedWorldDocuments {
-  return {
-    manuscript: { chapters: [{ id: "chapter-1", title: "Eins", body, note: "" }] },
-    figures: { nodes: [], edges: [] },
-    storyboards: { boards: [], nodes: [], edges: [] },
-    orphanedMentions: 0,
-  };
-}
-
-const saved = { ok: true as const, zeit: "2026-11-07T10:00:00Z", revision: 9 };
 const lost = () => new NetworkFailure("allgemein", new TypeError("Failed to fetch"));
 const UNREACHABLE_NOT_KEPT =
   "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.";
@@ -163,14 +123,6 @@ const writeHistory = () => writeAssistantHistory("ada", "world-b", []);
 const historyKept = () => localStorage.getItem("quiltor-assistant.v2:ada:world-b") !== null;
 
 let save: MockInstance<typeof quiltorClient.application.manuscript.save>;
-
-function renderApp() {
-  return render(
-    <I18nProvider>
-      <App />
-    </I18nProvider>,
-  );
-}
 
 const notice = () => document.querySelector<HTMLElement>(".app-notice");
 const inNotice = (text: string) => within(notice() as HTMLElement).getByText(text);

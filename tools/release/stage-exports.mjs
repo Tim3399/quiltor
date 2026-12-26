@@ -17,6 +17,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "@playwright/test";
+import { revisionOf } from "./stage-revision.mjs";
 
 const { values } = parseArgs({
   options: {
@@ -40,15 +41,6 @@ const headers = { Origin: base, "Content-Type": "application/json", ...auth };
 
 function secondsSince(start) {
   return Math.round(performance.now() - start) / 1000;
-}
-
-// A compressing proxy weakens or extends the tag ("0" -> W/"0", "0-zstd"); the client accepts both.
-function revisionOf(response) {
-  const match = /^(?:W\/)?"(\d+)(?:-(?:gzip|zstd|br))?"$/.exec(
-    response.headers.get("etag") ?? '"0"',
-  );
-  if (!match) throw new Error(`unexpected ETag ${response.headers.get("etag")}`);
-  return Number(match[1]);
 }
 
 async function call(method, path, body, extra = {}) {

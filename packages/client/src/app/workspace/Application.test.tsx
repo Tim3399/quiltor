@@ -1,11 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
 import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
-import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
+import { capabilitiesStub, renderApp, themeStub } from "./Application.testSupport";
 
 const actions = vi.hoisted(() => ({ close: vi.fn(), logout: vi.fn(async () => ({})) }));
 const capabilities = vi.hoisted(() => ({ signOut: true }));
@@ -45,18 +44,9 @@ vi.mock("../shell/useShellStatus", () => ({
   }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => ({
-    instance: { multiUser: true, signOut: capabilities.signOut, deviceSync: true },
-  }),
+  useCapabilities: () => capabilitiesStub({ signOut: capabilities.signOut }),
 }));
-vi.mock("../shell/useTheme", () => ({
-  useTheme: () => ({
-    theme: "light",
-    preference: "light",
-    setPreference: vi.fn(),
-    toggleTheme: vi.fn(),
-  }),
-}));
+vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
     figures,
@@ -89,11 +79,7 @@ afterEach(() => {
 describe("signing out (T-102)", () => {
   it("is offered only where the server says signing out exists", async () => {
     capabilities.signOut = false;
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
     await screen.findByRole("button", { name: "original" });
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
     expect(screen.getByRole("menuitem", { name: "Zur Weltauswahl" })).toBeVisible();
@@ -112,11 +98,7 @@ describe("application save barriers", () => {
         .spyOn(quiltorClient.application.storyWorld, "save")
         .mockRejectedValueOnce(new Error("Draft could not be saved"))
         .mockResolvedValue({ ok: true, zeit: "2026-09-08", revision: 1 });
-      render(
-        <I18nProvider>
-          <App />
-        </I18nProvider>,
-      );
+      renderApp();
       fireEvent.click(await screen.findByRole("button", { name: "original" }));
       fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
       fireEvent.click(screen.getByRole("menuitem", { name: menuItem }));
@@ -142,11 +124,7 @@ describe("application save barriers", () => {
     const exportFile = vi
       .spyOn(quiltorClient.platform.files, "save")
       .mockResolvedValue({ status: "saved" });
-    render(
-      <I18nProvider>
-        <App />
-      </I18nProvider>,
-    );
+    renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "original" }));
     fireEvent.click(screen.getByRole("button", { name: "Mehr" }));
@@ -208,11 +186,7 @@ describe("application save barriers", () => {
         revision: 3,
       });
       vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({ status: "saved" });
-      render(
-        <I18nProvider>
-          <App />
-        </I18nProvider>,
-      );
+      renderApp();
 
       fireEvent.click(await screen.findByRole("button", { name: "original" }));
       fireEvent.click(screen.getByRole("button", { name: "Mehr" }));

@@ -21,11 +21,18 @@ from quiltor.modules.assistant.engines import (
 from quiltor.modules.assistant.jobs import IdempotencyConflict, TooManyOpenJobs
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
 from quiltor.modules.assistant.ports import ClientJobRunning
+from quiltor.modules.assistant.usage_meter import UsageMeter
+
+# What a poll answers when the roles it needs are too old to say anything (D-722). The polls
+# refresh no token, so the next request the author causes brings the roles up to date.
+ROLES_UNKNOWN = {"ok": True, "state": "unknown"}
 
 
-@get("/api/assistant/status", world=True)
+@get("/api/assistant/status", world=True, passive=True)
 def status(handler, request: Request, app) -> None:
     if app.identity.multi_user and not app.identity.is_premium(request.session):
+        if request.session.roles_stale:
+            return handler.send_json(ROLES_UNKNOWN)
         # Without the role there is no assistant to describe, so nothing of the
         # runtime is reported: the client shows a hint instead of "offline" (F4).
         return handler.send_json(
@@ -67,6 +74,34 @@ def status(handler, request: Request, app) -> None:
             + len(build_storyboard_knowledge(storyboards)),
         }
     )
+
+
+def _usage_meter(app) -> UsageMeter | None:
+    """The meter of a hosted deployment; None where none was composed (T-584, F-584-1)."""
+    meter = getattr(app.assistant_jobs, "usage_meter", None)
+    return meter if isinstance(meter, UsageMeter) else None
+
+
+@get("/api/assistant/usage", passive=True)
+def usage(handler, request: Request, app) -> None:
+    """The share of the day and month limit used, never an amount (T-584, A-10 3.4).
+
+    `{metered: false}` for the local owner, an account without the premium role (the server
+    engine is not theirs to use) and a deployment without a limits file; `ROLES_UNKNOWN` while
+    nobody can say whether the account has that role. A blocked account
+    gets 403 `assistant.account_blocked`, unreadable limits 503 `assistant.usage_unavailable`.
+    """
+    meter = _usage_meter(app)
+    if meter is None:
+        return handler.send_json({"ok": True, "metered": False})
+    if not app.identity.is_premium(request.session):
+        unknown = request.session.roles_stale
+        return handler.send_json(ROLES_UNKNOWN if unknown else {"ok": True, "metered": False})
+    try:
+        share = meter.usage(request.session.sub)
+    except Exception as exc:
+        return handler.send_exception(exc)
+    handler.send_json({"ok": True, **share})
 
 
 @get("/api/assistant/logs", world=True)
@@ -255,8 +290,10 @@ def create_job(handler, request: Request, app) -> None:
         if not key:
             return handler.send_api_error(400, error_code="assistant.missing_idempotency_key")
 
+        meter = None if engine.is_client else _usage_meter(app)
+        sub = request.session.sub
         job, created = app.assistant_jobs.submit(
-            owner_sub=request.session.sub,
+            owner_sub=sub,
             world_id=world.id,
             idempotency_key=key,
             intent=intent,
@@ -264,6 +301,9 @@ def create_job(handler, request: Request, app) -> None:
             progress_id=execution.get("progressId"),
             max_open=app.max_open_jobs,
             engine_kind=engine.kind,
+            # After the key lookup: a retry gets its job, not a 429 (T-584). Client engines
+            # are the user's own and never limited.
+            admit=None if meter is None else (lambda: meter.check_admission(sub)),
         )
         if engine.is_client and created:
             # The session that submitted the job is the one browser that computes it; a

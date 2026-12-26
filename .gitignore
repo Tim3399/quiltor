@@ -35,6 +35,8 @@ reports/assistant-eval/*.json
 data/llama-server.log
 data/mlx-server.log
 data/llama-embed.log
+# Lock files of the running processes (quiltor.infrastructure.platform.process_presence).
+data/.quiltor-processes/
 # Locally installed writing resources; the old path stays ignored until every
 # existing checkout has completed the one-time migration.
 data/writing-assistance/

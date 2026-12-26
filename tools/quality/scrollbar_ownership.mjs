@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { extname, relative, resolve, sep } from "node:path";
+import { extname, relative, resolve } from "node:path";
 import { analyzeCssDesignDebtSource } from "./css_design_debt.mjs";
+import { decodeCssEscape, normalizedPath } from "./lib/source.mjs";
 
 export const scrollbarOwner = "packages/client/src/design/components/ScrollArea/ScrollArea.css";
 
@@ -8,10 +9,6 @@ const clientCssRoot = "packages/client/src";
 const scrollbarColorDeclaration = /(?:^|[;{}])\s*(scrollbar-color)\s*:/giu;
 const scrollbarWidthDeclaration = /(?:^|[;{}])\s*(scrollbar-width)\s*:/giu;
 const webkitScrollbarSelector = /::-webkit-scrollbar(?:-[\w-]+)?/giu;
-
-function normalizedPath(path) {
-  return path.split(sep).join("/");
-}
 
 function isRepositoryPath(file, repositoryPath) {
   const normalized = normalizedPath(file);
@@ -24,26 +21,6 @@ function sourceLine(source, index) {
     if (source[cursor] === "\n") line += 1;
   }
   return line;
-}
-
-function isHexDigit(character) {
-  return character !== undefined && /[\dA-Fa-f]/u.test(character);
-}
-
-function decodeEscape(source, index) {
-  const next = source[index + 1];
-  if (!isHexDigit(next)) return { value: next, end: index + 2 };
-
-  let end = index + 1;
-  while (end < source.length && end < index + 7 && isHexDigit(source[end])) end += 1;
-  const codePoint = Number.parseInt(source.slice(index + 1, end), 16);
-  if (source[end] === "\r" && source[end + 1] === "\n") end += 2;
-  else if (/\s/u.test(source[end] || "")) end += 1;
-  const value =
-    codePoint === 0 || codePoint > 0x10ffff || (codePoint >= 0xd800 && codePoint <= 0xdfff)
-      ? "�"
-      : String.fromCodePoint(codePoint);
-  return { value, end };
 }
 
 /**
@@ -89,7 +66,7 @@ function searchableCss(source) {
     }
 
     if (character === "\\") {
-      const escaped = decodeEscape(source, cursor);
+      const escaped = decodeCssEscape(source, cursor);
       append(escaped.value, cursor);
       cursor = escaped.end;
       continue;

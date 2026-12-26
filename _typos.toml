@@ -223,6 +223,9 @@ datas = "datas"
 lod = "lod"
 # Open Packaging Format, the EPUB package document.
 opf = "opf"
+# GObject Introspection: the Debian packages gir1.2-gtk-3.0 and gir1.2-webkit2-4.1 and the headers
+# libgirepository1.0-dev in tools/dev/gates.Dockerfile (the window smoke, T-460).
+gir = "gir"
 
 # German vocabulary, allowed only where German interface text and fixture prose are asserted:
 # test, story and spec files and the contract fixtures. typos gives every file exactly one

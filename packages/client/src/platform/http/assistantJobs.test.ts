@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
+import { response } from "../../test/response";
 import { type ApplicationGateway, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
@@ -11,13 +12,6 @@ const REPLY: AssistantReply = {
   sources: [],
 };
 let application: ApplicationGateway;
-
-function response(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
-}
 
 function completedJob() {
   return {
@@ -337,5 +331,65 @@ describe("assistant job API", () => {
       "/api/assistant/progress?id=progress%2Fa&world=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       expect.objectContaining({ cache: "no-store" }),
     );
+  });
+});
+
+describe("usage limits through the job API (T-584)", () => {
+  it("hands the reset time of a job a limit stopped on to the words", async () => {
+    const stopped = {
+      ...completedJob(),
+      status: "failed" as const,
+      result: null,
+      errorType: "assistant.quota_exceeded",
+      httpStatus: 429,
+      resetAt: "2027-01-04T00:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, created: true, job: stopped }, 202)),
+    );
+
+    const error = await application.assistant.chat("Who is Tarek?").catch((caught) => caught);
+
+    expect(error.params.jobError).toEqual({
+      code: "assistant.quota_exceeded",
+      resetAt: "2027-01-04T00:00:00Z",
+    });
+  });
+
+  it("keeps the code and reset time of a submit refused for usage", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        response(
+          {
+            ok: false,
+            error: {
+              code: "assistant.quota_exceeded",
+              retryable: false,
+              params: { scope: "day", resetAt: "2026-12-22T00:00:00Z" },
+            },
+          },
+          429,
+        ),
+      ),
+    );
+
+    const error = await application.assistant.chat("Who is Tarek?").catch((caught) => caught);
+
+    expect(error.code).toBe("assistant.quota_exceeded");
+    expect(error.params).toMatchObject({ scope: "day", resetAt: "2026-12-22T00:00:00Z" });
+  });
+
+  it("reads the usage answer and refuses a malformed one", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ ok: true, metered: false }))
+      .mockResolvedValueOnce(response({ ok: true, metered: true, day: { percent: 10 } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(application.assistant.usage()).resolves.toEqual({ metered: false });
+    await expect(application.assistant.usage()).rejects.toThrow("Not an assistant usage");
+    expect(fetchMock.mock.calls[0][0]).toBe("/api/assistant/usage");
   });
 });

@@ -138,7 +138,7 @@ The full suites run once, when a version goes to acceptance.
 
 For every task and every merge:
 
-- the TypeScript check and `npm run check`;
+- `npm run check` (it includes the TypeScript check);
 - the tests of the files you changed: `npx vitest run <file>`, a single Playwright spec, a
   single Python test module;
 - the counter-check from "Proving a fix" for every fix;

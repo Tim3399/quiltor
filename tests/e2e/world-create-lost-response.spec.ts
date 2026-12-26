@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { returnToWorldSelection } from "./support/interface";
 import {
   createTestWorld,
   expect,
@@ -40,11 +41,6 @@ async function askForNewWorld(page: Page, title: string) {
   await page.getByRole("button", { name: "Welt erstellen", exact: true }).click();
 }
 
-async function backToTheWorldList(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Zur Weltauswahl", exact: true }).click();
-}
-
 test.describe("create and import whose answer is lost", () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("quiltor-interface-language", "de"));
@@ -81,7 +77,7 @@ test.describe("create and import whose answer is lost", () => {
     await page.goto("/");
     await askForNewWorld(page, title);
     await expect(page.getByLabel("Kapiteltext")).toBeVisible();
-    await backToTheWorldList(page);
+    await returnToWorldSelection(page);
     await askForNewWorld(page, title);
     await expect(page.getByLabel("Kapiteltext")).toBeVisible();
     expect(await worldsTitled(page, title)).toHaveLength(2);

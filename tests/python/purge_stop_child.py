@@ -81,7 +81,7 @@ def main(data: str, world_id: str, owner: str, stop: str) -> None:
     world_catalog.shutil.rmtree = rmtree
     Path.unlink = unlink  # type: ignore[method-assign]
     hang(stop, "start")
-    world_catalog.purge_world(world_id, owner, paths=paths)
+    world_purge.purge_world(world_id, owner, paths=paths)
     print("DONE", flush=True)
 
 

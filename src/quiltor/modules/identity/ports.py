@@ -46,7 +46,6 @@ class IdentityGateway(Protocol):
         redirect_uri: str,
         *,
         issuer: str | None = None,
-        client_id: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
     ) -> tuple[str, str]: ...
@@ -92,6 +91,11 @@ class IdentityGateway(Protocol):
 
     def get_session(self, session_id: str | None) -> SessionData | None: ...
 
+    def check_token_answer(self, tokens: dict[str, Any]) -> None:
+        """Raise ValueError or OverflowError for a token answer `store_session_tokens`
+        would refuse. Needs no session and changes none."""
+        ...
+
     def store_session_tokens(
         self,
         session_id: str,
@@ -102,8 +106,6 @@ class IdentityGateway(Protocol):
     ) -> SessionData | None: ...
 
     def refresh_session(self, session_id: str, *, leeway: float = 30) -> SessionData | None: ...
-
-    def session_access_token(self, session_id: str, *, leeway: float = 30) -> str: ...
 
     def destroy_session(self, session_id: str | None) -> None: ...
 

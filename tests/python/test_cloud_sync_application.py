@@ -353,10 +353,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
         temporary = MagicMock()
         temporary.__enter__.return_value = str(aliased_root)
         with (
-            patch(
-                "quiltor.application.synchronization.use_cases.tempfile.TemporaryDirectory",
-                return_value=temporary,
-            ),
+            patch.object(service._history, "world_copy_staging", return_value=temporary),
             self.assertRaisesRegex(RuntimeError, "context captured"),
         ):
             service._validated_remote_documents(context, {"title": "Remote"}, self.authorization)

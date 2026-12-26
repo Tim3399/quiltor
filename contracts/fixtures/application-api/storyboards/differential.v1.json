@@ -365,6 +365,20 @@
       "expect": "reject"
     },
     {
+      "id": "note-reference-id-leading-whitespace",
+      "operation": "set",
+      "path": "/payload/nodes/3/noteReferences/0/id",
+      "value": " group-note-ref-opening",
+      "expect": "reject"
+    },
+    {
+      "id": "note-reference-id-trailing-whitespace",
+      "operation": "set",
+      "path": "/payload/nodes/3/noteReferences/0/id",
+      "value": "group-note-ref-opening ",
+      "expect": "reject"
+    },
+    {
       "id": "group-note-text-is-required-for-ranges",
       "operation": "remove",
       "path": "/payload/nodes/3/text",

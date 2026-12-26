@@ -74,12 +74,6 @@ class InferenceContextTooLargeError(RuntimeError):
     """The request cannot fit inside the runtime's context window."""
 
 
-class WorldTooLargeError(InferenceContextTooLargeError):
-    """The world state alone leaves no room for any of the manuscript (T-330).
-
-    Fewer chapters would not help: world extraction keeps every entry of the world."""
-
-
 class ChapterTooLongError(InferenceContextTooLargeError):
     """A chosen chapter would take more parts than one extraction may make (T-330).
 
@@ -116,8 +110,6 @@ class InferenceEngine(Protocol):
 class AssistantInstallation(Protocol):
     """Install/status boundary for the optional local inference runtime."""
 
-    def ensure_installed(self) -> None: ...
-
     def is_configured(self) -> bool: ...
 
     def read_state(self) -> dict[str, Any]: ...
@@ -143,6 +135,7 @@ class AssistantJobStore(Protocol):
         progress_id: str | None = None,
         max_open: int | None = None,
         engine_kind: str = "server",
+        admit: Callable[[], Exception | None] | None = None,
     ) -> tuple[dict[str, Any], bool]: ...
 
     def get(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...
@@ -177,6 +170,7 @@ class AssistantJobStore(Protocol):
         interaction_id: str = "",
         *,
         claimed_at: str | None = None,
+        reset_at: str = "",
     ) -> dict[str, Any] | None: ...
 
     def release_unstarted_client_jobs(self, job_ids: Iterable[str]) -> None: ...

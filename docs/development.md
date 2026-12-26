@@ -50,9 +50,9 @@ Among other things, the gates check:
 - architecture and platform boundaries and the public design-system API
 
 `npm run check` validates contracts, architecture, design rules, i18n, platform boundaries,
-and formatting. It runs the quality tools' own tests, but **does not run the client unit,
-Python backend, or browser suites**. `npm run build` additionally checks TypeScript and
-produces the web client; `npm test` runs the client unit tests.
+TypeScript types (`tsc -b`) and formatting. It runs the quality tools' own tests, but **does
+not run the client unit, Python backend, or browser suites**. `npm run build` repeats the type
+check and produces the web client; `npm test` runs the client unit tests.
 
 The product browser suite needs a Python server on **8010**:
 

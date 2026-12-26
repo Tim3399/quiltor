@@ -1,14 +1,17 @@
 import contextlib
+import email.message
 import hashlib
 import io
 import re
 import stat
+import sys
 import tarfile
 import tempfile
 import threading
 import time
 import unittest
 import urllib.request
+import urllib.response
 import zipfile
 from pathlib import Path
 from typing import Any, cast
@@ -18,6 +21,7 @@ import _isolation  # noqa: F401
 
 from quiltor.application.capabilities import Feature
 from quiltor.bootstrap import build_feature_availability
+from quiltor.delivery.http.routes import assistant as assistant_routes
 from quiltor.infrastructure.inference import installer, transfer
 from quiltor.infrastructure.inference.archive import extract_archive, locate_expected_files
 from quiltor.infrastructure.inference.coordinator import InstallationCoordinator
@@ -138,17 +142,14 @@ class AssistantInstallationAdapterTests(unittest.TestCase):
             build_feature_availability(), coordinator=coordinator, home=Path("test-home")
         )
         with (
-            patch.object(installer, "ensure_installed") as ensure,
             patch.object(installer, "is_configured", return_value=True) as configured,
             patch.object(installer, "resolve_runtime", return_value="llamacpp") as resolve,
         ):
-            installation.ensure_installed()
             self.assertTrue(installation.is_configured())
             self.assertEqual(installation.read_state(), {"running": True})
             self.assertTrue(installation.start_async())
 
         expected_home = Path("test-home").resolve()
-        ensure.assert_called_once_with(expected_home)
         configured.assert_called_once_with(expected_home)
         coordinator.read.assert_called_once_with()
         resolve.assert_called_once_with("auto")
@@ -160,15 +161,12 @@ class AssistantInstallationAdapterTests(unittest.TestCase):
         coordinator = MagicMock()
         installation = LocalAssistantInstallation(capabilities, coordinator=coordinator)
         with (
-            patch.object(installer, "ensure_installed") as ensure,
             patch.object(installer, "is_configured") as configured,
         ):
-            installation.ensure_installed()
             self.assertFalse(installation.is_configured())
             self.assertFalse(installation.start_async())
 
         capabilities.is_available.assert_any_call(Feature.LOCAL_INFERENCE)
-        ensure.assert_not_called()
         configured.assert_not_called()
         coordinator.start.assert_not_called()
 
@@ -484,11 +482,60 @@ class InstallManifestTests(unittest.TestCase):
         for foreign in (
             "https://evil.example/m.gguf",
             "https://hf.co.evil.example/m.gguf",
-            "http://us.aws.cdn.hf.co/m.gguf",
         ):
             with self.subTest(target=foreign):
-                with self.assertRaisesRegex(ValueError, "trusted HTTPS origins"):
+                with self.assertRaises(transfer.DownloadHostChangedError) as caught:
                     follow(foreign)
+                self.assertEqual(caught.exception.error_code, "download_host_changed")
+
+    def test_every_redirect_target_is_followed_or_refused_as_before(self):
+        # "follow", "changed" (the host is not on the list) or "refused" (anything else).
+        cdn = "us.aws.cdn.hf.co"
+        table = (
+            (f"https://{cdn}/repos/ab/cd/blob?X-Amz-Signature=S", 1, "follow"),
+            ("https://US.AWS.CDN.HF.CO./x", 1, "follow"),
+            (f"https://{cdn}:443/x", 1, "follow"),
+            ("/owner/model/resolve/other", 1, "follow"),
+            (f"https://{cdn}:8443/x", 1, "refused"),
+            (f"http://{cdn}/m.gguf", 1, "refused"),
+            (f"https://{cdn}/x", 4, "refused"),
+            (f"https://user:pw@{cdn}/x", 1, "refused"),
+            ("https://evil.example/m.gguf", 1, "changed"),
+            ("https://hf.co.evil.example/m.gguf", 1, "changed"),
+            (f"https://{cdn}@evil.example/x", 1, "changed"),
+            (f"https://evil.example\\@{cdn}/x", 1, "refused"),
+            ("//evil.example/x", 1, "changed"),
+            ("https://127.0.0.1/x", 1, "changed"),
+            ("https://10.0.0.5/x", 1, "changed"),
+            ("https://169.254.169.254/latest/meta-data", 1, "changed"),
+            ("https://[::1]/x", 1, "changed"),
+            ("https://localhost/x", 1, "changed"),
+            ("ftp://evil.example/x", 1, "changed"),
+            ("http:///x?X-Amz-Signature=SECRET&token=abc", 1, "refused"),
+            ("https://xn--hf-9ja.co/x", 1, "changed"),
+            ("https://" + "a" * 60000 + ".example/x", 1, "changed"),
+            (f"https://{cdn}:abc/x", 1, "refused"),
+        )
+        artifact = huggingface_artifacts(
+            "owner/model",
+            [{"type": "file", "path": "m.gguf", "size": 2, "lfs": {"oid": "b" * 64}}],
+            revision="d" * 40,
+        )["m.gguf"]
+        request = transfer.urllib.request.Request(artifact.url)
+        for target, hops, expected in table:
+            with self.subTest(target=target[:80], hops=hops):
+                policy = transfer._ArtifactRedirect(artifact)
+                decision = "follow"
+                try:
+                    for _ in range(hops):
+                        policy.redirect_request(
+                            request, cast(Any, MagicMock()), 302, "Found", cast(Any, {}), target
+                        )
+                except transfer.DownloadHostChangedError:
+                    decision = "changed"
+                except ValueError:
+                    decision = "refused"
+                self.assertEqual(decision, expected)
 
     def test_model_tree_is_requested_in_pages_hugging_face_accepts(self):
         # Hugging Face answers a larger page with HTTP 400 ("Invalid limit for
@@ -854,6 +901,16 @@ class InstallAsyncTest(unittest.TestCase):
         self.assertEqual(state["percent"], 100)
         self.assertEqual(state["error"], "")
 
+    def test_other_failures_carry_no_error_code(self):
+        def fake_install(runtime, *, on_progress=None, **kwargs):
+            raise SystemExit("unsupported platform")
+
+        with patch.object(installer, "install", fake_install):
+            self.assertTrue(self._start())
+            self._wait_until_idle()
+
+        self.assertEqual(self.coordinator.read()["errorCode"], "")
+
     def test_second_call_while_running_is_a_no_op(self):
         release = threading.Event()
 
@@ -894,6 +951,210 @@ class InstallAsyncTest(unittest.TestCase):
                 return
             time.sleep(0.02)
         self.fail("install_async() never started")
+
+
+_SIGNED = "https://new.cdn.example/repos/ab/cd/blob?X-Amz-Signature=SECRETSIG"
+_LISTED = "https://us.aws.cdn.hf.co"
+_PLAIN_REFUSAL = "Artifact redirect left its trusted HTTPS origins."
+
+
+def _start_and_keep_thread(start):
+    """Run ``start`` and hand back the thread it launched, so a test can join it."""
+    launched: list[threading.Thread] = []
+    real = threading.Thread
+
+    def keep(*args, **kwargs):
+        launched.append(real(*args, **kwargs))
+        return launched[-1]
+
+    with patch("threading.Thread", keep):
+        assert start()
+    return launched[0]
+
+
+class _Redirects(urllib.request.HTTPSHandler):
+    """The network: every HTTPS request is answered with the next 302."""
+
+    def __init__(self, locations):
+        super().__init__()
+        self.locations = list(locations)
+        self.asked: list[str] = []
+
+    def https_open(self, req):
+        self.asked.append(req.full_url)
+        headers = email.message.Message()
+        headers["Location"] = self.locations.pop(0)
+        answer = cast(Any, urllib.response.addinfourl(io.BytesIO(), headers, req.full_url, 302))
+        answer.msg = "Found"
+        return answer
+
+
+class RefusedRedirectReachesTheStatusRouteTests(unittest.TestCase):
+    """urllib's redirect handling, download, install, coordinator and the route, unpatched."""
+
+    def _install(self, *locations):
+        artifact = huggingface_artifacts(
+            installer.DEFAULT_MODEL_REPO,
+            [
+                {
+                    "type": "file",
+                    "path": installer.DEFAULT_MODEL_FILE,
+                    "size": 2,
+                    "lfs": {"oid": "b" * 64},
+                }
+            ],
+            revision="d" * 40,
+        )[installer.DEFAULT_MODEL_FILE]
+        network = _Redirects(locations)
+        capabilities = MagicMock()
+        capabilities.is_available.return_value = True
+        console = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            installation = LocalAssistantInstallation(capabilities, home=Path(tmp))
+            with (
+                patch.object(
+                    transfer,
+                    "_https_opener",
+                    lambda *handlers: urllib.request.build_opener(*handlers, network),
+                ),
+                patch.object(installer, "resolve_runtime", return_value="llamacpp"),
+                patch.object(installer, "install_runtime"),
+                patch.object(
+                    installer,
+                    "_model_artifacts",
+                    return_value={installer.DEFAULT_MODEL_FILE: artifact},
+                ),
+                contextlib.redirect_stdout(console),
+            ):
+                _start_and_keep_thread(installation.start_async).join(timeout=10)
+            files = [path for path in Path(tmp).rglob("*") if path.is_file()]
+            handler = MagicMock()
+            assistant_routes.install_status(
+                handler, cast(Any, None), MagicMock(assistant_installation=installation)
+            )
+        status = handler.send_json.call_args.args[0]
+        lines = [
+            line
+            for line in console.getvalue().splitlines()
+            if line.startswith("Assistant setup failed: ")
+        ]
+        self.assertFalse(status["running"])
+        self.assertEqual(files, [])
+        self.assertEqual(len(lines), 1, console.getvalue())
+        # Only the first address was ever asked for unless every hop was allowed.
+        self.assertEqual(network.asked, [artifact.url, *locations[:-1]])
+        return status, lines[0]
+
+    def test_a_foreign_host_is_named_by_code_and_host_without_path_or_query(self):
+        status, line = self._install(_SIGNED)
+        self.assertEqual(status["errorCode"], "download_host_changed")
+        self.assertIn("Updating Quiltor fixes this", status["error"])
+        self.assertTrue(status["error"].endswith("trusted HTTPS origins: new.cdn.example)"))
+        self.assertIn(status["error"], line)
+        for part in ("SECRETSIG", "X-Amz", "/repos/", "blob"):
+            self.assertNotIn(part, status["error"])
+            self.assertNotIn(part, line)
+            self.assertNotIn(part, str(status))
+
+    def test_other_refusals_keep_their_error_and_carry_no_code(self):
+        cases = {
+            "fourth hop": [f"{_LISTED}/{name}" for name in "abcd"],
+            "no TLS": ["http://us.aws.cdn.hf.co/a"],
+            "another port": [f"{_LISTED}:8443/a"],
+            "credentials": ["https://user:pw@us.aws.cdn.hf.co/a"],
+            "no host": ["http:///x?X-Amz-Signature=SECRETSIG"],
+        }
+        for name, locations in cases.items():
+            with self.subTest(name):
+                status, line = self._install(*locations)
+                self.assertEqual(status["errorCode"], "")
+                self.assertEqual(status["error"], _PLAIN_REFUSAL)
+                self.assertEqual(line, f"Assistant setup failed: {_PLAIN_REFUSAL}")
+
+    def test_a_target_urllib_refuses_itself_is_not_quoted(self):
+        status, line = self._install("javascript:alert(1)?X-Amz-Signature=SECRETSIG")
+        self.assertEqual(status["errorCode"], "")
+        self.assertIn("HTTP 302 Found from https://huggingface.co/", status["error"])
+        self.assertIn("redirect to an unsupported URL", status["error"])
+        for part in ("SECRETSIG", "alert", "javascript"):
+            self.assertNotIn(part, status["error"])
+            self.assertNotIn(part, line)
+
+    def test_a_very_long_host_is_cut(self):
+        status, _ = self._install("https://" + "a" * 60000 + ".example/x")
+        self.assertEqual(status["errorCode"], "download_host_changed")
+        self.assertIn("a" * 253 + ")", status["error"])
+        self.assertNotIn("a" * 254, status["error"])
+
+
+class _DeadConsole(io.StringIO):
+    def write(self, text):
+        raise OSError(28, "No space left on device")
+
+
+class FailureWithAnUnusableConsoleTests(unittest.TestCase):
+    def _fail(self, console, message):
+        coordinator = InstallationCoordinator()
+        died: list[object] = []
+
+        def operation(progress):
+            raise SystemExit(message)
+
+        with patch.object(threading, "excepthook", died.append):
+            with patch.object(sys, "stdout", console):
+                thread = _start_and_keep_thread(lambda: coordinator.start(operation))
+                thread.join(timeout=5)
+        state: dict[str, Any] = coordinator.read()
+        self.assertFalse(state["running"])
+        self.assertEqual(state["error"], message)
+        self.assertEqual(state["errorCode"], "")
+        self.assertEqual(died, [])
+
+    def test_a_console_that_raises_still_ends_the_job(self):
+        self._fail(_DeadConsole(), "no network")
+
+    def test_a_cp1252_console_that_cannot_encode_still_ends_the_job(self):
+        console = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+        self._fail(console, "rejected: \ufffd")
+
+    def test_a_console_that_blocks_does_not_keep_the_job_running(self):
+        release = threading.Event()
+
+        class Blocked(io.StringIO):
+            def write(self, text):
+                release.wait(timeout=10)
+                return len(text)
+
+        def operation(progress):
+            raise SystemExit("no network")
+
+        coordinator = InstallationCoordinator()
+        with patch.object(sys, "stdout", Blocked()):
+            thread = _start_and_keep_thread(lambda: coordinator.start(operation))
+            try:
+                deadline = time.time() + 2
+                while coordinator.read()["running"] and time.time() < deadline:
+                    time.sleep(0.01)
+                state = coordinator.read()
+            finally:
+                release.set()
+                thread.join(timeout=5)
+        self.assertFalse(state["running"])
+        self.assertEqual(state["error"], "no network")
+
+    def test_the_console_line_holds_no_control_characters(self):
+        def operation(progress):
+            raise SystemExit("denied \x1b]0;owned\x07\x1b[2J\r\nforged \x9b \u202e Jiří")
+
+        console = io.StringIO()
+        coordinator = InstallationCoordinator()
+        with patch.object(sys, "stdout", console):
+            _start_and_keep_thread(lambda: coordinator.start(operation)).join(timeout=5)
+        self.assertEqual(
+            console.getvalue(),
+            "Assistant setup failed: denied \\x1b]0;owned\\x07\\x1b[2J\\r\\nforged "
+            "\\x9b \\u202e Jiří\n",
+        )
 
 
 if __name__ == "__main__":

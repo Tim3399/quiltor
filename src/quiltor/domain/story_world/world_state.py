@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Literal, NamedTuple, TypedDict
 
-from quiltor.domain.json_values import JsonObject, as_array, as_object
+from quiltor.domain.json_values import JsonObject, as_object, object_rows, text_field
 from quiltor.domain.story_world.validation import valid_figures
 
 UNKNOWN = "unknown"
@@ -61,24 +61,12 @@ class _Moment(NamedTuple):
         return self.time, self.position
 
 
-def _rows(value: object) -> list[JsonObject]:
-    """The object rows of a list; the aggregate was validated, so nothing is dropped."""
-
-    items = as_array(value or []) or []
-    return [row for row in map(as_object, items) if row is not None]
-
-
-def _text(row: JsonObject, key: str) -> str:
-    value = row.get(key)
-    return value if isinstance(value, str) else ""
-
-
 def _moment_ref(value: object) -> str | None:
     return value if isinstance(value, str) else None
 
 
 def _timeline(figures: JsonObject) -> list[_Moment]:
-    timeline = _rows(figures.get("timeline"))
+    timeline = object_rows(figures.get("timeline"))
     if any(type(moment.get("time")) is not int for moment in timeline):
         raise WorldStateError("Every timeline moment needs a canonical integer time.")
     if any(type(moment.get("position")) is not int for moment in timeline):
@@ -87,7 +75,7 @@ def _timeline(figures: JsonObject) -> list[_Moment]:
     for row in timeline:
         time, position = row.get("time"), row.get("position")
         if type(time) is int and type(position) is int:
-            moments.append(_Moment(_text(row, "id"), time, position))
+            moments.append(_Moment(text_field(row, "id"), time, position))
     coordinates = [moment.key for moment in moments]
     if len(coordinates) != len(set(coordinates)):
         raise WorldStateError("Timeline moments need unique (time, position) coordinates.")
@@ -129,24 +117,24 @@ def _project(
         return candidate.key <= through if inclusive else candidate.key < through
 
     entities: dict[str, EntityState] = {}
-    for node in _rows(figures.get("nodes")):
+    for node in object_rows(figures.get("nodes")):
         death_id = _moment_ref(node.get("diedMomentId"))
         alive: bool | str = UNKNOWN
         if death_id is not None:
             alive = not applies(death_id)
-        entities[_text(node, "id")] = {"alive": alive, "location": UNKNOWN}
+        entities[text_field(node, "id")] = {"alive": alive, "location": UNKNOWN}
 
     def presence_key(entry: JsonObject) -> tuple[tuple[int, int], str]:
         moment_ref = _moment_ref(entry.get("momentId"))
         coordinate = (-1, -1) if moment_ref is None else moments[moment_ref].key
-        return coordinate, _text(entry, "id")
+        return coordinate, text_field(entry, "id")
 
-    for entry in sorted(_rows(figures.get("presence")), key=presence_key):
+    for entry in sorted(object_rows(figures.get("presence")), key=presence_key):
         if applies(_moment_ref(entry.get("momentId"))):
-            entities[_text(entry, "elementId")]["location"] = entry["placeId"]
+            entities[text_field(entry, "elementId")]["location"] = entry["placeId"]
 
     relationships: dict[str, RelationshipState] = {}
-    for edge in _rows(figures.get("edges")):
+    for edge in object_rows(figures.get("edges")):
         resolved: RelationshipState = {
             "active": edge.get("active", True) is not False,
             "from": edge["from"],
@@ -156,17 +144,17 @@ def _project(
             "style": edge.get("style"),
         }
         versions = sorted(
-            _rows(edge.get("versions")),
-            key=lambda version: moments[_text(version, "momentId")].key,
+            object_rows(edge.get("versions")),
+            key=lambda version: moments[text_field(version, "momentId")].key,
         )
         for version in versions:
-            if not applies(_text(version, "momentId")):
+            if not applies(text_field(version, "momentId")):
                 continue
             resolved["active"] = version["active"]
             for field in ("from", "to", "label", "directed", "style"):
                 if field in version:
                     resolved[field] = version[field]
-        relationships[_text(edge, "id")] = resolved
+        relationships[text_field(edge, "id")] = resolved
 
     return {
         "momentId": moment_id,

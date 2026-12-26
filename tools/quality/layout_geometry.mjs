@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { relative, resolve, sep } from "node:path";
+import { relative, resolve } from "node:path";
+import { normalizedPath } from "./lib/source.mjs";
 
 const NEWLINE = String.fromCharCode(10);
 
@@ -35,10 +36,6 @@ export const BREAKPOINT_EXCEPTIONS = Object.freeze({
 /** Raw geometry below this is an icon, a hairline or an optical nudge -- not a decision. */
 const MEANINGFUL_PX = 24;
 
-function normalized(path) {
-  return path.split(sep).join("/");
-}
-
 export function discoverStylesheets(repositoryRoot) {
   const files = [];
   const visit = (directory) => {
@@ -52,7 +49,7 @@ export function discoverStylesheets(repositoryRoot) {
     const directory = resolve(repositoryRoot, root);
     if (existsSync(directory)) visit(directory);
   }
-  return files.sort((left, right) => normalized(left).localeCompare(normalized(right)));
+  return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
 }
 
 /** Every `calc(…)` in the source, brackets balanced. */
@@ -121,7 +118,7 @@ export function scanLayoutGeometry(repositoryRoot) {
   const violations = [];
   for (const file of discoverStylesheets(repositoryRoot)) {
     for (const message of analyzeLayoutGeometry(readFileSync(file, "utf8"))) {
-      violations.push(`${normalized(relative(repositoryRoot, file))}: ${message}`);
+      violations.push(`${normalizedPath(relative(repositoryRoot, file))}: ${message}`);
     }
   }
   return violations;

@@ -193,11 +193,14 @@ jobs:
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
 
-      - name: Cross-runtime contract registry
-        run: node tools/quality/check_contracts.mjs
+      - name: Workflow contract
+        run: python distribution/tooling/workflow_contract.py check
 
-      - name: CLI host with declared dependencies
-        run: python -m unittest discover -s tests/python -t tests/python -p "test_cli_*.py" -v
+      - name: Container contract
+        run: python distribution/tooling/container_contract.py check
+
+      - name: Dependency lock contract
+        run: python distribution/tooling/dependency_lock_contract.py check
 
   portable-core:
     needs: plan
@@ -275,13 +278,33 @@ jobs:
       # Pillow and hatchling are optional packages that tray.py, make_icons.py and
       # hatch_build.py import for real, so they are installed too. pywebview is left out on
       # purpose: its imports carry a reportMissingImports suppression (docs/quality/linting.md).
-      - name: Install the project for the type check
+      # check:python-guards imports quiltor through the same install.
+      - name: Install the project for the type check and the Python guards
         run: python -m pip install --quiet -e . "pystray>=0.19" "Pillow>=10" "hatchling==1.31.0"
+
+      # make_brand.py and make_icons.py draw the brand files, and test_make_brand and
+      # test_make_icons compare the checked-in ones with a fresh drawing. Both modules skip
+      # themselves when fontTools, numpy or Pillow is missing, so this step installs them,
+      # hash-checked, and fails on any skip: a test skipped everywhere protects nothing
+      # (T-262). They go into an environment of their own, so `npm run check` below type
+      # checks against the same packages as everywhere else.
+      - name: Brand and icon tests, none skipped
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/brand-tools"
+          python -m venv "$tools"
+          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/brand-tools.requirements.txt
+          log="$RUNNER_TEMP/brand-tests.log"
+          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_make_[bi]*.py" -v 2>&1 | tee "$log"
+          if grep -q "skipped" "$log"; then
+            echo "::error::A brand or icon test was skipped; the generator tools are missing."
+            exit 1
+          fi
 
       # The whole local gate, not a list of its parts: every linter that `npm run check`
       # chains (formatting, zizmor, and whatever lint:* joins it later) runs here without
       # this file having to name it. The job has what check needs -- npm ci, Python with
-      # ruff, zizmor and the project for pyright, Rust with rustfmt.
+      # ruff, zizmor and the project for pyright and the Python guards, Rust with rustfmt.
       - name: Check gates, formatting and linters
         run: npm run check
 
@@ -715,6 +738,15 @@ jobs:
           python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
           python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
 
+      # The sealed desktop bridge (T-644, F-278s2-1) through pywebview's own dispatcher, with the
+      # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
+      # here the variable turns a skip into a failure. workflow_contract.py holds this step.
+      - name: Desktop bridge dispatcher
+        if: needs.plan.outputs.run_desktop == 'true'
+        env:
+          QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
+        run: python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py
+
       - name: Desktop window
         if: needs.plan.outputs.run_desktop == 'true'
         timeout-minutes: 15
@@ -1083,14 +1115,18 @@ jobs:
             test-results/**
             ${{ runner.temp }}/quiltor-server.log
 
-  # The llama-server conformance, on request only (T-179, D-167). It is not a required check:
+  # The llama-server conformance, on request only (T-179, D-167); the release checklist
+  # (docs/PROJECT_PROFILE.md) asks for that request before every release. It is not a required check:
   # browser-e2e does not need it, so a run that does not ask for it skips it on purpose and the
   # gate never sees it. Its verdict is the called workflow's own. The called file grants
   # contents: read; this job grants nothing beyond that.
+  # zizmor's self-repository audit suggests the `$/` form, which the pinned actionlint
+  # (distribution/toolchains.json) does not know, and workflow_contract.py (OPTIONAL_JOBS) holds
+  # the job to exactly this call. The exception stands at the call, so moved lines keep it.
   llama-conformance:
     if: inputs.llama_conformance == true
     permissions:
       contents: read
-    uses: ./.github/workflows/llama-conformance.yml
+    uses: ./.github/workflows/llama-conformance.yml # zizmor: ignore[self-repository]
     with:
       spike: ${{ inputs.llama_spike == true }}

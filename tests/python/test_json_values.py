@@ -1,11 +1,11 @@
-"""as_object, as_mapping and as_array narrow decoded JSON and refuse everything else."""
+"""The helpers of json_values narrow decoded JSON and refuse everything else."""
 
 import unittest
 from types import MappingProxyType
 
 import _isolation  # noqa: F401
 
-from quiltor.domain.json_values import as_array, as_mapping, as_object
+from quiltor.domain.json_values import as_array, as_mapping, as_object, object_rows, text_field
 
 
 class AsObjectTests(unittest.TestCase):
@@ -80,6 +80,27 @@ class AsMappingTests(unittest.TestCase):
         for value in (None, 0, "", "text", [("a", 1)], (("a", 1),)):
             with self.subTest(value=value):
                 self.assertIsNone(as_mapping(value))
+
+
+class RowHelperTests(unittest.TestCase):
+    def test_object_rows_keeps_the_objects_in_order_and_skips_other_items(self):
+        first, second = {"id": "a"}, {"id": "b"}
+        rows = object_rows([first, None, "x", [first], {1: "a"}, second])
+        self.assertEqual(len(rows), 2)
+        self.assertIs(rows[0], first)
+        self.assertIs(rows[1], second)
+
+    def test_object_rows_of_anything_but_a_list_is_empty(self):
+        for value in (None, "", "text", 0, 5, True, {}, {"a": {}}, ({"a": 1},)):
+            with self.subTest(value=value):
+                self.assertEqual(object_rows(value), [])
+
+    def test_text_field_reads_strings_only(self):
+        row = {"id": "a", "empty": "", "number": 5, "none": None}
+        self.assertEqual(text_field(row, "id"), "a")
+        for key in ("empty", "number", "none", "missing"):
+            with self.subTest(key=key):
+                self.assertEqual(text_field(row, key), "")
 
 
 if __name__ == "__main__":

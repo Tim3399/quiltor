@@ -33,6 +33,7 @@ vi.mock("./bookFonts", async (importOriginal) => ({
   loadBookFont: fonts.load,
 }));
 
+import { deferred } from "../../test/deferred";
 import { BookDocument } from "./BookDocument";
 
 const manuscript: Manuscript = {
@@ -57,16 +58,6 @@ function appendPage(target: HTMLElement) {
   page.append(pageBox);
   pages.append(page);
   target.append(pages);
-}
-
-function deferred<T = void>() {
-  let resolve!: (value: T | PromiseLike<T>) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
 }
 
 async function passDebounce() {
@@ -267,6 +258,57 @@ describe("BookDocument pagination lifecycle", () => {
 
     expect(onReady).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
+    expect(document.querySelector(".book-pagination-stage")).toBeNull();
+  });
+
+  it("does not publish the pages of settings that were changed while it paginated", async () => {
+    const first = deferred();
+    const second = deferred();
+    paged.preview.mockImplementation(async (_source, _styles, target: HTMLElement) => {
+      appendPage(target);
+      await (paged.preview.mock.calls.length === 1 ? first.promise : second.promise);
+    });
+    const onReady = vi.fn();
+    const view = render(<BookDocument manuscript={manuscript} onReady={onReady} />);
+    await passDebounce();
+    expect(paged.preview).toHaveBeenCalledOnce();
+
+    view.rerender(
+      <BookDocument
+        manuscript={{ ...manuscript, bookLayout: { ...DEFAULT_BOOK_LAYOUT, pageWidthMm: 170 } }}
+        onReady={onReady}
+      />,
+    );
+    await passDebounce();
+    first.resolve();
+    await flushPromises();
+
+    // The newer job now waits in the preview; the older one published nothing.
+    await vi.waitFor(() => expect(paged.preview).toHaveBeenCalledTimes(2));
+    expect(onReady).not.toHaveBeenCalled();
+    expect(view.container.querySelector(".print-document")).toHaveAttribute(
+      "data-book-ready",
+      "false",
+    );
+    expect(view.container.querySelector(".pagedjs_page")).toBeNull();
+
+    second.resolve();
+    await flushPromises();
+    expect(onReady).toHaveBeenCalledOnce();
+  });
+
+  it("does not start to paginate a book that was left while its font was loading", async () => {
+    const font = deferred();
+    fonts.load.mockReturnValue(font.promise);
+    const view = render(<BookDocument manuscript={manuscript} />);
+    await passDebounce();
+    expect(fonts.load).toHaveBeenCalledOnce();
+
+    view.unmount();
+    font.resolve();
+    await flushPromises();
+
+    expect(paged.preview).not.toHaveBeenCalled();
     expect(document.querySelector(".book-pagination-stage")).toBeNull();
   });
 

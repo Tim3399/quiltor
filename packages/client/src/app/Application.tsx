@@ -58,6 +58,7 @@ import { useOutcome } from "./outcome/useOutcome";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
 import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
+import { sessionEndedKey } from "./shell/sessionEndedKey";
 import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
 import { useTheme } from "./shell/useTheme";
@@ -286,8 +287,8 @@ export function App() {
   const overlays = useOverlayController();
   const shell = useShellStatus();
   // What this server lets the client offer (T-102); null until known, so nothing
-  // sync-only or sign-out flashes up before the answer. The user flags are polled only
-  // while the assistant drawer is open (D-T-102-F1).
+  // sync-only or sign-out flashes up before the answer. The user flags are read again only
+  // on an action of the author, such as opening the assistant drawer (D-722).
   const { instance: capabilities, user: userCapabilities } = useCapabilities(
     overlays.assistantOpen,
   );
@@ -819,7 +820,7 @@ export function App() {
       }
       status({
         error: isSessionEnded(reason)
-          ? t("saveSessionEnded")
+          ? t(sessionEndedKey(true, quiltorClient.platform.session.reopensInPlace()))
           : reason instanceof Error
             ? reason.message
             : t("saveFailed"),
@@ -865,10 +866,10 @@ export function App() {
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
-              n: ((words ?? 0) / 250).toFixed(1).replace(".", ","),
+              n: (words / 250).toFixed(1).replace(".", ","),
             })}
           </StatusBarItem>
-          <StatusBarItem>{t("nWordsTotal", { n: (words ?? 0).toLocaleString() })}</StatusBarItem>
+          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString() })}</StatusBarItem>
         </>
       );
     }
@@ -1238,8 +1239,25 @@ export function App() {
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}
               retry={activeSave.retry}
               signInRequired={activeSave.signInRequired}
+              signInInPlace={quiltorClient.platform.session.reopensInPlace()}
               draftKept={draftKept}
-              onSignIn={() => quiltorClient.platform.externalNavigation.open(loginUrl(locale))}
+              onSignIn={() => {
+                // The desktop window signs itself in again and goes on writing; anywhere else
+                // the provider's page opens in a new tab (T-460).
+                void (async () => {
+                  const code = await quiltorClient.platform.session.openCode();
+                  if (code) {
+                    try {
+                      await quiltorClient.application.identity.reopen(code);
+                      activeSave.retry();
+                      return;
+                    } catch {
+                      // The code was not accepted: the page below is the way left.
+                    }
+                  }
+                  quiltorClient.platform.externalNavigation.open(loginUrl(locale));
+                })();
+              }}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}
               theme={theme}
               onTheme={toggleTheme}

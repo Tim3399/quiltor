@@ -6,7 +6,6 @@ pin what was checked and found sound.
 """
 
 import io
-import json
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -72,23 +71,13 @@ class PlaceMapImageTests(unittest.TestCase):
 
 
 class BodyReadingTests(_LiveAuthServerTestCase):
-    def _world(self, session: str) -> str:
-        status, _, body, _ = self._request(
-            "POST",
-            "/api/worlds/create",
-            body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": session},
-        )
-        self.assertEqual(status, 200, body)
-        return json.loads(body)["world"]["id"]
-
     # S268-101: _read_json_body (hosts/web/server.py:454-456) maps only
     # JSONDecodeError to 400. Deeply nested JSON raises RecursionError, which falls
     # through to 500 (delivery/http/errors.py:139).
     @unittest.expectedFailure
     def test_deeply_nested_json_is_a_400_not_a_500(self):
         session = self._login("user-nested")
-        world = self._world(session)
+        world = self._create_world(session)
         conn_body = b"[" * 200_000 + b"]" * 200_000
         import http.client
 
@@ -113,7 +102,7 @@ class BodyReadingTests(_LiveAuthServerTestCase):
     # the timeout in effect while the body is read.
     def test_body_is_read_with_a_socket_timeout(self):
         session = self._login("user-slow")
-        world = self._world(session)
+        world = self._create_world(session)
         seen: list[float | None] = []
         original = server.Handler.read_request_body
 

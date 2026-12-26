@@ -6,6 +6,38 @@ const focusableSelector =
   'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
 
 /**
+ * Per hidden element: how many open overlays hide it, and what it carried before the first
+ * did. Counted, so that overlays may close in any order (T-495).
+ */
+const hiddenElements = new WeakMap<
+  HTMLElement,
+  { holders: number; ariaHidden: string | null; inert: boolean }
+>();
+
+function hide(element: HTMLElement) {
+  const state = hiddenElements.get(element) ?? {
+    holders: 0,
+    ariaHidden: element.getAttribute("aria-hidden"),
+    inert: element.hasAttribute("inert"),
+  };
+  state.holders += 1;
+  hiddenElements.set(element, state);
+  element.setAttribute("aria-hidden", "true");
+  element.setAttribute("inert", "");
+}
+
+function unhide(element: HTMLElement) {
+  const state = hiddenElements.get(element);
+  if (!state) return;
+  state.holders -= 1;
+  if (state.holders > 0) return;
+  hiddenElements.delete(element);
+  if (state.ariaHidden === null) element.removeAttribute("aria-hidden");
+  else element.setAttribute("aria-hidden", state.ariaHidden);
+  if (!state.inert) element.removeAttribute("inert");
+}
+
+/**
  * The elements a newly opened overlay hides. An earlier overlay that does not
  * contain the new one is hidden whole. An earlier overlay that contains it --
  * a dialog rendered inside a sheet -- cannot be: inert and aria-hidden reach
@@ -48,17 +80,9 @@ export function useOverlayFocus(
     const modal = container.current;
     const renderedModals = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')];
     const modalIndex = modal ? renderedModals.indexOf(modal) : -1;
-    const obscuredModals = (
-      modal && modalIndex >= 0 ? obscuredBy(modal, renderedModals.slice(0, modalIndex)) : []
-    ).map((element) => ({
-      element,
-      ariaHidden: element.getAttribute("aria-hidden"),
-      inert: element.hasAttribute("inert"),
-    }));
-    for (const { element } of obscuredModals) {
-      element.setAttribute("aria-hidden", "true");
-      element.setAttribute("inert", "");
-    }
+    const obscuredModals =
+      modal && modalIndex >= 0 ? obscuredBy(modal, renderedModals.slice(0, modalIndex)) : [];
+    for (const element of obscuredModals) hide(element);
     // Straight away, in the same task as the event that opened the overlay.
     // A frame's delay is a window in which typing still lands wherever focus
     // was -- and an overlay opened by a keyboard shortcut is opened by someone
@@ -119,12 +143,7 @@ export function useOverlayFocus(
       document.removeEventListener("keydown", key);
       const index = overlayStack.lastIndexOf(id);
       if (index >= 0) overlayStack.splice(index, 1);
-      for (const { element, ariaHidden, inert } of obscuredModals) {
-        if (!element.isConnected) continue;
-        if (ariaHidden === null) element.removeAttribute("aria-hidden");
-        else element.setAttribute("aria-hidden", ariaHidden);
-        if (!inert) element.removeAttribute("inert");
-      }
+      for (const element of obscuredModals) unhide(element);
       if (returnFocus?.isConnected) returnFocus.focus();
     };
   }, [active, container, returnFocusRef]);

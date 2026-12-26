@@ -1,10 +1,5 @@
-import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
-import { version as typescriptVersion } from "typescript";
-// TypeScript 7 intentionally exports only version metadata at its package root.
-// Its compiler Program/AST client is currently exposed by this explicit package
-// export; frontend_boundaries.test.mjs pins that dependency until TS publishes a
-// stable replacement. The visitor itself uses the compiler AST, not text matching.
-import { API } from "typescript/unstable/sync";
+import { dirname, relative, resolve, sep } from "node:path";
+// The visitor uses the compiler AST, not text matching.
 import { SyntaxKind } from "typescript/unstable/ast";
 import {
   isCallExpression,
@@ -20,12 +15,13 @@ import {
   isPropertyAccessExpression,
   isStringLiteral,
 } from "typescript/unstable/ast/is";
+import { isWithin } from "./lib/source.mjs";
+import { createSourceParser, sourceParserContract } from "./lib/ts_source.mjs";
 
-const compiler = new API({ cwd: process.cwd() });
-let compilerSnapshot;
-const openFiles = new Set();
-// Files the snapshot of the current check run covers; undefined outside a run.
-let runFiles;
+const parser = createSourceParser({
+  notParsed: "TypeScript did not parse the current source for",
+  syntaxErrors: "TypeScript reported syntax errors in",
+});
 
 export const frontendSourceExtensions = Object.freeze([
   ".ts",
@@ -38,70 +34,15 @@ export const frontendSourceExtensions = Object.freeze([
   ".cjs",
 ]);
 
-export const frontendBoundaryParserContract = Object.freeze({
-  package: "typescript",
-  version: typescriptVersion,
-  api: "typescript/unstable/sync",
-});
+export const frontendBoundaryParserContract = sourceParserContract;
 
-function replaceSnapshot(change) {
-  const nextSnapshot = compiler.updateSnapshot(change);
-  compilerSnapshot?.dispose();
-  compilerSnapshot = nextSnapshot;
-}
-
-/**
- * Parse every file of one check run from a single snapshot: TypeScript resolves the whole project
- * again for each snapshot. TypeScript keeps the text of an open file even when everything is
- * invalidated, so files opened before are closed first; a later run in the same process sees the
- * files as they are then. A file outside `paths` still gets its own snapshot.
- * The run ends with endFrontendBoundaryRun().
- */
-export function beginFrontendBoundaryRun(paths) {
-  const files = new Set(paths.map((path) => resolve(path)));
-  if (openFiles.size) {
-    replaceSnapshot({ closeFiles: [...openFiles], fileChanges: { invalidateAll: true } });
-    openFiles.clear();
-  }
-  replaceSnapshot({ openFiles: [...files], fileChanges: { invalidateAll: true } });
-  for (const file of files) openFiles.add(file);
-  runFiles = files;
-}
-
-export function endFrontendBoundaryRun() {
-  runFiles = undefined;
-}
-
-export function closeFrontendBoundaryParser() {
-  endFrontendBoundaryRun();
-  compilerSnapshot?.dispose();
-  compilerSnapshot = undefined;
-  compiler.close();
-}
-
-function isWithin(root, candidate) {
-  const path = relative(root, candidate);
-  return path === "" || (!isAbsolute(path) && path !== ".." && !path.startsWith(`..${sep}`));
-}
+/** Parse all `paths` from one snapshot until endFrontendBoundaryRun(); see createSourceParser. */
+export const beginFrontendBoundaryRun = parser.begin;
+export const endFrontendBoundaryRun = parser.end;
+export const closeFrontendBoundaryParser = parser.close;
 
 function parsedDependencies(file, source) {
-  const absolute = resolve(file);
-  if (!runFiles?.has(absolute)) {
-    replaceSnapshot(
-      openFiles.has(absolute)
-        ? { fileChanges: { invalidateAll: true } }
-        : { openFiles: [absolute] },
-    );
-    openFiles.add(absolute);
-  }
-  const project = compilerSnapshot.getDefaultProjectForFile(absolute);
-  const sourceFile = project?.program.getSourceFile(absolute);
-  if (!project || !sourceFile || sourceFile.text !== source) {
-    throw new Error(`TypeScript did not parse the current source for ${absolute}`);
-  }
-  if (project.program.getSyntacticDiagnostics(absolute).length) {
-    throw new Error(`TypeScript reported syntax errors in ${absolute}`);
-  }
+  const sourceFile = parser.parse(file, source);
   const dependencies = [];
 
   function literalValue(node) {

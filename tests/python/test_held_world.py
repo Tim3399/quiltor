@@ -21,6 +21,7 @@ from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from event_support import logged_events
 
 from quiltor.application.backups.damaged import WorldNotDamaged
 from quiltor.infrastructure.persistence import installing
@@ -30,6 +31,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     damaged_worlds,
     set_aside,
     world_catalog,
+    world_state,
 )
 from quiltor.infrastructure.persistence.sqlite.connection import connect
 from quiltor.infrastructure.platform import system
@@ -864,6 +866,151 @@ class HeldWorldTests(_World, unittest.TestCase):
                 self.assertEqual(self._restore("local", backup)[0], 200)
                 self.assertEqual(self._text(), TEXT)
 
+    def _linked_empty_database(self, name: str) -> Path:
+        """A link at the world's place to a database elsewhere that holds only its header."""
+
+        target = Path(self.paths.data) / f"elsewhere-{name}-{self.world}.sqlite3"
+        connect(target).close()
+        try:
+            os.symlink(target, self.database)
+        except OSError:
+            self.skipTest("cannot create a file symlink on this machine")
+        return target
+
+    def test_a_linked_world_with_a_log_or_journal_is_not_empty(self) -> None:
+        """T-611: the sidecars of a linked world lie beside its target or beside the link."""
+        for place in ("target", "link"):
+            for suffix in ("-wal", "-journal"):
+                with self.subTest(place=place, suffix=suffix):
+                    self._make()
+                    self.database.unlink()
+                    target = self._linked_empty_database(f"{place}{suffix}")
+                    self.assertTrue(world_state.is_empty_database(self.database))
+                    sidecar = Path(f"{target if place == 'target' else self.database}{suffix}")
+                    sidecar.write_bytes(b"X: something. " * 40)
+                    self.assertFalse(world_state.is_empty_database(self.database))
+
+    def test_a_linked_world_with_an_open_journal_keeps_its_link(self) -> None:
+        """T-611: kept like a plain file (D-641): the link is renamed, never removed."""
+        journal = b"J: an open rollback journal. " * 40
+        for place in ("target", "link"):
+            with self.subTest(place):
+                self._make()
+                backup = self._keep_backup()
+                self._damage("header")
+                damaged_worlds.put_aside(self.world, self.paths)
+                target = self._linked_empty_database(place)
+                Path(f"{target if place == 'target' else self.database}-journal").write_bytes(
+                    journal
+                )
+
+                self.assertIs(self._listed()[self.world].get("damaged"), True)
+
+                orphans = [
+                    path
+                    for path in self.paths.worlds.glob(f"{self.database.name}.orphan-*")
+                    if path.is_symlink()
+                ]
+                self.assertEqual(len(orphans), 1, "the link was removed")
+                self.assertEqual(orphans[0].resolve(), target.resolve())
+                if place == "target":
+                    kept = Path(f"{target}-journal")
+                else:
+                    (kept,) = self.paths.worlds.glob(f"{self.database.name}-journal.orphan-*")
+                self.assertEqual(kept.read_bytes(), journal)
+                self.assertEqual(self._restore("local", backup)[0], 200)
+                self.assertEqual(self._text(), TEXT)
+
+    def _link_to_nothing(self, form: str = "absolute") -> Path:
+        """A link at the world's place that leads to a missing file in a folder that exists:
+        by an absolute path, by a relative one, or through a second link."""
+
+        folder = Path(self.paths.data) / f"elsewhere-{self.world}"
+        folder.mkdir()
+        target = folder / "world.sqlite3"
+        links = {"absolute": [(self.database, target)]}
+        links["relative"] = [(self.database, Path(os.path.relpath(target, self.database.parent)))]
+        middle = Path(self.paths.data) / f"middle-{self.world}"
+        links["chain"] = [(middle, target), (self.database, middle)]
+        try:
+            for link, leads_to in links[form]:
+                os.symlink(leads_to, link)
+        except OSError as error:
+            # Only Windows without the privilege cannot make one; anything else is a failure.
+            if getattr(error, "winerror", None) != 1314:
+                raise
+            self.skipTest("cannot create a file symlink on this machine")
+        return target
+
+    def _restore_through_a_link_to_nothing(self, form: str) -> None:
+        for suffix in ("-wal", "-journal"):
+            with self.subTest(suffix):
+                self._make()
+                backup = self._keep_backup()
+                self._damage("header")
+                damaged_worlds.put_aside(self.world, self.paths)
+                target = self._link_to_nothing(form)
+                beside_target = b"T: unfinished, beside the missing target. " * 40
+                beside_link = b"L: unfinished, beside the link. " * 40
+                Path(f"{target}{suffix}").write_bytes(beside_target)
+                Path(f"{self.database}{suffix}").write_bytes(beside_link)
+
+                self.assertEqual(self._restore("local", backup)[0], 200)
+
+                kept = target.parent.glob(f"{target.name}{suffix}.orphan-*")
+                self.assertEqual([path.read_bytes() for path in kept], [beside_target])
+                self.assertFalse(Path(f"{self.database}{suffix}").exists())
+                # Beside the link, a log is gathered with the damaged files before the logs
+                # are set aside; a journal is set aside where it lies.
+                if suffix == "-wal":
+                    damaged = self.backups / damaged_worlds.DAMAGED_DIR
+                    gathered = damaged.glob("world-*.sqlite3-wal")
+                else:
+                    gathered = self.paths.worlds.glob(f"{self.database.name}-journal.orphan-*")
+                self.assertEqual([path.read_bytes() for path in gathered], [beside_link])
+                self.assertEqual(self._text(), TEXT)
+
+    def test_a_restore_through_a_link_to_nothing_keeps_what_lies_beside_both_places(self) -> None:
+        """T-613: SQLite's Unix code makes the new world at the target and would drop these."""
+        self._restore_through_a_link_to_nothing("absolute")
+
+    def test_a_restore_through_a_relative_link_to_nothing_keeps_both_places(self) -> None:
+        """A relative link is read against its own folder, not the working folder."""
+        self._restore_through_a_link_to_nothing("relative")
+
+    def test_a_restore_through_a_chain_of_links_to_nothing_keeps_both_places(self) -> None:
+        """The new world is made at the end of the chain, not at the second link."""
+        self._restore_through_a_link_to_nothing("chain")
+
+    def test_a_log_held_beside_a_link_s_target_puts_the_others_back(self) -> None:
+        """All of it or nothing, over both places."""
+        self._damage("header")
+        damaged_worlds.put_aside(self.world, self.paths)
+        target = self._link_to_nothing()
+        logs = [Path(f"{self.database}-journal"), Path(f"{target.resolve()}-journal")]
+        for log in logs:
+            log.write_bytes(b"J" * 100)
+        real = installing.os.rename
+
+        def rename(source: Any, destination: Any) -> None:
+            if Path(source) == logs[1]:
+                raise OSError(errno.EBUSY, "held")
+            real(source, destination)
+
+        with (
+            patch.object(installing, "HELD_RETRY_DELAYS", ()),
+            patch.object(installing.os, "rename", rename),
+            self.assertRaises(OSError),
+        ):
+            installing.set_orphans_aside(self.database)
+        self.assertEqual([log.read_bytes() for log in logs], [b"J" * 100] * 2)
+        self.assertEqual(list(self.paths.data.rglob("*.orphan-*")), [])
+
+        installing.set_orphans_aside(self.database)
+        for log in logs:
+            kept = log.parent.glob(f"{log.name}.orphan-*")
+            self.assertEqual([path.read_bytes() for path in kept], [b"J" * 100])
+
     # ------------------------------------------------------------------ held logs (T-535)
 
     def _strays_beside_a_world_put_aside(self) -> str:
@@ -971,26 +1118,17 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertEqual(kept, [f"{self.database.name}-journal", f"{self.database.name}-wal"])
         self.assertEqual(self._text(), TEXT)
 
-    @contextlib.contextmanager
-    def _events(self) -> Iterator[list[tuple[str, dict[str, Any]]]]:
-        logger = self.server.application.observability.logger
-        seen: list[tuple[str, dict[str, Any]]] = []
-        original = logger.event
-
-        def event(level: str, name: str, **fields: Any) -> None:
-            seen.append((name, fields))
-            original(level, name, **fields)
-
-        with patch.object(type(logger), "event", staticmethod(event)):
-            yield seen
-
     def test_every_restore_route_over_a_held_log_answers_busy_without_a_traceback(self) -> None:
         """T-535: the routes that set logs at a missing world's place aside, over HTTP."""
         version = self._keep_version()
         backup = self._strays_beside_a_world_put_aside()
         before = self._all_files()
         for source, ref in {"local": backup, "version": version}.items():
-            with self.subTest(source), self._renames_refused("-journal"), self._events() as seen:
+            with (
+                self.subTest(source),
+                self._renames_refused("-journal"),
+                logged_events(self.server) as seen,
+            ):
                 status, answer, _ = self._restore(source, ref)
                 self.assertEqual((status, answer["error"]["code"]), (503, "storage.locked"))
                 self.assertEqual(self._all_files(), before)

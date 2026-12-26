@@ -11,8 +11,8 @@ from collections.abc import Iterable
 
 
 def utf16_length(text: str) -> int:
-    """Return the JavaScript ``String.length`` of *text* without encoding it."""
-    return sum(2 if ord(character) > 0xFFFF else 1 for character in text)
+    """Return the JavaScript ``String.length`` of *text*, a lone surrogate being one unit."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
 
 
 def utf16_offsets_to_indices(text: str, offsets: Iterable[int]) -> dict[int, int] | None:
@@ -42,14 +42,4 @@ def utf16_offsets_to_indices(text: str, offsets: Iterable[int]) -> dict[int, int
     return positions if len(positions) == len(targets) else None
 
 
-def utf16_span(text: str, start: int, end: int) -> tuple[int, int] | None:
-    """Translate one valid half-open UTF-16 span to Python string indices."""
-    if type(start) is not int or type(end) is not int or start < 0 or end <= start:
-        return None
-    positions = utf16_offsets_to_indices(text, (start, end))
-    if positions is None:
-        return None
-    return positions[start], positions[end]
-
-
-__all__ = ["utf16_length", "utf16_offsets_to_indices", "utf16_span"]
+__all__ = ["utf16_length", "utf16_offsets_to_indices"]

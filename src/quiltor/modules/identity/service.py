@@ -145,6 +145,10 @@ class Identity:
         queue_session_cookie(handler, session_id, max_age=ttl)
         return self.auth.get_session(session_id)
 
+    def resolve_passive(self, handler) -> auth.SessionData | None:
+        """The session for a route that must not keep a login alive (T-584)."""
+        return self.resolve(handler)
+
     def keep_signed_in(self, handler) -> None:
         """Hand the request's own proof of identity back, where a render may have cost it."""
 
@@ -189,6 +193,12 @@ class OidcIdentity(Identity):
         if session is None:
             return None
         return self.auth.refresh_session(session.session_id)
+
+    def resolve_passive(self, handler) -> auth.SessionData | None:
+        """The base session without the refresh: unknown and ended sessions are refused
+        as in `resolve`, and roles last confirmed too long ago count as gone. A login the
+        provider has ended is only noticed by the next request that does refresh."""
+        return super().resolve(handler)
 
 
 # How long the browser keeps the owner's cookie. Long on purpose: `quiltor run` may restart
@@ -299,9 +309,11 @@ class LocalIdentity(Identity):
     def resolve(self, handler) -> auth.SessionData | None:
         session = super().resolve(handler)
         if session is not None:
+            self._spend_presented_code(handler)
             return self._renewed(handler, session)
         revived = self._revived(handler)
         if revived is not None:
+            self._spend_presented_code(handler)
             return revived
 
         header = (handler.headers.get("Authorization") or "").strip()
@@ -338,6 +350,18 @@ class LocalIdentity(Identity):
             # happens to visit from posting to us.
             return self._master_session(handler)
         return None
+
+    def _spend_presented_code(self, handler) -> None:
+        """A code that arrives with a live session is spent all the same (F-460s1-2).
+
+        The sign-in button of the desktop window asks for a code whenever it is pressed, and
+        the cookie can be back by then. Left alone, that code would stay good for the rest of
+        its lifetime, a credential the page believes it has used up. The same is done for a
+        render token that arrives with a session.
+        """
+        code = (query_of(handler).get("code") or [""])[0]
+        if code:
+            self._redeem_open_code(code)
 
     def _renewed(self, handler, session: auth.SessionData) -> auth.SessionData:
         """Keep the owner's cookie alive for as long as the window is in use.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
@@ -71,6 +72,7 @@ class SnapshotHistory(Protocol):
         profiles: Path,
         title: str = "",
     ) -> WorldBackupContext: ...
+    def world_copy_staging(self) -> AbstractContextManager[str]: ...
     # `context` is positional-only: SnapshotStore names it `ctx`, and no caller passes it
     # by keyword.
     def status(self, context: WorldBackupContext, /) -> dict[str, Any]: ...
