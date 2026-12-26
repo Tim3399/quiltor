@@ -66,6 +66,11 @@ class InferenceUnavailableError(RuntimeError):
     pass
 
 
+class InferenceBusyError(InferenceUnavailableError):
+    """The engine answered that it is unavailable right now (T-245), so it is there and may take
+    the next call. An engine that cannot be reached is an InferenceUnavailableError alone."""
+
+
 class InferenceValidationError(RuntimeError):
     """The runtime returned a response outside the required inference contract."""
 
@@ -259,6 +264,7 @@ __all__ = [
     "ClientJobRunning",
     "IdempotencyConflict",
     "IncompleteInferenceResponse",
+    "InferenceBusyError",
     "InferenceEngine",
     "InferenceTimeoutError",
     "InferenceUnavailableError",

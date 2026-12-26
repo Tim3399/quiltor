@@ -26,6 +26,9 @@ from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTi
 from quiltor.infrastructure.inference.relay.tickets import (
     ANSWER_SECONDS,
     DELIVER_SECONDS,
+    FAILURE_WINDOW_SECONDS,
+    FINISHED_SECONDS,
+    UNSTARTED_SECONDS,
     RelayAnswerTimeout,
     RelayDeliveryTimeout,
     RelayTicketExpired,
@@ -465,6 +468,102 @@ class RelayAfterTheJobTests(RelayTestCase):
         self.assertFalse(poll.is_alive())
         self.assertLess(time.monotonic() - started, 1)
         self.assertEqual(result, [None])
+
+
+class RelayKeepsNothingTests(RelayTestCase):
+    """T-225: the store of a server that runs for weeks keeps nothing longer than it needs."""
+
+    def test_a_session_that_only_asks_leaves_nothing(self):
+        for index in range(50):
+            job = f"asked-{index}"
+            session = {**ALICE, "session_id": f"session-{index}"}
+            self.tickets.bind_job(job, **session)
+            self.assertIsNone(self.tickets.next_for(**session, job_id=job, wait=0))
+        self.assertEqual(self.tickets._failures, {})
+
+    def test_the_failures_of_sessions_that_never_return_go_after_the_window(self):
+        for index in range(50):
+            with self.assertRaises(RelayTicketNotFound):
+                self.pick_up(session_id=f"stranger-{index}")
+        self.assertEqual(len(self.tickets._failures), 50)
+        self.clock.advance(FAILURE_WINDOW_SECONDS + 1)
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id=JOB, wait=0))
+        self.assertEqual(self.tickets._failures, {})
+
+    def test_a_long_job_does_not_keep_its_prompts_and_answers(self):
+        tokens = []
+        for _ in range(12):
+            call = Call(self.engine)
+            ticket = present(self.pick_up())
+            tokens.append(ticket.token)
+            self.answer(ticket.token, _output("{}"))
+            call.join(PATIENCE)
+            self.assertIsNone(call.error)
+        kept = list(self.tickets._tickets.values())
+        self.assertEqual([ticket.token for ticket in kept], tokens)
+        self.assertEqual([(ticket.payload, ticket.answer) for ticket in kept], [({}, {})] * 12)
+        # The refusals stay: an older ticket is unknown, the last one is spent.
+        with self.assertRaises(RelayTicketNotFound):
+            self.answer(tokens[0], _output("{}"))
+        with self.assertRaises(RelayTicketExpired):
+            self.answer(tokens[-1], _output("{}"))
+
+    def test_an_expired_ticket_does_not_keep_its_prompt(self):
+        call = Call(self.engine)
+        ticket = present(self.pick_up())
+        self.clock.advance(301)
+        call.join(PATIENCE)
+        self.assertIsInstance(call.error, InferenceTimeoutError)
+        self.assertEqual(self.tickets._tickets[ticket.token].payload, {})
+
+    def test_a_job_that_never_starts_is_forgotten_after_a_day(self):
+        call = Call(self.engine)
+        present(self.pick_up())
+        for index in range(20):
+            self.tickets.bind_job(f"queued-{index}", {"kind": "webllm"}, **ALICE)
+        self.clock.advance(UNSTARTED_SECONDS + 1)
+        self.tickets.bind_job("new", **ALICE)
+        # The job that has opened a ticket is its engine's to release.
+        self.assertEqual(set(self.tickets._bindings), {JOB, "new"})
+        self.assertEqual(self.tickets._engines, {})
+        call.join(PATIENCE)
+
+    def test_finished_jobs_go_without_a_browser_asking(self):
+        self.engine.close()
+        self.assertEqual(set(self.tickets._finished), {JOB})
+        self.clock.advance(FINISHED_SECONDS + 1)
+        self.tickets.bind_job("new", **ALICE)
+        self.assertEqual((self.tickets._finished, self.tickets._released), ({}, {}))
+
+    def test_a_job_over_before_its_binding_is_a_finished_one(self):
+        engine = RelayInferenceEngine(self.tickets, "quick", {"kind": "webllm"}, clock=self.clock)
+        engine.close()
+        self.tickets.bind_job("quick", **ALICE)
+        self.assertNotIn("quick", self.tickets._bindings)
+        self.assertIsNone(self.tickets.next_for(**ALICE, job_id="quick", wait=0))
+        with self.assertRaises(RelayTicketNotFound):
+            self.tickets.next_for(**{**ALICE, "sub": "bob"}, job_id="quick", wait=0)
+
+    def test_a_call_that_passed_its_check_before_the_close_ends_at_once(self):
+        """The close falls between the look at the engine and the ticket, with a binding and
+        without one: nobody could pick that ticket up."""
+        issue = self.tickets.issue
+        for job in (JOB, "unbound"):
+            with self.subTest(job=job):
+                engine = RelayInferenceEngine(
+                    self.tickets, job, {"kind": "webllm", "grammar": True}, clock=self.clock
+                )
+
+                def closed_first(*args: Any, engine_: Any = engine, **options: Any):
+                    engine_.close()
+                    return issue(*args, **options)
+
+                with patch.object(self.tickets, "issue", closed_first):
+                    call = Call(engine)
+                    call.join()
+                self.assertIsInstance(call.error, InferenceUnavailableError)
+                self.assertEqual(str(call.error), "cancelled")
+                self.assertEqual(self.tickets._tickets, {})
 
 
 class RelayOutputTests(RelayTestCase):

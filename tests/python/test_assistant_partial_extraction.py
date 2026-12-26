@@ -22,6 +22,7 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
+from quiltor.infrastructure.inference.shared.contract import invoke_chat
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant import AssistantRuntime, completion
@@ -37,6 +38,7 @@ from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
     ExtractionPartFailedError,
+    InferenceBusyError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
     InferenceTimeoutError,
@@ -65,6 +67,7 @@ from tests.python.test_assistant_jobs import (
 from tests.python.test_assistant_relay_engine import PATIENCE, _output
 from tests.python.test_assistant_relay_resume import ResumeTestCase
 from tests.python.test_assistant_runtime import _Progress, _ReadTools
+from tests.python.test_contract import PEG_FORMAT_500, http_error
 from tools.evaluation.assistant import run_t307
 
 Failure = Exception | None
@@ -282,6 +285,7 @@ class PerFailureTests(unittest.TestCase):
             ("timeout", late, 2),
             ("validation", lambda: InferenceValidationError("schema: $"), 2 * PART_CALLS),
             ("engine", lambda: ClientEngineFailure("provider_error", "401"), 2),
+            ("engine", lambda: InferenceBusyError("HTTP 503"), 2),
             ("other", lambda: ClientEngineFailure("gpu_on_fire"), 2),
             ("other", lambda: RuntimeError("unexpected"), 2),
         ]
@@ -289,14 +293,31 @@ class PerFailureTests(unittest.TestCase):
             with self.subTest(reason=reason, failure=repr(failure())):
                 self.check(failure, calls, reason, stops=False)
 
+    def test_an_answer_its_server_cannot_parse_costs_its_part_after_six_calls(self):
+        # T-403: llama-server's 500 for an unparsable answer, as the adapter raises it. All six
+        # calls are meant (D-267): asking again is better than losing the part.
+        with (
+            mock.patch(
+                "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                side_effect=http_error(500, PEG_FORMAT_500),
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            invoke_chat("http://mock", {"messages": []})
+        self.check(lambda: raised.exception, 6, "validation", stops=False)
+
     def test_what_is_not_tried_again_and_missing(self):
         cases: list[tuple[str, Callable[[], Exception]]] = [
-            ("too_long", lambda: InferenceContextTooLargeError("window")),
+            ("context_too_large", lambda: InferenceContextTooLargeError("window")),
             ("timeout", lambda: InferenceDeadlineError(1200)),
         ]
         for reason, failure in cases:
             with self.subTest(reason=reason):
                 self.check(failure, 1, reason, stops=False)
+
+    def test_a_browser_whose_window_is_too_small_is_named_like_the_servers(self):
+        failure = ClientEngineFailure("context_too_large", "prompt too long")
+        self.check(lambda: failure, 2, "context_too_large", stops=False)
 
     def test_a_gone_engine_is_tried_once_more_and_ends_the_job(self):
         for failure in (

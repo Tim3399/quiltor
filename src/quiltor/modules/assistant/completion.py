@@ -223,6 +223,9 @@ def _resolve_proposal_attempt(
         final.clarification,
         first.discarded + final.discarded,
         {**first.ambiguous, **final.ambiguous},
+        (*first.proposal_decisions, *final.proposal_decisions)
+        if resolve_only_additions
+        else final.proposal_decisions,
     )
 
 
@@ -255,26 +258,12 @@ def _world_extraction_contract(question: str, figures: dict[str, Any]) -> dict[s
 def _proposal_envelopes(
     proposals: list[dict[str, Any]],
     sources: Sequence[Mapping[str, Any]],
-    decisions: list[Any],
+    decisions: Sequence[Any],
     ambiguous: Mapping[str, list[dict[str, str]]] | None = None,
 ) -> list[dict[str, Any]]:
-    operation_for_kind = {
-        "create_element": "element",
-        "update_element": "element",
-        "create_relationship": "relationship",
-        "create_timeline_moment": "timeline_moment",
-        "set_presence": "presence",
-    }
-    remaining = list(decisions)
+    """``decisions`` holds the decision each proposal came from, in the same order."""
     envelopes: list[dict[str, Any]] = []
-    for proposal in proposals:
-        operation = operation_for_kind.get(str(proposal.get("kind")))
-        decision = next(
-            (item for item in remaining if operation and item.operation == operation),
-            None,
-        )
-        if decision is not None:
-            remaining.remove(decision)
+    for proposal, decision in zip(proposals, decisions, strict=True):
         resolution = (
             {
                 "operation": decision.operation,
@@ -1102,9 +1091,11 @@ def _complete_once(
         return json.dumps([chunk.public() for chunk in chunks_], ensure_ascii=False)
 
     def too_large() -> InferenceContextTooLargeError:
+        # Never the chapters: they were cut down to nothing before this is raised (T-317).
         return InferenceContextTooLargeError(
             "The request exceeds the local model's context window before any response tokens "
-            "can be generated. Narrow the request, for example to fewer chapters."
+            "can be generated. Narrow the request, for example to fewer elements, or start a new "
+            "chat."
         )
 
     # One budget per prompt part (T-307): the fixed parts are measured first -- the prompt with an
@@ -1352,6 +1343,7 @@ def _complete_once(
     parsed["proposals"] = resolution.proposals
     satisfied_kinds = set(resolution.satisfied_kinds)
     resolution_decisions = list(resolution.decisions)
+    proposal_decisions = resolution.proposal_decisions
     discarded_proposals = resolution.discarded
     ambiguous_choices = dict(resolution.ambiguous)
     trace.extend(decision_trace(item) for item in resolution.decisions)
@@ -1380,6 +1372,7 @@ def _complete_once(
             parsed["proposals"] = deterministic_resolution.proposals
             satisfied_kinds |= set(deterministic_resolution.satisfied_kinds)
             resolution_decisions.extend(deterministic_resolution.decisions)
+            proposal_decisions = deterministic_resolution.proposal_decisions
             ambiguous_choices.update(deterministic_resolution.ambiguous)
             discarded_proposals += deterministic_resolution.discarded
             trace.extend(decision_trace(item) for item in deterministic_resolution.decisions)
@@ -1418,6 +1411,7 @@ def _complete_once(
             parsed["proposals"] = repair_resolution.proposals
             satisfied_kinds = set(repair_resolution.satisfied_kinds)
             resolution_decisions = list(repair_resolution.decisions)
+            proposal_decisions = repair_resolution.proposal_decisions
             ambiguous_choices = dict(repair_resolution.ambiguous)
             discarded_proposals += repair_resolution.discarded
             trace.extend(decision_trace(item) for item in repair_resolution.decisions)
@@ -1510,13 +1504,19 @@ def _complete_once(
     if extraction_mode:
         parsed["mode"] = WORLD_EXTRACTION_MODE
         parsed["proposalEnvelopes"] = _proposal_envelopes(
-            parsed["proposals"], parsed["sources"], resolution_decisions, ambiguous_choices
+            parsed["proposals"], parsed["sources"], proposal_decisions, ambiguous_choices
         )
-    if discarded_proposals or discarded_citations:
+    calls = list(getattr(runtime, "_invocation_metrics", []))
+    # Only the last answer counts: an earlier one was asked for again as a whole.
+    trimmed_proposals = int(calls[-1].get("trimmedProposals") or 0) if calls else 0
+    if discarded_proposals or discarded_citations or trimmed_proposals:
         trace.append(
             {
                 "step": "discard",
-                "proposalReasons": {"semantic_validation": discarded_proposals},
+                "proposalReasons": {
+                    "semantic_validation": discarded_proposals,
+                    **({"over_part_limit": trimmed_proposals} if trimmed_proposals else {}),
+                },
                 "citationReasons": {"unknown_or_duplicate": discarded_citations},
             }
         )
@@ -1569,7 +1569,6 @@ def _complete_once(
             params={"n": proposal_count},
         )
     trace.append({"step": "verify", **verification})
-    calls = list(getattr(runtime, "_invocation_metrics", []))
     trace.append(
         {
             "step": "metrics",
@@ -1592,7 +1591,7 @@ def _complete_once(
             "finishReason": calls[-1].get("finishReason", "unknown") if calls else "unknown",
             "runtimeCalls": calls,
             "tokenCache": runtime.token_cache.stats(),
-            "discardedProposals": discarded_proposals,
+            "discardedProposals": discarded_proposals + trimmed_proposals,
             "discardedCitations": discarded_citations,
         }
     )

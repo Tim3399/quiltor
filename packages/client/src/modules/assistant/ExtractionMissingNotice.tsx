@@ -10,6 +10,7 @@ const REASONS: Record<ExtractionMissing["reason"], MessageKey> = {
   engine: "extractionReasonEngine",
   not_picked_up: "extractionReasonNotPickedUp",
   too_long: "extractionReasonTooLong",
+  context_too_large: "extractionReasonContextTooLarge",
   stopped: "extractionReasonStopped",
   other: "extractionReasonOther",
 };
@@ -49,12 +50,23 @@ function line(item: ExtractionMissing, t: Translate): string {
 /** What the author can do about it. */
 function advice(missing: ExtractionMissing[], t: Translate): string {
   if (!missing.length) return t("extractionMissingUnknown");
-  // The same start ends the same way: the limit is the text's own (F-416-11).
-  const tooLong = missing.filter((item) => item.reason === "too_long");
-  if (tooLong.length === missing.length) return t("extractionMissingNoRestart");
+  // The same start ends the same way (F-416-11): a chapter over the part limit has to be split,
+  // a call over the window of the AI needs another AI (T-456).
+  const tooLong = missing.some((item) => item.reason === "too_long");
+  const tooMuch = missing.some((item) => item.reason === "context_too_large");
+  const others = missing.some(
+    (item) => item.reason !== "too_long" && item.reason !== "context_too_large",
+  );
   const chapters = new Set(missing.map((item) => item.chapterId));
-  const again = t(chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany");
-  return tooLong.length ? `${again} ${t("extractionMissingSomeNoRestart")}` : again;
+  const sentences: MessageKey[] = [];
+  if (others)
+    sentences.push(
+      chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany",
+    );
+  if (tooLong) sentences.push(others ? "extractionMissingSomeNoRestart" : "extractionMissingSplit");
+  if (tooMuch)
+    sentences.push(sentences.length ? "extractionMissingSomeTooMuch" : "extractionMissingOtherAi");
+  return sentences.map((key) => t(key)).join(" ");
 }
 
 /**
