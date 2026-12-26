@@ -366,9 +366,9 @@
    The glyph stays as small as it is; the hit area does not. It is centred on the button and
    as large as 24 screen px takes in card px -- never smaller than the button, so at full
    zoom it adds nothing -- and it is out of the flow, so the card's layout is unchanged.
-   Two neighbours stand 8 card px apart; where their areas touch at a far-out zoom, the later
-   one takes the strip between. On a touch screen the button itself is larger (below), and
-   this area has nothing left to add. */
+   Of two commands each area grows away from the other (T-301), so neither lies on its
+   neighbour at any zoom. On a touch screen the button itself is larger (below), and this area
+   has nothing left to add. */
 .place-node-shell .place-node__enter::after {
   --place-card-target: 24px;
   content: "";
@@ -378,6 +378,17 @@
   width: max(100%, calc(var(--place-card-target) / var(--place-card-zoom, 1)));
   height: max(100%, calc(var(--place-card-target) / var(--place-card-zoom, 1)));
   transform: translate(-50%, -50%);
+}
+
+.place-node-shell .place-node__enter:first-child:not(:only-child)::after {
+  right: 0;
+  left: auto;
+  transform: translateY(-50%);
+}
+
+.place-node-shell .place-node__enter:last-child:not(:only-child)::after {
+  left: 0;
+  transform: translateY(-50%);
 }
 
 /* On a touch screen and on a phone-wide window the product asks for 44px targets you can
