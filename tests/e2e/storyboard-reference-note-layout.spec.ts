@@ -99,19 +99,21 @@ for (const [label, height, width] of [
     // T-373: the card names itself first, and its one action is an icon of at least 44px that
     // says what it does in its name and its tooltip.
     const heading = await card.evaluate((element) => {
-      const box = (selector: string) => {
-        const part = element.querySelector(selector)?.getBoundingClientRect();
-        if (!part) throw new Error(`card part ${selector} missing`);
-        return part;
+      const part = (selector: string) => {
+        const found = element.querySelector<HTMLElement>(selector);
+        if (!found) throw new Error(`card part ${selector} missing`);
+        return found;
       };
-      const title = box(".storyboard-node__title");
-      const kind = box(".storyboard-node__kind");
-      const action = box(".storyboard-node__open");
+      const title = part(".storyboard-node__title").getBoundingClientRect();
+      const kind = part(".storyboard-node__kind").getBoundingClientRect();
+      const action = part(".storyboard-node__open");
+      // The card sits in the canvas, which is zoomed: the size of the target is the one the
+      // card lays out, not the one the zoom draws.
       return {
         titleBottom: title.bottom,
         kindTop: kind.top,
-        openWidth: action.width,
-        openHeight: action.height,
+        openWidth: action.offsetWidth,
+        openHeight: action.offsetHeight,
       };
     });
     expect(heading.titleBottom, "the title stands above the kind").toBeLessThanOrEqual(
