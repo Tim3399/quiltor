@@ -2166,7 +2166,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
         start = workflow.index("  cross-platform-native:\n")
         end = workflow.index("  cross-platform-browser:\n")
         core = workflow[start:end]
-        node = core[core.index("      - uses: actions/setup-node@") : core.index("      - run: npm ci")]
+        node = core[
+            core.index("      - uses: actions/setup-node@") : core.index("      - run: npm ci")
+        ]
 
         def in_core(old, new):
             return workflow.replace(core, core.replace(old, new, 1), 1)

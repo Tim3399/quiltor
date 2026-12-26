@@ -1991,9 +1991,7 @@ UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")
 
 
 TOOLS_STEP = (
-    "      - name: Tools tests\n"
-    "        if: ${{ !cancelled() }}\n"
-    "        run: npm run test:tools"
+    "      - name: Tools tests\n        if: ${{ !cancelled() }}\n        run: npm run test:tools"
 )
 TOOLS_SYSTEMS = "        os: [macos-15, windows-2025]\n"
 
