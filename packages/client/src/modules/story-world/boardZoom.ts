@@ -1,3 +1,5 @@
+import { semanticZoomTier } from "./figures/relationships";
+
 /**
  * The zoom a board's cards are sized for, held outside React state (T-372).
  *
@@ -35,7 +37,14 @@ export function createBoardZoom(): BoardZoom {
   return zoom;
 }
 
-/** The zoom of a move, as the board keeps it: rounded to hundredths. */
+/**
+ * The zoom of a move, as the board keeps it: rounded to hundredths, but never up into the next
+ * tier. Rounded, 0.676 became 0.68 and the board showed the detail tier on a move where its
+ * init showed the compact one (T-398).
+ */
 export function roundedBoardZoom(zoom: number): number {
-  return Math.round(zoom * 100) / 100;
+  const rounded = Math.round(zoom * 100) / 100;
+  return semanticZoomTier(rounded) === semanticZoomTier(zoom)
+    ? rounded
+    : Math.floor(zoom * 100) / 100;
 }

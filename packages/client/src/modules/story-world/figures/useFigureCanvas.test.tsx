@@ -1,5 +1,5 @@
 import { act, renderHook } from "@testing-library/react";
-import { ReactFlowProvider } from "@xyflow/react";
+import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
@@ -69,5 +69,18 @@ describe("useFigureCanvas", () => {
       { id: "a", x: 10, y: 20 },
       { id: "b", x: 30, y: 40 },
     ]);
+  });
+
+  it.each([
+    [0.676, "compact"],
+    [0.336, "overview"],
+  ])("shows the same tier at zoom %s after opening and after a move (T-398)", (zoom, tier) => {
+    const { result } = setup(vi.fn());
+    const instance = { getZoom: () => zoom } as unknown as ReactFlowInstance<FigureFlowNode, Edge>;
+
+    act(() => result.current.onInit(instance));
+    expect(result.current.zoomTier).toBe(tier);
+    act(() => result.current.onMove({ x: 0, y: 0, zoom }));
+    expect(result.current.zoomTier).toBe(tier);
   });
 });
