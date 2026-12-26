@@ -132,9 +132,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
         # What Window._initialize sets at webview.start(): the platform module, which imports
         # os and webbrowser at module level. Stand-ins record instead of acting.
         self.window.gui = SimpleNamespace(
-            os=SimpleNamespace(
-                system=self._record("os.system"), getcwd=self._record("os.getcwd")
-            ),
+            os=SimpleNamespace(system=self._record("os.system"), getcwd=self._record("os.getcwd")),
             webbrowser=SimpleNamespace(open=self._record("webbrowser.open")),
         )
         self.window.evaluate_js = lambda script, *a, **k: self.answers.append(script)
@@ -169,7 +167,9 @@ class PywebviewDispatcherTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertLogs("pywebview", "ERROR") as logged:
                     self._page_calls(name, ["id -un"])
-                self.assertEqual(logged.output, [f"ERROR:pywebview:Function {name}() does not exist"])
+                self.assertEqual(
+                    logged.output, [f"ERROR:pywebview:Function {name}() does not exist"]
+                )
                 self.assertEqual(self.effects, [], "a native stand-in ran")
                 self.assertEqual(self.answers, [], "the page got an answer")
 
@@ -202,7 +202,14 @@ class PywebviewDispatcherTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 self._page_calls(
                     INVOKE,
-                    [{"version": BRIDGE_VERSION, "id": "op", "operation": operation, "payload": {}}],
+                    [
+                        {
+                            "version": BRIDGE_VERSION,
+                            "id": "op",
+                            "operation": operation,
+                            "payload": {},
+                        }
+                    ],
                 )
                 error = self._answer().get("error") or {}
                 self.assertNotEqual(error.get("code"), "native_bridge.unsupported_operation")
