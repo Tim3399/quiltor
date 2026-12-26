@@ -7,12 +7,13 @@
 # otherwise. Bump together, deliberately, after re-running the refusal/coverage
 # evaluation (tools/evaluation/assistant/run_scenarios.py).
 #
-# The direct pins are mlx, mlx-lm, llguidance and pip. anyio and certifi are pinned at
-# their first fixed release (PYSEC-2026-4024, -4025, PYSEC-2026-4320, PYSEC-2026-215,
-# PYSEC-2026-3929), and filelock at 4.3.0 (30 GHSA advisories against 4.2.10, the newest
-# fixed in 4.3.0). transformers is pinned at 5.25.0, its first release with the fix for
-# GHSA-p9cj-vqc4-6qf6, and idna at 3.18, the lowest release httpx2 (which huggingface-hub 2
-# needs) accepts. Regenerate from those pins, never by hand:
+# The direct pins are mlx, mlx-lm, llguidance and pip. anyio (PYSEC-2026-4024, -4025) and
+# certifi (PYSEC-2026-4320) are pinned at their first fixed release, and filelock at 4.3.0
+# (30 GHSA advisories against 4.2.10, the newest fixed in 4.3.0). idna is pinned at 3.18,
+# the lowest release httpx2 (which huggingface-hub 2 needs) accepts; its first fix for
+# PYSEC-2026-215 was 3.15. transformers is pinned at 5.25.0, its first release with the
+# fix for GHSA-p9cj-vqc4-6qf6; PYSEC-2026-3929 was fixed earlier, in 5.10.0.
+# Regenerate from those pins, never by hand:
 #   MACOSX_DEPLOYMENT_TARGET=14.0 uv pip compile <the pins above> \
 #     --python-platform aarch64-apple-darwin --python-version 3.12 --only-binary :all: \
 #     --generate-hashes --no-header --no-annotate --allow-unsafe \
