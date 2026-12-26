@@ -137,7 +137,10 @@ test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
 });
 
 test("gate reads the limits file and refuses nonsense", () => {
-  assert.deepEqual(readLimits(limitsFile), JSON.parse(limitsFile));
+  // How many runs go at once is the file's business (T-670); what one run may take is held here.
+  const { maxRuns, ...perRun } = readLimits(limitsFile);
+  assert.ok(maxRuns >= 1);
+  assert.deepEqual(perRun, { cpus: 2, memory: "4g", maxMinutes: 45 });
   assert.throws(() => readLimits('{"cpus":0,"memory":"4g","maxRuns":2}'), /cpus/);
   assert.throws(() => readLimits('{"cpus":2,"memory":"lots","maxRuns":2}'), /memory/);
   assert.throws(() => readLimits('{"cpus":2,"memory":"4g","maxRuns":0}'), /maxRuns/);
@@ -1704,16 +1707,18 @@ function scratchWorktree(t, prefix) {
 }
 
 // The env of a gate.mjs whose time limit of up to 1.2 s does not run out by the clock: it does when
-// the log has the command's output. A busy machine cannot stop the run before its command spoke.
-function expireOnOutput(base, logs) {
+// the command in a container that is still there has spoken. A busy machine cannot stop the run
+// before that. The log is not asked: whether the output reaches it is the test's own question.
+function expireOnOutput(base, state) {
   return preload(
     base,
     "expire.cjs",
     `const fs = require("node:fs");
 const { join } = require("node:path");
 const { setTimeout } = globalThis;
-const spoke = () => fs.readdirSync(${JSON.stringify(logs)}).some((f) =>
-  fs.readFileSync(join(${JSON.stringify(logs)}, f), "utf8").includes("output of the command"));
+const state = ${JSON.stringify(state)};
+const spoke = () => fs.readdirSync(state).some((f) =>
+  f.endsWith(".json.said") && fs.existsSync(join(state, f.slice(0, -".said".length))));
 globalThis.setTimeout = (fn, ms, ...rest) => {
   if (!(ms <= 0.02 * 60_000)) return setTimeout(fn, ms, ...rest);
   const waiting = setInterval(() => {
@@ -1768,7 +1773,7 @@ test("gate as a process: the exit code goes out, the limit and the log reach doc
   const slow = gate(
     "sleep",
     ["--log", logs, "n", "--max-minutes", "0.02"],
-    expireOnOutput(base, logs),
+    expireOnOutput(base, state),
   );
   assert.equal(slow.status, 97, slow.stderr);
   const log = readFileSync(join(logs, readdirSync(logs)[0]), "utf8");
