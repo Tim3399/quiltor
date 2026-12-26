@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  FileSaveError,
   type ManuscriptExportPreset,
   quiltorClient,
   saveTextFile,
@@ -337,11 +338,18 @@ export function TextWorkspace({
     );
   const printBook = async () => {
     setPdfState("loading");
+    setExportError("");
     try {
       await onSave?.();
       await quiltorClient.application.documents.bookPdf();
       setPdfState("idle");
     } catch (error) {
+      // The PDF was made and only its file failed: that reason is already worded.
+      if (error instanceof FileSaveError) {
+        setExportError(error.message);
+        setPdfState("idle");
+        return;
+      }
       const code = (error as { code?: unknown } | null)?.code;
       setPdfFailure(
         code === "pdf.sandbox_unavailable"

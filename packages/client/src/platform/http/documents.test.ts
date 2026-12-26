@@ -473,6 +473,14 @@ describe("document HTTP v1 boundary", () => {
     ).rejects.toThrow("Die Desktop-App ist noch nicht bereit.");
   });
 
+  it("keeps the export sentence for a manuscript save code it has no words for", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.decode_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(
+      application.documents.saveManuscriptExport(new Blob(["docx"]), "Quiltor-Manuskript.docx"),
+    ).rejects.toThrow("Der Export konnte nicht gespeichert werden.");
+  });
+
   it("keeps bookPdf as a render-then-save compatibility wrapper", async () => {
     const save = vi.fn().mockResolvedValue({ status: "saved" });
     application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));

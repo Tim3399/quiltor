@@ -11,12 +11,8 @@ afterEach(() => {
 });
 
 describe("the list of drafts on this device", () => {
-  it("names a desktop save failure by its code", async () => {
+  function download() {
     seedV1Draft({ sub: "author", worldId: "world-1" }, "figures", {}, undefined);
-    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
-      status: "failed",
-      code: "file.dialog_failed",
-    });
     render(
       <I18nProvider>
         <DraftListDialog
@@ -30,8 +26,32 @@ describe("the list of drafts on this device", () => {
       </I18nProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: /^Entwurf herunterladen/ }));
+  }
+
+  it("names a desktop save failure by its code", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.dialog_failed",
+    });
+    download();
     expect(
       await screen.findByText("Der Speichern-Dialog ließ sich nicht öffnen. Versuche es erneut."),
     ).toBeVisible();
+  });
+
+  it("keeps its own sentence for a code it has no words for", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.decode_failed",
+    });
+    download();
+    expect(await screen.findByText(/Die Ausgabe ist fehlgeschlagen/)).toBeVisible();
+  });
+
+  it("does not show the text of an error nobody worded", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockRejectedValue(new Error("bridge is gone"));
+    download();
+    expect(await screen.findByText(/Die Ausgabe ist fehlgeschlagen/)).toBeVisible();
+    expect(screen.queryByText(/bridge is gone/)).not.toBeInTheDocument();
   });
 });

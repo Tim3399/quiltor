@@ -320,4 +320,23 @@ describe("project export", () => {
       "Die Datei konnte nicht geschrieben werden.",
     );
   });
+
+  it("keeps its own sentence for a code it has no words for", async () => {
+    vi.spyOn(quiltorClient.application.projectTransfer, "exportProject").mockResolvedValue(
+      new Blob(["archive"], { type: "application/zip" }),
+    );
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.decode_failed",
+    });
+    render(
+      <I18nProvider>
+        <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Die Projektdatei konnte nicht gespeichert werden.",
+    );
+  });
 });

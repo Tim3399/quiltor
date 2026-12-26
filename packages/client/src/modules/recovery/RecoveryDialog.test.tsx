@@ -266,6 +266,28 @@ describe("failed-save recovery", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("names a failed download of both versions by its code", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.write_failed",
+    });
+    render(
+      <I18nProvider>
+        <RecoveryDialog
+          manuscript={manuscript("Mein Text")}
+          figures={figures}
+          storyboards={storyboards}
+          onCompare={async () => persisted}
+          onClose={() => undefined}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
+    await screen.findByText(/Gespeicherter Text/);
+    fireEvent.click(screen.getByRole("button", { name: "Beide Fassungen als JSON herunterladen" }));
+    expect(await screen.findByText(/Die Datei konnte nicht geschrieben werden/)).toBeVisible();
+  });
+
   it("does not authorize a rescue that finishes after the local draft changed", async () => {
     let finish!: (result: { status: "saved" }) => void;
     vi.spyOn(quiltorClient.platform.files, "save").mockImplementation(

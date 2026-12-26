@@ -15,9 +15,11 @@ export function saveFailureMessage(
   fallback: string,
 ): string {
   if (result.error) return result.error;
-  const key = result.code
-    ? SAVE_FAILURE_MESSAGES[result.code as keyof typeof SAVE_FAILURE_MESSAGES]
-    : undefined;
+  // Own rows only: a code such as "constructor" names something every object inherits.
+  const key =
+    result.code && Object.hasOwn(SAVE_FAILURE_MESSAGES, result.code)
+      ? SAVE_FAILURE_MESSAGES[result.code as keyof typeof SAVE_FAILURE_MESSAGES]
+      : undefined;
   return key ? messageCatalog(readUiLocale())[key] : fallback;
 }
 

@@ -76,6 +76,11 @@ export function RecoveryDialog({
     setAuthorized(null);
   }
 
+  const reportFailure = (error: unknown) => {
+    const text = error instanceof FileSaveError ? error.message : t("recoveryExportFailed");
+    setMessage({ tone: "danger", text });
+  };
+
   const run = async (
     action: RecoveryAction,
     successMessage: string,
@@ -87,8 +92,7 @@ export function RecoveryDialog({
       const outcome = await task();
       if (outcome === "completed") setMessage({ tone: "success", text: successMessage });
     } catch (error) {
-      const text = error instanceof FileSaveError ? error.message : t("recoveryExportFailed");
-      setMessage({ tone: "danger", text });
+      reportFailure(error);
     } finally {
       setPending(null);
     }
@@ -255,7 +259,7 @@ export function RecoveryDialog({
                           }
                         }
                       })
-                      .catch(() => setMessage({ tone: "danger", text: t("recoveryExportFailed") }))
+                      .catch(reportFailure)
                       .finally(() => setPending(null));
                   }}
                 >
