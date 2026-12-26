@@ -17,8 +17,8 @@ export const sourceParserContract = Object.freeze({
 /**
  * `notParsed` and `syntaxErrors` start the two error messages; the absolute path follows them.
  */
-export function createSourceParser({ notParsed, syntaxErrors }) {
-  const compiler = new API({ cwd: process.cwd() });
+export function createSourceParser({ notParsed, syntaxErrors, cwd = process.cwd() }) {
+  const compiler = new API({ cwd });
   let compilerSnapshot;
   const openFiles = new Set();
   // Files the snapshot of the current check run covers; undefined outside a run.

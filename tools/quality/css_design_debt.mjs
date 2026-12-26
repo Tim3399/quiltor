@@ -567,7 +567,7 @@ function enterSelector(state, start, end) {
     .trim();
   const parent = state.selectors.at(-1);
   let chain = own;
-  if (parent) chain = own.includes("&") ? own.replaceAll("&", parent) : `${parent} ${own}`;
+  if (parent) chain = own.includes("&") ? own.replaceAll("&", () => parent) : `${parent} ${own}`;
   state.selectors.push(chain);
 }
 

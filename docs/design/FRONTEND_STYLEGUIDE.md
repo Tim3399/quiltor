@@ -331,7 +331,7 @@ Die Produktstimme bleibt in Fehlern, Dialogen und Einstellungen erkennbar, verli
 
 Die folgenden Regeln sind eine Entscheidungshilfe, kein Auftrag, alle Komponenten in jedem Projekt zu bauen. Vorhandene zugängliche Komponenten werden zuerst geprüft.
 
-Baut Produktcode trotzdem ein eigenes Overlay, einen eigenen Dialog, ein Menü oder eine Listbox, steht die Stelle mit Grund und Entscheidung in `contracts/design-exceptions.json`; `npm run check:design-system` erzwingt das.
+Reicht keine vorhandene, wird zuerst eine gemeinsame Komponente in `design/` angelegt oder erweitert. Nur im Ausnahmefall baut Produktcode ein eigenes Overlay, einen eigenen Dialog, ein Menü oder eine Listbox; dann steht die Stelle mit Grund und Entscheidung in `contracts/design-exceptions.json` (`npm run check:design-system` prüft die Stellen, `npm run check:contracts` Grund und Entscheidung).
 
 | Muster                          | SOLL leisten                                                                                 | Vermeiden                                                                                                    |
 | ------------------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |

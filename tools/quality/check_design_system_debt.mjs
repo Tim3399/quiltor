@@ -17,23 +17,13 @@ import {
   serializeDesignSystemDebtManifest,
   summarizeDesignSystemDebt,
 } from "./design_system_debt.mjs";
-import { formatViolations, reconcileRegister, registerSkeleton } from "./register.mjs";
+import { formatViolations, reconcileRegister } from "./register.mjs";
 
 const repositoryRoot = process.cwd();
 const baselinePath = join(repositoryRoot, "tools", "quality", "design-system-debt-baseline.json");
 const args = process.argv.slice(2);
 const writeBaseline = args.length === 1 && args[0] === "--write-baseline";
-// T-283: only for the first inventory of contracts/design-exceptions.json; never overwrites
-// written reasons without --force.
-const writeExceptions = args[0] === "--write-exceptions-skeleton";
-const force = args.includes("--force");
-const timed = args.includes("--timings");
-const knownArgs = new Set([
-  "--write-baseline",
-  "--write-exceptions-skeleton",
-  "--force",
-  "--timings",
-]);
+const timed = args.length === 1 && args[0] === "--timings";
 
 /** T-283: the design-exception findings, TSX on the trees this scan parsed anyway, plus CSS. */
 function checkDesignExceptions(tsxFindings, tsxMilliseconds) {
@@ -49,27 +39,6 @@ function checkDesignExceptions(tsxFindings, tsxMilliseconds) {
   }
   const registerFile = join(repositoryRoot, designExceptionsRegisterPath);
   const register = JSON.parse(readFileSync(registerFile, "utf8"));
-  if (writeExceptions) {
-    if ((register.entries ?? []).length && !force) {
-      throw new Error(
-        `${designExceptionsRegisterPath} already has entries; pass --force to rewrite it`,
-      );
-    }
-    const next = registerSkeleton({
-      findings,
-      register,
-      reasonFields: {
-        reason: "no reason found, candidate for removal",
-        decision: "use-existing-later",
-      },
-    });
-    next.baseline = Object.fromEntries(
-      designExceptionKinds.map((kind) => [kind, next.baseline[kind] ?? 0]),
-    );
-    writeFileSync(registerFile, `${JSON.stringify(next, null, 2)}\n`, "utf8");
-    console.log(`Wrote ${next.entries.length} entries to ${designExceptionsRegisterPath}.`);
-    return;
-  }
   const result = reconcileRegister({ findings, register, kinds: designExceptionKinds });
   if (timed) {
     const total = tsxMilliseconds + performance.now() - started;
@@ -89,9 +58,9 @@ function checkDesignExceptions(tsxFindings, tsxMilliseconds) {
   }
 }
 
-if (args.some((arg) => !knownArgs.has(arg)) || (writeBaseline && args.length !== 1)) {
+if (args.length && !writeBaseline && !timed) {
   console.error(
-    `Usage: node tools/quality/check_design_system_debt.mjs [--write-baseline | --write-exceptions-skeleton [--force]] [--timings]`,
+    "Usage: node tools/quality/check_design_system_debt.mjs [--write-baseline | --timings]",
   );
   process.exitCode = 2;
 } else {

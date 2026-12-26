@@ -68,6 +68,14 @@ export function reconcileRegister({ findings, register, kinds }) {
       continue;
     }
     entries.set(key, entry);
+    // Without a number, "more" and "fewer" are both false and any count would pass.
+    if (!Number.isInteger(entry.count) || entry.count < 1) {
+      violations.push({
+        type: "invalid-count",
+        entry,
+        message: `invalid-count: ${describeKey(entry)} needs a positive count`,
+      });
+    }
   }
 
   for (const [key, row] of found) {
@@ -122,55 +130,20 @@ export function reconcileRegister({ findings, register, kinds }) {
       });
     }
   }
-  return { violations, perKind, rows: [...found.values()] };
+  return { violations, perKind };
 }
 
 export function formatViolations(title, violations) {
   return `${title} (${violations.length}):\n${violations.map((item) => `- ${item.message}`).join("\n")}`;
 }
 
-/**
- * A first register skeleton from the current findings. Reasons already present are kept.
- * Only for the initial inventory; the check itself never writes the register.
- */
-export function registerSkeleton({ findings, register, reasonFields }) {
-  const previous = new Map((register.entries ?? []).map((entry) => [registerKey(entry), entry]));
-  const entries = aggregateFindings(findings).map((row) => {
-    const old = previous.get(registerKey(row));
-    const entry = {
-      file: row.file,
-      symbol: row.symbol,
-      kind: row.kind,
-      pattern: row.pattern,
-      count: row.count,
-    };
-    for (const [field, fallback] of Object.entries(reasonFields)) {
-      entry[field] = old?.[field] ?? fallback;
-    }
-    if (old?.task) entry.task = old.task;
-    return entry;
-  });
-  const baseline = {};
-  for (const entry of entries) baseline[entry.kind] = (baseline[entry.kind] ?? 0) + 1;
-  return { ...register, baseline: sortObject({ ...register.baseline, ...baseline }), entries };
-}
-
-function sortObject(value) {
-  return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b, "en")));
-}
-
 function posix(path) {
   return path.split(sep).join("/");
 }
 
-const FILESYSTEM_SKIP = Object.freeze([
-  "node_modules",
-  "dist",
-  "target",
-  ".git",
-  ".claude",
-  "runtime",
-]);
+// What .gitignore ignores, for a tree without .git: these names anywhere, those at the root only.
+const SKIP_ANYWHERE = new Set(["node_modules", ".git", "__pycache__"]);
+const SKIP_AT_ROOT = new Set(["dist", "target", ".claude", "runtime"]);
 
 export function isExempt(file, exempt) {
   return exempt.some((rule) => matchesExempt(file, rule.path));
@@ -178,51 +151,88 @@ export function isExempt(file, exempt) {
 
 function matchesExempt(file, pattern) {
   if (pattern.endsWith("/")) return file.startsWith(pattern);
-  if (pattern.startsWith("**/")) {
-    const tail = pattern.slice(3);
-    const name = file.slice(file.lastIndexOf("/") + 1);
-    return globSegment(tail).test(name);
-  }
-  return file === pattern;
+  const name = file.slice(file.lastIndexOf("/") + 1);
+  return globSegment(pattern.slice("**/".length)).test(name);
 }
 
 function globSegment(pattern) {
-  const source = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
+  const source = pattern.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
   return new RegExp(`^${source}$`);
 }
 
+/** A file name as text; one that is not UTF-8 is an error, never a file silently left out. */
+function fileName(bytes) {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error(`A file name is not valid UTF-8: ${bytes.toString("latin1")}`);
+  }
+}
+
+function gitList(root, args) {
+  const output = execFileSync("git", ["ls-files", "-z", ...args], {
+    cwd: root,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  const names = [];
+  for (let start = 0; start < output.length; ) {
+    const end = output.indexOf(0, start);
+    names.push(fileName(output.subarray(start, end)));
+    start = end + 1;
+  }
+  return names;
+}
+
+/** Git's view of the tree: tracked plus untracked, honouring .gitignore, without deleted ones. */
+function gitFiles(root) {
+  const deleted = new Set(gitList(root, ["--deleted"]));
+  const listed = gitList(root, ["--cached", "--others", "--exclude-standard"]);
+  return [...new Set(listed)].filter((file) => !deleted.has(file));
+}
+
+function hasGit(root) {
+  return existsSync(resolve(root, ".git"));
+}
+
 /**
- * The files a register scans: git's view of the tree (tracked plus untracked, honouring
- * .gitignore) when there is a .git (a directory, or a file in a linked worktree); the
- * filesystem only when there is none, as in a Docker build. Exempt prefixes are dropped
- * while listing, and paths the index still holds but the disk no longer has are skipped.
+ * Exempt paths that no file matches any more. Only a git tree can tell: the Docker build leaves
+ * whole exempt folders out of its context.
+ */
+export function staleExemptions(root, exempt) {
+  if (!hasGit(root)) return [];
+  const files = gitFiles(root);
+  return exempt
+    .filter((rule) => !files.some((file) => matchesExempt(file, rule.path)))
+    .map((rule) => ({
+      type: "stale-exempt",
+      message: `stale-exempt: ${rule.path} matches no file; remove it from scope.exempt`,
+    }));
+}
+
+/**
+ * The files a register scans: git's view of the tree when there is a .git (a directory, or a
+ * file in a linked worktree); the filesystem only when there is none, as in a Docker build.
  */
 export function listRegisterFiles(root, { extensions, exempt }) {
   const wanted = (file) =>
     extensions.some((extension) => file.toLowerCase().endsWith(extension)) &&
     !isExempt(file, exempt);
-  if (existsSync(resolve(root, ".git"))) {
-    const output = execFileSync(
-      "git",
-      ["ls-files", "-z", "--cached", "--others", "--exclude-standard"],
-      { cwd: root, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-    );
-    const files = new Set(
-      output
-        .split("\u0000")
-        .filter(Boolean)
-        .filter(wanted)
-        .filter((file) => existsSync(resolve(root, file))),
-    );
-    return [...files].sort();
+  if (hasGit(root)) {
+    const files = gitFiles(root).filter(wanted);
+    const missing = files.find((file) => !existsSync(resolve(root, file)));
+    if (missing) throw new Error(`git lists a file that is not on disk: ${missing}`);
+    return files.sort();
   }
   const files = [];
   const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const absolute = resolve(directory, entry.name);
+    for (const entry of readdirSync(directory, { withFileTypes: true, encoding: "buffer" })) {
+      const name = fileName(entry.name);
+      const absolute = resolve(directory, name);
       const path = posix(relative(root, absolute));
       if (entry.isDirectory()) {
-        if (FILESYSTEM_SKIP.includes(entry.name) || entry.name.startsWith(".venv")) continue;
+        const atRoot = path === name;
+        if (SKIP_ANYWHERE.has(name)) continue;
+        if (atRoot && (SKIP_AT_ROOT.has(name) || name.startsWith(".venv"))) continue;
         if (isExempt(`${path}/`, exempt)) continue;
         visit(absolute);
       } else if (entry.isFile() && wanted(path)) {

@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { listRegisterFiles, reconcileRegister, registerSkeleton } from "./register.mjs";
+import { isExempt, listRegisterFiles, reconcileRegister, staleExemptions } from "./register.mjs";
+
+// No git call of this file may reach the caller's repository (D-582): a caller with GIT_DIR or
+// GIT_INDEX_FILE set would have its config and index rewritten.
+const withoutGit = (env) =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => !/^GIT_/i.test(name)));
+const git = (cwd, args, base = process.env) =>
+  execFileSync("git", args, { cwd, env: withoutGit(base) });
+// listRegisterFiles reads with this process's environment.
+for (const name of Object.keys(process.env)) if (/^GIT_/i.test(name)) delete process.env[name];
 
 const kinds = ["os", "cpu-arch"];
 const finding = (overrides = {}) => ({
@@ -110,19 +119,15 @@ test("a duplicate entry is reported", () => {
   assert.deepEqual(types(result), ["duplicate"]);
 });
 
-test("the skeleton keeps existing reasons and counts entries per kind", () => {
-  const skeleton = registerSkeleton({
-    findings: [finding(), finding({ line: 5 }), finding({ symbol: "x", kind: "cpu-arch" })],
-    register: register([entry({ reason: "Kept reason, written by hand." })]),
-    reasonFields: { reason: "no reason found, candidate for removal" },
-  });
-  assert.equal(skeleton.entries.length, 2);
-  assert.equal(skeleton.entries.find((item) => item.symbol === "Host.start").count, 2);
-  assert.equal(
-    skeleton.entries.find((item) => item.symbol === "Host.start").reason,
-    "Kept reason, written by hand.",
-  );
-  assert.deepEqual(skeleton.baseline, { "cpu-arch": 1, os: 1 });
+test("an entry without a positive count is refused", () => {
+  for (const count of [undefined, 0, 1.5, "1"]) {
+    const result = reconcileRegister({
+      findings: [finding()],
+      register: register([entry({ count })]),
+      kinds,
+    });
+    assert.ok(types(result).includes("invalid-count"), String(count));
+  }
 });
 
 function tree(files) {
@@ -152,16 +157,16 @@ test("a git tree lists tracked and untracked files but not ignored ones", (t) =>
     "src/a.test.py": "x\n",
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: root });
-  execFileSync("git", ["add", ".gitignore", "src/a.py", "tests/c.py"], { cwd: root });
+  git(root, ["init", "-q"]);
+  git(root, ["add", ".gitignore", "src/a.py", "tests/c.py"]);
   assert.deepEqual(listRegisterFiles(root, scope), ["src/a.py", "src/new.py"]);
 });
 
 test("a file deleted from disk but still in the index is skipped", (t) => {
   const root = tree({ "src/a.py": "x\n", "src/gone.py": "x\n" });
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: root });
-  execFileSync("git", ["add", "."], { cwd: root });
+  git(root, ["init", "-q"]);
+  git(root, ["add", "."]);
   rmSync(join(root, "src/gone.py"));
   assert.deepEqual(listRegisterFiles(root, scope), ["src/a.py"]);
 });
@@ -169,15 +174,11 @@ test("a file deleted from disk but still in the index is skipped", (t) => {
 test("a .git file, as in a linked worktree, counts as a git tree", (t) => {
   const main = tree({ "src/a.py": "x\n", ".gitignore": "ignored/\n" });
   t.after(() => rmSync(main, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: main });
-  execFileSync("git", ["add", "."], { cwd: main });
-  execFileSync(
-    "git",
-    ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"],
-    { cwd: main },
-  );
+  git(main, ["init", "-q"]);
+  git(main, ["add", "."]);
+  git(main, ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"]);
   const linked = join(main, "..", `${main.split(/[\\/]/).at(-1)}-linked`);
-  execFileSync("git", ["worktree", "add", "-q", linked], { cwd: main });
+  git(main, ["worktree", "add", "-q", linked]);
   t.after(() => rmSync(linked, { recursive: true, force: true }));
   mkdirSync(join(linked, "ignored"));
   writeFileSync(join(linked, "ignored/b.py"), "x\n");
@@ -193,4 +194,65 @@ test("without .git the filesystem is read, skipping .venv and exempt directories
   });
   t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.deepEqual(listRegisterFiles(root, scope), ["src/a.py"]);
+});
+
+test("the git calls of this file do not reach a repository named by the caller", (t) => {
+  const caller = tree({});
+  const scratch = tree({});
+  t.after(() => rmSync(caller, { recursive: true, force: true }));
+  t.after(() => rmSync(scratch, { recursive: true, force: true }));
+  git(scratch, ["init", "-q"], { ...process.env, GIT_DIR: join(caller, ".git") });
+  assert.deepEqual(readdirSync(caller), []);
+  assert.deepEqual(readdirSync(scratch), [".git"]);
+});
+
+test("a ? in an exempt glob is a plain character", () => {
+  const exempt = [{ path: "**/python?.mjs", reason: "x" }];
+  assert.equal(isExempt("tools/python.mjs", exempt), false);
+  assert.equal(isExempt("tools/python?.mjs", exempt), true);
+});
+
+test("an exempt path that matches no file is reported in a git tree, not without one", (t) => {
+  const root = tree({ "tests/c.py": "x\n" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const exempt = [
+    { path: "tests/", reason: "x" },
+    { path: "gone/", reason: "x" },
+    { path: "**/*.spec.*", reason: "x" },
+  ];
+  assert.deepEqual(staleExemptions(root, exempt), []);
+  git(root, ["init", "-q"]);
+  assert.deepEqual(
+    staleExemptions(root, exempt).map((item) => item.message.split(" ")[1]),
+    ["gone/", "**/*.spec.*"],
+  );
+});
+
+test("without .git the build folders are skipped at the root only", (t) => {
+  const root = tree({
+    "target/a.py": "x\n",
+    "dist/a.py": "x\n",
+    "runtime/a.py": "x\n",
+    "src/pkg/target/b.py": "x\n",
+    "src/pkg/dist/b.py": "x\n",
+    "src/pkg/runtime/b.py": "x\n",
+    "src/pkg/node_modules/c.py": "x\n",
+  });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.deepEqual(listRegisterFiles(root, scope), [
+    "src/pkg/dist/b.py",
+    "src/pkg/runtime/b.py",
+    "src/pkg/target/b.py",
+  ]);
+});
+
+// macOS refuses to create such a name at all.
+test("a file name that is not UTF-8 is an error", { skip: process.platform === "darwin" }, (t) => {
+  for (const withRepository of [false, true]) {
+    const root = tree({ "src/a.py": "x\n" });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    writeFileSync(Buffer.concat([Buffer.from(`${root}/src/bad`), Buffer.from([0xff, 0x2e, 0x70, 0x79])]), "x\n");
+    if (withRepository) git(root, ["init", "-q"]);
+    assert.throws(() => listRegisterFiles(root, scope), /not valid UTF-8/);
+  }
 });

@@ -1,15 +1,17 @@
 // T-281: every place the code branches on operating system, CPU architecture, webview engine
 // or desktop-versus-browser is a finding; contracts/platform-branches.json lists each one with
 // its reason. register.mjs does the comparison. Python is scanned by platform_branches_py.py
-// in one child process, TS/TSX/MJS/JS through one TypeScript project-API instance, Rust and
-// the shell scripts line by line with comments removed.
+// in one child process, the JS/TS family through one TypeScript parser, Rust, shell, PowerShell
+// and cmd in platform_lines.mjs. docs/quality/platform-branches.md lists what each one reads.
 
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SyntaxKind } from "typescript/unstable/ast";
-import { API } from "typescript/unstable/sync";
+import { createSourceParser } from "./lib/ts_source.mjs";
+import { unwrapExpression, walkWithSymbols } from "./lib/ts_symbols.mjs";
+import { scanLineSource } from "./platform_lines.mjs";
 import { listRegisterFiles } from "./register.mjs";
 
 export const platformBranchKinds = Object.freeze([
@@ -24,8 +26,25 @@ const here = dirname(fileURLToPath(import.meta.url));
 const PYTHON_SCANNER = resolve(here, "platform_branches_py.py");
 const PYTHON_LAUNCHER = resolve(here, "..", "dev", "python.mjs");
 
-const SCRIPT_EXTENSIONS = new Set([".ts", ".tsx", ".mjs", ".js"]);
-const LINE_EXTENSIONS = new Set([".rs", ".sh", ".ps1", ".cmd"]);
+// The one list of what is scanned, and by what. The register's scope.extensions may only name
+// these.
+export const SCANNER_BY_EXTENSION = Object.freeze({
+  ".py": "python",
+  ".ts": "script",
+  ".tsx": "script",
+  ".mts": "script",
+  ".cts": "script",
+  ".js": "script",
+  ".jsx": "script",
+  ".mjs": "script",
+  ".cjs": "script",
+  ".rs": "rust",
+  ".sh": "shell",
+  ".bash": "shell",
+  ".ps1": "powershell",
+  ".cmd": "cmd",
+  ".bat": "cmd",
+});
 
 // Property reads that answer "which OS / which CPU / which host" in JS.
 const PROPERTY_QUERIES = new Map([
@@ -44,21 +63,20 @@ const NODE_OS_QUERIES = new Map([
   ["platform", "os"],
   ["type", "os"],
   ["arch", "cpu-arch"],
+  ["machine", "cpu-arch"],
 ]);
-// A cheap textual superset; the AST decides. Files that only import a constant are added in
-// a second pass, by the constant's name.
-const SCRIPT_TRIGGER = new RegExp(
-  [
-    /process\s*\??\.\s*(?:platform|arch)\b/,
-    /navigator\s*\??\.\s*(?:platform|userAgent)/,
-    /\bpywebview\b/,
-    /["'](?:node:)?(?:os|process)["']/,
-    // Destructuring: `const { platform } = process`, `= globalThis.navigator`.
-    /\b(?:platform|arch|userAgent)\b[^}]*\}\s*=\s*(?:[\w$]+\s*\??\.\s*)*(?:process|navigator)\b/,
-  ]
-    .map((part) => part.source)
-    .join("|"),
+// A cheap textual superset of the queries, built from the tables above; the AST decides. Files
+// that only pass on or import a constant are added later, by the constant's name.
+const word = (names) => new RegExp(`\\b(?:${[...new Set(names)].join("|")})\\b`);
+const QUERY_OBJECT = word(QUERY_OBJECTS);
+const QUERY_PROPERTY = word([...PROPERTY_QUERIES.keys()].map((query) => query.split(".")[1]));
+const NODE_MODULE = new RegExp(
+  `["'](?:${[...NODE_OS_MODULES, ...NODE_PROCESS_MODULES].join("|")})["']`,
 );
+const mayBranch = (text) =>
+  (QUERY_OBJECT.test(text) && QUERY_PROPERTY.test(text)) ||
+  NODE_MODULE.test(text) ||
+  /\bpywebview\b/.test(text);
 
 // A barrel that re-exports everything does not name the constant it passes on.
 const STAR_EXPORT = /export\s*\*\s*from\s*["']\./;
@@ -85,28 +103,16 @@ function inTypeContext(node) {
   return false;
 }
 
-function propertyChain(node) {
+function propertyChain(expression) {
   // `globalThis.window.pywebview` -> "globalThis.window.pywebview"; null when not a plain chain.
+  // Casts, `!` and parentheses in between do not change what is read.
+  const node = unwrapExpression(expression);
   if (node.kind === SyntaxKind.Identifier) return node.text;
   if (node.kind === SyntaxKind.PropertyAccessExpression) {
     const left = propertyChain(node.expression);
     return left === null ? null : `${left}.${node.name.text}`;
   }
   return null;
-}
-
-function isFunctionLike(node) {
-  return node && [SyntaxKind.ArrowFunction, SyntaxKind.FunctionExpression].includes(node.kind);
-}
-
-function wrapsFunction(node) {
-  // `memo(function Y…)`, `forwardRef((…) => …)`: the bound name is the symbol.
-  if (isFunctionLike(node)) return true;
-  if (node?.kind === SyntaxKind.CallExpression) return node.arguments.some(wrapsFunction);
-  if (node?.kind === SyntaxKind.AsExpression || node?.kind === SyntaxKind.SatisfiesExpression) {
-    return wrapsFunction(node.expression);
-  }
-  return false;
 }
 
 /** The module a `require("…")` call names, or null. */
@@ -187,28 +193,29 @@ function relativeTargets(file, specifier) {
   ];
 }
 
-// A constant only stands for the platform when its value is the answer itself: a comparison,
-// a negation, a choice, the property read, or a `.test()`/`.includes()` on it. A table or the
-// result of running a command (`RUNTIMES = {...}`, `run = spawnSync(...)`) holds a branch
-// inside, which is already a finding, but reading it later is not another branch.
-const ANSWER_METHODS = new Set(["test", "includes", "startsWith", "endsWith"]);
+// The module-constant rule, the same for Python (platform_branches_py.py) and described in
+// docs/quality/platform-branches.md: a constant stands for the platform when its value is the
+// answer itself. A table or the result of another call holds a branch inside, which is already
+// a finding, but reading it later is not another branch.
+const ANSWER_METHODS = new Set([
+  "test",
+  "includes",
+  "startsWith",
+  "endsWith",
+  "toLowerCase",
+  "toUpperCase",
+]);
 
-function answersPlatform(node) {
-  let current = node;
-  while (
-    [
-      SyntaxKind.ParenthesizedExpression,
-      SyntaxKind.AsExpression,
-      SyntaxKind.SatisfiesExpression,
-    ].includes(current.kind)
-  ) {
-    current = current.expression;
-  }
+function isAnswer(node, findings, sourceFile) {
+  const current = unwrapExpression(node);
+  const start = current.getStart(sourceFile);
+  if (findings.some((finding) => finding.position === start)) return true;
   switch (current.kind) {
     case SyntaxKind.BinaryExpression:
     case SyntaxKind.PrefixUnaryExpression:
     case SyntaxKind.ConditionalExpression:
     case SyntaxKind.PropertyAccessExpression:
+    case SyntaxKind.TemplateExpression:
       return true;
     case SyntaxKind.CallExpression:
       return (
@@ -226,12 +233,11 @@ function moduleConstantsOf(sourceFile, findings) {
   for (const statement of sourceFile.statements) {
     if (statement.kind !== SyntaxKind.VariableStatement) continue;
     for (const declaration of statement.declarationList.declarations) {
-      if (declaration.name.kind !== SyntaxKind.Identifier || !declaration.initializer) continue;
-      if (!answersPlatform(declaration.initializer)) continue;
-      const start = declaration.initializer.pos;
-      const end = declaration.initializer.end;
+      const value = declaration.initializer;
+      if (declaration.name.kind !== SyntaxKind.Identifier || !value) continue;
+      if (!isAnswer(value, findings, sourceFile)) continue;
       const inside = findings.find(
-        (finding) => finding.position >= start && finding.position < end,
+        (finding) => finding.position >= value.pos && finding.position < value.end,
       );
       if (inside) constants.set(declaration.name.text, inside.kind);
     }
@@ -241,43 +247,24 @@ function moduleConstantsOf(sourceFile, findings) {
 
 function scanScriptSource(file, sourceFile, constants, namespaces) {
   const findings = [];
-  const scope = [];
-  let defining = null;
   const { nodeOs, nodeProcess } = nodeModuleBindings(sourceFile);
+  let at;
 
-  const symbol = () => (scope.length ? scope.join(".") : (defining ?? "<module>"));
   const add = (node, kind, pattern) => {
     const position = node.getStart(sourceFile);
     findings.push({
       file,
-      symbol: symbol(),
+      symbol: at.symbol(),
       kind,
       pattern,
       line: sourceFile.getLineAndCharacterOfPosition(position).line + 1,
       position,
     });
   };
-  const nested = (name, node) => {
-    scope.push(name);
-    node.forEachChild(visit);
-    scope.pop();
-  };
 
-  function visit(node) {
+  walkWithSymbols(sourceFile, (node, position) => {
+    at = position;
     switch (node.kind) {
-      case SyntaxKind.FunctionDeclaration:
-        return nested(node.name?.text ?? "default", node);
-      case SyntaxKind.ClassDeclaration:
-        return nested(node.name?.text ?? "default", node);
-      case SyntaxKind.MethodDeclaration:
-      case SyntaxKind.GetAccessor:
-      case SyntaxKind.SetAccessor:
-        return nested(node.name.text ?? node.name.getText(sourceFile), node);
-      case SyntaxKind.Constructor:
-        return nested("constructor", node);
-      case SyntaxKind.ExportAssignment:
-        if (!scope.length) return nested("default", node);
-        break;
       case SyntaxKind.VariableDeclaration:
         if (node.name.kind === SyntaxKind.ObjectBindingPattern) {
           // `const { platform } = process`: the read happens here, once per property.
@@ -291,28 +278,19 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
             }
           }
         }
-        if (node.name.kind === SyntaxKind.Identifier) {
-          if (!scope.length && node.parent.parent.parent?.kind === SyntaxKind.SourceFile) {
-            defining = node.name.text;
-            node.forEachChild(visit);
-            defining = null;
-            return;
-          }
-          if (wrapsFunction(node.initializer)) return nested(node.name.text, node);
-        }
-        break;
+        return true;
       case SyntaxKind.PropertyAccessExpression: {
         const chain = propertyChain(node);
         if (chain !== null) {
           for (const [query, kind] of PROPERTY_QUERIES) {
             if (chain === query || chain.endsWith(`.${query}`)) {
               add(node, kind, query);
-              return;
+              return false;
             }
           }
           if (node.name.text === "pywebview" && !inTypeContext(node)) {
             add(node, "desktop-vs-browser", "pywebview");
-            return;
+            return false;
           }
           if (
             node.expression.kind === SyntaxKind.Identifier &&
@@ -321,13 +299,13 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
           ) {
             const query = `process.${node.name.text}`;
             add(node, PROPERTY_QUERIES.get(query), query);
-            return;
+            return false;
           }
           if (node.expression.kind === SyntaxKind.Identifier) {
             const space = namespaces.get(node.expression.text);
             if (space?.has(node.name.text)) {
               add(node, space.get(node.name.text), `ref:${node.name.text}`);
-              return;
+              return false;
             }
           }
         }
@@ -354,19 +332,17 @@ function scanScriptSource(file, sourceFile, constants, namespaces) {
         } else if (nodeProcess.names.has(node.text) && isValueIdentifier(node)) {
           const query = nodeProcess.names.get(node.text);
           add(node, PROPERTY_QUERIES.get(query), query);
-        } else if (constants.has(node.text) && node.text !== defining && isValueIdentifier(node)) {
+        } else if (constants.has(node.text) && node.text !== at.defining && isValueIdentifier(node)) {
           const { kind, name } = constants.get(node.text);
           add(node, kind, `ref:${name}`);
         }
-        return;
+        return false;
       case SyntaxKind.ImportDeclaration:
       case SyntaxKind.ExportDeclaration:
-        return;
+        return false;
     }
-    node.forEachChild(visit);
-  }
-
-  visit(sourceFile);
+    return true;
+  });
   return findings;
 }
 
@@ -383,8 +359,6 @@ function isValueIdentifier(node) {
     case SyntaxKind.PropertySignature:
     case SyntaxKind.PropertyDeclaration:
     case SyntaxKind.MethodDeclaration:
-    case SyntaxKind.ImportSpecifier:
-    case SyntaxKind.ExportSpecifier:
     case SyntaxKind.BindingElement:
       return parent.initializer === node;
     default:
@@ -417,84 +391,88 @@ function importedConstants(file, sourceFile, exportedByFile) {
   return { constants, namespaces };
 }
 
-/** Re-exports (`export { X } from "./a"`, `export * from "./a"`) pass a constant on. */
+/**
+ * Re-exports pass a constant on: `export { X } from "./a"`, `export * from "./a"`, and
+ * `import { X } from "./a"; export { X }`.
+ */
 function reExportedConstants(file, sourceFile, exportedByFile) {
   const passed = new Map();
+  const imported = importedConstants(file, sourceFile, exportedByFile).constants;
   for (const statement of sourceFile.statements) {
-    if (statement.kind !== SyntaxKind.ExportDeclaration || !statement.moduleSpecifier) continue;
-    const specifier = statement.moduleSpecifier.text;
-    if (!specifier.startsWith(".")) continue;
-    const target = relativeTargets(file, specifier).find((path) => exportedByFile.has(path));
-    if (!target) continue;
+    if (statement.kind !== SyntaxKind.ExportDeclaration) continue;
+    const specifier = statement.moduleSpecifier?.text;
+    let source = null;
+    if (specifier?.startsWith(".")) {
+      const target = relativeTargets(file, specifier).find((path) => exportedByFile.has(path));
+      source = target ? exportedByFile.get(target) : null;
+      if (!source) continue;
+    } else if (specifier) continue;
     if (!statement.exportClause) {
-      for (const [name, kind] of exportedByFile.get(target)) passed.set(name, kind);
+      for (const [name, kind] of source ?? []) passed.set(name, kind);
       continue;
     }
     if (statement.exportClause.kind !== SyntaxKind.NamedExports) continue;
     for (const element of statement.exportClause.elements) {
-      const imported = (element.propertyName ?? element.name).text;
-      const kind = exportedByFile.get(target).get(imported);
+      const local = (element.propertyName ?? element.name).text;
+      const kind = source ? source.get(local) : imported.get(local)?.kind;
       if (kind) passed.set(element.name.text, kind);
     }
   }
   return passed;
 }
 
-function openSources(compiler, root, files) {
-  const absolute = files.map((file) => resolve(root, file));
-  const snapshot = compiler.updateSnapshot({ openFiles: absolute });
-  const sources = new Map();
-  for (const [index, file] of files.entries()) {
-    const project = snapshot.getDefaultProjectForFile(absolute[index]);
-    const sourceFile = project?.program.getSourceFile(absolute[index]);
-    if (!sourceFile) throw new Error(`TypeScript did not parse ${file}`);
-    if (project.program.getSyntacticDiagnostics(absolute[index]).length) {
-      throw new Error(`TypeScript reported syntax errors in ${file}`);
-    }
-    sources.set(file, sourceFile);
-  }
-  return { snapshot, sources };
-}
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function scanScripts(root, files, timings = {}) {
   const texts = new Map(files.map((file) => [file, readFileSync(resolve(root, file), "utf8")]));
-  const first = files.filter((file) => SCRIPT_TRIGGER.test(texts.get(file)));
+  const chosen = new Set(files.filter((file) => mayBranch(texts.get(file))));
   const started = performance.now();
-  const compiler = new API({ cwd: root });
+  const parser = createSourceParser({
+    cwd: root,
+    notParsed: "TypeScript did not parse",
+    syntaxErrors: "TypeScript reported syntax errors in",
+  });
   timings.typescriptStart = performance.now() - started;
-  const snapshots = [];
   try {
     const parseStarted = performance.now();
-    const opened = openSources(compiler, root, first);
-    snapshots.push(opened.snapshot);
-    const sources = opened.sources;
-
-    // Pass 1: direct findings, from which the module constants follow.
-    const exportedByFile = new Map();
-    for (const [file, sourceFile] of sources) {
-      const direct = scanScriptSource(file, sourceFile, new Map(), new Map());
-      const own = moduleConstantsOf(sourceFile, direct);
-      if (own.size) exportedByFile.set(file, own);
-    }
-    // Pass 2: files that only import a constant match by its name.
-    const names = [...new Set([...exportedByFile.values()].flatMap((map) => [...map.keys()]))];
-    if (names.length) {
-      const byName = new RegExp(`\\b(?:${names.join("|")})\\b`);
-      const more = files.filter(
-        (file) =>
-          !sources.has(file) && (byName.test(texts.get(file)) || STAR_EXPORT.test(texts.get(file))),
+    let sources;
+    let exportedByFile;
+    // Parse, collect the constants, and start over while their names lead to further files.
+    for (let grown = true; grown; ) {
+      const paths = [...chosen];
+      parser.begin(paths.map((file) => resolve(root, file)));
+      sources = new Map(
+        paths.map((file) => [file, parser.parse(resolve(root, file), texts.get(file))]),
       );
-      if (more.length) {
-        const extra = openSources(compiler, root, [...sources.keys(), ...more]);
-        snapshots.push(extra.snapshot);
-        for (const file of more) sources.set(file, extra.sources.get(file));
+      exportedByFile = new Map();
+      for (const [file, sourceFile] of sources) {
+        const direct = scanScriptSource(file, sourceFile, new Map(), new Map());
+        const own = moduleConstantsOf(sourceFile, direct);
+        if (own.size) exportedByFile.set(file, own);
       }
-    }
-    // Barrels found in pass 2 pass a constant on, so their importers count too.
-    for (const [file, sourceFile] of sources) {
-      const passed = reExportedConstants(file, sourceFile, exportedByFile);
-      if (passed.size)
-        exportedByFile.set(file, new Map([...(exportedByFile.get(file) ?? []), ...passed]));
+      for (let passedOn = true; passedOn; ) {
+        passedOn = false;
+        for (const [file, sourceFile] of sources) {
+          const own = exportedByFile.get(file) ?? new Map();
+          for (const [name, kind] of reExportedConstants(file, sourceFile, exportedByFile)) {
+            if (own.has(name)) continue;
+            own.set(name, kind);
+            exportedByFile.set(file, own);
+            passedOn = true;
+          }
+        }
+      }
+      const names = [...new Set([...exportedByFile.values()].flatMap((map) => [...map.keys()]))];
+      grown = false;
+      if (!names.length) break;
+      const byName = new RegExp(`(?<![\\w$])(?:${names.map(escapeRegExp).join("|")})(?![\\w$])`);
+      for (const file of files) {
+        if (chosen.has(file)) continue;
+        if (byName.test(texts.get(file)) || STAR_EXPORT.test(texts.get(file))) {
+          chosen.add(file);
+          grown = true;
+        }
+      }
     }
     timings.typescriptParse = performance.now() - parseStarted;
 
@@ -512,65 +490,18 @@ export function scanScripts(root, files, timings = {}) {
     }
     return findings;
   } finally {
-    for (const snapshot of snapshots) snapshot.dispose();
-    compiler.close();
+    parser.close();
   }
-}
-
-const RUST_PATTERNS = [
-  [/\bcfg!?\(\s*target_os\b/g, "os", "cfg(target_os)"],
-  [/\btarget_arch\b/g, "cpu-arch", "target_arch"],
-  [/\btarget_family\b/g, "os", "target_family"],
-  [/\bcfg!?\(\s*(?:windows|unix)\s*\)/g, "os", "cfg(windows|unix)"],
-];
-const SHELL_PATTERNS = [
-  [/\buname\b/g, "os", "uname"],
-  [/\$Is(?:Windows|MacOS|Linux)\b/g, "os", "$IsWindows|$IsMacOS|$IsLinux"],
-  [/\$env:OS\b/gi, "os", "$env:OS"],
-  [/\$OSTYPE\b/g, "os", "$OSTYPE"],
-];
-
-function stripLineComment(line, extension) {
-  if (extension === ".rs") return line.replace(/\/\/.*$/, "");
-  if (extension === ".cmd") return /^\s*(?:rem\b|::)/i.test(line) ? "" : line;
-  return line.replace(/(^|\s)#.*$/, "$1");
 }
 
 export function scanLines(root, files) {
-  const findings = [];
-  for (const file of files) {
-    const extension = extensionOf(file);
-    const patterns = extension === ".rs" ? RUST_PATTERNS : SHELL_PATTERNS;
-    const lines = readFileSync(resolve(root, file), "utf8").split(/\r?\n/);
-    let fn = "<module>";
-    let blockComment = false;
-    for (const [index, raw] of lines.entries()) {
-      let line = raw;
-      if (extension === ".rs") {
-        if (blockComment) {
-          const close = line.indexOf("*/");
-          if (close < 0) continue;
-          line = line.slice(close + 2);
-          blockComment = false;
-        }
-        line = line.replace(/\/\*.*?\*\//g, "");
-        const open = line.indexOf("/*");
-        if (open >= 0) {
-          line = line.slice(0, open);
-          blockComment = true;
-        }
-        const named = /\bfn\s+([A-Za-z_]\w*)/.exec(line);
-        if (named) fn = named[1];
-      }
-      line = stripLineComment(line, extension);
-      for (const [pattern, kind, label] of patterns) {
-        for (const _match of line.matchAll(pattern)) {
-          findings.push({ file, symbol: fn, kind, pattern: label, line: index + 1 });
-        }
-      }
-    }
-  }
-  return findings;
+  return files.flatMap((file) =>
+    scanLineSource(
+      file,
+      SCANNER_BY_EXTENSION[extensionOf(file)],
+      readFileSync(resolve(root, file), "utf8"),
+    ),
+  );
 }
 
 export function scanPython(root, files) {
@@ -598,24 +529,41 @@ export function scanPython(root, files) {
   });
 }
 
+/** Overrides move OS findings to their kind; a row that moves none is stale. */
 function applyKindOverrides(findings, overrides) {
-  const webview = new Set(overrides.map((item) => `${item.file}\u0000${item.symbol}`));
-  return findings.map((finding) =>
-    finding.kind === "os" && webview.has(`${finding.file}\u0000${finding.symbol}`)
-      ? { ...finding, kind: "webview-engine" }
-      : finding,
-  );
+  const used = new Set();
+  const moved = findings.map((finding) => {
+    const row = overrides.find(
+      (item) => item.file === finding.file && item.symbol === finding.symbol,
+    );
+    if (!row || finding.kind !== "os") return finding;
+    used.add(row);
+    return { ...finding, kind: row.kind };
+  });
+  const stale = overrides
+    .filter((row) => !used.has(row))
+    .map((row) => ({
+      type: "stale-override",
+      message: `stale-override: ${row.file} :: ${row.symbol} has no OS finding; remove the kindOverrides row`,
+    }));
+  return { findings: moved, stale };
 }
 
-/** All findings for a tree, plus how long each part took. */
+/** All findings for a tree, the stale overrides, and how long each part took. */
 export async function scanPlatformBranches(root, register) {
   const timings = {};
   let started = performance.now();
+  const unknown = register.scope.extensions.filter((item) => !SCANNER_BY_EXTENSION[item]);
+  if (unknown.length) {
+    throw new Error(`scope.extensions lists ${unknown.join(", ")}, which no scanner reads.`);
+  }
   const files = listRegisterFiles(root, register.scope);
   timings.fileList = performance.now() - started;
-  const python = files.filter((file) => extensionOf(file) === ".py");
-  const scripts = files.filter((file) => SCRIPT_EXTENSIONS.has(extensionOf(file)));
-  const lines = files.filter((file) => LINE_EXTENSIONS.has(extensionOf(file)));
+  const scannedBy = (language) =>
+    files.filter((file) => SCANNER_BY_EXTENSION[extensionOf(file)] === language);
+  const python = scannedBy("python");
+  const scripts = scannedBy("script");
+  const lines = files.filter((file) => !python.includes(file) && !scripts.includes(file));
 
   started = performance.now();
   const pythonFindings = scanPython(root, python).then((result) => {
@@ -628,9 +576,9 @@ export async function scanPlatformBranches(root, register) {
   const scriptFindings = scanScripts(root, scripts, timings);
   timings.typescript = performance.now() - scriptStarted;
   const lineFindings = scanLines(root, lines);
-  const findings = [...(await pythonFindings), ...scriptFindings, ...lineFindings];
+  const all = [...(await pythonFindings), ...scriptFindings, ...lineFindings];
   return {
-    findings: applyKindOverrides(findings, register.kindOverrides ?? []),
+    ...applyKindOverrides(all, register.kindOverrides ?? []),
     timings,
     fileCount: files.length,
   };

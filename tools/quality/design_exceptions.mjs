@@ -8,6 +8,7 @@
 // so design/ itself is never a finding.
 
 import { SyntaxKind } from "typescript/unstable/ast";
+import { unwrapExpression as unwrap, walkWithSymbols } from "./lib/ts_symbols.mjs";
 
 export const designExceptionKinds = Object.freeze([
   "role",
@@ -35,6 +36,9 @@ const OWNED_ROLES = new Set([
 const BUTTON_CLASSES = new Set(["ui-button", "icon-button", "primary", "secondary-action"]);
 
 const COLOR_PROPERTY = /^(?:color|background.*|border.*Color|fill|stroke|outline.*Color)$/;
+// Shorthands that carry a colour beside widths and offsets.
+const SHORTHAND_PROPERTY =
+  /^(?:border(?:Top|Right|Bottom|Left|Block|Inline)?(?:Start|End)?|outline|boxShadow|textShadow)$/;
 const SPACING_PROPERTY = /^(?:margin.*|padding.*|gap|rowGap|columnGap|fontSize)$/;
 const NAMED_COLORS =
   "black|white|red|green|blue|yellow|orange|purple|gray|grey|pink|brown|cyan|magenta|silver|gold|navy|teal|maroon|olive|lime|aqua|fuchsia";
@@ -42,32 +46,11 @@ const COLOR_LITERAL = new RegExp(
   `#[0-9a-f]{3,8}\\b|\\b(?:rgba?|hsla?)\\(|^(?:${NAMED_COLORS})$`,
   "i",
 );
+const COLOR_WORD = new RegExp(
+  `#[0-9a-f]{3,8}\\b|\\b(?:rgba?|hsla?)\\(|(?<![\\w-])(?:${NAMED_COLORS})(?![\\w-])`,
+  "i",
+);
 const LENGTH_LITERAL = /\d(?:px|rem|em)\b/;
-
-const WRAPPERS = new Set([
-  SyntaxKind.ParenthesizedExpression,
-  SyntaxKind.AsExpression,
-  SyntaxKind.SatisfiesExpression,
-  SyntaxKind.NonNullExpression,
-  SyntaxKind.TypeAssertionExpression,
-]);
-
-function unwrap(node) {
-  let current = node;
-  while (current && WRAPPERS.has(current.kind)) current = current.expression;
-  return current;
-}
-
-function isFunctionLike(node) {
-  return node && [SyntaxKind.ArrowFunction, SyntaxKind.FunctionExpression].includes(node.kind);
-}
-
-function wrapsFunction(node) {
-  const inner = unwrap(node);
-  if (isFunctionLike(inner)) return true;
-  if (inner?.kind === SyntaxKind.CallExpression) return inner.arguments.some(wrapsFunction);
-  return false;
-}
 
 function literalText(node) {
   const inner = unwrap(node);
@@ -118,6 +101,14 @@ function styleViolation(name, value) {
   const custom = name.startsWith("--");
   const text = literalText(value);
   const inner = unwrap(value);
+  if (SHORTHAND_PROPERTY.test(name)) {
+    const parts =
+      inner?.kind === SyntaxKind.TemplateExpression
+        ? [inner.head.text, ...inner.templateSpans.map((span) => span.literal.text)]
+        : literalOptions(inner);
+    const withoutTokens = parts.join(" ").replace(/var\([^()]*\)/g, "");
+    return COLOR_WORD.test(withoutTokens) ? name : null;
+  }
   if (text !== null) {
     if (text.includes("var(--")) return null;
     if ((custom || COLOR_PROPERTY.test(name)) && COLOR_LITERAL.test(text.trim())) return name;
@@ -162,36 +153,38 @@ function positionsFixed(object, sourceFile) {
   );
 }
 
-function moduleObjectLiterals(sourceFile) {
-  // `const style = {...}` anywhere in the module, by name; the first binding wins.
-  const objects = new Map();
-  const visit = (node) => {
-    if (
-      node.kind === SyntaxKind.VariableDeclaration &&
-      node.name.kind === SyntaxKind.Identifier &&
-      !objects.has(node.name.text)
-    ) {
-      const value = unwrap(node.initializer);
-      if (value?.kind === SyntaxKind.ObjectLiteralExpression) objects.set(node.name.text, value);
-    }
-    node.forEachChild(visit);
-  };
-  visit(sourceFile);
-  return objects;
+/** Whether a declaration or parameter name, a pattern included, binds `name`. */
+function binds(pattern, name) {
+  if (pattern.kind === SyntaxKind.Identifier) return pattern.text === name;
+  return (pattern.elements ?? []).some((element) => element.name && binds(element.name, name));
 }
 
-function styleObjectsOf(expression, objects) {
+/** The value of the nearest declaration of `name` that `node` sees, or null. */
+function boundValue(node, name) {
+  for (let current = node.parent; current; current = current.parent) {
+    if (current.parameters?.some((parameter) => binds(parameter.name, name))) return null;
+    for (const statement of current.statements ?? []) {
+      if (statement.kind !== SyntaxKind.VariableStatement) continue;
+      for (const declaration of statement.declarationList.declarations) {
+        if (!binds(declaration.name, name)) continue;
+        const direct = declaration.name.kind === SyntaxKind.Identifier;
+        return direct ? (declaration.initializer ?? null) : null;
+      }
+    }
+  }
+  return null;
+}
+
+function styleObjectsOf(expression, seen = new Set()) {
   const inner = unwrap(expression);
-  if (!inner) return [];
+  if (!inner || seen.has(inner)) return [];
+  seen.add(inner);
   if (inner.kind === SyntaxKind.ObjectLiteralExpression) return [inner];
-  if (inner.kind === SyntaxKind.Identifier && objects.has(inner.text)) {
-    return [objects.get(inner.text)];
+  if (inner.kind === SyntaxKind.Identifier) {
+    return styleObjectsOf(boundValue(inner, inner.text), seen);
   }
   if (inner.kind === SyntaxKind.ConditionalExpression) {
-    return [
-      ...styleObjectsOf(inner.whenTrue, objects),
-      ...styleObjectsOf(inner.whenFalse, objects),
-    ];
+    return [...styleObjectsOf(inner.whenTrue, seen), ...styleObjectsOf(inner.whenFalse, seen)];
   }
   return [];
 }
@@ -199,10 +192,7 @@ function styleObjectsOf(expression, objects) {
 /** Findings of one TSX/TS source, on the tree design_system_debt.mjs parsed. */
 export function analyzeDesignExceptionsSource({ file, sourceFile }) {
   const findings = [];
-  const scope = [];
-  let defining = null;
-  const objects = moduleObjectLiterals(sourceFile);
-  const symbol = () => (scope.length ? scope.join(".") : (defining ?? "<module>"));
+  let symbol;
   const add = (node, kind, pattern) => {
     findings.push({
       file,
@@ -211,11 +201,6 @@ export function analyzeDesignExceptionsSource({ file, sourceFile }) {
       pattern,
       line: sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1,
     });
-  };
-  const nested = (name, node) => {
-    scope.push(name);
-    node.forEachChild(visit);
-    scope.pop();
   };
 
   function jsxElement(node) {
@@ -231,7 +216,7 @@ export function analyzeDesignExceptionsSource({ file, sourceFile }) {
           if (OWNED_ROLES.has(role)) add(attribute, "role", `role="${role}"`);
         }
       } else if (name === "style" && value) {
-        const styles = styleObjectsOf(value, objects);
+        const styles = styleObjectsOf(value);
         const violations = new Set(
           styles.flatMap((object) => objectLiteralViolations(object, sourceFile)),
         );
@@ -251,47 +236,24 @@ export function analyzeDesignExceptionsSource({ file, sourceFile }) {
     if (anchorButton) add(node, "anchor-button", "<a> as button");
   }
 
-  function visit(node) {
-    switch (node.kind) {
-      case SyntaxKind.FunctionDeclaration:
-      case SyntaxKind.ClassDeclaration:
-        return nested(node.name?.text ?? "default", node);
-      case SyntaxKind.MethodDeclaration:
-        return nested(node.name.text ?? node.name.getText(sourceFile), node);
-      case SyntaxKind.ExportAssignment:
-        if (!scope.length) return nested("default", node);
-        break;
-      case SyntaxKind.VariableDeclaration:
-        if (node.name.kind === SyntaxKind.Identifier) {
-          if (!scope.length && node.parent.parent.parent?.kind === SyntaxKind.SourceFile) {
-            defining = node.name.text;
-            node.forEachChild(visit);
-            defining = null;
-            return;
-          }
-          if (wrapsFunction(node.initializer)) return nested(node.name.text, node);
-        }
-        break;
-      case SyntaxKind.JsxOpeningElement:
-      case SyntaxKind.JsxSelfClosingElement:
-        jsxElement(node);
-        break;
-      case SyntaxKind.CallExpression: {
-        const callee = node.expression;
-        const name =
-          callee.kind === SyntaxKind.Identifier
-            ? callee.text
-            : callee.kind === SyntaxKind.PropertyAccessExpression
-              ? callee.name.text
-              : null;
-        if (name === "createPortal") add(node, "portal", "createPortal");
-        break;
-      }
+  walkWithSymbols(sourceFile, (node, at) => {
+    symbol = at.symbol;
+    if (
+      node.kind === SyntaxKind.JsxOpeningElement ||
+      node.kind === SyntaxKind.JsxSelfClosingElement
+    ) {
+      jsxElement(node);
+    } else if (node.kind === SyntaxKind.CallExpression) {
+      const callee = node.expression;
+      const name =
+        callee.kind === SyntaxKind.Identifier
+          ? callee.text
+          : callee.kind === SyntaxKind.PropertyAccessExpression
+            ? callee.name.text
+            : null;
+      if (name === "createPortal") add(node, "portal", "createPortal");
     }
-    node.forEachChild(visit);
-  }
-
-  visit(sourceFile);
+  });
   return findings;
 }
 

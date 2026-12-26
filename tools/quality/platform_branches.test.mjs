@@ -411,8 +411,8 @@ test("destructuring, optional chains, node:process imports and require count", (
 
 test("Rust cfg and shell OS checks count outside comments", () => {
   assert.deepEqual(of("native/src/lib.rs"), [
-    "<module> os cfg(windows|unix)",
     "pick os cfg(target_os)",
+    "windows_only os cfg(windows|unix)",
   ]);
   assert.deepEqual(of("scripts/setup.sh"), ["<module> os uname"]);
   assert.deepEqual(of("scripts/setup.ps1"), ["<module> os $IsWindows|$IsMacOS|$IsLinux"]);

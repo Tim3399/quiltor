@@ -1,7 +1,7 @@
 {
   "version": 1,
   "scope": {
-    "extensions": [".py", ".ts", ".tsx", ".mjs", ".js", ".rs", ".sh", ".ps1", ".cmd"],
+    "extensions": [".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".rs", ".sh", ".bash", ".ps1", ".cmd", ".bat"],
     "exempt": [
       {
         "path": "tests/",
@@ -43,9 +43,9 @@
   },
   "baseline": {
     "os": 66,
-    "cpu-arch": 11,
+    "cpu-arch": 12,
     "webview-engine": 1,
-    "desktop-vs-browser": 5
+    "desktop-vs-browser": 7
   },
   "kindOverrides": [
     {
@@ -414,6 +414,14 @@
       "file": "src/quiltor/infrastructure/platform/feature_availability.py",
       "symbol": "HostCapabilitySource.availability",
       "kind": "desktop-vs-browser",
+      "pattern": "HostKind table",
+      "count": 1,
+      "reason": "Which features each build host may offer: a mobile host gets no external processes, local inference or self-update."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/feature_availability.py",
+      "symbol": "HostCapabilitySource.availability",
+      "kind": "desktop-vs-browser",
       "pattern": "ProcessRole table",
       "count": 1,
       "reason": "Which features each process role may offer: MCP, web and server roles get no arbitrary file access."
@@ -457,6 +465,22 @@
       "pattern": "os_name()",
       "count": 2,
       "reason": "The runtime target records the OS so the build profile can be checked against the machine."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "target_for_profile",
+      "kind": "cpu-arch",
+      "pattern": "Architecture comparison",
+      "count": 1,
+      "reason": "A portable build profile (universal or platform-independent) takes the machine's CPU; every other profile names its own."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "target_for_profile",
+      "kind": "desktop-vs-browser",
+      "pattern": "HostKind table",
+      "count": 1,
+      "reason": "Without an explicit role the build profile's host decides which process role is running."
     },
     {
       "file": "src/quiltor/infrastructure/platform/runtime_target.py",
