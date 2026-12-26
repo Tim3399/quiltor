@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import test from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import {
@@ -26,6 +27,7 @@ import {
   EXIT_INVALID,
   EXIT_LOCK_HELD,
   EXIT_PLACE_LOST,
+  EXIT_STOPPED,
   EXIT_TIME_LIMIT,
   execArgs,
   filledArgs,
@@ -51,6 +53,8 @@ import {
   populateArgs,
   populateUntilDone,
   processStart,
+  RECORD_FILE,
+  RECORD_SCRIPT,
   RUN_LABEL,
   readLimits,
   realIo,
@@ -59,6 +63,7 @@ import {
   runGate,
   START_UNREADABLE,
   sortableTime,
+  stopHint,
   takePlace,
   toContainerPath,
   waitingMessage,
@@ -399,7 +404,7 @@ function fakeDocker({ running, alive = () => true, onSleep = () => {}, tick = 20
   };
 }
 
-test("gate: a third run waits until one of two finishes (D-586)", () => {
+test("gate: a third run waits until one of two finishes (D-586)", async () => {
   const two = [
     { id: "a", created: "t001", pid: "1" },
     { id: "b", created: "t002", pid: "2" },
@@ -412,7 +417,7 @@ test("gate: a third run waits until one of two finishes (D-586)", () => {
       if (s.sleeps === 2) s.containers = s.containers.filter((c) => c.id !== "a");
     },
   });
-  const id = takePlace({ max: 2, docker });
+  const id = await takePlace({ max: 2, docker });
   admittedWhile = state.containers.map((c) => c.id);
   assert.equal(state.sleeps, 2, "the third run waited");
   assert.ok(!admittedWhile.includes("a"), "it went only after a place was free");
@@ -421,13 +426,13 @@ test("gate: a third run waits until one of two finishes (D-586)", () => {
   assert.equal(state.said.length, 1, "it says so once");
 });
 
-test("gate: a run with a free place goes at once", () => {
+test("gate: a run with a free place goes at once", async () => {
   const { state, docker } = fakeDocker({ running: [{ id: "a", created: "t001", pid: "1" }] });
-  takePlace({ max: 2, docker });
+  await takePlace({ max: 2, docker });
   assert.equal(state.sleeps, 0);
 });
 
-test("gate: a place held by a dead gate process is freed, not waited for", () => {
+test("gate: a place held by a dead gate process is freed, not waited for", async () => {
   const { state, docker } = fakeDocker({
     running: [
       { id: "a", created: "t001", pid: "dead" },
@@ -435,7 +440,7 @@ test("gate: a place held by a dead gate process is freed, not waited for", () =>
     ],
     alive: (entry) => entry.pid !== "dead",
   });
-  takePlace({ max: 2, docker });
+  await takePlace({ max: 2, docker });
   assert.equal(state.sleeps, 0);
   assert.deepEqual(state.removed, ["a"]);
 });
@@ -577,6 +582,15 @@ test("gate: a failed start query counts as unreadable, never as gone (F-496-8)",
   assert.equal(processStart(1, win({ status: 0, stdout: "" })), START_UNREADABLE);
 });
 
+test("gate: a ps that was cut off or not started is no proof of death (F-621s1-4)", () => {
+  const mac = (r) => ({ platform: "darwin", run: () => ({ stdout: "", ...r }) });
+  const start = "Mon Dec  7 18:00:06 2026";
+  assert.equal(processStart(1, mac({ status: 0, stdout: `${start}\n` })), start);
+  assert.equal(processStart(1, mac({ status: 1 })), null);
+  assert.equal(processStart(1, mac({ status: null, signal: "SIGINT" })), START_UNREADABLE);
+  assert.equal(processStart(1, mac({ status: null, error: new Error("x") })), START_UNREADABLE);
+});
+
 test("gate reads the lock owner and docker ps without mistaking a failure for death (F-496-8)", () => {
   assert.equal(ownerFrom({ status: 0, stdout: "2f205fd8c911\n" }), "2f205fd8c911");
   assert.equal(ownerFrom({ status: 0, stdout: "" }), "", "a lock without owner");
@@ -588,7 +602,7 @@ test("gate reads the lock owner and docker ps without mistaking a failure for de
   assert.equal(ownerRunning("dead00000001", { status: null, error: new Error("x") }), true);
 });
 
-test("gate: a lock that vanished meanwhile is tried again, never cleared as null (F-496-8)", () => {
+test("gate: a lock that vanished meanwhile is tried again, never cleared as null (F-496-8)", async () => {
   let looks = 0;
   const { state, io } = fakePopulate({
     script: [EXIT_LOCK_HELD, 0],
@@ -600,11 +614,11 @@ test("gate: a lock that vanished meanwhile is tried again, never cleared as null
   io.clear = (o) => {
     throw new Error(`clear(${o})`);
   };
-  assert.equal(populateUntilDone(io).status, 0);
+  assert.equal((await populateUntilDone(io)).status, 0);
   assert.equal(state.runs, 2);
 });
 
-test("gate: each foreign place is looked at once per round (F-496-9)", () => {
+test("gate: each foreign place is looked at once per round (F-496-9)", async () => {
   const calls = [];
   const { state, docker } = fakeDocker({
     running: [
@@ -620,7 +634,7 @@ test("gate: each foreign place is looked at once per round (F-496-9)", () => {
       if (s.sleeps === 1) s.containers = s.containers.filter((c) => c.id !== "a");
     },
   });
-  const me = takePlace({ max: 2, docker });
+  const me = await takePlace({ max: 2, docker });
   // Round 1: a, b, d (d removed); round 2: b. The own place is never asked about.
   assert.deepEqual(calls, ["a", "b", "d", "b"]);
   assert.ok(!calls.includes(me));
@@ -659,28 +673,28 @@ function fakePopulate({ script, owner, running }) {
   return { state, io };
 }
 
-test("gate: a node_modules lock of a container that no longer runs is removed (F-496-5)", () => {
+test("gate: a node_modules lock of a container that no longer runs is removed (F-496-5)", async () => {
   const { state, io } = fakePopulate({
     script: [EXIT_LOCK_HELD, 0],
     owner: () => "deadbeef0001",
     running: () => false,
   });
-  assert.equal(populateUntilDone(io).status, 0);
+  assert.equal((await populateUntilDone(io)).status, 0);
   assert.deepEqual(state.cleared, ["deadbeef0001"]);
   assert.equal(state.sleeps, 0);
   // A lock without an owner (the mkdir lock before F-496-5) is cleared too.
   const old = fakePopulate({ script: [EXIT_LOCK_HELD, 0], owner: () => "", running: () => true });
-  populateUntilDone(old.io);
+  await populateUntilDone(old.io);
   assert.deepEqual(old.state.cleared, [""]);
 });
 
-test("gate: a node_modules lock of a running container is waited for, not removed", () => {
+test("gate: a node_modules lock of a running container is waited for, not removed", async () => {
   const { state, io } = fakePopulate({
     script: [EXIT_LOCK_HELD, EXIT_LOCK_HELD, EXIT_LOCK_HELD, 0],
     owner: () => "alive0000001",
     running: (o) => o === "alive0000001",
   });
-  assert.equal(populateUntilDone(io).status, 0);
+  assert.equal((await populateUntilDone(io)).status, 0);
   assert.deepEqual(state.cleared, []);
   assert.equal(state.sleeps, 3);
   assert.equal(state.said.length, 1);
@@ -889,8 +903,14 @@ test("gate --amd64 builds and runs a separate linux/amd64 image with its own nod
 
 test("gate writes log lines in the gates.sh format", () => {
   assert.equal(
-    logLine("start", { sha: "abc", dirty: 0, time: "2026-12-07 10:00:00", cmd: "npm run check" }),
-    "SHA abc dirty=0 start 2026-12-07 10:00:00 cmd: npm run check",
+    logLine("start", {
+      sha: "abc",
+      dirty: 0,
+      time: "2026-12-07 10:00:00",
+      pid: 7,
+      cmd: "npm run check",
+    }),
+    `SHA abc dirty=0 start 2026-12-07 10:00:00 ${stopHint(7)} cmd: npm run check`,
   );
   assert.equal(
     logLine("end", { sha: "abc", dirty: 1, time: "t", exit: 2 }),
@@ -898,7 +918,7 @@ test("gate writes log lines in the gates.sh format", () => {
   );
 });
 
-test("gate: the image line names the image of the container, and says what it could not learn", () => {
+test("gate: the image line names the image of the container, and says what it could not learn", async () => {
   const ok = (stdout) => ({ status: 0, stdout });
   const asked = [];
   const platformOf = (id) => {
@@ -906,16 +926,18 @@ test("gate: the image line names the image of the container, and says what it co
     return ok("linux/amd64\n");
   };
   assert.equal(
-    imageLine("quiltor-gates:amd64", ok("sha256:abc\n"), platformOf),
+    await imageLine("quiltor-gates:amd64", ok("sha256:abc\n"), platformOf),
     "image quiltor-gates:amd64 sha256:abc linux/amd64",
   );
   assert.deepEqual(asked, ["sha256:abc"], "the platform is that of the id, not of the tag");
   assert.equal(
-    imageLine("quiltor-gates", { status: 1, stdout: "" }, () => assert.fail("no id to ask for")),
+    await imageLine("quiltor-gates", { status: 1, stdout: "" }, () =>
+      assert.fail("no id to ask for"),
+    ),
     "image quiltor-gates id unknown platform unknown",
   );
   assert.equal(
-    imageLine("quiltor-gates", ok("sha256:abc"), () => ({ status: null, error: {} })),
+    await imageLine("quiltor-gates", ok("sha256:abc"), () => ({ status: null, error: {} })),
     "image quiltor-gates sha256:abc platform unknown",
   );
 });
@@ -932,7 +954,7 @@ test("gate parses --max-minutes and refuses a limit that is none", () => {
   }
 });
 
-test("gate: the time limit counts from the place, not from the waiting", () => {
+test("gate: the time limit counts from the place, not from the waiting", async () => {
   const { state, docker } = fakeDocker({
     running: [{ id: "a", created: "t001", pid: "1" }],
     tick: 30 * MIN,
@@ -940,14 +962,14 @@ test("gate: the time limit counts from the place, not from the waiting", () => {
       if (s.sleeps === 4) s.containers = s.containers.filter((c) => c.id !== "a");
     },
   });
-  const seen = inPlace({
+  const seen = await inPlace({
     max: 1,
     minutes: 45,
     docker,
     work(_id, clock) {
       const first = [clock.left(), clock.expired()];
       state.time += 50 * MIN;
-      // 0 would mean "no limit" to spawnSync.
+      // 0 would mean "no limit" to the timer of a docker call.
       return [...first, clock.left(), clock.expired()];
     },
   });
@@ -955,10 +977,10 @@ test("gate: the time limit counts from the place, not from the waiting", () => {
   assert.deepEqual(seen, [45 * MIN, false, 1, true]);
 });
 
-test("gate: a run over the time limit removes its own container and no other", () => {
+test("gate: a run over the time limit removes its own container and no other", async () => {
   const { state, docker } = fakeDocker({ running: [{ id: "a", created: "t001", pid: "1" }] });
   let mine;
-  const r = inPlace({
+  const r = await inPlace({
     max: 2,
     minutes: 45,
     docker,
@@ -975,7 +997,7 @@ test("gate: a run over the time limit removes its own container and no other", (
   );
   assert.equal(outcome(r, 45).code, EXIT_TIME_LIMIT);
   // The place is given back when the work throws, too.
-  assert.throws(
+  await assert.rejects(
     () =>
       inPlace({
         max: 2,
@@ -1006,7 +1028,7 @@ test("gate: a stopped run cannot be taken for a result", () => {
   assert.deepEqual(outcome({ status: 7 }, 45), { code: 7, note: null });
 });
 
-test("gate: filling node_modules ends with the time limit as well", () => {
+test("gate: filling node_modules ends with the time limit as well", async () => {
   let looks = 0;
   const { state, io } = fakePopulate({
     script: [EXIT_LOCK_HELD],
@@ -1014,12 +1036,12 @@ test("gate: filling node_modules ends with the time limit as well", () => {
     running: () => true,
   });
   io.expired = () => looks++ === 3;
-  assert.equal(outcome(populateUntilDone(io), 45).code, EXIT_TIME_LIMIT);
+  assert.equal(outcome(await populateUntilDone(io), 45).code, EXIT_TIME_LIMIT);
   assert.equal(state.sleeps, 3);
   assert.deepEqual(state.cleared, []);
 });
 
-test("gate: a waiting run names who holds the places, again every 10 minutes", () => {
+test("gate: a waiting run names who holds the places, again every 10 minutes", async () => {
   const start = Date.parse("2026-12-07T18:00:00Z");
   const { state, docker } = fakeDocker({
     running: [
@@ -1044,7 +1066,7 @@ test("gate: a waiting run names who holds the places, again every 10 minutes", (
     state.containers.push({ id: "me", created: "2026-12-07T18:00:00Z", pid: "33" });
     return "me";
   };
-  takePlace({ max: 2, docker });
+  await takePlace({ max: 2, docker });
   assert.equal(state.said.length, 2, "after 0 and 10 minutes; it goes at 20");
   assert.match(state.said[0], /2 run\(s\) ahead/);
   assert.match(state.said[0], /dev-1, pid 11, since .*\(3 min\): npm run check/);
@@ -1110,15 +1132,15 @@ test("gate: the place's start is read back from the container's name", () => {
   assert.equal(parseInspect(line)[0].heldSince, 1765130405123);
 });
 
-test("gate: without an answer from Docker a place stays taken and nothing is removed (F-496-8)", () => {
+test("gate: without an answer from Docker a place stays taken and nothing is removed (F-496-8)", async () => {
   const line = (id, pid) => `${id}|2026-12-07T18:00:05Z|${pid}|5|/n|w|c\n`;
   const ps = { status: 0, stdout: "aaa\nbbb\n" };
   const never = () => assert.fail("inspect must not be asked");
-  assert.equal(placesFrom(timeout, never), null);
-  assert.equal(placesFrom({ status: 1, stdout: "" }, never), null);
-  assert.deepEqual(placesFrom({ status: 0, stdout: "" }, never), []);
+  assert.equal(await placesFrom(timeout, never), null);
+  assert.equal(await placesFrom({ status: 1, stdout: "" }, never), null);
+  assert.deepEqual(await placesFrom({ status: 0, stdout: "" }, never), []);
   // An inspect that was cut off: pid 30132 became 301, which would look dead.
-  const cut = placesFrom(ps, () => ({ ...timeout, stdout: "aaa|2026-12-07T18:00:05Z|301" }));
+  const cut = await placesFrom(ps, () => ({ ...timeout, stdout: "aaa|2026-12-07T18:00:05Z|301" }));
   assert.deepEqual(
     cut.map((e) => [e.id, e.pid, e.unknown]),
     [
@@ -1128,7 +1150,7 @@ test("gate: without an answer from Docker a place stays taken and nothing is rem
   );
   assert.ok(cut.every((e) => holderAlive(e, fakeSys({}))));
   // A container that ended between the two calls is missing from a complete answer.
-  const partly = placesFrom(ps, () => ({ status: 1, stdout: line("bbb", 7) }));
+  const partly = await placesFrom(ps, () => ({ status: 1, stdout: line("bbb", 7) }));
   assert.deepEqual(
     partly.map((e) => [e.id, e.unknown ?? false]),
     [
@@ -1138,7 +1160,7 @@ test("gate: without an answer from Docker a place stays taken and nothing is rem
   );
 });
 
-test("gate: a run takes no place while Docker is silent or its own place is unknown", () => {
+test("gate: a run takes no place while Docker is silent or its own place is unknown", async () => {
   const answers = [null, null, "unknown", "known"];
   const { state, docker } = fakeDocker({ running: [{ id: "a", created: "t001", pid: "dead" }] });
   docker.alive = () => assert.fail("nothing is known about a");
@@ -1149,7 +1171,7 @@ test("gate: a run takes no place while Docker is silent or its own place is unkn
       ? [{ id: "c100", created: "t100", pid: "me" }]
       : [{ id: "c100", created: "", unknown: true }];
   };
-  assert.equal(takePlace({ max: 2, docker }), "c100");
+  assert.equal(await takePlace({ max: 2, docker }), "c100");
   assert.equal(state.sleeps, 3);
   assert.deepEqual(state.removed, []);
   assert.match(state.said[0], /Docker does not say/);
@@ -1224,7 +1246,7 @@ test("gate asks Docker with a limit of 5 minutes", () => {
   assert.deepEqual(seen, [["docker", ["info"], { timeout: 5 * MIN, killSignal: "SIGKILL" }]]);
 });
 
-test("gate: a run whose own container is gone ends instead of waiting forever (F-511-2)", () => {
+test("gate: a run whose own container is gone ends instead of waiting forever (F-511-2)", async () => {
   const { state, docker } = fakeDocker({
     running: [{ id: "a", created: "t001", pid: "1" }],
     onSleep(s) {
@@ -1232,7 +1254,7 @@ test("gate: a run whose own container is gone ends instead of waiting forever (F
       if (s.sleeps === 2) s.containers = s.containers.filter((c) => c.id === "a");
     },
   });
-  const r = inPlace({
+  const r = await inPlace({
     max: 1,
     minutes: 45,
     docker,
@@ -1251,7 +1273,7 @@ test("gate: a run whose own container is gone ends instead of waiting forever (F
 
 // runGate with everything around it injected (F-511-3). `results` are the two long docker calls
 // (npm ci, the command), `trees` what each `git status --porcelain` prints.
-function gateRun(
+async function gateRun(
   t,
   { args = [], results = [{ status: 0 }, { status: 0 }], trees = [""], lost, filled = false },
 ) {
@@ -1262,18 +1284,33 @@ function gateRun(
   const io = {
     git: (a) => (a[0] === "status" ? trees[Math.min(looks++, trees.length - 1)] : "abcdef0123"),
     docker(a, options) {
+      const at = a.indexOf(RECORD_SCRIPT);
+      assert.deepEqual(
+        a.slice(at - 2, at + 3),
+        ["sh", "-c", RECORD_SCRIPT, "record", RECORD_FILE],
+        "both long calls record their exit code",
+      );
       seen.calls.push({ command: a.at(-1), args: a, options });
       // A file descriptor only with --log; without it the command writes to the terminal.
       const out = options.stdio[1];
       if (typeof out === "number") writeFileSync(out, "output without newline");
-      const { vanish, ...result } = results[seen.calls.length - 1];
+      const { vanish, said: _said, ...result } = results[seen.calls.length - 1];
       // Docker restarts or someone runs `docker rm`: the own container goes under the command.
       if (vanish) seen.places.at(-1).state.containers = [];
       return result;
     },
-    ask: () => assert.fail("nothing to ask here"),
+    // What the command itself recorded: `said`, by default what the docker call ended with; null
+    // for no record. A container that is gone says nothing.
+    ask(a) {
+      assert.deepEqual([a[0], ...a.slice(2)], ["exec", "cat", RECORD_FILE], "nothing else to ask");
+      const { status, vanish, said = status } = results[seen.calls.length - 1];
+      return vanish || said === null
+        ? { status: 1, stdout: "" }
+        : { status: 0, stdout: `${said}\n` };
+    },
     image: (_id, tag) => `image ${tag}`,
     filled: () => filled,
+    onStop: () => {},
     place(startArgs) {
       const { state, docker } = fakeDocker({ running: [] });
       seen.places.push({ startArgs, state });
@@ -1284,7 +1321,7 @@ function gateRun(
     err: (text) => seen.err.push(text),
   };
   const opts = parseArgs(args.map((a) => (a === "DIR" ? dir : a)).concat("--", "the-command"));
-  const code = runGate(
+  const code = await runGate(
     {
       opts,
       limits: { ...limits, maxMinutes: 45 },
@@ -1301,12 +1338,12 @@ function gateRun(
   return { code, log, ...seen };
 }
 
-test("gate: npm ci and the command both run under the limit, --max-minutes included", (t) => {
+test("gate: npm ci and the command both run under the limit, --max-minutes included", async (t) => {
   for (const [args, minutes] of [
     [[], 45],
     [["--max-minutes", "90"], 90],
   ]) {
-    const { calls, code } = gateRun(t, { args });
+    const { calls, code } = await gateRun(t, { args });
     assert.equal(code, 0);
     assert.deepEqual(
       calls.map((c) => [c.command, c.options.timeout, c.options.killSignal]),
@@ -1318,23 +1355,23 @@ test("gate: npm ci and the command both run under the limit, --max-minutes inclu
   }
 });
 
-test("gate: a command's own exit code goes through, and a changed tree makes the log invalid", (t) => {
+test("gate: a command's own exit code goes through, and a changed tree makes the log invalid", async (t) => {
   const results = [{ status: 0 }, { status: 7 }];
-  assert.equal(gateRun(t, { results }).code, 7);
-  const clean = gateRun(t, { args: ["--log", "DIR", "n"], results });
+  assert.equal((await gateRun(t, { results })).code, 7);
+  const clean = await gateRun(t, { args: ["--log", "DIR", "n"], results });
   assert.equal(clean.code, 7);
   assert.match(clean.log.at(-1), /^SHA abcdef0123 dirty=0 end .* exit 7$/);
   assert.equal(clean.log.at(-2), "output without newline");
   assert.equal(clean.log[1], "image quiltor-gates", "right after the start line");
   assert.deepEqual(clean.err, []);
-  const dirty = gateRun(t, { args: ["--log", "DIR", "n"], trees: ["", " M a"] });
+  const dirty = await gateRun(t, { args: ["--log", "DIR", "n"], trees: ["", " M a"] });
   assert.equal(dirty.code, EXIT_INVALID);
   assert.match(dirty.out.at(-1), /INVALID.*0 -> 1/);
 });
 
-test("gate: a stopped run says so in the output and the log and names what it left (F-511-1)", (t) => {
+test("gate: a stopped run says so in the output and the log and names what it left (F-511-1)", async (t) => {
   for (const args of [[], ["--log", "DIR", "n"]]) {
-    const r = gateRun(t, {
+    const r = await gateRun(t, {
       args,
       results: [{ status: 0 }, timeout],
       trees: ["?? mine", " M tools/x.json\n?? mine"],
@@ -1349,19 +1386,19 @@ test("gate: a stopped run says so in the output and the log and names what it le
     assert.equal(r.calls.length, 2);
     assert.ok(r.places.every((p) => p.state.removed.length === 1));
   }
-  const left = gateRun(t, { results: [{ status: 0 }, timeout] }).err.join("\n");
+  const left = (await gateRun(t, { results: [{ status: 0 }, timeout] })).err.join("\n");
   assert.match(left, /the worktree has no changed files/);
 });
 
-test("gate: a limit or a failure while node_modules are filled keeps the command from running", (t) => {
+test("gate: a limit or a failure while node_modules are filled keeps the command from running", async (t) => {
   const args = ["--log", "DIR", "n"];
-  const slow = gateRun(t, { args, results: [timeout] });
+  const slow = await gateRun(t, { args, results: [timeout] });
   assert.equal(slow.code, EXIT_TIME_LIMIT);
   assert.match(slow.log.at(-1), /NOT a result$/);
-  const red = gateRun(t, { args, results: [{ status: 1 }] });
+  const red = await gateRun(t, { args, results: [{ status: 1 }] });
   assert.equal(red.code, 1);
   assert.match(red.log.at(-1), /exit 1 -- npm ci .*the command did not run$/);
-  const lost = gateRun(t, { args, lost: true });
+  const lost = await gateRun(t, { args, lost: true });
   assert.equal(lost.code, EXIT_PLACE_LOST);
   assert.match(lost.log.at(-1), /exit 98 -- .*NOT a result$/);
   for (const r of [slow, red, lost]) {
@@ -1369,9 +1406,9 @@ test("gate: a limit or a failure while node_modules are filled keeps the command
   }
 });
 
-test("gate: a container that goes away under the command is no result and names what is left (F-511-5)", (t) => {
+test("gate: a container that goes away under the command is no result and names what is left (F-511-5)", async (t) => {
   for (const args of [[], ["--log", "DIR", "n"]]) {
-    const r = gateRun(t, {
+    const r = await gateRun(t, {
       args,
       results: [{ status: 0 }, { status: 137, vanish: true }],
       trees: ["", " M tools/dev/gates.limits.json"],
@@ -1383,7 +1420,7 @@ test("gate: a container that goes away under the command is no result and names 
     if (args.length) assert.match(r.log.at(-1), /exit 98 -- .*went away.*NOT a result$/);
   }
   // The command's own 137 while its container is still there stays its result.
-  const own = gateRun(t, {
+  const own = await gateRun(t, {
     args: ["--log", "DIR", "n"],
     results: [{ status: 0 }, { status: 137 }],
   });
@@ -1392,8 +1429,8 @@ test("gate: a container that goes away under the command is no result and names 
   assert.deepEqual(own.err, []);
 });
 
-test("gate: complete node_modules take no place of their own (N1)", (t) => {
-  const once = gateRun(t, { filled: true });
+test("gate: complete node_modules take no place of their own (N1)", async (t) => {
+  const once = await gateRun(t, { filled: true });
   assert.equal(once.code, 0);
   assert.deepEqual(
     once.calls.map((c) => c.command),
@@ -1403,7 +1440,7 @@ test("gate: complete node_modules take no place of their own (N1)", (t) => {
     once.places.map((p) => p.startArgs),
     [["run"]],
   );
-  const twice = gateRun(t, { filled: false });
+  const twice = await gateRun(t, { filled: false });
   assert.deepEqual(
     twice.calls.map((c) => c.command),
     ["h1", "the-command"],
@@ -1458,7 +1495,7 @@ function countingSys(procs, options) {
   };
 }
 
-test("gate: a waiting run reads a living holder's start every 5 minutes, not at every look (D-624)", () => {
+test("gate: a waiting run reads a living holder's start every 5 minutes, not at every look (D-624)", async () => {
   assert.ok(LOOK_SECONDS >= 10, "every look costs two docker calls");
   const sys = countingSys({ 11: "s11", 22: "s22" });
   const looks = (20 * 60) / LOOK_SECONDS;
@@ -1473,7 +1510,7 @@ test("gate: a waiting run reads a living holder's start every 5 minutes, not at 
     },
   });
   docker.alive = rememberingAlive(sys, docker.now);
-  takePlace({ max: 2, docker });
+  await takePlace({ max: 2, docker });
   assert.equal(state.sleeps, looks, "it waited 20 minutes");
   // At 0, 5, 10 and 15 minutes; at 20 a has ended and only b is read again.
   assert.equal(sys.read.filter((pid) => pid === 11).length, 4);
@@ -1519,22 +1556,28 @@ test("gate: what cannot be signalled or read stays alive when remembered, too (F
 });
 
 // A `docker` that keeps its containers in a folder, for gate.mjs started as a process of its
-// own. FAKE_EXEC says what the command does. Node does not start a script as a program on
+// own. `docker exec` runs what it is given, FAKE_COMMAND as "the-command". Node does not start a script as a program on
 // Windows without a shell, so this runs on Linux and macOS (CI and the gate container).
 const FAKE_DOCKER = `#!/usr/bin/env node
 const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const dir = process.env.FAKE_DOCKER_DIR;
 const a = process.argv.slice(2);
 const file = (id) => path.join(dir, id + ".json");
 const all = () => fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
 const label = (c, k) => { const l = c.args.find((x) => x.startsWith(k + "=")); return l ? l.slice(k.length + 1) : "<no value>"; };
+const RECORD = "${RECORD_FILE.replaceAll("/", "_")}";
+const name = (c) => { const f = path.join(dir, c.id + ".name"); return fs.existsSync(f) ? fs.readFileSync(f, "utf8") : c.name; };
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 fs.appendFileSync(path.join(dir, "calls.log"), a.join(" ") + "\\n");
 if (a[0] === "info") { console.log("29.0.0"); process.exit(0); }
 if (a[0] === "run" && a[1] === "--rm") process.exit(process.env.FAKE_FILLED === "no" ? 1 : 0);
 if (a[0] === "run") {
   const id = require("node:crypto").randomBytes(32).toString("hex");
   fs.writeFileSync(file(id), JSON.stringify({ id, args: a, name: "/start", created: new Date().toISOString() }));
+  // The container is there before its id is told.
+  sleep(Number(process.env.FAKE_START_MS ?? 0));
   console.log(id);
   process.exit(0);
 }
@@ -1549,23 +1592,73 @@ if (a[0] === "inspect" && a[2] === "{{.State.Running}}") {
 }
 if (a[0] === "inspect") {
   for (const c of all().filter((c) => a.slice(3).includes(c.id))) {
-    console.log([c.id, c.created, label(c, "quiltor.gates.pid"), label(c, "quiltor.gates.started"), c.name, label(c, "quiltor.gates.worktree"), label(c, "quiltor.gates.command")].join("|"));
+    console.log([c.id, c.created, label(c, "quiltor.gates.pid"), label(c, "quiltor.gates.started"), name(c), label(c, "quiltor.gates.worktree"), label(c, "quiltor.gates.command")].join("|"));
   }
   process.exit(0);
 }
-if (a[0] === "rename") { const c = JSON.parse(fs.readFileSync(file(a[1]), "utf8")); c.name = "/" + a[2]; fs.writeFileSync(file(a[1]), JSON.stringify(c)); process.exit(0); }
-if (a[0] === "rm") { fs.rmSync(file(a.at(-1)), { force: true }); process.exit(0); }
+// Beside the entry, not in it: written back, it would bring a container removed meanwhile to life.
+if (a[0] === "rename") { fs.writeFileSync(path.join(dir, a[1] + ".name"), "/" + a[2]); process.exit(0); }
+if (a[0] === "rm") {
+  // Only the removal of a container that is there takes its time.
+  if (!fs.existsSync(file(a.at(-1)))) process.exit(0);
+  sleep(Number(process.env.FAKE_RM_LATE_MS ?? 0));
+  fs.rmSync(file(a.at(-1)));
+  // As in Docker, the command has ended when the removal is confirmed: its last act is its record.
+  const last = path.join(dir, a.at(-1));
+  for (let i = 0; i < 100 && fs.existsSync(last + ".busy") && !fs.existsSync(last + RECORD); i++) sleep(10);
+  sleep(Number(process.env.FAKE_RM_MS ?? 0));
+  if (process.env.FAKE_RM_SAYS) { console.error(process.env.FAKE_RM_SAYS); process.exit(1); }
+  process.exit(0);
+}
 if (a[0] === "exec") {
-  console.log("output of the command");
-  if (process.env.FAKE_EXEC === "sleep") { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20000); process.exit(0); }
-  process.exit(Number(process.env.FAKE_EXEC));
+  const at = a.findIndex((x) => /^[0-9a-f]{64}$/.test(x));
+  const id = a[at];
+  // The container's /tmp, kept beside its entry.
+  const inside = (p) => (p.startsWith("/tmp/") ? path.join(dir, id + p.replaceAll("/", "_")) : p);
+  const command = a.slice(at + 1).map(inside);
+  if (command[0] === "sh" && command.includes("record")) fs.writeFileSync(path.join(dir, id + ".busy"), "");
+  // What is run is what was asked for, in a session of its own as in a container.
+  const child = require("node:child_process").spawn(command[0], command.slice(1), {
+    detached: true,
+    stdio: "inherit",
+    env: { ...process.env, GATES_NM: path.join(dir, "nm"), HOSTNAME: id.slice(0, 12), FAKE_CONTAINER: file(id) },
+  });
+  // FAKE_CLIENT: the client ends with this code, whatever the command does. As the real one does
+  // when a signal reaches it alone: the command goes on.
+  const client = command[0] === "cat" ? undefined : process.env.FAKE_CLIENT;
+  child.on("error", () => process.exit(127));
+  child.on("exit", (code, signal) => process.exit(Number(client ?? code ?? 128 + os.constants.signals[signal])));
+  if (client !== undefined) setTimeout(() => process.exit(Number(client)), 500);
+  return;
 }
 process.exit(1);
 `;
 
+// The command in the fake container. FAKE_EXEC is its exit code, or "sleep": then it runs until
+// its container is removed, as in Docker.
+const FAKE_COMMAND = `#!/usr/bin/env node
+const fs = require("node:fs");
+console.log("output of the command");
+if (process.env.FAKE_EXEC !== "sleep") process.exit(Number(process.env.FAKE_EXEC));
+const own = process.env.FAKE_CONTAINER;
+for (let i = 0; i < 1000 && fs.existsSync(own); i++) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+process.exit(fs.existsSync(own) ? 0 : 137);
+`;
+
+// macOS has no setsid program; the gate's image has one.
+function provideSetsid(bin) {
+  if (process.platform !== "darwin") return;
+  writeFileSync(
+    join(bin, "setsid"),
+    '#!/usr/bin/perl\nuse POSIX;\nshift if $ARGV[0] eq "--";\nPOSIX::setsid();\nexec { $ARGV[0] } @ARGV;\nexit 127;\n',
+    { mode: 0o755 },
+  );
+}
+
 function scratchWorktree(t, prefix) {
   const base = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(base, { recursive: true, force: true }));
+  // The retries are for a failed test only, whose command may still run.
+  t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
   const repo = join(base, "repo");
   const wt = join(repo, ".claude", "worktrees", "w");
@@ -1579,6 +1672,7 @@ function scratchWorktree(t, prefix) {
   };
   mkdirSync(repo);
   git(repo, "init", "-q");
+  writeFileSync(join(repo, "package.json"), "{}");
   writeFileSync(join(repo, "package-lock.json"), "{}");
   writeFileSync(join(repo, ".gitignore"), "logs/\n");
   git(repo, "add", ".");
@@ -1589,6 +1683,9 @@ function scratchWorktree(t, prefix) {
   mkdirSync(bin);
   mkdirSync(state);
   writeFileSync(join(bin, "docker"), FAKE_DOCKER, { mode: 0o755 });
+  writeFileSync(join(bin, "the-command"), FAKE_COMMAND, { mode: 0o755 });
+  writeFileSync(join(bin, "npm"), "#!/bin/sh\nmkdir -p node_modules\n", { mode: 0o755 });
+  provideSetsid(bin);
   return { base, wt, bin, state, env };
 }
 
@@ -1721,6 +1818,491 @@ test("gate as a process: a daemon that cannot be reached after the command means
   );
 });
 
+// ---- signals (T-621) ----
+
+// A gate.mjs of its own with the fake docker. `until(text)` waits for its output, `stop(signal)`
+// sends the signal and gives the run 2 s to end. As a terminal does, it goes to the whole process
+// group, docker calls included; with `alone` to gate.mjs only. `prepare(world)` may add programs.
+function startGate(t, { args = [], holders = 0, prepare = () => {}, ...fake }) {
+  const world = scratchWorktree(t, "gate-signal-");
+  const { wt, bin, state, env } = world;
+  prepare(world);
+  // Places held by a process that lives: this one.
+  const held = Array.from({ length: holders }, (_, i) => String(i).repeat(64));
+  for (const id of held) {
+    const labels = [
+      `quiltor.gates.pid=${process.pid}`,
+      `quiltor.gates.started=${processStart(process.pid)}`,
+    ];
+    writeFileSync(
+      join(state, `${id}.json`),
+      JSON.stringify({ id, args: labels, name: "/held", created: "2026-12-07T18:00:05Z" }),
+    );
+  }
+  const child = spawn(process.execPath, [script, ...args, "--", "the-command"], {
+    cwd: wt,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...env,
+      PATH: `${bin}${path.delimiter}${env.PATH}`,
+      FAKE_DOCKER_DIR: state,
+      FAKE_EXEC: "sleep",
+      ...fake,
+    },
+  });
+  t.after(() => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch (e) {
+      if (e.code !== "ESRCH") throw e;
+    }
+  });
+  let said = "";
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding("utf8").on("data", (text) => (said += text));
+  }
+  // Not "close": a docker call that outlives gate.mjs would hold the pipes open.
+  const ended = new Promise((resolve) => child.on("exit", (code) => resolve({ code })));
+  const calls = () => {
+    const file = join(state, "calls.log");
+    return existsSync(file) ? readFileSync(file, "utf8") : "";
+  };
+  return {
+    ...world,
+    held,
+    calls,
+    said: () => said,
+    ended,
+    containers: () =>
+      readdirSync(state)
+        .filter((f) => f.endsWith(".json"))
+        .map((f) => f.slice(0, -5)),
+    async until(text, where = () => said) {
+      for (let i = 0; i < 300; i++) {
+        if (where().includes(text)) return;
+        await delay(50);
+      }
+      assert.fail(`no "${text}" within 15 s: ${said}`);
+    },
+    pid: child.pid,
+    signal: (signal, alone = false) => process.kill(alone ? child.pid : -child.pid, signal),
+    stop(signal, alone) {
+      this.signal(signal, alone);
+      return Promise.race([ended, delay(2000, { code: "still running after 2 s" })]);
+    },
+  };
+}
+
+for (const [signal, alone] of [
+  ["SIGTERM", true],
+  ["SIGTERM", false],
+  ["SIGINT", false],
+  ["SIGHUP", false],
+]) {
+  const name = `${signal}${alone ? " to it alone" : ""}`;
+  test(`gate as a process: a waiting run ends on ${name} and leaves the queue (T-621)`, {
+    skip: process.platform === "win32" && "a script is no program for node on Windows",
+  }, async (t) => {
+    const run = startGate(t, { holders: 2 });
+    await run.until("gate: waiting;");
+    assert.equal(run.containers().length, 3, "it queues with a container of its own");
+    assert.equal((await run.stop(signal, alone)).code, EXIT_STOPPED, run.said());
+    assert.deepEqual(run.containers(), run.held, "its entry is gone, the holders keep theirs");
+    assert.doesNotMatch(run.calls(), /^exec /m, "the command never ran");
+  });
+
+  test(`gate as a process: ${name} under the command removes the container (T-621)`, {
+    skip: process.platform === "win32" && "a script is no program for node on Windows",
+  }, async (t) => {
+    const run = startGate(t, { holders: 1 });
+    await run.until("output of the command");
+    assert.equal(run.containers().length, 2);
+    assert.equal((await run.stop(signal, alone)).code, EXIT_STOPPED, run.said());
+    assert.deepEqual(run.containers(), run.held);
+  });
+}
+
+test("gate as a process: a signal while docker run is under way waits for its container (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const run = startGate(t, { FAKE_START_MS: "700" });
+  await run.until(".json", () => readdirSync(run.state).join());
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  assert.match(run.calls(), /^rm -f [0-9a-f]{64}$/m);
+  assert.deepEqual(run.containers(), []);
+});
+
+test("gate as a process: a command that ends with its container does not end the run first (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  // The command is gone well before `docker rm` has answered: without care that is a lost place.
+  const run = startGate(t, { FAKE_RM_MS: "1000" });
+  await run.until("output of the command");
+  assert.equal((await run.stop("SIGTERM")).code, EXIT_STOPPED, run.said());
+  assert.doesNotMatch(run.said(), /went away/);
+});
+
+test("gate as a process: a run stopped by a signal says in its log that it is no result (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const logs = mkdtempSync(join(tmpdir(), "gate-signal-logs-"));
+  t.after(() => rmSync(logs, { recursive: true, force: true }));
+  const log = () =>
+    readdirSync(logs)
+      .map((f) => readFileSync(join(logs, f), "utf8"))
+      .join("");
+  const up = startGate(t, { args: ["--log", logs, "up"] });
+  await up.until("output of the command", log);
+  writeFileSync(join(up.wt, "left"), "");
+  await up.stop("SIGTERM");
+  assert.match(log(), / exit 130 -- stopped by SIGTERM, this is NOT a result\n$/);
+  assert.match(up.said(), /changed files now:\n {2}\?\? left/);
+  rmSync(logs, { recursive: true, force: true });
+  const waiting = startGate(t, { args: ["--log", logs, "waiting"], holders: 2 });
+  await waiting.until("gate: waiting;");
+  await waiting.stop("SIGTERM");
+  assert.doesNotMatch(waiting.said(), /changed files/, "its command changed nothing");
+  assert.match(
+    log(),
+    / exit 130 -- stopped by SIGTERM, the command did not run, .*NOT a result\n$/,
+  );
+});
+
+test("gate as a process: a second signal does not cut off the removal of the container (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const run = startGate(t, { FAKE_RM_LATE_MS: "500" });
+  await run.until("output of the command");
+  run.signal("SIGINT");
+  await delay(10);
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  assert.deepEqual(run.containers(), []);
+  const told = run.said().match(/SIGINT; stops when Docker has removed the container/g);
+  assert.equal(told?.length, 1, run.said());
+});
+
+test("gate as a process: a second signal does not reach a docker rm that runs (F-621s1-2)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const run = startGate(t, { FAKE_RM_LATE_MS: "500" });
+  await run.until("output of the command");
+  run.signal("SIGINT");
+  // The line of its own: the command's recorder holds an `rm -f` too.
+  await run.until("\nrm -f ", run.calls);
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  assert.deepEqual(run.containers(), []);
+  // Cut off, it would be asked again.
+  assert.equal(run.calls().match(/^rm -f/gm)?.length, 1, run.calls());
+});
+
+// `docker rm` is a member of gate.mjs's process group until it has made its own. This holds that
+// moment open for the first `cuts` removals and sends the second signal, to the group, within it.
+function cutRemovals({ base, env }, cuts) {
+  const hold = join(base, "hold-rm.cjs");
+  writeFileSync(
+    hold,
+    `const children = require("node:child_process");
+const { spawn } = children;
+let cuts = ${cuts};
+children.spawn = (cmd, args, options) => {
+  if (cmd !== "docker" || args[0] !== "rm" || cuts-- <= 0) return spawn(cmd, args, options);
+  const child = spawn("sleep", ["5"], { ...options, detached: false });
+  process.kill(0, "SIGINT");
+  return child;
+};
+require("node:module").syncBuiltinESMExports();
+`,
+  );
+  env.NODE_OPTIONS = `--require ${hold}`;
+}
+
+test("gate as a process: a signal that hits docker rm before it has its own group leaves no container (F-621s6-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  for (const cuts of [1, 3]) {
+    const run = startGate(t, { prepare: (world) => cutRemovals(world, cuts) });
+    await run.until("output of the command");
+    assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+    assert.deepEqual(run.containers(), [], `${cuts} removals cut off`);
+    assert.doesNotMatch(run.said(), /did not confirm/);
+  }
+  // Something that ends every docker call does not hold gate.mjs for good, and it says so.
+  const never = startGate(t, { prepare: (world) => cutRemovals(world, 1000) });
+  await never.until("output of the command");
+  assert.equal((await never.stop("SIGINT")).code, EXIT_STOPPED, never.said());
+  assert.match(never.said(), /did not confirm the removal of this run's container [0-9a-f]{64}/);
+});
+
+// Each `docker rm` is ended by a signal after two minutes, on a clock of the test's own.
+// `limits.log` gets the time limits gate.mjs sets, in minutes.
+function slowCutRemovals({ base, env }) {
+  const hold = join(base, "slow-rm.cjs");
+  writeFileSync(
+    hold,
+    `const children = require("node:child_process");
+const { spawn } = children;
+const { now } = Date;
+const { setTimeout } = globalThis;
+let later = 0;
+let removing = false;
+Date.now = () => (removing ? later : now());
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  if (removing) require("node:fs").appendFileSync(${JSON.stringify(join(base, "limits.log"))}, ms / 60_000 + " ");
+  return setTimeout(fn, ms, ...rest);
+};
+children.spawn = (cmd, args, options) => {
+  if (cmd !== "docker" || args[0] !== "rm") return spawn(cmd, args, options);
+  later = Date.now() + 2 * 60_000;
+  return spawn("sh", ["-c", "kill -TERM $$"], options);
+};
+process.prependListener("SIGINT", () => {
+  later = now();
+  removing = true;
+});
+require("node:module").syncBuiltinESMExports();
+`,
+  );
+  env.NODE_OPTIONS = `--require ${hold}`;
+}
+
+test("gate as a process: all tries of a cut docker rm share the 5 minutes of one question (F-621s7-2)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const run = startGate(t, { prepare: slowCutRemovals });
+  await run.until("output of the command");
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  assert.equal(readFileSync(join(run.base, "limits.log"), "utf8"), "5 3 1 ");
+  assert.match(run.said(), /did not confirm the removal of this run's container [0-9a-f]{64}/);
+});
+
+test("gate as a process: a removal that Docker does not confirm is said, a container that is gone is not (F-621s7-3)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  for (const [says, told] of [
+    ["Cannot connect to the Docker daemon at unix:///var/run/docker.sock.", true],
+    ["Error response from daemon: No such container: x", false],
+  ]) {
+    const stopped = startGate(t, { FAKE_RM_SAYS: says });
+    await stopped.until("output of the command");
+    assert.equal((await stopped.stop("SIGINT")).code, EXIT_STOPPED, stopped.said());
+    const done = startGate(t, { FAKE_RM_SAYS: says, FAKE_EXEC: "0" });
+    assert.equal((await done.ended).code, 0, done.said());
+    for (const run of [stopped, done]) {
+      assert.equal(/did not confirm the removal/.test(run.said()), told, `${says}: ${run.said()}`);
+    }
+  }
+});
+
+// A `git` in front of the real one. Once `cut` is there, the questions whose numbers it lists send
+// a further SIGINT to the process group while they run, themselves included.
+function cutGit({ base, bin, env }) {
+  const cut = join(base, "cut");
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+if [ -e '${cut}' ]; then
+  echo "$1" >> '${cut}.asked'
+  n=$(($(wc -l < '${cut}.asked')))
+  case " $(cat '${cut}') " in *" $n "* | *" all "*) kill -INT 0; sleep 5 ;; esac
+fi
+PATH='${env.PATH}' exec git "$@"
+`,
+    { mode: 0o755 },
+  );
+}
+
+// Stops a run named `name` with SIGINT, its git cut as `cut` says, and a changed file `left`.
+async function stopWithCutGit(t, name, cut) {
+  const logs = mkdtempSync(join(tmpdir(), "gate-signal-logs-"));
+  t.after(() => rmSync(logs, { recursive: true, force: true }));
+  const run = startGate(t, { args: ["--log", logs, name], prepare: cutGit });
+  const log = () =>
+    readdirSync(logs)
+      .map((f) => readFileSync(join(logs, f), "utf8"))
+      .join("");
+  await run.until("output of the command", log);
+  writeFileSync(join(run.wt, "left"), "");
+  writeFileSync(join(run.base, "cut"), cut);
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  const asked = readFileSync(join(run.base, "cut.asked"), "utf8").trim().split("\n");
+  return { said: run.said(), log: log(), asked };
+}
+
+test("gate as a process: a signal while the stopped run asks git keeps the end line and the changed files (F-621s7-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  // The list of changed files, the commit and the state of the tree for the end line, each cut.
+  const { said, log, asked } = await stopWithCutGit(t, "each", "1 3 5");
+  assert.deepEqual(asked, ["status", "status", "rev-parse", "rev-parse", "status", "status"]);
+  assert.match(said, /changed files now:\n {2}\?\? left/);
+  assert.match(log, / dirty=1 end .* exit 130 -- stopped by SIGINT, this is NOT a result\n$/);
+});
+
+test("gate as a process: signals that end every git do not hold the stopped run, and it names them (F-621s8-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const { said, asked } = await stopWithCutGit(t, "never", "all");
+  assert.equal(asked.length, 20);
+  assert.match(said, /^gate: git status --porcelain failed: interrupted by repeated signals$/m);
+});
+
+// macOS has no /proc, so gate.mjs asks `ps` there, a child in its own process group.
+test("gate as a process: a signal that cuts off ps leaves the holder's container (F-621s1-4)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    const run = startGate(t, {
+      holders: 1,
+      prepare({ base, bin, env }) {
+        const noProc = join(base, "no-proc.cjs");
+        writeFileSync(
+          noProc,
+          `const fs = require("node:fs");
+const { readFileSync, existsSync } = fs;
+const hidden = (p) => String(p).startsWith("/proc/");
+fs.readFileSync = (p, ...rest) => {
+  if (hidden(p)) throw Object.assign(new Error("hidden"), { code: "ENOENT" });
+  return readFileSync(p, ...rest);
+};
+fs.existsSync = (p) => !hidden(p) && existsSync(p);
+require("node:module").syncBuiltinESMExports();
+`,
+        );
+        env.NODE_OPTIONS = `--require ${noProc}`;
+        writeFileSync(
+          join(bin, "ps"),
+          `#!/bin/sh
+case "$*" in
+  *" ${process.pid}") echo look >> "$FAKE_DOCKER_DIR/calls.log"; sleep 5; echo later ;;
+  *) echo mine ;;
+esac
+`,
+          { mode: 0o755 },
+        );
+      },
+    });
+    await run.until("look", run.calls);
+    assert.equal((await run.stop(signal)).code, EXIT_STOPPED, run.said());
+    assert.deepEqual(run.containers(), run.held, `${signal}: the holder lives`);
+  }
+});
+
+test("gate as a process: it names its own pid on stderr and in the log (F-621s3-2)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const logs = mkdtempSync(join(tmpdir(), "gate-pid-"));
+  t.after(() => rmSync(logs, { recursive: true, force: true }));
+  const run = startGate(t, { args: ["--log", logs, "n"], holders: 2 });
+  await run.until("gate: waiting;");
+  const hint = `pid ${run.pid} (stop with: kill ${run.pid})`;
+  assert.ok(run.said().startsWith(`gate: ${hint}\n`), run.said());
+  const log = readFileSync(join(logs, readdirSync(logs)[0]), "utf8");
+  assert.ok(log.includes(` ${hint} cmd: the-command\n`), log);
+});
+
+// ---- a docker call that ends before its command (T-621, seen in a run of T-622) ----
+
+// One whole gate.mjs with the fake docker and a log; the exit code and the log's last line.
+function gateLogged(t, command, fake) {
+  const logs = mkdtempSync(join(tmpdir(), "gate-cut-"));
+  t.after(() => rmSync(logs, { recursive: true, force: true }));
+  const { wt, bin, state, env } = scratchWorktree(t, "gate-cut-tree-");
+  const r = spawnSync(process.execPath, [script, "--log", logs, "n", "--", ...command], {
+    cwd: wt,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: {
+      ...env,
+      PATH: `${bin}${path.delimiter}${env.PATH}`,
+      FAKE_DOCKER_DIR: state,
+      ...fake,
+    },
+  });
+  const log = readFileSync(join(logs, readdirSync(logs)[0]), "utf8").trimEnd();
+  return { code: r.status, log, end: log.split("\n").at(-1), stderr: r.stderr };
+}
+
+const NO_RESULT = / exit 98 -- the docker call of the command ended.* NOT a result$/;
+
+test("gate as a process: a docker exec cut off under its command is no result (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, (t) => {
+  // The real client ends with 0 on SIGTERM and SIGINT, with 1 on SIGHUP.
+  for (const FAKE_CLIENT of ["0", "1"]) {
+    const r = gateLogged(t, ["the-command"], { FAKE_EXEC: "sleep", FAKE_CLIENT });
+    assert.match(r.end, NO_RESULT);
+    assert.equal(r.code, EXIT_PLACE_LOST, r.stderr);
+  }
+});
+
+test("gate as a process: a command that says 7 beside a docker exec with 0 is no result (T-621)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, (t) => {
+  const r = gateLogged(t, ["the-command"], { FAKE_EXEC: "7", FAKE_CLIENT: "0" });
+  assert.match(r.end, NO_RESULT);
+  assert.equal(r.code, EXIT_PLACE_LOST, r.stderr);
+});
+
+test("gate as a process: a command that signals its own process group keeps its code (F-621s4-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, (t) => {
+  for (const code of [0, 5]) {
+    const group = `trap : TERM; echo before; kill -TERM 0; echo after; exit ${code}`;
+    const r = gateLogged(t, ["sh", "-c", group], {});
+    assert.match(r.log, /\nbefore\nafter\n/);
+    assert.match(r.end, new RegExp(` exit ${code}$`));
+    assert.equal(r.code, code, r.stderr);
+  }
+  // Without the trap the command ends by its own signal, and that is its code.
+  assert.equal(gateLogged(t, ["sh", "-c", "kill -TERM 0"], {}).code, 143);
+});
+
+test("gate: only a record that names the docker call's code confirms it (T-621)", async (t) => {
+  const args = ["--log", "DIR", "n"];
+  for (const [status, said] of [
+    [0, null],
+    [1, null],
+    [0, 7],
+    [7, 0],
+  ]) {
+    const r = await gateRun(t, { args, results: [{ status: 0 }, { status, said }] });
+    assert.equal(r.code, EXIT_PLACE_LOST, `docker ${status}, command ${said}`);
+    assert.match(r.log.at(-1), NO_RESULT);
+    // A fill that is not confirmed keeps the command from running.
+    const fill = await gateRun(t, { results: [{ status, said }, { status: 0 }] });
+    assert.equal(fill.code, EXIT_PLACE_LOST, `fill: docker ${status}, command ${said}`);
+    assert.equal(fill.calls.length, 1);
+  }
+});
+
+test("gate: a command records its own exit code, and none while it runs (T-621)", {
+  skip: process.platform === "win32" && "needs a POSIX sh",
+}, (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "gate-record-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  provideSetsid(dir);
+  const file = join(dir, "exit");
+  writeFileSync(file, "0\n");
+  const record = (...command) =>
+    spawnSync("sh", ["-c", RECORD_SCRIPT, "record", file, ...command], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${dir}${path.delimiter}${process.env.PATH}` },
+    });
+  // The old code is gone while the command runs; its words arrive as they are.
+  const r = record("sh", "-c", 'test -e "$1" && echo stale; echo "$2"; exit 7', "x", file, "a  b*");
+  assert.equal(r.stdout, "a  b*\n");
+  assert.equal(r.status, 7);
+  assert.equal(readFileSync(file, "utf8"), "7\n");
+  assert.equal(record("no-such-program-here").status, 127);
+});
+
+test("gate: the pid's hint names a way that lets gate.mjs clean up (F-621s4-3)", () => {
+  assert.equal(stopHint(7, "linux"), "pid 7 (stop with: kill 7)");
+  assert.equal(stopHint(7, "darwin"), "pid 7 (stop with: kill 7)");
+  assert.equal(stopHint(7, "win32"), "pid 7 (stop with: Ctrl+C)");
+});
+
 test("run-check as a process ends with 1 when a link is red (F-511-6)", {
   skip: process.platform === "win32" && "a script is no program for node on Windows",
 }, (t) => {
@@ -1753,8 +2335,8 @@ test("gate gives Playwright one worker per CPU of its quota, unless a value is s
   assert.ok(exec.indexOf("PLAYWRIGHT_WORKERS=2") < exec.indexOf("c1"), "an option of exec");
 });
 
-test("gate: the command runs with the workers of the CPU quota (D-GATE-GAL-1)", (t) => {
-  const { calls } = gateRun(t, {});
+test("gate: the command runs with the workers of the CPU quota (D-GATE-GAL-1)", async (t) => {
+  const { calls } = await gateRun(t, {});
   const expected = process.env.PLAYWRIGHT_WORKERS?.trim() || String(limits.cpus);
   assert.ok(
     calls.at(-1).args.includes(`PLAYWRIGHT_WORKERS=${expected}`),
