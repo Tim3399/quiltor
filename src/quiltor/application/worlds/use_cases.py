@@ -87,6 +87,14 @@ class WorldUseCases:
         with self._observer.observe("persistence", "open_world"):
             return self._worlds.open(world_id, owner_sub)
 
+    def open_if_there(self, world_id: str, owner_sub: str) -> OpenedWorld | None:
+        """None for a world that is gone or in the trash: for the caller that is no failure."""
+        with self._observer.observe("persistence", "open_world"):
+            try:
+                return self._worlds.open(world_id, owner_sub)
+            except FileNotFoundError:
+                return None
+
     def bring_back(self, world_id: str) -> bool:
         """Whether a world whose file was put aside is at its place again. Under the lock."""
         return self._worlds.bring_back(world_id)

@@ -15,7 +15,7 @@ from quiltor.application.worlds.types import OpenedWorld
 @dataclass(slots=True)
 class MapImageSweeps:
     sweep: MapImageSweep
-    open_world: Callable[[str, str], OpenedWorld]
+    open_world: Callable[[str, str], OpenedWorld | None]
     lock: threading.Lock
     lifecycle: WorldLifecycleLocks
     logger: StructuredLogger
@@ -54,13 +54,14 @@ class MapImageSweeps:
                 return
             with self.lifecycle.looking_up(world_id), self.lock:
                 # Opened again: it may be in the trash, removed or restored by now.
-                removed = self.sweep.remove(self.open_world(world_id, owner_sub), unkept)
+                now = self.open_world(world_id, owner_sub)
+                if now is None:
+                    return
+                removed = self.sweep.remove(now, unkept)
             if removed:
                 self.logger.event(
                     "info", "storage.map_images_removed", world_id=world_id, removed=removed
                 )
-        except FileNotFoundError:
-            return
         except Exception as error:  # noqa: BLE001 -- housekeeping never ends a server
             self._failed(world_id, error)
 

@@ -884,7 +884,7 @@ def build_web_application(
         world_lifecycle=world_lifecycle,
         map_image_sweeps=MapImageSweeps(
             application.map_image_sweep,
-            application.worlds.open,
+            application.worlds.open_if_there,
             lock,
             world_lifecycle,
             observability.logger,

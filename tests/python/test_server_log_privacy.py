@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -46,6 +47,7 @@ from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.persistence.assistant_usage import ledger_path
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import (
     RestrictedFileCredentialVault,
@@ -54,6 +56,10 @@ from quiltor.infrastructure.platform.adapters.credentials import (
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
+
+MAP_IMAGE = (
+    Path(__file__).resolve().parents[2] / "distribution/assets/icons/icon.iconset/icon_128x128.png"
+)
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
 # Letters and digits only, so no field rule can turn them into "<invalid>" and hide them.
@@ -729,6 +735,31 @@ class _PrivacyServer(_LiveServer):
         with patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": "off"}):
             pdf_package.warn_if_sandbox_disabled(self.application.observability.logger)
 
+    def scenario_map_images(self) -> None:
+        """A sweep that removes an image, then one that fails with the author's text (T-631)."""
+        app = self.application
+        status, _, raw = self.request(
+            "POST", "/api/worlds/create", {"title": CANARIES["world_name"], "backupUrl": ""}
+        )
+        self.assertEqual(status, 200)
+        world_id = json.loads(raw)["world"]["id"]
+        database = app.application.worlds.paths_for(world_id).documents.database
+        app.application.place_maps.store(MAP_IMAGE.read_bytes(), database)
+        long_ago = (datetime.now() - timedelta(days=40)).isoformat()
+        with connection(database) as opened:
+            opened.execute("UPDATE place_map_images SET created_at=?", (long_ago,))
+            opened.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('map_images_watched_since',?)",
+                (long_ago,),
+            )
+        sweeps = app.map_image_sweeps
+        assert sweeps is not None
+        self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
+        sweeps.running[world_id].join(30)
+        failure = OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"])
+        with patch.object(type(sweeps.sweep), "candidates", side_effect=failure):
+            self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
+
     def scenario_damaged_copy(self):
         # A copy that is damaged and one that cannot be checked, each with the author's text
         # and a world-named path in the error: the lines carry the reason and the codes only.
@@ -852,6 +883,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_rotation",
         "scenario_start_lock",
         "scenario_staging_sweep",
+        "scenario_map_images",
         "scenario_process_locks",
         "scenario_assistant_limits",
         "scenario_assistant_usage_fold",
@@ -894,6 +926,13 @@ class ServerLogPrivacyTests(_PrivacyServer):
     def test_an_old_backup_that_stays_is_logged_without_its_name(self):
         self.scenario_backup_rotation()
         self.assertIn("backup.rotation_failed", self.events())
+        self.assert_clean()
+
+    def test_the_sweep_of_map_images_logs_numbers_and_types_only(self):
+        self.scenario_map_images()
+        self.assertLessEqual(
+            {"storage.map_images_removed", "storage.map_images_kept"}, self.events()
+        )
         self.assert_clean()
 
     def test_a_world_held_by_another_process_is_logged_without_a_traceback(self):

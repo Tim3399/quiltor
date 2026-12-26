@@ -121,6 +121,12 @@ class MapImageSweepTests(unittest.TestCase):
         trashed = {
             "chapter": {"id": "deleted", "title": "Weg", "body": "", "mapImageId": self.image},
             "deletedAt": "2026-09-19T10:00:00.000Z",
+            "treeItem": {
+                "kind": "chapter",
+                "id": "item-deleted",
+                "chapterId": "deleted",
+                "position": 1,
+            },
             "originalFolderPath": [],
         }
         self.services.documents.save(
