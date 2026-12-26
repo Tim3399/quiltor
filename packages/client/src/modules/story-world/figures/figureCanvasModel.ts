@@ -154,6 +154,7 @@ export function createJourneyFlowEdges({
   presence,
   activeMomentId,
   journeyOverlayOpen,
+  t,
 }: {
   state: FigureState;
   selected: FigureNode | null;
@@ -188,7 +189,7 @@ export function createJourneyFlowEdges({
       label: leg.to.momentId
         ? [
             timeline.find((moment) => moment.id === leg.to.momentId)?.title,
-            stopDateDiff(leg.from, leg.to, timeline, state.timeSystem).label,
+            stopDateDiff(leg.from, leg.to, timeline, t, state.timeSystem).label,
           ]
             .filter(Boolean)
             .join(" · ")

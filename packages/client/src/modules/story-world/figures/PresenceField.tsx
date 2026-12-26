@@ -98,7 +98,7 @@ export function PresenceField({
                     key={`gap-${stop.momentId ?? "base"}`}
                     className="presence-journey-duration"
                   >
-                    {stopDateDiff(stops[index - 1], stop, timeline, state.timeSystem).label}
+                    {stopDateDiff(stops[index - 1], stop, timeline, t, state.timeSystem).label}
                   </small>,
                   button,
                 ]

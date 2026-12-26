@@ -5,6 +5,7 @@ export const common = {
   name: "Name",
   unknown: "Unbekannt",
   untitled: "Ohne Titel",
+  quotedText: "„{text}“",
   toolbarMoreActions: "Weitere Aktionen",
   loading: "Lade …",
   cut: "Ausschneiden",

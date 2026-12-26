@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { type MessageKey, translateUiMessage } from "../../../i18n";
 import type { FigureNode, PresenceEntry, TimelineMoment, TimeSystem } from "../model";
 import {
   figureJourney,
@@ -12,6 +13,9 @@ import {
   resolvePresence,
   stopDateDiff,
 } from "./presence";
+
+const t = (key: MessageKey, params?: Record<string, string | number>) =>
+  translateUiMessage("de", key, params);
 
 const timeline: TimelineMoment[] = [
   { id: "before", title: "Vorher" },
@@ -252,6 +256,7 @@ describe("duration", () => {
       { placeId: "arcene", momentId: "betrayal", index: 1 },
       { placeId: "hafen", momentId: "after", index: 2 },
       datedTimeline,
+      t,
     );
     expect(diff).toEqual({ days: 3, label: "3 Tage" });
   });
@@ -262,6 +267,7 @@ describe("duration", () => {
         { placeId: "arcene", momentId: "before", index: 0 },
         { placeId: "hafen", momentId: "after", index: 2 },
         datedTimeline,
+        t,
       ).label,
     ).toBe("Dauer unbekannt");
     expect(
@@ -269,6 +275,7 @@ describe("duration", () => {
         { placeId: "arcene", index: -1 },
         { placeId: "hafen", momentId: "betrayal", index: 1 },
         datedTimeline,
+        t,
       ).label,
     ).toBe("Dauer unbekannt");
   });
@@ -278,6 +285,7 @@ describe("duration", () => {
       { placeId: "arcene", momentId: "after", index: 2 },
       { placeId: "hafen", momentId: "betrayal", index: 1 },
       datedTimeline,
+      t,
     );
     expect(diff).toEqual({ days: -3, label: "Datumsfolge unstimmig" });
   });
@@ -289,8 +297,8 @@ describe("duration", () => {
     ];
     const from = { placeId: "arcene", momentId: "from", index: 0 };
     const to = { placeId: "hafen", momentId: "to", index: 1 };
-    expect(stopDateDiff(from, to, canonical, timeSystem)).toEqual({ days: 6, label: "6 Tage" });
-    expect(stopDateDiff(from, to, canonical, { ...timeSystem, unit: "abstract" }).label).toBe(
+    expect(stopDateDiff(from, to, canonical, t, timeSystem)).toEqual({ days: 6, label: "6 Tage" });
+    expect(stopDateDiff(from, to, canonical, t, { ...timeSystem, unit: "abstract" }).label).toBe(
       "Dauer unbekannt",
     );
   });

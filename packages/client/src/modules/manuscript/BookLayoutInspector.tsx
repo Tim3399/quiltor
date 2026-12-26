@@ -163,7 +163,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             }}
           >
             <option value="6x9">6 × 9″</option>
-            <option value="5.5x8.5">5,5 × 8,5″</option>
+            <option value="5.5x8.5">{t("pageFormatDigest")}</option>
             <option value="a5">{t("pageFormatA5")}</option>
             <option value="custom">{t("customPageFormat")}</option>
           </Select>
