@@ -1,0 +1,247 @@
+"""The desktop page reaches the native bridge by the contract's names only (T-644, F-278s2-1).
+
+pywebview resolves a call from the page by exact name among the exposed functions, or else as a
+dotted attribute path on ``js_api``, private names included. These tests drive pywebview's own
+dispatcher, ``webview.util.js_bridge_call`` of the locked version, with a real
+``webview.window.Window`` that is never shown. Stand-ins record every native effect; no window,
+dialog, browser or command is started. Without pywebview (the backend suite in CI installs no
+desktop extra) the dispatcher tests skip and the sealed ``js_api`` is still checked on its own.
+"""
+
+from __future__ import annotations
+
+import base64
+import importlib.util
+import json
+import re
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import _isolation  # noqa: F401
+
+from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
+from quiltor.hosts.desktop.bridge.page import (
+    PAGE_FUNCTIONS,
+    SealedApi,
+    create_bridged_window,
+)
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCHEMA = json.loads(
+    (REPO_ROOT / "contracts" / "native-bridge" / "v1.schema.json").read_text(encoding="utf-8")
+)
+HAS_PYWEBVIEW = importlib.util.find_spec("webview") is not None
+NO_PYWEBVIEW = "pywebview is not installed (desktop extra); run with the desktop venv"
+
+# Names a page could send that are not one of the contract's functions. The first group is
+# the reviewer's probe (F-278s2-1): attribute paths through the bridge to the GUI module.
+REFUSED_NAMES = (
+    "_window.gui.os.system",
+    "_window.gui.os.getcwd",
+    "_window.gui.webbrowser.open",
+    "_window.evaluate_js",
+    "_window.load_url",
+    "_window.destroy",
+    "_window.create_file_dialog",
+    "_window",
+    "_open_code",
+    "_save_file",
+    "_directory",
+    "_capabilities",
+    "attach",
+    "choose_path",
+    "invoke.__globals__.clear",
+    "invoke.__call__",
+    "__class__",
+    "__class__.__name__",
+    "__class__.__init__",
+    "__dict__",
+    "__init__",
+    "__getattribute__",
+    "__reduce_ex__",
+    "__dir__",
+    "INVOKE",
+    "Invoke",
+    "invoke ",
+    ".invoke",
+    "invoke.",
+    "",
+)
+
+
+def _schema_operations() -> set[str]:
+    operation = SCHEMA["$defs"]["request"]["properties"]["operation"]
+    return {operation["const"]} if "const" in operation else set(operation["enum"])
+
+
+class _Inline:
+    """pywebview's Thread, run in place so every effect has happened when the call returns."""
+
+    def __init__(self, target, args=(), kwargs=None, **_ignored):
+        self._target = target
+        self._args = args
+        self._kwargs = kwargs or {}
+
+    def start(self) -> None:
+        self._target(*self._args, **self._kwargs)
+
+
+class SealedApiTests(unittest.TestCase):
+    """What pywebview's attribute walk finds on the window's js_api: nothing."""
+
+    def test_no_name_resolves_on_the_sealed_api(self):
+        sealed = SealedApi()
+        for name in (*REFUSED_NAMES, *PAGE_FUNCTIONS):
+            first = name.split(".")[0]
+            with self.subTest(name=name):
+                self.assertIsNone(getattr(sealed, first, None))
+
+    def test_the_sealed_api_lists_nothing(self):
+        self.assertEqual(dir(SealedApi()), [])
+
+
+@unittest.skipUnless(HAS_PYWEBVIEW, NO_PYWEBVIEW)
+class PywebviewDispatcherTests(unittest.TestCase):
+    """pywebview's js_bridge_call against the window that create_bridged_window builds."""
+
+    def setUp(self):
+        from webview import util
+        from webview.window import Window
+
+        self.util = util
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.home = Path(folder.name)
+        self.effects: list[tuple[str, tuple[Any, ...]]] = []
+        self.answers: list[str] = []
+
+        capabilities = MagicMock()
+        capabilities.is_available.return_value = True
+        self.bridge = NativeBridge(capabilities, directory=self.home)
+
+        def window_factory(*args: Any, **kwargs: Any) -> Any:
+            return Window("master", *args, **kwargs)
+
+        self.window = create_bridged_window(
+            window_factory, self.bridge, "Quiltor", "http://127.0.0.1:8000/"
+        )
+        # What Window._initialize sets at webview.start(): the platform module, which imports
+        # os and webbrowser at module level. Stand-ins record instead of acting.
+        self.window.gui = SimpleNamespace(
+            os=SimpleNamespace(
+                system=self._record("os.system"), getcwd=self._record("os.getcwd")
+            ),
+            webbrowser=SimpleNamespace(open=self._record("webbrowser.open")),
+        )
+        self.window.evaluate_js = lambda script, *a, **k: self.answers.append(script)
+        self.window.load_url = self._record("window.load_url")
+        self.window.destroy = self._record("window.destroy")
+        self.window.create_file_dialog = self._record("window.create_file_dialog")
+        self.bridge.choose_path = self._record("bridge.choose_path")
+        thread = patch.object(util, "Thread", _Inline)
+        thread.start()
+        self.addCleanup(thread.stop)
+
+    def _record(self, label: str):
+        def stand_in(*args: Any, **_kwargs: Any) -> None:
+            self.effects.append((label, args))
+
+        return stand_in
+
+    def _page_calls(self, name: str, params: list[Any]) -> None:
+        self.util.js_bridge_call(self.window, name, params, "probe")
+
+    def _answer(self) -> dict[str, Any]:
+        self.assertEqual(len(self.answers), 1, self.answers)
+        match = re.search(r"\(\{value: '(.*)'\}\)$", self.answers[0], re.DOTALL)
+        self.assertIsNotNone(match, self.answers[0])
+        assert match is not None
+        return json.loads(match.group(1).replace("\\'", "'").replace("\\\\", "\\"))
+
+    def test_names_outside_the_contract_are_refused_before_anything_runs(self):
+        for name in REFUSED_NAMES:
+            self.effects.clear()
+            self.answers.clear()
+            with self.subTest(name=name):
+                with self.assertLogs("pywebview", "ERROR") as logged:
+                    self._page_calls(name, ["id -un"])
+                self.assertEqual(logged.output, [f"ERROR:pywebview:Function {name}() does not exist"])
+                self.assertEqual(self.effects, [], "a native stand-in ran")
+                self.assertEqual(self.answers, [], "the page got an answer")
+
+    def test_the_page_is_offered_exactly_the_contract_functions(self):
+        scripts: list[str] = []
+        self.window.run_js = scripts.append
+        self.util.inject_pywebview("gtk", self.window)
+        self.assertTrue(self.window.events.loaded.wait(10), "pywebview never finished its object")
+
+        listed = [
+            json.loads(match)
+            for script in scripts
+            for match in re.findall(r'\{"func": "[^"]*", "params": \[[^\]]*\]\}', script)
+        ]
+        self.assertEqual(listed, [{"func": INVOKE, "params": ["request"]}])
+        self.assertEqual(PAGE_FUNCTIONS, (INVOKE,))
+        self.assertEqual(sorted(self.window._functions), [INVOKE])
+        self.assertIsInstance(self.window._js_api, SealedApi)
+        self.assertIs(self.bridge._window, self.window)
+
+    def test_every_contract_operation_is_answered_through_the_dispatcher(self):
+        def choose(name: str) -> str:
+            self.effects.append(("bridge.choose_path", (name,)))
+            return str(self.home / name)
+
+        self.bridge.choose_path = choose
+        for operation in sorted(_schema_operations()):
+            self.answers.clear()
+            with self.subTest(operation=operation):
+                self._page_calls(
+                    INVOKE,
+                    [{"version": BRIDGE_VERSION, "id": "op", "operation": operation, "payload": {}}],
+                )
+                error = self._answer().get("error") or {}
+                self.assertNotEqual(error.get("code"), "native_bridge.unsupported_operation")
+
+    def test_file_save_works_through_the_dispatcher(self):
+        target = self.home / "Kapitel.md"
+
+        def choose(name: str) -> str:
+            self.effects.append(("bridge.choose_path", (name,)))
+            return str(target)
+
+        self.bridge.choose_path = choose
+        request = {
+            "version": BRIDGE_VERSION,
+            "id": "file-save-7",
+            "operation": FILE_SAVE,
+            "payload": {
+                "name": "Kapitel.md",
+                "content": base64.b64encode(b"# Kapitel\n").decode("ascii"),
+                "encoding": "base64",
+            },
+        }
+
+        self._page_calls(INVOKE, [request])
+
+        self.assertEqual(
+            self._answer(),
+            {"version": 1, "id": "file-save-7", "ok": True, "result": {"status": "saved"}},
+        )
+        self.assertEqual(self.effects, [("bridge.choose_path", ("Kapitel.md",))])
+        self.assertEqual(target.read_bytes(), b"# Kapitel\n")
+
+    def test_an_unknown_operation_is_answered_with_a_structured_refusal(self):
+        self._page_calls(
+            INVOKE,
+            [{"version": BRIDGE_VERSION, "id": "x", "operation": "shell.run", "payload": {}}],
+        )
+        self.assertEqual(self._answer()["error"]["code"], "native_bridge.unsupported_operation")
+        self.assertEqual(self.effects, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

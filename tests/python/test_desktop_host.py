@@ -63,27 +63,31 @@ class PywebviewDownloadTests(unittest.TestCase):
         self.assertEqual(len(webview.settings), 3)
 
     def test_the_bridge_is_handed_to_the_window(self):
-        create_window = next(
-            node
-            for node in ast.walk(_main_function())
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr == "create_window"
-        )
-        self.assertIn("js_api", [keyword.arg for keyword in create_window.keywords])
-
-    def test_the_bridge_learns_its_window(self):
-        attached = next(
+        # create_bridged_window attaches the bridge and exposes only the contract's functions
+        # (T-644); test_desktop_bridge_page drives what it builds through pywebview.
+        bridged = next(
             (
                 node
                 for node in ast.walk(_main_function())
                 if isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "attach"
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "create_bridged_window"
             ),
             None,
         )
-        self.assertIsNotNone(attached, "main() never calls NativeBridge.attach()")
+        self.assertIsNotNone(bridged, "main() never calls create_bridged_window()")
+        assert bridged is not None
+        self.assertEqual(ast.unparse(bridged.args[0]), "webview.create_window")
+        self.assertEqual(ast.unparse(bridged.args[1]), "native_bridge")
+
+    def test_main_hands_pywebview_no_js_api_of_its_own(self):
+        keywords = [
+            keyword.arg
+            for node in ast.walk(_main_function())
+            if isinstance(node, ast.Call)
+            for keyword in node.keywords
+        ]
+        self.assertNotIn("js_api", keywords)
 
 
 class NativeBridgeTests(unittest.TestCase):
