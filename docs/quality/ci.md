@@ -205,9 +205,10 @@ key names image and Playwright version and why there is no fallback key.
 
 The cache therefore does not reach every run. A run restores an entry that a run of its own ref, of
 its pull request's base branch or of `main` saved, under exactly its key; a new image version is a
-new key. A pull request that was green earlier on the same image survives an outage. A pull request
-opened during one, and any ref right after an image roll-out, is red as before. `release-gate` in
-release.yml and layout-audit.yml run the same script without restoring a cache.
+new key. So a pull request opened during an outage is green whenever `main` holds an entry under its
+key, or its base branch does. Right after an image roll-out no ref holds one, and a run is red as
+before. `release-gate` in release.yml and layout-audit.yml run the same script without restoring a
+cache.
 
 `workflow_contract.py` fails if test.yml uses `actions/cache` for anything but the apt
 packages, or any `cache:` other than npm; adding one means measuring it first and changing that

@@ -895,6 +895,15 @@ def validate_linux_playwright_install(sources: dict[Path, str], script: str | No
     """
 
     for path, source in sources.items():
+        # The steps above are compared one by one; a second restore step or another folder would
+        # pass beside them, so neither word may appear anywhere outside a comment.
+        if path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS:
+            widened = re.search(r"^[^#\n]*\b(restore-keys|QUILTOR_APT_CACHE)\b", source, re.MULTILINE)
+            if widened:
+                raise WorkflowContractError(
+                    f"{path.name} must not set {widened.group(1)}: the apt package cache has one "
+                    "folder and no fallback key"
+                )
         for name, job in _job_blocks(source):
             if (
                 path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS

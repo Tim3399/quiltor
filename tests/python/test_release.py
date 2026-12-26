@@ -1561,6 +1561,35 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_linux_playwright_install(mutated, script)
 
+        run = "        run: bash tools/dev/playwright-linux.sh\n"
+
+        def second_restore(source):
+            fallback = r"\g<0>\g<0>          restore-keys: apt-debs-v2-\n"
+            return restore.sub(fallback, source, 1)
+
+        def folder_on_the_step(source):
+            env = "        env:\n          QUILTOR_APT_CACHE: /tmp/apt\n"
+            return source.replace(run, env + run, 1)
+
+        def folder_on_the_job(source):
+            at = source.rindex("    steps:\n", 0, source.index(run))
+            return source[:at] + "    env:\n      QUILTOR_APT_CACHE: /tmp/apt\n" + source[at:]
+
+        for path in (TEST_WORKFLOW, baselines):
+            for label, change, word in (
+                ("a second restore step", second_restore, "restore-keys"),
+                ("another folder on the install step", folder_on_the_step, "QUILTOR_APT_CACHE"),
+                ("another folder on the job", folder_on_the_job, "QUILTOR_APT_CACHE"),
+            ):
+                with self.subTest(mutation=label, workflow=path.name):
+                    with self.assertRaisesRegex(
+                        workflow_contract.WorkflowContractError,
+                        f"{re.escape(path.name)} must not set {word}",
+                    ):
+                        workflow_contract.validate_linux_playwright_install(
+                            changed(path, change), script
+                        )
+
         for label, original, replacement in (
             ("dead cache branch", "  if has_cache; then\n", "  if false; then\n"),
             ("never a cache", 'compgen -G "$CACHE_DIR/*.deb" >/dev/null', "false"),
@@ -1577,8 +1606,13 @@ class WorkflowBoundaryTests(unittest.TestCase):
                         sources, script.replace(original, replacement, 1)
                     )
 
-    def test_a_run_that_keeps_no_package_of_a_full_archive_still_installs_the_browser(self):
-        # F-257s1-4: `ls | head` under pipefail ended the script with 141.
+    def _run_linux_install(self, *, on_image: int, downloaded: tuple[str, ...] = ()):
+        """
+        Run playwright-linux.sh against a fake apt archive; return the run and what it kept.
+
+        The stubbed apt leaves `downloaded` there with an old time stamp, as apt does with the
+        Last-Modified time of the mirror.
+        """
         bash = find_bash()
         if bash is None:
             self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
@@ -1590,15 +1624,17 @@ class WorkflowBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "archives").mkdir()
-            for number in range(2000):
+            for number in range(on_image):
                 name = f"already-on-the-image-with-a-long-name-{number}_1.2.3_amd64.deb"
                 (root / "archives" / name).touch()
             script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
             script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
             (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
-            # sudo runs what only reads or copies; apt's configuration and apt itself are skipped.
+            apt = "".join(f"touch -t 200001010000 archives/{name}; " for name in downloaded)
+            # sudo runs what only reads or copies; apt's configuration is skipped, apt is faked.
             stubs = (
-                'sudo() { case "$1" in tee) cat >/dev/null ;; env) return 0 ;; *) "$@" ;; esac; }\n'
+                'sudo() { case "$1" in tee) cat >/dev/null ;; '
+                f'env) {apt}return 0 ;; *) "$@" ;; esac; }}\n'
                 'npx() { echo "browser: $*"; }\n'
                 "export -f sudo npx\n"
                 "QUILTOR_APT_CACHE=cache bash install.sh\n"
@@ -1606,9 +1642,23 @@ class WorkflowBoundaryTests(unittest.TestCase):
             run = subprocess.run(
                 [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
             )
-        self.assertIn("Kept 0 packages", run.stdout)
+            kept = sorted(path.name for path in (root / "cache").glob("*.deb"))
         self.assertEqual(run.returncode, 0, run.stdout[-500:] + run.stderr[-500:])
         self.assertIn("browser: playwright install chromium", run.stdout)
+        return run, kept
+
+    def test_a_run_keeps_the_packages_apt_downloaded_whatever_their_time_stamp(self):
+        # F-257s2-1: `find -newer` kept nothing, because apt stamps a file with the mirror's time.
+        downloaded = ("libasound2_1.2_amd64.deb", "libnss3_3.9_amd64.deb", "xvfb_21.1_amd64.deb")
+        run, kept = self._run_linux_install(on_image=2, downloaded=downloaded)
+        self.assertIn("Kept 3 packages", run.stdout)
+        self.assertEqual(kept, sorted(downloaded))
+
+    def test_a_run_that_keeps_no_package_of_a_full_archive_still_installs_the_browser(self):
+        # F-257s1-4: `ls | head` under pipefail ended the script with 141.
+        run, kept = self._run_linux_install(on_image=2000)
+        self.assertIn("Kept 0 packages", run.stdout)
+        self.assertEqual(kept, [])
 
     def test_linux_browser_jobs_never_save_an_empty_apt_package_cache(self):
         # An empty entry blocked its key for good: the first run kept 0 packages (D-257-F1).
