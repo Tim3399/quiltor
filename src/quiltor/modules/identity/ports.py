@@ -91,6 +91,11 @@ class IdentityGateway(Protocol):
 
     def get_session(self, session_id: str | None) -> SessionData | None: ...
 
+    def check_token_answer(self, tokens: dict[str, Any]) -> None:
+        """Raise ValueError or OverflowError for a token answer `store_session_tokens`
+        would refuse. Needs no session and changes none."""
+        ...
+
     def store_session_tokens(
         self,
         session_id: str,
