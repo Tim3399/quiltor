@@ -78,6 +78,16 @@ describe("the map edge hint", () => {
     expect(view.result.current.mapEdgeReached).toBe(false);
   });
 
+  it("sets the floor at the sheet, and never above life size (T-623)", () => {
+    const view = mount();
+    act(() => view.result.current.onSurfaceResize({ width: 500, height: 400 }));
+    expect(view.result.current.minZoom).toBe(0.5);
+    // Surface 1440 x 778 over the 1000 x 1000 sheet: wider than the sheet, not as tall. Filling
+    // it would take a zoom of 1.44, but the view opens at 1 and the floor must not exceed that.
+    act(() => view.result.current.onSurfaceResize({ width: 1440, height: 778 }));
+    expect(view.result.current.minZoom).toBe(1);
+  });
+
   it("keeps the minimap's strip free in a fit only once the view is released from the map (T-572)", () => {
     const matchMedia = window.matchMedia;
     // A desktop-wide canvas with a pointer: the minimap is shown.
