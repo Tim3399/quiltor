@@ -453,12 +453,10 @@ jobs:
       - name: Block the Ubuntu archives (test of the apt cache)
         if: inputs.block_ubuntu_mirror
         run: |
-          sudo tee -a /etc/hosts >/dev/null <<'HOSTS'
-          127.0.0.1 archive.ubuntu.com
-          127.0.0.1 azure.archive.ubuntu.com
-          127.0.0.1 security.ubuntu.com
-          127.0.0.1 ports.ubuntu.com
-          HOSTS
+          sudo tee /etc/apt/apt.conf.d/98quiltor-block >/dev/null <<'CONF'
+          Acquire::http::Proxy "http://127.0.0.1:9/";
+          Acquire::https::Proxy "http://127.0.0.1:9/";
+          CONF
       - name: Install Chromium
         run: bash tools/dev/playwright-linux.sh
       # An empty entry would block its key for good (entries are immutable), so the cache is
@@ -594,12 +592,10 @@ jobs:
       - name: Block the Ubuntu archives (test of the apt cache)
         if: inputs.block_ubuntu_mirror
         run: |
-          sudo tee -a /etc/hosts >/dev/null <<'HOSTS'
-          127.0.0.1 archive.ubuntu.com
-          127.0.0.1 azure.archive.ubuntu.com
-          127.0.0.1 security.ubuntu.com
-          127.0.0.1 ports.ubuntu.com
-          HOSTS
+          sudo tee /etc/apt/apt.conf.d/98quiltor-block >/dev/null <<'CONF'
+          Acquire::http::Proxy "http://127.0.0.1:9/";
+          Acquire::https::Proxy "http://127.0.0.1:9/";
+          CONF
       - name: Install Chromium
         run: bash tools/dev/playwright-linux.sh
       # An empty entry would block its key for good (entries are immutable), so the cache is

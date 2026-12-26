@@ -809,12 +809,10 @@ APT_BLOCK_STEP = (
     "      - name: Block the Ubuntu archives (test of the apt cache)\n"
     "        if: inputs.block_ubuntu_mirror\n"
     "        run: |\n"
-    "          sudo tee -a /etc/hosts >/dev/null <<'HOSTS'\n"
-    "          127.0.0.1 archive.ubuntu.com\n"
-    "          127.0.0.1 azure.archive.ubuntu.com\n"
-    "          127.0.0.1 security.ubuntu.com\n"
-    "          127.0.0.1 ports.ubuntu.com\n"
-    "          HOSTS\n"
+    "          sudo tee /etc/apt/apt.conf.d/98quiltor-block >/dev/null <<'CONF'\n"
+    '          Acquire::http::Proxy "http://127.0.0.1:9/";\n'
+    '          Acquire::https::Proxy "http://127.0.0.1:9/";\n'
+    "          CONF\n"
 )
 PLAYWRIGHT_LINUX_CACHE_EVIDENCE = (
     "  'APT::Keep-Downloaded-Packages \"true\";' |\n",

@@ -1511,7 +1511,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
             r"      - name: Restore the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
         )
         block = re.compile(
-            r"      - name: Block the Ubuntu archives.*?          HOSTS\n", re.DOTALL
+            r"      - name: Block the Ubuntu archives.*?          CONF\n", re.DOTALL
         )
 
         def changed(path, change):

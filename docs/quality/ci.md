@@ -185,11 +185,13 @@ are immutable, so that entry blocked its key for good and the key got the `v2`. 
 kept `.deb` files and the save step runs only when there is at least one; an empty cache is never
 saved (`workflow_contract.py` holds both). When apt fails in the first attempt and
 the directory holds packages, the script installs them with `dpkg` without a network: the same
-files as before, so the same fonts and the same rendering. Without a cache it switches the mirror
-as before. To test it, start test.yml by hand with `block_ubuntu_mirror`: that blocks the Ubuntu
-archives in `/etc/hosts` of the Linux browser jobs, and the log must show "installing the packages
-of the cache". A normal run on the same image and Playwright version has to have saved the cache
-first.
+files as before, so the same fonts and the same rendering. `dpkg` takes them one by one, so it
+runs with `--auto-deconfigure`: a newer library pair installs over the image's older one (run
+51960139558). Without a cache the script switches the mirror as before. To test it, start test.yml
+by hand with `block_ubuntu_mirror`: that points apt in the Linux browser jobs at a proxy nobody
+listens on, so no mirror answers, whatever it is called, and every job's log must show "installing
+the packages of the cache". A normal run on the same image and Playwright version has to have saved
+the cache first.
 
 Two more caches were built and taken out again, because the numbers above do not carry them:
 
