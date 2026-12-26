@@ -227,6 +227,22 @@ function validate(instance, schema, sourcePath, at = "$") {
   return errors;
 }
 
+// A differential case as the runtimes build it: the base fixture with one value set or removed.
+// "$special" values stand for what JSON cannot write.
+function differentialCandidate(base, { operation, path, value }) {
+  const candidate = structuredClone(base);
+  const parts = path
+    .slice(1)
+    .split("/")
+    .map((part) => part.replaceAll("~1", "/").replaceAll("~0", "~"));
+  const key = parts.pop();
+  const parent = parts.reduce((node, part) => node[part], candidate);
+  if (operation === "remove") delete parent[key];
+  else if (value?.$special === "astral") parent[key] = "\u{1F600}".repeat(value.count);
+  else parent[key] = value;
+  return candidate;
+}
+
 function inspectReferences(node, sourcePath, location = "$") {
   if (!node || typeof node !== "object") return;
   if (typeof node.$ref === "string") {
@@ -402,6 +418,16 @@ try {
                   display(fixturePath),
                   "differential baseFixture must be registered on the same contract",
                 );
+              }
+              // What the runtimes accept, the published schema accepts too. Not the reverse:
+              // the schema says less than the decoders.
+              const base = parseJson(contractPath(value.baseFixture, `${label} baseFixture`));
+              for (const item of value.cases ?? []) {
+                if (item.expect !== "accept") continue;
+                const candidate = differentialCandidate(base, item);
+                validate(candidate, schema, schemaPath).forEach((error) => {
+                  fail(`${display(fixturePath)} ${item.id}`, error);
+                });
               }
             } catch (error) {
               fail(display(fixturePath), error.message);

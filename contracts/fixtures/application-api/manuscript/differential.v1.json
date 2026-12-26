@@ -114,6 +114,13 @@
       "expect": "reject"
     },
     {
+      "id": "book-layout-line-terminator-scene-symbol",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "*\n",
+      "expect": "accept"
+    },
+    {
       "id": "book-layout-extension",
       "operation": "set",
       "path": "/payload/bookLayout/futureField",
