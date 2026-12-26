@@ -729,11 +729,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # Only on a file that is actually being sent: an error page or a redirect
             # must not be remembered as if it were the asset.
             cache_control = getattr(self, "_static_cache_control", None)
+            cookies = getattr(self, "_pending_cookies", None) or []
             if cache_control is not None and self._response_status in (200, 304):
+                if cookies:
+                    # The file is the same for everyone, its session cookie is not: a shared
+                    # cache must not keep this answer for the next reader (T-384).
+                    cache_control = f"private, {cache_control.removeprefix('public, ')}"
                 self.send_header("Cache-Control", cache_control)
             # Any Set-Cookie headers queued by the auth routes ride along on whatever
             # response actually gets sent (send_json/send_pdf/redirect/static fallback).
-            for key, value in getattr(self, "_pending_cookies", None) or []:
+            for key, value in cookies:
                 self.send_header(key, value)
             # On every answer, whichever path wrote it, so the id a user reports can
             # always be found in the log -- even for a redirect or a static file.
