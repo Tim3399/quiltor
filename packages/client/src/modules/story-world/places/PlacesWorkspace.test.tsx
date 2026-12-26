@@ -998,8 +998,8 @@ describe("active expanded map chrome", () => {
   });
 
   it("fits a level held to its map across the whole canvas, with no strip kept for the minimap (T-572)", async () => {
-    // The map's sheet is the world and fills the canvas: a strip kept free below it slid the
-    // sheet up and showed its lower edge. The test environment reports a wide desktop canvas.
+    // The map's sheet is the world: a strip kept free below it slid the sheet up and showed
+    // its lower edge. The test environment reports a wide desktop canvas.
     flowInstance.fitView.mockClear();
     render(
       <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={vi.fn()} />,
