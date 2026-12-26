@@ -51,33 +51,6 @@
   padding: var(--spacing-regular-wide);
 }
 
-/* Deprecated structural aliases retained until UtilitySheet consumers migrate to SheetHeader/Body. */
-.utility-sheet {
-  height: 100%;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
-.utility-sheet > header {
-  min-height: var(--toolbar-regular);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 var(--spacing-regular-wide);
-  border-bottom: 1px solid var(--line);
-}
-
-.utility-sheet > header h2 {
-  margin: 0;
-  font: 600 var(--font-size-section-title) var(--prose);
-}
-
-.utility-sheet-content {
-  min-height: 0;
-  overflow: auto;
-  padding: var(--spacing-regular-wide);
-}
-
 @keyframes ui-sheet-in {
   from {
     transform: translateX(100%);

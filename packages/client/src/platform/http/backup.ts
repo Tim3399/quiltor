@@ -1,17 +1,12 @@
-import {
-  ApplicationGatewayError,
-  type BackupGateway,
-  type BackupLoginStart,
-  type BackupLoginStatus,
-} from "../application";
+import type { BackupGateway, BackupLoginStart, BackupLoginStatus } from "../application";
 import type { BackupStatusWireV1 } from "../contracts/v1/backup";
 import { decodeBackupStatusV1 } from "../contracts/v1/backup";
 import { decodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { currentMessages } from "./locale";
 import {
   type HttpApplicationState,
+  invalidResponse,
   postJson,
   requestJson,
   withWorldBody,
@@ -22,7 +17,7 @@ function backupStatus(value: unknown) {
   try {
     return decodeBackupStatusV1(value);
   } catch {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
 }
 
@@ -43,7 +38,7 @@ function snapshotResult(value: unknown) {
       (!Array.isArray(wire.warnings) ||
         wire.warnings.some((warning) => warning !== "backup.transfer_status_failed")))
   ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
   return {
     ok: true as const,
@@ -72,7 +67,7 @@ function storageLocation(value: unknown) {
     storage.scope !== "application-host" ||
     storage.canOpenFolder !== false
   ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
   return {
     ok: true as const,
@@ -103,7 +98,7 @@ function backupPreview(value: unknown) {
       },
     };
   } catch {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
 }
 
@@ -115,7 +110,7 @@ function restoreResult(value: unknown) {
       (!Array.isArray(wire.warnings) ||
         wire.warnings.some((warning) => warning !== "backup.mirror_failed")))
   ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
   return {
     ok: true as const,

@@ -1,5 +1,5 @@
 import { ListboxSelect } from "../../design";
-import { GRAPH_EDGE_COLORS, type GraphEdgeColor } from "./edgeColor";
+import { GRAPH_EDGE_COLORS, type GraphEdgeColor } from "../../shared";
 import "./GraphEdgeAppearanceSelect.css";
 import "./GraphEdgeColorSelect.css";
 

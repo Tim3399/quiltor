@@ -11,13 +11,13 @@ import {
   Toast,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { shortcut } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
 import { GraphEdgeInspector, graphEdgeLineStyle, graphRelationshipKind } from "../../graph";
 import type { Manuscript } from "../../manuscript";
 import type { FigureEdge, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { timelineMomentUsageText } from "../timeline/MomentHeader";
 import { insertTimelineMoment, removeTimelineMoment } from "../timeline/order";
 import { chaptersUsingTimelineMoment } from "../timeline/TimelineWorkspace";
@@ -29,6 +29,7 @@ import { prunePresence } from "./presence";
 import {
   patchRelationship,
   relationshipConflicts,
+  relationshipInspectorLabels,
   relationshipLabelEditor,
   resolveRelationship,
 } from "./relationships";
@@ -362,27 +363,10 @@ function FigureWorkspaceInner({
                       />
                     }
                     labels={{
-                      title: t("relationship"),
+                      ...relationshipInspectorLabels(t),
                       label: t("nameRelationship"),
                       labelPlaceholder: t("nameRelationship"),
-                      directed: t("directed"),
                       reverse: t("reverseDirection"),
-                      conflict: t("relationConflict"),
-                      lineStyle: t("edgeLineStyle"),
-                      lineStyleOptions: {
-                        solid: t("edgeLineSolid"),
-                        dashed: t("edgeLineDashed"),
-                        dotted: t("edgeLineDotted"),
-                      },
-                      color: t("edgeColor"),
-                      colorOptions: {
-                        auto: t("edgeColorAuto"),
-                        ink: t("edgeColorInk"),
-                        gold: t("edgeColorGold"),
-                        rose: t("edgeColorRose"),
-                        moss: t("edgeColorMoss"),
-                        blue: t("edgeColorBlue"),
-                      },
                     }}
                     labelPlaceholder={selectedEdgeLabel.inherited || t("nameRelationship")}
                     toggleConflict={toggleEdgeConflict}
@@ -484,7 +468,7 @@ function FigureWorkspaceInner({
         <ConfirmDialog
           title={t("deleteElement")}
           description={t("deleteElementDescription").replace("{name}", selected.name)}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteElement")}
@@ -496,7 +480,7 @@ function FigureWorkspaceInner({
         <ConfirmDialog
           title={t("deleteMoment")}
           description={t("deleteTimeMomentDescription").replace("{title}", deleteMoment.title)}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteMoment")}

@@ -1,28 +1,20 @@
-import {
-  ApplicationGatewayError,
-  type CloudSyncStatus,
-  type SynchronizationGateway,
-  type SyncTarget,
-} from "../application";
+import { isRecord } from "../../shared/isRecord";
+import type { CloudSyncStatus, SynchronizationGateway, SyncTarget } from "../application";
 import { decodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { currentMessages } from "./locale";
 import {
   type HttpApplicationState,
+  invalidResponse,
   postJson,
   requestJson,
   withWorldBody,
   withWorldQuery,
 } from "./request";
 
-function invalid(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
-}
-
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) invalidResponse();
+  return value;
 }
 
 const digest = (value: unknown): value is string =>
@@ -54,7 +46,7 @@ function decodeCloudSyncStatus(value: unknown): CloudSyncStatus {
     (!wire.configured && wire.state !== "unconfigured") ||
     (wire.configured && wire.state === "unconfigured")
   )
-    invalid();
+    invalidResponse();
   if (wire.account !== undefined) {
     const account = record(wire.account);
     if (
@@ -65,7 +57,7 @@ function decodeCloudSyncStatus(value: unknown): CloudSyncStatus {
       (account.limitBytes !== null && !count(account.limitBytes)) ||
       !date(account.deleteAfter)
     )
-      invalid();
+      invalidResponse();
   }
   return wire as CloudSyncStatus;
 }
@@ -82,7 +74,7 @@ function decodeSyncTarget(value: unknown): SyncTarget {
     wire.backupUrl !== (wire.worldUrl || wire.operatorUrl) ||
     wire.source !== (wire.worldUrl ? "world" : wire.operatorUrl ? "operator" : "none")
   )
-    invalid();
+    invalidResponse();
   return {
     ok: true,
     backupUrl: wire.backupUrl as string,
@@ -106,7 +98,7 @@ export function createSynchronizationHttpGateway(
         wire.generation === 0 ||
         !digest(wire.snapshotId)
       )
-        invalid();
+        invalidResponse();
       const documents = record(wire.documents);
       try {
         return {
@@ -120,7 +112,7 @@ export function createSynchronizationHttpGateway(
           },
         };
       } catch {
-        return invalid();
+        return invalidResponse();
       }
     },
     target: async () =>
@@ -137,7 +129,7 @@ export function createSynchronizationHttpGateway(
           (!Array.isArray(wire.warnings) ||
             wire.warnings.some((warning) => warning !== "sync.state_not_saved")))
       )
-        invalid();
+        invalidResponse();
       return {
         ok: true,
         status: decodeCloudSyncStatus(wire.status),

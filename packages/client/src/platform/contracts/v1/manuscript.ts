@@ -1,4 +1,5 @@
 import type { Manuscript } from "../../../modules/manuscript";
+import { isUtf16Boundary } from "../../../shared/utf16";
 import { type BookLayoutWireV1, cloneBookLayoutV1, validateBookLayoutV1 } from "./bookLayout";
 import {
   type DecodedDocumentV1,
@@ -241,13 +242,6 @@ function cloneImportSource(
 }
 
 /** V1 editor offsets are UTF-16 code units and may not split a surrogate pair. */
-function isUtf16Boundary(text: string, offset: number): boolean {
-  if (offset <= 0 || offset >= text.length) return true;
-  const before = text.charCodeAt(offset - 1);
-  const after = text.charCodeAt(offset);
-  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
-}
-
 function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV1 {
   const payload = wireRecord(value, path);
   const canonicalImportSource =

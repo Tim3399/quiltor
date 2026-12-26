@@ -8,16 +8,14 @@ import {
   Disclosure,
   EmptyState,
   IRREVERSIBLE_HOLD_MS,
-  Sheet,
   SheetBody,
-  SheetHeader,
 } from "../../design";
 import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
   type OutcomeTracking,
   quiltorClient,
-  RestoreKeys,
+  type RestoreKeys,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
 import { isChapterInBook } from "../manuscript";
@@ -37,29 +35,22 @@ function excerpt(body: string): string {
 }
 
 export function BackupDialog({
-  onClose,
   flush,
   onDocumentsReplaced,
-  embedded = false,
   onBusyChange,
-  restoreKeys: hostKeys,
+  restoreKeys,
   outcome,
 }: {
-  onClose: () => void;
   flush: () => Promise<void>;
-  /** Body only, without the sheet and its header: the versions dialog hosts it as a tab. */
-  embedded?: boolean;
   /** Reports a running or just finished restore, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
-  /** Kept by the versions dialog when it hosts this one, so a change of tab keeps them. */
-  restoreKeys?: RestoreKeys;
+  /** Kept by the versions dialog, so a change of tab keeps them. */
+  restoreKeys: RestoreKeys;
   /** What is known after a restore or sync without a confirmation (T-447). */
   outcome?: OutcomeTracking;
 }) {
-  const [ownKeys] = useState(() => new RestoreKeys());
-  const restoreKeys = hostKeys ?? ownKeys;
   const { t } = useI18n();
   const [items, setItems] = useState<BackupItem[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -183,16 +174,28 @@ export function BackupDialog({
   const setAsideCount =
     manuscript?.chapters.filter((chapter) => !isChapterInBook(chapter)).length ?? 0;
 
-  const content = (
-    <div className={embedded ? undefined : "utility-sheet"}>
-      {!embedded && (
-        <SheetHeader
-          title={t("backups")}
-          closeLabel={t("closeDialog")}
-          onClose={restoring || restoreWarning ? () => undefined : onClose}
-        />
-      )}
-      <SheetBody className="utility-sheet-content">
+  // Inside the tab the dialog would sit in the sheet, which a modal on top makes inert.
+  const confirm = restoreTarget && (
+    <ConfirmDialog
+      title={t("restoreBackup")}
+      description={t("restoreConfirmDescription")}
+      closeLabel={t("closeDialog")}
+      cancelLabel={t("cancel")}
+      confirmLabel={t("restoreBackup")}
+      confirmation="hold"
+      holdDurationMs={IRREVERSIBLE_HOLD_MS}
+      holdLabels={{
+        accessible: t("holdAriaLabel", { label: t("restoreBackup") }),
+        idle: t("holdToConfirm", { label: t("restoreBackup") }),
+        active: t("keepHolding"),
+      }}
+      onConfirm={() => void restore()}
+      onClose={() => setRestoreTarget(null)}
+    />
+  );
+  return (
+    <>
+      <SheetBody>
         {storage?.intervalSeconds !== undefined && storage.keep !== undefined && (
           <p className="muted">
             {t("backupAutoSentence", {
@@ -332,42 +335,7 @@ export function BackupDialog({
           </section>
         </div>
       </SheetBody>
-    </div>
-  );
-  // Inside the tab the dialog would sit in the sheet, which a modal on top makes inert.
-  const confirm = restoreTarget && (
-    <ConfirmDialog
-      title={t("restoreBackup")}
-      description={t("restoreConfirmDescription")}
-      closeLabel={t("closeDialog")}
-      cancelLabel={t("cancel")}
-      confirmLabel={t("restoreBackup")}
-      confirmation="hold"
-      holdDurationMs={IRREVERSIBLE_HOLD_MS}
-      holdLabels={{
-        accessible: t("holdAriaLabel", { label: t("restoreBackup") }),
-        idle: t("holdToConfirm", { label: t("restoreBackup") }),
-        active: t("keepHolding"),
-      }}
-      onConfirm={() => void restore()}
-      onClose={() => setRestoreTarget(null)}
-    />
-  );
-  return (
-    <>
-      {embedded ? (
-        content
-      ) : (
-        <Sheet
-          open
-          label={t("backups")}
-          onClose={restoring || restoreWarning ? () => undefined : onClose}
-          wide
-        >
-          {content}
-        </Sheet>
-      )}
-      {embedded && confirm ? createPortal(confirm, document.body) : confirm}
+      {confirm && createPortal(confirm, document.body)}
     </>
   );
 }

@@ -7,6 +7,7 @@ import {
   useEffect,
   useState,
 } from "react";
+import { classNames } from "../../internal/classNames";
 import { ScrollArea } from "../ScrollArea";
 import { ToolbarButton, type ToolbarButtonProps } from "../ToolbarButton";
 import "./WorkspaceToolbar.css";
@@ -31,10 +32,6 @@ export function useMediaMatch(query: string) {
   return matches;
 }
 
-function classes(...values: Array<string | false | undefined>) {
-  return values.filter(Boolean).join(" ");
-}
-
 export interface WorkspaceToolbarProps extends HTMLAttributes<HTMLDivElement> {
   label: string;
 }
@@ -43,7 +40,7 @@ export function WorkspaceToolbar({ label, className, children, ...props }: Works
   return (
     <div
       {...props}
-      className={classes("workspace-toolbar", className)}
+      className={classNames("workspace-toolbar", className)}
       role="toolbar"
       aria-label={label}
     >
@@ -62,7 +59,7 @@ export function WorkspaceToolbarTitle({
   detail?: ReactNode;
 }) {
   return (
-    <div {...props} className={classes("workspace-toolbar__title", className)}>
+    <div {...props} className={classNames("workspace-toolbar__title", className)}>
       <strong>{title}</strong>
       {detail && <span>{detail}</span>}
     </div>
@@ -107,7 +104,7 @@ export function WorkspaceToolbarActions({
   overflow,
   ...props
 }: WorkspaceToolbarActionsProps) {
-  const actionsClassName = classes("workspace-toolbar__actions", className);
+  const actionsClassName = classNames("workspace-toolbar__actions", className);
   const slots = (
     <>
       {create}
@@ -139,7 +136,7 @@ export function WorkspaceToolbarGroup({
   ...props
 }: FieldsetHTMLAttributes<HTMLFieldSetElement> & { label?: string }) {
   return (
-    <fieldset {...props} className={classes("workspace-toolbar__group", className)}>
+    <fieldset {...props} className={classNames("workspace-toolbar__group", className)}>
       {label && <legend>{label}</legend>}
       {children}
     </fieldset>
@@ -172,7 +169,7 @@ export const WorkspaceToolbarCreateButton = forwardRef<
       size="regular"
       labelMode="responsive"
       collapseAt="compact"
-      className={classes("workspace-toolbar__create-button", className)}
+      className={classNames("workspace-toolbar__create-button", className)}
       data-workspace-action="create"
     />
   );

@@ -22,20 +22,16 @@ const hosted = vi.hoisted(() => ({
 }));
 
 vi.mock("../backup/BackupDialog", () => ({
-  BackupDialog: (props: {
-    embedded?: boolean;
-    onBusyChange?: (busy: boolean) => void;
-    restoreKeys?: unknown;
-  }) => {
+  BackupDialog: (props: { onBusyChange?: (busy: boolean) => void; restoreKeys?: unknown }) => {
     hosted.backups.onBusyChange = props.onBusyChange;
     hosted.backups.restoreKeys.push(props.restoreKeys);
-    return <div data-testid="backups" data-embedded={String(props.embedded)} />;
+    return <div data-testid="backups" />;
   },
 }));
 vi.mock("../cloud/CloudDialog", () => ({
-  CloudDialog: (props: { embedded?: boolean; onBusyChange?: (busy: boolean) => void }) => {
+  CloudDialog: (props: { onBusyChange?: (busy: boolean) => void }) => {
     hosted.sync.onBusyChange = props.onBusyChange;
-    return <div data-testid="sync" data-embedded={String(props.embedded)} />;
+    return <div data-testid="sync" />;
   },
 }));
 
@@ -154,7 +150,7 @@ describe("VersionsDialog", () => {
     renderDialog({ tab: start });
     expect(tab(name)).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tab", { selected: true })).toHaveLength(1);
-    expect(screen.getByTestId(start)).toHaveAttribute("data-embedded", "true");
+    expect(screen.getByTestId(start)).toBeInTheDocument();
   });
 
   it("shows only the body of the selected tab and switches on activation", () => {
