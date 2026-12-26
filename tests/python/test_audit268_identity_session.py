@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from typing import cast
@@ -519,6 +520,82 @@ class MasterTokenTests(HostedHarness):
         with logged_requests("/api/whoami"):
             self.request("GET", "/api/whoami?token=CNRYtokenAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         self.assertNotIn("CNRYtoken", self.log.text())
+
+
+
+class PdfRenderLimitTests(HostedHarness):
+    """T-550: one book PDF per account at once, and only a few on the server."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.application.identity._render_tokens = InMemoryRenderTokenStore(clock=self.clock)
+        self.rendering = threading.Semaphore(0)
+        self.finish = threading.Event()
+        self.addCleanup(self.finish.set)
+        self.renders = 0
+
+        def render(_target: str) -> bytes:
+            self.renders += 1
+            self.rendering.release()
+            self.finish.wait(timeout=30)
+            return b"%PDF-1.4"
+
+        self.application.render_pdf = render
+        self.alice = self.login("alice")
+        self.world = self.create_world(self.alice)
+
+    def _book(self, session: str, world: str) -> tuple[int, str, str]:
+        status, headers, body, _ = self.request(
+            "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: session}
+        )
+        code = json.loads(body)["error"]["code"] if status != 200 else ""
+        return status, code, headers.get("retry-after", "")
+
+    def _while_rendering(self, check) -> int:
+        answers: list[int] = []
+        first = threading.Thread(
+            target=lambda: answers.append(self._book(self.alice, self.world)[0])
+        )
+        first.start()
+        self.assertTrue(self.rendering.acquire(timeout=30))
+        try:
+            check()
+        finally:
+            self.finish.set()
+            first.join(timeout=30)
+        return answers[0]
+
+    def test_a_second_export_of_the_account_starts_no_render(self) -> None:
+        def check() -> None:
+            with patch.dict("os.environ", {"QUILTOR_MAX_PDF_RENDERS": "2"}):
+                self.assertEqual(
+                    self._book(self.alice, self.world), (503, "pdf.render_busy", "30")
+                )
+            self.assertEqual(self.renders, 1)
+
+        self.assertEqual(self._while_rendering(check), 200)
+
+    def test_the_server_renders_no_more_than_its_limit_and_saving_goes_on(self) -> None:
+        bob = self.login("bob")
+        bobs = self.create_world(bob)
+
+        def check() -> None:
+            self.assertEqual(self._book(bob, bobs)[:2], (503, "pdf.render_busy"))
+            self.assertEqual(self.create_world(self.alice, "Zweite") != "", True)
+
+        self._while_rendering(check)
+        self.assertEqual(self._book(bob, bobs)[0], 200)
+
+    def test_a_failed_render_frees_its_place(self) -> None:
+        def broken(_target: str) -> bytes:
+            raise RuntimeError("the renderer died")
+
+        render, self.application.render_pdf = self.application.render_pdf, broken
+        self.assertEqual(self._book(self.alice, self.world)[0], 500)
+        self.application.render_pdf = render
+        self.finish.set()
+
+        self.assertEqual(self._book(self.alice, self.world)[0], 200)
 
 
 if __name__ == "__main__":

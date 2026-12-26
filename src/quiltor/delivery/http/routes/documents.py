@@ -19,9 +19,15 @@ from quiltor.application import (
 )
 from quiltor.application.documents import DocumentKind, DocumentWriter
 from quiltor.application.errors import PdfExportUnavailable, PdfRenderBusy
+from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+from quiltor.delivery.http.world_quota import positive_env_int, refuse_growth_over_quota
 
+# Book PDFs a hosted server renders at once, one per account (T-550): the server's memory is
+# small and every render is a browser. An operator with more memory raises it.
+MAX_PDF_RENDERS_ENV = "QUILTOR_MAX_PDF_RENDERS"
+DEFAULT_MAX_PDF_RENDERS = 1
+PDF_RETRY_AFTER_SECONDS = 30
 SAVE_MARK = re.compile(r"([A-Za-z0-9-]{8,64}):([1-9][0-9]{0,15})")
 MAX_CONTINUED_MARKS = 4
 
@@ -249,6 +255,20 @@ def book_pdf(handler, request: Request, app) -> None:
         return handler.send_exception(
             PdfExportUnavailable("PDF export is unavailable on this server.")
         )
+    if not app.hosted:  # one user, their own machine: nobody to keep the place from
+        return _render_book(handler, request, app, port, world)
+    limit = positive_env_int(MAX_PDF_RENDERS_ENV, DEFAULT_MAX_PDF_RENDERS)
+    with app.render_slots.taking(request.session.sub, limit) as taken:
+        if not taken:
+            # No token and no process for a render that may not start (T-550).
+            busy = http_errors.from_exception(PdfRenderBusy("A PDF is being rendered."))
+            return handler.send_json(
+                busy.payload(), busy.status, headers={"Retry-After": PDF_RETRY_AFTER_SECONDS}
+            )
+        _render_book(handler, request, app, port, world)
+
+
+def _render_book(handler, request: Request, app, port: int, world) -> None:
     try:
         token = app.issue_render_token(request.session.sub)
     except PdfRenderBusy as busy:

@@ -18,6 +18,7 @@ from quiltor import resources, start_stop
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.render_slots import RenderSlots
 from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
 from quiltor.bootstrap.application import (
@@ -113,6 +114,9 @@ class DocumentRouteServices:
     # No token without a renderer, and none kept after a failed render (N2, D-667).
     render_available: bool = True
     release_render_token: Callable[[str], object] = lambda _token: None
+    # A hosted server renders only a few books at once (T-550).
+    hosted: bool = False
+    render_slots: RenderSlots = field(default_factory=RenderSlots)
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,6 +427,7 @@ class WebApplication:
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    render_slots: RenderSlots = field(default_factory=RenderSlots)
     # One lock per world, held while it is looked up and while a route removes, replaces or
     # sets aside its files (T-501, T-502). Order: always taken BEFORE `lock`, never while
     # `lock` is held, and never two worlds' at once.
@@ -626,6 +631,8 @@ class WebApplication:
                 render_available=self.render_pdf is not unavailable.render,
                 # Redeeming takes the token out of the store: what a release needs.
                 release_render_token=self.redeem_render_token,
+                hosted=not self.syncable,
+                render_slots=self.render_slots,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
