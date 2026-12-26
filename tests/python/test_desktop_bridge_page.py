@@ -176,6 +176,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
     def test_the_page_is_offered_exactly_the_contract_functions(self):
         scripts: list[str] = []
         self.window.run_js = scripts.append
+        self.window.js_api_endpoint = None  # set by Window._initialize at webview.start()
         self.util.inject_pywebview("gtk", self.window)
         self.assertTrue(self.window.events.loaded.wait(10), "pywebview never finished its object")
 
