@@ -29,7 +29,9 @@ meant to be copied into fixtures by a person.
 ## The CI job
 
 `.github/workflows/llama-conformance.yml` runs `tools/ci/llama_conformance.py` for each release
-in its matrix. It is not a required check. It runs on a pull request that touches what it
+in its matrix. It is not a required check, but the
+[release checklist](../PROJECT_PROFILE.md#before-every-release) asks a person to run it before
+every release. It runs on a pull request that touches what it
 measures (the manifest, `runtimes/llamacpp.py` and `shared/contract.py` under
 `src/quiltor/infrastructure/inference/`, the suite, the script and its pins)
 and by hand from the Actions tab.
