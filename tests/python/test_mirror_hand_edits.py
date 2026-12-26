@@ -559,6 +559,72 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class SetAsideNames(MirrorCase):
+    """A "Von Hand" file under a name a version refuses keeps its one stamp."""
+
+    STAMP = f"{HAND}2026-01-01 000000 - "
+
+    def test_it_gets_the_accepted_name_without_a_second_stamp(self) -> None:
+        self.save(chapter("a", "Anfang", "Eins."))
+        for case, (refused, accepted) in enumerate(
+            (("Mu\u0308de.md", "M\u00fcde.md"), ("a\u2215b.md", "ab.md"))
+        ):
+            with self.subTest(refused=refused):
+                (self.folder / (self.STAMP + refused)).write_bytes(b"meins")
+                self.save(chapter("a", "Anfang", f"Zwei {case}."))
+                self.save(chapter("a", "Anfang", f"Drei {case}."))
+                self.assertIn(self.STAMP + accepted, self.hand_files())
+                self.assertEqual(case + 1, len(self.hand_files()), sorted(self.hand_files()))
+
+    def test_an_accepted_name_that_is_taken_is_not_replaced(self) -> None:
+        self.save(chapter("a", "Anfang", "Eins."))
+        (self.folder / (self.STAMP + "ab.md")).write_bytes(b"das erste")
+        (self.folder / (self.STAMP + "a\u2215b.md")).write_bytes(b"das zweite")
+        self.save(chapter("a", "Anfang", "Zwei."))
+        self.assertEqual(
+            {self.STAMP + "ab.md": b"das erste", self.STAMP + "ab (2).md": b"das zweite"},
+            self.hand_files(),
+        )
+
+
+class VersionAfterTheUpdate(MirrorCase):
+    """A refused figure name from an earlier release, while the author only writes (T-296)."""
+
+    def saved_by_an_earlier_release(self, *, ledger: bool) -> Path:
+        documents = self.services.documents
+        stored = documents.load("figures", self.location.database)
+        state = dict(stored.state)
+        state["nodes"] = [{"id": "n1", "name": "a\u2215b", "x": 0, "y": 0}]
+        profiles = self.location.story_world_mirrors
+        with patch.object(mirror, "safe_name", mirror.earlier_name):
+            documents.save_with_status("figures", state, stored.revision, self.location)
+        if not ledger:  # up to v3.26.2
+            mirror.ledger_path(profiles).unlink()
+        self.assertEqual(["01 - a\u2215b.md"], [path.name for path in profiles.glob("*.md")])
+        return profiles
+
+    def keep_version(self) -> dict:
+        backups = self.services.backups
+        context = backups.context(self.world, "", self.location)
+        return backups.commit(context, "Stand", False)
+
+    def test_the_version_is_kept_and_the_mirror_renamed(self) -> None:
+        for ledger in (False, True):
+            with self.subTest(ledger=ledger):
+                profiles = self.saved_by_an_earlier_release(ledger=ledger)
+                self.save(chapter("a", "Anfang", f"Eins {ledger}."))
+                self.assertTrue(self.keep_version()["created"])
+                self.assertEqual(["01 - ab.md"], [path.name for path in profiles.glob("*.md")])
+
+    def test_a_changed_mirror_is_set_aside_and_kept(self) -> None:
+        profiles = self.saved_by_an_earlier_release(ledger=False)
+        (profiles / "01 - a\u2215b.md").write_bytes(b"Meine Fassung.")
+        self.save(chapter("a", "Anfang", "Eins."))
+        self.assertTrue(self.keep_version()["created"])
+        hand = [path for path in profiles.glob("*.md") if path.name.startswith(HAND)]
+        self.assertEqual([b"Meine Fassung."], [path.read_bytes() for path in hand])
+
+
 class RemoteCase(MirrorCase):
     """A world with one version on a backup server (the fake of the cloud-sync tests)."""
 
