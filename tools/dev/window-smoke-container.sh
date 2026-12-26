@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# The real-window smoke (tests/desktop/window_smoke.py) in the gate container (T-460, D-732).
+# The PDF renderer alone (tests/desktop/webkitgtk_export.py, seconds), then the real-window smoke
+# (tests/desktop/window_smoke.py) in the gate container (T-460, D-732, T-619).
 #
 #   node tools/dev/gate.mjs --log <dir> <name> -- bash tools/dev/window-smoke-container.sh [--watch-seconds <n>]
 #
@@ -23,4 +24,5 @@ for _ in $(seq 1 50); do
   sleep 0.2
 done
 
+/opt/desktop-venv/bin/python tests/desktop/webkitgtk_export.py || exit 1
 /opt/desktop-venv/bin/python tests/desktop/window_smoke.py "$@"

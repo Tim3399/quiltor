@@ -10,8 +10,8 @@ to get a thread that drives the page, and nothing else.
      the page on 8843 is told its store is kept, the page on the other port that it is not
      (T-476: on every platform, macOS included, where the store outlives the window but the port
      does not)
-  E  a book of two chapters comes out as a PDF of several pages (Windows; reported only on
-     macOS until a runner has printed), and 95 s later -- longer than a render session lives --
+  E  a book of two chapters comes out as a PDF of several pages (Windows and Linux; reported
+     only on macOS until a runner has printed), and 95 s later -- longer than a render session lives --
      the page still saves
 
   F  after the window lost its session (the cookie is gone and the process no longer knows it),
@@ -33,9 +33,11 @@ port 8843. Not a unittest module: the backend suite must run without any of thes
 from __future__ import annotations
 
 import argparse
+import base64
 import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -44,6 +46,7 @@ import tempfile
 import threading
 import time
 import traceback
+import zlib
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
@@ -69,6 +72,15 @@ class NotMeasured(Exception):
 
 
 # ------------------------------------------------------------------ the window process
+
+
+def pdf_pages(data: bytes) -> int:
+    """How many page objects a PDF has, in the open or in a compressed stream."""
+    parts = [data]
+    for stream in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.DOTALL):
+        with suppress(zlib.error):
+            parts.append(zlib.decompressobj().decompress(stream[1]))
+    return sum(len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", part)) for part in parts)
 
 
 class Page:
@@ -110,12 +122,13 @@ class Page:
             "var type = r.headers.get('Content-Type') || '';"
             "var json = type.indexOf('json') >= 0;"
             "var body = await r.arrayBuffer();"
-            # A PDF is read by the page itself: its head and its pages, never handed over.
+            # A PDF is handed over whole: its pages may stand in compressed objects.
             "var pdf = type.indexOf('pdf') >= 0"
             " ? new TextDecoder('latin1').decode(body) : '';"
             f"window.__smoke[{name}] = {{ status: r.status, bytes: body.byteLength,"
             "head: pdf.slice(0, 5),"
-            "pages: pdf ? (pdf.match(/\\/Type\\s*\\/Page(?![a-zA-Z])/g) || []).length : 0,"
+            "file: pdf ? btoa(Array.from(new Uint8Array(body),"
+            " function (b) { return String.fromCharCode(b); }).join('')) : null,"
             "text: json ? new TextDecoder().decode(body) : null };"
             "}).catch(function (e) {"
             f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
@@ -124,7 +137,9 @@ class Page:
             f"JSON.stringify((window.__smoke || {{}})[{name}] || null)", seconds
         ) or {"error": f"no answer within {seconds:.0f} s"}
         text = answer.pop("text", None)
-        return {**answer, "json": json.loads(text) if text else None}
+        file = answer.pop("file", None)
+        pages = pdf_pages(base64.b64decode(file)) if file else 0
+        return {**answer, "pages": pages, "json": json.loads(text) if text else None}
 
     def status(self, method: str, url: str, body: object = None) -> object:
         answer = self.call(method, url, body)
@@ -509,20 +524,10 @@ def run(watch_seconds: float) -> int:
         foreign_answer.get("ok") is False and refusal == "native_bridge.capability_unavailable",
         f"F: the page of another origin gets no code ({json.dumps(foreign_answer)})",
     )
-    pdf_made = exported.get("pdf") == 200
-    # Only Linux has no PDF renderer that works (T-619). Wherever a desktop build ships, the two
-    # checks hold what the file promises: that a PDF, or a failed attempt at one, leaves the
-    # window signed in (T-458).
-    if not LINUX or pdf_made:
-        check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
-        check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
-    else:
-        # Linux, no PDF: what these two lines say is "after a PDF was made"; without one they
-        # measure only that a refused request does not end the session, so they are not ok.
-        print(
-            "skipped  E: saving and the session long after the PDF -- no PDF was made on Linux"
-            f" (it answered {exported.get('pdf')}; the renderer is T-619); not measured"
-        )
+    # What the file promises: that a PDF, or a failed attempt at one, leaves the window signed
+    # in (T-458).
+    check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")
+    check(failures, exported.get("whoamiAfter") == 200, "E: still signed in long after the PDF")
     pdf = (
         exported.get("pdf") == 200
         and exported.get("pdfHead") == "%PDF-"
@@ -532,7 +537,7 @@ def run(watch_seconds: float) -> int:
         f"the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes,"
         f" {exported.get('pdfPages')} pages"
     )
-    if WINDOWS:
+    if WINDOWS or LINUX:
         check(failures, pdf, f"E: the book comes out as a PDF of several pages ({summary})")
     else:
         # Until a macOS runner has printed: then the PDF of the Mac app is a documented limit.

@@ -239,8 +239,9 @@ what a killed window leaves is deleted by a later start that needs one. Where fi
 folder for good.
 
 The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
-(checked in CI), on macOS WKWebView. On Linux the desktop app's PDF export has never run and is a
-known limit; `QUILTOR_PDF_RENDERER=system_browser` uses an installed Chrome instead.
+(checked in CI), on macOS WKWebView. On Linux WebKitGTK prints; so far that is
+checked only in a container with a virtual display. `QUILTOR_PDF_RENDERER=system_browser` uses an
+installed Chrome instead.
 
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
