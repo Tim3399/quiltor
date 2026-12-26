@@ -421,7 +421,7 @@ class WebApplication:
     version: str
     public_url: str
     bound_to_loopback: bool
-    lock: AbstractContextManager[bool]
+    lock: MeteredLock
     operation_profile: str = LOCAL
     # How many queued or running assistant jobs one account may have (OIDC only).
     assistant_max_open_jobs: int = DEFAULT_ASSISTANT_MAX_OPEN_JOBS

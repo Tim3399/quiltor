@@ -39,14 +39,14 @@ class OpeningReadsOneWorld(unittest.TestCase):
         return read
 
     def test_opening_a_world_reads_no_other_world(self) -> None:
-        mine = self.repository.create("Meine", "", OWNER)["id"]
+        mine = self.repository.create("Meine", "", OWNER).id
 
         read = self._listed_during(lambda: self.repository.open(mine, OWNER))
 
         self.assertEqual(read, {mine})
 
     def test_a_promoted_preview_is_looked_up_among_its_owners_worlds_only_once(self) -> None:
-        preview = self.repository.create_preview("Beispiel", OWNER)["id"]
+        preview = self.repository.create_preview("Beispiel", OWNER).id
         calls: list[frozenset[str] | None] = []
         real = world_catalog.list_worlds
 
