@@ -244,7 +244,9 @@ duplicate or ambiguous target assets remain release errors.
 
 `llama-conformance.yml` runs the local-AI conformance suite against a real
 llama-server. It is the only workflow that downloads a llama-server binary and a
-model; it is not a required check and no release reads its result. It has three
+model; it is not a required check and no release workflow reads its result, but the
+[release checklist](../../docs/PROJECT_PROFILE.md#before-every-release) asks a person
+to run it before every release. It has three
 triggers: a manual dispatch, `workflow_call` (so another workflow can offer it as
 an optional job), and a pull request that touches the manifest, `llamacpp.py`,
 `shared/contract.py`, the suite or its own files. It reads the repository only and
