@@ -116,9 +116,16 @@ test("a zoomed-out storyboard label leaves the pointer to the cards and stays on
   await expect(focused).toHaveAttribute("data-edge-label-id", focusedId ?? "");
   await expect(focused).toHaveCSS("pointer-events", "none");
 
-  await page.keyboard.press("Enter");
-  await expect(surface.locator(`.react-flow__edge[data-id="${focusedId}"]`)).toHaveClass(
-    /\bselected\b/,
-  );
-  await expect(inspector).toBeVisible();
+  // Both keys of a button open the relationship. Space is also React Flow's key for panning,
+  // which leaves it to a focused button.
+  const focusedLabel = surface.locator(`.graph-edge-label[data-edge-label-id="${focusedId}"]`);
+  const focusedEdge = surface.locator(`.react-flow__edge[data-id="${focusedId}"]`);
+  for (const key of ["Enter", "Space"]) {
+    await surface.locator(".react-flow__pane").click({ position: { x: 6, y: 6 } });
+    await expect(inspector, `before ${key}`).toBeHidden();
+    await focusedLabel.focus();
+    await page.keyboard.press(key);
+    await expect(focusedEdge, `after ${key}`).toHaveClass(/\bselected\b/);
+    await expect(inspector, `after ${key}`).toBeVisible();
+  }
 });
