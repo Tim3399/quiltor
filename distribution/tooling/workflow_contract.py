@@ -2024,6 +2024,55 @@ def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None 
         )
 
 
+DESKTOP_BRIDGE_TESTS = (
+    "python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py"
+)
+DESKTOP_BRIDGE_REQUIRED = 'QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"'
+
+
+def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
+    """
+    Core on macOS and Windows runs the sealed bridge's dispatcher tests with pywebview (T-644).
+
+    The backend suite has no pywebview and skips them, so this step is the only place CI holds
+    the fix of F-278s2-1. It runs after the locked desktop packages are installed, under the
+    same `desktop` condition, verbosely, and with the variable that turns a skip into a failure.
+    """
+
+    steps = _steps(_job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native"))
+    install = next(
+        (index for index, step in enumerate(steps) if "name: Install the desktop packages" in step),
+        None,
+    )
+    if install is None:
+        raise WorkflowContractError("cross-platform-native must install the desktop packages")
+    running = [index for index, step in enumerate(steps) if DESKTOP_BRIDGE_TESTS in step]
+    if len(running) != 1:
+        raise WorkflowContractError(
+            "cross-platform-native must run the desktop bridge's dispatcher tests once: "
+            f"{DESKTOP_BRIDGE_TESTS}"
+        )
+    (index,) = running
+    step = steps[index]
+    if index < install:
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must run after the desktop packages are installed"
+        )
+    if "if: needs.plan.outputs.run_desktop == 'true'" not in step:
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must run under the desktop group's condition"
+        )
+    if DESKTOP_BRIDGE_REQUIRED not in step:
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must not tolerate a skip: "
+            f"set {DESKTOP_BRIDGE_REQUIRED}"
+        )
+    if "continue-on-error" in step:
+        raise WorkflowContractError(
+            "the desktop bridge's dispatcher tests must not continue on error"
+        )
+
+
 def _job_body(source: str, name: str) -> str:
     try:
         jobs = source.split("\njobs:\n", 1)[1]
@@ -2915,6 +2964,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_write_jobs_need_tests_and_gate(sources)
         validate_dry_run_skips_secrets(sources)
         validate_type_check_extras(sources)
+        validate_desktop_bridge_tests(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)

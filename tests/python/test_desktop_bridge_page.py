@@ -4,8 +4,13 @@ pywebview resolves a call from the page by exact name among the exposed function
 dotted attribute path on ``js_api``, private names included. These tests drive pywebview's own
 dispatcher, ``webview.util.js_bridge_call`` of the locked version, with a real
 ``webview.window.Window`` that is never shown. Stand-ins record every native effect; no window,
-dialog, browser or command is started. Without pywebview (the backend suite in CI installs no
-desktop extra) the dispatcher tests skip and the sealed ``js_api`` is still checked on its own.
+dialog, browser or command is started.
+
+Without pywebview (the backend suite in CI installs no desktop extra) the dispatcher tests skip
+and the sealed ``js_api`` is still checked on its own. The step "Desktop bridge dispatcher" of
+Core on macOS and Windows runs this module after it has installed the locked desktop packages,
+with QUILTOR_TEST_REQUIRE_PYWEBVIEW=1: there a missing pywebview fails instead of skipping
+(workflow_contract.py holds the step).
 """
 
 from __future__ import annotations
@@ -13,6 +18,7 @@ from __future__ import annotations
 import base64
 import importlib.util
 import json
+import os
 import re
 import unittest
 from pathlib import Path
@@ -35,7 +41,13 @@ SCHEMA = json.loads(
     (REPO_ROOT / "contracts" / "native-bridge" / "v1.schema.json").read_text(encoding="utf-8")
 )
 HAS_PYWEBVIEW = importlib.util.find_spec("webview") is not None
-NO_PYWEBVIEW = "pywebview is not installed (desktop extra); run with the desktop venv"
+# Set by the CI step that runs this module with the locked desktop packages: no skip there.
+REQUIRE_PYWEBVIEW = os.environ.get("QUILTOR_TEST_REQUIRE_PYWEBVIEW") == "1"
+NO_PYWEBVIEW = (
+    "pywebview is not installed (desktop extra): install a desktop lock from "
+    "distribution/desktop/*/direct/requirements.lock, as the CI step does"
+)
+ORIGIN = "http://127.0.0.1:8000"
 
 # Names a page could send that are not one of the contract's functions. The first group is
 # the reviewer's probe (F-278s2-1): attribute paths through the bridge to the GUI module.
@@ -73,6 +85,28 @@ REFUSED_NAMES = (
 )
 
 
+# One successful request per contract operation, and what it must answer. The loop over the
+# schema fails for an operation without an entry. `session.reopen` is not in this line's schema
+# (it comes with release/3.27.0, T-460); its entry is used once the schema lists it, with a
+# bridge that has an open code and the window's origin and a window that shows that origin.
+SUCCESS_CASES: dict[str, dict[str, Any]] = {
+    "file.save": {
+        "bridge": {},
+        "payload": {
+            "name": "Kapitel.md",
+            "content": base64.b64encode(b"# Kapitel\n").decode("ascii"),
+            "encoding": "base64",
+        },
+        "result": {"status": "saved"},
+    },
+    "session.reopen": {
+        "bridge": {"open_code": lambda: "open-code-1", "origin": ORIGIN},
+        "payload": {},
+        "result": {"code": "open-code-1"},
+    },
+}
+
+
 def _schema_operations() -> set[str]:
     operation = SCHEMA["$defs"]["request"]["properties"]["operation"]
     return {operation["const"]} if "const" in operation else set(operation["enum"])
@@ -104,13 +138,18 @@ class SealedApiTests(unittest.TestCase):
         self.assertEqual(dir(SealedApi()), [])
 
 
-@unittest.skipUnless(HAS_PYWEBVIEW, NO_PYWEBVIEW)
+class RequiredPywebviewTests(unittest.TestCase):
+    def test_the_ci_step_has_pywebview(self):
+        if REQUIRE_PYWEBVIEW:
+            self.assertTrue(HAS_PYWEBVIEW, NO_PYWEBVIEW)
+
+
+@unittest.skipUnless(HAS_PYWEBVIEW or REQUIRE_PYWEBVIEW, NO_PYWEBVIEW)
 class PywebviewDispatcherTests(unittest.TestCase):
     """pywebview's js_bridge_call against the window that create_bridged_window builds."""
 
     def setUp(self):
         from webview import util  # pyright: ignore[reportMissingImports] -- desktop extra
-        from webview.window import Window  # pyright: ignore[reportMissingImports] -- desktop extra
 
         self.util = util
         folder = TemporaryDirectory()
@@ -118,31 +157,36 @@ class PywebviewDispatcherTests(unittest.TestCase):
         self.home = Path(folder.name)
         self.effects: list[tuple[str, tuple[Any, ...]]] = []
         self.answers: list[str] = []
+        thread = patch.object(util, "Thread", _Inline)
+        thread.start()
+        self.addCleanup(thread.stop)
+        self.bridge, self.window = self._bridged()
+
+    def _bridged(self, **bridge_arguments: Any) -> tuple[NativeBridge, Any]:
+        """A bridge and the window create_bridged_window builds for it, effects recorded."""
+        from webview.window import Window  # pyright: ignore[reportMissingImports] -- desktop extra
 
         capabilities = MagicMock()
         capabilities.is_available.return_value = True
-        self.bridge = NativeBridge(capabilities, directory=self.home)
+        bridge = NativeBridge(capabilities, directory=self.home, **bridge_arguments)
 
         def window_factory(*args: Any, **kwargs: Any) -> Any:
             return Window("master", *args, **kwargs)
 
-        self.window = create_bridged_window(
-            window_factory, self.bridge, "Quiltor", "http://127.0.0.1:8000/"
-        )
+        window = create_bridged_window(window_factory, bridge, "Quiltor", f"{ORIGIN}/")
         # What Window._initialize sets at webview.start(): the platform module, which imports
         # os and webbrowser at module level. Stand-ins record instead of acting.
-        self.window.gui = SimpleNamespace(
+        window.gui = SimpleNamespace(
             os=SimpleNamespace(system=self._record("os.system"), getcwd=self._record("os.getcwd")),
             webbrowser=SimpleNamespace(open=self._record("webbrowser.open")),
         )
-        self.window.evaluate_js = lambda script, *a, **k: self.answers.append(script)
-        self.window.load_url = self._record("window.load_url")
-        self.window.destroy = self._record("window.destroy")
-        self.window.create_file_dialog = self._record("window.create_file_dialog")
-        self.bridge.choose_path = self._record("bridge.choose_path")
-        thread = patch.object(util, "Thread", _Inline)
-        thread.start()
-        self.addCleanup(thread.stop)
+        window.evaluate_js = lambda script, *a, **k: self.answers.append(script)
+        window.get_current_url = lambda: f"{ORIGIN}/"
+        window.load_url = self._record("window.load_url")
+        window.destroy = self._record("window.destroy")
+        window.create_file_dialog = self._record("window.create_file_dialog")
+        bridge.choose_path = self._record("bridge.choose_path")
+        return bridge, window
 
     def _record(self, label: str):
         def stand_in(*args: Any, **_kwargs: Any) -> None:
@@ -150,8 +194,8 @@ class PywebviewDispatcherTests(unittest.TestCase):
 
         return stand_in
 
-    def _page_calls(self, name: str, params: list[Any]) -> None:
-        self.util.js_bridge_call(self.window, name, params, "probe")
+    def _page_calls(self, name: str, params: Any, window: Any = None) -> None:
+        self.util.js_bridge_call(window or self.window, name, params, "probe")
 
     def _answer(self) -> dict[str, Any]:
         self.assertEqual(len(self.answers), 1, self.answers)
@@ -191,15 +235,14 @@ class PywebviewDispatcherTests(unittest.TestCase):
         self.assertIsInstance(self.window._js_api, SealedApi)
         self.assertIs(self.bridge._window, self.window)
 
-    def test_every_contract_operation_is_answered_through_the_dispatcher(self):
-        def choose(name: str) -> str:
-            self.effects.append(("bridge.choose_path", (name,)))
-            return str(self.home / name)
-
-        self.bridge.choose_path = choose
+    def test_every_contract_operation_succeeds_through_the_dispatcher(self):
         for operation in sorted(_schema_operations()):
             self.answers.clear()
             with self.subTest(operation=operation):
+                self.assertIn(operation, SUCCESS_CASES, "no successful request for this operation")
+                case = SUCCESS_CASES[operation]
+                bridge, window = self._bridged(**case["bridge"])
+                bridge.choose_path = lambda name: str(self.home / name)
                 self._page_calls(
                     INVOKE,
                     [
@@ -207,12 +250,34 @@ class PywebviewDispatcherTests(unittest.TestCase):
                             "version": BRIDGE_VERSION,
                             "id": "op",
                             "operation": operation,
-                            "payload": {},
+                            "payload": case["payload"],
                         }
                     ],
+                    window,
                 )
-                error = self._answer().get("error") or {}
-                self.assertNotEqual(error.get("code"), "native_bridge.unsupported_operation")
+                self.assertEqual(
+                    self._answer(),
+                    {"version": BRIDGE_VERSION, "id": "op", "ok": True, "result": case["result"]},
+                )
+
+    def test_a_call_with_another_number_of_arguments_gets_the_bridges_refusal(self):
+        # F-644s1-1: no TypeError and no traceback with install paths reaches the page.
+        request = {"version": BRIDGE_VERSION, "id": "x", "operation": FILE_SAVE, "payload": {}}
+        shapes = {
+            "no argument": [],
+            "two arguments": [request, request],
+            "a string spread into characters": "abc",
+            "the request without its list": request,
+        }
+        for label, params in shapes.items():
+            self.answers.clear()
+            with self.subTest(shape=label):
+                self._page_calls(INVOKE, params)
+                self.assertNotIn("isError", self.answers[0] if self.answers else "")
+                answer = self._answer()
+                self.assertFalse(answer["ok"])
+                self.assertEqual(answer["error"]["code"], "native_bridge.invalid_request")
+                self.assertEqual(self.effects, [])
 
     def test_file_save_works_through_the_dispatcher(self):
         target = self.home / "Kapitel.md"

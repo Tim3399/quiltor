@@ -32,11 +32,18 @@ class SealedApi:
         return []
 
 
-def page_functions(bridge: NativeBridge) -> tuple[Callable[[Any], dict[str, Any]], ...]:
-    """The functions the page may call, named as in ``PAGE_FUNCTIONS``."""
+def page_functions(bridge: NativeBridge) -> tuple[Callable[..., dict[str, Any]], ...]:
+    """The functions the page may call, named as in ``PAGE_FUNCTIONS``.
 
-    def invoke(request: Any) -> dict[str, Any]:
-        return bridge.invoke(request)
+    ``invoke`` takes any number of arguments, so a call with none or with several gets the
+    bridge's own refusal instead of a Python ``TypeError`` whose traceback pywebview would hand
+    to the page (F-644s1-1). pywebview still publishes its parameters as ``["request"]``.
+    Parameters that are no list at all (a number, ``null``) fail inside pywebview before this
+    function is entered; that answer cannot be shaped from here.
+    """
+
+    def invoke(request: Any = None, *more: Any) -> dict[str, Any]:
+        return bridge.invoke(None if more else request)
 
     return (invoke,)
 
