@@ -234,6 +234,9 @@ function DamagedWorldRestoreDialog({
         </Alert>
       )}
       {sources && nothing && <p role="status">{t("damagedWorldNothing")}</p>}
+      {sources?.historyAvailable === false && (
+        <p role="status">{t("damagedWorldVersionsUnreadable")}</p>
+      )}
       {groups.map(
         (group) =>
           group.choices.length > 0 && (
