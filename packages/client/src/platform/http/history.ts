@@ -1,16 +1,21 @@
-import {
-  ApplicationGatewayError,
-  type ChapterComparisonResult,
-  type ChapterTimelineChange,
-  type ChapterTimelineEntry,
-  type ChapterTimelinePage,
-  type ChapterTimelineRequest,
-  type HistoryGateway,
-  type SnapshotChangesWire,
-  type SnapshotKindWire,
+import { isRecord } from "../../shared/isRecord";
+import type {
+  ChapterComparisonResult,
+  ChapterTimelineChange,
+  ChapterTimelineEntry,
+  ChapterTimelinePage,
+  ChapterTimelineRequest,
+  HistoryGateway,
+  SnapshotChangesWire,
+  SnapshotKindWire,
 } from "../application";
-import { currentMessages } from "./locale";
-import { type HttpApplicationState, postJson, requestJson, withWorldQuery } from "./request";
+import {
+  type HttpApplicationState,
+  invalidResponse,
+  postJson,
+  requestJson,
+  withWorldQuery,
+} from "./request";
 
 const SNAPSHOT_KINDS: ReadonlySet<SnapshotKindWire> = new Set<SnapshotKindWire>([
   "manual",
@@ -29,16 +34,14 @@ const TIMELINE_CHANGES: ReadonlySet<ChapterTimelineChange> = new Set<ChapterTime
 ]);
 
 function isTimelineEntry(value: unknown): value is ChapterTimelineEntry {
-  const entry = value as Record<string, unknown> | null;
   return (
-    typeof entry === "object" &&
-    entry !== null &&
-    typeof entry.hash === "string" &&
-    typeof entry.shortHash === "string" &&
-    typeof entry.date === "string" &&
-    typeof entry.subject === "string" &&
-    SNAPSHOT_KINDS.has(entry.kind as SnapshotKindWire) &&
-    TIMELINE_CHANGES.has(entry.change as ChapterTimelineChange)
+    isRecord(value) &&
+    typeof value.hash === "string" &&
+    typeof value.shortHash === "string" &&
+    typeof value.date === "string" &&
+    typeof value.subject === "string" &&
+    SNAPSHOT_KINDS.has(value.kind as SnapshotKindWire) &&
+    TIMELINE_CHANGES.has(value.change as ChapterTimelineChange)
   );
 }
 
@@ -55,7 +58,7 @@ function chapterTimelineResult(value: unknown): ChapterTimelinePage {
     wire.skipped < 0 ||
     (wire.next !== null && typeof wire.next !== "string")
   ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
   return {
     entries: wire.entries.map(({ hash, shortHash, date, subject, kind, change }) => ({
