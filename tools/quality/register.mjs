@@ -136,7 +136,7 @@ export function reconcileRegister({ findings, register, kinds }) {
       violations.push({
         type: "baseline-exceeded",
         kind,
-        message: `baseline-exceeded: ${perKind[kind]} ${kind} entries, baseline ${ceiling}`,
+        message: `baseline-exceeded: ${perKind[kind]} ${kind} entries, baseline ${ceiling}; raise the baseline or use an adapter capability`,
       });
     } else if (perKind[kind] < ceiling) {
       violations.push({

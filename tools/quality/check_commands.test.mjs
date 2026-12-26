@@ -94,6 +94,19 @@ test("check:platform fails on a baseline that is off by one, either way", (t) =>
   }
 });
 
+const lines = (output) => output.trim().split("\n");
+
+test("check:platform says what to do when the baseline is exceeded", (t) => {
+  const register = platformRegister();
+  register.baseline.os = 0;
+  const result = platform(platformTree(t, register));
+  assert.deepEqual(lines(result.output), [
+    "Platform-branch register violations (1):",
+    "- baseline-exceeded: 1 os entries, baseline 0; raise the baseline or use an adapter capability",
+    'An unregistered branch needs an entry with a reason in contracts/platform-branches.json; every other case is in docs/quality/platform-branches.md, "Changing it".',
+  ]);
+});
+
 test("check:platform fails on a stale override and on an extension nothing scans", (t) => {
   const kindOverrides = [{ file: "tools/a.mjs", symbol: "gone", kind: "webview-engine" }];
   const stale = platform(platformTree(t, platformRegister({ kindOverrides })));
@@ -175,6 +188,22 @@ test("check:design-system passes a clean tree and fails on each deviation", (t) 
   const orphaned = design(root);
   assert.equal(orphaned.status, 1, orphaned.output);
   assert.match(orphaned.output, /orphaned: packages\/client\/src\/modules\/a\.css/);
+});
+
+test("check:design-system says what to do when the baseline is exceeded", (t) => {
+  const root = designTree(t);
+  const register = JSON.parse(readFileSync(join(root, EXCEPTIONS), "utf8"));
+  register.baseline["fixed-overlay"] = 0;
+  write(root, EXCEPTIONS, register);
+  const result = design(root);
+  assert.equal(result.status, 1, result.output);
+  const said = lines(result.output);
+  const at = said.indexOf("Design-exception register violations (1):");
+  assert.deepEqual(said.slice(at, at + 3), [
+    "Design-exception register violations (1):",
+    "- baseline-exceeded: 1 fixed-overlay entries, baseline 0; raise the baseline or use an adapter capability",
+    'An unregistered dialog, menu, overlay, portal or styled surface needs an entry with a reason and a decision in contracts/design-exceptions.json; every other case is in docs/quality/platform-branches.md, "Changing it".',
+  ]);
 });
 
 test("check:design-system refuses to write the register and mixed options", (t) => {

@@ -16,8 +16,9 @@ code and fails on any difference, in both directions.
 
 A pattern scanner cannot see everything. The two lists below are the whole promise: the scanner
 sees the spellings under "Seen", each held by a test of the same ID
-(`tools/quality/platform_closed_list.test.mjs`); what a row names in backticks stands in that
-test's fixture. A spelling no row names is left to review, and "Not seen" lists the known ones.
+(`tools/quality/platform_closed_list.test.mjs`); what a row names in backticks stands, as its own
+token, on a line of that test's fixture that takes part in an expected finding. A spelling no row
+names is left to review, and "Not seen" lists the known ones.
 
 Capability calls of the adapter (`executable_name()`, `spawn_flags()`, ...) are not branches.
 They are the shared answer the adapter exists for.
@@ -56,10 +57,10 @@ target's platform, host or architecture with it is the finding.
 | JS-09 | `const { userAgentData } = navigator`, also behind a longer chain (`self.navigator`)                                                                     |
 | JS-10 | `import { platform } from "node:process"`                                                                                                                |
 | JS-11 | a default or namespace import of `node:process`                                                                                                          |
-| JS-12 | `os.platform()` of `node:os` (or `os`)                                                                                                                   |
-| JS-13 | `os.type()` of `node:os` (or `os`)                                                                                                                       |
-| JS-14 | `os.arch()` of `node:os` (or `os`)                                                                                                                       |
-| JS-15 | `os.machine()` of `node:os` (or `os`)                                                                                                                    |
+| JS-12 | `os.platform()` of `node:os` (or `"os"`)                                                                                                                 |
+| JS-13 | `os.type()` of `node:os` (or `"os"`)                                                                                                                     |
+| JS-14 | `os.arch()` of `node:os` (or `"os"`)                                                                                                                     |
+| JS-15 | `os.machine()` of `node:os` (or `"os"`)                                                                                                                  |
 | JS-16 | `require("node:os")`, bound (`const os = require`) or destructured (`const { arch } = require`)                                                          |
 | JS-17 | the `pywebview` expression: `window.pywebview` and the bare `pywebview`                                                                                  |
 | JS-18 | a constant holding a comparison (`===`), a negation (`!process`), a choice (`?`) or a property of an answer (`.length`)                                  |
@@ -102,7 +103,7 @@ target's platform, host or architecture with it is the finding.
 | PY-22 | a `Architecture` member compared with `is`, `==`, `!=` or `in`                                                                                                                       |
 | PY-23 | a table keyed by enum members                                                                                                                                                        |
 | PY-24 | a `match` on enum members                                                                                                                                                            |
-| PY-25 | any comparison or `match` of `process_role` (not with `None`)                                                                                                                        |
+| PY-25 | any comparison or `match` of `process_role` (not with None)                                                                                                                          |
 | PY-26 | `.platform`, `.host`, `.architecture` compared with a string that is a value of its enum                                                                                             |
 | PY-27 | `.platform`, `.host`, `.architecture` read through `.value`, compared (`==`) or matched (`match`)                                                                                    |
 | PY-28 | a `match` on `.platform`, `.host` or `.architecture` with its enum's values                                                                                                          |

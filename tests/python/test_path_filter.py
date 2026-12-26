@@ -184,7 +184,9 @@ class ConfigTests(unittest.TestCase):
     def test_a_shell_script_anywhere_runs_the_checks(self):
         repository = path_filter.load_config(REPO_ROOT / ".github" / "test-paths.json")
         for path in ("zz.sh", "scripts/zz.sh", "apps/zz/run.bash"):
-            selected, _ = path_filter.plan(repository, [path])
+            selected, unknown = path_filter.plan(repository, [path])
+            # A path no rule claims selects every group, so it must be claimed to say anything.
+            self.assertEqual(unknown, [], path)
             self.assertTrue(selected["checks"], path)
 
     def test_the_desktop_window_runs_for_what_it_depends_on_and_not_for_dist(self):

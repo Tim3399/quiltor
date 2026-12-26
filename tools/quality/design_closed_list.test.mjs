@@ -12,6 +12,7 @@ import {
   analyzeDesignSystemDebtSource,
   closeDesignSystemDebtParser,
 } from "./design_system_debt.mjs";
+import { findingText, holdsSpelling } from "./lib/fixture_spellings.mjs";
 
 const CASES = [
   {
@@ -234,7 +235,7 @@ after(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-function findings(name, type, source) {
+function scan(name, type, source) {
   const found = [];
   if (type === "css") {
     const visitor = createFixedOverlayVisitor(name, found);
@@ -250,8 +251,13 @@ function findings(name, type, source) {
       },
     });
   }
-  return found.map(({ symbol, kind, pattern }) => `${symbol} ${kind} ${pattern}`).sort();
+  return found;
 }
+
+const findings = (name, type, source) =>
+  scan(name, type, source)
+    .map(({ symbol, kind, pattern }) => `${symbol} ${kind} ${pattern}`)
+    .sort();
 
 for (const { id, type, source, expect } of CASES) {
   test(`seen: ${id}`, () => {
@@ -263,8 +269,9 @@ test("a shadowing parameter, tokens and colourless values are not findings", () 
   assert.deepEqual(findings("quiet", "tsx", QUIET), []);
 });
 
-// What a row says in backticks is a spelling: it must stand in that row's fixture, so a row
-// cannot grow past what is tested. Plain words are not held by this.
+// What a row says in backticks is a spelling: it must stand in that row's fixture, as its own
+// token and on a line that takes part in an expected finding (lib/fixture_spellings.mjs), so a
+// row cannot grow past what is tested. Plain words are not held by this.
 test("every spelling a row names stands in its fixture", () => {
   const doc = readFileSync(
     new URL("../../packages/client/src/design/README.md", import.meta.url),
@@ -272,10 +279,12 @@ test("every spelling a row names stands in its fixture", () => {
   );
   const rows = [...doc.matchAll(/^\| (DS-\d\d) +\| (.*?) *\|$/gm)];
   const missing = rows.flatMap(([, id, text]) => {
-    const fixture = CASES.find((entry) => entry.id === id).source;
+    const { type, source } = CASES.find((entry) => entry.id === id);
+    const lines = scan(id, type, source).map((found) => found.line);
+    const fixture = findingText(`${id}.${type}`, source, lines);
     return [...text.matchAll(/`([^`]+)`/g)]
       .map((span) => span[1].replaceAll("\\|", "|"))
-      .filter((span) => !fixture.includes(span))
+      .filter((span) => !fixture.some((line) => holdsSpelling(line, span)))
       .map((span) => `${id}: ${span}`);
   });
   assert.equal(rows.length, CASES.length);

@@ -29,7 +29,7 @@ async function check() {
   if (violations.length) {
     console.error(formatViolations("Platform-branch register violations", violations));
     console.error(
-      `Each branch on OS, CPU, webview engine or desktop-vs-browser needs an entry with a reason in ${platformBranchesRegisterPath}.`,
+      `An unregistered branch needs an entry with a reason in ${platformBranchesRegisterPath}; every other case is in docs/quality/platform-branches.md, "Changing it".`,
     );
     process.exitCode = 1;
   } else {

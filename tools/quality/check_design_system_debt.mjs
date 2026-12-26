@@ -49,7 +49,7 @@ function checkDesignExceptions(tsxFindings, tsxMilliseconds) {
   if (result.violations.length) {
     console.error(formatViolations("Design-exception register violations", result.violations));
     console.error(
-      `Each own dialog, menu, overlay, portal or styled surface needs an entry with a reason and a decision in ${designExceptionsRegisterPath}.`,
+      `An unregistered dialog, menu, overlay, portal or styled surface needs an entry with a reason and a decision in ${designExceptionsRegisterPath}; every other case is in docs/quality/platform-branches.md, "Changing it".`,
     );
     process.exitCode = 1;
   } else {

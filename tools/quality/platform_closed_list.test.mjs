@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { findingText, holdsSpelling } from "./lib/fixture_spellings.mjs";
 import { SCANNER_BY_EXTENSION, scanPlatformBranches } from "./platform_branches.mjs";
 
 const CASES = [
@@ -904,8 +905,10 @@ test("a branch in a constructor is keyed by class and constructor", () => {
   assert.deepEqual(of(Object.keys(SYMBOLS)), ["symbols/a.mjs A.constructor os process.platform"]);
 });
 
-// What a row says in backticks is a spelling: it must stand in that row's fixture, so a row
-// cannot grow past what is tested. Plain words ("renamed", "a choice") are not held by this.
+// What a row says in backticks is a spelling: it must stand in that row's fixture, as its own
+// token and on a line that takes part in an expected finding (lib/fixture_spellings.mjs), so a
+// row cannot grow past what is tested. A file path counts too. Plain words ("renamed",
+// "a choice") are not held by this.
 test("every spelling a row names stands in its fixture", () => {
   const doc = readFileSync(
     new URL("../../docs/quality/platform-branches.md", import.meta.url),
@@ -914,14 +917,33 @@ test("every spelling a row names stands in its fixture", () => {
   const rows = [...doc.matchAll(/^\| ((?:JS|PY|RS|SH|PS|CMD)-\d\d) +\| (.*?) *\|$/gm)];
   const missing = rows.flatMap(([, id, text]) => {
     const item = CASES.find((entry) => entry.id === id);
-    const fixture = Object.entries(item.files).flat().join("\n");
+    const fixture = Object.entries(item.files).flatMap(([path, source]) => {
+      const lines = findings.filter((found) => found.file === path).map((found) => found.line);
+      const used = findingText(path, source, lines);
+      return used.length ? [path, ...used] : [];
+    });
     return [...text.matchAll(/`([^`]+)`/g)]
       .map((span) => span[1].replaceAll("\\|", "|"))
-      .filter((span) => !fixture.includes(span))
+      .filter((span) => !fixture.some((line) => holdsSpelling(line, span)))
       .map((span) => `${id}: ${span}`);
   });
   assert.equal(rows.length, CASES.length);
   assert.deepEqual(missing, []);
+});
+
+test("a spelling counts only as its own token", () => {
+  assert.equal(holdsSpelling('marginTop: "1rem"', "em"), false);
+  assert.equal(holdsSpelling('paddingLeft: "1em"', "em"), true);
+  assert.equal(holdsSpelling('import os from "node:os";', '"os"'), false);
+  assert.equal(holdsSpelling('require("node:os");', "os"), false);
+  assert.equal(holdsSpelling('import os from "os";', "os"), true);
+  assert.equal(holdsSpelling("let _ = consts::OS;", "OS"), true);
+});
+
+test("a line without a finding does not hold a spelling", () => {
+  assert.deepEqual(findingText("a.ps1", "if ($IsWindows) {}\nif ($IsCoreCLR) {}\n", [1]), [
+    "if ($IsWindows) {}",
+  ]);
 });
 
 test("tables, comments, strings and foreign fields are not branches", () => {
