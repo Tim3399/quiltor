@@ -82,7 +82,7 @@ export type PlaceCanvasController = {
   mapEdgeReached: boolean;
   /** How far the view may travel, when it is being held. */
   translateExtent: CoordinateExtent | undefined;
-  /** How far out it may go, so the sheet always fills the surface. */
+  /** How far out it may go: until the sheet fills the surface, never above life size. */
   minZoom: number | undefined;
   /** Told how large the surface is, since the floor is measured from it. */
   onSurfaceResize: (size: { width: number; height: number }) => void;
@@ -207,17 +207,19 @@ export function usePlaceCanvas({
   /**
    * The furthest out the view may go while it is held to the ground.
    *
-   * Exactly the scale at which the sheet fills the surface it is drawn on, so
-   * zooming out stops where the sheet stops. Measured from the surface rather
-   * than assumed, and re-measured when it changes size, because the answer is
-   * different on a phone and on a wide window.
+   * The scale at which the sheet fills the surface it is drawn on, so zooming
+   * out stops where the sheet stops -- but never above life size. A sheet smaller
+   * than the surface opens at life size with a margin round it (D-782); a floor
+   * above that would make the first zoom gesture jump, even one that zooms out.
+   * Measured from the surface rather than assumed, and re-measured when it
+   * changes size, because the answer is different on a phone and on a wide window.
    */
   const [surface, setSurface] = useState<{ width: number; height: number } | null>(null);
   const minZoom = useMemo(() => {
     if (!boundToGround || !levelGround || !surface) return undefined;
     if (!(levelGround.width > 0) || !(levelGround.height > 0)) return undefined;
     const fills = Math.max(surface.width / levelGround.width, surface.height / levelGround.height);
-    return Number.isFinite(fills) && fills > 0 ? fills : undefined;
+    return Number.isFinite(fills) && fills > 0 ? Math.min(fills, 1) : undefined;
   }, [boundToGround, levelGround, surface]);
 
   const translateExtent = useMemo<CoordinateExtent | undefined>(() => {
@@ -489,7 +491,7 @@ export function usePlaceCanvas({
         surface.width,
         surface.height,
         minZoom ?? 0.08,
-        Math.max(minZoom ?? 0, 1),
+        1,
         0.18,
       );
       void flow.current?.setViewport(viewport, { duration });
@@ -579,9 +581,9 @@ export function usePlaceCanvas({
    */
   const fitTargets = useMemo(() => {
     // Held to the ground, the sheet is the world and framing it is framing
-    // everything -- which is also what puts it in the middle of the view with
-    // the surround evenly round it, so that it reads as the whole of the place
-    // rather than as one more thing lying on a surface that carries on past it.
+    // everything -- which is also what puts it in the middle of the view, with
+    // whatever surround is left evenly round it, so that it reads as the whole of
+    // the place rather than as one more thing lying on a surface that carries on.
     if (ground && boundToGround) return [{ id: ground.id }];
     return [...nodes, ...pins].map((node) => ({ id: node.id }));
   }, [ground, boundToGround, nodes, pins]);
@@ -589,9 +591,9 @@ export function usePlaceCanvas({
     // Capped at life size: fitting to a single card would otherwise magnify it
     // until the level around it is gone, which is the opposite of framing.
     // The lower edge keeps clear of the minimap: a fit that framed the far corner of a level
-    // put a whole opened-out map under it (T-379). Held to the ground the sheet is the whole
-    // view and fills it, so there is no corner to keep clear: reserving the strip there only
-    // slid the sheet up and showed its lower edge (T-572).
+    // put a whole opened-out map under it (T-379). Held to the ground the sheet is all there is
+    // to frame, centred and at most at life size, so there is no corner to keep clear: reserving
+    // the strip there only slid the sheet up and showed its lower edge (T-572).
     () => {
       const reserve = ground && boundToGround ? 0 : minimapFitReserve();
       return {
