@@ -249,9 +249,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
 
     def test_every_contract_operation_succeeds_through_the_dispatcher(self):
         # No browser is started for browser.open.
-        launcher = patch(
-            "quiltor.hosts.desktop.bridge.api.webbrowser.open", return_value=True
-        )
+        launcher = patch("quiltor.hosts.desktop.bridge.api.webbrowser.open", return_value=True)
         launcher.start()
         self.addCleanup(launcher.stop)
         for operation in sorted(_schema_operations()):
