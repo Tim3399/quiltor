@@ -88,8 +88,9 @@ class AtomicWriteTests(unittest.TestCase):
     # -- scene
 
     def _own(self, path: Path, uid: int = AUTHOR, gid: int = AUTHOR_GROUP) -> None:
-        if IS_ROOT:
-            os.chown(path, uid, gid, follow_symlinks=False)
+        lchown = getattr(os, "lchown", None)  # POSIX only, as root is
+        if IS_ROOT and lchown is not None:
+            lchown(path, uid, gid)
 
     def _folder(self, name: str, mode: int = 0o755, uid: int = AUTHOR, gid: int = AUTHOR_GROUP):
         folder = self.base / name
@@ -373,6 +374,20 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), twin.read_bytes())
         self.assertEqual(target.stat().st_uid, OTHER)
         self.assertEqual(self._listing(shared), ["Buch.pdf", "twin.pdf"])
+
+    def test_a_refused_rename_over_a_writable_file_gets_the_in_place_write(self):
+        """A double: Windows refuses the rename over a file another program holds without
+        delete sharing, and Linux the rename over another account's file in a sticky folder;
+        the first cannot happen here, the second only where fs.protected_regular lets the
+        plain write through (the test above)."""
+        target = self._file(self.home / "Buch.pdf", b"a longer previous export")
+        refused = PermissionError(errno.EACCES, "Access is denied")
+
+        with patch("os.replace", side_effect=refused):
+            write_atomically(target, b"export")
+
+        self.assertEqual(target.read_bytes(), b"export")
+        self.assertEqual(self._listing(self.home), ["Buch.pdf"])
 
     # -- the steps that make it atomic and durable (D-755 (e), F-294s1-5, F-294s3-1/-2/-4)
 
