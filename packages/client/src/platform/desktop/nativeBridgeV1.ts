@@ -1,3 +1,5 @@
+import { isRecord } from "../../shared/isRecord";
+
 const NATIVE_BRIDGE_VERSION = 1 as const;
 const FILE_SAVE_OPERATION = "file.save" as const;
 const SESSION_REOPEN_OPERATION = "session.reopen" as const;
@@ -70,10 +72,6 @@ export function sessionReopenRequest(id: string): SessionReopenRequest {
   return { version: NATIVE_BRIDGE_VERSION, id, operation: SESSION_REOPEN_OPERATION, payload: {} };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function hasOnlyKeys(value: Record<string, unknown>, expected: string[]): boolean {
   const keys = Object.keys(value);
   return keys.length === expected.length && expected.every((key) => Object.hasOwn(value, key));
@@ -81,14 +79,14 @@ function hasOnlyKeys(value: Record<string, unknown>, expected: string[]): boolea
 
 function isNativeBridgeError(value: unknown): value is NativeBridgeError {
   return (
-    isObject(value) &&
+    isRecord(value) &&
     Object.keys(value).every((key) => ["code", "params", "retryable"].includes(key)) &&
     typeof value.code === "string" &&
     value.code.length >= 3 &&
     value.code.length <= 128 &&
     /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(value.code) &&
     (value.params === undefined ||
-      (isObject(value.params) &&
+      (isRecord(value.params) &&
         ((hasOnlyKeys(value.params, ["supported"]) && value.params.supported === 1) ||
           (hasOnlyKeys(value.params, ["operation"]) &&
             typeof value.params.operation === "string" &&
@@ -100,7 +98,7 @@ function isNativeBridgeError(value: unknown): value is NativeBridgeError {
 
 export function parseFileSaveResponse(value: unknown, requestId: string): FileSaveResponse | null {
   if (
-    !isObject(value) ||
+    !isRecord(value) ||
     value.version !== NATIVE_BRIDGE_VERSION ||
     value.id !== requestId ||
     typeof value.ok !== "boolean"
@@ -111,7 +109,7 @@ export function parseFileSaveResponse(value: unknown, requestId: string): FileSa
     const result = value.result;
     if (
       !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
-      !isObject(result) ||
+      !isRecord(result) ||
       !hasOnlyKeys(result, ["status"]) ||
       (result.status !== "saved" && result.status !== "cancelled")
     ) {
@@ -138,12 +136,12 @@ export function parseFileSaveResponse(value: unknown, requestId: string): FileSa
 /** The one-time open code of a `session.reopen` answer, or null for anything else. */
 export function parseSessionReopenResponse(value: unknown, requestId: string): string | null {
   if (
-    !isObject(value) ||
+    !isRecord(value) ||
     value.version !== NATIVE_BRIDGE_VERSION ||
     value.id !== requestId ||
     value.ok !== true ||
     !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
-    !isObject(value.result) ||
+    !isRecord(value.result) ||
     !hasOnlyKeys(value.result, ["code"])
   ) {
     return null;

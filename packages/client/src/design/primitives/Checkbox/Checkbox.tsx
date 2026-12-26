@@ -1,10 +1,5 @@
-import {
-  type AriaAttributes,
-  forwardRef,
-  type InputHTMLAttributes,
-  type ReactNode,
-  useId,
-} from "react";
+import { forwardRef, type InputHTMLAttributes, type ReactNode, useId } from "react";
+import { hasContent, isInvalid, mergeIds } from "../../internal/fieldState";
 import "./Checkbox.css";
 
 export interface CheckboxProps
@@ -18,20 +13,6 @@ export interface CheckboxProps
   errorId?: string;
   containerId?: string;
   containerClassName?: string;
-}
-
-function hasContent(value: ReactNode): boolean {
-  return value !== undefined && value !== null && value !== false && value !== "";
-}
-
-function mergeIds(...values: Array<string | undefined>): string | undefined {
-  const ids = values.flatMap((value) => value?.split(/\s+/).filter(Boolean) ?? []);
-  const uniqueIds = [...new Set(ids)];
-  return uniqueIds.length ? uniqueIds.join(" ") : undefined;
-}
-
-function isInvalid(value: AriaAttributes["aria-invalid"]): boolean {
-  return value === true || value === "true" || value === "grammar" || value === "spelling";
 }
 
 export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Checkbox(

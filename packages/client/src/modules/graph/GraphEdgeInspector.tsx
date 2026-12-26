@@ -1,7 +1,7 @@
 import { ArrowLeftRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button, Checkbox, ScrollArea, TextField } from "../../design";
-import type { GraphEdgeColor } from "./edgeColor";
+import type { GraphEdgeColor } from "../../shared";
 import type { GraphEdgeLineStyle } from "./edgeLineStyle";
 import { GraphEdgeColorSelect } from "./GraphEdgeColorSelect";
 import { GraphEdgeLineStyleSelect } from "./GraphEdgeLineStyleSelect";

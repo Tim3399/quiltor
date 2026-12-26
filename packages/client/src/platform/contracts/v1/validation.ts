@@ -1,3 +1,5 @@
+import { isRecord } from "../../../shared/isRecord";
+
 export type WireRecord = Record<string, unknown>;
 
 export class WireContractError extends Error {
@@ -8,10 +10,8 @@ export class WireContractError extends Error {
 }
 
 export function wireRecord(value: unknown, path: string): WireRecord {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new WireContractError(path);
-  }
-  return value as WireRecord;
+  if (!isRecord(value)) throw new WireContractError(path);
+  return value;
 }
 
 export function wireArray(value: unknown, path: string): unknown[] {

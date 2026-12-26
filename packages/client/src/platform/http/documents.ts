@@ -27,9 +27,11 @@ import {
   fetchOrFail,
   type HttpApplicationState,
   httpResponseError,
+  invalidResponse,
   readBlob,
   readJson,
   requestJson,
+  safeCount,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -63,22 +65,11 @@ function unicodeLength(value: string): number {
   return [...value].length;
 }
 
-function invalidDocumentResponse(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
-    category: "invalid_response",
-  });
-}
-
-function safeCount(value: unknown): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidDocumentResponse();
-  return Number(value);
-}
-
 function decodeManuscriptExportPreview(
   value: unknown,
   expectedPreset: ManuscriptExportPreset,
 ): ManuscriptExportPreview {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
   const record = value as Record<string, unknown>;
   const expectedFileName =
     expectedPreset === "editor"
@@ -105,11 +96,11 @@ function decodeManuscriptExportPreview(
     !Array.isArray(record.warnings) ||
     record.warnings.length > EXPORT_WARNING_CODES.size
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const chapterIds = new Set<string>();
   const chapters = record.chapters.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
     const chapter = value as Record<string, unknown>;
     if (
       !hasExactKeys(chapter, ["id", "title", "words", "excerpt"]) ||
@@ -121,9 +112,9 @@ function decodeManuscriptExportPreview(
       typeof chapter.excerpt !== "string" ||
       unicodeLength(chapter.excerpt) > 280
     ) {
-      invalidDocumentResponse();
+      invalidResponse();
     }
-    if (chapterIds.has(chapter.id)) invalidDocumentResponse();
+    if (chapterIds.has(chapter.id)) invalidResponse();
     chapterIds.add(chapter.id);
     return {
       id: chapter.id,
@@ -141,7 +132,7 @@ function decodeManuscriptExportPreview(
       "exportedWords",
     ])
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const counts = {
     manuscriptChapters: safeCount(countsRecord.manuscriptChapters),
@@ -151,7 +142,7 @@ function decodeManuscriptExportPreview(
   };
   let exportedWords = 0;
   for (const chapter of chapters) {
-    if (exportedWords > Number.MAX_SAFE_INTEGER - chapter.words) invalidDocumentResponse();
+    if (exportedWords > Number.MAX_SAFE_INTEGER - chapter.words) invalidResponse();
     exportedWords += chapter.words;
   }
   if (
@@ -160,20 +151,19 @@ function decodeManuscriptExportPreview(
     counts.manuscriptChapters < counts.exportedChapters ||
     counts.manuscriptWords < counts.exportedWords
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const seenWarnings = new Set<ManuscriptExportWarningCode>();
   const warnings = record.warnings.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
     const warning = value as Record<string, unknown>;
-    if (!hasExactKeys(warning, ["code", "count"])) invalidDocumentResponse();
-    if (!EXPORT_WARNING_CODES.has(warning.code as ManuscriptExportWarningCode))
-      invalidDocumentResponse();
+    if (!hasExactKeys(warning, ["code", "count"])) invalidResponse();
+    if (!EXPORT_WARNING_CODES.has(warning.code as ManuscriptExportWarningCode)) invalidResponse();
     const code = warning.code as ManuscriptExportWarningCode;
-    if (seenWarnings.has(code)) invalidDocumentResponse();
+    if (seenWarnings.has(code)) invalidResponse();
     seenWarnings.add(code);
     const count = safeCount(warning.count);
-    if (count < 1) invalidDocumentResponse();
+    if (count < 1) invalidResponse();
     return { code, count };
   });
   const base = {
@@ -187,7 +177,7 @@ function decodeManuscriptExportPreview(
   };
   if (expectedPreset !== "epub") return base as ManuscriptDocxPreview;
   if (!record.metadata || typeof record.metadata !== "object" || Array.isArray(record.metadata)) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const metadata = record.metadata as Record<string, unknown>;
   if (
@@ -203,7 +193,7 @@ function decodeManuscriptExportPreview(
     unicodeLength(metadata.language) > 64 ||
     !EPUB_LANGUAGE.test(metadata.language)
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   return {
     ...base,
@@ -315,9 +305,9 @@ export function createDocumentsHttpGateway(
     });
     const data = await readJson(response);
     if (!response.ok) throw httpResponseError(response, data);
-    if (!data || typeof data !== "object" || Array.isArray(data)) invalidDocumentResponse();
+    if (!data || typeof data !== "object" || Array.isArray(data)) invalidResponse();
     const record = data as Record<string, unknown>;
-    if (!hasExactKeys(record, ["ok", "preview"]) || record.ok !== true) invalidDocumentResponse();
+    if (!hasExactKeys(record, ["ok", "preview"]) || record.ok !== true) invalidResponse();
     return { ok: true as const, preview: decodeManuscriptExportPreview(record.preview, preset) };
   };
 
@@ -343,10 +333,10 @@ export function createDocumentsHttpGateway(
     );
     if (!response.ok) throw httpResponseError(response, await readJson(response));
     if (response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== mediaType) {
-      invalidDocumentResponse();
+      invalidResponse();
     }
     const blob = await readBlob(response);
-    if (!blob.size) invalidDocumentResponse();
+    if (!blob.size) invalidResponse();
     return blob;
   };
 
@@ -375,7 +365,7 @@ export function createDocumentsHttpGateway(
       withWorldQuery(state, "/api/revisions"),
     );
     const { manuscript, figures, storyboards } = (data?.revisions ?? {}) as Record<string, unknown>;
-    if (data?.ok !== true) invalidDocumentResponse();
+    if (data?.ok !== true) invalidResponse();
     return {
       manuscript: safeCount(manuscript),
       figures: safeCount(figures),

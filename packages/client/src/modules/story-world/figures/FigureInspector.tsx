@@ -10,8 +10,8 @@ import {
   Tabs,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { shortcut } from "../../../shared";
 import type { FigureEdge, FigureNode, FigureState } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { FigureCardPanel } from "./FigureCardPanel";
 import { FigureProfilePanel } from "./FigureProfilePanel";
 import { FigureRelationshipsPanel } from "./FigureRelationshipsPanel";
@@ -92,7 +92,7 @@ export function FigureInspector({
         <ConfirmDialog
           title={t("deleteConnection")}
           description={t("deleteConnectionDescription", { name: deleteEdge.name })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteConnection")}

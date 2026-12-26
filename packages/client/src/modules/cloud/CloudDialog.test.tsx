@@ -160,23 +160,23 @@ afterEach(() => {
 
 function renderDialog({
   flush = vi.fn().mockResolvedValue(undefined),
-  onClose = vi.fn(),
+  onBusyChange = vi.fn(),
   manuscript = localManuscript,
 }: {
   flush?: () => Promise<void>;
-  onClose?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   manuscript?: Manuscript;
 } = {}) {
   return {
     flush,
-    onClose,
+    onBusyChange,
     ...render(
       <I18nProvider>
         <CloudDialog
           onDocumentsReplaced={vi.fn()}
           flush={flush}
           manuscript={manuscript}
-          onClose={onClose}
+          onBusyChange={onBusyChange}
         />
       </I18nProvider>,
     ),
@@ -208,7 +208,6 @@ describe("a sync without a confirmation (T-447)", () => {
         onDocumentsReplaced={vi.fn()}
         flush={flush}
         manuscript={localManuscript}
-        onClose={vi.fn()}
         outcome={outcome}
       />
     </I18nProvider>
@@ -616,8 +615,7 @@ describe("CloudDialog", () => {
     vi.mocked(quiltorClient.application.synchronization.synchronize).mockReturnValue(
       pending.promise,
     );
-    const onClose = vi.fn();
-    renderDialog({ onClose });
+    const { onBusyChange } = renderDialog();
     await inspectConflict();
     fireEvent.click(screen.getByRole("button", { name: "Cloud-Fassung übernehmen" }));
     fireEvent.click(
@@ -630,9 +628,8 @@ describe("CloudDialog", () => {
       expect(quiltorClient.application.synchronization.synchronize).toHaveBeenCalledOnce(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "Cloud-Fassung übernehmen" }));
-    expect(onClose).not.toHaveBeenCalled();
     expect(quiltorClient.application.synchronization.synchronize).toHaveBeenCalledOnce();
 
     pending.resolve({
@@ -641,8 +638,7 @@ describe("CloudDialog", () => {
       reloadRequired: true,
     });
     expect(await screen.findByRole("button", { name: "Quiltor neu laden" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(
       screen.queryByRole("button", { name: "Cloud-Fassung übernehmen" }),
     ).not.toBeInTheDocument();
@@ -683,12 +679,11 @@ describe("CloudDialog", () => {
     vi.mocked(quiltorClient.application.synchronization.synchronize).mockRejectedValue(
       new ApplicationGatewayError("Projektstand muss geprüft werden.", "sync.recovery_required"),
     );
-    const { onClose } = renderDialog();
+    const { onBusyChange } = renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
     expect(await screen.findByText("Projektstand muss geprüft werden.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Quiltor neu laden" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(screen.queryByText(/Dein lokaler Stand bleibt erhalten/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Der Cloud-Stand wurde übernommen/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Status aktualisieren" })).not.toBeInTheDocument();
@@ -704,14 +699,13 @@ describe("CloudDialog", () => {
       reloadRequired: true,
       warnings: ["sync.state_not_saved"],
     });
-    const { onClose } = renderDialog();
+    const { onBusyChange } = renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
     expect(
       await screen.findByText(/Status konnte lokal nicht vollständig gespeichert/),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Quiltor neu laden" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).not.toBeInTheDocument();
   });
 });
