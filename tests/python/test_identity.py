@@ -13,6 +13,7 @@ import os
 import threading
 import time
 import unittest
+import urllib.error
 from typing import Any, cast
 from unittest import mock
 
@@ -554,7 +555,14 @@ class TokenEndpointRejectionTests(unittest.TestCase):
         return f"http://127.0.0.1:{server.server_address[1]}/token"
 
     def _post(self, url: str):
-        return UrllibJsonTransport().request(url, data=b"grant_type=refresh_token")
+        try:
+            return UrllibJsonTransport().request(url, data=b"grant_type=refresh_token")
+        except ValueError as exc:
+            # The HTTPError behind it still holds the response. Left open, a later test
+            # gets the ResourceWarning into the stderr it captures (T-650).
+            if isinstance(exc.__cause__, urllib.error.HTTPError):
+                self.addCleanup(exc.__cause__.close)
+            raise
 
     def test_400_names_the_error(self):
         for status, code in ((400, "invalid_grant"), (401, "invalid_client")):
