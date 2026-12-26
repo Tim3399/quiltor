@@ -27,14 +27,15 @@ import hashlib
 import json
 import sqlite3
 import uuid
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from quiltor.application.errors import RequestInvalid
 from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 from quiltor.modules.assistant.engines import (
     CLIENT_FAILURE_CODES,
@@ -144,22 +145,8 @@ class AssistantJobStore:
                 if column not in columns:
                     conn.execute(f"ALTER TABLE assistant_jobs ADD COLUMN {column} {definition}")
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=15)
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        conn.execute("PRAGMA journal_mode = WAL")
-        conn.execute("PRAGMA synchronous = FULL")
-        return conn
-
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+    def _connection(self) -> AbstractContextManager[sqlite3.Connection]:
+        return connection(self.path)
 
     @staticmethod
     def _public(row: sqlite3.Row | None) -> dict[str, Any] | None:
