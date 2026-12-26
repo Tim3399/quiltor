@@ -868,6 +868,9 @@ describe("a takeover that is not answered (T-427-3)", () => {
       session.load?.(documents("Woanders"), { worldId: "world-b", generation: 2, source: "open" }),
     );
     await soon();
+    // The session still shows world A: the other world's documents are not put on its screen.
+    expect(screen.queryByRole("button", { name: "Woanders" })).toBeNull();
+    expect(screen.getByText(/^Kapitel l/)).toBeInTheDocument();
     expect(notice()?.textContent ?? "").not.toContain(LATE);
   });
 

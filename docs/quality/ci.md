@@ -260,9 +260,8 @@ Why this cut:
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
 - **Windows has fourteen slots since T-539 (D-661), after thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
-  more than 115 product tests, even with serialized contexts. Eight runners keep each product
-  process at about 66 of the current 531 tests, as before; the design shard runs as its own
-  process afterwards.
+  more than 115 product tests, even with serialized contexts. The slots keep each product
+  process below that; the design shard runs as its own process afterwards.
 - **Fewer setups, the same tests.** Product and design used to have separate Windows and macOS
   jobs, each paying for its own packages and Chromium -- on Windows 3–4 minutes of system
   dependencies every time. Now each slot pays once. The unit tests ran in every one of the nine
@@ -336,8 +335,11 @@ cuts the suites finer:
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
   the release's locked desktop packages and starts the real app six times in the system's web view
   (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
-  never loads is red. The two steps run only when the plan selects the `desktop` group (desktop
-  host, PDF renderers, sign-in, the book's pagination, `package-lock.json`); `dist/` alone does not
+  never loads is red. Before the window, the same packages run the desktop bridge's dispatcher
+  tests (`tests/python/test_desktop_bridge_page.py`, T-644) with `QUILTOR_TEST_REQUIRE_PYWEBVIEW=1`,
+  so they fail instead of skipping; the backend suite has no pywebview and skips them. The desktop
+  steps run only when the plan selects the `desktop` group (desktop host, PDF renderers, sign-in,
+  the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
   select it. Under Windows the book PDF must come out with more than one page; under macOS it is
   reported only until a runner has printed (T-459).
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
@@ -472,7 +474,7 @@ On Windows and macOS a pull request runs `npx vitest run` and these product spec
 | `tests/e2e/manuscript-export.spec.ts`     | 18    | Exports to files: file names, line endings and encodings of what is written.                                                          |
 | `tests/e2e/editor-session-state.spec.ts`  | 15    | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
 | `tests/e2e/chapter-version-diff.spec.ts`  | 21    | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
-| **Total**                                 | 87    | of 531 product tests; Windows ran out of network buffers above 115 in one process                                                     |
+| **Total**                                 | 87    | Windows ran out of network buffers above 115 product tests in one process                                                             |
 
 Left out on purpose: `workspaces.spec.ts` (126 tests, more than the Windows limit on its own) and
 the design suite, whose system differences the visual baseline already samples. Everything left

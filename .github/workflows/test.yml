@@ -738,6 +738,15 @@ jobs:
           python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
           python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
 
+      # The sealed desktop bridge (T-644, F-278s2-1) through pywebview's own dispatcher, with the
+      # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
+      # here the variable turns a skip into a failure. workflow_contract.py holds this step.
+      - name: Desktop bridge dispatcher
+        if: needs.plan.outputs.run_desktop == 'true'
+        env:
+          QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
+        run: python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py
+
       - name: Desktop window
         if: needs.plan.outputs.run_desktop == 'true'
         timeout-minutes: 15
