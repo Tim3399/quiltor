@@ -16,6 +16,7 @@ review problem. wkwebview.py is the answer there.
 from __future__ import annotations
 
 from quiltor.infrastructure.pdf.book_document import RENDER_STATE_JS, render_state
+from quiltor.infrastructure.pdf.node_chromium import sandbox_disabled
 
 CHANNELS = ("chrome", "msedge")
 
@@ -28,7 +29,10 @@ def render(url: str, timeout: int = 90) -> bytes:
     with sync_playwright() as p:
         for channel in CHANNELS:
             try:
-                browser = p.chromium.launch(channel=channel, headless=True)
+                # Playwright turns the sandbox off unless it is asked for.
+                browser = p.chromium.launch(
+                    channel=channel, headless=True, chromium_sandbox=not sandbox_disabled()
+                )
             except Exception as exc:  # noqa: BLE001 - try the next browser channel, keep the last error
                 last_error = exc
                 continue

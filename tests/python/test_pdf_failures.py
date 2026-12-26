@@ -9,9 +9,11 @@ import io
 import json
 import os
 import subprocess
+import sys
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -23,7 +25,7 @@ from quiltor.delivery.http.routes.documents import book_pdf
 from quiltor.hosts.web import server as web_server
 from quiltor.infrastructure import pdf
 from quiltor.infrastructure.observability import StdlibStructuredLogger
-from quiltor.infrastructure.pdf import node_chromium
+from quiltor.infrastructure.pdf import node_chromium, system_browser
 
 TOKEN = "tok-SECRET-9f3a1c"
 URL = f"http://127.0.0.1:8010/?world=w1&renderToken={TOKEN}&bookRender=1"
@@ -219,6 +221,30 @@ class SandboxSwitchTests(unittest.TestCase):
         self.assertIn("QUILTOR_PDF_SANDBOX", script)
         self.assertIn('!== "off"', script)
         self.assertIn("chromiumSandbox: sandbox", script)
+
+    def test_the_installed_browser_of_quiltor_run_honours_the_switch(self):
+        """Playwright starts Chrome without its sandbox unless it is asked for it (F-269-16)."""
+        for value, expected in (("", True), ("off", False)):
+            with self.subTest(value=value):
+                launched: list[dict] = []
+
+                def launch(*, seen=launched, **options):
+                    seen.append(options)
+                    raise RuntimeError("the launch options are what matters")
+
+                chromium = SimpleNamespace(launch=launch)
+                playwright = ModuleType("playwright.sync_api")
+                playwright.sync_playwright = lambda engine=chromium: nullcontext(  # type: ignore[attr-defined]
+                    SimpleNamespace(chromium=engine)
+                )
+                modules = {"playwright": ModuleType("playwright"), playwright.__name__: playwright}
+                with (
+                    patch.dict(sys.modules, modules),
+                    patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": value}),
+                    self.assertRaises(RuntimeError),
+                ):
+                    system_browser.render("http://127.0.0.1:8843/")
+                self.assertEqual([o["chromium_sandbox"] for o in launched], [expected] * 2)
 
 
 if __name__ == "__main__":

@@ -1259,6 +1259,7 @@ class StopSignalHoldTests(unittest.TestCase):
 
         def build(**_options):
             signal.raise_signal(signal.SIGTERM)
+            return SimpleNamespace(observability=SimpleNamespace(logger=None))
 
         with (
             patch.dict(os.environ),

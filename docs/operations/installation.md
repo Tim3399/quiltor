@@ -475,7 +475,8 @@ There is no silent fallback to "no sandbox". Every failed export logs a
 `pdf.render_failed` event with a category (`sandbox_unavailable`,
 `browser_launch_failed`, `timeout`, `page_error`, `unknown`) and the exit code, never
 the renderer's own text, which can contain the render URL and its token.
-`quiltor config` lists `QUILTOR_PDF_SANDBOX`.
+`quiltor config` lists `QUILTOR_PDF_SANDBOX`; `quiltor run` follows it too when it exports a PDF
+with an installed Chrome or Edge.
 
 Sessions live in process memory. Restarting the container therefore signs web users out.
 

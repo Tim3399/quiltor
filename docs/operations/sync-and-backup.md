@@ -54,9 +54,10 @@ Access is recognised in this order:
 2. `?token=<token>` — one-time browser entry; the redirect strips the parameter
 3. loopback connection — only for `python3 apps/web/server.py` from a source checkout
 
-From 3.26 the desktop app and `quiltor run` prove the owner with the token (S269-4). The
-desktop window and the browser `quiltor run` opens get it once in the address at startup,
-trade it for a session cookie, and the redirect strips it again. The reason: on a machine with
+From 3.26 the desktop app and `quiltor run` ask for a proof of the owner (S269-4). The
+desktop window and the browser `quiltor run` opens get a one-time code in the address at
+startup, trade it for a session cookie, and the redirect strips it again. The token itself is
+not in that address. The reason: on a machine with
 several user accounts, every account reaches the loopback port. Merely reaching the port no
 longer shows any worlds; that is left to the development server of a source checkout. With
 `quiltor run --no-open`, open the address yourself with `?token=` and the token from

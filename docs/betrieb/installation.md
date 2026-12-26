@@ -477,7 +477,8 @@ Einen stillen Rückfall auf „ohne Sandbox“ gibt es nicht. Jeder fehlgeschlag
 schreibt das Ereignis `pdf.render_failed` mit einer Kategorie (`sandbox_unavailable`,
 `browser_launch_failed`, `timeout`, `page_error`, `unknown`) und dem Exit-Code ins Log,
 nie den Text des Renderers, denn der kann die Render-URL samt Token enthalten.
-`quiltor config` listet `QUILTOR_PDF_SANDBOX`.
+`quiltor config` listet `QUILTOR_PDF_SANDBOX`; `quiltor run` richtet sich beim PDF-Export mit einem
+installierten Chrome oder Edge ebenfalls danach.
 
 Sitzungen liegen im Prozessspeicher. Ein Container-Neustart meldet Web-Nutzer daher ab.
 
