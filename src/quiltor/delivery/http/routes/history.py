@@ -25,14 +25,26 @@ def diff(handler, request: Request, app) -> None:
     if include_all not in {"0", "1"}:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "all"}))
     context = request.world.backup
-    # Saves and versions wait for the reading only, never for the comparison itself (T-549).
+    _read_then_render(
+        handler,
+        request,
+        app,
+        lambda: app.history.diff_inputs(
+            context, request.param("ref", "WORK"), all_files=include_all == "1"
+        ),
+        lambda inputs: app.history.render_diff(context, inputs, mode=mode),
+    )
+
+
+def _read_then_render(handler, request: Request, app, read, render) -> None:
+    """Saves and versions wait for `read` only, never for `render` (T-549, T-682): the first
+    reads the index under the application's lock, the second works on the blobs, which never
+    change. Only so many of these run at once."""
     with app.history.comparison_slot():
         with app.lock:
-            inputs = app.history.diff_inputs(
-                context, request.param("ref", "WORK"), all_files=include_all == "1"
-            )
+            inputs = read()
         try:
-            answer = app.history.render_diff(context, inputs, mode=mode)
+            answer = render(inputs)
         except BackupContractError:
             # A world deleted for good meanwhile has lost its blobs: it is gone, not damaged.
             # The lookup waits for that removal and answers 404 itself.
@@ -50,15 +62,16 @@ def chapter_text(handler, request: Request, app) -> None:
     title = request.param("title")
     if not title.strip():
         return handler.send_exception(HistoryRequestInvalid(params={"field": "title"}))
-    with app.lock:
-        handler.send_json(
-            app.history.chapter_text(
-                request.world.backup,
-                request.param("ref", "WORK"),
-                int(chapter),
-                title,
-            )
-        )
+    context = request.world.backup
+    _read_then_render(
+        handler,
+        request,
+        app,
+        lambda: app.history.chapter_text_inputs(
+            context, request.param("ref", "WORK"), int(chapter), title
+        ),
+        lambda inputs: app.history.render_chapter_text(context, inputs),
+    )
 
 
 @get("/api/history/chapter-comparison", world=True)
@@ -66,14 +79,14 @@ def chapter_comparison(handler, request: Request, app) -> None:
     chapter_id = request.param("chapterId")
     if not chapter_id.strip() or len(chapter_id) > 200:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "chapterId"}))
-    with app.lock:
-        handler.send_json(
-            app.history.chapter_comparison(
-                request.world.backup,
-                request.param("ref", "HEAD"),
-                chapter_id,
-            )
-        )
+    context = request.world.backup
+    _read_then_render(
+        handler,
+        request,
+        app,
+        lambda: app.history.chapter_comparison_inputs(context, request.param("ref", "HEAD")),
+        lambda inputs: app.history.render_chapter_comparison(context, inputs, chapter_id),
+    )
 
 
 @get("/api/history/chapter-timeline", world=True)
@@ -87,12 +100,14 @@ def chapter_timeline(handler, request: Request, app) -> None:
     before = request.param("before", "")
     if len(before) > 200:
         return handler.send_exception(HistoryRequestInvalid(params={"field": "before"}))
-    with app.lock:
-        handler.send_json(
-            app.history.chapter_timeline(
-                request.world.backup, chapter_id, limit=int(limit), before=before
-            )
-        )
+    context = request.world.backup
+    _read_then_render(
+        handler,
+        request,
+        app,
+        lambda: app.history.chapter_timeline_inputs(context, limit=int(limit), before=before),
+        lambda inputs: app.history.render_chapter_timeline(context, inputs, chapter_id),
+    )
 
 
 @save("/api/history/restore", world=True)

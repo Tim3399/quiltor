@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -179,6 +180,73 @@ class ComparisonBesideSaves(unittest.TestCase):
         self.assertEqual(200, box[0], box)
         # The one changed chapter, before and after: not the other one, not the database.
         self.assertEqual(2, len(read), read)
+
+    def _ask(self, path: str) -> list:
+        """A request on a thread of its own; the list receives status and answer."""
+        box: list = []
+
+        def ask() -> None:
+            status, answer, _ = self.server.json("GET", f"/api/history/{path}&world={self.world}")
+            box.extend((status, answer))
+
+        thread = threading.Thread(target=ask, daemon=True)
+        self.threads.append(thread)
+        thread.start()
+        return box
+
+    def test_saves_go_through_while_a_chapter_is_read_from_versions(self) -> None:
+        for number in range(2, 21):
+            self._save(f"Fassung {number}.", "Bleibt gleich.")
+            self._keep_version(f"v{number}")
+        held = Held(self, "_chapter_record")
+        cases = {
+            "chapter-timeline?chapterId=a": lambda answer: len(answer["entries"]) == 20,
+            "chapter-comparison?chapterId=a": lambda answer: answer["selected"]["exists"],
+        }
+        for turn, (path, expected) in enumerate(cases.items()):
+            with self.subTest(path=path):
+                held.release.clear()
+                while held.entered.acquire(blocking=False):  # left from the turn before
+                    pass
+                box = self._ask(path)
+                self.assertTrue(held.entered.acquire(timeout=WAIT))
+                started = time.monotonic()
+                self._save(f"Daneben {turn}.", "Bleibt gleich.")
+                self.assertTrue(self._keep_version(f"daneben {turn}")["created"])
+                self.assertLess(time.monotonic() - started, 10)
+                self.assertEqual([], box, "the reading is still held")
+                held.release.set()
+                self._join()
+                self.assertEqual(200, box[0], box)
+                self.assertTrue(expected(box[1]), box[1])
+
+    def test_chapter_history_shares_the_two_slots(self) -> None:
+        held = Held(self, "_chapter_record")
+        rendering = Held(self, "_render")
+        boxes = [self._compare(), self._ask("chapter-comparison?chapterId=a")]
+        self.assertTrue(rendering.entered.acquire(timeout=WAIT))
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
+        boxes.append(self._ask("chapter-timeline?chapterId=a"))
+        self.assertFalse(held.entered.acquire(timeout=1), "a third request read versions")
+        self._save("Dritte Fassung.", "Bleibt gleich.")
+
+        rendering.release.set()
+        held.release.set()
+        self._join()
+        self.assertEqual([200, 200, 200], [box[0] for box in boxes])
+
+    def test_a_world_purged_while_its_chapter_is_read_is_not_found(self) -> None:
+        held = Held(self, "_read_blob")
+        box = self._ask("chapter-comparison?chapterId=a")
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
+        for command in ("delete", "purge"):
+            status, answer, _ = self.server.json(
+                "POST", f"/api/worlds/{command}", {"id": self.world}
+            )
+            self.assertEqual(200, status, answer)
+        held.release.set()
+        self._join()
+        self.assertEqual(404, box[0], box)
 
     def test_a_world_deleted_for_good_meanwhile_is_not_found(self) -> None:
         _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
