@@ -226,6 +226,9 @@ class NativeBridgeTests(unittest.TestCase):
         self._answer(target)
         real_open = io.open
 
+        listings: list[list[str]] = []
+        home = self.home
+
         class FullDisk(io.RawIOBase):
             # Takes half of the first write, then reports a full disk.
             def __init__(self, raw):
@@ -235,6 +238,9 @@ class NativeBridgeTests(unittest.TestCase):
                 return True
 
             def write(self, data):
+                # The temporary file lies beside the target: the replace is a rename in one
+                # folder, also when the target is on another volume (F-294s3-1).
+                listings.append(sorted(path.name for path in home.iterdir()))
                 self._raw.write(bytes(data[: len(data) // 2]))
                 self._raw.flush()
                 raise OSError(errno.ENOSPC, "No space left on device")
@@ -256,6 +262,10 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(response["error"]["code"], "file.write_failed")
         self.assertEqual(target.read_bytes(), b"previous complete export")
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
+        [during] = listings
+        self.assertEqual(len(during), 2, during)
+        self.assertIn("Buch.pdf", during)
+        self.assertRegex(during[0], r"^\.qt-[0-9a-f]{16}$")
 
     def _umask(self, mask: int) -> None:
         self.addCleanup(os.umask, os.umask(mask))
@@ -283,38 +293,74 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b"export")
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o664)
 
+    @unittest.skipUnless(hasattr(os, "fchmod"), "this system sets no mode on a descriptor")
     def test_a_file_system_that_refuses_the_permissions_still_gets_the_export(self):
+        self._umask(0o022)
         target = self.home / "Buch.pdf"
         target.write_bytes(b"previous")
         self._answer(target)
 
-        with patch("os.chmod", side_effect=PermissionError(errno.EPERM, "Not permitted")):
+        with patch("os.fchmod", side_effect=PermissionError(errno.EPERM, "Not permitted")):
             response = self._save("Buch.pdf", b"export")
 
         self.assertEqual(response["result"], {"status": "saved"})
         self.assertEqual(target.read_bytes(), b"export")
+        # The temporary file was made owner-only; a refused mode leaves it so, never wider.
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
 
-    def test_a_failed_replace_of_a_read_only_export_leaves_no_temporary_file(self):
+    def test_a_failed_replace_leaves_no_temporary_file(self):
+        """The real os.replace and os.unlink of every system: only the folder is changed under
+        the export, after the content is synced, so that the rename meets a folder."""
         target = self.home / "Buch.pdf"
         target.write_bytes(b"previous")
-        target.chmod(0o444)
-        self.addCleanup(target.chmod, 0o644)
         self._answer(target)
-        real_unlink = os.unlink
+        real_fsync = os.fsync
 
-        def unlink_as_windows_does(path, *args, **kwargs):
-            if not os.stat(path).st_mode & stat.S_IWUSR:
-                raise PermissionError(errno.EACCES, "Access is denied")
-            real_unlink(path, *args, **kwargs)
+        def fsync_then_swap(handle):
+            real_fsync(handle)
+            if target.is_file():
+                target.unlink()
+                target.mkdir()
+                (target / "inside.txt").write_bytes(b"kept")
 
-        with (
-            patch("os.replace", side_effect=PermissionError(errno.EACCES, "Access is denied")),
-            patch("os.unlink", unlink_as_windows_does),
-        ):
+        with patch("os.fsync", fsync_then_swap):
             response = self._save("Buch.pdf", b"export")
 
         self.assertEqual(response["error"]["code"], "file.write_failed")
         self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
+        self.assertEqual((target / "inside.txt").read_bytes(), b"kept")
+
+    def test_a_link_loop_answers_as_a_failed_write(self):
+        try:
+            os.symlink("b.pdf", self.home / "a.pdf")
+            os.symlink("a.pdf", self.home / "b.pdf")
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"this system makes no link here: {error}")
+        self._answer(self.home / "a.pdf")
+
+        response = self._save("a.pdf", b"export")
+
+        self.assertEqual(response["error"]["code"], "file.write_failed")
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["a.pdf", "b.pdf"])
+
+    @unittest.skipUnless(hasattr(os, "geteuid"), "links are followed only where owners are named")
+    def test_an_export_through_an_own_link_keeps_the_link_and_the_chosen_folder(self):
+        real = self.home / "real"
+        real.mkdir()
+        (real / "Buch.pdf").write_bytes(b"previous")
+        chosen = self.home / "Buch.pdf"
+        try:
+            os.symlink("real/Buch.pdf", chosen)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"this system makes no link here: {error}")
+        self._answer(chosen)
+
+        response = self._save("Buch.pdf", b"export")
+
+        self.assertEqual(response["result"], {"status": "saved"})
+        self.assertEqual(os.readlink(chosen), "real/Buch.pdf")
+        self.assertEqual((real / "Buch.pdf").read_bytes(), b"export")
+        self.assertEqual(self.bridge._directory, self.home)
 
     def test_the_longest_file_name_can_be_exported(self):
         target = self.home / ("a" * 251 + ".pdf")

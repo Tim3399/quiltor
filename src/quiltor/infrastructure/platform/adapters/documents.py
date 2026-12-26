@@ -2,45 +2,189 @@
 
 from __future__ import annotations
 
+import errno
 import os
 import secrets
 import stat
 from contextlib import suppress
 from pathlib import Path
 
+# As many links in a row as Linux follows before it reports a loop.
+_MAX_LINKS = 40
+# Never wait for a reader of a FIFO, never take a terminal; absent where the system has none.
+_PROBE_FLAGS = (
+    getattr(os, "O_NOFOLLOW", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_NOCTTY", 0)
+    | getattr(os, "O_BINARY", 0)
+)
+
 
 def write_atomically(target: Path, payload: bytes) -> None:
     """Replace ``target`` with ``payload`` in one step, or leave it as it was.
 
-    The parent directory must exist. A failure removes the temporary file. A replaced file
-    keeps its permission bits; a new one gets those of an ordinary write.
+    The parent directory must exist. What the plain write of before refused is refused here
+    too, before anything is created: a file this process may not open for writing (read-only,
+    another account's), anything that is not a regular file, and a link that points nowhere or
+    to a folder. A link at ``target`` is followed only when this account owns every link on
+    the way; its file is replaced and the link stays. Another account's link is refused.
+
+    The payload goes to ``.qt-<16 hex>`` beside the file, is synced and renamed over it; then
+    the folder is synced where the system allows. A failure the process survives removes the
+    temporary file. A hard kill can leave it behind with the whole payload: accepted, a sweep
+    of a folder the user chose would be the larger risk.
+
+    A replaced file is a new file. It keeps its permission bits (without setuid, setgid and
+    sticky) and its group where the system lets this account set it; where not, the group
+    bits are dropped, so no one reads it who could not before. It does not keep its owner,
+    ACLs, extended attributes or other hard links: another name of the same file keeps the
+    previous content. A new file gets the permissions of an ordinary write.
+
+    A folder that allows no new file, or that refuses replacing a file this account may write
+    (sticky bit, a file open elsewhere on Windows), gets the in-place write of before: not
+    atomic, as it was.
+    """
+    final = _chosen_file(target)
+    existing = _writable_existing(final)
+    temporary = final.parent / f".qt-{secrets.token_hex(8)}"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        handle = os.open(temporary, flags, 0o666 if existing is None else 0o600)
+    except PermissionError:
+        _write_in_place(final, payload)
+        return
+    try:
+        _fill(handle, payload, existing)
+    except BaseException:
+        _remove(temporary)
+        raise
+    try:
+        os.replace(temporary, final)
+    except PermissionError:
+        _remove(temporary)
+        _write_in_place(final, payload)
+        return
+    except BaseException:
+        _remove(temporary)
+        raise
+    _sync_folder(final.parent)
+
+
+def _chosen_file(target: Path) -> Path:
+    """The file a write to ``target`` lands in, following only this account's links."""
+    path = os.fspath(target)
+    followed = False
+    for _ in range(_MAX_LINKS):
+        try:
+            status = os.lstat(path)
+        except FileNotFoundError:
+            if followed:
+                raise FileNotFoundError(errno.ENOENT, "The link points nowhere", path) from None
+            break
+        if not stat.S_ISLNK(status.st_mode):
+            if not stat.S_ISREG(status.st_mode):
+                raise IsADirectoryError(errno.EISDIR, "Not a regular file", path)
+            break
+        if status.st_uid != _this_account():
+            raise PermissionError(errno.EPERM, "The link belongs to another account", path)
+        path = os.path.join(os.path.dirname(path), os.readlink(path))
+        followed = True
+    else:
+        raise OSError(errno.ELOOP, "Too many levels of links", path)
+    # Only the folders are resolved: resolving the last part again would follow a link put
+    # there after the check above.
+    folder, name = os.path.split(path)
+    return Path(os.path.realpath(folder or os.curdir)) / name
+
+
+def _this_account() -> int | None:
+    """This process's user id; ``None`` where the system names none (Windows), so that no
+    link counts as this account's there."""
+    return os.geteuid() if hasattr(os, "geteuid") else None
+
+
+def _writable_existing(final: Path) -> os.stat_result | None:
+    """The status of the file at ``final`` if this process may write it; ``None`` if absent.
+
+    The question the plain write asked, without truncating: a trial open.
     """
     try:
-        mode = stat.S_IMODE(target.stat().st_mode)
+        handle = os.open(final, os.O_WRONLY | _PROBE_FLAGS)
     except FileNotFoundError:
-        mode = None
-    # The name holds nothing of the target's, so the longest allowed name still works. Not
-    # mkstemp: it creates 0600, while os.open applies the umask without anyone reading it
-    # (os.umask changes it for every thread of the process).
-    temporary = target.parent / f".qt-{secrets.token_hex(8)}"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-    handle = os.open(temporary, flags, 0o666 if mode is None else 0o600)
+        return None
     try:
-        with os.fdopen(handle, "wb") as stream:
-            if mode is not None:
-                # Before the content arrives. A file system may refuse; the export still counts.
-                with suppress(OSError):
-                    os.chmod(temporary, mode)
-            stream.write(payload)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(temporary, target)
+        status = os.fstat(handle)
+    finally:
+        os.close(handle)
+    if not stat.S_ISREG(status.st_mode):
+        raise IsADirectoryError(errno.EISDIR, "Not a regular file", os.fspath(final))
+    return status
+
+
+def _fill(handle: int, payload: bytes, existing: os.stat_result | None) -> None:
+    try:
+        stream = os.fdopen(handle, "wb")
     except BaseException:
-        # Windows does not remove a read-only file.
-        with suppress(OSError):
-            os.chmod(temporary, 0o600)
-        temporary.unlink(missing_ok=True)
+        os.close(handle)
         raise
+    with stream:
+        if existing is not None:
+            _take_over_access(handle, existing)
+        stream.write(payload)
+        stream.flush()
+        os.fsync(handle)
+
+
+def _take_over_access(handle: int, existing: os.stat_result) -> None:
+    """Give the temporary file the replaced file's access, never wider. By descriptor only."""
+    mode = stat.S_IMODE(existing.st_mode) & 0o777
+    if hasattr(os, "fchown") and os.fstat(handle).st_gid != existing.st_gid:
+        with suppress(OSError):
+            os.fchown(handle, -1, existing.st_gid)
+        if os.fstat(handle).st_gid != existing.st_gid:
+            mode &= ~0o070
+    # Windows has no fchmod before Python 3.13 and keeps only a read-only flag, which the
+    # trial open has refused already. A file system may refuse; the file then stays 0600.
+    if hasattr(os, "fchmod"):
+        with suppress(OSError):
+            os.fchmod(handle, mode)
+
+
+def _write_in_place(final: Path, payload: bytes) -> None:
+    """The plain write of before, without following a link put at ``final`` meanwhile."""
+    flags = os.O_WRONLY | os.O_CREAT | _PROBE_FLAGS
+    handle = os.open(final, flags, 0o666)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise IsADirectoryError(errno.EISDIR, "Not a regular file", os.fspath(final))
+        os.ftruncate(handle, 0)
+        stream = os.fdopen(handle, "wb")
+    except BaseException:
+        os.close(handle)
+        raise
+    with stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(handle)
+
+
+def _remove(temporary: Path) -> None:
+    with suppress(OSError):
+        temporary.unlink(missing_ok=True)
+
+
+def _sync_folder(folder: Path) -> None:
+    """Make the rename durable where the system allows syncing a folder."""
+    try:
+        handle = os.open(folder, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    except OSError:
+        # Windows opens no folder for os.fsync.
+        return
+    try:
+        with suppress(OSError):
+            os.fsync(handle)
+    finally:
+        os.close(handle)
 
 
 __all__ = ["write_atomically"]
