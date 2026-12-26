@@ -32,19 +32,20 @@ class MapImageSweeps:
             return
         try:
             candidates = self.sweep.candidates(world)
+            if not candidates:
+                return
+            thread = threading.Thread(
+                target=self._run,
+                args=(world, owner_sub, candidates),
+                name="map-image-sweep",
+                daemon=True,
+            )
+            thread.start()
         except Exception as error:  # noqa: BLE001 -- housekeeping never keeps a world shut
             self._failed(world_id, error)
             return
-        if not candidates:
-            return
-        thread = threading.Thread(
-            target=self._run,
-            args=(world, owner_sub, candidates),
-            name="map-image-sweep",
-            daemon=True,
-        )
+        # Only a started thread: `close` joins every one of them.
         self.running[world_id] = thread
-        thread.start()
 
     def _run(self, world: OpenedWorld, owner_sub: str, candidates: set[str]) -> None:
         world_id = world.summary.id
@@ -58,9 +59,16 @@ class MapImageSweeps:
                 if now is None:
                     return
                 removed = self.sweep.remove(now, unkept)
-            if removed:
+            if removed.count:
                 self.logger.event(
-                    "info", "storage.map_images_removed", world_id=world_id, removed=removed
+                    "info", "storage.map_images_removed", world_id=world_id, removed=removed.count
+                )
+            if removed.sync_error is not None:
+                self.logger.event(
+                    "warning",
+                    "sync.baseline_not_saved",
+                    world_id=world_id,
+                    error_type=type(removed.sync_error).__name__,
                 )
         except Exception as error:  # noqa: BLE001 -- housekeeping never ends a server
             self._failed(world_id, error)

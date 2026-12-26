@@ -736,14 +736,16 @@ class _PrivacyServer(_LiveServer):
             pdf_package.warn_if_sandbox_disabled(self.application.observability.logger)
 
     def scenario_map_images(self) -> None:
-        """A sweep that removes an image, then one that fails with the author's text (T-631)."""
+        """A sweep that removes an image but cannot save the sync state, then one that fails,
+        both with the author's text in the error (T-631)."""
         app = self.application
         status, _, raw = self.request(
             "POST", "/api/worlds/create", {"title": CANARIES["world_name"], "backupUrl": ""}
         )
         self.assertEqual(status, 200)
         world_id = json.loads(raw)["world"]["id"]
-        database = app.application.worlds.paths_for(world_id).documents.database
+        location = app.application.worlds.paths_for(world_id).documents
+        database = location.database
         app.application.place_maps.store(MAP_IMAGE.read_bytes(), database)
         long_ago = (datetime.now() - timedelta(days=40)).isoformat()
         with connection(database) as opened:
@@ -754,9 +756,16 @@ class _PrivacyServer(_LiveServer):
             )
         sweeps = app.map_image_sweeps
         assert sweeps is not None
-        self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
-        sweeps.running[world_id].join(30)
         failure = OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"])
+        sync = app.application.synchronization
+        context = app.application.backups.context(
+            world_id, "", location, title=CANARIES["world_name"]
+        )
+        in_step = {"baseFingerprint": sync.fingerprint(context)}
+        sync._state.save(world_id, "https://backup.example.test", "account", in_step)
+        with patch.object(type(sync._state), "save", side_effect=failure):
+            self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
+            sweeps.running[world_id].join(30)
         with patch.object(type(sweeps.sweep), "candidates", side_effect=failure):
             self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
 
@@ -931,7 +940,12 @@ class ServerLogPrivacyTests(_PrivacyServer):
     def test_the_sweep_of_map_images_logs_numbers_and_types_only(self):
         self.scenario_map_images()
         self.assertLessEqual(
-            {"storage.map_images_removed", "storage.map_images_kept"}, self.events()
+            {
+                "storage.map_images_removed",
+                "storage.map_images_kept",
+                "sync.baseline_not_saved",
+            },
+            self.events(),
         )
         self.assert_clean()
 

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Protocol
 
 from quiltor.application.backups.types import WorldBackupContext
-from quiltor.application.place_maps import PlaceMapUseCases
+from quiltor.application.place_maps import PlaceMapUseCases, RemovedImages
 from quiltor.application.worlds.types import OpenedWorld
 
 
@@ -41,7 +41,9 @@ class KeptBackups(Protocol):
 
 
 class SyncedContent(Protocol):
-    def removing_images(self, context: WorldBackupContext, remove: Callable[[], int]) -> int: ...
+    def removing_images(
+        self, context: WorldBackupContext, remove: Callable[[], int]
+    ) -> RemovedImages: ...
 
 
 class MapImageSweep:
@@ -82,7 +84,7 @@ class MapImageSweep:
             left -= self._backups.map_images(world.paths.documents.backups, stopped)
         return set() if stopped() else left
 
-    def remove(self, world: OpenedWorld, unkept: set[str]) -> int:
+    def remove(self, world: OpenedWorld, unkept: set[str]) -> RemovedImages:
         """Remove them, if the world still agrees. The caller holds the world."""
 
         database = world.paths.documents.database
