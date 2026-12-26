@@ -25,6 +25,12 @@ import type { ManuscriptChapterFilter } from "./workspaceTypes";
 import "./ChapterBinder.css";
 import "./ChapterFolderTree.css";
 
+const CHAPTER_FILTERS = [
+  ["all", "chapterFilterAll"],
+  ["in-book", "chapterFilterInBook"],
+  ["set-aside", "chapterFilterSetAside"],
+] as const;
+
 const collapsedKey = (folderId: string) => `quiltor:binder:collapsed:${folderId}`;
 
 export interface ChapterTreeProps {
@@ -263,7 +269,7 @@ export function ChapterTree({
         </Button>
         {onChapterFilter && (
           <div className="binder-chapter-filter">
-            {(["all", "in-book", "set-aside"] as const).map((filter) => (
+            {CHAPTER_FILTERS.map(([filter, label]) => (
               <Button
                 key={filter}
                 appearance={chapterFilter === filter ? "primary" : "ghost"}
@@ -271,13 +277,7 @@ export function ChapterTree({
                 aria-pressed={chapterFilter === filter}
                 onClick={() => onChapterFilter(filter)}
               >
-                {t(
-                  filter === "all"
-                    ? "chapterFilterAll"
-                    : filter === "in-book"
-                      ? "chapterFilterInBook"
-                      : "chapterFilterSetAside",
-                )}
+                {t(label)}
               </Button>
             ))}
           </div>
