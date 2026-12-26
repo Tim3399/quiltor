@@ -397,37 +397,37 @@ Geprüft werden `app/`, `modules/` und `shared/` unter `packages/client/src`. Di
 abschließend; jede Zeile hat einen Test gleicher Kennung
 (`tools/quality/design_closed_list.test.mjs`).
 
-| ID    | Gesehen                                                                  |
-| ----- | ------------------------------------------------------------------------ |
-| DS-01 | `role="dialog"`                                                          |
-| DS-02 | `role="alertdialog"`                                                     |
-| DS-03 | `role="menu"`                                                            |
-| DS-04 | `role="menuitem"`                                                        |
-| DS-05 | `role="tooltip"`                                                         |
-| DS-06 | `role="tablist"`                                                         |
-| DS-07 | `role="tab"`                                                             |
-| DS-08 | `role="switch"`                                                          |
-| DS-09 | `role="listbox"`                                                         |
-| DS-10 | `role="option"`                                                          |
-| DS-11 | such a role in a choice (`a ? "dialog" : undefined`, `x \|\| "menu"`)    |
-| DS-12 | `<a>` with `onClick`                                                     |
-| DS-13 | `<a>` with a button class                                                |
-| DS-14 | a literal colour at a colour property of an inline style                 |
-| DS-15 | a computed value at a colour property                                    |
-| DS-16 | a literal colour in a custom property                                    |
-| DS-17 | a colour inside `border` (and `borderTop`, …)                            |
-| DS-18 | a colour inside `outline`                                                |
-| DS-19 | a colour inside `boxShadow`                                              |
-| DS-20 | a colour inside `textShadow`                                             |
-| DS-21 | a fixed length at a spacing or font-size property                        |
-| DS-22 | a number other than 0 at such a property                                 |
-| DS-23 | `style={name}`: the object of the nearest declaration of that name       |
-| DS-24 | `style={name}` of a module constant                                      |
-| DS-25 | either side of `style={a ? one : two}`                                   |
-| DS-26 | `position: "fixed"` in an inline style                                   |
-| DS-27 | `createPortal(…)`, also as `ReactDOM.createPortal`                       |
-| DS-28 | `position: fixed` in CSS, keyed by the selector chain                    |
-| DS-29 | the same in a nested rule with `&`, the parent selector taken as written |
+| ID    | Gesehen                                                                                                                                                                                                               |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DS-01 | `role="dialog"`                                                                                                                                                                                                       |
+| DS-02 | `role="alertdialog"`                                                                                                                                                                                                  |
+| DS-03 | `role="menu"`                                                                                                                                                                                                         |
+| DS-04 | `role="menuitem"`                                                                                                                                                                                                     |
+| DS-05 | `role="tooltip"`                                                                                                                                                                                                      |
+| DS-06 | `role="tablist"`                                                                                                                                                                                                      |
+| DS-07 | `role="tab"`                                                                                                                                                                                                          |
+| DS-08 | `role="switch"`                                                                                                                                                                                                       |
+| DS-09 | `role="listbox"`                                                                                                                                                                                                      |
+| DS-10 | `role="option"`                                                                                                                                                                                                       |
+| DS-11 | such a role in a choice (`? "dialog" : undefined`, `\|\| "menu"`)                                                                                                                                                     |
+| DS-12 | `<a` with `onClick`                                                                                                                                                                                                   |
+| DS-13 | `<a` with the class `ui-button`, `icon-button`, `primary` or `secondary-action`                                                                                                                                       |
+| DS-14 | a literal colour (`#ff0000`, `rgb(`, `rgba(`, `hsl(`, `hsla(`, or a basic colour name such as `red`) at `color`, `background`, `backgroundColor`, `borderColor`, `borderTopColor`, `outlineColor`, `fill` or `stroke` |
+| DS-15 | a computed value at a colour property                                                                                                                                                                                 |
+| DS-16 | a literal colour in a custom property                                                                                                                                                                                 |
+| DS-17 | a colour inside `border` or `borderTop`                                                                                                                                                                               |
+| DS-18 | a colour inside `outline`                                                                                                                                                                                             |
+| DS-19 | a colour inside `boxShadow`                                                                                                                                                                                           |
+| DS-20 | a colour inside `textShadow`                                                                                                                                                                                          |
+| DS-21 | a length in `px`, `rem` or `em` at `margin`, `marginTop`, `padding`, `paddingLeft`, `gap`, `rowGap`, `columnGap` or `fontSize`                                                                                        |
+| DS-22 | a number other than 0 at such a property                                                                                                                                                                              |
+| DS-23 | `style={`: the object of the nearest declaration of that name                                                                                                                                                         |
+| DS-24 | `style={` naming a module constant                                                                                                                                                                                    |
+| DS-25 | either side of a choice in `style={`                                                                                                                                                                                  |
+| DS-26 | `position: "fixed"` in an inline style                                                                                                                                                                                |
+| DS-27 | `createPortal(`, also as `ReactDOM.createPortal`                                                                                                                                                                      |
+| DS-28 | `position: fixed` in CSS, keyed by the selector chain                                                                                                                                                                 |
+| DS-29 | the same in a nested rule with `&`, the parent selector taken as written                                                                                                                                              |
 
 ### Was sie nicht sieht
 
@@ -442,6 +442,10 @@ abschließend; jede Zeile hat einen Test gleicher Kennung
 | native `<dialog>` und `popover`-Attribut                                            | über native Elemente ist noch nicht entschieden |
 | `<a role="button">` ohne `onClick` und Button-Klasse                                | ohne beides ist es kein Bedienelement           |
 | `position: var(--x)` in CSS                                                         | brauchte die Auflösung der Variable             |
+| `caretColor`, `accentColor`, `textDecorationColor`                                  | keine der genannten Farbeigenschaften           |
+| Farbnamen in einem Verlauf, `linear-gradient(red, blue)`                            | ein Farbname zählt nur als ganzer Wert          |
+| Längen in `%`, `ch`, `vw` und anderen Einheiten                                     | relativ, keine festen Maße                      |
+| andere Button-Klassen an `<a>`, etwa `ui-toolbar-button`                            | nur die vier Klassen der Zeile zählen           |
 
 Die lokalen Einstiegspunkte sind:
 

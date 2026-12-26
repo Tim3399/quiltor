@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -246,16 +246,64 @@ test("without .git the build folders are skipped at the root only", (t) => {
   ]);
 });
 
-// macOS refuses to create such a name at all.
-test("a file name that is not UTF-8 is an error", { skip: process.platform === "darwin" }, (t) => {
+// Only a file system that keeps the bytes can hold such a name: Windows names are UTF-16 and
+// cannot express the byte 0xff, and macOS refuses it. Linux keeps it, so there it must run.
+function writeRawName(root) {
+  const name = Buffer.from([0x62, 0x61, 0x64, 0xff, 0x2e, 0x70, 0x79]);
+  try {
+    writeFileSync(Buffer.concat([Buffer.from(`${root}/src/`), name]), "x\n");
+  } catch {
+    return false;
+  }
+  return readdirSync(join(root, "src"), { encoding: "buffer" }).some((item) => item.equals(name));
+}
+
+test("a file name that is not UTF-8 is an error", (t) => {
   for (const withRepository of [false, true]) {
     const root = tree({ "src/a.py": "x\n" });
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    writeFileSync(
-      Buffer.concat([Buffer.from(`${root}/src/bad`), Buffer.from([0xff, 0x2e, 0x70, 0x79])]),
-      "x\n",
-    );
+    if (!writeRawName(root)) {
+      assert.notEqual(process.platform, "linux");
+      t.skip("this file system cannot hold a file name that is not valid UTF-8");
+      return;
+    }
     if (withRepository) git(root, ["init", "-q"]);
     assert.throws(() => listRegisterFiles(root, scope), /not valid UTF-8/);
   }
+});
+
+test("a file link is not read, with or without .git", (t) => {
+  const outside = tree({ "secret.py": "x\n" });
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  for (const withRepository of [false, true]) {
+    const root = tree({ "src/a.py": "x\n" });
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    try {
+      symlinkSync(join(outside, "secret.py"), join(root, "src/link.py"), "file");
+    } catch (error) {
+      // Windows lets only an elevated or developer-mode user create a file link.
+      assert.equal(error.code, "EPERM");
+      t.skip("this user cannot create a file link");
+      return;
+    }
+    if (withRepository) git(root, ["init", "-q"]);
+    assert.deepEqual(listRegisterFiles(root, scope), ["src/a.py"]);
+  }
+});
+
+test("a baseline that is not a number, and an unknown kind, are violations", () => {
+  for (const os of [undefined, "many", {}, -1, 1.5]) {
+    const result = reconcileRegister({
+      findings: [finding()],
+      register: register([entry()], { os, "cpu-arch": 0 }),
+      kinds,
+    });
+    assert.ok(types(result).includes("invalid-baseline"), JSON.stringify(os));
+  }
+  const unknown = reconcileRegister({
+    findings: [finding({ kind: "gpu" })],
+    register: register([entry({ kind: "gpu" })], { os: 0, "cpu-arch": 0 }),
+    kinds,
+  });
+  assert.deepEqual(types(unknown), ["invalid-kind"]);
 });

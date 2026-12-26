@@ -4,7 +4,7 @@
 // register is a contract fixture, so `check:contracts` holds it to its schema.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 
 const KEY_FIELDS = Object.freeze(["file", "symbol", "kind", "pattern"]);
@@ -68,6 +68,14 @@ export function reconcileRegister({ findings, register, kinds }) {
       continue;
     }
     entries.set(key, entry);
+    // No baseline counts a kind outside the list.
+    if (!kinds.includes(entry.kind)) {
+      violations.push({
+        type: "invalid-kind",
+        entry,
+        message: `invalid-kind: ${describeKey(entry)} needs one of ${kinds.join(", ")}`,
+      });
+    }
     // Without a number, "more" and "fewer" are both false and any count would pass.
     if (!Number.isInteger(entry.count) || entry.count < 1) {
       violations.push({
@@ -114,8 +122,16 @@ export function reconcileRegister({ findings, register, kinds }) {
 
   const perKind = Object.fromEntries(kinds.map((kind) => [kind, 0]));
   for (const entry of entries.values()) perKind[entry.kind] = (perKind[entry.kind] ?? 0) + 1;
-  for (const kind of Object.keys(perKind)) {
-    const ceiling = register.baseline?.[kind] ?? 0;
+  for (const kind of kinds) {
+    const ceiling = register.baseline?.[kind];
+    // Without a number, "above" and "below" are both false and any total would pass.
+    if (!Number.isInteger(ceiling) || ceiling < 0) {
+      violations.push({
+        type: "invalid-baseline",
+        kind,
+        message: `invalid-baseline: the ${kind} baseline needs a number, not ${JSON.stringify(ceiling)}`,
+      });
+    }
     if (perKind[kind] > ceiling) {
       violations.push({
         type: "baseline-exceeded",
@@ -187,7 +203,10 @@ function gitList(root, args) {
 function gitFiles(root) {
   const deleted = new Set(gitList(root, ["--deleted"]));
   const listed = gitList(root, ["--cached", "--others", "--exclude-standard"]);
-  return [...new Set(listed)].filter((file) => !deleted.has(file));
+  // A file link is not read through, as in the walk without .git: it can lead out of the tree.
+  const isLink = (file) =>
+    lstatSync(resolve(root, file), { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  return [...new Set(listed)].filter((file) => !deleted.has(file) && !isLink(file));
 }
 
 /** Git's files of the tree, or null without a .git; one reading serves a whole check run. */

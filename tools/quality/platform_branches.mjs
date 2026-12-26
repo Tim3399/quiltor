@@ -73,7 +73,7 @@ const PROPERTIES = either([...PROPERTY_QUERIES.keys()].map((query) => query.spli
 // `….platform`, also behind a cast, or `{ platform } = process`.
 const PROPERTY_READ = new RegExp(`\\.\\s*${PROPERTIES}\\b`);
 const DESTRUCTURING = new RegExp(
-  `\\}\\s*(?::[^=;]*)?=[(\\s]*(?:(?:globalThis|window)\\s*\\??\\.\\s*)?${either(QUERY_OBJECTS)}\\b`,
+  `\\}\\s*(?::[^=;]*)?=[(\\s]*(?:[\\w$]+\\s*\\??\\.\\s*)*${either(QUERY_OBJECTS)}\\b`,
 );
 const NODE_MODULE = new RegExp(`["']${either([...NODE_OS_MODULES, ...NODE_PROCESS_MODULES])}["']`);
 const mayBranch = (text) =>
@@ -187,13 +187,21 @@ function nodeModuleBindings(sourceFile) {
   return { nodeOs, nodeProcess };
 }
 
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The one list above also says which files an import without their extension can name.
+const SCRIPT_EXTENSIONS = Object.keys(SCANNER_BY_EXTENSION).filter(
+  (extension) => SCANNER_BY_EXTENSION[extension] === "script",
+);
+const EMITTED_EXTENSION = new RegExp(`(?:${SCRIPT_EXTENSIONS.map(escapeRegExp).join("|")})$`);
+
 function relativeTargets(file, specifier) {
   const base = posix.normalize(posix.join(posix.dirname(file), specifier));
-  const stem = base.replace(/\.(?:mjs|js|ts|tsx)$/, "");
+  const stem = base.replace(EMITTED_EXTENSION, "");
   return [
     base,
-    ...[".ts", ".tsx", ".mjs", ".js"].map((extension) => `${stem}${extension}`),
-    ...["index.ts", "index.tsx", "index.mjs", "index.js"].map((name) => `${base}/${name}`),
+    ...SCRIPT_EXTENSIONS.map((extension) => `${stem}${extension}`),
+    ...SCRIPT_EXTENSIONS.map((extension) => `${base}/index${extension}`),
   ];
 }
 
@@ -221,13 +229,18 @@ function isAnswer(node, findings, sourceFile) {
     case SyntaxKind.BinaryExpression:
     case SyntaxKind.PrefixUnaryExpression:
     case SyntaxKind.ConditionalExpression:
-    case SyntaxKind.PropertyAccessExpression:
     case SyntaxKind.TemplateExpression:
       return true;
+    case SyntaxKind.PropertyAccessExpression:
+      return isAnswer(current.expression, findings, sourceFile);
     case SyntaxKind.CallExpression:
+      // `answer.toLowerCase()` or `/win/.test(answer)`, not a method on another call's result.
       return (
         current.expression.kind === SyntaxKind.PropertyAccessExpression &&
-        ANSWER_METHODS.has(current.expression.name.text)
+        ANSWER_METHODS.has(current.expression.name.text) &&
+        [current.expression.expression, ...current.arguments].some((part) =>
+          isAnswer(part, findings, sourceFile),
+        )
       );
     default:
       return false;
@@ -432,8 +445,6 @@ function reExportedConstants(file, sourceFile, exportedByFile) {
   }
   return passed;
 }
-
-const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 export function scanScripts(root, files, timings = {}) {
   const texts = new Map(files.map((file) => [file, readFileSync(resolve(root, file), "utf8")]));

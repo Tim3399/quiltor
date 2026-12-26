@@ -366,7 +366,7 @@ def _is_answer(node: ast.expr, scanner: Scanner) -> bool:
     if isinstance(node, ast.UnaryOp):
         return isinstance(node.op, ast.Not)
     if isinstance(node, ast.Attribute):
-        return True
+        return _is_answer(node.value, scanner)
     return (
         isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
@@ -400,6 +400,9 @@ def _own_entries(
             elif (strings := _strings(value)) and _enum_values(strings):
                 found[name] = ("strings", frozenset(strings))
             continue
+        # A table keyed by members is the branch itself; reading it later is not another one.
+        if isinstance(value, ast.Dict):
+            continue
         probe = Scanner(file, raw_names=raw[0], raw_calls=raw[1])
         probe.visit(value)
         if probe.findings and _is_answer(value, probe):
@@ -430,15 +433,31 @@ def _module_candidates(file: str, level: int, module: str | None) -> list[str]:
     ]
 
 
+def _named_modules(node: ast.AST) -> list[tuple[str, int, str]]:
+    """(bound name, level, module) of every module an import statement can name."""
+    if isinstance(node, ast.Import):
+        return [(alias.asname or alias.name, 0, alias.name) for alias in node.names]
+    if not isinstance(node, ast.ImportFrom):
+        return []
+    return [
+        (
+            alias.asname or alias.name,
+            node.level,
+            f"{node.module}.{alias.name}" if node.module else alias.name,
+        )
+        for alias in node.names
+        if alias.name != "*"
+    ]
+
+
 def _import_targets(nodes: Sequence[ast.AST], file: str) -> set[str]:
     """The files the imports of `nodes` can name, submodules of a `from` import included."""
     targets: set[str] = set()
     for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                targets.update(_module_candidates(file, 0, alias.name))
-        elif isinstance(node, ast.ImportFrom):
+        if isinstance(node, ast.ImportFrom):
             targets.update(_module_candidates(file, node.level, node.module))
+        for _, level, name in _named_modules(node):
+            targets.update(_module_candidates(file, level, name))
     return targets
 
 
@@ -454,22 +473,16 @@ def _imported(
     names: dict[str, Entry] = {}
     spaces: dict[str, dict[str, Entry]] = {}
     for node in nodes:
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if entries := module(0, alias.name):
-                    spaces[alias.asname or alias.name] = entries
-        elif isinstance(node, ast.ImportFrom):
+        for local, level, name in _named_modules(node):
+            if entries := module(level, name):
+                spaces[local] = entries
+        if isinstance(node, ast.ImportFrom):
             source = module(node.level, node.module) or {}
             for alias in node.names:
                 if alias.name == "*":
                     names.update(source)
-                    continue
-                local = alias.asname or alias.name
-                if alias.name in source:
-                    names[local] = source[alias.name]
-                submodule = f"{node.module}.{alias.name}" if node.module else alias.name
-                if entries := module(node.level, submodule):
-                    spaces[local] = entries
+                elif alias.name in source:
+                    names[alias.asname or alias.name] = source[alias.name]
     return names, spaces
 
 

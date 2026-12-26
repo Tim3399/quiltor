@@ -235,6 +235,12 @@
       "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, and every lock the lock contract names. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
     },
     {
+      "name": "platform-branch-scripts",
+      "patterns": ["**/*.sh", "**/*.bash"],
+      "groups": ["checks"],
+      "reason": "npm run check:platform reads every shell script of the tree for platform branches (T-281)."
+    },
+    {
       "name": "lint-config",
       "patterns": [
         "osv-scanner.toml",

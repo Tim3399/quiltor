@@ -48,6 +48,33 @@ function conditionEnd(code, open, firstArgumentOnly) {
   return code.length;
 }
 
+// The item an outer attribute stands on, through further attributes and the item's modifiers.
+const RUST_ITEM =
+  /^\s*(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:async|unsafe|const|extern)\s+)*(?:fn|mod|struct|enum|trait|impl|const|static(?:\s+mut)?|type|union|use)\s+([A-Za-z_]\w*)/;
+
+/** The index after the `]` that closes the bracket at `open`. */
+function afterBracket(code, open) {
+  let depth = 0;
+  for (let index = open; index < code.length; index += 1) {
+    if (code[index] === "[") depth += 1;
+    else if (code[index] === "]") {
+      depth -= 1;
+      if (!depth) return index + 1;
+    }
+  }
+  return code.length;
+}
+
+/** The name of the item directly below the attribute that holds `at`; a statement is none. */
+function itemBelow(code, at) {
+  let rest = afterBracket(code, code.lastIndexOf("[", at));
+  for (;;) {
+    const next = /^\s*#\[/.exec(code.slice(rest));
+    if (!next) return RUST_ITEM.exec(code.slice(rest))?.[1];
+    rest = afterBracket(code, rest + next[0].length - 1);
+  }
+}
+
 const RUST_PREDICATES = [
   [/\btarget_os\b/g, "os", "cfg(target_os)"],
   [/\btarget_arch\b/g, "cpu-arch", "target_arch"],
@@ -69,11 +96,8 @@ function scanRust(file, source) {
     const open = match.index + match[0].length - 1;
     const end = conditionEnd(code, open, Boolean(match[1]));
     // An outer attribute belongs to the item below it, not to the function above.
-    const item = /#\[\s*$/.test(code.slice(0, match.index))
-      ? /\b(?:fn|mod|struct|enum|trait|impl|const|static|type|union|use)\s+([A-Za-z_]\w*)/.exec(
-          code.slice(end),
-        )?.[1]
-      : undefined;
+    const attribute = /#\[\s*$/.test(code.slice(0, match.index));
+    const item = attribute ? itemBelow(code, match.index) : undefined;
     const symbol = item ?? functionAbove(match.index);
     const condition = code.slice(open, end);
     for (const [pattern, kind, label] of RUST_PREDICATES) {

@@ -1,6 +1,6 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures are source text
 // T-283 / T-281-F2: the closed list of packages/client/src/design/README.md, one fixture per
 // entry. A test named after its ID is red without the scanner rule behind it.
-// biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures are source text
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -90,14 +90,30 @@ const CASES = [
   {
     id: "DS-13",
     type: "tsx",
-    source: 'export function C() {\n  return <a className="ui-button">x</a>;\n}\n',
-    expect: ["C anchor-button <a> as button"],
+    source:
+      'export function A() {\n  return <a className="ui-button">x</a>;\n}\nexport function B() {\n  return <a className="icon-button">x</a>;\n}\nexport function D() {\n  return <a className="primary">x</a>;\n}\nexport function E() {\n  return <a className="secondary-action">x</a>;\n}\n',
+    expect: [
+      "A anchor-button <a> as button",
+      "B anchor-button <a> as button",
+      "D anchor-button <a> as button",
+      "E anchor-button <a> as button",
+    ],
   },
   {
     id: "DS-14",
     type: "tsx",
-    source: 'export function C() {\n  return <div style={{ color: "#ff0000" }} />;\n}\n',
-    expect: ["C inline-style style:color"],
+    source:
+      'export function A() {\n  return <div style={{ color: "#ff0000" }} />;\n}\nexport function B() {\n  return <div style={{ background: "rgb(1, 2, 3)" }} />;\n}\nexport function D() {\n  return <div style={{ backgroundColor: "rgba(0,0,0,0.3)" }} />;\n}\nexport function E() {\n  return <div style={{ borderColor: "hsl(0, 100%, 50%)" }} />;\n}\nexport function F() {\n  return <div style={{ borderTopColor: "hsla(0, 100%, 50%, 0.5)" }} />;\n}\nexport function G() {\n  return <div style={{ outlineColor: "red" }} />;\n}\nexport function H() {\n  return <div style={{ fill: "#000" }} />;\n}\nexport function I() {\n  return <div style={{ stroke: "black" }} />;\n}\n',
+    expect: [
+      "A inline-style style:color",
+      "B inline-style style:background",
+      "D inline-style style:backgroundColor",
+      "E inline-style style:borderColor",
+      "F inline-style style:borderTopColor",
+      "G inline-style style:outlineColor",
+      "H inline-style style:fill",
+      "I inline-style style:stroke",
+    ],
   },
   {
     id: "DS-15",
@@ -140,8 +156,18 @@ const CASES = [
   {
     id: "DS-21",
     type: "tsx",
-    source: 'export function C() {\n  return <div style={{ padding: "12px" }} />;\n}\n',
-    expect: ["C inline-style style:padding"],
+    source:
+      'export function A() {\n  return <div style={{ margin: "4px" }} />;\n}\nexport function B() {\n  return <div style={{ marginTop: "1rem" }} />;\n}\nexport function D() {\n  return <div style={{ padding: "12px" }} />;\n}\nexport function E() {\n  return <div style={{ paddingLeft: "1em" }} />;\n}\nexport function F() {\n  return <div style={{ gap: "4px" }} />;\n}\nexport function G() {\n  return <div style={{ rowGap: "4px" }} />;\n}\nexport function H() {\n  return <div style={{ columnGap: "4px" }} />;\n}\nexport function I() {\n  return <div style={{ fontSize: "12px" }} />;\n}\n',
+    expect: [
+      "A inline-style style:margin",
+      "B inline-style style:marginTop",
+      "D inline-style style:padding",
+      "E inline-style style:paddingLeft",
+      "F inline-style style:gap",
+      "G inline-style style:rowGap",
+      "H inline-style style:columnGap",
+      "I inline-style style:fontSize",
+    ],
   },
   {
     id: "DS-22",
@@ -235,6 +261,25 @@ for (const { id, type, source, expect } of CASES) {
 
 test("a shadowing parameter, tokens and colourless values are not findings", () => {
   assert.deepEqual(findings("quiet", "tsx", QUIET), []);
+});
+
+// What a row says in backticks is a spelling: it must stand in that row's fixture, so a row
+// cannot grow past what is tested. Plain words are not held by this.
+test("every spelling a row names stands in its fixture", () => {
+  const doc = readFileSync(
+    new URL("../../packages/client/src/design/README.md", import.meta.url),
+    "utf8",
+  );
+  const rows = [...doc.matchAll(/^\| (DS-\d\d) +\| (.*?) *\|$/gm)];
+  const missing = rows.flatMap(([, id, text]) => {
+    const fixture = CASES.find((entry) => entry.id === id).source;
+    return [...text.matchAll(/`([^`]+)`/g)]
+      .map((span) => span[1].replaceAll("\\|", "|"))
+      .filter((span) => !fixture.includes(span))
+      .map((span) => `${id}: ${span}`);
+  });
+  assert.equal(rows.length, CASES.length);
+  assert.deepEqual(missing, []);
 });
 
 test("every entry of the documented list has a fixture, and every fixture an entry", () => {
