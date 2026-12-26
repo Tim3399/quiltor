@@ -88,7 +88,8 @@ async function expectNoDocumentOverflow(page: Page, label: string) {
   );
 }
 
-async function expectTouchTargets(page: Page, label: string) {
+/** Every visible control under 44px that takes the pointer; one that takes none is no touch target. */
+async function undersizedTouchTargets(page: Page) {
   const selector = [
     "a[href]:visible",
     "button:visible",
@@ -100,7 +101,7 @@ async function expectTouchTargets(page: Page, label: string) {
     '[role="link"]:visible',
     '[role="radio"]:visible',
   ].join(", ");
-  const undersized = await page.locator(selector).evaluateAll((controls) =>
+  return page.locator(selector).evaluateAll((controls) =>
     [...new Set(controls)].flatMap((control) => {
       if (
         control.closest('[aria-hidden="true"], [inert]') ||
@@ -117,6 +118,7 @@ async function expectTouchTargets(page: Page, label: string) {
           ? control.closest("label")
           : null;
       const hitTarget = wrappingLabel ?? control;
+      if (getComputedStyle(hitTarget).pointerEvents === "none") return [];
       const box = hitTarget.getBoundingClientRect();
       if (box.width + 0.5 >= 44 && box.height + 0.5 >= 44) return [];
       return [
@@ -124,6 +126,10 @@ async function expectTouchTargets(page: Page, label: string) {
       ];
     }),
   );
+}
+
+async function expectTouchTargets(page: Page, label: string) {
+  const undersized = await undersizedTouchTargets(page);
   expect(undersized, `${label} contains visible touch targets smaller than 44px`).toEqual([]);
 }
 
@@ -221,4 +227,36 @@ test("The product matrix holds the theme, viewport, layout, touch and a11y contr
       });
     }
   }
+});
+
+test("the touch target check leaves out only what takes no pointer", async ({ page }, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "wide",
+    "The test sets the audit's touch viewport itself and only needs one run.",
+  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mockAuditWorld(page);
+  await page.goto("/?world=design-product-matrix");
+  await page.getByRole("button", { name: "Figuren", exact: true }).click();
+  const edgeLabel = page.locator(".graph-edge-label");
+
+  // Zoomed out, a relationship label gives up its pointer target (D-742).
+  await expect(edgeLabel).toHaveCSS("pointer-events", "none");
+  expect(await undersizedTouchTargets(page)).toEqual([]);
+  await edgeLabel.evaluate((element) => element.style.setProperty("pointer-events", "auto"));
+  expect(await undersizedTouchTargets(page)).toEqual([expect.stringMatching(/^button\[sucht\] /)]);
+  await edgeLabel.evaluate((element) => element.style.removeProperty("pointer-events"));
+
+  // Zoomed in, it takes the pointer and is measured like any control.
+  const box = await edgeLabel.boundingBox();
+  if (!box) throw new Error("the label has no box");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.wheel(0, -600);
+  await expect(edgeLabel).toHaveCSS("pointer-events", "auto");
+  expect(await undersizedTouchTargets(page)).toEqual([]);
+  await edgeLabel.evaluate((element) => {
+    element.style.minHeight = "0";
+    element.style.height = "12px";
+  });
+  expect(await undersizedTouchTargets(page)).toEqual([expect.stringMatching(/^button\[sucht\] /)]);
 });
