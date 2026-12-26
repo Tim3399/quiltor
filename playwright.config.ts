@@ -64,6 +64,8 @@ const singleViewportSpecs = [
   "**/storyboard-library-landscape.spec.ts",
   // Sets the phone and desktop size it measures itself (T-452).
   "**/overlay-landmarks.spec.ts",
+  // Sets each window width it measures itself (T-301); the three projects would repeat it.
+  "**/canvas-pointer-targets.spec.ts",
 ];
 
 export default defineConfig({
