@@ -63,9 +63,24 @@ export function ChapterHistoryPanel({
     selectedRef,
     setSelectedRef: onRefChange,
   });
-  const chosen =
-    commits.find((commit) => commit.hash === selectedRef) ??
-    timeline.entries.find((entry) => entry.hash === selectedRef);
+  // The timeline pages further back than the 40 log entries in `commits`, and it drops its
+  // entries when the single view takes over. Keep the version picked there so the select
+  // can still offer it and shows the same version as the editor.
+  const picked = timeline.entries.find((entry) => entry.hash === selectedRef);
+  const [remembered, setRemembered] = useState<ChapterTimelineEntry | undefined>(undefined);
+  if (picked && picked !== remembered) setRemembered(picked);
+  const listed = commits.find((commit) => commit.hash === selectedRef);
+  const beyondLog = !listed && remembered?.hash === selectedRef ? remembered : undefined;
+  const chosen = listed ?? beyondLog;
+  // The options are newest first. The extra one can be older than the log, or newer when it
+  // was made after the log was read, so it goes where its time puts it.
+  const options: SnapshotInfo[] = [...commits];
+  if (beyondLog) {
+    const older = commits.findIndex(
+      (commit) => Date.parse(commit.date) < Date.parse(beyondLog.date),
+    );
+    options.splice(older < 0 ? commits.length : older, 0, beyondLog);
+  }
   const chosenName = chosen ? snapshotName(chosen, t, locale) : undefined;
   const additions = projection?.changes.filter((change) => change.kind === "added").length ?? 0;
   const removals = projection?.changes.filter((change) => change.kind === "removed").length ?? 0;
@@ -182,7 +197,7 @@ export function ChapterHistoryPanel({
             hint={t("changesSincePreviousVersion")}
             onChange={(event) => onRefChange(event.target.value)}
           >
-            {commits.map((commit) => (
+            {options.map((commit) => (
               <option key={commit.hash} value={commit.hash}>
                 {snapshotName(commit, t, locale)}
               </option>

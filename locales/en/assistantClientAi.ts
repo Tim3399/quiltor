@@ -28,8 +28,6 @@ export const assistantClientAi = {
   assistantEngineErrorProvider: "The provider refused the request. Check your key and try again.",
   assistantEngineErrorContextTooLarge:
     "The request is too large for the model in the browser. Choose another engine under “AI engine” above.",
-  assistantErrorWorldTooLarge:
-    "This world is too large to update from the manuscript: the world state alone fills the model’s window. Choosing different chapters does not change that.",
   assistantErrorChapterTooLong:
     "This chapter is too long to analyse. Split it into several chapters, for example at scene breaks, and then update the world chapter by chapter.",
   assistantErrorExtractionIncomplete:
