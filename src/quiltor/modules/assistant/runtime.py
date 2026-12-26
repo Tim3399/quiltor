@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -22,15 +21,8 @@ from quiltor.modules.assistant.ports import (
 )
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, MODEL_CONTEXT_TOKENS
 from quiltor.modules.assistant.proposals import forced_proposal
-from quiltor.modules.assistant.schema_check import check as check_schema
-from quiltor.modules.assistant.schema_check import (
-    drop_invalid_proposals,
-    drop_repeated_strings,
-    drop_unknown_fields,
-    leading_proposals,
-)
-
-LOGGER = logging.getLogger(__name__)
+from quiltor.modules.assistant.reply_check import checked_reply, trimmed_reply
+from quiltor.modules.assistant.schema_check import leading_proposals
 
 
 class AssistantRuntime:
@@ -187,47 +179,13 @@ class AssistantRuntime:
         return self._checked(payload, self.inference.invoke(payload))
 
     def _checked(self, payload: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
-        response_format = payload.get("response_format") or {}
-        limit = getattr(response_format, "trim_proposals", None)
         metadata = result.pop("_runtime", {})
-        proposals = result.get("proposals")
-        # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
-        # and failed the check (T-369). What fits is kept, the rest is dropped and counted.
-        over = 0
-        if isinstance(limit, int) and isinstance(proposals, list):
-            over = max(0, len(proposals) - limit)
-        if over:
-            result = {**result, "proposals": proposals[:limit]}
+        result, trimmed = trimmed_reply(payload, result)
         if isinstance(metadata, dict):
             getattr(self, "_invocation_metrics", []).append(
-                {**metadata, "trimmedProposals": over} if over else metadata
+                {**metadata, "trimmedProposals": trimmed} if trimmed else metadata
             )
-        # Every engine is checked against the original schema: the json_object fallback
-        # works on a copy, so the payload here still carries it. The full schema is the
-        # check_schema json_schema_format attached; the wire form lacks lengths and
-        # uniqueness, so it is only the fallback for a format built by hand.
-        schema = getattr(response_format, "check_schema", None)
-        if schema is None:
-            schema = (response_format.get("json_schema") or {}).get("schema")
-        if isinstance(schema, dict):
-            result = drop_repeated_strings(result, schema)
-            # Only an extraction part is repaired; chat and planner replies fail as a whole.
-            extraction = isinstance(limit, int)
-            original = result.get("proposals")
-            if extraction:
-                result = drop_unknown_fields(result, schema)
-            violations = check_schema(result, schema)
-            if violations and extraction and isinstance(original, list):
-                # One broken proposal costs itself and what hangs on it, not the part (T-414).
-                result, dropped = drop_invalid_proposals(result, violations, original)
-                if dropped:
-                    LOGGER.warning(
-                        "assistant: dropped invalid proposals: %s", ", ".join(map(str, dropped))
-                    )
-                    violations = check_schema(result, schema)
-            if violations:
-                raise InferenceValidationError(f"schema: {violations[0]}")
-        return result
+        return checked_reply(payload, result)
 
     def close(self) -> None:
         self.inference.close()

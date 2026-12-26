@@ -359,7 +359,7 @@ class InvokeIntegrationTests(unittest.TestCase):
         answer = {**SIEGEL_PART_7, "proposals": [SIEGEL_PART_7["proposals"][0], broken]}
         runtime = self.runtime(answer)
         payload = extraction_payload()
-        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING") as logged:
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING") as logged:
             result = runtime._invoke(payload)
         self.assertEqual([item["kind"] for item in result["proposals"]], ["create_element"])
         self.assertIn("$.proposals[1].relationship.lineStyle enum", logged.output[0])
@@ -433,7 +433,7 @@ class InvokeIntegrationTests(unittest.TestCase):
         presence = {"kind": "set_presence", "elementId": "new:seal", "placeId": "salzmarkt"}
         hanging = [later, relationship, presence, create]
         runtime = self.runtime(reply(proposals=[*hanging, proposal()]))
-        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING"):
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING"):
             result = runtime._invoke(extraction_payload())
         self.assertEqual(result["proposals"], [proposal()])
         with self.assertRaises(InferenceValidationError):
@@ -443,7 +443,7 @@ class InvokeIntegrationTests(unittest.TestCase):
         create = {"kind": "create_element", "tempId": "new:seal", "element": {"name": "Siegel"}}
         broken = {**create, "element": {"name": ""}}
         presence = {"kind": "set_presence", "elementId": "new:seal", "placeId": "salzmarkt"}
-        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING"):
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING"):
             result = self.runtime(reply(proposals=[broken, create, presence]))._invoke(
                 extraction_payload()
             )
