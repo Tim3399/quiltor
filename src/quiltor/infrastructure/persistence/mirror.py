@@ -25,13 +25,21 @@ MIRROR_RE = re.compile(r"^\d{2,} - .*\.md$")  # writer uses f"{i:02d} - ...", un
 
 # What the number and the suffix of a mirror may take, up to the manifest's 20 000 files.
 _AROUND_NAME_BYTES = len("20000 - .md")
+# Far more than the 70 characters a name keeps. A title of any length can reach `safe_name`.
+_TITLE_CHARACTERS_READ = 1000
 
 
 def safe_name(title: str) -> str:
     """A title as part of a mirror's name, one a version of the world accepts (T-296)."""
-    name = portable_name(title or "").strip()
+    name = portable_name((title or "")[:_TITLE_CHARACTERS_READ]).strip()
     name = re.sub(r"\s+", " ", name) or "Ohne Titel"
     return portable_name(name[:70], MAX_FILENAME_BYTES - _AROUND_NAME_BYTES)
+
+
+def earlier_name(title: str) -> str:
+    """`safe_name` as released up to v3.26.3, to find the mirrors written under it (T-296)."""
+    name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title or "").strip()
+    return (re.sub(r"\s+", " ", name) or "Ohne Titel")[:70]
 
 
 def markdown_body(body: str, marks) -> str:
@@ -163,7 +171,7 @@ def note_markdown(note: str, marks, heading_offset: int = 0) -> str:
     return "\n".join(output)
 
 
-def manuscript_files(chapters) -> dict[str, str]:
+def manuscript_files(chapters, name_of: Callable[[str], str] | None = None) -> dict[str, str]:
     """The mirror files of chapters given in tree order (`chapters_in_tree_order`)."""
     files: dict[str, str] = {}
     for i, ch in enumerate(chapters, start=1):
@@ -173,11 +181,11 @@ def manuscript_files(chapters) -> dict[str, str]:
         text = f"# {title}\n\n{body.rstrip()}\n"
         if note:
             text += "\n---\n\n<!-- Notiz\n" + note.rstrip() + "\n-->\n"
-        files[f"{i:02d} - {safe_name(title)}.md"] = text
+        files[f"{i:02d} - {(name_of or safe_name)(title)}.md"] = text
     return files
 
 
-def profile_files(state) -> dict[str, str]:
+def profile_files(state, name_of: Callable[[str], str] | None = None) -> dict[str, str]:
     """The mirror files of the character profiles of a story-world state."""
     nodes = state.get("nodes", [])
     edges = state.get("edges", [])
@@ -220,7 +228,7 @@ def profile_files(state) -> dict[str, str]:
         if relationships:
             lines += ["## Verbindungen im Diagramm", "", *relationships, ""]
 
-        files[f"{i:02d} - {safe_name(name)}.md"] = "\n".join(lines).rstrip() + "\n"
+        files[f"{i:02d} - {(name_of or safe_name)(name)}.md"] = "\n".join(lines).rstrip() + "\n"
     return files
 
 
@@ -342,7 +350,8 @@ def adopt(directory: Path, files: Mapping[str, str]) -> None:
     unreadable = 0
     for name, text in files.items():
         path = directory / name
-        if not path.is_file():
+        # An earlier name can be too long for the file system: no file then, and no error.
+        if not os.path.isfile(path):
             continue
         written = text_checksum(text)
         try:
@@ -427,24 +436,36 @@ def write_mirror(directory: Path, files: Mapping[str, str], *, remember: bool = 
     written_now = {directory / name for name in files}
     for name, path in present.items():
         key = same_name(name)
-        if name in files or key not in known:
+        # A mirror name an earlier release gave and no version accepts: one such file and no
+        # version of the world can be made (T-296). Changed by a person, it is set aside.
+        refused = not cautious and _refused_mirror(name)
+        if name in files or not (key in known or refused):
             continue  # somebody's own file, or a name just written
         try:
             if any(path.samefile(other) for other in written_now if other.exists()):
                 continue  # a file system that ignores case: this is the file just written
-            if checksum(path.read_bytes()) in known[key]:
+            if key in known and checksum(path.read_bytes()) in known[key]:
                 path.unlink()
+            elif refused:
+                set_aside(path)
         except FileNotFoundError:
             pass
         except PermissionError:
             skipped.append(name)
-            after[name] = sorted(known[key])
+            if key in known:
+                after[name] = sorted(known[key])
     if remember or not cautious:
         # A cautious run after a failed adoption writes no ledger: the next save tries the
         # adoption again instead of taking this run's partial picture as the whole one.
         _write_ledger(directory, after)
     if skipped:
         raise MirrorIncomplete(f"Mirror files in use by another program: {len(skipped)}")
+
+
+def _refused_mirror(name: str) -> bool:
+    """A file under a name of Quiltor's own shape that a version would refuse."""
+    ours = MIRROR_RE.match(name) or name.startswith(HAND_PREFIX)
+    return bool(ours) and portable_name(name, MAX_FILENAME_BYTES) != name
 
 
 def _current_file(target: Path, present: Mapping[str, Path]) -> Path | None:

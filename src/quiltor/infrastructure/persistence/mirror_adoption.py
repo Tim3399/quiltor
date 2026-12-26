@@ -23,11 +23,25 @@ def adopt_mirrors(database: Path, manuscript_dir: Path, profile_dir: Path) -> No
     if not mirror.mirrors_adopted(manuscript_dir):
         chapters = chapters_in_tree_order(manuscript_store.load(database))
         try:
-            mirror.adopt(manuscript_dir, mirror.manuscript_files(chapters))
+            # Also what an earlier release wrote under its own names, so that it is renamed.
+            mirror.adopt(
+                manuscript_dir,
+                {
+                    **mirror.manuscript_files(chapters, mirror.earlier_name),
+                    **mirror.manuscript_files(chapters),
+                },
+            )
         except mirror.MirrorIncomplete as error:
             incomplete = error  # the profiles are still adopted
     if not mirror.mirrors_adopted(profile_dir):
-        mirror.adopt(profile_dir, mirror.profile_files(story_world.load(database)))
+        figures = story_world.load(database)
+        mirror.adopt(
+            profile_dir,
+            {
+                **mirror.profile_files(figures, mirror.earlier_name),
+                **mirror.profile_files(figures),
+            },
+        )
     if incomplete is not None:
         raise incomplete
 

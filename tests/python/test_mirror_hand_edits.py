@@ -5,13 +5,18 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backup_manifest import BackupContractError, _validate_logical_path
+from quiltor.application.backup_manifest import (
+    BackupContractError,
+    _validate_logical_path,
+    portable_name,
+)
 from quiltor.bootstrap import (
     build_application_services,
     build_feature_availability,
@@ -479,6 +484,28 @@ class VersionableNames(MirrorCase):
         self.assertEqual("01 - M\u00fcde.md", names[0])
         self.assertEqual("02 - undoder.md", names[1])
 
+    def test_forbidden_and_control_characters_leave_the_name(self) -> None:
+        titles = ['a<b>c:d"e/f\\g|h?i*j', "x\ty\nz", "u:\u0308"]
+        self.save(*[chapter(f"c{i}", title, "Text") for i, title in enumerate(titles)])
+
+        self.assertEqual(
+            ["01 - abcdefghij.md", "02 - xyz.md", "03 - \u00fc.md"], sorted(self.files())
+        )
+
+    def test_what_a_removal_brings_together_is_composed(self) -> None:
+        self.assertEqual("\u00fc", portable_name("u:\u0308"))
+        _validate_logical_path(
+            f"manuscripts/{mirror.hand_name('2026-12-01 120304', '01 - u:\u0308.md')}"
+        )
+
+    def test_a_long_run_of_percent_signs_is_cleaned_in_one_pass(self) -> None:
+        # One pass per "%" took minutes for these, under the application's one lock.
+        for title in ("%" * 60_000 + "2e", "%" * 60_000):
+            started = time.perf_counter()
+            name = portable_name(title)
+            self.assertLess(time.perf_counter() - started, 5)
+            self.assertEqual("2e" if title.endswith("2e") else title, name)
+
     def test_a_file_set_aside_keeps_a_name_a_version_accepts(self) -> None:
         name = mirror.hand_name("2026-12-01 120304", "01 - a\u2215b%2e.md")
         _validate_logical_path(f"manuscripts/{name}")
@@ -491,6 +518,41 @@ class VersionableNames(MirrorCase):
         self.save(chapter("c1", "Mu\u0308de", "Mehr Text"))
 
         self.assertEqual(["01 - M\u00fcde.md"], sorted(self.files()))
+
+
+class UpdateFromEarlierNames(MirrorCase):
+    """A world last saved under the names of an earlier release, which no version accepts."""
+
+    TITLES = ("a\u2215b", "Mu\u0308de", "100%2e")
+
+    def saved_by_an_earlier_release(self, *, ledger: bool) -> None:
+        with patch.object(mirror, "safe_name", mirror.earlier_name):
+            self.save(*[chapter(f"c{i}", t, "Text") for i, t in enumerate(self.TITLES)])
+        if not ledger:  # up to v3.26.2
+            mirror.ledger_path(self.folder).unlink()
+
+    def save_after_the_update(self) -> None:
+        self.save(*[chapter(f"c{i}", t, "Mehr") for i, t in enumerate(self.TITLES)])
+        for name in self.files():
+            _validate_logical_path(f"manuscripts/{name}")
+
+    def test_the_old_mirrors_are_renamed(self) -> None:
+        for ledger in (False, True):
+            with self.subTest(ledger=ledger):
+                self.saved_by_an_earlier_release(ledger=ledger)
+                self.save_after_the_update()
+                self.assertEqual(
+                    ["01 - ab.md", "02 - M\u00fcde.md", "03 - 1002e.md"], sorted(self.files())
+                )
+
+    def test_a_changed_old_mirror_is_set_aside_not_deleted(self) -> None:
+        for ledger in (False, True):
+            with self.subTest(ledger=ledger):
+                self.saved_by_an_earlier_release(ledger=ledger)
+                edited = f"Meine Fassung {ledger}.".encode()
+                (self.folder / "01 - a\u2215b.md").write_bytes(edited)
+                self.save_after_the_update()
+                self.assertIn(edited, self.hand_files().values())
 
 
 if __name__ == "__main__":

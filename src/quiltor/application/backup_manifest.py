@@ -23,6 +23,9 @@ DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 WORLD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CREATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?$")
 ENCODED_PATH_TOKEN_RE = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
+# The whole run before "2e", "2f" or "5c": "%%2e" is a token again once one "%" is gone. The
+# look behind starts a match at a run's first "%" only, which keeps the search linear.
+_PERCENT_BEFORE_TOKEN_RE = re.compile(r"(?<!%)%+(?=2e|2f|5c)", re.IGNORECASE)
 
 MANIFEST_FIELDS = frozenset(
     {"format", "encryption", "created", "world", "title", "message", "parent", "files", "id"}
@@ -216,16 +219,16 @@ def _validate_logical_path(path: object) -> str:
 def portable_name(name: str, max_bytes: int | None = None) -> str:
     """`name` without what `_validate_logical_path` refuses in a part of a file name, at most
     `max_bytes` long. Whoever makes a file that a version takes along names it with this."""
-    name = unicodedata.normalize("NFC", name)
     name = "".join(
         character
         for character in name
         if ord(character) >= 32 and character not in _UNPORTABLE_CHARACTERS
     )
-    while ENCODED_PATH_TOKEN_RE.search(name):
-        name = ENCODED_PATH_TOKEN_RE.sub(lambda token: token.group()[1:], name)
-    while max_bytes is not None and len(name.encode("utf-8")) > max_bytes:
-        name = name[:-1]
+    # After the removals: one between a letter and a combining mark kept the two apart.
+    name = unicodedata.normalize("NFC", name)
+    name = _PERCENT_BEFORE_TOKEN_RE.sub("", name)
+    if max_bytes is not None:
+        name = name.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
     return name
 
 
