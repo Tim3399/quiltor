@@ -37,6 +37,7 @@ from quiltor.bootstrap.application import (
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
+from quiltor.infrastructure.observability.metered_lock import MeteredLock
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.persistence.assistant_usage import (
     AssistantUsageLedger,
@@ -811,7 +812,7 @@ def build_web_application(
     ):
         selected_identity.require_token()
     public_url = _validated_public_url(selected_identity)
-    lock = threading.Lock()
+    lock = MeteredLock(observability.metrics)
     # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
     # Across processes too, on the same data folder (T-536).
     world_lifecycle = WorldLifecycleLocks(across=application.world_locks.hold)
