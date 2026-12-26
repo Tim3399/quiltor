@@ -2,6 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./support/transient-network";
 import { mockExampleWorld } from "./support/example-world";
+import { hitSizes } from "./support/hit-area";
+import { waitForPlacesCanvasToStandStill } from "./support/places-canvas";
 
 const auditViewports = [
   { name: "desktop", width: 1440, height: 900 },
@@ -40,9 +42,8 @@ async function expectNoDocumentOverflow(page: Page, label: string) {
   );
 }
 
-/** The size a finger or pointer can hit: the control's box joined with an absolutely positioned
- * `::after` laid over it (T-219 widens the place-card commands that way without moving the
- * layout). 44px on the 390px touch viewport, 24px elsewhere (WCAG 2.2 AA 2.5.8). */
+/** Every control takes a pointer on at least `minimum` px each way, measured by hit test
+ * (support/hit-area.ts). 44px on the 390px touch viewport, 24px elsewhere (WCAG 2.2 AA 2.5.8). */
 async function expectTouchTargets(page: Page, label: string, minimum: number) {
   const selector = [
     "a[href]:visible",
@@ -55,63 +56,32 @@ async function expectTouchTargets(page: Page, label: string, minimum: number) {
     '[role="link"]:visible',
     '[role="radio"]:visible',
   ].join(", ");
-  const undersized = await page.locator(selector).evaluateAll(
-    (controls, minimum) =>
-      [...new Set(controls)].flatMap((control) => {
-        if (
-          control.closest('[aria-hidden="true"], [inert]') ||
-          control.getAttribute("aria-disabled") === "true" ||
-          (control instanceof HTMLButtonElement && control.disabled) ||
-          (control instanceof HTMLInputElement && control.disabled) ||
-          (control instanceof HTMLSelectElement && control.disabled) ||
-          (control instanceof HTMLTextAreaElement && control.disabled)
-        ) {
-          return [];
-        }
-        const wrappingLabel =
-          control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)
-            ? control.closest("label")
-            : null;
-        const hitTarget = wrappingLabel ?? control;
-        const box = hitTarget.getBoundingClientRect();
-        let { left, top, right, bottom } = box;
-        const after = getComputedStyle(hitTarget, "::after");
-        if (
-          hitTarget instanceof HTMLElement &&
-          after.content !== "none" &&
-          after.pointerEvents !== "none" &&
-          after.visibility === "visible" &&
-          after.position === "absolute" &&
-          getComputedStyle(hitTarget).position !== "static" &&
-          hitTarget.offsetWidth > 0
-        ) {
-          // The pseudo-element's resolved values are in the control's own CSS px; a zoomed
-          // canvas scales them on screen by the same factor as the control's box.
-          const scale = box.width / hitTarget.offsetWidth;
-          const matrix = new DOMMatrixReadOnly(after.transform === "none" ? "" : after.transform);
-          const width = parseFloat(after.width);
-          const height = parseFloat(after.height);
-          const afterLeft =
-            box.left + (hitTarget.clientLeft + parseFloat(after.left) + matrix.e) * scale;
-          const afterTop =
-            box.top + (hitTarget.clientTop + parseFloat(after.top) + matrix.f) * scale;
-          if ([width, height, afterLeft, afterTop].every(Number.isFinite)) {
-            left = Math.min(left, afterLeft);
-            top = Math.min(top, afterTop);
-            right = Math.max(right, afterLeft + width * scale);
-            bottom = Math.max(bottom, afterTop + height * scale);
-          }
-        }
-        const width = right - left;
-        const height = bottom - top;
-        if (width + 0.5 >= minimum && height + 0.5 >= minimum) return [];
-        return [
-          `${control.tagName.toLowerCase()}[${control.getAttribute("aria-label") ?? control.textContent?.trim() ?? ""}] ${Math.round(width)}x${Math.round(height)}`,
-        ];
-      }),
-    minimum,
-  );
+  const sizes = await hitSizes(page.locator(selector), minimum);
+  const undersized = sizes
+    .filter(({ width, height }) => width + 0.5 < minimum || height + 0.5 < minimum)
+    .map((size) => `${size.label} ${Math.round(size.width)}x${Math.round(size.height)}`);
   expect(undersized, `${label} contains visible hit areas smaller than ${minimum}px`).toEqual([]);
+}
+
+/** The places canvas zoomed out as far as its cards still carry commands (from 0.34 on). A
+ * card's commands are drawn inside that canvas and shrink with it; their hit areas must not. */
+async function expectZoomedOutPlaces(page: Page, label: string) {
+  const zoom = () =>
+    page
+      .locator(".place-node-shell")
+      .first()
+      .evaluate((shell) => Number(getComputedStyle(shell).getPropertyValue("--place-card-zoom")));
+  const zoomOut = page.locator(".places-workspace .react-flow__controls-zoomout");
+  for (let step = 0; step < 12; step += 1) {
+    const before = await zoom();
+    if (before / 1.2 < 0.34 || !(await zoomOut.isEnabled())) break;
+    await zoomOut.click();
+    await expect.poll(zoom, { message: `${label}: the canvas did not zoom out` }).toBeLessThan(before);
+  }
+  expect(await zoom(), `${label}: the canvas is not zoomed out`).toBeLessThan(0.7);
+  await expect(page.locator(".place-node__enter:visible").first()).toBeAttached();
+  await waitForPlacesCanvasToStandStill(page);
+  await expectTouchTargets(page, label, 24);
 }
 
 async function expectWorkspaceContract(
@@ -204,6 +174,10 @@ test("The product matrix holds the theme, viewport, layout, touch and a11y contr
             pageErrors,
             minimumTarget,
           );
+          // Up to 820px the cards carry no commands (PlaceNode.css).
+          if (viewport.width > 820) {
+            await expectZoomedOutPlaces(page, `${scenario} / Places zoomed out`);
+          }
         });
       });
     }
