@@ -239,8 +239,9 @@ what a killed window leaves is deleted by a later start that needs one. Where fi
 folder for good.
 
 The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
-(checked in CI), on macOS WKWebView. On Linux the desktop app's PDF export has never run and is a
-known limit; `QUILTOR_PDF_RENDERER=system_browser` uses an installed Chrome instead.
+(checked in CI), on macOS WKWebView. On Linux WebKitGTK prints; so far that is
+checked only in a container with a virtual display. `QUILTOR_PDF_RENDERER=system_browser` uses an
+installed Chrome instead.
 
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
@@ -475,7 +476,8 @@ There is no silent fallback to "no sandbox". Every failed export logs a
 `pdf.render_failed` event with a category (`sandbox_unavailable`,
 `browser_launch_failed`, `timeout`, `page_error`, `unknown`) and the exit code, never
 the renderer's own text, which can contain the render URL and its token.
-`quiltor config` lists `QUILTOR_PDF_SANDBOX`.
+`quiltor config` lists `QUILTOR_PDF_SANDBOX`; `quiltor run` follows it too when it exports a PDF
+with an installed Chrome or Edge.
 
 Sessions live in process memory. Restarting the container therefore signs web users out.
 

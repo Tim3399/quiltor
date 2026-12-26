@@ -58,10 +58,10 @@ Zugriff wird in dieser Reihenfolge erkannt:
 2. `?token=<token>` – einmaliger Browser-Einstieg; die Weiterleitung entfernt den Parameter wieder
 3. Loopback-Verbindung – nur noch für `python3 apps/web/server.py` aus dem Quell-Checkout
 
-Seit 3.26 weisen sich die Desktop-App und `quiltor run` mit dem Token aus (S269-4). Das
-Desktop-Fenster und der Browser, den `quiltor run` öffnet, bekommen es beim Start einmal in der
-Adresse, tauschen es gegen ein Sitzungs-Cookie, und die Weiterleitung entfernt es wieder. Der
-Grund: Auf einem Rechner mit mehreren Benutzerkonten erreicht jedes Konto den Loopback-Port. Wer
+Seit 3.26 verlangen die Desktop-App und `quiltor run` einen Nachweis (S269-4). Das
+Desktop-Fenster und der Browser, den `quiltor run` öffnet, bekommen beim Start einen Code in der
+Adresse, der nur einmal gilt, tauschen ihn gegen ein Sitzungs-Cookie, und die Weiterleitung
+entfernt ihn wieder. Das Token selbst steht dort nicht. Der Grund: Auf einem Rechner mit mehreren Benutzerkonten erreicht jedes Konto den Loopback-Port. Wer
 den Port nur erreicht, sieht keine Welten mehr; das gilt nur noch für den Entwicklungsserver aus
 dem Quell-Checkout. Mit `quiltor run --no-open` öffnest du die Adresse selbst, mit `?token=` und
 dem Token aus `--print-token`. Solange das Fenster benutzt wird, verlängert Quiltor die Sitzung

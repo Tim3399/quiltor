@@ -223,7 +223,7 @@ Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Progr
 
 Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
 
-Das Buch-PDF der Desktop-App druckt die Web-Ansicht des Fensters selbst: unter Windows WebView2 (in CI geprüft), unter macOS WKWebView. Unter Linux ist der PDF-Export der Desktop-App nie gelaufen und eine bekannte Grenze; `QUILTOR_PDF_RENDERER=system_browser` nimmt stattdessen ein installiertes Chrome.
+Das Buch-PDF der Desktop-App druckt die Web-Ansicht des Fensters selbst: unter Windows WebView2 (in CI geprüft), unter macOS WKWebView. Unter Linux druckt WebKitGTK; geprüft ist das bisher nur in einem Container mit virtuellem Bildschirm. `QUILTOR_PDF_RENDERER=system_browser` nimmt stattdessen ein installiertes Chrome.
 
 PDF-Export nutzt einen vorhandenen Systembrowser bzw. die jeweilige Plattformimplementierung, statt unnötig einen vollständigen Browser mit jedem Desktop-Build auszuliefern.
 
@@ -477,7 +477,8 @@ Einen stillen Rückfall auf „ohne Sandbox“ gibt es nicht. Jeder fehlgeschlag
 schreibt das Ereignis `pdf.render_failed` mit einer Kategorie (`sandbox_unavailable`,
 `browser_launch_failed`, `timeout`, `page_error`, `unknown`) und dem Exit-Code ins Log,
 nie den Text des Renderers, denn der kann die Render-URL samt Token enthalten.
-`quiltor config` listet `QUILTOR_PDF_SANDBOX`.
+`quiltor config` listet `QUILTOR_PDF_SANDBOX`; `quiltor run` richtet sich beim PDF-Export mit einem
+installierten Chrome oder Edge ebenfalls danach.
 
 Sitzungen liegen im Prozessspeicher. Ein Container-Neustart meldet Web-Nutzer daher ab.
 

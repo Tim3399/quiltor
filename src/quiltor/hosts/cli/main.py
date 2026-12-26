@@ -241,13 +241,12 @@ def _start_server(port: int, no_open: bool, print_token: bool) -> None:
     # A stop signal during the imports and the build is kept for the server (T-615).
     with stop_signals.held():
         from quiltor.hosts.web import server
-        from quiltor.infrastructure.pdf import python_package_renderer
+        from quiltor.infrastructure.pdf import python_package_renderer, warn_if_sandbox_disabled
 
+        application = server.build_web_application(render_pdf=python_package_renderer())
+        warn_if_sandbox_disabled(application.observability.logger)
         server.run(
-            port=port,
-            no_open=no_open,
-            print_token=print_token,
-            application=server.build_web_application(render_pdf=python_package_renderer()),
+            port=port, no_open=no_open, print_token=print_token, application=application
         )
 
 
