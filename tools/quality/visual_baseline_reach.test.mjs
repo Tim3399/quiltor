@@ -278,3 +278,53 @@ test("reports a config it reads no project name from", () => {
 test("reports a spec it reads no screenshot call from", () => {
   assert.match(refusal("no-call", { spec: "// spec" }), /^No screenshot name could be read/);
 });
+
+test("refuses theme names when the spec's theme loop names no list it can read", () => {
+  const spec = [
+    "for (const theme of THEMES) {}",
+    "await expect(page).toHaveScreenshot(`${theme}-a.png`);",
+  ].join("\n");
+
+  assert.match(refusal("themes-unreadable", { spec }), /cannot be read/);
+});
+
+test("does not compare an image the spec does not name between the platforms", () => {
+  // The bootstrap run could never fill it, so reporting it would start that run on every push.
+  const root = world("unnamed-image", {
+    runner: "${{ matrix.os }}",
+    runsSuite: true,
+    images: ["a-wide-darwin.png", "a-wide-win32.png", "old-wide-darwin.png"],
+  });
+  writeFileSync(
+    resolve(root, ".github/workflows/test.yml"),
+    [
+      "jobs:",
+      "  browser:",
+      "    runs-on: ${{ matrix.os }}",
+      "    strategy:",
+      "      matrix:",
+      "        os: [macos-15, windows-2025]",
+      "    steps:",
+      "      - run: npx playwright test",
+      "",
+    ].join("\n"),
+    "utf8",
+  );
+
+  assert.deepEqual(checkVisualBaselineReach(root), []);
+});
+
+test("lists every missing name, however many there are", () => {
+  const root = world("many-missing", {
+    runner: "macos-15",
+    runsSuite: true,
+    spec: specNaming("a", "b", "c", "d", "e", "f", "g"),
+  });
+  const violations = checkVisualBaselineReach(root);
+
+  assert.equal(violations.length, 1);
+  assert.ok(
+    violations[0].includes("(b-wide, c-wide, d-wide, e-wide, f-wide, g-wide)"),
+    violations[0],
+  );
+});
