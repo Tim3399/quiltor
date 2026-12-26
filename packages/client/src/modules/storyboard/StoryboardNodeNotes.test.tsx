@@ -324,3 +324,56 @@ describe("Storyboard node note re-render", () => {
     expect(update).toHaveBeenCalledTimes(0);
   });
 });
+
+describe("Storyboard node heading (T-373)", () => {
+  const base = { boardId: "main-storyboard", x: 20, y: 40 };
+
+  it.each([
+    {
+      kind: "reference" as const,
+      title: "Ada",
+      action: "Original öffnen",
+      item: {
+        ...base,
+        id: "reference-ada",
+        kind: "reference" as const,
+        label: "Ada",
+        target: { kind: "entity" as const, id: "ada" },
+      },
+    },
+    {
+      kind: "storyboard" as const,
+      title: "Zweiter Akt",
+      action: "Storyboard öffnen",
+      item: {
+        ...base,
+        id: "board-act-two",
+        kind: "storyboard" as const,
+        label: "Zweiter Akt",
+        target: { kind: "storyboard" as const, id: "act-two" },
+      },
+    },
+  ])("puts the title of a $kind card above its kind and opens it by an icon", (spec) => {
+    renderNode(spec.item, vi.fn());
+    const card = document.querySelector<HTMLElement>(`[data-storyboard-node-kind="${spec.kind}"]`);
+    if (!card) throw new Error(`${spec.kind} card missing`);
+
+    const header = card.querySelector<HTMLElement>(".storyboard-node__header");
+    const title = card.querySelector<HTMLElement>(".storyboard-node__title");
+    const kind = card.querySelector<HTMLElement>(".storyboard-node__kind");
+    expect(title).toHaveTextContent(spec.title);
+    // The title first, in the card's head, and the kind after it in the document order.
+    expect(header).toContainElement(title);
+    expect(header).toContainElement(kind);
+    expect(title?.compareDocumentPosition(kind as Node)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    // A title the card has to shorten is its own tooltip.
+    expect(title).toHaveAttribute("title", spec.title);
+
+    // The action is an icon: named for screen readers and in its tooltip, no visible word,
+    // and the 44px touch size.
+    const open = within(card).getByRole("button", { name: spec.action });
+    expect(open).toHaveAttribute("title", spec.action);
+    expect(open).toHaveClass("icon-button--touch");
+    expect(open.textContent).toBe("");
+  });
+});

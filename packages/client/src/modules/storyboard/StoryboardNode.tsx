@@ -1,7 +1,7 @@
 import { Handle, type NodeProps, NodeResizer, Position } from "@xyflow/react";
 import { ExternalLink, Frame, LayoutDashboard, Scaling, StickyNote } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Button, IconButton, ScrollArea, TextField } from "../../design";
+import { IconButton, ScrollArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { cardKindClassName, GRAPH_CONNECTION_HANDLES } from "../graph";
 import { NoteEditor, titleHeadingLines } from "../notes";
@@ -320,24 +320,23 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
       <article className={className} data-storyboard-node-kind="reference">
         <ResizeControls data={data} selected={selected} />
         <StoryboardConnectionHandles />
-        <header className="storyboard-node__header">
+        <header className="storyboard-node__header storyboard-node__header--titled">
+          <StoryboardNodeTitle data={data} />
           <span className="storyboard-node__kind">
             <ExternalLink aria-hidden="true" />
             {t("storyboardReferenceKind")}
           </span>
         </header>
         <StoryboardNodeBody>
-          <StoryboardNodeTitle data={data} />
           <StoryboardNodeNoteEditor data={data} />
-          <Button
+          <IconButton
             className="storyboard-node__open nodrag nopan"
-            size="compact"
-            appearance="ghost"
+            size="touch"
+            label={t("storyboardOpenReference")}
+            title={t("storyboardOpenReference")}
             icon={<ExternalLink />}
             onClick={() => data.onOpenReference(item as StoryboardReferenceNode)}
-          >
-            {t("storyboardOpenReference")}
-          </Button>
+          />
         </StoryboardNodeBody>
       </article>
     );
@@ -348,24 +347,23 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
       <article className={className} data-storyboard-node-kind="storyboard">
         <ResizeControls data={data} selected={selected} />
         <StoryboardConnectionHandles />
-        <header className="storyboard-node__header">
+        <header className="storyboard-node__header storyboard-node__header--titled">
+          <StoryboardNodeTitle data={data} />
           <span className="storyboard-node__kind">
             <LayoutDashboard aria-hidden="true" />
             {t("storyboardBoardKind")}
           </span>
         </header>
         <StoryboardNodeBody>
-          <StoryboardNodeTitle data={data} />
           <StoryboardNodeNoteEditor data={data} />
-          <Button
+          <IconButton
             className="storyboard-node__open nodrag nopan"
-            size="compact"
-            appearance="ghost"
+            size="touch"
+            label={t("storyboardOpenBoard")}
+            title={t("storyboardOpenBoard")}
             icon={<LayoutDashboard />}
             onClick={() => data.onOpenBoard(item as StoryboardBoardNode)}
-          >
-            {t("storyboardOpenBoard")}
-          </Button>
+          />
         </StoryboardNodeBody>
       </article>
     );
