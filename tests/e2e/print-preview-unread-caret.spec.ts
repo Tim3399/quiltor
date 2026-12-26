@@ -114,6 +114,13 @@ async function releaseSelectionReads(page: Page) {
   );
 }
 
+const pageErrors: string[] = [];
+test.beforeEach(({ page }) => {
+  pageErrors.length = 0;
+  page.on("pageerror", (error) => pageErrors.push(error.message));
+});
+test.afterEach(() => expect(pageErrors).toEqual([]));
+
 test("Print preview keeps the caret the author sees, read or not", async ({ page }) => {
   test.setTimeout(90_000);
   await seedManuscriptWorld(page, "Buchsatzprüfung", manuscript);

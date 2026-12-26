@@ -211,29 +211,33 @@ describe("ManuscriptEditor selection", () => {
     expect(editor.hasFocus).toBe(true);
   });
 
-  // jsdom drops the native selection when focus leaves, so these put it back by hand, where a
-  // browser keeps it in the editor while a menu has the focus.
-  it("saves the caret the browser shows before CodeMirror has read it (T-570)", () => {
-    const { editor, handle, onViewSelectionChange } = renderEditor();
-    editor.focus();
-    editor.dispatch({ selection: EditorSelection.cursor(3) });
-    editor.contentDOM.blur();
+  // An arrow key moves the native caret at once; CodeMirror reads it a task later.
+  function moveNativeCaret(editor: EditorView, offset: number) {
     const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
-    // An arrow key moves the native caret at once; CodeMirror reads it a task later.
-    document.getSelection()?.collapse(text, 4);
+    document.getSelection()?.collapse(text, offset);
+  }
+
+  function focusedEditorWithCaretAt(offset: number) {
+    const rendered = renderEditor();
+    rendered.editor.focus();
+    rendered.editor.dispatch({ selection: EditorSelection.cursor(offset) });
+    rendered.onViewSelectionChange.mockClear();
+    return rendered;
+  }
+
+  it("saves the caret the browser shows before CodeMirror has read it (T-570)", () => {
+    const { editor, handle, onViewSelectionChange } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 4);
     expect(editor.state.selection.main.head).toBe(3);
 
-    expect(handle.current?.getPosition()).toEqual({ anchor: 4, head: 4, focused: false });
+    expect(handle.current?.getPosition()).toEqual({ anchor: 4, head: 4, focused: true });
     expect(editor.state.selection.main).toMatchObject({ anchor: 4, head: 4 });
     expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
   });
 
   it("takes the caret the browser shows when focus leaves the editor (T-570)", () => {
-    const { editor, onViewSelectionChange } = renderEditor();
-    editor.focus();
-    editor.dispatch({ selection: EditorSelection.cursor(3) });
-    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
-    document.getSelection()?.collapse(text, 4);
+    const { editor, onViewSelectionChange } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 4);
     expect(editor.state.selection.main.head).toBe(3);
 
     // The event alone: jsdom's own blur() would drop the selection a browser keeps.
@@ -243,18 +247,44 @@ describe("ManuscriptEditor selection", () => {
     expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
   });
 
-  it("keeps a caret set while the editor was not focused over the native one left behind", () => {
-    const { editor, handle } = renderEditor();
-    editor.focus();
-    editor.dispatch({ selection: EditorSelection.cursor(3) });
+  it("leaves a native selection moved while the editor had no focus alone (T-570)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(8);
     editor.contentDOM.blur();
-    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
-    document.getSelection()?.collapse(text, 3);
-    // Not focused, the view does not write this selection into the DOM.
-    editor.dispatch({ selection: EditorSelection.cursor(8) });
-    expect(document.getSelection()?.anchorOffset).toBe(3);
+    // A redraw without focus (a writing hint) collapses the selection the browser left behind.
+    moveNativeCaret(editor, 0);
 
     expect(handle.current?.getPosition()).toEqual({ anchor: 8, head: 8, focused: false });
+    expect(editor.state.selection.main).toMatchObject({ anchor: 8, head: 8 });
+  });
+
+  it("sends nothing when the browser's selection already is the state's (T-570)", () => {
+    const { editor, handle, onViewSelectionChange } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 3);
+
+    handle.current?.getPosition();
+    editor.contentDOM.dispatchEvent(new FocusEvent("blur"));
+
+    expect(onViewSelectionChange).not.toHaveBeenCalled();
+  });
+
+  it("does not take the native selection into a running composition (T-570)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    fireEvent.compositionStart(editor.contentDOM);
+    expect(editor.compositionStarted).toBe(true);
+    moveNativeCaret(editor, 4);
+
+    expect(handle.current?.getPosition()).toMatchObject({ anchor: 3, head: 3 });
+  });
+
+  it("does not take the native selection while a held key is unread (T-570)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    fireEvent(
+      editor.contentDOM,
+      new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true }),
+    );
+    moveNativeCaret(editor, 4);
+
+    expect(handle.current?.getPosition()).toMatchObject({ anchor: 3, head: 3 });
   });
 
   it("creates the editor with its initial cursor and reports it", () => {

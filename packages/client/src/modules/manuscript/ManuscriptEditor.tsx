@@ -61,11 +61,8 @@ function decorate(instance: EditorView | null, effects: StateEffect<unknown>) {
   instance?.dispatch(withPendingSelection(instance, { effects }));
 }
 
-function sameRange(
-  a: { anchor: number; head: number },
-  b: { anchor: number; head: number } | null,
-) {
-  return b !== null && a.anchor === b.anchor && a.head === b.head;
+function sameRange(a: { anchor: number; head: number }, b: { anchor: number; head: number }) {
+  return a.anchor === b.anchor && a.head === b.head;
 }
 
 export type EditorTextSelection = {
@@ -355,10 +352,6 @@ export function ManuscriptEditor({
         );
     };
     const clampPosition = (position: number) => Math.max(0, Math.min(position, value.length));
-    // The native selection as it stood when the view last set or took over a selection. A
-    // view that is not focused does not write its selection into the DOM, so a native
-    // selection that has not moved since then is an old one, not one the view has yet to read.
-    let settledSelection: { anchor: number; head: number } | null = null;
     const startSelection =
       typeof initialSelection === "function" ? initialSelection() : initialSelection;
     const instance = new EditorView({
@@ -522,7 +515,6 @@ export function ManuscriptEditor({
           }),
           EditorView.updateListener.of((update) => {
             if (update.docChanged || update.selectionSet) {
-              settledSelection = nativeSelection(update.view);
               reportViewSelection(update.view);
             }
             if (update.docChanged) {
@@ -591,16 +583,14 @@ export function ManuscriptEditor({
       }),
     });
     view.current = instance;
-    settledSelection = nativeSelection(instance);
     // An arrow key moves the browser's caret at once; CodeMirror takes it over on a later
     // selectionchange, key or measure, and drops a selectionchange that arrives after focus
-    // has left the editor (T-570). A position saved for later (the print preview) is the one
-    // the author sees: a native selection that moved since the view last settled one is
-    // handed to the view first, so its state, and the session reported from it, agree.
+    // has left the editor (T-570). The native selection is the author's only while the editor
+    // has focus, and at the moment it loses it: without focus, a redraw (a writing hint) moves
+    // that selection and CodeMirror does not write it back.
     const takeUnreadSelection = () => {
       const native = nativeSelection(instance);
-      if (!native || sameRange(native, settledSelection)) return;
-      if (sameRange(native, instance.state.selection.main)) return;
+      if (!native || sameRange(native, instance.state.selection.main)) return;
       // A composition or a held Android key is still CodeMirror's to finish.
       if (instance.compositionStarted || instance.plugin(pendingSelection)?.held) return;
       instance.dispatch({
@@ -608,14 +598,13 @@ export function ManuscriptEditor({
         userEvent: "select",
       });
     };
-    // Leaving the editor is the last moment that selection can still be read: the click that
-    // opens another view takes focus first, and the session saved from the state is what the
-    // return restores.
+    // Leaving the editor is the last such moment: the click that opens another view or a menu
+    // takes focus first, and the session saved from the state is what the return restores.
     instance.contentDOM.addEventListener("blur", takeUnreadSelection);
     editorRef.current = {
       focus: () => instance.focus(),
       getPosition: () => {
-        takeUnreadSelection();
+        if (instance.hasFocus) takeUnreadSelection();
         const { anchor, head } = instance.state.selection.main;
         return { anchor, head, focused: instance.hasFocus };
       },
