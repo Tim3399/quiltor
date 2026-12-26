@@ -58,7 +58,7 @@
     ]
   },
   "baseline": {
-    "os": 66,
+    "os": 68,
     "cpu-arch": 12,
     "webview-engine": 1,
     "desktop-vs-browser": 7
@@ -621,6 +621,22 @@
       "count": 1,
       "reason": "Dev tooling: the Python launcher, shells and installers differ on Windows.",
       "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/gate.mjs",
+      "symbol": "runApart",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "A process group of its own keeps Ctrl+C from the container's start and removal; on Windows detaching opens a console window."
+    },
+    {
+      "file": "tools/dev/gate.mjs",
+      "symbol": "stopHint",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "How to stop a run differs: Ctrl+C on Windows, where a kill cannot remove the container, kill elsewhere."
     },
     {
       "file": "tools/dev/gate.mjs",

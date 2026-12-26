@@ -108,7 +108,7 @@ target's platform, host or architecture with it is the finding.
 | PY-28 | a `match` on `.platform`, `.host` or `.architecture` with its enum's values                                                                                                          |
 | PY-29 | a comparison with a module tuple of enum members                                                                                                                                     |
 | PY-30 | a field compared with a module tuple of its values, defined there, imported by name (`values import`) or read through its module (`from py.b import values`, `from . import values`) |
-| PY-31 | a constant holding `==`, `not `, `and`, `or`, `if`, an attribute (`.system`) or a string built with `f"` or `+`                                                                      |
+| PY-31 | a constant holding `==`, `not`, `and`, `or`, `if`, an attribute (`.system`) or a string built with `f"` or `+`                                                                      |
 | PY-32 | a constant holding a query call (`system.os_name()`) or `.lower()`, `.upper()`, `.casefold()`, `.startswith(`, `.endswith(` on an answer                                             |
 | PY-33 | a constant imported absolutely, renamed (`as`) or not                                                                                                                                |
 | PY-34 | a constant imported relatively                                                                                                                                                       |
@@ -128,7 +128,7 @@ target's platform, host or architecture with it is the finding.
 | RS-05 | `target_arch`                                                                                                                                                                                           |
 | RS-06 | `target_family`                                                                                                                                                                                         |
 | RS-07 | `std::env::consts::` followed by `OS`, `ARCH` or `FAMILY`, also as `consts::OS`                                                                                                                         |
-| RS-08 | an attribute counts for the item directly below it (`mod`, `fn`; further attributes such as `#[allow` and `pub(crate) async` may stand between); on a statement (`let `) for the function that holds it |
+| RS-08 | an attribute counts for the item directly below it (`mod`, `fn`; further attributes such as `#[allow` and `pub(crate) async` may stand between); on a statement (`let`) for the function that holds it |
 
 ### Shell, PowerShell and cmd
 
@@ -169,7 +169,7 @@ start of a line or after a blank starts a comment for the scanner, inside a stri
 | `[ "$OS" = … ]`, `$HOSTTYPE`, `arch` in shell                                                          | `uname` and `$OSTYPE` are the spellings in use                             |
 | Rust `use std::env::consts::{ARCH, OS};`                                                               | the grouped import is not read; the single `use …::OS;` line is            |
 | `.slice(` and other methods on an answer in a constant                                                 | only the string methods the rows name pass an answer on                    |
-| what follows ` #` inside a shell or PowerShell string                                                  | read as a comment                                                          |
+| what follows `#` inside a shell or PowerShell string                                                  | read as a comment                                                          |
 | `Dockerfile`, scripts without an extension, other file kinds                                           | only the extensions in `scope.extensions` are read                         |
 
 ## How an entry is keyed

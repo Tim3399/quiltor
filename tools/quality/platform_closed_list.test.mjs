@@ -583,15 +583,15 @@ const CASES = [
     files: {
       "py/py30.py":
         'LOCAL = ("windows", "macos")\ndef f(x=None):\n    return x.platform in LOCAL\n',
-      "py/a/values.py": 'NATIVE = ("windows", "macos")\n',
+      "py/a/values.py": 'VALUES_A = ("windows", "macos")\n',
       "py/a/use.py":
-        "from py.a.values import NATIVE\n\n\ndef f(x=None):\n    return x.platform in NATIVE\n",
-      "py/b/values.py": 'NATIVE = ("windows", "macos")\n',
+        "from py.a.values import VALUES_A\n\n\ndef f(x=None):\n    return x.platform in VALUES_A\n",
+      "py/b/values.py": 'VALUES_B = ("windows", "macos")\n',
       "py/b/use.py":
-        "from py.b import values\n\n\ndef f(x=None):\n    return x.platform in values.NATIVE\n",
-      "py/c/values.py": 'NATIVE = ("windows", "macos")\n',
+        "from py.b import values\n\n\ndef f(x=None):\n    return x.platform in values.VALUES_B\n",
+      "py/c/values.py": 'VALUES_C = ("windows", "macos")\n',
       "py/c/use.py":
-        "from . import values\n\n\ndef f(x=None):\n    return x.platform in values.NATIVE\n",
+        "from . import values\n\n\ndef f(x=None):\n    return x.platform in values.VALUES_C\n",
     },
     expect: [
       "py/py30.py f os PlatformKind comparison",
