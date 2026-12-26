@@ -18,7 +18,7 @@ from quiltor.application.errors import RequestInvalid
 from quiltor.application.manuscript_export import ManuscriptExportUseCases
 from quiltor.application.manuscript_import import InvalidManuscriptSelection
 from quiltor.infrastructure.exporting.docx import ExportChapter
-from quiltor.infrastructure.exporting.epub import EpubExportOptions, build_epub
+from quiltor.infrastructure.exporting.epub import EpubExportOptions, serialize_epub
 from quiltor.infrastructure.importing.docx import parse_docx_units
 from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscriptImportRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
@@ -109,8 +109,8 @@ class MadeNameEdgeTests(unittest.TestCase):
         state = {"bookLayout": {"bookTitle": "\u0085"}}
         metadata = ManuscriptExportUseCases._epub_metadata(state)
         self.assertEqual(metadata["title"], "\u0085")
-        book = build_epub((ExportChapter("Eins", "Text"),), EpubExportOptions(**metadata))
-        self.assertTrue(zipfile.is_zipfile(io.BytesIO(book)))
+        book = serialize_epub([ExportChapter("Eins", "Text")], EpubExportOptions(**metadata))
+        self.assertTrue(zipfile.is_zipfile(io.BytesIO(book.content)))
 
     def test_a_new_world_is_not_named_by_a_byte_order_mark(self) -> None:
         self.assertEqual(normalize_create_arguments(f"{BOM} Hafen {BOM}", ""), ("Hafen", ""))
