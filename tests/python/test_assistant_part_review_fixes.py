@@ -199,7 +199,9 @@ class AmbiguousCreateTests(unittest.TestCase):
 
     def two_parts(self, first, second, figures=FIGURES):
         """The proposals of an extraction whose first two parts answer with these."""
-        replies = [{"message": "ok", "citations": [], "proposals": part} for part in (first, second)]
+        replies = [
+            {"message": "ok", "citations": [], "proposals": part} for part in (first, second)
+        ]
         manuscript, chapter_id, _ = marked_chapter(2000)
         runtime, inference = _helper().runtime(
             *replies, *[parts.REPLY] * 20, tokens_per_char=0.9 * 1.1 / 3

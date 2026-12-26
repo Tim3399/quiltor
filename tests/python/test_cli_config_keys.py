@@ -86,7 +86,9 @@ class CliConfigKeysTests(unittest.TestCase):
                 with (
                     patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": value}),
                     patch.object(cli, "_load_config"),
-                    patch.object(server, "build_web_application", lambda built=application, **_: built),
+                    patch.object(
+                        server, "build_web_application", lambda built=application, **_: built
+                    ),
                     patch.object(server, "run"),
                 ):
                     cli._start_server(0, True, False)

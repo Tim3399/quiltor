@@ -20,9 +20,9 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from window_smoke import pdf_pages  # noqa: E402
+from window_smoke import pdf_pages
 
-from quiltor.infrastructure.pdf import webkitgtk  # noqa: E402
+from quiltor.infrastructure.pdf import webkitgtk
 
 SHEETS = 2
 RENDER_SECONDS = 60

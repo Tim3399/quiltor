@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from email.message import Message
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
@@ -500,7 +501,7 @@ class RefusalBodyTests(unittest.TestCase):
     """What a refusal of the server becomes, by the body it carries."""
 
     ENDPOINT = "https://backup.example.test"
-    HEAD = {"generation": 3, "snapshotId": "a" * 64}
+    HEAD: ClassVar[dict[str, object]] = {"generation": 3, "snapshotId": "a" * 64}
 
     def failure(self, call, status, body):
         refusal = urllib.error.HTTPError(self.ENDPOINT, status, "no", Message(), io.BytesIO(body))
