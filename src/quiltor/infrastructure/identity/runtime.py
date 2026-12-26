@@ -675,14 +675,11 @@ class StdlibIdentityGateway:
             raise ValueError("OIDC provider returned an invalid token response.")
         return value
 
-    def store_session_tokens(
-        self,
-        session_id: str,
-        tokens: dict[str, Any],
-        *,
-        verified_id_token: str | None = None,
-        verified_claims: dict[str, Any] | None = None,
-    ) -> SessionData | None:
+    def check_token_answer(self, tokens: dict[str, Any]) -> None:
+        self._checked_lifetime(tokens)
+
+    def _checked_lifetime(self, tokens: dict[str, Any]) -> float:
+        """The answer's `expires_in`, once all that is stored or refused of it has passed."""
         try:
             expires_in = float(tokens.get("expires_in", 0) or 0)
         except (TypeError, ValueError) as exc:
@@ -694,8 +691,20 @@ class StdlibIdentityGateway:
             or expires_in > SESSION_TTL
         ):
             raise ValueError("OIDC provider returned an invalid token lifetime.")
-        # Checked like the refresh token, but not kept: nothing here uses it.
+        # The access token is checked like the refresh token, but not kept: nothing uses it.
         self._token_text(tokens, "access_token")
+        self._token_text(tokens, "refresh_token")
+        return expires_in
+
+    def store_session_tokens(
+        self,
+        session_id: str,
+        tokens: dict[str, Any],
+        *,
+        verified_id_token: str | None = None,
+        verified_claims: dict[str, Any] | None = None,
+    ) -> SessionData | None:
+        expires_in = self._checked_lifetime(tokens)
         with self._lock:
             self._purge_sessions()
             current = self._sessions.get(session_id)
