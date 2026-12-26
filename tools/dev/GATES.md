@@ -5,7 +5,7 @@ Heavy local checks (vitest, `npm run check`, tsc, Playwright specs with their ow
 Windows (T-496, D-568). Every run gets its own throwaway container. At most `maxRuns` of them
 run at once, each with `cpus` and `memory` from `tools/dev/gates.limits.json`, so all runs
 together never use more than `maxRuns × cpus` CPUs and `maxRuns × memory` (D-586; today
-2 × 2 CPUs, 2 × 4 GiB).
+3 × 2 CPUs, 3 × 4 GiB).
 
 ## Run a check
 
