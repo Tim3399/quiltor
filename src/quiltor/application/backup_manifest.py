@@ -50,6 +50,7 @@ _WINDOWS_RESERVED = frozenset(
     }
 )
 _CONFUSABLE_SEPARATORS = frozenset({"\u2044", "\u2215", "\u29f8", "\ufe68", "\uff0f", "\uff3c"})
+_UNPORTABLE_CHARACTERS = _CONFUSABLE_SEPARATORS | frozenset('<>:"/\\|?*')
 
 
 class BackupContractError(ValueError):
@@ -204,13 +205,28 @@ def _validate_logical_path(path: object) -> str:
         or not filename.casefold().endswith(".md")
         or len(filename.encode("utf-8")) > MAX_FILENAME_BYTES
         or any(ord(character) < 32 for character in filename)
-        or any(character in '<>:"|?*' for character in filename)
-        or any(character in _CONFUSABLE_SEPARATORS for character in filename)
+        or any(character in _UNPORTABLE_CHARACTERS for character in filename)
     ):
         raise _invalid()
     if filename.split(".", 1)[0].casefold() in _WINDOWS_RESERVED:
         raise _invalid()
     return path
+
+
+def portable_name(name: str, max_bytes: int | None = None) -> str:
+    """`name` without what `_validate_logical_path` refuses in a part of a file name, at most
+    `max_bytes` long. Whoever makes a file that a version takes along names it with this."""
+    name = unicodedata.normalize("NFC", name)
+    name = "".join(
+        character
+        for character in name
+        if ord(character) >= 32 and character not in _UNPORTABLE_CHARACTERS
+    )
+    while ENCODED_PATH_TOKEN_RE.search(name):
+        name = ENCODED_PATH_TOKEN_RE.sub(lambda token: token.group()[1:], name)
+    while max_bytes is not None and len(name.encode("utf-8")) > max_bytes:
+        name = name[:-1]
+    return name
 
 
 def _descriptor(path: str, value: object, format_version: int) -> ManifestFile:
@@ -355,6 +371,7 @@ __all__ = [
     "ValidatedBackupManifest",
     "build_manifest_files",
     "manifest_identifier",
+    "portable_name",
     "strict_json_loads",
     "validate_manifest",
     "verify_blob",

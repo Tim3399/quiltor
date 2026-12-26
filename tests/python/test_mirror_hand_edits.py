@@ -462,6 +462,37 @@ class WithoutHardLinksTests(unittest.TestCase):
             self.assertEqual((kept.read_text("utf-8"), path.read_text("utf-8")), ("Alt.", "Neu."))
 
 
+class VersionableNames(MirrorCase):
+    def test_every_mirror_of_a_title_is_a_name_a_version_accepts(self) -> None:
+        titles = [
+            "Mu\u0308de",  # decomposed, as macOS hands it over
+            "und\u2215oder \uff0f \u2044",
+            "100%2e %%2f2f %5C",
+            "\U0001f30a" * 70,
+        ]
+        self.save(*[chapter(f"c{i}", title, "Text") for i, title in enumerate(titles)])
+
+        names = sorted(self.files())
+        self.assertEqual(len(titles), len(names))
+        for name in names:
+            _validate_logical_path(f"manuscripts/{name}")
+        self.assertEqual("01 - M\u00fcde.md", names[0])
+        self.assertEqual("02 - undoder.md", names[1])
+
+    def test_a_file_set_aside_keeps_a_name_a_version_accepts(self) -> None:
+        name = mirror.hand_name("2026-12-01 120304", "01 - a\u2215b%2e.md")
+        _validate_logical_path(f"manuscripts/{name}")
+
+    def test_a_decomposed_mirror_of_an_earlier_release_is_renamed(self) -> None:
+        with patch.object(mirror, "safe_name", lambda title: title):
+            self.save(chapter("c1", "Mu\u0308de", "Text"))
+        self.assertEqual(["01 - Mu\u0308de.md"], sorted(self.files()))
+
+        self.save(chapter("c1", "Mu\u0308de", "Mehr Text"))
+
+        self.assertEqual(["01 - M\u00fcde.md"], sorted(self.files()))
+
+
 if __name__ == "__main__":
     unittest.main()
 
