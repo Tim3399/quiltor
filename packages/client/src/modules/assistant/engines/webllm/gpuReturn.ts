@@ -1,5 +1,11 @@
 import { gpuSeen } from "./gpuPage";
-import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from "./webgpu";
+import {
+  ASK_LIMIT_MS,
+  currentGpuState,
+  GPU_RETURN_LIMIT_MS,
+  type GpuState,
+  QUICK_MS,
+} from "./webgpu";
 
 // After a driver reset Chromium may refuse this host a GPU for two minutes: requestAdapter gives
 // null, and nothing tells that from a device without one -- except that this page had an adapter
@@ -8,8 +14,6 @@ import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from ".
 // PLACEHOLDERS, derived from Chromium's source and not measured: phase 2 sets these two and the
 // two in webgpu.ts.
 
-/** What the server grants an answer when a ticket does not say (ANSWER_SECONDS). */
-const DEFAULT_ANSWER_SECONDS = 300;
 /**
  * What a load and the whole part need of a ticket's time: no load begins later. A ticket that
  * cannot make it is answered at once instead: the server gives the part one more ticket with 300 s
@@ -24,17 +28,12 @@ export const GPU_NO_ANSWER = "the browser did not answer about the GPU";
 /** The `detail` of a generation the GPU gave no answer to within its limit (D-576F-4). */
 export const GPU_SILENT = "the GPU did not answer the generation";
 
-/**
- * How long one question about the GPU may take (T-576). requestAdapter has no deadline of its
- * own: a question that is never answered would hold the wait, and with it the ticket and the
- * relay loop behind it, without end. A round whose question is over this goes on as without a GPU;
- * the question stays open and the next round asks anew, so a late answer counts (F-576-3) and a
- * lost one blocks nothing (F-576-4). A wait whose last question went unanswered ends with that
- * reason. Placeholder, not measured: an answer took at most about one second on a Mac
- * (D-576-1). A wait thus ends at the latest GPU_RETURN_LIMIT_MS plus two questions (the GPU's
- * state and, on a page that never saw one, the earlier adapter) after it began.
- */
-export const ASK_LIMIT_MS = 10_000;
+// A question that is never answered would hold the wait, and with it the ticket and the relay loop
+// behind it, without end (T-576). A round whose question is over ASK_LIMIT_MS goes on as without a
+// GPU; the question stays open and the next round asks anew, so a late answer counts (F-576-3) and
+// a lost one blocks nothing (F-576-4). A wait whose last question went unanswered ends with that
+// reason, at the latest GPU_RETURN_LIMIT_MS plus two questions (the GPU's state and, on a page that
+// never saw one, the earlier adapter) after it began.
 
 /**
  * How many unanswered questions about the GPU's state one wait keeps in its race (F-576-4). A
@@ -44,9 +43,9 @@ export const ASK_LIMIT_MS = 10_000;
  */
 export const OPEN_QUESTIONS = 3;
 
-/** Until when, on the clock of performance.now(), a ticket granted this long may start a load. */
-export function latestLoad(answerBySeconds: number = DEFAULT_ANSWER_SECONDS): number {
-  return performance.now() + answerBySeconds * 1000 - LOAD_AND_PART_MS;
+/** Until when a ticket that the server ends at `endsAt` may start a load (performance.now()). */
+export function latestLoad(endsAt: number): number {
+  return endsAt - LOAD_AND_PART_MS;
 }
 
 const QUICK_POLL_MS = 3_000;
@@ -73,7 +72,7 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
  * The answer of `question`, or `late` once `ms` have passed; rejects on an abort (T-576). A
  * question that throws at once rejects at once, and leaves no timer behind.
  */
-function within<T>(
+export function within<T>(
   question: () => Promise<T>,
   ms: number,
   late: T,
@@ -130,8 +129,8 @@ export function createGpuWatch({
   onWaiting = () => {},
 }: {
   state?: () => Promise<GpuState>;
-  /** Whether this page ever found a hardware adapter, on loading or since (T-448). */
-  hadAdapter?: () => Promise<boolean>;
+  /** Whether this page ever found a hardware adapter (T-448); null while nobody knows. */
+  hadAdapter?: () => Promise<boolean | null>;
   /**
    * Called with true when the first ticket begins to wait and false when the last one ends.
    * `again`: this absence was told before, by an earlier ticket; at the end, it is not over.

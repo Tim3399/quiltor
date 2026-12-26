@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AssistantReply } from "../../modules/assistant";
 import { response } from "../../test/response";
-import { type ApplicationGateway, NetworkFailure } from "../application";
+import { type ApplicationGateway, type AssistantJobWait, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 
@@ -258,6 +258,58 @@ describe("assistant job API", () => {
       "/api/assistant/job?id=job-1&world=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "/api/assistant/job?id=job-1&world=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     ]);
+  });
+
+  it("tells what an open job waits for: a place, the connection, or only its answer (T-585)", async () => {
+    vi.useFakeTimers();
+    const say = (job: object) => async () => response({ ok: true, job });
+    const running = { ...queuedJob(), status: "running" as const };
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    let now: () => Promise<Response> = say(queuedJob());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => now()),
+    );
+    const waits: AssistantJobWait[] = [];
+    const last = () => waits.at(-1);
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(3_000);
+    // A job is queued for a moment before every run: nothing to tell yet.
+    expect(waits.every((wait) => wait === null)).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(last()).toBe("queued");
+    now = say(running);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toBeNull();
+    now = lost;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toBe("unreachable");
+    now = say(running);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toBeNull();
+    now = say(completedJob());
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reply).resolves.toEqual(REPLY);
+  });
+
+  it("gives up a poll that is never answered, and asks again (T-585)", async () => {
+    vi.useFakeTimers();
+    const hanging = (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      });
+    const fetchMock = vi
+      .fn(hanging)
+      .mockImplementationOnce(hanging)
+      .mockImplementationOnce(async () => response({ ok: true, job: completedJob() }));
+    vi.stubGlobal("fetch", fetchMock);
+    const waits: AssistantJobWait[] = [];
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(waits).toEqual(["unreachable"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reply).resolves.toEqual(REPLY);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("sends cancellation to the selected world's server job", async () => {

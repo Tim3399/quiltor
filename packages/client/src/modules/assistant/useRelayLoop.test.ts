@@ -62,7 +62,7 @@ describe("relay loop", () => {
     expect(engine.execute).toHaveBeenCalledWith(
       ticket(1).payload,
       expect.any(AbortSignal),
-      ticket(1).limits,
+      { ...ticket(1).limits, takenAt: expect.any(Number) },
       expect.any(Function),
     );
     expect(sent).toEqual([

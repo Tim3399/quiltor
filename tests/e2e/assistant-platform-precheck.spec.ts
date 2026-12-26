@@ -1,4 +1,5 @@
 import type { Locator, Page, TestInfo } from "@playwright/test";
+import { editor, hang, openEditor, type } from "./support/lost-answers";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // T-585: before a request goes out or the model download is offered, the page checks whether this
@@ -17,6 +18,7 @@ const INTERRUPTED_MODEL =
   "Die Seite wurde unerwartet beendet, während das Modell geladen oder gerechnet hat.";
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
 const GB = 1 << 30;
+const MODEL_SOURCES = /huggingface\.co|hf\.co|githubusercontent\.com/;
 
 type Limits = {
   maxBufferSize: number;
@@ -144,7 +146,7 @@ test("enough of everything: the download is offered and nothing is held back", a
 });
 
 /** The open job an earlier page left; returns what this page answers to its call. */
-async function openJob(page: Page, worldId: string) {
+async function openJob(page: Page, worldId: string, answerBySeconds = 300) {
   const answers: { error?: { code: string; detail?: string } }[] = [];
   const job = () => ({
     id: "job-585",
@@ -164,7 +166,7 @@ async function openJob(page: Page, worldId: string) {
     seq: 1,
     engine: { kind: "webllm" },
     payload: { messages: [] },
-    limits: { maxOutputBytes: 262_144, answerBySeconds: 300 },
+    limits: { maxOutputBytes: 262_144, answerBySeconds },
   };
   await page.route("**/api/assistant/relay/next?*", (route) =>
     answers.length
@@ -187,7 +189,7 @@ async function openJob(page: Page, worldId: string) {
 /** Opens the assistant and leaves the page in the middle of the model's load, which hangs. */
 async function startLoading(page: Page, worldId: string): Promise<string[]> {
   const fetched: string[] = [];
-  await page.context().route(/huggingface\.co|hf\.co|githubusercontent\.com/, (route) => {
+  await page.context().route(MODEL_SOURCES, (route) => {
     fetched.push(route.request().url());
   });
   await adapter(page, ENOUGH);
@@ -244,4 +246,177 @@ test("an ordinary reload while the model loaded: the open job goes on (T-421)", 
   expect(answers[0].error).toEqual({ code: "engine_unavailable", detail: "model not loaded" });
   await expect(drawer.getByRole("button", { name: "Modell herunterladen" })).toBeVisible();
   await expect(drawer.getByText(INTERRUPTED_MODEL)).toHaveCount(0);
+});
+
+// T-576, T-585-F1: a request that cannot go on says why, and says so in time. What needs a model at
+// work (the GPU falling silent in the middle of an answer) is held by unit tests, since no suite
+// may load the 2.1 GB: ticketTime.test.ts and webllm.test.ts.
+
+const MODEL_INDEX =
+  "https://huggingface.co/mlc-ai/Qwen3-4B-q4f16_1-MLC/resolve/main/tensor-cache.json";
+
+/** A page with an open job whose model lies on the device, by its index alone. */
+async function openJobWithModel(page: Page, title: string, answerBySeconds: number) {
+  const world = await createTestWorld(page, title);
+  await adapterThatChanges(page);
+  await hosted(page, false);
+  await page.goto("/");
+  await page.evaluate(async (url) => {
+    const cache = await caches.open("webllm/model");
+    await cache.put(url, new Response(JSON.stringify({ records: [] })));
+  }, MODEL_INDEX);
+  const answers = await openJob(page, world.id, answerBySeconds);
+  return { answers, open: () => page.goto(`/?world=${world.id}`) };
+}
+
+type Gpu = "there" | "away" | "silent";
+type PageWithGpu = typeof globalThis & { gpuNow?: Gpu };
+
+/** A GPU that is there until `setGpu` says otherwise. */
+async function adapterThatChanges(page: Page) {
+  await page.addInitScript((limits) => {
+    const requestAdapter = () => {
+      const now = (globalThis as PageWithGpu).gpuNow ?? "there";
+      if (now === "silent") return new Promise(() => {});
+      return Promise.resolve(now === "away" ? null : { info: { vendor: "apple" }, limits });
+    };
+    Object.defineProperty(Navigator.prototype, "gpu", { get: () => ({ requestAdapter }) });
+  }, ENOUGH);
+}
+const setGpu = (page: Page, gpu: Gpu) =>
+  page.evaluate((now) => {
+    (globalThis as PageWithGpu).gpuNow = now;
+  }, gpu);
+
+for (const { name, gpu, detail, words } of [
+  {
+    name: "a GPU that does not come back",
+    gpu: "away" as const,
+    detail: "the GPU has not come back yet",
+    words: "Die Grafikkarte ist nicht rechtzeitig zurückgekommen, die Anfrage wurde nicht",
+  },
+  {
+    name: "a browser that does not answer about its GPU",
+    gpu: "silent" as const,
+    detail: "the browser did not answer about the GPU",
+    words: "Der Browser hat nicht geantwortet, ob die Grafikkarte bereit ist",
+  },
+]) {
+  test(`${name}: the request ends in time with its reason (T-576)`, async ({ page }) => {
+    // 155 s leave a load 5 s to begin; the wait for the GPU ends with them.
+    const { answers, open } = await openJobWithModel(page, "Grafikkarte weg", 155);
+    await page.context().route(MODEL_SOURCES, async (route) => {
+      await setGpu(page, gpu);
+      await route.abort();
+    });
+    await open();
+    const drawer = await openAssistant(page);
+    await expect.poll(() => answers.length, { timeout: 25_000 }).toBe(1);
+    expect(answers[0].error).toEqual({ code: "engine_unavailable", detail });
+    await expect(drawer.getByText(words)).toBeVisible();
+    await expect(drawer.getByRole("button", { name: "Erneut versuchen" })).toBeEnabled();
+  });
+}
+
+test("a model load that never answers ends, and the panel offers it again (T-576)", async ({
+  page,
+}) => {
+  await page.clock.install();
+  const { answers, open } = await openJobWithModel(page, "Modell hängt", 155);
+  const asked: string[] = [];
+  await page.context().route(MODEL_SOURCES, (route) => {
+    asked.push(route.request().url());
+  });
+  await open();
+  const drawer = await openAssistant(page);
+  await expect.poll(() => asked.length).toBeGreaterThan(0);
+  await page.clock.fastForward(91_000);
+  await expect.poll(() => answers.length).toBe(1);
+  expect(answers[0].error).toEqual({
+    code: "engine_unavailable",
+    detail: "the model load did not answer",
+  });
+  await expect(
+    drawer.getByText("Der Browser hat beim Laden des Modells nicht mehr reagiert. Lade es noch"),
+  ).toBeVisible();
+  await expect(
+    drawer.getByText("nicht mehr reagiert, die Anfrage wurde nicht beantwortet"),
+  ).toBeVisible();
+  const before = asked.length;
+  await drawer.getByRole("button", { name: "Modell herunterladen" }).click();
+  await expect.poll(() => asked.length).toBeGreaterThan(before);
+});
+
+/** An open job on the server whose state the test sets; null is a lost connection. */
+async function openServerJob(page: Page, title: string) {
+  const world = await createTestWorld(page, title);
+  const job = { status: "running" as string | null };
+  await adapter(page, ENOUGH);
+  await hosted(page, true);
+  await page.route("**/api/assistant/job?*", (route) => {
+    if (job.status === null) return route.abort("connectionreset");
+    const done = job.status === "completed";
+    const result = { ok: true, message: "Ada wohnt am Hafen.", proposals: [], sources: [] };
+    return route.fulfill({
+      json: {
+        ok: true,
+        job: { id: "job-585", status: job.status, ...(done ? { result } : {}) },
+      },
+    });
+  });
+  await seedHistory(page, world.id, {
+    id: "e1",
+    question: "Wo wohnt Ada?",
+    applied: [],
+    jobId: "job-585",
+  });
+  await page.goto(`/?world=${world.id}`);
+  return { job, drawer: await openAssistant(page) };
+}
+
+for (const { name, status, words } of [
+  {
+    name: "a job that waits for a place says so (T-585, N13)",
+    status: "queued",
+    words: "Deine Anfrage wartet, bis andere Anfragen auf diesem Server fertig sind.",
+  },
+  {
+    name: "a connection lost while the job runs is shown (T-585, C17)",
+    status: null,
+    words: "Der Server ist gerade nicht erreichbar. Quiltor versucht es weiter",
+  },
+]) {
+  test(`${name}, and the answer still comes`, async ({ page }, testInfo) => {
+    const { job, drawer } = await openServerJob(page, "Offener Auftrag");
+    await expect(drawer.getByRole("button", { name: "Anfrage abbrechen" })).toBeVisible();
+    await expect(drawer.getByText(words)).toHaveCount(0);
+    job.status = status;
+    await expect(drawer.getByText(words)).toBeVisible({ timeout: 15_000 });
+    await shoot(drawer, testInfo, "waiting");
+    job.status = "running";
+    await expect(drawer.getByText(words)).toHaveCount(0);
+    job.status = "completed";
+    await expect(drawer.getByText("Ada wohnt am Hafen.")).toBeVisible();
+  });
+}
+
+test("a save that never returns ends the request with a retry (T-585, N11)", async ({ page }) => {
+  await page.clock.install();
+  await adapter(page, ENOUGH);
+  const jobs = await hosted(page, true);
+  await page.addInitScript(() => localStorage.setItem("quiltor-assistant-engine", "server"));
+  await openEditor(page);
+  await hang(page);
+  await type(page, " A");
+  await expect(editor(page)).toHaveText("Eins A");
+  const drawer = await openAssistant(page);
+  await drawer.getByPlaceholder(COMPOSER).fill("Wer ist Ada?");
+  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await expect(drawer.getByRole("button", { name: "Anfrage abbrechen" })).toBeVisible();
+  await page.clock.fastForward(46_000);
+  await expect(
+    drawer.getByText("Deine letzten Änderungen sind noch nicht gespeichert, deshalb wurde die"),
+  ).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "Erneut versuchen" })).toBeEnabled();
+  expect(jobs).toEqual([]);
 });

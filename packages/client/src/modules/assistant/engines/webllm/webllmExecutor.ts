@@ -7,8 +7,9 @@ import {
   type GpuWatch,
   latestLoad,
   pause,
+  within,
 } from "./gpuReturn";
-import type { ModelStore } from "./modelStore";
+import { LOAD_SILENT, type ModelStore } from "./modelStore";
 import type { WebllmCompletionRequest, WebllmEngine } from "./webllmTypes";
 
 type ServerPayload = {
@@ -122,20 +123,48 @@ function givenUp(found: Awaited<ReturnType<GpuWatch["back"]>>): ClientEngineResu
   return null;
 }
 
+/** What the server grants an answer when a ticket does not say (ANSWER_SECONDS). */
+const DEFAULT_ANSWER_SECONDS = 300;
 /**
- * How long one generation may go without an answer (T-576, D-576F-4). A GPU that stops answering
- * mid-generation (in D-576F-3 a stopped GPU process) leaves web-llm's call pending for good: the
- * page showed "Liest: ..." until the server ended the ticket after its ~300 s. Below that, so the
- * ticket gets an answer that names the GPU. A part took about 170 s on an Apple GPU in D-576-1.
+ * How long before the server ends a ticket the page answers it itself; of a short grant, a fifth.
  */
-export const GENERATION_LIMIT_MS = 270_000;
+const RESERVE_MS = 30_000;
 
 /**
- * How long a generation that wrote on may then stay silent, if that is later than
- * GENERATION_LIMIT_MS (T-585): a slow model is not a silent GPU, and the server keeps its ticket
- * open too, for PROGRESS_SECONDS = 150 after each sign. Below that, for the same reason as above.
+ * How long a generation that wrote on may then stay silent, if that is later than its ticket's own
+ * time (T-585): a slow model is not a silent GPU, and the server keeps its ticket open too, for
+ * PROGRESS_SECONDS = 150 after each sign. Below that, so the ticket still gets an answer. A
+ * generation that never had this long is not called dead either (F-576-5).
  */
 export const SILENCE_LIMIT_MS = 120_000;
+
+/** How long an interrupted generation may take to return before its engine is given up. */
+export const STOP_LIMIT_MS = 5_000;
+
+/**
+ * The time of one ticket (F-576-5). It counts from the ticket's pick-up, as the server's does, and
+ * follows what the server granted: the wait for the GPU, the load, the turn of a generation before
+ * and the generation itself all come out of it. A GPU that stops answering mid-generation (in
+ * D-576F-3 a stopped GPU process) leaves web-llm's call pending for good, and so may a load: the
+ * ticket is answered with the reason before the server ends it without one.
+ */
+function ticketTime(limits?: { answerBySeconds: number; takenAt?: number }) {
+  const granted = (limits?.answerBySeconds ?? DEFAULT_ANSWER_SECONDS) * 1000;
+  const endsAt = (limits?.takenAt ?? performance.now()) + granted;
+  const answerAt = endsAt - Math.min(RESERVE_MS, granted / 5);
+  return {
+    /** Until when a load may start. */
+    latest: latestLoad(endsAt),
+    left: () => Math.max(0, answerAt - performance.now()),
+  };
+}
+type TicketTime = ReturnType<typeof ticketTime>;
+
+/** The `detail` of an answer given while the model was still loading; the load goes on. */
+export const LOAD_NOT_DONE = "the model was not loaded in time";
+const LOADING_RESULT: ClientEngineResult = {
+  error: { code: "engine_unavailable", detail: LOAD_NOT_DONE },
+};
 
 /** The answer for a generation the GPU left without an answer until its time was up. */
 const GPU_SILENT_RESULT: ClientEngineResult = {
@@ -144,24 +173,29 @@ const GPU_SILENT_RESULT: ClientEngineResult = {
 
 const NO_ANSWER = Symbol("no answer");
 
-/** A time limit that signs of life can move back; `atLeast` never shortens it. */
+/** A time limit that signs of life can move back; only `atMost` shortens it, for good. */
 function timeLimit(ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let end = Number.NEGATIVE_INFINITY;
+  let last = false;
   let expire: () => void = () => {};
   const late = new Promise<typeof NO_ANSWER>((resolve) => {
     expire = () => resolve(NO_ANSWER);
   });
-  const atLeast = (more: number) => {
-    const now = performance.now();
-    if (now + more <= end) return;
-    end = now + more;
+  const endIn = (more: number) => {
+    end = performance.now() + more;
     clearTimeout(timer);
     timer = setTimeout(expire, more);
   };
-  atLeast(ms);
+  endIn(ms);
   return {
-    atLeast,
+    atLeast(more: number) {
+      if (!last && performance.now() + more > end) endIn(more);
+    },
+    atMost(more: number) {
+      last = true;
+      if (performance.now() + more < end) endIn(more);
+    },
     /** The answer, or NO_ANSWER once the time is up; leaves no timer behind. */
     inTime<T>(answer: Promise<T>): Promise<T | typeof NO_ANSWER> {
       return Promise.race([answer, late]).finally(() => clearTimeout(timer));
@@ -187,7 +221,10 @@ const PROGRESS_POLL_MS = 15_000;
  * is called. Only written text counts: a page that merely lives, before a model that hangs, must not
  * keep its ticket. The first look finds where the text stands, perhaps still the last reply's.
  */
-function watchProgress(engine: WebllmEngine, onProgress: () => void): () => void {
+function watchProgress(engine: WebllmEngine, left: number, onProgress: () => void): () => void {
+  // With little time left the looks come closer, or a generation that writes would be cut off
+  // before anyone saw it write (F-576-5).
+  const every = Math.min(PROGRESS_POLL_MS, Math.max(1_000, left / 3));
   let seen: string | null = null;
   let asking = false;
   let over = false;
@@ -197,7 +234,8 @@ function watchProgress(engine: WebllmEngine, onProgress: () => void): () => void
     try {
       const text = await engine.getMessage();
       if (over) return;
-      if (seen !== null && text !== seen) onProgress();
+      // An empty text is the start of a call, not a sign of it.
+      if (seen !== null && text !== seen && text) onProgress();
       seen = text;
     } catch {
       // No sign then; the generation itself says what is wrong.
@@ -205,7 +243,8 @@ function watchProgress(engine: WebllmEngine, onProgress: () => void): () => void
       asking = false;
     }
   };
-  const timer = setInterval(() => void look(), PROGRESS_POLL_MS);
+  if (every < PROGRESS_POLL_MS) void look();
+  const timer = setInterval(() => void look(), every);
   return () => {
     over = true;
     clearInterval(timer);
@@ -240,13 +279,13 @@ export function createWebllmExecutor(
   };
   return {
     async execute(payload, signal, limits, onProgress) {
-      const latest = latestLoad(limits?.answerBySeconds);
-      const first = await attempt(payload, signal, latest, onProgress);
+      const time = ticketTime(limits);
+      const first = await attempt(payload, signal, time, onProgress);
       if (!("broken" in first)) return first;
       // One fresh engine per ticket: a model that fails the same way after a reload is reported,
       // not reloaded without end.
       await drop(first.broken);
-      const second = await attempt(payload, signal, latest, onProgress);
+      const second = await attempt(payload, signal, time, onProgress);
       if (!("broken" in second)) return second;
       await drop(second.broken);
       return second.result;
@@ -258,19 +297,23 @@ export function createWebllmExecutor(
   async function attempt(
     payload: Record<string, unknown>,
     signal: AbortSignal,
-    latest: number,
+    time: TicketTime,
     onProgress?: () => void,
   ): Promise<Attempt> {
+    const { latest } = time;
+    // The load is shared and goes on without this ticket, which only waits as long as it may.
+    const loadedInTime = () =>
+      within<WebllmEngine | null | typeof NO_ANSWER>(engineLoaded, time.left(), NO_ANSWER, signal);
     // An abort while a broken engine was being dropped: no loading a fresh one for it (T-411).
     signal.throwIfAborted();
-    let engine: Awaited<ReturnType<ModelStore["engine"]>>;
+    let engine: Awaited<ReturnType<typeof loadedInTime>>;
     // No load before the browser has a GPU again (T-433): it could only fail.
     if (reload) {
       const away = givenUp(await gpu.back(signal, latest));
       if (away) return away;
     }
     try {
-      engine = await engineLoaded();
+      engine = await loadedInTime();
     } catch (error) {
       note("load failed", error);
       const found = await gpu.back(signal, latest);
@@ -278,23 +321,25 @@ export function createWebllmExecutor(
       if (away) return away;
       const lostHere = dropped && GPU_GONE.test(errorText(error));
       if (found !== "returned") {
-        if (!engineBroken(error) && !lostHere) return webllmFailure(error);
+        const silent = errorText(error).includes(LOAD_SILENT) && performance.now() <= latest;
+        if (!engineBroken(error) && !lostHere && !silent) return webllmFailure(error);
         // A load that fails on the GPU is tried once more, on a fresh engine after a pause; one
         // that fails again is reported (T-408). The store does not keep a failed load.
         await pause(reloadPauseMs, signal);
       }
       try {
-        engine = await engineLoaded();
+        engine = await loadedInTime();
       } catch (again) {
         note("load failed again", again);
         return webllmFailure(again);
       }
     }
+    if (engine === NO_ANSWER) return LOADING_RESULT;
     if (!engine) return { error: { code: "engine_unavailable", detail: "model not loaded" } };
     // One generation at a time on an engine (T-349): web-llm disposes its grammar matcher
     // when a second one starts, and the first then fails with "Cannot pass deleted object
     // as a pointer of type GrammarMatcher". An aborted generation frees the engine only once
-    // it has returned, not when the abort was asked for.
+    // it has returned or the engine was given up, not when the abort was asked for.
     const previous = turns.get(engine) ?? Promise.resolve();
     let release: () => void = () => {};
     const mine = new Promise<void>((resolve) => {
@@ -304,42 +349,75 @@ export function createWebllmExecutor(
       engine,
       previous.then(() => mine),
     );
-    await previous;
+    let returned: Promise<void> | undefined;
     try {
+      const free = await within<unknown>(() => previous, time.left(), NO_ANSWER, signal);
+      if (free === NO_ANSWER) return GPU_SILENT_RESULT;
       if (dead.has(engine)) return { broken: engine, result: ENGINE_DROPPED };
-      return await generate(engine, payload, signal, onProgress);
+      return await generate(engine, payload, signal, time, onProgress, (stopping) => {
+        returned = stopping;
+      });
     } finally {
-      release();
+      if (returned) void returned.then(release);
+      else release();
     }
+  }
+
+  /** The engine no longer answers: the next ticket waits for the GPU and loads afresh. */
+  function giveUp(engine: WebllmEngine) {
+    dead.add(engine);
+    console.warn("webllm: generation got no answer from the GPU");
+    // An unload on that GPU may never return either, so nobody waits for it.
+    void drop(engine);
   }
 
   async function generate(
     engine: NonNullable<Awaited<ReturnType<ModelStore["engine"]>>>,
     payload: Record<string, unknown>,
     signal: AbortSignal,
-    onProgress?: () => void,
+    time: TicketTime,
+    onProgress: (() => void) | undefined,
+    /** Told of a generation that is left to return on its own; the engine is not free before. */
+    onLeft: (returned: Promise<void>) => void,
   ): Promise<Attempt> {
     signal.throwIfAborted();
-    const stop = () => engine.interruptGenerate();
+    const started = performance.now();
+    const limit = timeLimit(time.left());
+    // A generation that hangs does not return on an interrupt either: the next ticket, perhaps the
+    // author's retry, does not wait behind it (F-576s6-2).
+    const stop = () => {
+      engine.interruptGenerate();
+      limit.atMost(STOP_LIMIT_MS);
+    };
     signal.addEventListener("abort", stop, { once: true });
-    const limit = timeLimit(GENERATION_LIMIT_MS);
     const unwatch =
       onProgress &&
-      watchProgress(engine, () => {
+      watchProgress(engine, time.left(), () => {
         limit.atLeast(SILENCE_LIMIT_MS);
         onProgress();
       });
     try {
-      const reply = await limit.inTime(
-        engine.chat.completions.create(webllmRequest(payload, grammar)),
-      );
+      const running = engine.chat.completions.create(webllmRequest(payload, grammar));
+      const reply = await limit.inTime(running);
       if (reply === NO_ANSWER) {
-        // The call may never return, and an unload on that GPU neither: the engine is given up
-        // without waiting for either, and the next ticket waits for the GPU and loads afresh.
         engine.interruptGenerate();
-        dead.add(engine);
-        console.warn("webllm: generation got no answer from the GPU");
-        void drop(engine);
+        const patience = SILENCE_LIMIT_MS - (performance.now() - started);
+        if (signal.aborted || patience <= 0) giveUp(engine);
+        else {
+          // The wait or the load before it took the ticket's time. That says nothing about the GPU
+          // yet, and a fresh load would cost the next ticket the same time again.
+          const over = timeLimit(patience);
+          const settled = running.then(
+            () => true,
+            () => false,
+          );
+          onLeft(
+            over.inTime(settled).then((well) => {
+              if (well !== true) giveUp(engine);
+            }),
+          );
+        }
+        signal.throwIfAborted();
         return GPU_SILENT_RESULT;
       }
       signal.throwIfAborted();

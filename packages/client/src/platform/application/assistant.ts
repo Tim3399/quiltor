@@ -1,13 +1,13 @@
 import type { MessageKey } from "../../i18n";
-import type { AssistantEngineWire } from "../../modules/assistant";
-import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 import type {
+  AssistantEngineWire,
   AssistantHistoryMessage,
   AssistantJobState,
   AssistantMode,
   AssistantReply,
   AssistantUsage,
 } from "../../modules/assistant";
+import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 
 export type AssistantBatchRequest = {
   runBatches: boolean;
@@ -61,6 +61,12 @@ export interface AssistantProviderGateway {
   ): Promise<ProviderAnswer>;
 }
 
+/**
+ * What an open job waits for, as its polling sees it (T-585): a place among the running jobs
+ * (`queued`), the connection to the server (`unreachable`), or nothing but the answer (null).
+ */
+export type AssistantJobWait = "queued" | "unreachable" | null;
+
 export interface AssistantGateway extends AssistantRelayGateway, AssistantProviderGateway {
   /** Null while unknown (D-722): keep what is shown. */
   status(): Promise<{
@@ -92,7 +98,11 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
   }>;
   jobStatus(id: string, signal?: AbortSignal): Promise<AssistantJobState>;
   cancelJob(id: string): Promise<AssistantJobState>;
-  wait(id: string, signal?: AbortSignal): Promise<AssistantReply>;
+  wait(
+    id: string,
+    signal?: AbortSignal,
+    onWait?: (wait: AssistantJobWait) => void,
+  ): Promise<AssistantReply>;
   chat(
     question: string,
     history?: AssistantHistoryMessage[],
@@ -103,6 +113,7 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     onJobCreated?: (job: AssistantJobState) => void,
     /** A browser engine for this job (T-61); absent means the server's own model. */
     engine?: AssistantEngineWire,
+    onWait?: (wait: AssistantJobWait) => void,
   ): Promise<AssistantReply>;
   progress(id: string): Promise<{
     ok: boolean;

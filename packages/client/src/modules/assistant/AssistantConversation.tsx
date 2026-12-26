@@ -11,6 +11,7 @@ import {
   ProgressBar,
 } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
+import type { AssistantJobWait } from "../../platform";
 import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import { CREATE_NEW, candidateBlock } from "./candidateChoice";
@@ -35,12 +36,17 @@ const PROPOSAL_FAILURE_MESSAGES: Record<AssistantProposalSkipReason, MessageKey>
   invalid_relationship: "proposalApplyInvalidRelationship",
   relationship_exists: "proposalApplyRelationshipExists",
 };
+const JOB_WAIT_MESSAGES: Record<Exclude<AssistantJobWait, null>, MessageKey> = {
+  queued: "assistantJobQueued",
+  unreachable: "assistantJobUnreachable",
+};
 const EMPTY_CHAPTER_STATUSES = new Map<string, "set_aside" | "deleted">();
 
 export function AssistantConversation({
   entries,
   sending,
   unsendable = false,
+  jobWait = null,
   batchProgress,
   batchProgressId,
   figures,
@@ -62,6 +68,8 @@ export function AssistantConversation({
   sending: boolean;
   /** Nothing can be sent here (T-585): what would send is disabled, and the panel says why. */
   unsendable?: boolean;
+  /** What the open job waits for beside its answer. */
+  jobWait?: AssistantJobWait;
   batchProgress: AssistantBatchProgress | null;
   batchProgressId: string;
   figures: FigureState;
@@ -122,6 +130,11 @@ export function AssistantConversation({
           onChooseCandidate={onChooseCandidate}
         />
       ))}
+      {sending && jobWait && (
+        <Alert tone="warning" role="status">
+          {t(JOB_WAIT_MESSAGES[jobWait])}
+        </Alert>
+      )}
       {sending && batchProgress && (
         <ProgressBar
           id={batchProgressId}

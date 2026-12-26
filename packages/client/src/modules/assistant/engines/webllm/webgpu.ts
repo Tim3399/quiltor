@@ -89,6 +89,13 @@ export function currentGpuState(): Promise<GpuState> {
 // derived from Chromium's source and not measured: phase 2 sets them, here for gpuReturn and the
 // page's state alike (T-448).
 
+/**
+ * How long one question about the GPU may take (T-576): requestAdapter has no deadline of its own.
+ * One length for the page's question (gpuPage) and a waiting ticket's (gpuReturn). Not measured: an
+ * answer took at most about one second on a Mac (D-576-1).
+ */
+export const ASK_LIMIT_MS = 10_000;
+
 /** Chromium forgets a reset after 120 s; with a reserve, longer than that is not the refusal. */
 export const GPU_RETURN_LIMIT_MS = 130_000;
 /** Where only the device was lost the GPU is back within seconds. */

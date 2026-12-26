@@ -6,6 +6,7 @@ import { AssistantDrawer } from "./AssistantDrawer";
 import { api, CHAPTERS, ONLINE, preferences } from "./AssistantDrawer.testSupport";
 import type { AssistantEntry } from "./conversationTypes";
 import { forgetGpuPage, gpuOccasion, gpuSnapshot } from "./engines/webllm/gpuPage";
+import type { AssistantReply } from "./model";
 
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
@@ -192,6 +193,27 @@ describe("a failed request where the browser engine cannot run (T-585)", () => {
     expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeDisabled();
     expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it("nor does anything else in a reply send (F-576s4-2)", async () => {
+    const reply = {
+      ok: true,
+      message: "Welche Ada?",
+      proposals: [],
+      sources: [],
+      broadScope: true,
+      clarification: { candidates: [{ id: "ada", name: "Ada Quill" }] },
+    } as unknown as AssistantReply;
+    renderDrawer({
+      stored: "webllm",
+      entries: [{ id: "e1", question: "Wer ist Ada?", applied: [], reply }],
+    });
+    expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
+    const senders = ["Ada Quill", "Alle Kapitel in Teilen lesen"];
+    for (const name of senders) expect(screen.getByRole("button", { name })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Server-KI" }));
+    for (const name of senders)
+      await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
   });
 });
 

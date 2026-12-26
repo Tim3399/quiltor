@@ -36,6 +36,11 @@ export const assistantClientAi = {
   // Ein offener Auftrag, dessen Seite beim Laden oder Rechnen abgestürzt ist (T-585).
   assistantEngineErrorInterrupted:
     "Die Seite wurde unerwartet beendet, während die KI im Browser an dieser Anfrage gearbeitet hat. Quiltor hat sie nicht von selbst neu gestartet. Du kannst es erneut versuchen. Endet die Seite dabei wieder, reicht der Speicher dieses Geräts vermutlich nicht aus.",
+  // Das Laden aus dem Speicher des Browsers dauert länger als die Zeit der Anfrage, oder es steht (T-576).
+  assistantEngineErrorLoadNotDone:
+    "Das Modell war nicht rechtzeitig geladen, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, sobald das Modell oben als geladen angezeigt wird.",
+  assistantEngineErrorLoadSilent:
+    "Der Browser hat beim Laden des Modells nicht mehr reagiert, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, dann lädt Quiltor das Modell neu. Hilft das nicht, starte den Browser neu.",
   assistantEngineErrorGpuNoAnswer:
     "Der Browser hat nicht geantwortet, ob die Grafikkarte bereit ist, die Anfrage wurde nicht beantwortet. Lade die Seite neu und stelle sie noch einmal. Hilft das nicht, starte den Browser neu.",
   assistantEngineErrorGpuSilent:
@@ -72,5 +77,7 @@ export const assistantClientAi = {
   // Beim letzten Laden oder Rechnen ist die Seite abgestürzt (T-585).
   webllmInterrupted:
     "Die Seite wurde unerwartet beendet, während das Modell geladen oder gerechnet hat. Quiltor lädt es deshalb nicht von selbst neu.",
+  webllmLoadSilent:
+    "Der Browser hat beim Laden des Modells nicht mehr reagiert. Lade es noch einmal. Hilft das nicht, starte den Browser neu.",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };

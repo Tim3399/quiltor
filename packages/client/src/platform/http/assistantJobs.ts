@@ -8,6 +8,7 @@ import {
   ApplicationGatewayError,
   type AssistantBatchRequest,
   type AssistantGateway,
+  type AssistantJobWait,
 } from "../application";
 import { type AssistantJobWireV1, decodeAssistantJobV1 } from "../contracts/v1/assistant";
 import { currentUiLocale } from "./locale";
@@ -23,6 +24,10 @@ const JOBS_PATH = "/api/assistant/jobs";
 const JOB_PATH = "/api/assistant/job";
 const CANCEL_PATH = "/api/assistant/job/cancel";
 const POLL_MS = 1000;
+/** A poll is answered at once; one that is not says nothing about the job but the connection. */
+const POLL_LIMIT_MS = 20_000;
+/** A job is taken up within a second; one still queued after this waits for others to end. */
+const QUEUED_AFTER_MS = 5_000;
 
 type AssistantJobMethods = Pick<AssistantGateway, "jobStatus" | "cancelJob" | "wait" | "chat">;
 
@@ -153,16 +158,37 @@ function terminalReply(job: AssistantJobState): AssistantReply {
   throw new Error(`Assistant job ${job.id} is not terminal.`);
 }
 
+/** `getJob`, given up after POLL_LIMIT_MS: a dead connection may leave it open without end. */
+async function pollJob(
+  state: HttpApplicationState,
+  id: string,
+  signal?: AbortSignal,
+): Promise<AssistantJobState> {
+  const poll = new AbortController();
+  const abort = () => poll.abort();
+  if (signal?.aborted) abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  const timer = globalThis.setTimeout(abort, POLL_LIMIT_MS);
+  try {
+    return await getJob(state, id, poll.signal);
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
+  }
+}
+
 async function waitForJob(
   state: HttpApplicationState,
   id: string,
   signal?: AbortSignal,
+  onWait: (wait: AssistantJobWait) => void = () => {},
 ): Promise<AssistantReply> {
+  let queuedSince: number | null = null;
   while (true) {
     throwIfAborted(signal);
     let job: AssistantJobState;
     try {
-      job = await getJob(state, id, signal);
+      job = await pollJob(state, id, signal);
     } catch (error) {
       // A confirmed durable job must survive temporary server/transport outages. Only
       // authoritative client errors are terminal; retrying keeps the same job and
@@ -173,12 +199,16 @@ async function waitForJob(
       ) {
         throw error;
       }
+      onWait("unreachable");
       await delay(POLL_MS, signal);
       continue;
     }
     if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
       return terminalReply(job);
     }
+    queuedSince = job.status === "queued" ? (queuedSince ?? performance.now()) : null;
+    const queued = queuedSince !== null && performance.now() - queuedSince >= QUEUED_AFTER_MS;
+    onWait(queued ? "queued" : null);
     await delay(POLL_MS, signal);
   }
 }
@@ -187,7 +217,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
   return {
     jobStatus: (id, signal) => getJob(state, id, signal),
     cancelJob: (id) => cancelJob(state, id),
-    wait: (id, signal) => waitForJob(state, id, signal),
+    wait: (id, signal, onWait) => waitForJob(state, id, signal, onWait),
     chat: async (
       question,
       history = [],
@@ -197,6 +227,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
       idempotencyKey = crypto.randomUUID(),
       onJobCreated,
       engine,
+      onWait,
     ) => {
       const created = await createJob(
         state,
@@ -216,7 +247,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
       ) {
         return terminalReply(created.job);
       }
-      return waitForJob(state, created.job.id, signal);
+      return waitForJob(state, created.job.id, signal, onWait);
     },
   };
 }

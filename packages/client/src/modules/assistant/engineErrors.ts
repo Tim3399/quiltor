@@ -2,8 +2,11 @@ import { type MessageKey, readUiLocale, type Translate, translateUiMessage } fro
 import { ApplicationGatewayError, applicationErrorMessage, NetworkFailure } from "../../platform";
 import { formatMoment } from "../../shared/formatMoment";
 import { GPU_NO_ANSWER, GPU_NOT_BACK, GPU_SILENT } from "./engines/webllm/gpuReturn";
+import { LOAD_SILENT } from "./engines/webllm/modelStore";
 import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
+import { LOAD_NOT_DONE } from "./engines/webllm/webllmExecutor";
 import type { AssistantEngineError } from "./model";
+import { SaveStuck } from "./onceSaved";
 
 // The codes a job on the user's own engine fails with (CLIENT_FAILURE_CODES on the server).
 // Each has its own words; the browser's detail goes to the console, never into the
@@ -53,6 +56,18 @@ function isUsageRefusal(code: string): boolean {
 // What the in-browser executor answers when no model is loaded (webllmExecutor.ts).
 const MODEL_NOT_LOADED = "model not loaded";
 
+// The details of `engine_unavailable` that have words of their own.
+const UNAVAILABLE_MESSAGES: Readonly<Record<string, MessageKey>> = {
+  [MODEL_NOT_LOADED]: "assistantEngineErrorModelNotLoaded",
+  [LOAD_NOT_DONE]: "assistantEngineErrorLoadNotDone",
+  [LOAD_SILENT]: "assistantEngineErrorLoadSilent",
+  [GPU_NOT_BACK]: "assistantEngineErrorGpuNotBack",
+  [GPU_SILENT]: "assistantEngineErrorGpuSilent",
+  [GPU_NO_ANSWER]: "assistantEngineErrorGpuNoAnswer",
+  [RUN_INTERRUPTED]: "assistantEngineErrorInterrupted",
+  [TOO_LITTLE_MEMORY]: "assistantEngineBrowserTooLittleMemory",
+};
+
 function codedError(
   error: unknown,
   param: "engineError" | "jobError",
@@ -101,6 +116,7 @@ export function assistantErrorMessage(
 ): string {
   // The connection dropped (T-423): the browser's own wording is no use to the author.
   if (error instanceof NetworkFailure) return t("assistantErrorUnreachable");
+  if (error instanceof SaveStuck) return t("assistantErrorSaveStuck");
   // Refused at submit: the code and its resetAt are the answer's own (T-584).
   if (error instanceof ApplicationGatewayError && isUsageRefusal(error.code)) {
     return usageRefusalMessage(error.code, error.params.resetAt, t, browserOffered);
@@ -116,23 +132,9 @@ export function assistantErrorMessage(
     return t(JOB_MESSAGES[jobError.code] ?? "assistantJobErrorUnknown");
   }
   if (engineError.detail) console.warn("assistant engine:", engineError.code, engineError.detail);
-  if (engineError.code === "engine_unavailable" && engineError.detail === MODEL_NOT_LOADED) {
-    return t("assistantEngineErrorModelNotLoaded");
-  }
-  if (engineError.code === "engine_unavailable" && engineError.detail === GPU_NOT_BACK) {
-    return t("assistantEngineErrorGpuNotBack");
-  }
-  if (engineError.code === "engine_unavailable" && engineError.detail === RUN_INTERRUPTED) {
-    return t("assistantEngineErrorInterrupted");
-  }
-  if (engineError.code === "engine_unavailable" && engineError.detail === TOO_LITTLE_MEMORY) {
-    return t("assistantEngineBrowserTooLittleMemory");
-  }
-  if (engineError.code === "engine_unavailable" && engineError.detail === GPU_SILENT) {
-    return t("assistantEngineErrorGpuSilent");
-  }
-  if (engineError.code === "engine_unavailable" && engineError.detail === GPU_NO_ANSWER) {
-    return t("assistantEngineErrorGpuNoAnswer");
+  if (engineError.code === "engine_unavailable" && engineError.detail) {
+    const words = Object.hasOwn(UNAVAILABLE_MESSAGES, engineError.detail);
+    if (words) return t(UNAVAILABLE_MESSAGES[engineError.detail]);
   }
   return t(MESSAGES[engineError.code] ?? "assistantEngineErrorUnknown");
 }

@@ -1,23 +1,24 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Translate } from "../../i18n";
+import { type AssistantJobWait, quiltorClient } from "../../platform";
+import { useLatest } from "../../shared/hooks/useLatest";
 import {
   candidateBlock,
   chosenElements,
   resolvedToExisting,
   withChosenElements,
 } from "./candidateChoice";
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { Translate } from "../../i18n";
-import { quiltorClient } from "../../platform";
-import { useLatest } from "../../shared/hooks/useLatest";
+import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
-import { useRelayLoop } from "./useRelayLoop";
-import { useResumeClientJob } from "./useResumeClientJob";
-import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
+import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
 import type { AssistantClaimStatus, AssistantProposal, AssistantReply } from "./model";
+import { onceSaved } from "./onceSaved";
 import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./proposals";
 import { useBatchProgress } from "./useBatchProgress";
-import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
+import { useRelayLoop } from "./useRelayLoop";
+import { useResumeClientJob } from "./useResumeClientJob";
 
 function isLeftBeforeJob(entry: AssistantEntry): boolean {
   return Boolean(entry.requestId) && !entry.jobId && !entry.reply && !entry.error;
@@ -44,6 +45,8 @@ export function useAssistantConversation({
   );
   const entriesRef = useRef(entries);
   const [sending, setSending] = useState(false);
+  // What the open job waits for beside its answer (T-585): shown, so no spinner stands unexplained.
+  const [jobWait, setJobWait] = useState<AssistantJobWait>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activeJobRef = useRef<string | null>(null);
   // The wait for a persisted job, which ends when the conversation does (T-503).
@@ -132,7 +135,7 @@ export function useAssistantConversation({
       : undefined;
 
     void quiltorClient.application.assistant
-      .wait(pending.jobId, controller.signal)
+      .wait(pending.jobId, controller.signal, setJobWait)
       .then((response) => storeReply(pending.id, response))
       .catch((error) => {
         // Left with its world: only this page stopped waiting. The job runs on and stays in the
@@ -160,6 +163,7 @@ export function useAssistantConversation({
         relayLoop.stop();
         sendLockRef.current = false;
         setSending(false);
+        setJobWait(null);
         if (abortRef.current === controller) abortRef.current = null;
         if (activeJobRef.current === pending.jobId) activeJobRef.current = null;
         finishBatchProgress(progressInterval);
@@ -232,84 +236,86 @@ export function useAssistantConversation({
       if (target.unsendable) return;
 
       sendLockRef.current = true;
-      const id = retryId ?? crypto.randomUUID();
-      const previous = retryId ? entries.find((entry) => entry.id === retryId) : undefined;
-      const idempotencyKey = previous?.requestId ?? crypto.randomUUID();
-      const history =
-        previous?.history ??
-        entries
-          .filter((entry) => entry.id !== id)
-          .flatMap((entry) => [
-            { role: "user" as const, content: entry.question },
-            ...(entry.reply
-              ? [
-                  {
-                    role: "assistant" as const,
-                    content: resolveAssistantMessage(entry.reply, t),
-                    references: replyReferences(entry.reply),
-                  },
-                ]
-              : []),
-          ]);
-      const chapterIds =
-        previous?.chapterIds ??
-        options?.chapterIds ??
-        (forcedChapterIds.length ? [...forcedChapterIds] : undefined);
-      const mode = previous?.mode ?? options?.mode ?? "chat";
-      const runBatches =
-        previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
-      const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
-      const batch = runBatches && progressId ? { runBatches: true, progressId, mode } : undefined;
-
-      if (retryId) {
-        persistEntries((current) =>
-          current.map((entry) =>
-            entry.id === id
-              ? {
-                  ...entry,
-                  error: undefined,
-                  requestId: idempotencyKey,
-                  jobId: undefined,
-                  history,
-                  chapterIds,
-                  runBatches,
-                  progressId,
-                  mode,
-                }
-              : entry,
-          ),
-        );
-      } else {
-        // Persist the idempotency key before the request can reach the server.
-        persistEntries((current) => [
-          ...current,
-          {
-            id,
-            question,
-            applied: [],
-            requestId: idempotencyKey,
-            history,
-            chapterIds,
-            runBatches,
-            progressId,
-            mode,
-            dismissed: [],
-            proposalEdits: {},
-          },
-        ]);
-      }
-
-      setSending(true);
       const controller = new AbortController();
-      abortRef.current = controller;
-      sendWaitRef.current = controller;
-      // A browser engine answers the job's model calls itself, beside the usual job polling.
-      const { slot } = currentEngine();
       let progressInterval: number | undefined;
+      let id = retryId ?? "";
+      // From here on whatever throws frees the lock, or no later request would go out (N10).
       try {
+        id ||= crypto.randomUUID();
+        const previous = retryId ? entries.find((entry) => entry.id === retryId) : undefined;
+        const idempotencyKey = previous?.requestId ?? crypto.randomUUID();
+        const history =
+          previous?.history ??
+          entries
+            .filter((entry) => entry.id !== id)
+            .flatMap((entry) => [
+              { role: "user" as const, content: entry.question },
+              ...(entry.reply
+                ? [
+                    {
+                      role: "assistant" as const,
+                      content: resolveAssistantMessage(entry.reply, t),
+                      references: replyReferences(entry.reply),
+                    },
+                  ]
+                : []),
+            ]);
+        const chapterIds =
+          previous?.chapterIds ??
+          options?.chapterIds ??
+          (forcedChapterIds.length ? [...forcedChapterIds] : undefined);
+        const mode = previous?.mode ?? options?.mode ?? "chat";
+        const runBatches =
+          previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
+        const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
+        const batch = runBatches && progressId ? { runBatches: true, progressId, mode } : undefined;
+
+        if (retryId) {
+          persistEntries((current) =>
+            current.map((entry) =>
+              entry.id === id
+                ? {
+                    ...entry,
+                    error: undefined,
+                    requestId: idempotencyKey,
+                    jobId: undefined,
+                    history,
+                    chapterIds,
+                    runBatches,
+                    progressId,
+                    mode,
+                  }
+                : entry,
+            ),
+          );
+        } else {
+          // Persist the idempotency key before the request can reach the server.
+          persistEntries((current) => [
+            ...current,
+            {
+              id,
+              question,
+              applied: [],
+              requestId: idempotencyKey,
+              history,
+              chapterIds,
+              runBatches,
+              progressId,
+              mode,
+              dismissed: [],
+              proposalEdits: {},
+            },
+          ]);
+        }
+
+        setSending(true);
+        abortRef.current = controller;
+        sendWaitRef.current = controller;
+        // A browser engine answers the job's model calls itself, beside the usual job polling.
+        const { slot } = currentEngine();
         // The server snapshots documents when it creates the durable job. Flush all
         // document streams first so fresh Storyboard planning is part of that snapshot.
-        await onBeforeSend();
+        await onceSaved(onBeforeSend, controller.signal);
         const response = await quiltorClient.application.assistant.chat(
           question,
           history,
@@ -333,12 +339,15 @@ export function useAssistantConversation({
             if (slot) void relayLoop.start(job.id, slot.executor);
           },
           slot?.wire(),
+          setJobWait,
         );
         storeReply(id, response);
       } catch (error) {
         // Left with its world: the job or its creation stays in the history, with its id or its
         // request key, so nothing is asked twice (T-503-2).
         if (unmountedRef.current) return;
+        // Nothing to show it at: the request did not get as far as the history.
+        if (!entriesRef.current.some((entry) => entry.id === id)) throw error;
         const message = controller.signal.aborted
           ? t("requestAborted")
           : assistantErrorMessage(error, t, browserOfferedRef.current);
@@ -360,6 +369,7 @@ export function useAssistantConversation({
         relayLoop.stop();
         sendLockRef.current = false;
         setSending(false);
+        setJobWait(null);
         if (abortRef.current === controller) abortRef.current = null;
         activeJobRef.current = null;
         finishBatchProgress(progressInterval);
@@ -502,6 +512,7 @@ export function useAssistantConversation({
   return {
     entries,
     sending,
+    jobWait,
     batchProgress,
     send,
     cancel,

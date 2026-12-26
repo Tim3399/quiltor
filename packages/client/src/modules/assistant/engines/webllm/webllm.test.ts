@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ASK_LIMIT_MS,
   createGpuWatch,
   GPU_NO_ANSWER,
   GPU_NOT_BACK,
@@ -8,13 +7,8 @@ import {
   OPEN_QUESTIONS,
 } from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
-import { GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
-import {
-  createWebllmExecutor,
-  GENERATION_LIMIT_MS,
-  SILENCE_LIMIT_MS,
-  webllmRequest,
-} from "./webllmExecutor";
+import { ASK_LIMIT_MS, GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
+import { createWebllmExecutor, SILENCE_LIMIT_MS, webllmRequest } from "./webllmExecutor";
 import { CONTEXT_WINDOW_SIZE, createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type {
   WebllmCompletion,
@@ -27,6 +21,9 @@ import type {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+/** When a ticket that names no limits is answered at the latest: 30 s before the server ends it. */
+const ANSWERED_BY_MS = 270_000;
 
 const SCHEMA = { type: "object", properties: { step: { type: "object" } }, required: ["step"] };
 const PAYLOAD = {
@@ -601,7 +598,7 @@ describe("webllm executor", () => {
       const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
       const outcome = vi.fn();
       executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
-      await vi.advanceTimersByTimeAsync(GENERATION_LIMIT_MS - 1);
+      await vi.advanceTimersByTimeAsync(ANSWERED_BY_MS - 1);
       expect(outcome).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(1);
       expect(outcome).toHaveBeenCalledExactlyOnceWith({
@@ -637,8 +634,9 @@ describe("webllm executor", () => {
       const first = vi.fn();
       const queued = vi.fn();
       executor.execute(PAYLOAD, new AbortController().signal).then(first, first);
+      await vi.advanceTimersByTimeAsync(10_000);
       executor.execute(PAYLOAD, new AbortController().signal).then(queued, queued);
-      await vi.advanceTimersByTimeAsync(GENERATION_LIMIT_MS + 1_000);
+      await vi.advanceTimersByTimeAsync(ANSWERED_BY_MS - 9_000);
       expect(first).toHaveBeenCalledExactlyOnceWith({
         error: { code: "engine_unavailable", detail: GPU_SILENT },
       });
@@ -652,10 +650,8 @@ describe("webllm executor", () => {
     }
   });
 
-  it("ends a silent generation before the server ends its ticket", () => {
-    // The server grants a ticket ANSWER_SECONDS = 300 (tickets.py).
-    expect(GENERATION_LIMIT_MS).toBeLessThan(300_000);
-    // And keeps it open PROGRESS_SECONDS = 150 after a sign of progress.
+  it("ends a generation that fell silent before the server ends its ticket", () => {
+    // The server keeps a ticket open PROGRESS_SECONDS = 150 after a sign of progress (tickets.py).
     expect(SILENCE_LIMIT_MS).toBeLessThan(150_000);
   });
 
@@ -1825,7 +1821,7 @@ describe("webllm progress", () => {
     text.now += "x";
     await vi.advanceTimersByTimeAsync(LOOK);
     expect(onProgress).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(GENERATION_LIMIT_MS - 2 * LOOK - 1);
+    await vi.advanceTimersByTimeAsync(ANSWERED_BY_MS - 2 * LOOK - 1);
     expect(outcome).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
     expect(outcome).toHaveBeenCalledTimes(1);

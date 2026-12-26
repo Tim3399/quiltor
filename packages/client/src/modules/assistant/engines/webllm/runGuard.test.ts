@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createGpuWatch } from "./gpuReturn";
+import { createModelStore, LOAD_SILENCE_MS } from "./modelStore";
 import { createResumeExecutor, RUN_INTERRUPTED } from "./resumeExecutor";
 import { createRunGuard, guardedRuntime } from "./runGuard";
-import type { WebllmEngine } from "./webllmTypes";
+import { createWebllmExecutor } from "./webllmExecutor";
+import { createWebllmRuntime } from "./webllmRuntime";
+import type { WebllmEngine, WebllmPackage } from "./webllmTypes";
 
 let stored: Map<string, string>;
 let held: Set<string>;
@@ -138,6 +142,69 @@ describe("a page that was killed while the model worked (T-585)", () => {
     expect(create).toHaveBeenCalledTimes(1);
     expect(stored.size).toBe(1);
     expect(await loaded.getMessage()).toBe("so far");
+  });
+});
+
+describe("work that was given up is no work any more (F-585-3, F-576s6-1)", () => {
+  const PAYLOAD = { messages: [] };
+
+  /** The page's own parts, over a package whose engine or load hangs. */
+  function page(load: () => Promise<WebllmEngine>) {
+    const worker = { terminate: vi.fn() };
+    const webllm = {
+      prebuiltAppConfig: { model_list: [] },
+      CreateWebWorkerMLCEngine: vi.fn(load),
+      hasModelInCache: vi.fn(async () => true),
+      deleteModelAllInfoInCache: vi.fn(async () => {}),
+    } satisfies WebllmPackage;
+    const runtime = guardedRuntime(
+      createWebllmRuntime(webllm, () => worker as unknown as Worker),
+      createRunGuard(preferences, "a"),
+    );
+    const store = createModelStore(runtime, {});
+    const gpu = createGpuWatch({ state: async () => "ready", hadAdapter: async () => true });
+    return { store, executor: createWebllmExecutor(store, { grammar: true, gpu }) };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("a generation the GPU left without an answer", async () => {
+    const hanging = {
+      chat: { completions: { create: vi.fn(never) } },
+      getMessage: async () => "",
+      interruptGenerate: vi.fn(),
+      unload: never,
+    } as unknown as WebllmEngine;
+    const { executor } = page(async () => hanging);
+    const answered = vi.fn();
+    void executor.execute(PAYLOAD, new AbortController().signal).then(answered);
+    await vi.advanceTimersByTimeAsync(269_999);
+    expect(stored.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(answered).toHaveBeenCalledTimes(1);
+    // The engine's worker ends within its unload limit, and the mark with it.
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(stored.size).toBe(0);
+    kill();
+    expect(await createRunGuard(preferences, "b").check()).toBe(false);
+  });
+
+  it("a load that never answered", async () => {
+    const { store } = page(never);
+    const failed = vi.fn();
+    void store.engine().catch(failed);
+    await vi.advanceTimersByTimeAsync(LOAD_SILENCE_MS - 1);
+    expect(stored.size).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(stored.size).toBe(0);
   });
 });
 

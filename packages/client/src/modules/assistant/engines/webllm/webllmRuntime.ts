@@ -77,8 +77,12 @@ export function createWebllmRuntime(
 ): WebllmRuntime {
   const appConfig = webllm.prebuiltAppConfig;
   return {
-    async load(onProgress) {
+    async load(onProgress, signal) {
+      signal?.throwIfAborted();
       const worker = createWorker();
+      // A load that is given up may never return: its worker ends with the abort (T-576).
+      const end = () => worker.terminate();
+      signal?.addEventListener("abort", end, { once: true });
       try {
         const engine = await webllm.CreateWebWorkerMLCEngine(
           worker,
@@ -90,6 +94,8 @@ export function createWebllmRuntime(
       } catch (error) {
         worker.terminate();
         throw error;
+      } finally {
+        signal?.removeEventListener("abort", end);
       }
     },
     isCached: () => webllm.hasModelInCache(MODEL_ID, appConfig),

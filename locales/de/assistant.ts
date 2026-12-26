@@ -64,6 +64,13 @@ export const assistant = {
     "Das Sprachmodell hat keine brauchbare Antwort geliefert. Versuche es noch einmal oder formuliere die Frage anders.",
   assistantErrorUnreachable:
     "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+  assistantErrorSaveStuck:
+    "Deine letzten Änderungen sind noch nicht gespeichert, deshalb wurde die Anfrage nicht gestellt. Prüfe deine Verbindung und versuche es noch einmal.",
+  // Am laufenden Auftrag: worauf er wartet, solange er nicht rechnet (T-585).
+  assistantJobQueued:
+    "Deine Anfrage wartet, bis andere Anfragen auf diesem Server fertig sind. Sie beginnt von selbst. Du kannst sie abbrechen.",
+  assistantJobUnreachable:
+    "Der Server ist gerade nicht erreichbar. Quiltor versucht es weiter und holt die Antwort, sobald die Verbindung wieder da ist.",
   assistantJobErrorUnknown:
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",

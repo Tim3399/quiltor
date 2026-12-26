@@ -1,3 +1,5 @@
+import { holdPageLock, pagesWithLock } from "../../../../shared/pageLocks";
+import { untilAborted } from "./untilAborted";
 import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 
 // Which loads and generations a page was killed in (T-585). On a device with too little
@@ -62,24 +64,12 @@ export function createRunGuard(preferences: Preferences, page: string): RunGuard
   const ended = async (): Promise<string[]> => {
     const pages = read().filter((entry) => entry !== page);
     if (!pages.length) return [];
-    try {
-      const { held = [] } = (await globalThis.navigator?.locks?.query()) ?? {};
-      const open = new Set(held.map(({ name }) => name));
-      return pages.filter((entry) => !open.has(PREFIX + entry));
-    } catch {
-      return pages;
-    }
-  };
-
-  const hold = () => {
-    const done = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    globalThis.navigator?.locks?.request(PREFIX + page, () => done).catch(() => undefined);
+    const open = await pagesWithLock(PREFIX);
+    return pages.filter((entry) => !open.has(entry));
   };
 
   const mark = () => {
-    hold();
+    release = holdPageLock(PREFIX, page);
     write([...read().filter((entry) => entry !== page), page]);
   };
   const unmark = () => {
@@ -135,8 +125,10 @@ export function createRunGuard(preferences: Preferences, page: string): RunGuard
 export function guardedRuntime(runtime: WebllmRuntime, guard: RunGuard): WebllmRuntime {
   return {
     ...runtime,
-    async load(onProgress) {
-      const engine = await guard.run(() => runtime.load(onProgress));
+    async load(onProgress, signal) {
+      const load = () => runtime.load(onProgress, signal);
+      // A load that was given up is no work any more, whether or not it ever returns (F-585-3).
+      const engine = await guard.run(() => (signal ? untilAborted(load, signal) : load()));
       const create: WebllmEngine["chat"]["completions"]["create"] = (request) =>
         guard.run(() => engine.chat.completions.create(request));
       return {

@@ -29,8 +29,8 @@ export interface WebllmEngine {
 
 /** What the model store needs from the package for one model. */
 export interface WebllmRuntime {
-  /** Loads the model, downloading what the browser cache lacks. */
-  load(onProgress: (progress: WebllmProgress) => void): Promise<WebllmEngine>;
+  /** Loads the model, downloading what the browser cache lacks. An abort gives the load up. */
+  load(onProgress: (progress: WebllmProgress) => void, signal?: AbortSignal): Promise<WebllmEngine>;
   isCached(): Promise<boolean>;
   remove(): Promise<void>;
 }

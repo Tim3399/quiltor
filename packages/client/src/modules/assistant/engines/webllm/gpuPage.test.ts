@@ -1,15 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ASK_LIMIT_MS,
-  forgetGpuPage,
-  gpuAnswer,
-  gpuOccasion,
-  gpuSeen,
-  gpuSnapshot,
-  watchGpu,
-} from "./gpuPage";
+import { forgetGpuPage, gpuAnswer, gpuOccasion, gpuSeen, gpuSnapshot, watchGpu } from "./gpuPage";
 import { createGpuWatch } from "./gpuReturn";
-import { currentGpuState, type GpuState } from "./webgpu";
+import { ASK_LIMIT_MS, currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState } from "./webgpu";
 
 vi.mock("./webgpu", async (original) => ({
   ...(await original<typeof import("./webgpu")>()),
@@ -142,6 +134,24 @@ describe("a question the browser does not answer (T-585)", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(gpuSnapshot()).toBe("small");
     expect(asked()).toBe(1);
+    stop();
+  });
+
+  it("is not read as a page without a GPU by a ticket that waits (F-576-6)", async () => {
+    vi.useFakeTimers();
+    vi.mocked(currentGpuState).mockImplementation(() => new Promise(() => {}));
+    const stop = watchGpu();
+    let seen: boolean | null | undefined;
+    void gpuSeen().then((value) => (seen = value));
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS);
+    expect(seen).toBeNull();
+    // The ticket's own watch, with the page's real answer about an earlier adapter.
+    const ended = vi.fn();
+    void createGpuWatch().back(new AbortController().signal, Number.POSITIVE_INFINITY).then(ended);
+    await vi.advanceTimersByTimeAsync(2 * ASK_LIMIT_MS);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+    expect(ended).toHaveBeenCalledExactlyOnceWith("silent");
     stop();
   });
 

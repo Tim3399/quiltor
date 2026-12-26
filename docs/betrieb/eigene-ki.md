@@ -22,6 +22,19 @@ Auf einem gehosteten Server bleibt die KI im Browser auch mit Premium wählbar: 
 nicht an den Server schicken will, rechnet im eigenen Browser. Wer Quiltor auf dem eigenen
 Rechner betreibt, hat das Modell schon dort; eine KI im Browser brächte nichts dazu.
 
+### Welche Geräte die KI im Browser rechnen können
+
+Die Seite prüft das Gerät, bevor sie das Modell zum Herunterladen anbietet oder eine Anfrage
+stellt. Sie sagt den Grund, wenn es nicht reicht. Nötig sind:
+
+- WebGPU mit einem Grafikchip. Ein Browser ohne WebGPU oder mit reiner Software-Grafik reicht nicht.
+- Eine Speicherbindung (`maxStorageBufferBindingSize`) von mindestens 1 GB und ein Puffer
+  (`maxBufferSize`) von mindestens 256 MB. Darunter meldet die Seite zu wenig Speicher.
+- Mindestens 10 Speicherpuffer je Shader-Stufe (`maxStorageBuffersPerShaderStage`). Firefox auf
+  macOS bietet nur 9; dort hilft ein anderer Browser.
+- Kein iPhone: Das System beendet die Seite, bevor das Modell geladen ist, auch wenn die Werte oben
+  reichen. Bei einem iPad entscheiden die Werte.
+
 Ein eigener Schlüssel für einen Cloud-Anbieter ist für eine spätere Version geplant. In dieser
 Version gibt es ihn nicht.
 
@@ -53,6 +66,17 @@ einer Meldung, die Namen und Grenzen nennt.
 Solange die KI im Browser noch schreibt, meldet die Seite das. Ihr Aufruf darf dann über seine Frist
 hinaus laufen, insgesamt bis zu neun Minuten. Bleiben die Meldungen aus, endet er 150 Sekunden später,
 aber nicht vor seiner Frist.
+
+Die Seite hält eigene, kürzere Grenzen ein, damit die Anfrage mit einem Grund endet statt mit einer
+abgelaufenen Frist:
+
+- Sie zählt ab dem Moment, in dem sie den Aufruf abholt, und antwortet 30 Sekunden vor der
+  eingestellten Frist (bei Fristen unter 150 Sekunden ein Fünftel davor). Das Laden des Modells und
+  das Warten auf die Grafikkarte gehören dazu.
+- Hat das Modell schon geschrieben, endet der Aufruf frühestens 120 Sekunden nach dem letzten neuen
+  Text.
+- Lädt der Browser das Modell aus seinem Speicher und meldet 90 Sekunden lang nichts, bricht die Seite
+  das Laden ab. Der nächste Aufruf lädt neu.
 
 Ein langsamer Rechner braucht für ein großes Modell mehr Zeit pro Antwort. Erhöhe dann die
 Frist für WebLLM, statt den ganzen Auftrag länger laufen zu lassen.

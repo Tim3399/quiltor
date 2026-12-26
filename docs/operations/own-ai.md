@@ -22,6 +22,19 @@ On a hosted server the AI in the browser stays available with the premium role t
 does not want to send their text to the server computes in their own browser. Running Quiltor
 on one's own computer already puts the model there; an AI in the browser would add nothing.
 
+### Which devices can run the AI in the browser
+
+The page checks the device before it offers the model for download or sends a request, and says
+why when it is not enough. It needs:
+
+- WebGPU with a graphics chip. A browser without WebGPU, or with software rendering only, will not do.
+- A storage binding (`maxStorageBufferBindingSize`) of at least 1 GB and a buffer
+  (`maxBufferSize`) of at least 256 MB. Below that the page reports too little memory.
+- At least 10 storage buffers per shader stage (`maxStorageBuffersPerShaderStage`). Firefox on macOS
+  offers only 9; another browser helps there.
+- No iPhone: the system ends the page before the model is loaded, even if the values above are
+  enough. On an iPad the values decide.
+
 An own key for a cloud provider is planned for a later version. This version has none.
 
 ## Switching it on and off
@@ -52,6 +65,17 @@ variable and its bounds.
 While the in-browser AI is still writing, the page says so, and its call may then run past its
 deadline, up to nine minutes in all. When these signs stop, the call ends 150 seconds later, but not
 before its deadline.
+
+The page keeps shorter limits of its own, so a request ends with a reason and not with an expired
+deadline:
+
+- It counts from the moment it picks the call up, and answers 30 seconds before the deadline you set
+  (for deadlines under 150 seconds, a fifth before). Loading the model and waiting for the graphics
+  card are part of that time.
+- Once the model has written something, the call ends 120 seconds after the last new text at the
+  earliest.
+- If the browser loads the model from its own storage and reports nothing for 90 seconds, the page
+  gives the load up. The next call loads afresh.
 
 A slow machine needs more time per answer for a large model. Raise the WebLLM deadline then,
 rather than letting the whole job run longer.

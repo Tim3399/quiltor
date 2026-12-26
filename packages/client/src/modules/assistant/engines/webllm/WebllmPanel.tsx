@@ -2,7 +2,7 @@ import { Cpu, Download, Ellipsis, RotateCw, Trash2 } from "lucide-react";
 import { type ComponentType, useEffect, useId, useSyncExternalStore } from "react";
 import { Alert, Button, DropdownMenu, IconButton, MenuItem, ProgressBar } from "../../../../design";
 import { useI18n } from "../../../../i18n";
-import type { ModelStore } from "./modelStore";
+import { LOAD_SILENT, type ModelStore } from "./modelStore";
 import type { RunGuard } from "./runGuard";
 import "./WebllmPanel.css";
 
@@ -122,7 +122,11 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
         )}
         {state.phase === "error" && (
           <>
-            <p>{t("webllmError", { error: state.message })}</p>
+            <p>
+              {state.message === LOAD_SILENT
+                ? t("webllmLoadSilent")
+                : t("webllmError", { error: state.message })}
+            </p>
             <div className="webllm-panel-actions">
               <Button size="compact" icon={<Download />} onClick={download}>
                 {t("webllmDownload")}

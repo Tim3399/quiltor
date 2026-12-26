@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type Device,
   MIN_BINDING_BYTES,
@@ -21,6 +21,8 @@ const IPHONE: Device = { userAgent: "Mozilla/5.0 (iPhone)", maxTouchPoints: 5, s
 const DESKTOP_IPHONE: Device = { ...IPHONE, userAgent: MAC.userAgent };
 const IPAD: Device = { userAgent: MAC.userAgent, maxTouchPoints: 5, shortSide: 744 };
 const FULL: GpuLimits = { maxBufferSize: GB, maxStorageBufferBindingSize: GB };
+
+afterEach(() => vi.unstubAllGlobals());
 
 const offering = (limits?: GpuLimits, info = { vendor: "apple" }) => ({
   requestAdapter: async () => ({ info, limits }),
@@ -82,6 +84,26 @@ describe("whether this device can run the shipped model (T-585)", () => {
     ],
   ])("%s", async (_name, gpu, device, verdict) => {
     expect(platformVerdict(await gpuState(gpu, device))).toBe(verdict);
+  });
+
+  it.each([
+    ["an iPhone", IPHONE.userAgent, { width: 393, height: 852 }],
+    ["an iPhone on its side", IPHONE.userAgent, { width: 852, height: 393 }],
+    ["an iPhone asking for desktop pages", MAC.userAgent, { width: 393, height: 852 }],
+    ["the same on its side", MAC.userAgent, { width: 852, height: 393 }],
+  ])("reads the page's own device: %s", async (_name, userAgent, screen) => {
+    vi.stubGlobal("navigator", { userAgent, maxTouchPoints: 5 });
+    vi.stubGlobal("screen", screen);
+    expect(await gpuState(offering(FULL))).toBe("small");
+  });
+
+  it("reads an iPad's and a Mac's own screen as no iPhone", async () => {
+    vi.stubGlobal("navigator", { userAgent: MAC.userAgent, maxTouchPoints: 5 });
+    vi.stubGlobal("screen", { width: 744, height: 1133 });
+    expect(await gpuState(offering(FULL))).toBe("ready");
+    vi.stubGlobal("navigator", { userAgent: MAC.userAgent, maxTouchPoints: 0 });
+    vi.stubGlobal("screen", { width: 393, height: 852 });
+    expect(await gpuState(offering(FULL))).toBe("ready");
   });
 
   it("holds nothing back while the browser has not answered", () => {

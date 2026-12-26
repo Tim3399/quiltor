@@ -29,6 +29,10 @@ export const assistantClientAi = {
     "The graphics card did not come back in time, so your request was not answered. Wait a moment and send it again. If that does not help, reload the page.",
   assistantEngineErrorInterrupted:
     "The page ended unexpectedly while the AI in the browser was working on this request. Quiltor did not restart it by itself. You can try again. If the page ends again, this device probably does not have enough memory.",
+  assistantEngineErrorLoadNotDone:
+    "The model was not loaded in time, so your request was not answered. Send it again once the model is shown as loaded above.",
+  assistantEngineErrorLoadSilent:
+    "The browser stopped responding while loading the model, so your request was not answered. Send it again and Quiltor loads the model anew. If that does not help, restart the browser.",
   assistantEngineErrorGpuNoAnswer:
     "The browser did not answer whether the graphics card is ready, so your request was not answered. Reload the page and send it again. If that does not help, restart the browser.",
   assistantEngineErrorGpuSilent:
@@ -61,5 +65,7 @@ export const assistantClientAi = {
   webllmWaitingShort: "Waiting for the graphics card …",
   webllmInterrupted:
     "The page ended unexpectedly while the model was loading or answering. That is why Quiltor does not load it again by itself.",
+  webllmLoadSilent:
+    "The browser stopped responding while loading the model. Load it again. If that does not help, restart the browser.",
   webllmError: "The model could not be loaded: {error}",
 };

@@ -150,7 +150,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       result = await executor.execute(
         request.payload,
         signal,
-        request.limits,
+        { ...request.limits, takenAt },
         progressReporter(relay, request, signal),
       );
     } catch (error) {
