@@ -351,7 +351,7 @@ class MapImageSweepTests(unittest.TestCase):
         self.assertEqual(unkept, {self.image})
         self.save(self.image)
         self.age()
-        self.assertEqual(sweep.remove(world, unkept).count, 0)
+        self.assertEqual(sweep.remove(world, unkept).removed, 0)
         self.assertTrue(self.stored())
 
     def test_a_sweep_that_is_stopped_removes_nothing(self) -> None:
