@@ -369,6 +369,7 @@ class WorldBytesCacheTests(unittest.TestCase):
             data_directory=Path("cache-test"),
             list=lambda owner: [{"id": "w"}],
             list_trash=lambda owner: [],
+            list_previews=lambda owner: [],
         )
         self.app = SimpleNamespace(syncable=False, worlds=worlds)
 

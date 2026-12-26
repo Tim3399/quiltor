@@ -135,6 +135,7 @@ class NoUrlOrTokenTests(unittest.TestCase):
             issue_render_token=lambda sub: TOKEN,
             release_render_token=lambda token: None,
             render_available=True,
+            hosted=False,
             keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
             observability=SimpleNamespace(logger=logger),

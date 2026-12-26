@@ -138,7 +138,7 @@ class PreviewQuotaTests(HostedHarness):
         )
 
     def _files(self) -> int:
-        return len(list(self.application.worlds.data_directory.rglob("*.sqlite3")))
+        return len(list(self.application.data_directory.rglob("*.sqlite3")))
 
     def test_a_preview_over_the_limit_is_refused_and_makes_no_file(self) -> None:
         self.assertEqual([self._preview(self.alice)[0] for _ in range(2)], [200, 200])
