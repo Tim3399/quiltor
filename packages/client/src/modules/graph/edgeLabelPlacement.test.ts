@@ -5,6 +5,7 @@ import {
   type GraphEdgeLabelRequest,
   type GraphEdgeRouteShape,
   type GraphRect,
+  graphEdgeLabelMinZoom,
   graphEdgeRouteShape,
   placeGraphEdgeLabels,
   rectsInReach,
@@ -596,5 +597,89 @@ describe("labels on a shared trunk (T-579)", () => {
     expect(placements.size).toBe(650);
     expect(metrics.routePairs).toBeGreaterThan(0);
     expect(metrics.routePairs).toBeLessThan((600 * 599) / 10);
+  });
+});
+
+describe("zoom-independent hit targets", () => {
+  const card: GraphRect = { x: 0, y: 0, width: 240, height: 100 };
+  const target = 44;
+  const reserved = { width: target, height: target };
+  const labelSize = { width: 60, height: 24 };
+  const minZoom = graphEdgeLabelMinZoom(target);
+
+  function overlap(first: GraphRect, second: GraphRect): number {
+    const width =
+      Math.min(first.x + first.width, second.x + second.width) - Math.max(first.x, second.x);
+    const height =
+      Math.min(first.y + first.height, second.y + second.height) - Math.max(first.y, second.y);
+    return width > 0 && height > 0 ? width * height : 0;
+  }
+
+  // Edges run past the card at every distance from touching to well clear, below and beside it,
+  // so some of them place their label right at the edge of the reserved room.
+  function requests(): GraphEdgeLabelRequest[] {
+    const result: GraphEdgeLabelRequest[] = [];
+    for (let gap = 0; gap <= 60; gap += 2) {
+      const below = card.y + card.height + gap;
+      const right = card.x + card.width + gap;
+      result.push(
+        {
+          id: `below-${gap}`,
+          source: { x: -80, y: below },
+          target: { x: 320, y: below },
+          idealCenter: { x: 120, y: below },
+          size: labelSize,
+          hitTarget: reserved,
+        },
+        {
+          id: `right-${gap}`,
+          source: { x: right, y: -80 },
+          target: { x: right, y: 180 },
+          idealCenter: { x: right, y: 50 },
+          size: labelSize,
+          hitTarget: reserved,
+        },
+      );
+    }
+    return result;
+  }
+
+  /** How far the full-size target of every placed label reaches into the card at a zoom. */
+  function targetOverlaps(zoom: number): Map<string, number> {
+    const overlaps = new Map<string, number>();
+    for (const request of requests()) {
+      const placement = placeGraphEdgeLabels([request], [card]).get(request.id);
+      if (!placement || placement.collides) continue;
+      // The zoom only enters at render time: the same placement is drawn at every zoom.
+      const width = Math.max(target / zoom, labelSize.width);
+      const height = Math.max(target / zoom, labelSize.height);
+      const box = {
+        x: placement.center.x - width / 2,
+        y: placement.center.y - height / 2,
+        width,
+        height,
+      };
+      overlaps.set(request.id, overlap(box, card));
+      expect(overlap(placement.bounds, card), `visible label ${request.id}`).toBe(0);
+    }
+    expect(overlaps.size).toBeGreaterThan(20);
+    return overlaps;
+  }
+
+  it.each([minZoom, 0.8, 1])("keeps the full-size target off the card at zoom %s", (zoom) => {
+    for (const [id, area] of targetOverlaps(zoom)) expect(area, id).toBeCloseTo(0, 6);
+  });
+
+  // Why the label gives up its pointer target below the threshold.
+  it.each([0.4, 0.55, minZoom - 0.01])(
+    "has no room for the full-size target at zoom %s, where it would reach into the card",
+    (zoom) => {
+      expect(Math.max(...targetOverlaps(zoom).values())).toBeGreaterThan(0);
+    },
+  );
+
+  it("derives the threshold from the target and the clearance placement keeps", () => {
+    expect(minZoom).toBeCloseTo(44 / 60, 10);
+    expect(graphEdgeLabelMinZoom(44, 0)).toBe(1);
   });
 });

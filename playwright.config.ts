@@ -66,6 +66,9 @@ const singleViewportSpecs = [
   "**/overlay-landmarks.spec.ts",
   // Sets each window width it measures itself (T-301); the three projects would repeat it.
   "**/canvas-pointer-targets.spec.ts",
+  // The preset writes two stored preferences before the page loads and the theme attribute
+  // follows the stored one (T-640): nothing in that path reads the viewport.
+  "**/interface-preset.spec.ts",
 ];
 
 export default defineConfig({
