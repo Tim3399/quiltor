@@ -393,7 +393,10 @@ export function lintThemeCss(css, known) {
   for (const rule of clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     const selector = rule[1].trim();
     const qrCode = selector.includes("qr-code");
-    const srOnly = /sr-only|kc-current-locale-link/.test(selector);
+    // the screen-reader literals: only where every selector of the rule ends in the hidden element
+    const srOnly = selector
+      .split(",")
+      .every((one) => /(\.sr-only|#kc-current-locale-link)$/.test(one.trim()));
     // a declaration ends at ";" or at the end of the block (the last one needs no semicolon)
     for (const d of rule[2].matchAll(/(--[\w-]+|[a-z-]+)\s*:\s*([^;]+?)\s*(?:;|$)/g)) {
       const [property, raw] = [d[1], d[2].trim()];
@@ -586,14 +589,20 @@ export function readSources(dir = designRoot) {
 function main(argv) {
   const lint = argv.indexOf("--lint");
   if (lint !== -1) {
+    const missing = (value) => value === undefined || value.startsWith("--");
     const file = argv[lint + 1];
     const known = new Set();
+    let bare = missing(file);
     argv.forEach((arg, i) => {
       if (arg !== "--tokens") return;
-      for (const m of readFileSync(argv[i + 1], "utf8").matchAll(/(--q-[\w-]+)\s*:/g))
-        known.add(m[1]);
+      const value = argv[i + 1];
+      if (missing(value)) {
+        bare = true;
+        return;
+      }
+      for (const m of readFileSync(value, "utf8").matchAll(/(--q-[\w-]+)\s*:/g)) known.add(m[1]);
     });
-    if (!known.size) {
+    if (bare || !known.size) {
       console.error(
         "--lint needs the token files: --lint <css> --tokens quiltor-tokens.css --tokens quiltor-fonts.css",
       );

@@ -75,7 +75,6 @@ const MISSING_REASONS: readonly string[] = [
   "engine",
   "not_picked_up",
   "too_long",
-  "world_too_large",
   "stopped",
 ];
 
