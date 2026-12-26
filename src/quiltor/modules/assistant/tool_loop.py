@@ -116,16 +116,27 @@ def _failure(
     )
 
 
-def _too_large(envelope: Mapping[str, Any]) -> dict[str, Any]:
-    """The read tools' own failure form (read_tools._error) for a result over budget."""
+def _error_envelope(envelope: Mapping[str, Any], code: Any, message: Any) -> dict[str, Any]:
+    """The read tools' own failure form (read_tools._error), and nothing beside it."""
     return {
         "name": envelope.get("name"),
         "ok": False,
         "readOnly": True,
         "sideEffectFree": True,
         "worldRevision": envelope.get("worldRevision"),
-        "error": {"code": "result_too_large", "message": RESULT_TOO_LARGE_MESSAGE},
+        "error": {"code": code, "message": message},
     }
+
+
+def _too_large(envelope: Mapping[str, Any]) -> dict[str, Any]:
+    return _error_envelope(envelope, "result_too_large", RESULT_TOO_LARGE_MESSAGE)
+
+
+def _for_model(envelope: Mapping[str, Any]) -> dict[str, Any]:
+    """A result as it is; of a failure only its code and message, whatever the adapter added."""
+    if envelope.get("ok") is True:
+        return dict(envelope)
+    return _error_envelope(envelope, envelope["error"]["code"], envelope["error"]["message"])
 
 
 def _serialize(envelopes: Sequence[Mapping[str, Any]]) -> tuple[list[str], str]:
@@ -549,7 +560,7 @@ def run_tool_loop(
                 )
 
         try:
-            envelopes = tuple(dict(item) for item in envelopes)
+            envelopes = tuple(_for_model(item) for item in envelopes)
             serialized_envelopes, serialized = _serialize(envelopes)
         except (TypeError, ValueError):
             for entry in attempt_entries:
