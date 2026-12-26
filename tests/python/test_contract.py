@@ -115,6 +115,25 @@ class PegFormatErrorTests(unittest.TestCase):
                 invoke_chat("http://mock", {"messages": []})
             self.assertEqual(caught.exception.status, status)
 
+    def test_the_words_outside_the_servers_message_do_not_count(self):
+        # T-405: a server may quote the request, and the author's text can hold the same words.
+        words = "peg-native format"
+        for body in (
+            {"error": {"code": 500, "message": "Internal error"}, "request": words},
+            {"error": {"code": 500, "message": "Internal error", "param": words}},
+            {"error": words},
+            words,
+        ):
+            with (
+                self.subTest(body=body),
+                patch(
+                    "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                    side_effect=http_error(500, body),
+                ),
+                self.assertRaises(InferenceHTTPError),
+            ):
+                invoke_chat("http://mock", {"messages": []})
+
     def test_any_other_500_stays_an_http_error(self):
         other = {"error": {"code": 500, "message": "Internal error", "type": "server_error"}}
         with patch(

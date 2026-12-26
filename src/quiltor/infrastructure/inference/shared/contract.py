@@ -101,6 +101,28 @@ def _type_for_status(status: int) -> str:
     return "invalid_request_error"
 
 
+def _error_object(body: str | bytes | dict[str, Any] | None) -> dict[str, Any] | None:
+    """The envelope's `error` object, or None when the server sent no envelope."""
+    document: Any = body
+    if isinstance(body, (str, bytes)):
+        try:
+            document = json.loads(body)
+        except ValueError:
+            document = None
+    error = document.get("error") if isinstance(document, dict) else None
+    return error if isinstance(error, dict) else None
+
+
+def _names_peg_format(body: str) -> bool:
+    """Whether the server's own message says that it could not parse the model's answer.
+
+    Only `error.message` counts: a body may quote the request, and the author's text can hold the
+    same words (T-405).
+    """
+    message = (_error_object(body) or {}).get("message")
+    return isinstance(message, str) and PEG_FORMAT_MARKER in message
+
+
 def normalise_error(status: int, body: str | bytes | dict[str, Any] | None) -> NormalisedError:
     """Read an error body into the contract's envelope (3.1), whichever server wrote it.
 
@@ -114,14 +136,8 @@ def normalise_error(status: int, body: str | bytes | dict[str, Any] | None) -> N
 
     Only short strings are taken from the body, so what a server echoes cannot travel on.
     """
-    document: Any = body
-    if isinstance(body, (str, bytes)):
-        try:
-            document = json.loads(body)
-        except ValueError:
-            document = None
-    error = document.get("error") if isinstance(document, dict) else None
-    if not isinstance(error, dict):
+    error = _error_object(body)
+    if error is None:
         return NormalisedError(status, None, _type_for_status(status), None, None)
 
     raw_code = error.get("code")
@@ -166,7 +182,7 @@ def _http_error(exc: urllib.error.HTTPError, api_key: str | None, what: str) -> 
     message = f"{what} responded with HTTP {exc.code}: {detail}"
     if error.code == "context_too_large" and exc.code == 400:
         return InferenceContextTooLargeError(message)
-    if exc.code == 500 and PEG_FORMAT_MARKER in body:
+    if exc.code == 500 and _names_peg_format(body):
         # llama-server could not parse what the model wrote -- in the tool step a finished step
         # followed by endless closing brackets (F-R2-1, T-399). That is an invalid structured
         # answer, the same class a `length` answer ends in once growing the budget did not
