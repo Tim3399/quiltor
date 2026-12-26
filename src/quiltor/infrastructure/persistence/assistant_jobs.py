@@ -458,46 +458,20 @@ class AssistantJobStore:
         process has released meanwhile keeps what happened to it since (T-453).
         """
 
-        with self._connection() as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            row = conn.execute(
-                "SELECT cancel_requested, status, started_at FROM assistant_jobs WHERE id=?",
-                (job_id,),
-            ).fetchone()
-            if row is None or not _still_claimed(row, claimed_at):
-                conn.rollback()
-                return None
-            if row["cancel_requested"]:
-                conn.execute(
-                    """
-                    UPDATE assistant_jobs
-                    SET status='cancelled', result_json=NULL, error='', error_type='',
-                        http_status=0, finished_at=?, request_json='{}'
-                    WHERE id=?
-                    """,
-                    (_now(), job_id),
-                )
-            else:
-                conn.execute(
-                    """
-                    UPDATE assistant_jobs
-                    SET status='completed', result_json=?, error='', error_type='',
-                        http_status=0, interaction_id=?, finished_at=?, request_json='{}'
-                    WHERE id=?
-                    """,
-                    (
-                        json.dumps(result, ensure_ascii=False, separators=(",", ":")),
-                        interaction_id,
-                        _now(),
-                        job_id,
-                    ),
-                )
-            updated = conn.execute(
-                "SELECT * FROM assistant_jobs WHERE id=?",
-                (job_id,),
-            ).fetchone()
-            conn.commit()
-            return self._public(updated)
+        return self._finish(
+            job_id,
+            claimed_at,
+            """
+            UPDATE assistant_jobs
+            SET status='completed', result_json=:result, error='', error_type='',
+                http_status=0, interaction_id=:interaction_id, finished_at=:now, request_json='{}'
+            WHERE id=:id
+            """,
+            {
+                "result": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
+                "interaction_id": interaction_id,
+            },
+        )
 
     def finish_failure(
         self,
@@ -513,6 +487,33 @@ class AssistantJobStore:
         """Commit failure unless cancellation won the race at the boundary; `claimed_at` as in
         finish_success. `reset_at`: when the usage limit that refused the job resets."""
 
+        return self._finish(
+            job_id,
+            claimed_at,
+            """
+            UPDATE assistant_jobs
+            SET status='failed', result_json=NULL, error=:error, error_type=:error_type,
+                http_status=:http_status, interaction_id=:interaction_id, finished_at=:now,
+                request_json='{}', reset_at=:reset_at
+            WHERE id=:id
+            """,
+            {
+                "error": error,
+                "error_type": error_type,
+                "http_status": http_status,
+                "interaction_id": interaction_id,
+                "reset_at": reset_at,
+            },
+        )
+
+    def _finish(
+        self, job_id: str, claimed_at: str | None, update: str, values: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """End a job with `update`, or as cancelled where cancellation came first.
+
+        `update` finds the job as `:id` and the time as `:now`, next to its own `values`.
+        """
+
         with self._connection() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
@@ -533,16 +534,7 @@ class AssistantJobStore:
                     (_now(), job_id),
                 )
             else:
-                conn.execute(
-                    """
-                    UPDATE assistant_jobs
-                    SET status='failed', result_json=NULL, error=?, error_type=?,
-                        http_status=?, interaction_id=?, finished_at=?, request_json='{}',
-                        reset_at=?
-                    WHERE id=?
-                    """,
-                    (error, error_type, http_status, interaction_id, _now(), reset_at, job_id),
-                )
+                conn.execute(update, {**values, "id": job_id, "now": _now()})
             updated = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
                 (job_id,),
