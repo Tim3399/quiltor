@@ -522,7 +522,6 @@ class MasterTokenTests(HostedHarness):
         self.assertNotIn("CNRYtoken", self.log.text())
 
 
-
 class PdfRenderLimitTests(HostedHarness):
     """T-550: one book PDF per account at once, and only a few on the server."""
 
@@ -568,9 +567,7 @@ class PdfRenderLimitTests(HostedHarness):
     def test_a_second_export_of_the_account_starts_no_render(self) -> None:
         def check() -> None:
             with patch.dict("os.environ", {"QUILTOR_MAX_PDF_RENDERS": "2"}):
-                self.assertEqual(
-                    self._book(self.alice, self.world), (503, "pdf.render_busy", "30")
-                )
+                self.assertEqual(self._book(self.alice, self.world), (503, "pdf.render_busy", "30"))
             self.assertEqual(self.renders, 1)
 
         self.assertEqual(self._while_rendering(check), 200)
