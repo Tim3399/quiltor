@@ -166,13 +166,15 @@ class DamagedWorldRecovery:
             # server below: it must not take the backups the world can still come back from.
             # The route logs it once, as backup.damaged_history_skipped.
             entries = None
+        kinds = self._history.kinds(context, entries) if entries else []
         versions = [
             {
                 "id": entry["id"],
                 "created": wire_time(entry.get("created", "")),
                 "message": entry.get("message", ""),
+                "kind": kind,
             }
-            for entry in reversed(entries or [])
+            for entry, kind in reversed(list(zip(entries or [], kinds, strict=True)))
         ]
         result: dict[str, Any] = {
             "ok": True,

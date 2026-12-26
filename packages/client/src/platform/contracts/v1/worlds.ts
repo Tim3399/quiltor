@@ -93,7 +93,14 @@ export function decodeDamagedWorldSourcesV1(value: unknown): DamagedWorldSources
   }
   const result: DamagedWorldSources = {
     title: value.title,
-    versions: value.versions.map((entry) => strings(entry, ["id", "created", "message"] as const)),
+    versions: value.versions.map((entry) => {
+      const version = strings(entry, ["id", "created", "message", "kind"] as const);
+      const { kind } = version;
+      if (kind !== "automatic" && kind !== "manual") {
+        throw new TypeError("Invalid damaged world source");
+      }
+      return { ...version, kind };
+    }),
     historyAvailable: value.historyAvailable,
     local: value.local.map((entry) => {
       const named = strings(entry, ["name", "created"] as const);

@@ -956,6 +956,16 @@ class SnapshotStore:
 
         return self._push(ctx, entry, authorization, snapshot_created=False)
 
+    def kinds(self, ctx: HistoryContext, entries: list[dict[str, Any]]) -> list[str]:
+        """Whether each entry was made by Quiltor or by the author, as `history` words it."""
+        labels = self._labels(ctx)
+        return [
+            "automatic"
+            if (labels.get(entry["id"]) or message_kind(entry.get("message", ""))) == "automatic"
+            else "manual"
+            for entry in entries
+        ]
+
     def history(self, ctx: HistoryContext, limit: int = 40) -> list[dict[str, Any]]:
         everything = self.entries(ctx)
         by_id = {entry["id"]: entry for entry in everything}

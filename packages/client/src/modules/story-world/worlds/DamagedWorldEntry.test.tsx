@@ -19,7 +19,7 @@ const damaged: WorldInfo = {
 
 const sources: DamagedWorldSources = {
   title: "Kaputte Welt",
-  versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug" }],
+  versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug", kind: "manual" as const }],
   historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-08-21T10:00:00", size: 4096 }],
 };
@@ -182,6 +182,7 @@ describe("An automatic version of a damaged world in another zone than the serve
           id: "v-auto",
           created: "2026-11-10T11:04:00+00:00",
           message: "Writing backup 2026-11-10 11:04",
+          kind: "automatic",
         },
       ],
       local: [],

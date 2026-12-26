@@ -77,6 +77,9 @@ class SnapshotHistory(Protocol):
     # by keyword.
     def status(self, context: WorldBackupContext, /) -> dict[str, Any]: ...
     def entries(self, context: WorldBackupContext, /) -> list[dict[str, Any]]: ...
+    def kinds(
+        self, context: WorldBackupContext, /, entries: list[dict[str, Any]]
+    ) -> list[str]: ...
     def upload(
         self,
         context: WorldBackupContext,
