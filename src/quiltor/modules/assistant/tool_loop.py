@@ -330,7 +330,7 @@ def run_tool_loop(
         **messages[0],
         "content": str(messages[0].get("content") or "") + _instructions(trusted_catalog),
     }
-    schema = tool_step_schema(trusted_catalog, kinds, reply=reply)
+    schema = tool_step_schema(trusted_catalog, kinds)
     allowed_names = {str(item["name"]) for item in trusted_catalog}
     # What the answer needs after the last round: the caller's output budget (T-307).
     answer_reserve = int(payload.get("max_tokens") or RUNTIME_CONFIG.base_output_tokens)
@@ -345,7 +345,7 @@ def run_tool_loop(
         nonlocal final_only, schema
         if not final_only:
             final_only = True
-            schema = tool_step_schema(trusted_catalog, kinds, final_only=True, reply=reply)
+            schema = tool_step_schema(trusted_catalog, kinds, final_only=True)
             messages.append({"role": "user", "content": FINAL_ONLY_NOTE})
             trace.append({"step": "tool_loop_final_only", "toolRounds": tool_rounds})
 

@@ -278,11 +278,8 @@ def tool_step_schema(
     allowed_kinds: Iterable[str] | None = None,
     *,
     final_only: bool = False,
-    reply: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Strict JSON step contract for runtimes without native function calling.
-
-    ``reply`` replaces the final answer's schema, as world extraction narrows it (T-369).
 
     ``final_only`` leaves out the tool-call branch: the last call of a read loop whose budget
     or rounds are used up may only answer (T-307).
@@ -306,7 +303,7 @@ def tool_step_schema(
         ["action", "final"],
         {
             "action": {"enum": ["final"]},
-            "final": dict(reply) if reply is not None else reply_schema(allowed_kinds),
+            "final": reply_schema(allowed_kinds),
         },
     )
     if final_only:
