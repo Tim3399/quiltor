@@ -1679,6 +1679,63 @@ class WorkflowBoundaryTests(unittest.TestCase):
         self.assertIn("Kept 0 packages", run.stdout)
         self.assertEqual(kept, [])
 
+    def test_the_cache_installs_a_newer_pair_over_an_image_that_holds_the_older_one(self):
+        # Run 51960139558: libasound2-data 0.6 Breaks the installed libasound2t64 0.5, comes first
+        # by name and was refused, although libasound2t64 0.6 lay next to it in the cache.
+        bash = find_bash()
+        if bash is None:
+            self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
+        if shutil.which("dpkg") is None or shutil.which("dpkg-deb") is None:
+            self.skipTest("needs dpkg and dpkg-deb, which the Ubuntu runners have")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            admin = root / "system/var/lib/dpkg"
+            for directory in (admin / "info", admin / "updates", root / "cache", root / "image"):
+                directory.mkdir(parents=True)
+            (admin / "status").touch()
+
+            def package(target, name, version, relation):
+                control = root / "build" / f"{name}_{version}" / "DEBIAN" / "control"
+                control.parent.mkdir(parents=True)
+                control.write_text(
+                    f"Package: {name}\nVersion: {version}\nArchitecture: all\n"
+                    f"Maintainer: test <test@example.invalid>\n{relation}\nDescription: test\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                deb = f"{target}/{name}_{version}_all.deb"
+                built = [bash, "-c", f'dpkg-deb --build "build/{name}_{version}" "{deb}"']
+                subprocess.run(built, cwd=root, capture_output=True, check=True)
+
+            for target, version in (("image", "0.5"), ("cache", "0.6")):
+                breaks = "Breaks: asound-lib (<< 0.6)" if version == "0.6" else "Priority: optional"
+                package(target, "asound-data", version, breaks)
+                package(target, "asound-lib", version, f"Depends: asound-data (>= {version})")
+
+            script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+            script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
+            (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
+            # dpkg is the real one, on a root of its own; apt fails, as with a blocked mirror.
+            stubs = (
+                'export PATH="$PATH:/usr/sbin:/sbin"\n'
+                'own() { command dpkg --root="$PWD/system" --force-not-root '
+                '--log="$PWD/dpkg.log" "$@"; }\n'
+                'sudo() { case "$1" in tee) cat >/dev/null ;; env) return 1 ;; '
+                'dpkg) shift; own "$@" ;; *) "$@" ;; esac; }\n'
+                'npx() { echo "browser: $*"; }\n'
+                "export -f own sudo npx\n"
+                "own --install image/*.deb >/dev/null || exit 9\n"
+                "QUILTOR_APT_CACHE=cache bash install.sh || exit $?\n"
+                "command dpkg-query --admindir=system/var/lib/dpkg -W "
+                "-f '${Package} ${Version} ${db:Status-Status}\\n'\n"
+            )
+            run = subprocess.run(
+                [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
+            )
+        self.assertEqual(run.returncode, 0, run.stdout[-900:] + run.stderr[-900:])
+        self.assertIn("browser: playwright install chromium", run.stdout)
+        self.assertIn("asound-data 0.6 installed\nasound-lib 0.6 installed\n", run.stdout)
+
     def test_linux_browser_jobs_never_save_an_empty_apt_package_cache(self):
         # An empty entry blocked its key for good: the first run kept 0 packages (D-257-F1).
         sources = workflow_contract._workflow_sources()
