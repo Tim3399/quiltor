@@ -13,8 +13,9 @@
 // and writes protocol.md and protocol.json into the output directory.
 //
 // Nothing is pulled and nothing is pushed. Containers, network and volume carry the prefix
-// `t364-` and are removed at the end, also after a failure. The image `quiltor:t364-vorlauf`
-// stays until --remove-image says otherwise, so a repeat run can use --skip-build.
+// `t364-` and are removed at the end, also after a failure. A second run beside another one
+// takes its own --prefix and --port-base. The image `quiltor:t364-vorlauf` stays until
+// --remove-image says otherwise, so a repeat run can use --skip-build.
 //
 // The hosted mode here has a local identity: no OIDC issuer, which the product allows. What
 // the stage proves is the hosted transport -- public URL, origin check, proxy compression,
@@ -47,6 +48,7 @@ const { values } = parseArgs({
     "skip-rundgang": { type: "boolean", default: false },
     "skip-exports": { type: "boolean", default: false },
     "remove-image": { type: "boolean", default: false },
+    prefix: { type: "string", default: "t364-" },
     "port-base": { type: "string", default: "18480" },
     image: { type: "string", default: "quiltor:t364-vorlauf" },
     "rundgang-dir": { type: "string" },
@@ -57,7 +59,7 @@ const IMAGE = values.image;
 // The local identity of the hosted container: a 64-character hex token, new for every run and
 // never written to the protocol. The scripts send it as a bearer token.
 const STAGE_TOKEN = randomBytes(32).toString("hex");
-const PREFIX = "t364-";
+const PREFIX = values.prefix;
 const NETWORK = `${PREFIX}net`;
 const VOLUME = `${PREFIX}data`;
 const APP = `${PREFIX}app`;
@@ -237,6 +239,10 @@ async function hostBehind(proxyName, proxyPort, body) {
       APP,
       "--network",
       NETWORK,
+      // The proxy configurations in tests/proxy name the app by this alias. It counts inside
+      // the run's own network only, so it needs no prefix.
+      "--network-alias",
+      "app",
       "--security-opt",
       `seccomp=${join(root, "distribution/containers/seccomp-chromium.json")}`,
       "-e",
