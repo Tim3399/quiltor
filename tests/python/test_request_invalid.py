@@ -79,6 +79,11 @@ ALLOWED = {
         "ip_address() of the peer and of the proxy's forwarded entry",
     ),
     ("hosts/web/server.py", "_log_request"): (1, "one int() of the Content-Length header"),
+    ("hosts/web/server.py", "handle_auth_callback"): (
+        1,
+        "check_token_answer is a pure check of the provider's token answer, not of the "
+        "request: a refused one redirects with authError=exchange, a defect stays 500",
+    ),
 }
 
 BARE = {"ValueError", "TypeError"}
