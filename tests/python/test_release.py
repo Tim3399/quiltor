@@ -1436,7 +1436,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
         requirements = (REPO_ROOT / workflow_contract.BRAND_REQUIREMENTS).read_text("utf-8")
         step = "its step differs"
         for label, original, replacement in (
-            ("no pipefail", "          set -euo pipefail\n          tools=", "          tools="),
+            (
+                "no pipefail",
+                '          set -euo pipefail\n          tools="$RUNNER_TEMP/brand',
+                '          tools="$RUNNER_TEMP/brand',
+            ),
             (
                 "continue on error",
                 "      - name: Brand and icon tests, none skipped\n",
@@ -1449,11 +1453,15 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "continue on error after a blank line",
-                "            exit 1\n          fi\n\n",
-                "            exit 1\n          fi\n\n        continue-on-error: true\n",
+                "            exit 1\n          fi\n\n      # The whole",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n      # The whole",
             ),
             ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
-            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
+            (
+                "a skip passes",
+                'grep -q "skipped" "$log"; then\n            echo "::error::A brand',
+                'grep -q "nothing" "$log"; then\n            echo "::error::A brand',
+            ),
             (
                 "unchecked install",
                 "--require-hashes --only-binary=:all: -r distribution/brand",
@@ -1493,6 +1501,23 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "no pipefail",
                 '          set -euo pipefail\n          tools="$RUNNER_TEMP/schema',
                 '          tools="$RUNNER_TEMP/schema',
+            ),
+            (
+                "continue on error",
+                "      - name: Schema check against jsonschema, not skipped\n",
+                "      - name: Schema check against jsonschema, not skipped\n"
+                "        continue-on-error: true\n",
+            ),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      - name: Distribution and version",
+                "          fi\n\n      - name: Distribution and version",
+            ),
+            (
+                "continue on error after a blank line",
+                "            exit 1\n          fi\n\n      - name: Distribution and version",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n"
+                "      - name: Distribution and version",
             ),
             ("no test run", "-k OracleTests -v", "-k none -v"),
             (
