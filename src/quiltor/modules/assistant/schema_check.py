@@ -301,7 +301,7 @@ def _check_string(value: str, schema: dict[str, Any], path: str, out: list[Viola
         out.append(Violation(path, "minLength"))
     if "maxLength" in schema and len(value) > schema["maxLength"]:
         out.append(Violation(path, "maxLength"))
-    if "pattern" in schema and PATTERNS[schema["pattern"]].search(value) is None:
+    if "pattern" in schema and PATTERNS[schema["pattern"]].fullmatch(value) is None:
         out.append(Violation(path, "pattern"))
 
 

@@ -117,6 +117,12 @@ class KeywordTests(unittest.TestCase):
                     self.assertIsNone(pattern.search(text), repr(text))
         self.assertIsNotNone(PATTERNS[TEMP_ID_PATTERN].search("new:der Zeitreisende-ü_2"))
 
+    def test_a_pattern_covers_the_whole_string(self):
+        # `$` alone also matches before a final line break (F-576s5-2).
+        schema = {"type": "string", "pattern": TEMP_ID_PATTERN}
+        self.assertEqual(keywords(("new:a", schema)), [])
+        self.assertEqual(keywords(("new:a\n", schema)), ["pattern"])
+
     def test_violations_carry_the_path(self):
         violations = check(reply(proposals=[{"kind": "x"}]), reply_schema())
         self.assertEqual([str(item) for item in violations], ["$.proposals[0] anyOf"])
