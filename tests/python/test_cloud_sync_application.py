@@ -159,6 +159,10 @@ class _FailingState:
     def load(self, world_id, endpoint, account_id):
         del world_id, endpoint, account_id
 
+    def of_world(self, world_id):
+        del world_id
+        return []
+
     def save(self, world_id, endpoint, account_id, state):
         del world_id, endpoint, account_id, state
         raise OSError("state store unavailable")
@@ -171,6 +175,9 @@ class _FailingFinalSaveState:
 
     def load(self, world_id, endpoint, account_id):
         return self.delegate.load(world_id, endpoint, account_id)
+
+    def of_world(self, world_id):
+        return self.delegate.of_world(world_id)
 
     def save(self, world_id, endpoint, account_id, state):
         self.saves += 1

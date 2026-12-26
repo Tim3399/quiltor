@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import errno
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +13,7 @@ from quiltor.domain.manuscript import chapters_in_tree_order
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
 from quiltor.infrastructure.persistence.sqlite import restore, restore_receipts
+from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
 
 
 class SQLiteBackupRepository:
@@ -64,6 +66,16 @@ class SQLiteBackupRepository:
 
     def list_local(self, backups: Path) -> list[dict[str, Any]]:
         return restore.list_backups(backups)
+
+    def map_images(self, backups: Path, stopped: Callable[[], bool]) -> set[str]:
+        """The map images any backup in the rotation refers to; KeptCopyUnreadable when one
+        cannot be read. Damaged worlds put aside are not in it and hold their own images."""
+        found: set[str] = set()
+        for entry in restore.list_backups(backups):
+            if stopped():
+                break
+            found |= ids_in_copy(backups / entry["name"])
+        return found
 
     def preview_local(self, name: str, backups: Path) -> dict[str, Any]:
         with restore.staged_backup(name, backups) as staged:

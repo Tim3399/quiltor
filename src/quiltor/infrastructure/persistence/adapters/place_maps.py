@@ -21,14 +21,11 @@ class SQLitePlaceMapRepository:
     def dimensions(self, ids: Iterable[str], database: Path) -> dict[str, tuple[int, int]]:
         return place_map_images.dimensions(ids, db_path=database)
 
-    def prune_unreferenced(
-        self,
-        referenced: set[str],
-        database: Path,
-        *,
-        stored_before: datetime,
-    ) -> int:
-        return place_map_images.prune_unreferenced(referenced, stored_before, db_path=database)
+    def unreferenced(self, database: Path, *, since: datetime, now: datetime) -> set[str]:
+        return place_map_images.unreferenced(database, since=since, now=now)
+
+    def prune_unreferenced(self, candidates: set[str], database: Path, *, since: datetime) -> int:
+        return place_map_images.prune_unreferenced(candidates, database, since=since)
 
 
 __all__ = ["SQLitePlaceMapRepository"]

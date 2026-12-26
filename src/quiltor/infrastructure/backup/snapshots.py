@@ -69,9 +69,11 @@ from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import HistoryContext
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -466,6 +468,8 @@ class SnapshotStore:
         # the cache only spares reopening the snapshot's whole database (T-86).
         self._chapter_states: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
         self._chapter_states_lock = threading.Lock()
+        # The images a version's database refers to, by the database's digest: never stale either.
+        self._map_images: dict[str, set[str]] = {}
 
     @property
     def history_dir(self) -> Path:
@@ -805,6 +809,32 @@ class SnapshotStore:
             for source_file in sorted(directory.glob("*.md")):
                 files[f"{name}/{source_file.name}"] = source_file.read_bytes()
         return files
+
+    def map_images(self, ctx: HistoryContext, stopped: Callable[[], bool], /) -> set[str]:
+        """The map images any version of this world refers to (D-781).
+
+        KeptCopyUnreadable when one version cannot be read, or when the list of versions is gone
+        and their files are not: what they refer to is unknown then, not nothing.
+        """
+
+        found: set[str] = set()
+        try:
+            if not self._index_path(ctx).exists() and (ctx.root / "blobs").exists():
+                raise KeptCopyUnreadable("The list of versions is missing.")
+            digests = {self._manifest_of(entry)[DATABASE_NAME] for entry in self.entries(ctx)}
+            for digest in sorted(digests):
+                if stopped():
+                    break
+                if digest not in self._map_images:
+                    payload = self._read_blob(ctx, digest)
+                    with self.world_copy_staging() as folder:
+                        copy = Path(folder) / DATABASE_NAME
+                        copy.write_bytes(payload)
+                        self._map_images[digest] = ids_in_copy(copy)
+                found |= self._map_images[digest]
+        except (BackupContractError, OSError) as error:
+            raise KeptCopyUnreadable("A version of the world cannot be read.") from error
+        return found
 
     def _manifest_of(self, entry: dict[str, Any] | None) -> dict[str, str]:
         return _manifest_digests(entry, entry["world"]) if entry else {}

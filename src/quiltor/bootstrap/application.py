@@ -21,6 +21,7 @@ from quiltor.application.documents import DocumentUseCases
 from quiltor.application.history import HistoryUseCases
 from quiltor.application.manuscript_export import ManuscriptExportUseCases
 from quiltor.application.manuscript_import import ManuscriptImportUseCases
+from quiltor.application.place_map_sweep import MapImageSweep
 from quiltor.application.place_maps import PlaceMapUseCases
 from quiltor.application.project_transfer import ProjectTransferUseCases
 from quiltor.application.story_world import StoryWorldReadTools, StoryWorldUseCases
@@ -140,6 +141,7 @@ class ApplicationServices:
     synchronization: SynchronizationUseCases
     # The worlds' locks across processes on this data folder (T-536).
     world_locks: WorldFileLocks
+    map_image_sweep: MapImageSweep
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +279,7 @@ def build_application_services(
         assistant=AssistantAuditUseCases(worlds, documents),
         story_world=StoryWorldUseCases(),
         synchronization=synchronization,
+        map_image_sweep=MapImageSweep(place_map_use_cases, history, local_backups, synchronization),
     )
 
 

@@ -511,6 +511,10 @@ zwei Prozessen aber nicht überall geschützt.
   Datenordner war, im Hintergrund weg, sobald sie älter als 24 Stunden sind. Im Log steht dann
   `storage.staging_swept` mit der Anzahl. Neben einem anderen Quiltor, auf einem Laufwerk ohne
   Dateisperren oder in verlinkten Unterordnern des Datenordners räumt es nichts weg.
+- **Ein Kartenbild, das nichts mehr verwendet,** entfernt Quiltor nach 30 Tagen, sobald du die
+  Welt öffnest. Es bleibt, solange ein Ort, der Papierkorb, eine festgehaltene Version oder eine
+  automatische Sicherung darauf verweist. Lässt sich eine Version oder Sicherung nicht lesen,
+  entfernt Quiltor in dieser Welt nichts.
 - Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
   danach weiter, ist für spätere Starts aber nicht sichtbar.
 
