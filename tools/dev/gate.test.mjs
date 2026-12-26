@@ -74,6 +74,10 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const script = fileURLToPath(new URL("./gate.mjs", import.meta.url));
 
 const limits = { cpus: 2, memory: "4g", maxRuns: 2 };
+// The process tests start the real gate.mjs, which reads the real file: how many places there are
+// is its business, a test only fills all of them or all but one.
+const limitsFile = readFileSync(new URL("./gates.limits.json", import.meta.url), "utf8");
+const places = readLimits(limitsFile).maxRuns;
 const winRoot = "C:\\r";
 const w1 = "C:\\r\\.claude\\worktrees\\w1";
 
@@ -133,10 +137,7 @@ test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
 });
 
 test("gate reads the limits file and refuses nonsense", () => {
-  assert.deepEqual(
-    readLimits(readFileSync(new URL("./gates.limits.json", import.meta.url), "utf8")),
-    { cpus: 2, memory: "4g", maxRuns: 3, maxMinutes: 45 },
-  );
+  assert.deepEqual(readLimits(limitsFile), JSON.parse(limitsFile));
   assert.throws(() => readLimits('{"cpus":0,"memory":"4g","maxRuns":2}'), /cpus/);
   assert.throws(() => readLimits('{"cpus":2,"memory":"lots","maxRuns":2}'), /memory/);
   assert.throws(() => readLimits('{"cpus":2,"memory":"4g","maxRuns":0}'), /maxRuns/);
@@ -1961,9 +1962,9 @@ for (const [signal, alone] of [
   test(`gate as a process: a waiting run ends on ${name} and leaves the queue (T-621)`, {
     skip: process.platform === "win32" && "a script is no program for node on Windows",
   }, async (t) => {
-    const run = startGate(t, { holders: 2 });
+    const run = startGate(t, { holders: places });
     await run.until("gate: waiting;");
-    assert.equal(run.containers().length, 3, "it queues with a container of its own");
+    assert.equal(run.containers().length, places + 1, "it queues with a container of its own");
     assert.equal((await run.stop(signal, alone)).code, EXIT_STOPPED, run.said());
     assert.deepEqual(run.containers(), run.held, "its entry is gone, the holders keep theirs");
     assert.doesNotMatch(run.calls(), /^exec /m, "the command never ran");
@@ -1972,9 +1973,9 @@ for (const [signal, alone] of [
   test(`gate as a process: ${name} under the command removes the container (T-621)`, {
     skip: process.platform === "win32" && "a script is no program for node on Windows",
   }, async (t) => {
-    const run = startGate(t, { holders: 1 });
+    const run = startGate(t, { holders: places - 1 });
     await run.until("output of the command");
-    assert.equal(run.containers().length, 2);
+    assert.equal(run.containers().length, places);
     assert.equal((await run.stop(signal, alone)).code, EXIT_STOPPED, run.said());
     assert.deepEqual(run.containers(), run.held);
   });
@@ -2056,7 +2057,7 @@ test("gate as a process: a run stopped by a signal says in its log that it is no
   assert.match(log(), / exit 130 -- stopped by SIGTERM, this is NOT a result\n$/);
   assert.match(up.said(), /changed files now:\n {2}\?\? left/);
   rmSync(logs, { recursive: true, force: true });
-  const waiting = startGate(t, { args: ["--log", logs, "waiting"], holders: 2 });
+  const waiting = startGate(t, { args: ["--log", logs, "waiting"], holders: places });
   await waiting.until("gate: waiting;");
   await waiting.stop("SIGTERM");
   assert.doesNotMatch(waiting.said(), /changed files/, "its command changed nothing");
@@ -2320,7 +2321,7 @@ test("gate as a process: it names its own pid on stderr and in the log (F-621s3-
 }, async (t) => {
   const logs = mkdtempSync(join(tmpdir(), "gate-pid-"));
   t.after(() => rmSync(logs, { recursive: true, force: true }));
-  const run = startGate(t, { args: ["--log", logs, "n"], holders: 2 });
+  const run = startGate(t, { args: ["--log", logs, "n"], holders: places });
   await run.until("gate: waiting;");
   const hint = `pid ${run.pid} (stop with: kill ${run.pid})`;
   assert.ok(run.said().startsWith(`gate: ${hint}\n`), run.said());
