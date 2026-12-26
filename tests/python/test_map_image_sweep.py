@@ -380,9 +380,7 @@ class MapImageSweepTests(unittest.TestCase):
                 "127.0.0.1", httpd.server_address[1], timeout=REQUEST_TIMEOUT
             )
             self.addCleanup(client.close)
-            client.request(
-                "POST", path, json.dumps(payload), {"Content-Type": "application/json"}
-            )
+            client.request("POST", path, json.dumps(payload), {"Content-Type": "application/json"})
             response = client.getresponse()
             answer = json.loads(response.read())
             self.assertEqual(response.status, 200, answer)

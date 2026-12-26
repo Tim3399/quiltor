@@ -279,9 +279,7 @@ def build_application_services(
         assistant=AssistantAuditUseCases(worlds, documents),
         story_world=StoryWorldUseCases(),
         synchronization=synchronization,
-        map_image_sweep=MapImageSweep(
-            place_map_use_cases, history, local_backups, synchronization
-        ),
+        map_image_sweep=MapImageSweep(place_map_use_cases, history, local_backups, synchronization),
     )
 
 
