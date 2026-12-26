@@ -64,6 +64,27 @@ describe("useWorkspaceKeydown", () => {
     expect(behindDialog).toHaveBeenCalledTimes(4);
   });
 
+  it("keeps undo and save shut off for a note editor in a dialog that another dialog covers (F-462-2)", () => {
+    const listener = vi.fn();
+    const behindDialog = vi.fn();
+    render(
+      <>
+        <Listener listener={listener} behindDialog={behindDialog} sheet>
+          <div data-testid="note-editor" data-note-owner="chapter:k1" />
+        </Listener>
+        <Sheet open label="Oben" onClose={() => undefined}>
+          Darüber
+        </Sheet>
+      </>,
+    );
+    expect(document.querySelectorAll('[aria-modal="true"]')).toHaveLength(2);
+    const editor = screen.getByTestId("note-editor");
+    fireEvent.keyDown(editor, { key: "z", ctrlKey: true });
+    fireEvent.keyDown(editor, { key: "s", ctrlKey: true });
+    expect(listener).not.toHaveBeenCalled();
+    expect(behindDialog).toHaveBeenCalledTimes(2);
+  });
+
   it("does not listen while it is given no listener", () => {
     const behindDialog = vi.fn();
     render(<Listener listener={null} behindDialog={behindDialog} sheet />);

@@ -6,6 +6,7 @@ import {
   NetworkFailure,
   type OutcomeTracking,
   quiltorClient,
+  RestoreKeys,
 } from "../../platform";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
@@ -460,6 +461,44 @@ describe("BackupDialog", () => {
     const [first, second, third] = restore.mock.calls.map(([, key]) => key);
     expect(second).toBe(first);
     expect(third).not.toBe(first);
+  });
+
+  it("sends a restore through the keys of the dialog that hosts it, not through its own (F-446-7)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Gastgeber"),
+    });
+    vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(new Error("bekannt"));
+    const hostKeys = new RestoreKeys();
+    const attempt = vi.spyOn(hostKeys, "attempt");
+    render(
+      <I18nProvider>
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={vi.fn().mockResolvedValue(undefined)}
+          onClose={vi.fn()}
+          restoreKeys={hostKeys}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Gastgeber");
+    fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(within(dialog).getByRole("button", { name: /gedrückt halten/i }), {
+        pointerId: 1,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(attempt).toHaveBeenCalledWith("backup:snapshot-1", expect.any(Function)));
   });
 
   it("keeps the close action accessible and reports list failures", async () => {
