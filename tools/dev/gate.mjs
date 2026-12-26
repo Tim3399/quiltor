@@ -911,14 +911,18 @@ export function ask(args, call = dockerCall, timeout = DOCKER_ANSWER_MINUTES * M
 const SIGNAL_TRIES = 20;
 
 // A signal to the process group ends git as well. It is asked again, so that a further Ctrl+C does
-// not cost a stopped run the end line of its log and the list of changed files (F-621s7-1).
+// not cost a stopped run the end line of its log and the list of changed files (F-621s7-1). Unlike
+// `docker rm` it can be cut as long as it runs, so a key held down can use the tries up (F-621s8-1).
 function git(args, cwd) {
   let r;
   for (let i = 0; i < SIGNAL_TRIES; i++) {
     r = sh("git", args, { cwd });
     if (!r.signal) break;
   }
-  if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
+  if (r.status !== 0) {
+    const why = r.signal ? "interrupted by repeated signals" : r.stderr;
+    throw new Error(`git ${args.join(" ")} failed: ${why}`);
+  }
   // Not trim(): the first line of `git status --porcelain` may start with a space.
   return r.stdout.trimEnd();
 }

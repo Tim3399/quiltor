@@ -2112,34 +2112,39 @@ PATH='${env.PATH}' exec git "$@"
   );
 }
 
+// Stops a run named `name` with SIGINT, its git cut as `cut` says, and a changed file `left`.
+async function stopWithCutGit(t, name, cut) {
+  const logs = mkdtempSync(join(tmpdir(), "gate-signal-logs-"));
+  t.after(() => rmSync(logs, { recursive: true, force: true }));
+  const run = startGate(t, { args: ["--log", logs, name], prepare: cutGit });
+  const log = () =>
+    readdirSync(logs)
+      .map((f) => readFileSync(join(logs, f), "utf8"))
+      .join("");
+  await run.until("output of the command", log);
+  writeFileSync(join(run.wt, "left"), "");
+  writeFileSync(join(run.base, "cut"), cut);
+  assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
+  const asked = readFileSync(join(run.base, "cut.asked"), "utf8").trim().split("\n");
+  return { said: run.said(), log: log(), asked };
+}
+
 test("gate as a process: a signal while the stopped run asks git keeps the end line and the changed files (F-621s7-1)", {
   skip: process.platform === "win32" && "a script is no program for node on Windows",
 }, async (t) => {
-  const logs = mkdtempSync(join(tmpdir(), "gate-signal-logs-"));
-  t.after(() => rmSync(logs, { recursive: true, force: true }));
-  const stopped = async (name, cut) => {
-    const run = startGate(t, { args: ["--log", logs, name], prepare: cutGit });
-    const log = () =>
-      readdirSync(logs)
-        .filter((f) => f.startsWith(name))
-        .map((f) => readFileSync(join(logs, f), "utf8"))
-        .join("");
-    await run.until("output of the command", log);
-    writeFileSync(join(run.wt, "left"), "");
-    writeFileSync(join(run.base, "cut"), cut);
-    assert.equal((await run.stop("SIGINT")).code, EXIT_STOPPED, run.said());
-    const asked = readFileSync(join(run.base, "cut.asked"), "utf8").trim().split("\n");
-    return { said: run.said(), log: log(), asked };
-  };
   // The list of changed files, the commit and the state of the tree for the end line, each cut.
-  const { said, log, asked } = await stopped("each", "1 3 5");
+  const { said, log, asked } = await stopWithCutGit(t, "each", "1 3 5");
   assert.deepEqual(asked, ["status", "status", "rev-parse", "rev-parse", "status", "status"]);
   assert.match(said, /changed files now:\n {2}\?\? left/);
   assert.match(log, / dirty=1 end .* exit 130 -- stopped by SIGINT, this is NOT a result\n$/);
-  // Something that ends every git does not hold gate.mjs for good, and it says so.
-  const never = await stopped("never", "all");
-  assert.equal(never.asked.length, 20);
-  assert.match(never.said, /gate: git status --porcelain failed/);
+});
+
+test("gate as a process: signals that end every git do not hold the stopped run, and it names them (F-621s8-1)", {
+  skip: process.platform === "win32" && "a script is no program for node on Windows",
+}, async (t) => {
+  const { said, asked } = await stopWithCutGit(t, "never", "all");
+  assert.equal(asked.length, 20);
+  assert.match(said, /^gate: git status --porcelain failed: interrupted by repeated signals$/m);
 });
 
 // macOS has no /proc, so gate.mjs asks `ps` there, a child in its own process group.
