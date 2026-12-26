@@ -38,6 +38,8 @@ const singleViewportSpecs = [
   "**/assistant-usage-limits.spec.ts",
   // Sets each window width it measures itself (T-326); the three projects would repeat it.
   "**/timeline-strip-layout.spec.ts",
+  // Sets the two phone sizes it measures itself (T-410); the three projects would repeat it.
+  "**/timeline-strip-map-share.spec.ts",
   // Sets each window width it measures itself (F-R2-1); the three projects would repeat it.
   "**/app-bar-workspace-tabs.spec.ts",
   // The answer of a world command is lost between server and page (T-431): what is sent, kept
