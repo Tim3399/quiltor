@@ -1428,6 +1428,62 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_linux_playwright_install(mutated, script)
 
+    def test_frontend_job_runs_the_brand_tests_with_the_pinned_tools(self):
+        # T-262: without the generator tools both modules skip themselves in every job.
+        sources = workflow_contract._workflow_sources()
+        lock = workflow_contract.toolchain_lock()
+        workflow_contract.validate_brand_tests_run(sources, lock)
+        requirements = (REPO_ROOT / workflow_contract.BRAND_REQUIREMENTS).read_text("utf-8")
+        step = "its step differs"
+        for label, original, replacement in (
+            ("no pipefail", "          set -euo pipefail\n          tools=", "          tools="),
+            (
+                "continue on error",
+                "      - name: Brand and icon tests, none skipped\n",
+                "      - name: Brand and icon tests, none skipped\n        continue-on-error: true\n",
+            ),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      # The whole",
+                "          fi\n\n      # The whole",
+            ),
+            (
+                "continue on error after a blank line",
+                "            exit 1\n          fi\n\n",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n",
+            ),
+            ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
+            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/brand",
+                "-r distribution/brand",
+            ),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, step):
+                    workflow_contract.validate_brand_tests_run(mutated, lock)
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(
+            "\n  frontend:\n", "\n  frontend:\n    continue-on-error: true\n", 1
+        )
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "continue on"):
+            workflow_contract.validate_brand_tests_run(mutated, lock)
+        for label, original, replacement in (
+            ("another pin", "numpy==1.26.4", "numpy==1.26.3"),
+            ("no hash", "numpy==1.26.4 \\", "numpy==1.26.4\n#"),
+        ):
+            with self.subTest(mutation=label):
+                changed = requirements.replace(original, replacement, 1)
+                self.assertNotEqual(changed, requirements)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "brand tool numpy"
+                ):
+                    workflow_contract.validate_brand_tests_run(sources, lock, changed)
+
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
         script = (REPO_ROOT / workflow_contract.CHROMIUM_STARTS).read_text("utf-8")
@@ -2000,6 +2056,104 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow_contract.WorkflowContractError, "differ from pyproject"
             ):
                 workflow_contract.validate_type_check_extras(sources, drifted)
+
+    def test_core_runs_the_desktop_bridge_tests_with_pywebview_required(self):
+        """T-644-F1: the only CI place that holds F-278s2-1 cannot be dropped or skipped."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_desktop_bridge_tests(sources)
+        workflow = sources[TEST_WORKFLOW]
+        command = workflow_contract.DESKTOP_BRIDGE_TESTS
+        required = workflow_contract.DESKTOP_BRIDGE_REQUIRED
+        self.assertIn(command, workflow)
+        start = workflow.index("      - name: Desktop bridge dispatcher\n")
+        end = workflow.index("      - name: Desktop window\n")
+        step = workflow[start:end]
+        install = workflow.index("      - name: Install the desktop packages\n")
+        cases = {
+            "the step removed": (workflow.replace(step, "", 1), "run the desktop bridge"),
+            "the skip tolerated": (
+                workflow.replace(f"          {required}\n", "", 1),
+                "must not tolerate a skip",
+            ),
+            "another variable value": (
+                workflow.replace(required, required.replace('"1"', '"0"'), 1),
+                "must not tolerate a skip",
+            ),
+            "another module": (
+                workflow.replace(command, command.replace("bridge_page", "bridge_pag*"), 1),
+                "run the desktop bridge",
+            ),
+            "before the install": (
+                workflow[:install] + step + workflow[install:].replace(step, "", 1),
+                "after the desktop packages",
+            ),
+            "without the desktop condition": (
+                workflow.replace(
+                    step,
+                    step.replace("needs.plan.outputs.run_desktop", "needs.plan.outputs.run_rust"),
+                    1,
+                ),
+                "desktop group's condition",
+            ),
+            "the command commented out and another run": (
+                workflow.replace(
+                    f"        run: {command}\n",
+                    f"        # run: {command}\n        run: echo skipped\n",
+                    1,
+                ),
+                "exactly this command",
+            ),
+            "the failure swallowed": (
+                workflow.replace(command, f"{command} || true", 1),
+                "exactly this command",
+            ),
+            "another suffix": (
+                workflow.replace(command, f"{command}; exit 0", 1),
+                "exactly this command",
+            ),
+            "the variable overridden in the command": (
+                workflow.replace(command, f"QUILTOR_TEST_REQUIRE_PYWEBVIEW=0 {command}", 1),
+                "exactly this command",
+            ),
+            "the whole step commented out": (
+                workflow.replace(step, "".join(f"#{line}\n" for line in step.splitlines()), 1),
+                "exactly this command",
+            ),
+            "the variable commented out": (
+                workflow.replace(f"          {required}\n", f"          # {required}\n", 1),
+                "must not tolerate a skip",
+            ),
+            "continuing on error": (
+                workflow.replace(
+                    step,
+                    step.replace(
+                        "        env:\n", "        continue-on-error: true\n        env:\n"
+                    ),
+                    1,
+                ),
+                "continue on error",
+            ),
+        }
+        for label, (mutated_workflow, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_desktop_bridge_tests(mutated)
+
+    def test_the_repository_check_runs_the_desktop_bridge_contract(self):
+        """F-644-3: `workflow_contract.py check` must not lose the dispatcher step's contract."""
+        with patch.object(
+            workflow_contract,
+            "validate_desktop_bridge_tests",
+            side_effect=workflow_contract.WorkflowContractError("desktop bridge contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "desktop bridge contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
 
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")

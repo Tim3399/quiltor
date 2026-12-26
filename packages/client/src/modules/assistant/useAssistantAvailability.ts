@@ -21,6 +21,8 @@ export type AssistantInstallState = {
   phase: string;
   percent: number;
   error: string;
+  /** Set for failures the interface explains in its own words; AssistantStatusPanel picks the text. */
+  errorCode?: string;
 };
 
 /**
