@@ -22,6 +22,7 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
+from quiltor.infrastructure.inference.shared.contract import invoke_chat
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant import AssistantRuntime, completion
@@ -65,6 +66,7 @@ from tests.python.test_assistant_jobs import (
 from tests.python.test_assistant_relay_engine import PATIENCE, _output
 from tests.python.test_assistant_relay_resume import ResumeTestCase
 from tests.python.test_assistant_runtime import _Progress, _ReadTools
+from tests.python.test_contract import PEG_FORMAT_500, http_error
 from tools.evaluation.assistant import run_t307
 
 Failure = Exception | None
@@ -288,6 +290,19 @@ class PerFailureTests(unittest.TestCase):
         for reason, failure, calls in cases:
             with self.subTest(reason=reason, failure=repr(failure())):
                 self.check(failure, calls, reason, stops=False)
+
+    def test_an_answer_its_server_cannot_parse_costs_its_part_after_six_calls(self):
+        # T-403: llama-server's 500 for an unparsable answer, as the adapter raises it. All six
+        # calls are meant (D-267): asking again is better than losing the part.
+        with (
+            mock.patch(
+                "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                side_effect=http_error(500, PEG_FORMAT_500),
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            invoke_chat("http://mock", {"messages": []})
+        self.check(lambda: raised.exception, 6, "validation", stops=False)
 
     def test_what_is_not_tried_again_and_missing(self):
         cases: list[tuple[str, Callable[[], Exception]]] = [
