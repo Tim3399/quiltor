@@ -67,7 +67,14 @@ from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.backups.types import CopyCheck
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
-from quiltor.application.history.types import DiffFile, DiffInputs, HistoryContext
+from quiltor.application.history.types import (
+    ChapterComparisonInputs,
+    ChapterTextInputs,
+    ChapterTimelineInputs,
+    DiffFile,
+    DiffInputs,
+    HistoryContext,
+)
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
@@ -921,7 +928,12 @@ class SnapshotStore:
         if push:
             warning = self._push(ctx, entry, authorization, snapshot_created=True)
             log.append("Snapshot uploaded to the backup endpoint.")
-        result = {"ok": True, "created": True, "log": log, "status": self.status(ctx, current=current)}
+        result = {
+            "ok": True,
+            "created": True,
+            "log": log,
+            "status": self.status(ctx, current=current),
+        }
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
@@ -965,7 +977,7 @@ class SnapshotStore:
         return self._push(ctx, entry, authorization, snapshot_created=False)
 
     def kinds(self, ctx: HistoryContext, entries: list[dict[str, Any]]) -> list[str]:
-        """"automatic" for a writing backup Quiltor made on its own; every other version is
+        """ "automatic" for a writing backup Quiltor made on its own; every other version is
         "manual", also one Quiltor named for a restore or a sync."""
         try:
             labels = self._labels(ctx)
@@ -1193,20 +1205,31 @@ class SnapshotStore:
             "files": len(validated.files),
         }
 
-    def chapter_version(
+    def chapter_text_inputs(
         self, ctx: HistoryContext, ref: str, chapter_index: int, filename: str
-    ) -> dict[str, Any]:
+    ) -> ChapterTextInputs:
         entry = self._resolve(ctx, ref)
         if entry is None and ref not in ("", "WORK", "HEAD", None):
             raise HistoryRevisionNotFound(params={"operation": "chapter_text"})
         path = f"manuscripts/{chapter_index:02d} - {filename}.md"
-        digest = _manifest_digests(entry, ctx.root.name).get(path) if entry else None
-        if digest is None:
+        return ChapterTextInputs(
+            _manifest_digests(entry, ctx.root.name).get(path) if entry else None
+        )
+
+    def render_chapter_text(self, ctx: HistoryContext, inputs: ChapterTextInputs) -> dict[str, Any]:
+        if inputs.digest is None:
             return {"ok": True, "isNew": True, "text": ""}
-        text = self._read_blob(ctx, digest).decode("utf-8", errors="replace")
+        text = self._read_blob(ctx, inputs.digest).decode("utf-8", errors="replace")
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         body = text.split("\n\n", 1)[-1].split("\n---\n\n<!-- Notiz", 1)[0]
         return {"ok": True, "isNew": False, "text": body.rstrip("\n")}
+
+    def chapter_version(
+        self, ctx: HistoryContext, ref: str, chapter_index: int, filename: str
+    ) -> dict[str, Any]:
+        return self.render_chapter_text(
+            ctx, self.chapter_text_inputs(ctx, ref, chapter_index, filename)
+        )
 
     def _chapter_record(
         self,
@@ -1328,21 +1351,12 @@ class SnapshotStore:
                 return entry_state
         return self._chapter_state(ctx, parent, chapter_id)
 
-    def chapter_timeline(
-        self,
-        ctx: HistoryContext,
-        chapter_id: str,
-        limit: int = 20,
-        before: str = "",
-    ) -> dict[str, Any]:
-        """The snapshots that changed one chapter, newest first, one page at a time.
-
-        `limit` counts the snapshots read, not the ones shown, so a page stays bounded
-        however long the chapter stayed the same. The parent of a snapshot is the one
-        it names, never simply the one before it in the index: a restored foreign
-        snapshot may name a parent this machine never had."""
+    def chapter_timeline_inputs(
+        self, ctx: HistoryContext, limit: int = 20, before: str = ""
+    ) -> ChapterTimelineInputs:
+        """One page of the index, newest first once rendered. `limit` counts the snapshots read,
+        not the ones shown, so a page stays bounded however long the chapter stayed the same."""
         everything = self.entries(ctx)  # read once per request, not once per lookup
-        by_id = {entry["id"]: entry for entry in everything}
         if before:
             start = next(
                 (index for index, entry in enumerate(everything) if entry["id"] == before),
@@ -1352,12 +1366,24 @@ class SnapshotStore:
                 raise HistoryRevisionNotFound(params={"operation": "chapter_timeline"})
         else:
             start = len(everything)
-        page = everything[max(0, start - limit) : start]
-        labels = self._labels(ctx)
+        page = tuple(everything[max(0, start - limit) : start])
+        return ChapterTimelineInputs(
+            page=page,
+            by_id={entry["id"]: entry for entry in everything},
+            labels=dict(self._labels(ctx)),
+            next=page[0]["id"] if start - limit > 0 and page else None,
+        )
+
+    def render_chapter_timeline(
+        self, ctx: HistoryContext, inputs: ChapterTimelineInputs, chapter_id: str
+    ) -> dict[str, Any]:
+        """The snapshots of the page that changed one chapter. The parent of a snapshot is the
+        one it names, never simply the one before it in the index: a restored foreign snapshot
+        may name a parent this machine never had. Needs no lock: it reads blobs only."""
         listed: list[dict[str, Any]] = []
         skipped = 0
-        for entry in reversed(page):
-            change = self._chapter_change(ctx, entry, by_id, chapter_id)
+        for entry in reversed(inputs.page):
+            change = self._chapter_change(ctx, entry, inputs.by_id, chapter_id)
             if change == "unchanged":
                 skipped += 1
                 continue
@@ -1370,17 +1396,21 @@ class SnapshotStore:
                     "shortHash": entry["id"][:8],
                     "date": wire_time(entry["created"]),
                     "subject": message,
-                    "kind": labels.get(entry["id"]) or message_kind(message),
+                    "kind": inputs.labels.get(entry["id"]) or message_kind(message),
                     "change": change,
                 }
             )
-        more = start - limit > 0
-        return {
-            "ok": True,
-            "entries": listed,
-            "skipped": skipped,
-            "next": page[0]["id"] if more and page else None,
-        }
+        return {"ok": True, "entries": listed, "skipped": skipped, "next": inputs.next}
+
+    def chapter_timeline(
+        self,
+        ctx: HistoryContext,
+        chapter_id: str,
+        limit: int = 20,
+        before: str = "",
+    ) -> dict[str, Any]:
+        inputs = self.chapter_timeline_inputs(ctx, limit, before)
+        return self.render_chapter_timeline(ctx, inputs, chapter_id)
 
     def _chapter_change(
         self,
@@ -1411,19 +1441,30 @@ class SnapshotStore:
             return "deleted"
         return None
 
+    def chapter_comparison_inputs(self, ctx: HistoryContext, ref: str) -> ChapterComparisonInputs:
+        entries = self.entries(ctx)
+        entry = self._find(entries, ref)
+        if entry is None:
+            raise HistoryRevisionNotFound(params={"operation": "chapter_comparison"})
+        parent_ref = entry.get("parent", "")
+        parent = self._find(entries, parent_ref) if parent_ref else None
+        return ChapterComparisonInputs(entry, parent, has_parent=bool(parent_ref))
+
+    def render_chapter_comparison(
+        self, ctx: HistoryContext, inputs: ChapterComparisonInputs, chapter_id: str
+    ) -> dict[str, Any]:
+        selected = self._chapter_record(ctx, inputs.entry, chapter_id)
+        if not inputs.has_parent:
+            previous = _missing_chapter(available=True)
+        else:
+            previous = self._chapter_record(ctx, inputs.parent, chapter_id)
+        return {"ok": True, "selected": selected, "previous": previous}
+
     def chapter_comparison(
         self,
         ctx: HistoryContext,
         ref: str,
         chapter_id: str,
     ) -> dict[str, Any]:
-        entry = self._resolve(ctx, ref)
-        if entry is None:
-            raise HistoryRevisionNotFound(params={"operation": "chapter_comparison"})
-        selected = self._chapter_record(ctx, entry, chapter_id)
-        parent_ref = entry.get("parent", "")
-        if not parent_ref:
-            previous = _missing_chapter(available=True)
-        else:
-            previous = self._chapter_record(ctx, self._resolve(ctx, parent_ref), chapter_id)
-        return {"ok": True, "selected": selected, "previous": previous}
+        inputs = self.chapter_comparison_inputs(ctx, ref)
+        return self.render_chapter_comparison(ctx, inputs, chapter_id)
