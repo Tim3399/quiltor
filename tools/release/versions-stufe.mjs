@@ -10,7 +10,8 @@
 //   4. times PDF, DOCX, EPUB and Markdown for both worlds (stage-exports.mjs),
 //   5. runs a selection of the product specs against the proxy (PLAYWRIGHT_BASE_URL),
 //   6. walks the route and takes one picture per station (stage-rundgang.mjs),
-// and writes protocol.md and protocol.json into the output directory.
+// and writes protocol.log and protocol.json into the output directory, beside the log of every
+// app and proxy container, kept before the container is removed.
 //
 // Nothing is pulled and nothing is pushed. Containers, network and volume carry the prefix
 // `t364-` and are removed at the end, also after a failure. A second run beside another one
@@ -226,8 +227,32 @@ function cleanup() {
   docker("volume", "rm", "-f", VOLUME);
 }
 
-async function hostBehind(proxyName, proxyPort, body) {
+/** The logs of both containers, kept in the output directory; the entry names their files. */
+function keepLogs(proxyName, entry) {
+  entry.logs = {};
+  for (const [part, container] of [
+    ["app", APP],
+    ["proxy", PROXY],
+  ]) {
+    const file = `${proxyName}-${part}.log`;
+    const { stdout, stderr } = docker("logs", container);
+    writeFileSync(join(outDir, file), stdout + stderr);
+    entry.logs[part] = file;
+  }
+}
+
+/** Host the image behind one proxy for `body`. Whatever fails on the way, the logs are kept. */
+async function hostBehind(proxyName, proxyPort, entry, body) {
   cleanup();
+  try {
+    await body(await startBehind(proxyName, proxyPort));
+  } finally {
+    keepLogs(proxyName, entry);
+    cleanup();
+  }
+}
+
+async function startBehind(proxyName, proxyPort) {
   const publicUrl = `http://127.0.0.1:${proxyPort}`;
   const checks = [
     docker("network", "create", NETWORK),
@@ -282,25 +307,13 @@ async function hostBehind(proxyName, proxyPort, body) {
     ...proxyArgs,
   );
   if (proxy.status !== 0) throw new Error(`proxy start failed: ${proxy.stderr}`);
-  try {
-    await waitUntil(
-      "Quiltor behind the proxy",
-      async () => (await fetch(`${publicUrl}/api/version`)).ok,
-      90,
-    );
-    log(`${proxyName}: Quiltor reachable at ${publicUrl}`);
-    return await body(publicUrl);
-  } finally {
-    writeFileSync(
-      join(outDir, `${proxyName}-app.log`),
-      docker("logs", APP).stdout + docker("logs", APP).stderr,
-    );
-    writeFileSync(
-      join(outDir, `${proxyName}-proxy.log`),
-      docker("logs", PROXY).stdout + docker("logs", PROXY).stderr,
-    );
-    cleanup();
-  }
+  await waitUntil(
+    "Quiltor behind the proxy",
+    async () => (await fetch(`${publicUrl}/api/version`)).ok,
+    90,
+  );
+  log(`${proxyName}: Quiltor reachable at ${publicUrl}`);
+  return publicUrl;
 }
 
 function runNode(label, args, env = {}, logFile) {
@@ -343,7 +356,7 @@ try {
     const proxyPort = port + 1 + index;
     const entry = {};
     protocol.proxies[proxyName] = entry;
-    await hostBehind(proxyName, proxyPort, async (publicUrl) => {
+    await hostBehind(proxyName, proxyPort, entry, async (publicUrl) => {
       if (!values["skip-exports"]) {
         const result = await runNode(
           "exports",
