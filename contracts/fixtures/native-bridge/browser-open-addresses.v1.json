@@ -57,6 +57,9 @@
     "https://example.org/\ufeff",
     "https://example.org/\u200b",
     "https://example.org/\u202e",
-    "https://m\u00fcnchen.de/"
+    "https://m\u00fcnchen.de/",
+    " https://example.org/",
+    "javascript:https://example.org/",
+    "x\nhttps://example.org/"
   ]
 }

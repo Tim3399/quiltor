@@ -25,7 +25,8 @@ schema and the host: a lower-case `http` or `https` address of at most 4096
 characters, with a host and without credentials, a port from 1 to 65535, and
 printable ASCII only, without space, `"` and `\`. Those two are refused rather than
 encoded, so that the opener on macOS and Windows gets exactly the checked address.
-A client sends any other character in its encoded form (`new URL(address).href`).
+A client sends any other character in its encoded form: `new URL(address).href`, with a
+backslash that it leaves in the query or the fragment written as `%5C`.
 
 The host answers in this order: a refused address is `native_bridge.invalid_request`;
 no window yet is `native_bridge.not_ready`; a window that does not show a page of

@@ -6,10 +6,13 @@ import {
   parseBrowserOpenResponse,
 } from "./nativeBridgeV1";
 
-/** The address in its encoded, normal form, or null for one of this server (relative). */
+/**
+ * The address in the form the host takes, or null for one of this server (relative). `href`
+ * leaves a backslash in query and fragment as it is, so that one is encoded here.
+ */
 function absoluteUrl(url: string): string | null {
   try {
-    return new URL(url).href;
+    return new URL(url).href.replaceAll("\\", "%5C");
   } catch {
     return null;
   }

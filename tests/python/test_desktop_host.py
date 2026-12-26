@@ -25,6 +25,7 @@ from quiltor.hosts.desktop.bridge import (
     INVOKE,
     SESSION_REOPEN,
     NativeBridge,
+    api,
 )
 from quiltor.modules.identity.service import LocalIdentity
 
@@ -499,6 +500,8 @@ class BrowserOpenTests(unittest.TestCase):
             (CONTRACTS_ROOT / NATIVE_BRIDGE_CONTRACT["schema"]).read_text(encoding="utf-8")
         )
         rule = schema["$defs"]["browserOpenPayload"]["properties"]["url"]
+        self.assertEqual(api._ADDRESS.pattern, rule["pattern"])
+        self.assertEqual(api._MAX_URL_LENGTH, rule["maxLength"])
         longest = "https://example.org/".ljust(rule["maxLength"], "a")
         probes = [(url, True) for url in (*ADDRESSES["accepted"], longest)]
         probes += [(url, False) for url in (*ADDRESSES["refused"], longest + "a")]
@@ -553,25 +556,63 @@ class BrowserOpenTests(unittest.TestCase):
         )
         self.opened.assert_not_called()
 
-    def test_a_double_click_passes_and_a_loop_is_stopped(self):
+    def _clock(self) -> list[float]:
         clock = [100.0]
-        with unittest.mock.patch(
-            "quiltor.hosts.desktop.bridge.api.time.monotonic", lambda: clock[0]
-        ):
-            first, second = (self._open("https://quiltor.app/") for _ in range(2))
-            flood = [self._open("https://quiltor.app/") for _ in range(50)]
-            clock[0] += 4.9
-            early = self._open("https://quiltor.app/")
-            clock[0] += 0.1
-            later = self._open("https://quiltor.app/")
+        patcher = unittest.mock.patch.object(api.time, "monotonic", lambda: clock[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return clock
 
-        for response in (first, second, later):
+    def test_a_double_click_passes_and_a_loop_is_stopped(self):
+        self._clock()
+
+        first, second = (self._open("https://quiltor.app/") for _ in range(2))
+        flood = [self._open("https://quiltor.app/") for _ in range(50)]
+
+        for response in (first, second):
             self.assertEqual(response.get("result"), {"status": "opened"})
-        for response in (*flood, early):
+        for response in flood:
             self.assertEqual(
                 response.get("error"), {"code": "native_bridge.rate_limited", "retryable": True}
             )
-        self.assertEqual(self.opened.call_count, 3)
+        self.assertEqual(self.opened.call_count, 2)
+
+    def test_each_start_leaves_the_limit_five_seconds_after_itself(self):
+        clock = self._clock()
+        answers = []
+        for at in (0.0, 4.0, 4.5, 4.9, 5.0, 5.1, 9.0):
+            clock[0] = 100.0 + at
+            response = self._open("https://quiltor.app/")
+            answers.append((at, response["ok"]))
+
+        # A refused start counts for nothing, and the window runs from each start, not the last.
+        self.assertEqual(
+            answers,
+            [
+                (0.0, True),
+                (4.0, True),
+                (4.5, False),
+                (4.9, False),
+                (5.0, True),
+                (5.1, False),
+                (9.0, True),
+            ],
+        )
+
+    def test_a_call_refused_for_its_caller_uses_up_no_start(self):
+        self._clock()
+        shown = ["https://foreign.example/"]
+        bridge = NativeBridge(MagicMock(), origin=HOME)
+        refused = [self._open("https://quiltor.app/", bridge=bridge)]
+        bridge.attach(SimpleNamespace(get_current_url=lambda: shown[0]))
+        refused += [self._open("https://quiltor.app/", bridge=bridge) for _ in range(3)]
+        shown[0] = f"{HOME}/"
+
+        opened = [self._open("https://quiltor.app/", bridge=bridge) for _ in range(2)]
+
+        self.assertEqual([response["ok"] for response in refused], [False] * 4)
+        for response in opened:
+            self.assertEqual(response.get("result"), {"status": "opened"})
 
     def test_a_malformed_payload_is_rejected(self):
         request = _fixture("browser-open-request.v1.json")
@@ -623,12 +664,28 @@ class BrowserOpenTests(unittest.TestCase):
             answers.append(self._open(address))
             self.opened.return_value = False
             answers.append(self._open(address))
+            # The third on this bridge: over the limit.
+            answers.append(self._open(address))
+            answers.append(self._open(address, bridge=self._bridge(None)))
             self.opened.side_effect = OSError("no browser")
             answers.append(self._open(address, bridge=self._bridge(f"{HOME}/")))
             answers.append(self._open("javascript:secret-state"))
             answers.append(self._open(address, bridge=self._bridge("https://foreign.example/")))
 
         self.assertEqual(self.opened.call_count, 3)
+        codes = [answer.get("error", {}).get("code", "opened") for answer in answers]
+        self.assertEqual(
+            codes,
+            [
+                "opened",
+                "native_bridge.internal_error",
+                "native_bridge.rate_limited",
+                "native_bridge.not_ready",
+                "native_bridge.internal_error",
+                "native_bridge.invalid_request",
+                "native_bridge.capability_unavailable",
+            ],
+        )
         self.assertNotIn("secret-state", json.dumps(answers))
 
 

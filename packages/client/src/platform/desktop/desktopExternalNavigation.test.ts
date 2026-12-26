@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import requestFixture from "../../../../../contracts/fixtures/native-bridge/browser-open-request.v1.json";
 import successFixture from "../../../../../contracts/fixtures/native-bridge/browser-open-success.v1.json";
+import schema from "../../../../../contracts/native-bridge/v1.schema.json";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { desktopExternalNavigation } from "./desktopExternalNavigation";
 import type { NativeBridgeV1 } from "./nativeBridgeV1";
@@ -43,6 +44,20 @@ describe("external navigation", () => {
     expect(invoke.mock.calls[0]?.[0].payload.url).toBe(
       "https://xn--mnchen-3ya.example/a%20b%22c?d=%C3%BC",
     );
+  });
+
+  it("encodes a backslash that the URL standard leaves in query and fragment", async () => {
+    const invoke = vi.fn().mockResolvedValue({ ...successFixture, id: "backslash" });
+    installBridge(invoke);
+
+    await desktopExternalNavigation({ open: vi.fn() }, () => "backslash").open(
+      "https://example.org/a\\b?next=C:\\x#c\\d",
+    );
+
+    const sent: string = invoke.mock.calls[0]?.[0].payload.url;
+    expect(sent).toBe("https://example.org/a/b?next=C:%5Cx#c%5Cd");
+    const rule = schema.$defs.browserOpenPayload.properties.url.pattern;
+    expect(sent).toMatch(new RegExp(rule, "u"));
   });
 
   it("uses window.open in the browser and never touches a bridge", async () => {

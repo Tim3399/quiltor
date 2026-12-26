@@ -323,8 +323,10 @@ export function CloudDialog({
           >
             {t("backupSignIn")}
           </Button>
-          {signInNotOpened && <p role="alert">{t("backupSignInNotOpened")}</p>}
         </Alert>
+      )}
+      {login?.configured && !login.signedIn && signInNotOpened && (
+        <Alert tone="danger">{t("backupSignInNotOpened")}</Alert>
       )}
       {status && (
         <>
